@@ -1271,11 +1271,9 @@ try {
         rmSync(join(ichor.homeDir, "transcripts", "tr-god-1"), { force: true })
         deleteSeedDoc(ichor.ts, "quest", qAg.id)
         await ichor.restart()
-        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]')`, "s5 chat after delete")
-        await page.eval(`(() => {
-          const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
-          item.querySelectorAll(".cite-card-main")[0].click();
-        })()`)
+        const goneAgentCite = `.gchat-item-msg[data-msg=${JSON.stringify(msgId)}] .cite-card-main`
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector(${JSON.stringify(goneAgentCite)})`, "s5 chat citation after delete")
+        await clickVisible(page, goneAgentCite, "s5 open gone agent citation")
         await page.waitFor(`Boolean(document.querySelector(".cite-gone-banner"))`, "s5 gone agent banner")
         const agGoneText = await page.eval<string>(`document.querySelector(".cite-gone-banner")?.textContent || ""`)
         need(agGoneText.includes(GONE_OR_CHANGED_LINE) && agGoneText.includes(draggedAgent), `s5 gone agent banner missing passage: ${agGoneText}`)
@@ -1563,11 +1561,9 @@ try {
         replaceSeedDoc(ichor.ts, "quest", { ...qChg, tip: Q2, commit: Q2 })
         await ichor.restart()
 
-        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]')`, "s6 chat after line rewrite")
-        await page.eval(`(() => {
-          const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]');
-          item.querySelectorAll(".cite-card-main")[0].click();
-        })()`)
+        const changedLineCite = `.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}] .cite-card-main`
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector(${JSON.stringify(changedLineCite)})`, "s6 chat citation after line rewrite")
+        await clickVisible(page, changedLineCite, "s6 open rewritten line citation")
         await page.waitFor(`Boolean(document.querySelector(".cite-gone-banner"))`, "s6 changed line gone banner", 12_000)
         const chgGoneText = await page.eval<string>(`document.querySelector(".cite-gone-banner")?.textContent || ""`)
         need(chgGoneText.includes(GONE_OR_CHANGED_LINE) && chgGoneText.includes(draggedShadow0), `s6 changed line banner missing passage: ${chgGoneText}`)

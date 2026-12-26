@@ -1,6 +1,6 @@
 /** Live 2.5s coalesced transcript cache and HTTP route GET /agents/quest/<id>[/<thread>] and /agents/god/<id>[/<started>]. */
 import type { Me } from "../auth.ts"
-import { get, newId } from "../store.ts"
+import { automationPaused, get, newId } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { AgentRun, GodTurn, Project, Quest } from "../types.ts"
 import {
@@ -189,9 +189,38 @@ function buildPage(
   return jsonRes({ ...payload, mark })
 }
 
+async function loadPausedTranscript(
+  cacheKey: string,
+  transcriptId: string | undefined,
+  opts: { isLive: boolean; hasServer: boolean; missing?: boolean; serverGone: string },
+): Promise<LiveResult> {
+  const transcript = liveCache.get(cacheKey)?.data?.transcript ?? await readTranscriptFile(transcriptId)
+  if (opts.isLive) {
+    return {
+      transcript,
+      live: false,
+      gone: transcript ? "Ichor is paused; showing what Ichor saved." : "Ichor is paused; no saved transcript is available.",
+    }
+  }
+  if (transcript) {
+    if (!opts.hasServer) return { transcript, live: false, gone: opts.serverGone }
+    if (opts.missing) return { transcript, live: false, gone: "The agent's messages are gone from its server; showing what Ichor saved." }
+    return { transcript, live: false }
+  }
+  return { live: false, gone: "Ichor is paused; no saved transcript is available." }
+}
+
 async function loadQuestTranscript(q: Quest, agent: KeptAgent): Promise<LiveResult> {
   const isLive = agent.state === "running"
   const s = get("server", agent.server)
+  if (automationPaused) {
+    return loadPausedTranscript(`${agent.server}\0${agent.thread}\0q`, agent.transcript, {
+      isLive,
+      hasServer: Boolean(s),
+      missing: agent.missing,
+      serverGone: "The agent's server is gone; showing what Ichor saved.",
+    })
+  }
   const ownerHashes = new Set(agent.said ?? [])
 
   if (isLive) {
@@ -251,6 +280,14 @@ async function loadQuestTranscript(q: Quest, agent: KeptAgent): Promise<LiveResu
 async function loadGodTranscript(p: Project, turn: KeptTurn): Promise<LiveResult> {
   const isLive = turn.state === "running"
   const s = get("server", turn.server)
+  if (automationPaused) {
+    return loadPausedTranscript(`${turn.server}\0${turn.thread}\0g:${turn.started}`, turn.transcript, {
+      isLive,
+      hasServer: Boolean(s),
+      missing: turn.missing,
+      serverGone: "The server is gone; showing what Ichor saved.",
+    })
+  }
 
   if (isLive) {
     if (!s) {

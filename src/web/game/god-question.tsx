@@ -43,8 +43,9 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
   const choices = [...answers.keys()]
   const marker = recommendationLine.exec(note.text)
   const safe = !ownerDecision.test(note.text + " " + choices.join(" ")) && !asksForSecret(note.text)
-  const recommended = safe && marker
-    ? choices.find(answer => answer.toLowerCase() === marker[1]?.trim().toLowerCase())
+  const recommended = safe
+    ? choices.find(answer => answer.toLowerCase() === marker?.[1]?.trim().toLowerCase())
+      ?? choices.find(answer => recommendationSuffix.test(answers.get(answer) ?? ""))
     : undefined
   const text = note.text.replace(recommendationLine, "")
   const { head, rest } = questionParts(plain(text, { brackets: true, workspace: project?.name }))

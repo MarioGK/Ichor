@@ -36,7 +36,7 @@ if (child) {
   ensureDefaults(now - minute)
   setSchedule({ id: "memory", on: false })
   setSchedule({ id: "learn", on: false })
-  setSchedule({ id: "threads", when, tz: "UTC" }, now - minute)
+  setSchedule({ id: "threads", on: true, when, tz: "UTC" }, now - minute)
   save("schedule", { ...schedule("threads"), slot: six, next: six + 86_400_000 })
   // A running record from before slots were stored on routines.
   save("routine", { id: "legacy", project: "", kind: "threads", at: now, state: "running",

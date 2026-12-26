@@ -644,6 +644,13 @@ try {
     const srv = appStderr.trim() ? ` appStderr=${JSON.stringify(appStderr.trim().slice(-300))}` : ""
     throw new Error(`Timed out waiting for: ${label} (${diag}${errs}${srv})`)
   }
+  // Start each old-link check from the public Board address. A synthetic hash
+  // change on a quest note can race the route that opens the note.
+  const boardReady = `location.pathname === "/lantern/board" && document.querySelectorAll(".gb-topbar-tabs [role=tab]").length === 4`
+  const openBoard = async (label: string) => {
+    await cdp("Page.navigate", { url: `${url}/lantern/board` })
+    await waitFor(boardReady, label)
+  }
 
   const openUrl = `${url}/open/${encodeURIComponent(key)}`
   await cdp("Page.navigate", { url: openUrl })
@@ -654,8 +661,7 @@ try {
   })
 
   // 3a. Board tabs at 390px: Quests, To-do, Heroes, Trophies only (no Tavern)
-  await evalPage(`location.hash = "#w/lantern/board"`)
-  await waitFor(`document.querySelectorAll('.gb-topbar-tabs [role=tab]').length === 4`, "4 board tabs")
+  await openBoard("4 board tabs")
   const tabLabels = await evalPage<string[]>(`[...document.querySelectorAll('.gb-topbar-tabs [role=tab]')].map(el => (el.textContent || "").trim())`)
   need(tabLabels.join(",") === "Quests,To-do,Heroes,Trophies", `Expected tabs Quests,To-do,Heroes,Trophies, got ${JSON.stringify(tabLabels)}`)
 
@@ -680,7 +686,7 @@ try {
 
   // Browser Back must return cleanly to #w/lantern/board (no redirect loop!)
   await evalPage(`history.back()`)
-  await waitFor(`location.pathname === "/lantern/board"`, "Back from replaced old quest-note link returns to board")
+  await waitFor(boardReady, "Back from replaced old quest-note link returns to board")
   await Bun.sleep(150)
   need(await evalPage<string>(`location.pathname`) === "/lantern/board", "Back must not loop back to the old Tavern link")
 
@@ -711,8 +717,7 @@ try {
   await waitFor(`[...document.querySelectorAll('[data-note="tv-live-1"]')].some(e => e.getBoundingClientRect().height > 0)`, "live quest note visible")
 
   // 3e. Old link #w/lantern/tavern -> History with fold open, unsent draft preserved across fold toggle, submit works, Back works
-  await evalPage(`location.hash = "#w/lantern/board"`)
-  await waitFor(`document.querySelector(".board-quests")`, "board before tavern link")
+  await openBoard("board before tavern link")
   await evalPage(`location.hash = "#w/lantern/tavern"`)
   await waitFor(`location.pathname === "/lantern/history/notes"`, "redirect #w/lantern/tavern -> #w/lantern/history/notes")
   await waitFor(`document.querySelector('.ghist-notes-fold[open] .gn-input')`, "History notes fold open with composer")
@@ -751,7 +756,7 @@ try {
 
   // Back from #w/lantern/history/notes returns to #w/lantern/board without loop
   await evalPage(`history.back()`)
-  await waitFor(`location.pathname === "/lantern/board"`, "Back from History notes returns to board")
+  await waitFor(boardReady, "Back from History notes returns to board")
 
   // 3f. Unknown old note link -> History with fold open
   await evalPage(`location.hash = "#w/lantern/tavern/unknown-note-id"`)
@@ -770,8 +775,7 @@ try {
     const size = `${width}x${height}`
     await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 1000 })
     for (const link of oldNoteLinks) {
-      await evalPage(`location.hash = "#w/lantern/board"`)
-      await waitFor(`document.querySelector(".board-quests")`, `${size} board before ${link}`)
+      await openBoard(`${size} board before ${link}`)
       await evalPage(`document.body.scrollTop = 0; document.documentElement.scrollTop = 0`)
 
       await evalPage(`location.hash = ${JSON.stringify(`#w/lantern/${link}`)}`)

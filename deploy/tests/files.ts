@@ -112,11 +112,14 @@ const manifest = JSON.parse(readFileSync(join(sampleDir, "files.json"), "utf8"))
 // Fake OAuth server so a guest can sign in through /join/<token> -> /auth/callback (just like deploy/smoke.ts)
 let asked = new URLSearchParams()
 let fakeOauthUrl = ""
+let fakeStoreUrl = ""
 const fakeOauth = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(r): Promise<Response> {
-    const path = new URL(r.url).pathname
+    const { pathname: path, search } = new URL(r.url)
+    // Ichor uses one TerraScale origin for OAuth, documents and object storage.
+    if (!path.startsWith("/oauth/")) return fetch(new Request(new URL(path + search, fakeStoreUrl), r))
     if (path === "/oauth/userinfo") {
       return Response.json({ sub: "guest-files-1", email: "guest@example.com", email_verified: true, name: "Guest" })
     }
@@ -147,6 +150,7 @@ const legacySvgBytes = enc.encode('<svg xmlns="http://www.w3.org/2000/svg"><scri
 const legacyHtmlBytes = enc.encode('<!doctype html><html><body><script>alert("legacy-html")</script></body></html>')
 
 const ichor = await startIchor({
+  beforeStart: (_, ts) => { fakeStoreUrl = ts.url },
   docs: [
     {
       kind: "project",

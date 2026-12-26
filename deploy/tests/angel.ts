@@ -83,6 +83,11 @@ const ALLOWED: readonly Allowed[] = [
     reason: "git merge script uses local temporary branch name judge",
   },
   {
+    file: "src/angel-review.ts",
+    match: t => t === "-judge-flash-",
+    reason: "Flash review branch suffix keeps the internal cleanup prefix",
+  },
+  {
     file: "src/engine/judging.ts",
     match: t => t === "-judge-",
     reason: "branch naming keeps ichor/qN-judge-N",

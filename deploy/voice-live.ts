@@ -9,10 +9,17 @@
  * Usage:
  *   bun deploy/voice-live.ts [--sound-model antigravity/gemini-4-neon] [--words-model claudeAgent/claude-opus-5-6]
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { homedir, userInfo } from "node:os"
 import { join } from "node:path"
-import { assertLiveComparison, judgeLiveDelivery, liveCandidates, selectLiveModel } from "./voice/live-models.ts"
+import { assertLiveComparison, assertLiveDeliveryRoute, judgeLiveDelivery, liveCandidates, selectLiveModel } from "./voice/live-models.ts"
+import {
+  formatPreflightFailure,
+  parseVoiceLiveArgs,
+  resolveVoiceLiveEnv,
+  runVoiceLivePreflight,
+  type VoiceLiveRecordingSpec,
+} from "./voice-live-preflight.ts"
 import { hide } from "../src/secret.ts"
 import type { Server } from "../src/types.ts"
 
@@ -20,30 +27,48 @@ const realHome = (() => {
   try { return userInfo().homedir } catch { return homedir() }
 })()
 const homes = [...new Set([homedir(), realHome])]
-const hasT3Runtime = (dir: string) => existsSync(join(dir, "userdata", "server-runtime.json"))
+let args
+try {
+  args = parseVoiceLiveArgs(process.argv.slice(2))
+} catch (e) {
+  console.error(`${e instanceof Error ? e.message : String(e)}\nUsage: bun deploy/voice-live.ts [--sound-model provider/model] [--words-model provider/model]`)
+  process.exit(1)
+}
+if (args.help) {
+  console.log("Usage: bun deploy/voice-live.ts [--sound-model provider/model] [--words-model provider/model]")
+  process.exit(0)
+}
+
+const RECORDINGS: readonly VoiceLiveRecordingSpec[] = [
+  { id: "live-en", path: join(import.meta.dir, "voice", "live-en.wav"), label: "English test" },
+  { id: "live-pt", path: join(import.meta.dir, "voice", "live-pt.wav"), label: "Portuguese test" },
+  { id: "hearing-probe", path: join(import.meta.dir, "..", "src", "hearing-probe.wav"), label: "hearing probe", require16kMono: true },
+]
 
 // Re-exec with an explicit OS environment so child shells (`bash -lc`) and `t3` see the real running T3 Code home
 // and speech config even when the proof runner isolates HOME to an empty temporary directory, while Ichor's store
 // stays completely isolated inside a throwaway directory.
 if (process.env.ICHOR_VOICE_LIVE_RUN !== "1") {
+  const resolved = resolveVoiceLiveEnv(process.env, homes, realHome, homedir())
+  const preflight = runVoiceLivePreflight({
+    args,
+    env: resolved.speechFile !== undefined && process.env.SPEECH === undefined && process.env.SPEECH_FILE === undefined
+      ? { ...process.env, SPEECH_FILE: resolved.speechFile }
+      : process.env,
+    homes,
+    t3Home: resolved.t3Home,
+    recordings: RECORDINGS,
+  })
+  if (!preflight.ok) {
+    console.error(formatPreflightFailure(preflight.problems))
+    process.exit(1)
+  }
+
   // The proof runner mounts a private /tmp. The separate T3 server must also
   // be able to fetch bare.git when it provisions a worktree.
   const work = mkdtempSync(join(homedir(), "ichor-voice-live-"))
   const ichorHome = join(work, "ichor")
   mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
-
-  const curT3 = join(homedir(), ".t3")
-  const realT3 = join(realHome, ".t3")
-  const useRealHome = !process.env.T3CODE_HOME && !hasT3Runtime(curT3) && hasT3Runtime(realT3)
-  const t3Home = process.env.T3CODE_HOME ?? (useRealHome ? realT3 : curT3)
-
-  let speechFile = process.env.SPEECH_FILE
-  if (!process.env.SPEECH && !speechFile) {
-    for (const h of homes) {
-      const f = join(h, ".config", "ichor", "speech.json")
-      if (existsSync(f)) { speechFile = f; break }
-    }
-  }
 
   const childEnv: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
@@ -55,9 +80,9 @@ if (process.env.ICHOR_VOICE_LIVE_RUN !== "1") {
   childEnv.ICHOR_EMPTY = "1"
   delete childEnv.TS_KEY
   delete childEnv.TS_KEY_FILE
-  childEnv.T3CODE_HOME = t3Home
-  if (useRealHome) childEnv.HOME = realHome
-  if (speechFile) childEnv.SPEECH_FILE = speechFile
+  childEnv.T3CODE_HOME = resolved.t3Home
+  if (resolved.useRealHome) childEnv.HOME = realHome
+  if (resolved.speechFile !== undefined) childEnv.SPEECH_FILE = resolved.speechFile
 
   const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], {
     cwd: process.cwd(),
@@ -70,29 +95,27 @@ if (process.env.ICHOR_VOICE_LIVE_RUN !== "1") {
   process.exit(code)
 }
 
-function parseArgs(argv: string[]) {
-  let soundModel = "antigravity/gemini-4-neon"
-  let wordsModel = "claudeAgent/claude-opus-5-6"
-  let soundModelExplicit = false
-  let wordsModelExplicit = false
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!
-    const next = () => {
-      if (i + 1 >= argv.length) throw new Error(`Missing value for ${a}`)
-      return argv[++i]!
-    }
-    if (a === "--sound-model") { soundModel = next(); soundModelExplicit = true }
-    else if (a === "--words-model") { wordsModel = next(); wordsModelExplicit = true }
-    else if (a === "-h" || a === "--help") {
-      console.log("Usage: bun deploy/voice-live.ts [--sound-model provider/model] [--words-model provider/model]")
-      process.exit(0)
-    }
-  }
-  return { soundModel, wordsModel, soundModelExplicit, wordsModelExplicit }
+const work = process.env.ICHOR_VOICE_LIVE_WORK?.trim()
+if (!work || !existsSync(work)) {
+  console.error(formatPreflightFailure(["ICHOR_VOICE_LIVE_WORK is missing or does not exist."]))
+  process.exit(1)
+}
+const effectiveT3Home = process.env.T3CODE_HOME !== undefined
+  ? process.env.T3CODE_HOME
+  : join(homedir(), ".t3")
+const preflight = runVoiceLivePreflight({
+  args,
+  env: process.env,
+  homes,
+  t3Home: effectiveT3Home,
+  recordings: RECORDINGS,
+  requireEmptyEnv: true,
+})
+if (!preflight.ok) {
+  console.error(formatPreflightFailure(preflight.problems))
+  process.exit(1)
 }
 
-const args = parseArgs(process.argv.slice(2))
-const work = process.env.ICHOR_VOICE_LIVE_WORK!
 const { openStore, save } = await import("../src/store.ts")
 const { keep } = await import("../src/media.ts")
 const { speech, transcribe, VoiceRetryError } = await import("../src/speech.ts")
@@ -127,7 +150,7 @@ async function waitDone(run: { server: string; thread: string; link: string; mod
   const end = Date.now() + timeoutMs
   while (Date.now() < end) {
     const l = await t3.look(run)
-    if (limitHit(l)) return null
+    if (limitHit(l, run.model)) return null
     if (l.state === "done") return l.text.replace(/\s+/g, " ").trim()
     if (l.state === "failed") return `FAILED: ${l.why ?? "unknown"}`
     await Bun.sleep(1_500)
@@ -180,11 +203,6 @@ try {
     },
   })
 
-  // Verify running T3 Code server, read cache flags, and run real hearing probes for both models
-  const effectiveT3Home = process.env.T3CODE_HOME ?? join(homedir(), ".t3")
-  if (!hasT3Runtime(effectiveT3Home)) {
-    throw new Error(`Sound and words not proven. No running T3 Code server found at ${effectiveT3Home}; deploy/voice-live.ts requires a running T3 Code server.`)
-  }
   // Register the shared project before the first sound and words deliveries race to add it.
   await t3.ready(server, proj)
   const { refreshModels } = await import("../src/catalog.ts")
@@ -192,12 +210,13 @@ try {
   const candidates = (preferred: string, explicit: boolean, sound: boolean) =>
     liveCandidates(preferred, explicit, sound, !!process.env.ICHOR_RENTED, catalog, cache.flags, key => makerHearing(key)?.yes)
 
+  const probeBytes = preflight.recordings.get("hearing-probe")!.bytes
   async function probe(model: string) {
-    let result = await probeModel(server!, model, { force: true })
+    let result = await probeModel(server!, model, { force: true, wavBytes: probeBytes })
     if (result.real === "unknown" && /reach server|did not answer|too long/i.test(result.why ?? "")) {
       console.log(`${model}: ${result.why}. Retrying once in 2 seconds.`)
       await Bun.sleep(2_000)
-      result = await probeModel(server!, model, { force: true, timeoutMs: 30_000 })
+      result = await probeModel(server!, model, { force: true, wavBytes: probeBytes })
     }
     console.log(`${model}: ${result.real} (${result.ms ?? "-"} ms, ${result.why ?? "-"})`)
     return result
@@ -205,7 +224,8 @@ try {
 
   const soundModel = await selectLiveModel(candidates(args.soundModel, args.soundModelExplicit, true), "heard", probe)
   const wordsModel = await selectLiveModel(candidates(args.wordsModel, args.wordsModelExplicit, false), "not", probe)
-  const fixtures = CASES.map(c => ({ ...c, bytes: readFileSync(join(import.meta.dir, "voice", c.id + ".wav")) }))
+  const fixtures = CASES.map(c => ({ ...c, bytes: preflight.recordings.get(c.id)!.bytes }))
+  let branchSeq = 0
 
   async function deliver(c: typeof fixtures[number], way: "sound" | "words", round: number): Promise<boolean> {
     const sound = way === "sound"
@@ -237,9 +257,7 @@ try {
           noteText: "",
           directSound: { decideSound, getHearing, scheduleProbe },
         })
-        if (brought.attachments.length !== (sound ? 1 : 0) || brought.went[0]?.way !== way) {
-          throw new Error(brought.went[0]?.why ?? "Missing delivery route")
-        }
+        assertLiveDeliveryRoute(brought, way)
         const source = sound ? "Attached files:" : c.lang === "pt"
           ? "Use a transcrição abaixo como fonte." : "Use the transcript below as your source."
         const start = Date.now()
@@ -247,7 +265,7 @@ try {
           title: `[VOICE-LIVE][${round}][${way}][${c.lang}]`,
           model,
           base: "origin/main",
-          branch: `ichor/vl-${way}-${c.lang}-${start.toString(36)}`,
+          branch: `ichor/vl-${round}-${way}-${c.lang}-${start.toString(36)}-${++branchSeq}`,
           message: `${c.question}\n\n${source}\n${brought.text}`,
           sound: sound ? {
             attachments: brought.attachments,

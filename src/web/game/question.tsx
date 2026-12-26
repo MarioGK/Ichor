@@ -24,7 +24,7 @@ function recommendedChoice(part: QuestionPart) {
 }
 
 function ChoiceLabel({ choice, recommended }: { choice: string; recommended: boolean }) {
-  const label = recommended ? choice.replace(RECOMMENDATION_SUFFIX, "") || choice : choice
+  const label = choice.replace(RECOMMENDATION_SUFFIX, "") || choice
   return <>
     {recommended && <span className="gask-recommended">Recommended</span>}
     {label}
@@ -323,7 +323,9 @@ export const QuestionCard = memo(function QuestionCard({
       }]
   const multiPart = !isFallbackKind && !isSecret && parts.length > 1
   const singlePart = parts[0]!
-  const recommended = question.kind === "asked" && !isSecret ? recommendedChoice(singlePart) : undefined
+  const canRecommend = question.kind === "asked" && !isSecret
+    && (question.about === "other" || question.about === "unknown")
+  const recommended = canRecommend ? recommendedChoice(singlePart) : undefined
   const hasAnyChoices = parts.some(p => p.choices.length > 0)
   const headingWho = asker ?? (isFallbackKind
     ? who
@@ -536,7 +538,7 @@ export const QuestionCard = memo(function QuestionCard({
             <ol className="gask-parts">
               {parts.map((part, i) => {
                 const picked = picks[i] ?? []
-                const recommended = recommendedChoice(part)
+                const recommended = canRecommend ? recommendedChoice(part) : undefined
                 return (
                   <li key={i} className="gask-part">
                     <p className="gask-text">

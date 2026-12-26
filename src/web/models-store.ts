@@ -125,7 +125,7 @@ function onVisible() {
   }
 }
 
-async function loadModels(): Promise<void> {
+export async function loadModels(): Promise<void> {
   if (typeof window === "undefined" || typeof fetch === "undefined") return
   if (inflight) return inflight
   const run = (async () => {

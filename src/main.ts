@@ -1,10 +1,11 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { allOrders } from "./orders.ts"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
+import { pinAngelModels } from "./angel-model.ts"
 import * as add from "./add.ts"
 import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
 import { forOwnerApi } from "./owner-view.ts"
@@ -55,7 +56,7 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, get, home, listen, openStore, save, settled, state } from "./store.ts"
+import { all, automationPaused, get, listen, manualOnly, openStore, save, settled, state } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -70,10 +71,8 @@ const liveNow = () => {
 const dev = !!process.env.ICHOR_DEV
 const devHtml = dev ? (await import("./web/index.html")).default : undefined
 const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
-// Read once at startup. A deployment must respect an operator's pause across restarts.
-const automationPaused = existsSync(`${home}/automation-paused`)
 const pausedNotice = "Ichor is paused. You can look at existing work, but new changes cannot be saved."
-const pausedReads = new Set(["older", "search", "look", "push.look", "typing", "news", "feast"])
+const pageSignals = new Set(["look", "push.look", "typing", "news", "feast"])
 let ready = false, stopping = false
 
 // --- The page, and the headers of every answer ---
@@ -273,6 +272,9 @@ const route = <K extends string = never>(fn: Handler<K>) => async (r: ParamReq<K
 }
 const readRoute = <K extends string = never>(fn: Handler<K>) => ({ GET: route(fn), HEAD: route(fn) })
 const readyOnly = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx => ready ? fn(ctx) : starting()
+// Some GET requests open worker sockets, issue credentials, contact providers or modify checkouts.
+const activeOnly = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx =>
+  automationPaused ? wrong(503, pausedNotice) : ready ? fn(ctx) : starting()
 const withOrigin = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx => ours(ctx.r) ? fn(ctx) : wrong(403, "Wrong origin.")
 const withOptOrigin = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx => ctx.r.headers.has("origin") && !ours(ctx.r) ? wrong(403, "Wrong origin.") : fn(ctx)
 const withSession = <K extends string = never>(fn: (ctx: Ctx<K>, me: Me) => Response | undefined | Promise<Response | undefined>): Handler<K> => ctx => {
@@ -321,7 +323,7 @@ function staticOrPage(ctx: Ctx): Response | Promise<Response> {
 }
 
 // A resumed transfer uses its own URL for status, bytes, finalization and cancellation.
-const uploadParts = route(readyOnly(ctx => {
+const uploadParts = route(activeOnly(ctx => {
   if ((!ctx.reads || ctx.r.headers.has("origin")) && !ours(ctx.r)) return wrong(403, "Wrong origin.")
   const me = session(ctx.r)
   return me ? parts(ctx.r, me, { stopping, timeout: sec => ctx.s.timeout(ctx.r, sec) }) : wrong(401, "Sign in first.")
@@ -336,7 +338,7 @@ const server = Bun.serve<Socket>({
   routes: {
     // In development Bun serves the page itself, with hot reload.
     ...(devHtml && { "/": devHtml }),
-    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), ...(automationPaused && { automationPaused }), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
+    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), ...(automationPaused && { automationPaused }), ...(manualOnly && { manualOnly }), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
     "/share": { POST: route(() => new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })) },
     "/live": route(readyOnly(({ r, url, s }) => {
       const me = session(r)
@@ -360,13 +362,13 @@ const server = Bun.serve<Socket>({
     })),
     // Links that let in whoever had them are gone. People come in by their address.
     "/join/:code": readRoute(readyOnly(({ ip }) => hurried("join", ip) ? slow() : sorry(404, "Invitation links are not used any more. Ask the owner to add your email address."))),
-    "/push/:rest": route(readyOnly<"rest">(({ r, params }) => push.route(r, params.rest, ours(r), stopping))),
-    "/add/:rest": route(readyOnly<"rest">(({ r, s, params }) => (s.timeout(r, 90), add.route(r, params.rest, ours(r), stopping, setProject)))),
-    "/github/:rest": route(readyOnly<"rest">(({ r, url, s, ip, params }) => (s.timeout(r, 60), githubApp.route(r, url, params.rest, ours(r), stopping, ip)))),
+    "/push/:rest": route(activeOnly<"rest">(({ r, params }) => push.route(r, params.rest, ours(r), stopping))),
+    "/add/:rest": route(activeOnly<"rest">(({ r, s, params }) => (s.timeout(r, 90), add.route(r, params.rest, ours(r), stopping, setProject)))),
+    "/github/:rest": route(activeOnly<"rest">(({ r, url, s, ip, params }) => (s.timeout(r, 60), githubApp.route(r, url, params.rest, ours(r), stopping, ip)))),
     "/about": route(readyOnly(({ r }) => aboutIchor(r, "") ?? notFound())),
     "/about/:rest": route(readyOnly<"rest">(({ r, params }) => aboutIchor(r, params.rest) ?? notFound())),
-    "/quota": route(ctx => ctx.reads && ctx.r.headers.get("accept")?.includes("text/html") ? page(ctx.r) : ready ? quota.route(ctx.r, "", ours(ctx.r), stopping, origin || ctx.url.origin) : starting()),
-    "/quota/:rest": route(readyOnly<"rest">(({ r, url, params }) => quota.route(r, params.rest, ours(r), stopping, origin || url.origin))),
+    "/quota": route(ctx => ctx.reads && ctx.r.headers.get("accept")?.includes("text/html") ? page(ctx.r) : automationPaused ? wrong(503, pausedNotice) : ready ? quota.route(ctx.r, "", ours(ctx.r), stopping, origin || ctx.url.origin) : starting()),
+    "/quota/:rest": route(activeOnly<"rest">(({ r, url, params }) => quota.route(r, params.rest, ours(r), stopping, origin || url.origin))),
     "/voice": route(readyOnly(async ({ r, url, s }) => await voice.route(r, url, ours(r), sec => s.timeout(r, sec)) ?? missing())),
     "/voice/:rest": route(readyOnly(async ({ r, url, s }) => await voice.route(r, url, ours(r), sec => s.timeout(r, sec)) ?? missing())),
     "/media": { POST: route(readyOnly(withOrigin(withSession(notStopping(async ({ r, url, s }, me) => {
@@ -430,13 +432,13 @@ const server = Bun.serve<Socket>({
     }))))) },
     "/report": { POST: route(readyOnly(({ r }) => readReport(r, ours(r)))) },
     // Rented machines, with tokens of their own and no session.
-    "/relay": route(readyOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
-    "/relay/*": route(readyOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
-    "/agent/*": route(readyOnly(({ r, url, peer, ip, s }) => agents.route(r, url, peer, ip, data => s.upgrade(r, { data }), stopping))),
+    "/relay": route(activeOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
+    "/relay/*": route(activeOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
+    "/agent/*": route(activeOnly(({ r, url, peer, ip, s }) => agents.route(r, url, peer, ip, data => s.upgrade(r, { data }), stopping))),
     "/agents": { GET: route(readyOnly(withSession(({ r, url }, me) => agentsRoute(r, url, me)))) },
     "/agents/*": { GET: route(readyOnly(withSession(({ r, url }, me) => agentsRoute(r, url, me)))) },
-    "/changes": route(readyOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
-    "/changes/*": route(readyOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
+    "/changes": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
+    "/changes/*": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/api/state": { GET: route(apiRoute((_, p) => Response.json(stateOf(p)))) },
     "/api/history": { GET: route(apiRoute((_, p) => {
       const qs = all("quest"), ts = all("task")
@@ -510,6 +512,7 @@ const server = Bun.serve<Socket>({
       const skillsWaiting = me.owner ? skills.waiting() : undefined
       ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), ...(skillsWaiting !== undefined && { skillsWaiting }), speech: speech() }), true)
       joined.greet()
+      if (automationPaused) return
       const deaf = hearGods(me, send), blind = hearQuota(me, send), own = hearOwn(me, send)
       ws.data.off = () => { deaf(); blind(); own(); joined.off() }
     },
@@ -532,7 +535,11 @@ const server = Bun.serve<Socket>({
         // The session with which Ichor tries its own page can only look.
         if (me.trying && order !== "older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
-        if (automationPaused && !pausedReads.has(order)) no(pausedNotice)
+        if (automationPaused && order !== "older" && order !== "search") {
+          // Devices send these automatically when a page opens. Never acknowledge an unsaved change.
+          if (!ack && pageSignals.has(order)) return
+          no(pausedNotice)
+        }
         // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const ownerActions = new Set<OwnerActionKind>(["answer", "say", "memory.add", "memory.forget", "home.save", "home.takeBack"])
@@ -619,10 +626,11 @@ process.on("SIGTERM", stop)
 process.on("SIGINT", stop)
 
 await openStore()
-restoreLoads()
+if (!automationPaused) restoreLoads()
 agents.onStart()
 checkOwner()
 if (!automationPaused) {
+  if (!process.env.ICHOR_EMPTY) pinAngelModels()
   moveRooms()
   moveProofs()
   await push.start()
@@ -641,11 +649,11 @@ if (!automationPaused) {
   }
 }
 ready = true
-void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (automationPaused) {
   console.log("Ichor automation paused. Background work is disabled.")
 } else {
+  void noteVersion(version).catch(e => console.error("Version:", e))
   listenToGods()
   hearMain()
   if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
@@ -655,6 +663,7 @@ if (automationPaused) {
   if (!process.env.ICHOR_EMPTY) {
     care()
     // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-    for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+    const automaticJobs = manualOnly ? [] : [habits, schedules]
+    for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, logos, watchCatalog, agentsLoop, () => skills.skillsLoop(), ...automaticJobs]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
   }
 }

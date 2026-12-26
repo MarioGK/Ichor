@@ -430,3 +430,11 @@
 
 /* A long place or name wraps instead of widening the results. */
 .sr-hit-meta > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal }
+
+/* Search dialog "Add a workspace" action row */
+
+.search-add-row {
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--seam);
+  padding-top: var(--space-2);
+}

@@ -10,6 +10,7 @@ if (!chromeBin) {
 }
 
 const { project, leaders, quests, tasks } = madeUpWorld({ cities: 7, quests: 42 })
+const delivered = quests.filter(quest => quest.state === "delivered").length
 const app = await startIchor({
   docs: [
     { kind: "project", id: project.id, doc: project },
@@ -57,10 +58,19 @@ try {
         const pane = ${query(".atlas-growth")}
         const progress = pane.querySelector("progress")
         const cities = pane.querySelectorAll(".atlas-growth-cities li")
-        return progress.value > 0 && progress.value < progress.max
-          && cities.length === 7 && document.documentElement.scrollWidth <= innerWidth
-          && pane.scrollWidth <= pane.clientWidth
-      })()`), `Growth must show the next level and seven city levels at ${width}px with no overflow`)
+        const matchingCityLevels = [...cities].every(city => {
+          const name = city.querySelector("strong").textContent
+          const label = city.querySelector("span").textContent
+          return [...document.querySelectorAll("button.atlas-city")].some(pin =>
+            pin.ariaLabel.startsWith(name + ".") && pin.ariaLabel.endsWith(label + ".")
+            && label === "Level " + pin.dataset.stage)
+        })
+        return progress.value === ${delivered} && progress.max === 15
+          && pane.querySelector("summary").textContent.includes("Map level 2")
+          && pane.querySelector("label").textContent.includes("${delivered}/15 deliveries")
+          && cities.length === 7 && matchingCityLevels
+          && document.documentElement.scrollWidth <= innerWidth && pane.scrollWidth <= pane.clientWidth
+      })()`), `Growth must show eight of fifteen deliveries to level 3 and seven matching city levels at ${width}px with no overflow`)
       const next = '.atlas-growth-options button[aria-pressed="false"]'
       const selection = await page.eval<string>(`${query(next)}.innerText`)
       await activate(page, next, touch)

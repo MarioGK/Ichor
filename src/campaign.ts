@@ -7,7 +7,7 @@ import { makesNone } from "./leftovers.ts"
 import { hide } from "./secret.ts"
 import type { Quest, QuestState } from "./types.ts"
 
-export const PARTS_MOST = 3
+export const PARTS_MOST = 4
 export const FILES_MOST = 15
 export const SPLIT_MIN = 2
 export const SPLIT_MAX = 5
@@ -86,13 +86,21 @@ export function isAutomatedQuest(q: Partial<Pick<Quest, "title" | "part" | "faul
   return makesNone({ title: q.title ?? "", part: q.part }) || Boolean(q.fault) || isRestTitle(q.title)
 }
 
+export const singleQuest = (text: string) => /\b(?:one (?:single )?quest|single quest|uma (?:unica |única )?quest|do not split|don't split|não divida)\b/i.test(text)
+
+/** Count the current quest as the first part and reuse any parts saved before a restart. */
+export function splitLimit(id: string, siblings: readonly Pick<Quest, "part">[]): number {
+  return Math.max(1, SPLIT_MAX - siblings.filter(s => s.part?.from !== id).length)
+}
+
 /** A quest may be cut only during first planning (no done tasks, not replanned), never when automated, a rest follow-up, or already cut. */
 export function canCut(
-  q: Pick<Quest, "part" | "replanned"> & Partial<Pick<Quest, "title" | "fault">> & { rest?: { quest?: number; pageOnly?: boolean }; isRest?: boolean },
+  q: Pick<Quest, "part" | "replanned"> & Partial<Pick<Quest, "title" | "fault" | "words">> & { rest?: { quest?: number; pageOnly?: boolean }; isRest?: boolean },
   doneCount = 0,
 ): boolean {
   // Collected leftovers, automated repairs/faults, rest follow-ups, and already-cut quests must not split into more quests.
   return !isAutomatedQuest(q)
+    && !q.words?.some(singleQuest)
     && !q.isRest
     && !q.part
     && !q.replanned
@@ -127,14 +135,14 @@ export type SplitResult =
   | { ok: false; problems: string[] }
 
 /** Validates and cleans a Leader's cut answer. Drops non-earlier `after` refs so cycles are impossible. */
-export function readSplit(raw: { campaign?: unknown; split?: unknown } | undefined, fallbackName = ""): SplitResult {
+export function readSplit(raw: { campaign?: unknown; split?: unknown } | undefined, fallbackName = "", limit: number = SPLIT_MAX): SplitResult {
   if (!raw || !Array.isArray(raw.split)) {
-    return { ok: false, problems: [`split: must be a list of ${SPLIT_MIN} to ${SPLIT_MAX} parts`] }
+    return { ok: false, problems: [`split: must be a list of ${SPLIT_MIN} to ${limit} parts`] }
   }
   const entries = raw.split
   const problems: string[] = []
-  if (entries.length < SPLIT_MIN || entries.length > SPLIT_MAX) {
-    problems.push(`split: ${entries.length} ${entries.length === 1 ? "part" : "parts"}, need ${SPLIT_MIN} to ${SPLIT_MAX}`)
+  if (entries.length < SPLIT_MIN || entries.length > limit) {
+    problems.push(`split: ${entries.length} ${entries.length === 1 ? "part" : "parts"}, need ${SPLIT_MIN} to ${limit}`)
   }
 
   const parts: SplitPart[] = []

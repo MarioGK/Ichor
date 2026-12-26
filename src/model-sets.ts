@@ -12,7 +12,7 @@ export const BALANCED: Record<Tier, string> = {
   god: "claudeAgent/claude-opus-5-6:medium",
   leader: "claudeAgent/claude-opus-5-6:high",
   party: "claudeAgent/claude-opus-5-6:medium",
-  judge: "claudeAgent/claude-opus-5-6:high",
+  judge: FLASH_ANGEL,
   helper: "claudeAgent/claude-haiku-5-5:low",
 }
 
@@ -111,7 +111,7 @@ function pickLevel(levels: readonly string[], wanted: string): string | undefine
 
 type TierSpec = { families: readonly Family[]; level: string }
 
-const SET_SPECS: readonly { id: SetId; name: string; about: string; tiers: Record<Tier, TierSpec> }[] = [
+const SET_SPECS: readonly { id: SetId; name: string; about: string; tiers: Record<Exclude<Tier, "judge">, TierSpec> }[] = [
   {
     id: "balanced",
     name: "Balanced",
@@ -120,31 +120,28 @@ const SET_SPECS: readonly { id: SetId; name: string; about: string; tiers: Recor
       god: { families: ["opus", "gemini-neon", "gpt-sol", "sonnet", "gpt-astra", "fable", "glm", "deepseek-pro", "gpt-terra", "gemini-helium", "gemini-hydrogen"], level: "medium" },
       leader: { families: ["opus", "fable", "gpt-astra", "gemini-neon", "gpt-sol", "sonnet", "glm", "deepseek-pro", "gpt-terra"], level: "high" },
       party: { families: ["opus", "gemini-neon", "sonnet", "gpt-sol", "gpt-astra", "glm", "gpt-terra", "deepseek-pro", "gemini-helium", "gemini-hydrogen"], level: "medium" },
-      judge: { families: ["opus", "fable", "gpt-astra", "gemini-neon", "gpt-sol", "sonnet", "glm", "deepseek-pro"], level: "high" },
       helper: { families: ["haiku", "gemini-helium", "gpt-luna", "glm-flash", "deepseek-flash", "gemini-hydrogen", "sonnet", "gpt-terra"], level: "low" },
     },
   },
   {
     id: "best",
     name: "Best",
-    about: "Strongest available models, with high thinking for Leader and Angel.",
+    about: "Strongest available models, with high thinking for Leaders.",
     tiers: {
       god: { families: ["fable", "opus", "gpt-astra", "gemini-neon", "gpt-sol", "sonnet", "glm", "deepseek-pro"], level: "high" },
       leader: { families: ["fable", "opus", "gpt-astra", "gemini-neon", "gpt-sol", "sonnet", "glm", "deepseek-pro"], level: "max" },
       party: { families: ["fable", "opus", "gpt-astra", "gemini-neon", "gpt-sol", "sonnet", "glm", "deepseek-pro"], level: "high" },
-      judge: { families: ["fable", "opus", "gpt-astra", "gemini-neon", "gpt-sol", "sonnet", "glm", "deepseek-pro"], level: "max" },
       helper: { families: ["sonnet", "gemini-neon", "gpt-sol", "gpt-terra", "haiku", "gemini-helium", "glm-flash", "deepseek-flash", "gpt-luna"], level: "medium" },
     },
   },
   {
     id: "saving",
     name: "Saving",
-    about: "Light models for Party and Helpers while keeping a strong Angel.",
+    about: "Light models for Party and Helpers.",
     tiers: {
       god: { families: ["sonnet", "gemini-helium", "gpt-terra", "glm-flash", "deepseek-flash", "gemini-hydrogen", "haiku", "gpt-luna", "gemini-neon", "opus"], level: "low" },
       leader: { families: ["sonnet", "gemini-neon", "gpt-sol", "glm", "gpt-terra", "opus", "deepseek-pro", "gemini-helium"], level: "medium" },
       party: { families: ["gemini-helium", "glm-flash", "deepseek-flash", "sonnet", "gpt-terra", "haiku", "gpt-luna", "gemini-hydrogen", "gemini-neon", "glm"], level: "low" },
-      judge: { families: ["opus", "fable", "gpt-astra", "gemini-neon", "gpt-sol", "glm", "deepseek-pro", "sonnet"], level: "high" },
       helper: { families: ["haiku", "gemini-helium", "gpt-luna", "glm-flash", "deepseek-flash", "gemini-hydrogen", "gpt-terra", "sonnet"], level: "low" },
     },
   },
@@ -166,11 +163,15 @@ function pickForTier(byFamily: Map<Family, Pickable[]>, spec: TierSpec): string 
 /** Builds the three ready sets (Balanced, Best, Saving) using only models that are available. */
 export function sets(list: readonly Pickable[]): ModelSet[] {
   const byFamily = availableByFamily(list)
+  const hasFlash = list.some(m => m.key === FLASH_ANGEL && isThere(m))
   return SET_SPECS.map(spec => {
     const models: Partial<Record<Tier, string>> = {}
     for (const tier of TIERS) {
-      const chosen = tier === "judge" && list.some(m => m.key === FLASH_ANGEL && isThere(m))
-        ? FLASH_ANGEL : pickForTier(byFamily, spec.tiers[tier])
+      if (tier === "judge") {
+        if (hasFlash) models.judge = FLASH_ANGEL
+        continue
+      }
+      const chosen = pickForTier(byFamily, spec.tiers[tier])
       if (chosen) models[tier] = chosen
     }
     return { id: spec.id, name: spec.name, about: spec.about, models }
@@ -202,7 +203,7 @@ export function example(list: readonly Pickable[]): string {
 
   const parts: string[] = []
   if (hasNeon) parts.push("Gemini Neon builds: most tasks, pages and pictures, and reviews with fresh eyes.")
-  if (hasOpus) parts.push("Claude Opus plans, is the Angel, and takes what is hard or risky: the engine, saving, security, repairs that failed once.")
+  if (hasOpus) parts.push("Claude Opus plans and takes what is hard or risky: the engine, saving, security, repairs that failed once.")
   if (hasSonnet) parts.push(`Claude Sonnet tries out what ${hasNeon ? "Neon" : "others"} built and takes medium tasks.`)
   if (hasHaiku) parts.push("Claude Haiku only looks up and runs checks, never the last word.")
   parts.push("When one has reached its limit, take the next one that is free.")

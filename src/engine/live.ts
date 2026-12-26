@@ -5,7 +5,7 @@ import { probe } from "../going.ts"
 import * as liveTry from "../live-try.ts"
 import { apart as partAgain, bringBack, takeBack } from "../takeback.ts"
 import { trying } from "../tryout.ts"
-import { all, get, save } from "../store.ts"
+import { all, get, manualOnly, save } from "../store.ts"
 import { rememberRange } from "../undo.ts"
 import type { Project, Proof, Quest } from "../types.ts"
 import { tellChat } from "../waits.ts"
@@ -42,7 +42,7 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       if (!now || now.archived || !now.live) return
       const all_ = mates(now, commit)
       if (r?.hard.length) {
-        if (trying.own(now)) return await giveBack(now, all_, r.hard)
+        if (!manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
         for (const o of all_) stuck(o, liveTry.askBack(r.hard), "live", { broke: { saw: r.hard, at: Date.now() } })
         return
       }
@@ -184,6 +184,7 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
 
   // Ichor itself could not even start with it, twice, so the version before runs on.
   const never = trying.failed(curProj, now.commit ?? commit)
+  if (never && manualOnly) return stuck(now, never, "live")
   if (never) return void await giveBack(curProj, mates(curProj, now.commit), [never])
 
   goingState.set(q.id, { at: Date.now(), seen })

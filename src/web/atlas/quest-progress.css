@@ -52,6 +52,10 @@
   background: var(--live);
 }
 .atlas-focus[data-tone="wait"] .atlas-focus-track i { background: var(--wait); }
-@media (prefers-reduced-motion: no-preference) {
-  .atlas-focus:not([data-strength="none"]) .atlas-focus-track i { transition: transform var(--move); }
+.atlas-focus-track i { transition: transform var(--move); }
+.atlas-focus[data-strength="none"] .atlas-focus-track i,
+.atlas[data-hidden] .atlas-focus-track i { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .atlas-focus-track i { transition: none; }
 }

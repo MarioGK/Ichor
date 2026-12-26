@@ -278,6 +278,14 @@ function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): strin
   const plain = drawCard(mkQ({ parts: [{ text: "Which view?", choices: ["List", "Grid"] }] }))
   need(!plain.includes('class="gask-recommended"'), "Do not infer a recommendation from the order")
 
+  for (const about of ["money", "delete", "live"] as const) {
+    for (const parts of [parsed.parts, recovery!.parts]) {
+      const risk = drawCard(mkQ({ about, parts }))
+      need(!risk.includes('class="gask-recommended"'), `${about}: marked choices must not receive a recommendation`)
+      need(risk.includes('gask-choice') && !risk.includes('(Recommended)'), `${about}: choices must stay available to the owner`)
+    }
+  }
+
   const secret = parseAsk({ about: "keys", ask: [
     { question: "Enter the token", choices: ["Read it from Settings"], recommended: "Read it from Settings" },
   ] })

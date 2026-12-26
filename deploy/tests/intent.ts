@@ -44,7 +44,6 @@ try {
     }, run)
     assert.deepEqual(all("quest").map(o => o.title), ["Export", "CSV"], "Closed requests must stay closed across replays")
   }
-  const { postHeld } = await import("../../src/same.ts")
   for (const became of ["dropped", "answer"]) {
     const held = wish(p, { text: "Export a new CSV file" })
     const turn = { notes: [held.id], started: run.started, reads: 0, saveRetries: 0, done: {}, refused: [], asked: true,
@@ -52,7 +51,16 @@ try {
     apply(p, [held], { notes: [{ id: held.id, became, why: "No additional work." }], reply: "Understood." }, { ...run, turn })
     assert.equal(all("quest").length, 2, "A held request must respect a later " + became)
     assert.equal(get("message", held.id)?.became?.kind, became)
-    assert.deepEqual(postHeld(p, turn), [], "Restart must not post a settled request")
+  }
+  // A reply to one request says nothing about a possible duplicate in the same turn.
+  {
+    const held = wish(p, { text: "Export a new CSV file" })
+    const other = wish(p, { text: "Where can I find downloads?" })
+    const turn = { notes: [held.id, other.id], started: run.started, reads: 0, saveRetries: 0, done: {}, refused: [], asked: true,
+      held: [{ title: "New file", goal: held.text, words: [held.text], notes: [held.id], near: 2 }] }
+    apply(p, [held, other], { notes: [{ id: other.id, became: "answer" }], reply: "In Downloads." }, { ...run, turn })
+    assert.equal(all("quest").length, 2, "An unrelated answer must not post a held duplicate")
+    assert.equal(get("message", held.id)?.note, "open")
   }
   const multi = wish(p, { text: "Add XLSX and pause quest 2" })
   apply(p, [multi], { notes: [{ id: multi.id, became: "quest" }],
@@ -74,5 +82,23 @@ try {
   act(q, "later")
   act(q, "later")
   assert.equal(all("quest").length, 4)
+  const header = wish(p, { text: "Repair the login header alignment" })
+  apply(p, [header], { notes: [{ id: header.id, became: "quest" }],
+    quests: [{ title: "Repair header alignment", goal: header.text, notes: [header.id] }] }, run)
+  const original = all("quest").find(q => q.title === "Repair header alignment")!
+  const retry = { ...run, turn: { notes: [header.id], started: run.started, reads: 1, saveRetries: 0,
+    done: { quests: [{ n: original.n, title: original.title, notes: [header.id] }] }, refused: [] } }
+  apply(p, [header], { notes: [{ id: header.id, became: "quest" }],
+    quests: [{ title: "login", goal: "Change login", notes: [header.id] }] }, retry)
+  assert.equal(all("quest").length, 5, "A word from a closed note cannot authorize a replay")
+  const pair = wish(p, { text: "Save a draft and send a receipt" })
+  apply(p, [pair], { notes: [{ id: pair.id, became: "quest" }],
+    quests: [{ title: "Save a draft", goal: "Save a draft", notes: [pair.id] }] }, run)
+  const draft = all("quest").find(q => q.title === "Save a draft")!
+  const continued = { ...run, turn: { notes: [pair.id], started: run.started, reads: 1, saveRetries: 0,
+    done: { quests: [{ n: draft.n, title: draft.title, notes: [pair.id] }] }, refused: [] } }
+  apply(p, [pair], { notes: [{ id: pair.id, became: "quest" }],
+    quests: [{ title: "Send a receipt", goal: "Send a receipt", notes: [pair.id] }] }, continued)
+  assert.equal(all("quest").filter(q => q.title === "Send a receipt").length, 1, "Keep distinct explicit requests")
   console.log("No unsolicited quests. One explicit follow-up. Status answered without a model.")
 } finally { rmSync(home, { recursive: true, force: true }) }

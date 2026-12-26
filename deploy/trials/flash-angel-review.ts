@@ -1,3 +1,4 @@
+import { pinAngelModels } from "../../src/angel-model.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
@@ -15,7 +16,10 @@ await scenario("Flash Angel skips unsupported rejection and repairs a verified b
     },
   }
   await catalogMod.refreshModels()
-  const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL }, rule: "only", servers: ["alpha"] })
+  const legacy = c.project({ models: { ...defaultModels }, allowed: { judge: [defaultModels.party] }, rule: "only", servers: ["alpha"] })
+  pinAngelModels()
+  const p = c.store.get("project", legacy.id)!
+  need(p.models.judge === FLASH_ANGEL && !p.allowed?.judge?.length, "The existing workspace must pin Flash before dispatch.")
   let reviews = 0, repairs = 0
   c.agent(byRole({
     leader: json({
@@ -49,7 +53,6 @@ await scenario("Flash Angel skips unsupported rejection and repairs a verified b
       need(t.message.includes("Recheck the prior blockers"), "The follow-up should focus on the verified failure.")
       return json({
         passed: true, evidence: ["hello.txt reads Hello."],
-        asked: [{ of: 1, there: true, saw: "Hello. is written." }],
         findings: [{ text: "An optional follow-up could offer a translated greeting.", stops: "later" }],
       })
     },

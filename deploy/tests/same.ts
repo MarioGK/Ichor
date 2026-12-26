@@ -31,6 +31,7 @@ try {
   const same = await import(join(tree, "src/same.ts")) as typeof import("../../src/same.ts")
   const prompts = await import(join(tree, "src/prompts.ts")) as typeof import("../../src/prompts.ts")
   const { QuestPageView } = await import(join(tree, "src/web/game/quest.tsx")) as typeof import("../../src/web/game/quest.tsx")
+  const { orders: retryOrders } = await import(join(tree, "src/orders/note-retry.ts")) as typeof import("../../src/orders/note-retry.ts")
   const { all, get, save } = store
 
   const readyHomes = (await import(join(tree, "src/private-store.ts"))).privateTable("gods_home_ready")
@@ -200,6 +201,88 @@ try {
     need(!third.sent[0]!.includes(prompts.GOD) && third.sent[0]!.includes("Same rules"), "The rules come more than once.")
     need(get("project", p.id)!.god!.thread === thread && ![...second.sent, ...third.sent].some(m => m.includes("SECRET-OF-OTHER")), "It lost its thread, or saw another God's quest.")
   }
+  // Failed clarification keeps the note open and failed (no silent duplicate), and Try again recovers it.
+  {
+    const p = project(), q = quest(p, ...INBOX)
+    readyHomes.set(`beta-gods ${p.id}`, { at: Date.now() })
+    beat()
+    const m = god.wish(p, { text: "one inbox for all questions", by: "owner" })
+    const twin = (a: string) => ({ title: "Answer all questions in an inbox", goal: 'The owner\'s words: "one inbox for all questions".', notes: [a] })
+    const tag = m.id.slice(-6)
+    let calls = 0
+    const callCount = () => calls
+    ;(globalThis as { agent?: unknown }).agent = async () => {
+      calls++
+      if (calls === 1) return `\`\`\`json\n${JSON.stringify({ reply: "New quest.", notes: [{ id: tag, became: "quest" }], quests: [twin(tag)] })}\n\`\`\``
+      if (calls <= 4) return "not valid json"
+      return `\`\`\`json\n${JSON.stringify({ reply: `Quest ${q.n} already covers this.`, notes: [{ id: tag, became: "same", quest: q.n }] })}\n\`\`\``
+    }
+    for (let i = 0; i < 400 && (callCount() < 4 || get("project", p.id)!.reading?.length || get("project", p.id)!.turns); i++) {
+      await god.godStep(get("project", p.id)!)
+      await Bun.sleep(15)
+    }
+    need(callCount() === 4, `Expected 1 hold + 3 failed clarification tries, got ${callCount()}`)
+    need(all("quest").filter(x => x.project === p.id).length === 1, `Failed clarification silently posted a duplicate quest: ${all("quest").filter(x => x.project === p.id).map(x => x.title).join(" | ")}`)
+    const failed = get("message", m.id)!
+    need(failed.note === "open" && failed.state === "failed" && failed.missed === 3, `Expected open failed note after failed clarification, got ${JSON.stringify(failed)}`)
+    const missedMsg = get("message", `missed-${m.id}`)
+    need(missedMsg && missedMsg.text.includes("stays open"), `Missing missed chat notice: ${JSON.stringify(missedMsg)}`)
+    // Running godStep again (settleNotes) must keep the failed note open and must not turn it into a quest.
+    await god.godStep(get("project", p.id)!)
+    need(get("message", m.id)!.note === "open" && all("quest").filter(x => x.project === p.id).length === 1, "settleNotes closed the note or posted a duplicate after failed clarification.")
+    // Owner recovers with Try again, and the God handles it cleanly.
+    const retried = retryOrders["note.retry"]({ project: p.id, id: m.id, retrySeq: 0 }, { id: "owner", owner: true, session: "test" })
+    need(retried && "ok" in retried && retried.ok === true, `note.retry failed: ${JSON.stringify(retried)}`)
+    for (let i = 0; i < 400 && get("message", m.id)!.note !== "done"; i++) {
+      await god.godStep(get("project", p.id)!)
+      await Bun.sleep(15)
+    }
+    need(callCount() === 5, `Expected retry turn after note.retry, got ${callCount()}`)
+    need(all("quest").filter(x => x.project === p.id).length === 1 && get("message", m.id)!.became?.kind === "same", `Retry did not recover cleanly: ${JSON.stringify(get("message", m.id))}`)
+  }
+  // startFresh while a twin is held: keeping keeps it open with no duplicate; dropping drops it with no duplicate.
+  for (const mode of ["keep", "drop"] as const) {
+    const p = project(), q = quest(p, ...INBOX)
+    readyHomes.set(`beta-gods ${p.id}`, { at: Date.now() })
+    beat()
+    const m = god.wish(p, { text: "one inbox for all questions", by: "owner" })
+    const twin = (a: string) => ({ title: "Answer all questions in an inbox", goal: 'The owner\'s words: "one inbox for all questions".', notes: [a] })
+    const tag = m.id.slice(-6)
+    let calls = 0
+    let release!: () => void
+    const blocked = new Promise<void>(r => { release = r })
+    ;(globalThis as { agent?: unknown }).agent = async () => {
+      calls++
+      if (calls === 1) return `\`\`\`json\n${JSON.stringify({ reply: "New quest.", notes: [{ id: tag, became: "quest" }], quests: [twin(tag)] })}\n\`\`\``
+      if (calls === 2) { await blocked; return "not valid json" }
+      return `\`\`\`json\n${JSON.stringify({ reply: `Quest ${q.n} already covers this.`, notes: [{ id: tag, became: "same", quest: q.n }] })}\n\`\`\``
+    }
+    try {
+      for (let i = 0; i < 400 && !get("project", p.id)!.god?.turn?.held?.length; i++) {
+        await god.godStep(get("project", p.id)!)
+        await Bun.sleep(15)
+      }
+      need(get("project", p.id)!.god?.turn?.held?.length === 1, `Expected held twin before startFresh (${mode}).`)
+      const line = god.startFresh({ project: p.id, after: "", ...(mode === "drop" && { drop: [m.id] }) })
+      need(!!line, `startFresh returned undefined (${mode}).`)
+      need(all("quest").filter(x => x.project === p.id).length === 1, `startFresh (${mode}) silently posted a duplicate quest.`)
+      const after = get("message", m.id)!
+      if (mode === "keep") {
+        need(line.kept === 1 && after.note === "open" && after.missed === 0 && after.state === undefined, `startFresh (keep) did not preserve open note: ${JSON.stringify({ line, after })}`)
+        for (let i = 0; i < 400 && get("message", m.id)!.note !== "done"; i++) {
+          await god.godStep(get("project", p.id)!)
+          await Bun.sleep(15)
+        }
+        need(calls === 3 && all("quest").filter(x => x.project === p.id).length === 1 && get("message", m.id)!.became?.kind === "same", `Kept note after startFresh did not recover cleanly: ${JSON.stringify(get("message", m.id))}`)
+      } else {
+        need((line.kept ?? 0) === 0 && after.note === "done" && after.became?.kind === "dropped", `startFresh (drop) did not drop note: ${JSON.stringify({ line, after })}`)
+        await god.godStep(get("project", p.id)!)
+        need(all("quest").filter(x => x.project === p.id).length === 1 && get("message", m.id)!.became?.kind === "dropped", "startFresh (drop) created a duplicate or changed dropped state.")
+      }
+    } finally {
+      release()
+    }
+  }
   console.log("One wish, one quest: same, better, next, live, stopped, twins, two people, three wishes, joined and apart, and new rules for running Gods.")
-} catch (e) { code = 1; console.error("FAIL", e instanceof Error ? e.stack : e) } finally { rmSync(root, { recursive: true, force: true }) }
+} catch (e) { code = 1; console.error("FAIL", e instanceof Error ? (e.stack || e.message) : e) } finally { rmSync(root, { recursive: true, force: true }) }
 process.exit(code)

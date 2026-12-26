@@ -96,6 +96,8 @@ export const RULE = {
     "live-check": notice,
     takeback: notice,
     "takeback-no": notice,
+    "unrequested-schedule": notice,
+    "unrequested-routine": notice,
     "schedule-bad": notice,
     "schedule-when": notice,
     "schedule-err": notice,

@@ -24,7 +24,7 @@
  *    - Ready set preview (from -> to and "stays the same"), Cancel and Use this set
  *    - Reordering, removing, adding allowed chips, blocking duplicates
  *    - Example text (direct on empty, asks before replacing when non-empty)
- *    - Missing models notice with Party pre-selected and Angel/Helpers checkboxes
+ *    - Missing models notice with Party pre-selected, an optional Helpers checkbox, and no Angel checkbox
  *    - Phone bottom sheet: >=56px rows, >=44px controls, >=16px inputs, no sideways scroll,
  *      background scroll lock, tap outside and back gesture close, recovery after failed refresh
  *    - Offline/empty list: typing still works everywhere
@@ -39,7 +39,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ModelList } from "../../src/model-list.ts"
 import { modelHistory } from "../../src/model-history.ts"
-import { BALANCED } from "../../src/model-sets.ts"
+import { BALANCED, FLASH_ANGEL } from "../../src/model-sets.ts"
 import type { Happened, Project, Quest, Settings, Task } from "../../src/types.ts"
 import { ModelSettings } from "../../src/web/model-settings.tsx"
 import { EarlierWords } from "../../src/web/settings/tabs/teach.tsx"
@@ -505,7 +505,7 @@ async function startIchor(opts: { seedCatalog: boolean }) {
       god: "claudeAgent/claude-opus-5-6:medium",
       leader: "claudeAgent/claude-opus-5-6:high",
       party: "legacy/old-typed-model:fast",
-      judge: "claudeAgent/claude-opus-5-6:high",
+      judge: FLASH_ANGEL,
       helper: "claudeAgent/claude-haiku-5-5:low",
     },
     allowed: {
@@ -1004,18 +1004,30 @@ async function runBrowserChecks(writeShots: boolean) {
       await cdp.shot(join(shotsDir, "models-teach-missing.png"))
     }
 
-    // Tick Angel (Party already ticked) and click Allow -> adds Gemini Neon & Claude Sonnet 5.6, notice disappears!
-    const partyPreChecked = await cdp.eval<boolean>(`document.querySelectorAll(".ms-missing-tiers input")[0].checked && !document.querySelectorAll(".ms-missing-tiers input")[1].checked`)
-    need(partyPreChecked, "Party must be checked beforehand and Angel unchecked")
-    await cdp.eval(`document.querySelectorAll(".ms-missing-tiers input")[1].click()`) // tick Angel
+    const tiers = await cdp.eval<{ name: string; checked: boolean }[]>(`[...document.querySelectorAll(".ms-missing-tiers label")].map(row => ({
+      name: row.textContent.trim(), checked: row.querySelector("input").checked,
+    }))`)
+    need(JSON.stringify(tiers) === JSON.stringify([{ name: "Party", checked: true }, { name: "Helpers", checked: false }]),
+      "Party must be preselected, Helpers optional and the Angel absent from the allowance controls")
+    await cdp.eval(`[...document.querySelectorAll(".ms-missing-tiers label")].find(row => row.textContent.trim() === "Helpers").querySelector("input").click()`)
     await cdp.eval(`document.querySelector(".ms-missing .go").click()`)
     await waitFor(cdp, `!document.querySelector(".ms-missing")`, "Missing models notice clears after allowing")
 
-    // Return to Models tab and verify Gemini Neon & Claude Sonnet 5.6 were added to Party and Angel allowed.
+    // Party and Helpers accept the additional models. The Angel stays locked to Flash.
     await cdp.eval(`location.hash = "w/w-forge/setup/models"`)
     await waitFor(cdp, `document.querySelector(".ms-section")`, "Models tab remounted")
-    await waitFor(cdp, `document.querySelectorAll(".ms-tier")[2].textContent.includes("Gemini Neon")`, "Gemini Neon added to Party allowed")
-    await waitFor(cdp, `document.querySelectorAll(".ms-tier")[3].textContent.includes("2 more allowed")`, "Missing models also added to Angel allowed")
+    for (const [index, role] of [[2, "Party"], [4, "Helpers"]] as const) {
+      await waitFor(cdp, `(() => {
+        const tier = document.querySelectorAll(".ms-tier")[${index}];
+        return ["Gemini Neon", "Claude Sonnet 5.6"].every(name => [...tier.querySelectorAll(".ms-chip")].some(chip => chip.textContent.includes(name)));
+      })()`, `Both missing models added to ${role}`)
+    }
+    const lockedAngel = await cdp.eval<boolean>(`(() => {
+      const tier = document.querySelectorAll(".ms-tier")[3];
+      return tier.textContent.includes("DeepSeek V4.1 Flash") && tier.textContent.includes("OpenCode Go via CLI Proxy")
+        && !tier.querySelector('[aria-label^="Model of the Angel"], .ms-allowed');
+    })()`)
+    need(lockedAngel, "The Angel must remain locked to Flash with no model picker or allowance controls")
 
     // --- Phone 390px verification (dark & light) ---
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })

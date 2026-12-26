@@ -1,9 +1,9 @@
 /**
- * Regression test for keeping live voice delivery on the owner's speech proxy:
- * - Production bringFilesWithSound() selects words for every recording and attached sound file,
+ * Regression tests for the default proxy path and the verified engine route:
+ * - Without a verified route, bringFilesWithSound() selects words for every recording and attached sound file,
  *   including cached heard, unknown, uncached and negative model records, retry turns and agent handoffs.
  * - Zero direct sound attachments, zero raw audio copies to the recipient, zero exposed audio paths,
- *   and zero background hearing probes in production (with ICHOR_EMPTY unset).
+ *   and zero background hearing probes (with ICHOR_EMPTY unset).
  * - Keeps original audio intact in Ichor for playback; preserves mixed media, ordering, access controls,
  *   waitForWords(), complete transcript files, and exact went reasons
  *   ('Transcribed by the speech proxy' / 'Words are missing').
@@ -425,8 +425,25 @@ try {
   need(directUnknown.attachments.length === 0 && directUnknown.went[0]?.way === "words", `Isolated directSound unknown model should fall back to words: ${JSON.stringify(directUnknown)}`)
   need(probedModels.length === 1 && probedModels[0] === UNKNOWN_MODEL, `Isolated directSound should invoke injected scheduleProbe once, got ${JSON.stringify(probedModels)}`)
 
+  const { bringWithSound, bring } = await import("../../src/engine/threads.ts")
+  const route = (model: string, forceWords = false, target = server) =>
+    bringWithSound(target, [voiceDoc.id], { model, noteText: "", forceWords, run: spyRun })
+  const direct = await route(HEARD_MODEL)
+  need(direct.attachments.length === 1 && direct.went[0]?.way === "sound", "Confirmed hearing must route the original recording")
+  need((await direct.buildFallbackText()).includes("Launch the lighthouse"), "Proxy fallback lost the words")
+  for (const fallback of [await route(UNKNOWN_MODEL), await route(HEARD_MODEL, true),
+    await route(HEARD_MODEL, false, { ...server, id: "elsewhere" }), await route(HEARD_MODEL, false, { ...server, proxied: true })]) {
+    need(fallback.attachments.length === 0 && fallback.text.includes("Launch the lighthouse"), "Unverified destination must get words")
+  }
+  setHearingRecord(server.id, HEARD_MODEL, { real: "heard", at: Date.now() - 31 * 86_400_000 })
+  need((await route(HEARD_MODEL)).attachments.length === 0, "Stale evidence must not send audio")
+  const legacy = await bring(server, [voiceDoc.id])
+  need(legacy.includes("Launch the lighthouse") && !legacy.includes("/media/"), "Text-only replies must not expose raw recording paths")
   assertNoProbes("full regression suite")
   console.log("voice-proxy-route: ok")
 } finally {
   sttServer.stop(true)
 }
+
+// Engine imports hold long-lived timers. All synthetic requests and cleanup have completed.
+process.exit(0)

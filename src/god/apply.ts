@@ -14,6 +14,7 @@ import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoL
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
 import { applyQuestsAndSteers } from "./apply-quests.ts"
 import { wish } from "./notes.ts"
+import { routineRequested, scheduleRequested } from "./schedule-request.ts"
 import {
   applyFolderSaves,
   cloneTurn,
@@ -48,7 +49,7 @@ import {
   type Note,
 } from "./shared.ts"
 
-function applySchedules(p: Project, first: Note, raw: unknown, turn: RunTurn): boolean {
+function applySchedules(p: Project, first: Note, notePool: Note[], raw: unknown, turn: RunTurn): boolean {
   let idx = 0
   let noticed = false
   let addedDone = false
@@ -64,6 +65,11 @@ function applySchedules(p: Project, first: Note, raw: unknown, turn: RunTurn): b
     if (!rawName || !(SCHEDULE_IDS as readonly string[]).includes(id)) {
       const label = rawName ? `"${rawName}"` : "(missing)"
       tellChat(`schedule-bad-${first.id}-${idx}`, p.id, `There is no schedule named ${label}. Use memory, learn or threads.`)
+      noticed = true
+      continue
+    }
+    if (!scheduleRequested(notePool, x)) {
+      tellChat(`unrequested-schedule-${first.id}-${idx}`, p.id, "No schedule changed. Open Schedules to change a time or run one now.")
       noticed = true
       continue
     }
@@ -277,9 +283,17 @@ export function applyStep(
   const readTargets = parseReadTargets(a.read)
   const hasSave = hasSaveAttempt(a.save)
   const todoTurn = notePool.some(m => !!m.todo)
+  const habitTurn = notePool.some(m => !!m.habit)
   const theirs = ofMembers(notePool)
+  const peerOrigin = (m: Note) => otherGodNote(m) || !!m.other || (m.hops ?? 0) > 0
+  const fromPeer = notePool.some(m => {
+    if (peerOrigin(m)) return true
+    const orig = m.todo ? todoOrigin(p, m).orig : undefined
+    return !!orig && peerOrigin(orig)
+  })
   const trusted = !theirs
-  const hasTodo = trusted && list(a.todo, 25).length > 0
+  const canTodo = trusted && !fromPeer
+  const hasTodo = canTodo && list(a.todo, 25).length > 0
   const reply = hide(clean(a.reply, 8_000))
   const hasOpenNow = notes.some(m => (get("message", m.id) ?? m).note === "open")
   const namesNote = said.length > 0
@@ -320,17 +334,17 @@ export function applyStep(
   const { newQuests, unstarted, decideNotices, decideRefused, firstResults, ask, held, instead } = qs
   let otherAccepted = qs.otherAccepted
 
-  // 3b. Apply God's own to-dos after quests and steers (never for members).
+  // 3b. Apply God's own to-dos after quests and steers (never for members or other Gods).
   const stepTodoLines: TodoLine[] = []
   const explicitTodoIds = new Set<string>()
   let todoApplied = 0
-  if (trusted && hasTodo) {
+  if (canTodo && hasTodo) {
     const wakeTodoId = notePool.find(m => m.todo)?.todo?.id
     const res = applyGodTodos(p, a.todo, {
       notes: notePool,
       firstNote: first,
       turnStarted: turn.started,
-      inWakeTurn: todoTurn,
+      inWakeTurn: todoTurn || habitTurn,
       wakeTodoId,
       newQuests,
       doneTodos: turn.done.todos ?? [],
@@ -357,9 +371,13 @@ export function applyStep(
   if (trusted && applyRemember(p, a.remember, savedTexts, turn)) otherAccepted = true
 
   // 6. Apply routines at once (only for the owner, never from a routine or to-do wake, deduplicated).
-  if (trusted && !notePool.some(m => m.habit || m.todo) && applyRoutines(p, first, notePool, a.routines, turn)) otherAccepted = true
-
-  const scheduleActivity = canChangeSchedules(notePool) && applySchedules(p, first, a.schedule, turn)
+  const maySchedule = canTodo && !habitTurn && !todoTurn && canChangeSchedules(notePool)
+  if (maySchedule && list(a.routines, 5).length) {
+    if (routineRequested(notePool)) {
+      if (applyRoutines(p, first, notePool, a.routines, turn)) otherAccepted = true
+    } else tellChat(`unrequested-routine-${first.id}`, p.id, "No routine was added. Open Schedules to create one.")
+  }
+  const scheduleActivity = maySchedule && applySchedules(p, first, notePool, a.schedule, turn)
 
   // 7. Apply tell to other Gods at once (deduplicated across steps).
   const hops = 1 + Math.max(0, ...notePool.map(m => m.hops ?? 0))
@@ -532,7 +550,7 @@ export function applyStep(
   if (newlySaved.length) home.homeTick()
 
   // Settle any to-do wake notes that closed in this turn, emit at most one to-do chat line, and clear heard owner news.
-  if (trusted) {
+  if (canTodo) {
     for (const m of notePool) {
       if (!m.todo || !closed.has(m.id)) continue
       const curM = get("message", m.id)

@@ -44,6 +44,7 @@ try {
     need(["page", "signin", "chat", "board"].every(w => good.tried.checks.some(c => c.what === w && c.ok)), `Today's page looks broken to it: ${JSON.stringify(good.tried.checks)}`)
     need(clear(good.tried) && !judge(good.tried).hard.length && !judge(good.tried).soft.length, "A page that is well must cause nothing.")
     endTry(cookie)
+    await settledPrivate(2_000)
     need((await as("/live")).status === 401, "The session goes on after its end.")
     const out = await runBrowserLocally({ url, cookie, totalMs: 60_000, retryMs: 30_000 })
     need(out.ok && judge(out.tried, good.tried).hard.length, `A page that lets nobody in must be a hard fault: ${JSON.stringify(out)}`)

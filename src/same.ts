@@ -179,9 +179,6 @@ export function pendingHeld(p: Project, turn: RunTurn, h: Held): boolean {
   })
 }
 
-export function postHeld(p: Project, turn: RunTurn | undefined): Quest[] {
-  return turn?.held?.flatMap(h => pendingHeld(p, turn, h) ? [postNear(p, h)] : []) ?? []
-}
 export const postNear = (p: Project, h: Held, why = "") => {
   const near = all("quest").find(q => q.project === p.id && q.n === h.near)
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)

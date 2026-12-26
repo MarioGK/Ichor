@@ -1,6 +1,8 @@
 /** `bun deploy/ichor.ts lane`: the recorded steps of a quest from the wish to live, asked of a local isolated Ichor. */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { fakeTs } from "../fake-ts.ts"
+import type { Happened } from "../../src/types.ts"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -11,7 +13,9 @@ const tmp = mkdtempSync("/tmp/ichor-lane-cli-")
 const port = freePort()
 const url = `http://127.0.0.1:${port}`
 const cwd = join(import.meta.dir, "../..")
+const ts = fakeTs()
 const env = {
+  ...ts.env,
   PATH: process.env.PATH!,
   HOME: tmp,
   ICHOR_HOME: tmp,
@@ -25,31 +29,26 @@ let app: ReturnType<typeof Bun.spawn> | undefined
 
 try {
   // Q1: wished at T, posted two minutes later, live eight minutes after the wish. Q2: its message is gone. Q3: still open.
-  const seed = Bun.spawnSync([process.execPath, "-e", `
-    import { openStore, save } from "./src/store.ts"
-    await openStore()
-    const T = Date.parse("2026-06-01T12:00:00Z"), M = 60_000
-    save("project", {
-      id: "demo", name: "Demo", url: "https://example.invalid/demo.git", branch: "main",
-      rule: "any", servers: [], push: "alone",
-      models: { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" },
-    })
-    save("message", { id: "m1", project: "demo", from: "you", text: "Make the word bigger", at: T, note: "done", became: { kind: "quest", quest: "q1" } })
-    const events = [
-      { at: T + 2 * M, what: "posted" },
-      { at: T + 3 * M, what: "begun", n: 1, server: "gamma", model: "a/b:low" },
-      { at: T + 5 * M, what: "done", n: 1, server: "gamma" },
-      { at: T + 5 * M, what: "judge", n: 1, server: "delta", model: "a/b:low" },
-      { at: T + 7 * M, what: "passed", n: 1, server: "delta", model: "a/b:low" },
-      { at: T + 7 * M, what: "pushing" },
-      { at: T + 8 * M, what: "delivered" },
-    ]
-    const quest = { project: "demo", goal: "g", state: "delivered", round: 1, at: T + 2 * M, ended: T + 8 * M, events }
-    save("quest", { ...quest, id: "q1", n: 1, title: "Bigger word", notes: ["m1"], shots: [{ id: "s1", by: "builder", what: "The bigger word" }] })
-    save("quest", { ...quest, id: "q2", n: 2, title: "Message gone", notes: ["gone"], events: [...events.slice(0, 2), { at: T + 4 * M, what: "step", step: "join" }, ...events.slice(2)] })
-    save("quest", { id: "q3", n: 3, project: "demo", title: "Still open", goal: "g", state: "asking", round: 1, at: T, events: [{ at: T, what: "posted" }] })
-  `], { cwd, env, stdout: "pipe", stderr: "pipe" })
-  need(seed.exitCode === 0, `Seeding local store failed: ${seed.stderr.toString()}`)
+  const T = Date.parse("2026-06-01T12:00:00Z"), M = 60_000
+  ts.seed("project", {
+    id: "demo", name: "Demo", url: "https://example.invalid/demo.git", branch: "main",
+    rule: "any", servers: [], push: "alone",
+    models: { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" },
+  })
+  ts.seed("message", { id: "m1", project: "demo", from: "you", text: "Make the word bigger", at: T, note: "done", became: { kind: "quest", quest: "q1" } })
+  const events: Happened[] = [
+    { at: T + 2 * M, what: "posted" },
+    { at: T + 3 * M, what: "begun", n: 1, server: "gamma", model: "a/b:low" },
+    { at: T + 5 * M, what: "done", n: 1, server: "gamma" },
+    { at: T + 5 * M, what: "judge", n: 1, server: "delta", model: "a/b:low" },
+    { at: T + 7 * M, what: "passed", n: 1, server: "delta", model: "a/b:low" },
+    { at: T + 7 * M, what: "pushing" },
+    { at: T + 8 * M, what: "delivered" },
+  ]
+  const quest = { project: "demo", goal: "g", state: "delivered" as const, round: 1, at: T + 2 * M, ended: T + 8 * M, events }
+  ts.seed("quest", { ...quest, id: "q1", n: 1, title: "Bigger word", notes: ["m1"], shots: [{ id: "s1", by: "builder", what: "The bigger word" }] })
+  ts.seed("quest", { ...quest, id: "q2", n: 2, title: "Message gone", notes: ["gone"], events: [...events.slice(0, 2), { at: T + 4 * M, what: "step", step: "join" }, ...events.slice(2)] })
+  ts.seed("quest", { id: "q3", n: 3, project: "demo", title: "Still open", goal: "g", state: "asking", round: 1, at: T, events: [{ at: T, what: "posted" }] })
 
   app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env, stdout: "ignore", stderr: "ignore" })
   for (let i = 0; ; i++) {
@@ -105,6 +104,7 @@ try {
 } finally {
   app?.kill()
   await app?.exited
+  await ts.close()
   rmSync(tmp, { recursive: true, force: true })
 }
 

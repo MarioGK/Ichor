@@ -10,13 +10,18 @@ import { freePort } from "../side.ts"
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 const now = Date.now(), port = freePort(), url = `http://127.0.0.1:${port}`
 
-// A stand-in for TerraScale that says yes at once and signs the owner in.
+// Serve sign-in on the same origin as the seeded TerraScale database.
+let databaseUrl: string | undefined
 const fake = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(r): Promise<Response> {
     const at = new URL(r.url)
     if (at.pathname === "/oauth/authorize") { const q = at.searchParams; return new Response(null, { status: 303, headers: { location: `${q.get("redirect_uri")}?code=${q.get("nonce")}&state=${q.get("state")}` } }) }
     if (at.pathname === "/oauth/userinfo") return Response.json({ sub: "boss", email: "owner@example.com", email_verified: true, name: "Boss" })
+    if (at.pathname !== "/oauth/token") {
+      if (!databaseUrl) return new Response("Test database is not ready", { status: 503 })
+      return fetch(new Request(new URL(at.pathname + at.search, databaseUrl), r))
+    }
     const claims = { iss: `http://127.0.0.1:${fake.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "boss", nonce: new URLSearchParams(await r.text()).get("code") }
     return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
   },
@@ -31,10 +36,14 @@ const server = await startIchor({
     { kind: "user", id: "mem", doc: { id: "mem", name: "Mem", email: "mem@example.com", role: "guest", at: 1 } }],
   env: { ICHOR_PORT: `${port}`, ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", TS_URL: `http://127.0.0.1:${fake.port}`, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
   beforeStart: (_home, ts) => {
+    databaseUrl = ts.url
     for (const [id, email] of [["boss", "owner@example.com"], ["mem", "mem@example.com"]]) {
       ts.seedSession({ token: id!, user: id!, email: email!, via: "ts", until: now + 3_600_000 })
     }
   },
+}).catch(error => {
+  fake.stop(true)
+  throw error
 })
 const dir = mkdtempSync(join(tmpdir(), "ichor-address-")), browsers: { close(): Promise<void> }[] = []
 

@@ -23,12 +23,29 @@ try {
   const { pick, allowedFor, spent } = await import("../../src/models.ts")
   await import("../../src/quests.ts")
   const { agent, placeFlashAngel } = await import("../../src/engine/threads.ts")
-  const { save } = await import("../../src/store.ts")
+  const { get, save } = await import("../../src/store.ts")
   const { wanting } = await import("../../src/servers.ts")
   const { defaults } = await import("../../src/rent-money.ts")
   const other = "codex/gpt-6.3-astra:medium"
   const p: Project = { id: "workspace", name: "Workspace", url: "https://example.invalid/repo", branch: "main", push: "ask",
     rule: "any", servers: [], models: { ...BALANCED, judge: FLASH_ANGEL, party: other }, fallback: "auto", allowed: { judge: [other] } }
+  const { pinAngelModels } = await import("../../src/angel-model.ts")
+  const { setProject } = await import("../../src/orders/project.ts")
+  const { answer, postSuggestion } = await import("../../src/suggest.ts")
+  const legacy = save("project", { ...p, models: { ...p.models, judge: other } })
+  save("project", { ...legacy, id: "archived", archived: now })
+  const message = postSuggestion(legacy, "old", 1, {
+    kind: "model", tier: "judge", model: p.models.leader, was: other, why: "Old recommendation", key: "old", state: "open",
+  })
+  pinAngelModels()
+  let project = get("project", p.id)!
+  assert.equal(project.models.judge, FLASH_ANGEL)
+  assert.deepEqual(project.allowed?.judge, [])
+  assert.equal(get("project", "archived")?.models.judge, other)
+  assert.throws(() => setProject({ id: p.id, models: { judge: other } }), /only DeepSeek Flash/)
+  assert.throws(() => answer(message.id, "do"), /only DeepSeek Flash/)
+  project = setProject({ id: "archived", archived: false })
+  assert.equal(project.models.judge, FLASH_ANGEL)
   save("settings", { id: "main", rent: { ...defaults, on: true } })
   const load = { at: now, online: true, cores: 4, load1: 0, freeGb: 16, totalGb: 16, diskGb: 50 }
   for (const id of ["verified", "disabled", "fast", "unknown", "rented", "beta-gods", "full"]) {

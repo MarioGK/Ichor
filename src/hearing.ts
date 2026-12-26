@@ -570,28 +570,32 @@ export function scheduleProbe(s: Server | undefined, modelStr: string, opts: { f
   void probeModel(s, key, { force: opts.force }).catch(() => {})
 }
 
-/** Owner order "model.hear": clears retry wait and runs a fresh probe on an eligible online server. */
-export async function forceHear(modelStr: string, canRunFn?: (serverId: string, model: string) => boolean): Promise<boolean> {
+export type ForceHearOptions = {
+  serverId?: string
+}
+
+/** Owner order "model.hear": runs a fresh probe on eligible online server(s), serialized one at a time. */
+export async function forceHear(
+  modelStr: string,
+  canRunFn?: (serverId: string, model: string) => boolean,
+  opts: ForceHearOptions = {},
+): Promise<boolean> {
   const key = splitModel(modelStr.trim()).key
   if (!key) return false
   if (process.env.ICHOR_EMPTY) return false
-  const candidates = all("server").filter(s =>
-    worker(s) && s.on
-    && (!s.rented || s.rented.state === "awake")
-    && (!s.load || s.load.online)
-    && (!canRunFn || canRunFn(s.id, key)),
-  )
+  const candidates = all("server")
+    .filter(s =>
+      worker(s) && (!opts.serverId || s.id === opts.serverId)
+      && s.on
+      && (!s.rented || s.rented.state === "awake")
+      && (!s.load || s.load.online)
+      && (!canRunFn || canRunFn(s.id, key)),
+    )
+    .sort((a, b) => a.id.localeCompare(b.id))
   if (!candidates.length) return false
-  // Clear retryAfter on all servers so the forced probe runs immediately.
-  for (const s of candidates) {
-    const rec = data.servers[s.id]?.models[key]
-    if (rec?.retryAfter) {
-      rec.retryAfter = undefined
-      saveHearing()
-    }
+  for (const target of candidates) {
+    await probeModel(target, key, { force: true })
   }
-  const target = candidates[0]!
-  await probeModel(target, key, { force: true })
   return true
 }
 
@@ -614,51 +618,81 @@ export async function watchHearing(canRunFn?: (serverId: string, model: string) 
   }
 }
 
-/** Builds the `Model.sound` summary for `modelList()` from cached hearing records and maker docs. */
-export function soundSummary(modelKey: string, serverIds: readonly string[]): ModelSound {
+/** Builds the `Model.sound` summary for `modelList()` from cached hearing records and maker docs.
+ *  Reports `way: "sound"` only when every listed runnable server in `serverIds` has a current `heard` probe. */
+export function soundSummary(modelKey: string, serverIds: readonly string[], now = Date.now()): ModelSound {
   const key = splitModel(modelKey.trim()).key
   const mh = makerHearing(key)
-  let bestHeard: HearingRecord | undefined
-  let bestNot: HearingRecord | undefined
-  let anyT3: boolean | undefined
+  const maker = mh?.yes
+
+  let sawHeard = false
+  let latestHeard: HearingRecord | undefined
+  let latestNot: HearingRecord | undefined
+  let allHeard = serverIds.length > 0
+  let allNot = serverIds.length > 0
+  let allT3True = serverIds.length > 0
+  let allT3False = serverIds.length > 0
 
   for (const sid of serverIds) {
-    const rec = data.servers[sid]?.models[key]
-    if (!rec) continue
-    if (rec.t3 === true) anyT3 = true
-    else if (rec.t3 === false && anyT3 === undefined) anyT3 = false
-    if (rec.real === "heard" && (!bestHeard || (rec.at ?? 0) > (bestHeard.at ?? 0))) bestHeard = rec
-    else if (rec.real === "not" && (!bestNot || (rec.at ?? 0) > (bestNot.at ?? 0))) bestNot = rec
+    const srv = data.servers[sid]
+    const rec = srv?.models[key]
+    if (!rec) {
+      allHeard = false
+      allNot = false
+      allT3True = false
+      allT3False = false
+      continue
+    }
+    if (rec.t3 === true) allT3False = false
+    else if (rec.t3 === false) allT3True = false
+    else { allT3True = false; allT3False = false }
+
+    const staleVersion = Boolean(srv?.t3Version && rec.t3Version && rec.t3Version !== srv.t3Version)
+    const staleAge = !rec.at || rec.at > now || now - rec.at >= THIRTY_DAYS_MS
+    const real = staleVersion || staleAge ? "unknown" : rec.real
+
+    if (real === "heard") {
+      sawHeard = true
+      allNot = false
+      if (!latestHeard || (rec.at ?? 0) > (latestHeard.at ?? 0)) latestHeard = rec
+    } else if (real === "not") {
+      allHeard = false
+      if (!latestNot || (rec.at ?? 0) > (latestNot.at ?? 0)) latestNot = rec
+    } else {
+      allHeard = false
+      allNot = false
+    }
   }
 
-  const maker = mh?.yes
-  if (bestHeard) {
+  const t3 = allT3True ? true : allT3False ? false : undefined
+
+  if (allHeard && latestHeard) {
     return {
       way: "sound",
       why: "Hears sound directly",
       ...(maker !== undefined && { maker }),
-      ...(anyT3 !== undefined && { t3: anyT3 }),
+      ...(t3 !== undefined && { t3 }),
       real: "heard",
-      ...(bestHeard.at !== undefined && { at: bestHeard.at }),
-      ...(bestHeard.ms !== undefined && { ms: bestHeard.ms }),
+      ...(latestHeard.at !== undefined && { at: latestHeard.at }),
+      ...(latestHeard.ms !== undefined && { ms: latestHeard.ms }),
     }
   }
-  if (bestNot) {
+  if (latestNot) {
     return {
       way: "words",
-      why: "Did not hear the test recording",
+      why: allNot ? "Did not hear the test recording" : "Did not hear on every server",
       ...(maker !== undefined && { maker }),
-      ...(anyT3 !== undefined && { t3: anyT3 }),
+      ...(t3 !== undefined && { t3 }),
       real: "not",
-      ...(bestNot.at !== undefined && { at: bestNot.at }),
-      ...(bestNot.ms !== undefined && { ms: bestNot.ms }),
+      ...(latestNot.at !== undefined && { at: latestNot.at }),
+      ...(latestNot.ms !== undefined && { ms: latestNot.ms }),
     }
   }
   return {
     way: "words",
-    why: "Not tested for sound yet",
+    why: sawHeard ? "Not tested on every server yet" : "Not tested for sound yet",
     ...(maker !== undefined && { maker }),
-    ...(anyT3 !== undefined && { t3: anyT3 }),
+    ...(t3 !== undefined && { t3 }),
     real: "unknown",
   }
 }

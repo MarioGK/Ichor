@@ -4,7 +4,7 @@ import { HOPS } from "../engine/requesters.ts"
 import * as home from "../home.ts"
 import { ownerOnlyMessage, publicQuest, safeQuestTitle } from "../member.ts"
 import { line as statusLine, say } from "../status.ts"
-import { all, get, save } from "../store.ts"
+import { all, get, manualOnly, save } from "../store.ts"
 import type { FollowUp, Fresh, Message, Project, Quest, ReplyRef, Run, RunTold, RunTurn, ScheduleId, Todo, Went } from "../types.ts"
 
 export { HOPS }
@@ -26,7 +26,7 @@ export const retryTiming = { baseMs: 1_500, maxMs: 15_000, timeoutMs: TURN_MS }
 
 export type Kept = Project
 /** `back` is the answer of another God, which is not answered to it again. */
-export type Note = Message & { back?: boolean; soundFailed?: boolean }
+export type Note = Message & { back?: boolean; soundFailed?: boolean; soundUnknown?: string }
 
 export type TurnUpdate = { lane: string; turn: RunTurn | undefined }
 
@@ -189,7 +189,9 @@ export const folderOf = (p: Project) => isShared(p) ? home.workspaceFolder(p) : 
 export const mayTell = (p: Project, notes: Note[], other: Project) =>
   !ofMembers(notes) && (!isShared(p) || notes.some(m => m.text.toLowerCase().includes(other.name.trim().toLowerCase())))
 
-export const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
+/** Keep queued wakeups intact until automatic work is enabled again. */
+export const heldWake = (m: Message) => manualOnly && !!(m.wake || m.todo || (m.habit && !m.manualHabit))
+export const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open" && !heldWake(m)).sort(inOrder) as Note[]
 
 export const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string, linkQuest?: string) =>
   save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, soundFailed: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id ?? linkQuest } as Note)

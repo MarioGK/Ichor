@@ -1,6 +1,7 @@
 /** Step 4: the Angel tries it. */
+import { closeQuestions } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
-import { FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW } from "../angel-review.ts"
+import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, flashReviewRun } from "../angel-review.ts"
 import { git } from "../git.ts"
 import { known, knows } from "../leaders.ts"
 import { FLASH_ANGEL } from "../model-sets.ts"
@@ -69,6 +70,16 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   // The Angel had passed it before the short helper check went away. The test before going live takes its place.
   if (q.short && q.short.by && q.judge && !q.judge.ended && q.judge.thread !== q.short.by.thread) void halt(q.judge)
   if (q.short) return void move(q, { state: "pushing", judge: q.short.by ?? q.judge, short: undefined, why: undefined }, ...closeWait(q), { what: "pushing" })
+  if (p.models.judge === FLASH_ANGEL && q.judge && !q.judge.ended && !flashReviewRun(q.judge)) {
+    const old = q.judge
+    const why = "The Angel now reviews with DeepSeek Flash on beta."
+    const replaced = move(q, { judge: undefined, why }, ...closeWait(q))
+    if (replaced) {
+      closeQuestions(q, why, item => item.thread === old.thread)
+      void t3.retireReview(old)
+    }
+    return
+  }
   const B = branchOf(q)
   if (!q.judge) {
     if (stepIsHeld(q, "judge")) return
@@ -179,7 +190,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
-    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
+    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}${flash ? FLASH_BRANCH : "-judge-"}${starts}`, media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
       message: files => beforeJudge.small
         ? prompts.look(p, beforeJudge, { files, proofs: proofsText || undefined })
         : prompts.judge(p, beforeJudge, { tasks: flash ? [] : tasksOf(beforeJudge), ...(!flash && { known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge) }), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })
@@ -242,7 +253,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const asked = readAsked(a.asked, new Set((now.proofs ?? []).map(pr => pr.id)))
   if (!applied.musts.length) {
     if (!evidence.length && !asked?.some(x => x.saw)) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
-    if (hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
+    // Flash can provide useful proof in evidence without filling out every optional field.
+    if (!flash && hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }
   const judge = over(r, l.link)
   const guilty = [...riderFaults(applied.musts.map(m => m.text), now.turn?.with ?? []).keys()]

@@ -98,6 +98,8 @@ type ParsedTable = { oldR1Header: string; oldR2Header: string; rows: Map<string,
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 const isPosInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1
 const isNonNegInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0
+const hasError = (v: unknown): boolean => v !== undefined && v !== null && v !== false
+const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
 
 function validateRev(raw: unknown): string {
   if (typeof raw !== "string") throw new Error("Summary rev must be a string.")
@@ -158,15 +160,34 @@ function validateQuest(raw: unknown, wishN: RequiredWish, idx: number): ValidQue
   return { order, n, parts, filesCount: files.length, after, afterCheck }
 }
 
-function validateRecord(raw: unknown): WishReport {
+function validateRecord(raw: unknown, leaderModel: string): WishReport {
   if (!isRecord(raw)) throw new Error("Summary record must be an object.")
-  const { error, cut, estimate, n: rawN, run, skillReadFirst, replyLines, campaignName, missingCount: rawMissingCount, eval: rawEval, missingDemands, duplicateDemands, quests: rawQuests } = raw
+  const {
+    error,
+    cut,
+    estimate,
+    durationMs,
+    estimateDurationMs,
+    cutCalls,
+    estimateAttempts,
+    estimateModel,
+    n: rawN,
+    run,
+    skillReadFirst,
+    replyLines,
+    campaignName,
+    missingCount: rawMissingCount,
+    eval: rawEval,
+    missingDemands,
+    duplicateDemands,
+    quests: rawQuests,
+  } = raw
 
-  if (error) throw new Error("Summary record contains an error and cannot be published.")
-  if (cut !== undefined && (!isRecord(cut) || cut.error)) {
+  if (hasError(error)) throw new Error("Summary record contains an error and cannot be published.")
+  if (cut !== undefined && (!isRecord(cut) || hasError(cut.error))) {
     throw new Error("Summary record contains a cut error and cannot be published.")
   }
-  if (estimate === null || (estimate !== undefined && (!isRecord(estimate) || estimate.error))) {
+  if (estimate === null || (estimate !== undefined && (!isRecord(estimate) || hasError(estimate.error)))) {
     throw new Error("Summary record contains a missing or failed estimate.")
   }
   if (!isPosInt(rawN) || !REQUIRED_WISH_SET.has(rawN)) {
@@ -174,6 +195,69 @@ function validateRecord(raw: unknown): WishReport {
   }
   const n = rawN as RequiredWish
   if (run !== 1) throw new Error(`Q${n} must be from run 1, got run ${String(run)}.`)
+
+  // Cut call provenance: reject explicit zero/invalid call counts and missing timing when call count is absent.
+  if (cutCalls !== undefined && !isPosInt(cutCalls)) {
+    throw new Error(`Q${n} has invalid or zero cutCalls.`)
+  }
+  if (isRecord(cut) && cut.calls !== undefined) {
+    if (!Array.isArray(cut.calls) || cut.calls.length < 1) {
+      throw new Error(`Q${n} cut recorded no model calls.`)
+    }
+  }
+  const hasCutCall = cutCalls !== undefined || (isRecord(cut) && Array.isArray(cut.calls))
+  if (durationMs !== undefined) {
+    if (!isFiniteNum(durationMs) || (hasCutCall ? durationMs < 0 : durationMs <= 0)) {
+      throw new Error(`Q${n} has invalid or non-positive cut durationMs.`)
+    }
+  }
+
+  // Leader estimate provenance: reject zero/invalid attempts, mismatched model, incomplete estimate objects,
+  // and missing/zero estimateDurationMs when no positive attempt count proves the Leader ran.
+  if (estimateAttempts !== undefined && !isPosInt(estimateAttempts)) {
+    throw new Error(`Q${n} has invalid or zero estimateAttempts (missing Leader call).`)
+  }
+  if (estimateModel !== undefined && (typeof estimateModel !== "string" || estimateModel.trim() !== leaderModel)) {
+    throw new Error(`Q${n} estimateModel does not match summary leaderModel.`)
+  }
+  let estimateObjHasCall = false
+  if (isRecord(estimate)) {
+    if (estimate.model !== undefined && (typeof estimate.model !== "string" || estimate.model.trim() !== leaderModel)) {
+      throw new Error(`Q${n} estimate.model does not match summary leaderModel.`)
+    }
+    if (estimate.attempts !== undefined) {
+      if (!isPosInt(estimate.attempts)) {
+        throw new Error(`Q${n} estimate.attempts must be a positive integer.`)
+      }
+      estimateObjHasCall = true
+    }
+    if (estimate.rawCall !== undefined) {
+      if (!isRecord(estimate.rawCall)) {
+        throw new Error(`Q${n} estimate.rawCall must be an object.`)
+      }
+      if (estimate.rawCall.model !== undefined && (typeof estimate.rawCall.model !== "string" || estimate.rawCall.model.trim() !== leaderModel)) {
+        throw new Error(`Q${n} estimate.rawCall.model does not match summary leaderModel.`)
+      }
+      if (estimate.rawCall.attempts !== undefined) {
+        if (!isPosInt(estimate.rawCall.attempts)) {
+          throw new Error(`Q${n} estimate.rawCall.attempts must be a positive integer.`)
+        }
+        estimateObjHasCall = true
+      }
+    }
+    if (!estimateObjHasCall && estimateAttempts === undefined) {
+      throw new Error(`Q${n} estimate is missing Leader call proof (attempts).`)
+    }
+  }
+  const hasLeaderCall = estimateAttempts !== undefined || estimateObjHasCall
+  if (hasLeaderCall) {
+    if (estimateDurationMs !== undefined && (!isFiniteNum(estimateDurationMs) || estimateDurationMs < 0)) {
+      throw new Error(`Q${n} has invalid estimateDurationMs.`)
+    }
+  } else if (!isFiniteNum(estimateDurationMs) || estimateDurationMs <= 0) {
+    throw new Error(`Q${n} is missing a Leader measurement (no estimateAttempts or positive estimateDurationMs).`)
+  }
+
   if (typeof skillReadFirst !== "boolean") throw new Error(`Q${n} is missing boolean skillReadFirst.`)
   if (!isNonNegInt(replyLines)) throw new Error(`Q${n} has invalid replyLines.`)
   if (campaignName !== undefined && typeof campaignName !== "string") throw new Error(`Q${n} has invalid campaignName.`)
@@ -271,7 +355,7 @@ function validateRecord(raw: unknown): WishReport {
 
 export function buildCutReport(rawSummary: unknown): CutReport {
   if (!isRecord(rawSummary)) throw new Error("Summary JSON must be an object.")
-  if (rawSummary.error) throw new Error("Summary reports an error and cannot be published.")
+  if (hasError(rawSummary.error)) throw new Error("Summary reports an error and cannot be published.")
 
   const rev = validateRev(rawSummary.rev)
   const godModel = validateModelId(rawSummary.godModel, "godModel")
@@ -284,7 +368,7 @@ export function buildCutReport(rawSummary: unknown): CutReport {
 
   const byWish = new Map<RequiredWish, WishReport>()
   for (const rawRec of rawRecords) {
-    const rec = validateRecord(rawRec)
+    const rec = validateRecord(rawRec, leaderModel)
     if (byWish.has(rec.n)) throw new Error(`Summary contains duplicate record for Q${rec.n}.`)
     byWish.set(rec.n, rec)
   }

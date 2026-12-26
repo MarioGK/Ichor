@@ -4,7 +4,7 @@ import { join } from "node:path"
 import type { Kept } from "../../src/quests.ts"
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { finishFakeThread, scenario, passCheck } from "../trial-kit.ts"
+import { defaultModels, finishFakeThread, scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("quest delivered while Judge runs merges before repair", async c => {
   // Part 1: clean merge — A delivers while B's Judge stays running; Judge fails B; repair begins with A's change and no merge task.
@@ -73,7 +73,7 @@ await scenario("quest delivered while Judge runs merges before repair", async c 
     "Clean merge: main must have both A and B.")
 
   // Part 2: conflict — A edits the same line while B's Judge runs; merge task must run BEFORE the repair task.
-  const p2 = c.project({ push: "alone" }, { "shared.txt": "base\n" })
+  const p2 = c.project({ push: "alone", models: { ...defaultModels, judge: defaultModels.party } }, { "shared.txt": "base\n" })
   let judgeB2 = 0, repairSawA2 = false, mergePrompt2 = ""
   const order2: string[] = []
   c.agent(byRole({
@@ -109,6 +109,7 @@ await scenario("quest delivered while Judge runs merges before repair", async c 
     check: passCheck,
     repair: t => {
       if (t.title.includes("Bring it together")) {
+        need(t.model === p2.models.leader, "The merge writer must use the Leader’s model.")
         order2.push("MERGE")
         mergePrompt2 = t.message
         t.git("fetch", "-q", "origin")

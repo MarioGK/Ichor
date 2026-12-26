@@ -4,7 +4,7 @@
 
 ## Schedule a wish
 
-Open **Schedules** as the owner or follow **Routines and care** from a workspace. Choose the God, enter the recurring wish, set local time and time zone, then check the next run. For example, schedule “Tell me which quests have waited overnight” for the start of your day. The wish reaches that God through the usual conversation path.
+Open **Schedules** as the owner or follow **Routines and care** from a workspace. Select **New routine** to open the dialog. Choose the God, enter the recurring wish, set local time and time zone, then check the next run. For example, schedule “Tell me which quests have waited overnight” for the start of your day. The wish reaches that God through the usual conversation path.
 
 Check the last run, next run and skipped or waiting reason before using **Run now**. Turning off a routine prevents future dispatch. Review **Take back** for earlier work. A scheduled occurrence has a stable message ID so a restart can recognize a sent wish. The catch-up window is one hour. Check for skipped occurrences after longer interruptions.
 
@@ -16,7 +16,7 @@ Check the last run, next run and skipped or waiting reason before using **Run no
 | Learn | Nightly review considers corrections, recurring requests, failed checks, reversals and Angel findings. Inspect proposals before accepting changes. |
 | Clear away threads | Every six hours by default, settle completed Ichor work and remove safe work folders. Unsaved work remains for inspection. |
 
-Use the schedule controls to inspect timing and enablement. Check open care proposals before commissioning the same maintenance manually. The global [automation pause](operations.md) also affects schedules.
+Missing built-ins start paused. Saved schedules keep their current settings. **Run now** works while paused. [Chat requests](../../src/god/schedule-request.ts) must indicate the relevant action. If chat leaves the schedule unchanged, edit it directly on this page. See [schedule tests](../../deploy/tests/schedules.ts). Check open care proposals before commissioning the same maintenance manually. The global [automation pause](operations.md) also affects schedules.
 
 ## Which instructions apply
 

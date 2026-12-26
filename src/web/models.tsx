@@ -6,10 +6,10 @@ import { MODEL_SPEC_RE, type Model, type ModelServer, type ModelSound } from "..
 import { historyLine, MIN_TASKS, modelHistory, recentModelHistory, type ModelReport, type ModelStats } from "../model-history.ts"
 import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts"
 import type { Tier } from "../types.ts"
-import { holds, order, useAllTasks, useLiveSlice } from "./live.ts"
+import { change, holds, notice, order, useAllTasks, useLiveSlice } from "./live.ts"
 import { LevelColumn } from "./model-levels.tsx"
 import { findModels, HOME, listFor, markOf, providerLabels, railOf, startRail } from "./model-rail.ts"
-import { limitFor, mergeModels, reloadModelsIfStale, resetModelsStore, useModelNames, useModels, type CatalogModel, type ModelLimit, type ModelsHook } from "./models-store.ts"
+import { limitFor, loadModels, mergeModels, reloadModelsIfStale, resetModelsStore, useModelNames, useModels, type CatalogModel, type ModelLimit, type ModelsHook } from "./models-store.ts"
 import { injectStyleOnce } from "./style-once.ts"
 import modelsCss from "./models.css" with { type: "text" }
 import { TeachLink } from "./teach/link.tsx"
@@ -313,7 +313,7 @@ export function ModelPick({
   const [draftKey, setDraftKey] = useState(() => valueParts.key)
   const [draftLevel, setDraftLevel] = useState<string | undefined>(() => valueParts.level)
   const [historyKey, setHistoryKey] = useState<string | undefined>()
-  const [hearingBusy, setHearingBusy] = useState<Record<string, number>>({})
+  const [hearingBusy, setHearingBusy] = useState<Record<string, boolean>>({})
   const [manualOpen, setManualOpen] = useState(() => cat.models.length === 0)
   const [manualText, setManualText] = useState(() => cat.models.length === 0 ? value : "")
   const [manualErr, setManualErr] = useState("")
@@ -1083,15 +1083,22 @@ export function ModelPick({
                       {can && cat.refresh && <Button feelKind={false}
                         type="button"
                         className="quiet mp-sound-retry"
-                        disabled={!!hearingBusy[m.key] && (m.sound.at ?? 0) <= hearingBusy[m.key]!}
-                        onClick={e => {
+                        disabled={!!hearingBusy[m.key]}
+                        onClick={async e => {
                           e.stopPropagation()
-                          if (order("model.hear", { model: m.key })) {
-                            setHearingBusy(prev => ({ ...prev, [m.key]: Date.now() }))
+                          setHearingBusy(prev => ({ ...prev, [m.key]: true }))
+                          try {
+                            // The server checks eligible machines one at a time.
+                            const timeout = 180_000 * Math.max(1, m.servers.filter(s => s.can).length)
+                            const answer = await change("model.hear", { model: m.key }, timeout)
+                            if (!answer.ok) notice(answer.why)
+                            else await loadModels()
+                          } finally {
+                            setHearingBusy(prev => ({ ...prev, [m.key]: false }))
                           }
                         }}
                       >
-                        {hearingBusy[m.key] && (m.sound.at ?? 0) <= hearingBusy[m.key]! ? "Trying…" : "Try again"}
+                        {hearingBusy[m.key] ? "Trying…" : "Try again"}
                       </Button>}
                     </div>}
                   </div>}

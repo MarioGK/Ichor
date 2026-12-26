@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from "react"
 import type { Project } from "../../types.ts"
-import { openAdd } from "../add.tsx"
+import { openAdd } from "../add-state.ts"
 import { feel } from "../effects/feel.ts"
 import { FileName } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, retryConnection, type State } from "../live.ts"

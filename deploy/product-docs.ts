@@ -46,9 +46,19 @@ function reference() {
 }
 
 export function checkProductDocs(write = false) {
+  const instructions = read(join(root, "AGENTS.md"))
+  for (const entry of [
+    "](docs/product/README.md)",
+    "Ask the owner before implementing a major change",
+    "Update affected guides in the same change",
+    "bun deploy/tests/product-docs.ts",
+    "bun deploy/product-docs.ts --write",
+  ]) {
+    if (!instructions.includes(entry)) throw Error("Missing handbook instruction in AGENTS.md: " + entry)
+  }
   const path = join(dir, "reference.md")
   const expected = reference()
-  if (write) {
+  if (write && (!existsSync(path) || read(path) !== expected)) {
     mkdirSync(dir, { recursive: true })
     writeFileSync(path, expected)
   }

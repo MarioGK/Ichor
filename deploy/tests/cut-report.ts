@@ -39,8 +39,8 @@ type RecordFixture = {
   n: number
   run: number
   rawFile: string
-  durationMs: number
-  estimateDurationMs: number
+  durationMs?: number
+  estimateDurationMs?: number
   skillRead: boolean
   skillReadFirst: boolean
   campaignName?: string
@@ -53,6 +53,9 @@ type RecordFixture = {
   duplicateDemands: string[]
   eval?: Record<string, unknown>
   error?: string
+  cutCalls?: number
+  estimateAttempts?: number
+  estimateModel?: string
   cut?: Record<string, unknown>
   estimate?: Record<string, unknown> | null
 }
@@ -625,6 +628,149 @@ try {
       name: "malformed JSON",
       build: () => "{ not valid json",
     },
+    {
+      name: "top-level empty string error",
+      build: () => ({ ...makePassingSummary(), error: "" }),
+    },
+    {
+      name: "estimateDurationMs zero without estimateAttempts",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimateDurationMs = 0
+        return s
+      },
+    },
+    {
+      name: "missing estimateDurationMs without estimateAttempts",
+      build: () => {
+        const s = makePassingSummary()
+        delete s.records[0]!.estimateDurationMs
+        return s
+      },
+    },
+    {
+      name: "estimateAttempts zero with positive estimateDurationMs",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimateAttempts = 0
+        return s
+      },
+    },
+    {
+      name: "negative estimateAttempts",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimateAttempts = -1
+        return s
+      },
+    },
+    {
+      name: "non-integer string estimateAttempts",
+      build: () => {
+        const s = makePassingSummary()
+        ;(s.records[0] as unknown as Record<string, unknown>).estimateAttempts = "1"
+        return s
+      },
+    },
+    {
+      name: "estimate null",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimate = null
+        return s
+      },
+    },
+    {
+      name: "estimate object without call proof",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimate = {}
+        return s
+      },
+    },
+    {
+      name: "estimate empty string error",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimate = { error: "" }
+        return s
+      },
+    },
+    {
+      name: "estimate rawCall with zero attempts",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimate = { rawCall: { attempts: 0 } }
+        return s
+      },
+    },
+    {
+      name: "estimate rawCall without attempts",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimate = { rawCall: { model: "claudeAgent/claude-opus-5-6:high" } }
+        return s
+      },
+    },
+    {
+      name: "estimate attempts zero",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.estimate = { attempts: 0 }
+        return s
+      },
+    },
+    {
+      name: "estimateModel mismatch against codex leaderModel",
+      build: () => {
+        const s = makePassingSummary()
+        s.leaderModel = "codex/gpt-6.3-astra:medium"
+        s.records[0]!.estimateAttempts = 1
+        s.records[0]!.estimateModel = "claudeAgent/claude-opus-5-6:high"
+        return s
+      },
+    },
+    {
+      name: "estimate.model mismatch against codex leaderModel",
+      build: () => {
+        const s = makePassingSummary()
+        s.leaderModel = "codex/gpt-6.3-astra:medium"
+        s.records[0]!.estimate = { model: "claudeAgent/claude-opus-5-6:high", rawCall: { attempts: 1 } }
+        return s
+      },
+    },
+    {
+      name: "cutCalls zero with positive durationMs",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.cutCalls = 0
+        return s
+      },
+    },
+    {
+      name: "cut.calls empty array",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.cut = { calls: [] }
+        return s
+      },
+    },
+    {
+      name: "cut empty string error",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.cut = { error: "" }
+        return s
+      },
+    },
+    {
+      name: "durationMs zero without cutCalls",
+      build: () => {
+        const s = makePassingSummary()
+        s.records[0]!.durationMs = 0
+        return s
+      },
+    },
   ]
 
   const oneDemand = ["CANARY_SECRET_MISSING_DEMAND"]
@@ -661,6 +807,24 @@ try {
     need(!r.stdout.includes("CANARY_") && !r.stderr.includes("CANARY_"), `Case "${tc.name}" leaked private data.`)
     const after = readFileSync(docPath)
     need(after.equals(before), `Case "${tc.name}" must not modify the report file.`)
+  }
+
+  // 5. New-schema Codex Leader summary with explicit cutCalls/estimateAttempts and 0ms stub duration publishes cleanly.
+  {
+    const docPath = cloneReport()
+    const s = makePassingSummary()
+    s.leaderModel = "codex/gpt-6.3-astra:medium"
+    for (const r of s.records) {
+      r.cutCalls = 2
+      r.estimateAttempts = 1
+      r.estimateModel = "codex/gpt-6.3-astra:medium"
+      r.estimateDurationMs = 0
+    }
+    const summaryPath = writeSummary(s)
+    const r = runCli([summaryPath, "--doc", docPath])
+    need(r.exitCode === 0, `Valid Codex Leader summary with positive attempts must exit 0, got ${r.exitCode}: ${r.stderr}`)
+    const out = readFileSync(docPath, "utf8")
+    need(out.includes("`codex/gpt-6.3-astra:medium`"), "Published report must record the Codex Leader model.")
   }
 
   // Missing summary file also fails non-zero without touching the doc.

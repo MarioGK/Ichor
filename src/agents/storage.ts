@@ -1,7 +1,7 @@
 /** Gzipped transcript storage (TerraScale bucket or local folder, never as a doc kind or media). */
 import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
-import { home, terrascale } from "../store.ts"
+import { automationPaused, home, terrascale } from "../store.ts"
 import { TRANSCRIPT_ID_RE, type StoredTranscript } from "./types.ts"
 
 const dir = `${home}/transcripts`
@@ -40,7 +40,9 @@ export async function readTranscriptFile(id: string | undefined): Promise<Stored
   if (!id || !TRANSCRIPT_ID_RE.test(id)) return
   let bytes: Uint8Array<ArrayBuffer> | undefined
   if (terrascale) {
-    const r = await (await bucket()).get(id, {}).catch(() => undefined)
+    // A paused page may read a saved object, but opening it must never provision storage.
+    const saved = automationPaused ? terrascale.files().bucket(BUCKET) : await bucket()
+    const r = await saved.get(id, {}).catch(() => undefined)
     if (r?.ok && r.data.body) {
       bytes = new Uint8Array(await new Response(r.data.body).arrayBuffer())
     }

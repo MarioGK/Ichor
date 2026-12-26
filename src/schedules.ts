@@ -84,7 +84,7 @@ function patchSchedule(id: ScheduleId, fn: (cur: Schedule) => Schedule): Schedul
   return saveIfChanged(cur, fn(cur))
 }
 
-/** Creates the three built-in schedules once when missing. Never overwrites existing ones. */
+/** Missing schedules start paused. Only an explicit opt-in schedules a run. Never overwrites existing ones. */
 export function ensureDefaults(now = Date.now()): Schedule[] {
   const tz = defaultZone()
   const out: Schedule[] = []
@@ -94,11 +94,10 @@ export function ensureDefaults(now = Date.now()): Schedule[] {
     const when = DEFAULT_WHEN[id]
     out.push(save("schedule", {
       id,
-      on: true,
+      on: false,
       tz,
       when,
       from: now,
-      next: nextRun(when, tz, now),
     }))
   }
   return out
@@ -469,7 +468,7 @@ export function runNow(id: string, project?: string): Routine | Routine[] | Mess
     const prevOpen = (h.last !== undefined && get("message", habitMessageId(h.id, h.last))?.note === "open")
       || all("message").some(m => m.habit === h.id && m.note === "open")
     if (prevOpen) return no("The last run of this routine is still open on the God's board.")
-    const msg = wish(p, { id: newId(), text: h.text, by: h.by, habit: h.id })
+    const msg = wish(p, { id: newId(), text: h.text, by: h.by, habit: h.id, manualHabit: true })
     save("habit", { ...h, last: now, skipped: undefined })
     return msg
   }

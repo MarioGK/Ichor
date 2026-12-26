@@ -44,8 +44,17 @@ async function sized(page: Page, name: string, next?: string) {
   await page.waitFor(`!document.querySelector(".st-side")`, { label: "the page of the phone" })
   await Bun.sleep(100)
 }
-async function tap(page: Page, words: string) {
-  const at = await page.waitFor<[number, number]>(`(() => { const e = [...document.querySelectorAll("a, button")].find(e => e.textContent.trim() === ${JSON.stringify(words)}); if (!e) return; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`, { label: `the button ${words}` })
+async function tap(page: Page, words: string, selector?: string) {
+  const target = selector
+    ? `document.querySelector(${JSON.stringify(selector)})`
+    : `[...document.querySelectorAll("a, button")].find(e => e.textContent.trim() === ${JSON.stringify(words)})`
+  const at = await page.waitFor<[number, number]>(`(() => {
+    const e = ${target}
+    if (!e?.getClientRects().length) return
+    e.scrollIntoView({ block: "center" })
+    const r = e.getBoundingClientRect()
+    return [r.x + r.width / 2, r.y + r.height / 2]
+  })()`, { label: `the button ${words}` })
   await page.tap(at)
 }
 const says = (page: Page, words: string) => page.waitFor(`document.body.innerText.toLowerCase().includes(${JSON.stringify(words.toLowerCase())})`, { label: words })
@@ -54,7 +63,8 @@ try {
   await withPage({}, async page => {
     await size(page, sizes[1])
     await ichor.signIn(page, "settings")
-    await tap(page, "GitHub")
+    await tap(page, "More settings", ".st-group[data-open] .st-more > summary")
+    await tap(page, "GitHub", 'a[href="#settings/github"]')
     await says(page, "Connect Ichor to GitHub")
     await sized(page, "1-make", "Make the Ichor app")
     await tap(page, "Make the Ichor app")

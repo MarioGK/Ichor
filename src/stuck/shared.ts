@@ -4,7 +4,7 @@
 import { tasksOf, type Kept } from "../quests.ts"
 import { hide } from "../secret.ts"
 import type { EndedStep } from "../slow.ts"
-import { all, get, save } from "../store.ts"
+import { all, get, manualOnly, save } from "../store.ts"
 import { ichorWorkspace } from "../suggest.ts"
 import type { Project, Quest, QuestHelp, QuestHelpCase, QuestState, Run, StuckCause, Task, Tier } from "../types.ts"
 import type { WaitLookup } from "../wait-chain.ts"
@@ -14,14 +14,14 @@ import type { WaitLookup } from "../wait-chain.ts"
  * On by default in production; `deploy/trial.ts` turns it off in `scenario()` for older
  * scenarios that have no God handler for stuck quests, and new scenarios turn it on.
  */
-export const stuckHelp = { on: true }
+export const stuckHelp = { on: !manualOnly }
 
 /**
  * Controls whether slow steps automatically wake the workspace's God.
  * On by default in production; `deploy/trial.ts` turns it off in `scenario()` for older
  * scenarios that have no God handler for slow-step wakes, and new scenarios turn it on.
  */
-export const slowHelp = { on: true }
+export const slowHelp = { on: !manualOnly }
 
 export const WAKE_DIFF_MAX = 400 * 1024
 export const LOST_TASKS_MAX = 80_000

@@ -28,7 +28,8 @@ function check(name: string, evidence: Evidence, expected: string[]) {
   assert.equal(proof.includes('class="task-checked"'), hasText, `${name} text block`)
   assert.equal(proof.includes("Commands and checks"), hasRow, `${name} section`)
   assert.equal(proof.includes('class="qp-proof-check"'), hasRow, `${name} row`)
-  assert.equal(proof.includes("No proof yet."), !hasRow, `${name} empty state`)
+  assert.equal(proof.includes("Task commands and checks"), hasRow, `${name} task evidence disclosure`)
+  assert.equal(proof.includes("Checks and evidence appear here as the quest runs."), !hasRow, `${name} empty state`)
   for (const html of [detail, proof]) {
     let last = -1
     for (const text of expected) {

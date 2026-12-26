@@ -286,24 +286,48 @@ const okThread = (extra: Record<string, unknown> = {}) => ({
   need(!/OpenAI|43m44s/i.test(l.why ?? ""), `raw provider error leaked to why: ${l.why}`)
 }
 
-// 8. Sound fallback uses AgentFailure on CLI failure.
+// 8. A lost reply to the words fallback is reconciled without sending twice.
 {
+  const thread = "thr-sound"
+  const fallbackMessage = "fallback words"
+  const sound = {
+    attachments: [{ path: "/tmp/nonexistent-audio.wav", name: "a.wav", mimeType: "audio/wav", sizeBytes: 10 }],
+    fallbackMessage,
+    onFallback: () => { fallbackCount++ },
+  }
+  const fallbackSends = () => calls().filter(c => c.startsWith(`thread send ${thread} `)).length
+  let fallbackCount = 0
+
+  // Audio preparation fails before sending. The CLI send then loses its response, and no acceptance is visible.
   clearLog()
   setMode({
-    show: { "thr-sound": okThread() },
-    send: { "thr-sound": { code: 1, err: "Error: bad gateway" } },
+    show: { [thread]: okThread() },
+    send: { [thread]: { code: 1, err: "Error: bad gateway" } },
   })
-  let fellBack = false
-  const eSound = await catchSend(() => t3.send(mkRun("thr-sound"), "words", srv, {
-    attachments: [{ path: "/tmp/nonexistent-audio.wav", name: "a.wav", mimeType: "audio/wav", sizeBytes: 10 }],
-    fallbackMessage: "fallback words",
-    onFallback: () => { fellBack = true },
-  }))
-  need(fellBack, "sound send should fall back to CLI after confirming not arrived")
-  need(eSound instanceof t3.AgentFailure, "sound fallback error must be AgentFailure")
-  eq(eSound.gone, undefined, "sound fallback error must not set gone")
-  eq(eSound.message, "The server local did not take the message.", "sound fallback plain message")
-  need(calls().some(c => c.startsWith("thread send thr-sound")), "expected CLI fallback send call")
+  const eSound = await catchSend(() => t3.send(mkRun(thread), "words", srv, sound))
+  need(eSound instanceof t3.SoundDeliveryUnknown, "unconfirmed sound fallback must report unknown delivery")
+  eq(eSound.gone, undefined, "unknown delivery must not mark the agent gone")
+  eq(eSound.message, "Sound delivery is unknown. Check the T3 thread before trying again.", "unknown delivery explanation")
+  need(eSound.clientRequestId.startsWith("ichor-send-"), "unknown delivery retains its request identity")
+  eq(fallbackCount, 1, "one words fallback when audio never sent")
+  eq(fallbackSends(), 1, "no resend without proof of non-delivery")
+
+  // The same lost response can follow an accepted send. The fresh turn and exact words confirm delivery.
+  clearLog()
+  fallbackCount = 0
+  const before = okThread()
+  const sent = okThread({ runCount: 2 })
+  const after = { ...sent, out: { ...sent.out, messages: [
+    { role: "user", text: fallbackMessage, runId: "accepted-fallback" },
+  ] } }
+  setMode({
+    showSteps: [before, before, after],
+    show: { [thread]: after },
+    send: { [thread]: { code: 1, err: "Error: bad gateway" } },
+  })
+  await t3.send(mkRun(thread), "words", srv, sound)
+  eq(fallbackCount, 1, "one words fallback after a pre-send audio failure")
+  eq(fallbackSends(), 1, "lost reply to accepted words must never send again")
 }
 
 console.log("All agent-failures adapter tests passed.")

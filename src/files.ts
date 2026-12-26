@@ -709,11 +709,11 @@ export async function bringFiles(
 const PROXY_WORDS_WHY = "Transcribed by the speech proxy"
 const MISSING_WORDS_WHY = "Words are missing"
 
-/** Internal direct-audio routing hooks; supplied only by direct-route test and comparison harnesses. */
+/** Direct-audio routing hooks for a verified destination or isolated comparison. */
 export type DirectSoundRoute = {
   decideSound: typeof decideSound
   getHearing: typeof getHearing
-  scheduleProbe: typeof scheduleProbe
+  scheduleProbe?: typeof scheduleProbe
 }
 
 export type BringSoundOptions = BringFilesOptions & {
@@ -724,7 +724,7 @@ export type BringSoundOptions = BringFilesOptions & {
   forceWords?: boolean
   /** Max ms to wait for pending Media.hearing when route is words (default 60_000). */
   waitMs?: number
-  /** Internal direct-audio routing dependency; omitted in production so all audio uses the speech proxy. */
+  /** Omit for a text-only destination. */
   directSound?: DirectSoundRoute
 }
 
@@ -868,9 +868,9 @@ async function copySoundToServer(
 }
 
 /**
- * Copies non-audio attached files to `s` and delivers transcribed words for every recording and attached sound file
- * in production (waiting up to 60 s for pending `Media.hearing`, without copying raw audio or scheduling probes).
- * Direct audio routing is enabled only when a test or comparison harness explicitly supplies `opts.directSound`.
+ * Copies non-audio files to `s`. For recordings the default is to wait for transcribed words
+ * for up to 60 s without copying raw audio or scheduling probes.
+ * Direct audio routing requires an explicit `opts.directSound` route.
  */
 export async function bringFilesWithSound(
   s: Server | undefined,
@@ -886,7 +886,7 @@ export async function bringFilesWithSound(
   const chosen = validIds.slice(0, MAX_FILES)
   const prepared = await mapLimit(chosen, MAX_CONCURRENT_FILES, id => prepareAndCopyOne(s, id, opts, false))
 
-  // Decide routing for every sound slot first (production always uses the speech proxy; direct routing requires opts.directSound)
+  // Decide routing for every sound slot first (the default is the speech proxy)
   // and copy an audio file to the server only when directSound selects direct sound delivery.
   let usedBytes = 0
   let usedCount = 0
@@ -912,7 +912,7 @@ export async function bringFilesWithSound(
       forceWords: opts.forceWords,
     })
     const dec = decideFor(slot.sound.size)
-    if (dec.shouldTry && s) directSound.scheduleProbe(s, opts.model)
+    if (dec.shouldTry && s) directSound.scheduleProbe?.(s, opts.model)
     if (dec.way === "sound") {
       const copied = await copySoundToServer(s, slot.sound, opts.run ?? run, decideFor)
       if (copied.ok) {

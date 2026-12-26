@@ -24,7 +24,7 @@ import { LIMIT, limitHit, pick, spent } from "./models.ts"
 import { memoryRoom } from "./level.ts"
 import { interrupt, original, reportRestart, type Launch } from "./schedule-recovery.ts"
 import { allowed, place, room } from "./servers.ts"
-import { all, get, newId, remove, save } from "./store.ts"
+import { all, get, manualOnly, newId, remove, save } from "./store.ts"
 import {
   careLine,
   existingSuggestions,
@@ -670,6 +670,7 @@ export function careNow(p: Project, kind: Care): Routine {
 /** Picks up routines that were still running when Ichor stopped. Scheduling itself lives in src/schedules.ts. */
 export function care(): void {
   for (const r of all("routine").filter(r => r.state === "running")) {
+    if (manualOnly && !r.manual && r.kind !== "fresh") continue
     if (r.project && get("project", r.project)?.archived) {
       if (r.run && !r.run.ended) void t3.stop(r.run).catch(() => {})
       update(r, { state: "failed", ended: Math.max(Date.now(), r.at), run: r.run ? { ...r.run, ended: r.run.ended ?? Date.now() } : undefined, why: "The workspace was archived." })

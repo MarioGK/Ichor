@@ -6,14 +6,16 @@
 
 1. Each task specifies a result and a way to demonstrate it. Ichor collects the branches against current main and resolves conflicts before review. A builder needing new upstream work can receive it earlier.
 2. A [workshop](../../src/shop.ts) serializes heavy installs, builds, tests and browsers per server across workspaces, including after a restart. Release work takes priority. Up to six finished quests in a workspace can be [checked together](../../src/together.ts). When a batch fails, file names or smaller batches isolate the cause. The responsible agents get the failure in their own threads.
-3. Ichor runs proof commands from fresh checkouts. For a repair, compare the failing old version with the passing new version. For new behavior, demonstrate the change. For speed claims, repeat the same measurement on both versions. Look in **Proof** for command output, exit codes and visual evidence. Use **Changes** to tie the result to the correct commit.
-4. The [Angel](../../src/engine/judging.ts) checks the result against the wish and tries it independently. Blocking findings require changes. Optional improvements remain on the quest for the owner to select later.
+3. Ichor runs proof commands from fresh checkouts. For a repair, compare the failing old version with the passing new version. For new behavior, demonstrate the change. For speed claims, repeat the same measurement on both versions. Open **Proof** for the verdict and failures. Expand [details](../../deploy/tests/proof-overview.ts) for command output, exit codes and visual evidence. Use **Changes** to tie the result to the correct commit.
+4. The [Angel](../../src/engine/judging.ts) checks the result against the wish and tries it independently. A [Flash review](../../src/angel-review.ts) starts from recorded proof and checks gaps. [Follow-up instructions](../../deploy/tests/flash-angel-dispatch.ts) go to the same review on beta. Concrete failures, safety issues and missing requested behavior can block delivery. Optional feedback with valid evidence needs no extra review. See the [paired trial](../../deploy/trials/angel-cost-benchmark.ts). Optional improvements remain on the quest for the owner to select later.
 
 ## Release
 
 The workspace’s **Going live** settings determine approval and live verification. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
 
 For a repository with `deploy/starts.ts` or `scripts/starts.sh`, the start check and relevant tests run before review. The exact release commit must start. The [full check](../../src/after.ts) follows delivery and failures go privately to the owner. A failed background check does not automatically create a repair quest. Without a start check the full check stays before release.
+
+In [manual-only mode](operations.md), run the full check explicitly. [Delivery](../../src/engine/land.ts) skips new and queued background checks while this mode is active. Pre-release proof still runs. See [manual delivery tests](../../deploy/tests/manual-only.ts).
 
 Without a configured live address, the successful branch update can complete delivery. With one, [live verification](../../src/engine/live.ts) polls every ten seconds for the pushed commit or a later main commit containing it. After 30 minutes without confirmation the quest becomes stuck. A successful push alone cannot prove the new page works.
 

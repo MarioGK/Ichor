@@ -16,6 +16,20 @@ import { resolveLocal } from "../src/when.ts"
 export const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 export const REPO_ROOT = resolve(import.meta.dir, "..")
 export const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
+/** Both isolated engines import the tool versions from the rental recipe at startup. */
+export function copyWorkerSource(srcDir: string, root: string) {
+  const treeDir = join(root, "tree")
+  const treeSrc = join(treeDir, "src")
+  mkdirSync(treeDir, { recursive: true })
+  cpSync(srcDir, treeSrc, { recursive: true })
+  symlinkSync(REPO_NODE_MODULES, join(treeDir, "node_modules"))
+  const recipe = join("deploy", "rent", "Dockerfile")
+  const source = join(dirname(srcDir), recipe)
+  mkdirSync(join(treeDir, "deploy", "rent"), { recursive: true })
+  cpSync(existsSync(source) ? source : join(REPO_ROOT, recipe), join(treeDir, recipe))
+  return treeSrc
+}
+
 const WARMUP_NOTE = "Hello, just saying hi."
 
 /** The three notes that must make to-dos; every other note must make none. */
@@ -1745,6 +1759,9 @@ export async function callClaude(
 
     const detail = `${stderr}\n${typeof parsed?.result === "string" ? parsed.result : stdout}`.trim().slice(0, 600)
     lastErr = `claude -p exit=${exitCode} is_error=${String(parsed?.is_error)} ${detail}`
+    if (/monthly spend(?:ing)? limit|credit balance is too low/i.test(detail)) {
+      throw new Error(`MODEL_UNREACHABLE: ${m.name} (provider spending limit reached)`)
+    }
     if (UNREACHABLE_ERROR.test(detail)) {
       throw new Error(`MODEL_UNREACHABLE: ${m.name} (${lastErr})`)
     }
@@ -1913,11 +1930,7 @@ export function readBareRepoFiles(bare: string | undefined): Record<string, stri
 /** Loads the target `--src` inside the worker's isolated temp tree, seeds the standing state, and prepares home.ts if present. */
 async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: string, extraHomeFiles?: Record<string, string>) {
   const t3Home = join(root, "t3")
-  const treeDir = join(root, "tree")
-  const treeSrc = join(treeDir, "src")
-  mkdirSync(treeDir, { recursive: true })
-  cpSync(srcDir, treeSrc, { recursive: true })
-  symlinkSync(REPO_NODE_MODULES, join(treeDir, "node_modules"))
+  const treeSrc = copyWorkerSource(srcDir, root)
 
   // Git identity inside isolated HOME only.
   writeFileSync(join(root, ".gitconfig"), "[user]\n\tname = Ichor Notes\n\temail = notes@localhost\n[init]\n\tdefaultBranch = main\n")
@@ -1997,10 +2010,16 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
 
   // Register one healthy local server (`ssh: null`).
   const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
-  store.save("server", { id: "local", ssh: null, on: true })
-  store.show("server", { id: "local", ssh: null, on: true, load: freshLoad() })
+  // This is a private in-memory fixture. The real app routes God turns to beta-gods only.
+  const homeId = existsSync(join(treeSrc, "server-role.ts")) ? "beta-gods" : "local"
+  const machine = store.save("server", { id: homeId, ssh: null, on: true, ...(homeId === "beta-gods" && { only: "gods" as const }) })
+  if (homeId === "beta-gods") {
+    const { privateTable } = await import(join(treeSrc, "private-store.ts")) as typeof import("../src/private-store.ts")
+    privateTable("gods_home_ready").set("beta-gods proj-lantern", { at: Date.now() })
+  }
+  store.show("server", { ...machine, load: freshLoad() })
   const renew = setInterval(() => {
-    const s = store.get("server", "local")
+    const s = store.get("server", homeId)
     if (s) store.show("server", { ...s, load: freshLoad() })
   }, 5_000)
   renew.unref()

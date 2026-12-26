@@ -136,6 +136,10 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       }
       if (get("project", p.id)?.archived) return false
     } catch (e) {
+      if (e instanceof t3.SoundDeliveryUnknown) {
+        stuck(q, e.message, "error")
+        return true
+      }
       if (e instanceof t3.Asking) {
         await handleSendBackAsking(p, q, t, r, e)
         return true
@@ -239,7 +243,7 @@ export async function taskStep(questId: string, id: string) {
       return wait(q, choice, id)
     }
     const fields = t.merge
-      ? { model: choice.model, modelSource: "automatic" as const, modelWhy: "A worker resolves the merge using the Angel model.", stands: undefined, rule: undefined }
+      ? { model: choice.model, modelSource: "automatic" as const, modelWhy: "The Leader’s model resolves the merge.", stands: undefined, rule: undefined }
       : chosenFields(choice)
     const ready = { ...t, ...fields }
     if (t.retryRun) {
@@ -280,7 +284,7 @@ export async function taskStep(questId: string, id: string) {
     const had = wordsTotal(q)
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? unheard(q, { heard: cur.wordsAt }) : undefined
-    const r = await agent(p, cur.merge ? "judge" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
+    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })

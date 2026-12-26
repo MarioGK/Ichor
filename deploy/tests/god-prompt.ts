@@ -159,7 +159,7 @@ try {
       "Schedule learn (Learn): Every day at 03:30 (",
       "Schedule threads (Clear away threads): Every 6 hours (",
     ]) {
-      need(t1.message.includes(schedLabel) && t1.message.includes(", on)"), `First turn missing built-in schedule "${schedLabel}":\n${t1.message}`)
+      need(t1.message.includes(schedLabel) && t1.message.includes(", off)"), `First turn missing built-in schedule "${schedLabel}":\n${t1.message}`)
     }
     need(!!t1.told.routines["schedule:memory"] && !!t1.told.routines["schedule:learn"] && !!t1.told.routines["schedule:threads"],
       `First turn told.routines must track all 3 schedules: ${JSON.stringify(t1.told.routines)}`)
@@ -275,12 +275,12 @@ try {
     need(t5.message.includes("Instructions from the folder:") && t5.message.includes("cleared"), `Cleared instructions not reported:\n${t5.message}`)
 
     // Schedule changes: only changed schedules appear in Routine changes on later turns, never unchanged ones.
-    setSchedule({ id: "memory", tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "05:00" } })
-    setSchedule({ id: "learn", on: false })
+    setSchedule({ id: "memory", on: true, tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "05:00" } })
+    setSchedule({ id: "learn", on: true })
     const tSched1 = god.buildTurn(store.get("project", p.id)!, [note1], "", { on: true, folder: "lantern", skills: [] }, t5.told)
     need(tSched1.message.includes("Routine changes:"), `Schedule changes must appear under Routine changes:\n${tSched1.message}`)
     need(tSched1.message.includes("Schedule memory (Tighten the memory): Every day at 05:00 (UTC, on)"), `Changed memory schedule missing:\n${tSched1.message}`)
-    need(tSched1.message.includes("Schedule learn (Learn):") && tSched1.message.includes(", off)"), `Changed learn schedule missing:\n${tSched1.message}`)
+    need(tSched1.message.includes("Schedule learn (Learn):") && tSched1.message.includes(", on)"), `Changed learn schedule missing:\n${tSched1.message}`)
     need(!tSched1.message.includes("Schedule threads"), `Unchanged threads schedule must not be resent:\n${tSched1.message}`)
     const tSched2 = god.buildTurn(store.get("project", p.id)!, [note1], "", { on: true, folder: "lantern", skills: [] }, tSched1.told)
     need(!tSched2.message.includes("Routine changes:") && !tSched2.message.includes("Schedule memory"),

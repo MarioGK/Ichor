@@ -1,6 +1,7 @@
 import { useState } from "react"
 import type { Server } from "../../types.ts"
 import { Button, Field } from "../game/kit.tsx"
+import { Icon } from "../icons.tsx"
 import { change } from "../live.ts"
 
 export function MachineConsole({ server }: { server: Server }) {
@@ -19,9 +20,9 @@ export function MachineConsole({ server }: { server: Server }) {
     setOutput(a.ok ? a.output ?? "Finished" : a.why)
   }
   return <details className="st-fold st-console">
-    <summary className="fold-sum">Terminal &amp; logs{failed.length ? ` · ${failed.length} unavailable` : ""}</summary>
+    <summary className="fold-sum"><Icon name="down" size={14} />Terminal &amp; logs{failed.length ? ` · ${failed.length} unavailable` : ""}</summary>
     {server.load && <p>{server.load.freeGb.toFixed(1)} GB memory free{server.load.diskGb !== undefined && ` · ${server.load.diskGb.toFixed(1)} GB disk free`}</p>}
-    {answers.length > 0 && <details><summary className="fold-sum">Models ready · {answers.length - failed.length}/{answers.length}</summary>
+    {answers.length > 0 && <details><summary className="fold-sum"><Icon name="down" size={14} />Models ready · {answers.length - failed.length}/{answers.length}</summary>
       {answers.map(([name, at]) => <p key={name}>{name} · {at ? "Ready" : "No answer"}</p>)}
     </details>}
     <div className="orders">

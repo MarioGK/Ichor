@@ -11,6 +11,9 @@ import type { Change, Docs, Kind, Project, Quest } from "./types.ts"
 
 export const home = process.env.ICHOR_HOME ?? `${process.env.HOME}/.local/share/ichor`
 mkdirSync(home, { recursive: true, mode: 0o700 })
+// Read once, before module listeners start. A deployment respects the operator's pause.
+export const automationPaused = existsSync(`${home}/automation-paused`)
+export const manualOnly = !automationPaused && existsSync(`${home}/manual-only`)
 
 /** A secret comes from the variable, or from the file that `<name>_FILE` names. */
 export function secret(name: string): string | undefined {

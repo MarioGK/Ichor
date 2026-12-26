@@ -1,9 +1,9 @@
 /** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react"
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
-import { AddWorkspace, clearWaitingProject, isWaitingProject, openAdd } from "./add.tsx"
+import { addIsOpen, clearWaitingProject, isWaitingProject, openAdd, subscribeOpen } from "./add-state.ts"
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
@@ -36,6 +36,15 @@ const backOrigin = new Map<string, string>()
 const loadAtlas = () => import("./atlas/index.tsx")
 
 // The map comes first. Every other page is a file of its own, fetched quietly when the first page stands.
+const AddWorkspace = later(async () => (await import("./add.tsx")).AddWorkspace, "div")
+
+function AddWorkspaceHost() {
+  const open = useSyncExternalStore(subscribeOpen, addIsOpen, addIsOpen)
+  const [opened, setOpened] = useState(open)
+  useEffect(() => { if (open) setOpened(true) }, [open])
+  return open || opened ? <AddWorkspace /> : null
+}
+
 const Chat = later(async () => (await import("./game/chat.tsx")).Chat)
 const Board = later(async () => (await import("./game/board.tsx")).Board, "div")
 const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage)
@@ -228,7 +237,9 @@ function App() {
   const deferredRoute = useDeferredValue(route)
   // Atlas reads the current city route directly. Record its Back destination
   // in the same render so a quick quest tap can't inherit the map's route.
-  const viewRoute = route.view === "city" || route.view === "quest" ? route : deferredRoute
+  // Never render the old chat against a newly selected workspace and mark its messages read.
+  const changedWorkspace = route.at !== deferredRoute.at || route.id !== deferredRoute.id
+  const viewRoute = changedWorkspace || route.view === "city" || route.view === "quest" ? route : deferredRoute
   const [switching, startSwitch] = useTransition()
   const guest = me?.role === "guest", member = me?.role === "member", owner = isOwner(me)
   const waitingNew = !guest && route.at === "w" && !!route.id
@@ -355,7 +366,7 @@ function App() {
     <ShareHost />
     <Files />
     <SearchPanel project={project} />
-    <AddWorkspace />
+    <AddWorkspaceHost />
     <TipAnnouncer />
     <CiteLayer />
     <Feast />

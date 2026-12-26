@@ -10,7 +10,7 @@ import * as liveTry from "../live-try.ts"
 import { trying } from "../tryout.ts"
 import { collectQuestProofs, endProof, proofText, prove } from "../proving.ts"
 import { began, questsWait, shopFree, shopSpare, shopWait, takeShop } from "../shop.ts"
-import { all, get, save } from "../store.ts"
+import { all, get, manualOnly, save } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import { halves, type Joined } from "../together.ts"
@@ -74,7 +74,7 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
   const current = get("project", p.id) ?? proj
-  const after = last && on.length && deliveryChecks(current, last, on.flatMap(q => q.proofs ?? []), joined)
+  const after = !manualOnly && last && on.length && deliveryChecks(current, last, on.flatMap(q => q.proofs ?? []), joined)
   if (after) save("project", { ...current, after })
   if (!proj.live) for (const q of on) deliver(proj, q)
 }
@@ -162,8 +162,9 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
 export const WHOLE = "The whole check of what is live"
 /** So long it waits for a rented machine, which is woken for it. */
 export const afterTiming = { waitMs: 10 * 60_000 }
-/** The whole check of what is live. What it finds is repaired by one quest of its own. */
+/** The whole check of what is live. Failures are reported privately. */
 export function afterTick(project: Project, run = prove) {
+  if (manualOnly) return
   const p = get("project", project.id)
   if (!p || p.archived) return
   const a = p.after

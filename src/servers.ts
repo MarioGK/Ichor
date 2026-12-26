@@ -217,18 +217,32 @@ type Work = { quest?: string; run: Run }
 /** Everything that works now, with the quest it belongs to. Runs waiting on an open question take no room. */
 function work(): Work[] {
   const over = (id: string) => ["delivered", "stopped", "stuck", "paused", "going"].includes(get("quest", id)?.state ?? "")
-  const openQuestions = new Set(
-    all("quest")
-      .filter(q => q.state !== "delivered" && q.state !== "stopped")
-      .flatMap(q => (q.questions ?? []).filter(x => x.state === "open").map(x => x.thread)),
-  )
-  const list: { quest?: string; run?: Run }[] = [
-    ...all("project").flatMap(p => [p.god, p.memberGod].map(run => ({ run }))),
-    ...all("quest").filter(q => !over(q.id)).flatMap(q => [{ quest: q.id, run: q.leader }, { quest: q.id, run: q.judge }]),
-    ...all("task").filter(t => t.state === "running" && !over(t.quest)).flatMap(t => [{ quest: t.quest, run: t.run }, { quest: t.quest, run: t.check }]),
-    ...all("routine").filter(r => r.state === "running").map(r => ({ run: r.run })),
-  ]
-  return list.filter((x): x is Work => !!x.run && !x.run.ended && !openQuestions.has(x.run.thread))
+  const quests = all("quest")
+  const openQuestions = new Set<string>()
+  const list: Work[] = []
+  const add = (run: Run | undefined, quest?: string) => {
+    if (run && !run.ended) list.push({ run, quest })
+  }
+  for (const p of all("project")) {
+    add(p.god)
+    add(p.memberGod)
+  }
+  for (const q of quests) {
+    if (q.state !== "delivered" && q.state !== "stopped") {
+      for (const x of q.questions ?? []) if (x.state === "open") openQuestions.add(x.thread)
+    }
+    if (!over(q.id)) {
+      add(q.leader, q.id)
+      add(q.judge, q.id)
+    }
+  }
+  for (const t of all("task")) {
+    if (t.state !== "running" || over(t.quest)) continue
+    add(t.run, t.quest)
+    add(t.check, t.quest)
+  }
+  for (const r of all("routine")) if (r.state === "running") add(r.run)
+  return openQuestions.size ? list.filter(x => !openQuestions.has(x.run.thread)) : list
 }
 export const running = (server?: string): Run[] => work().map(x => x.run).filter(r => !server || r.server === server)
 
@@ -237,12 +251,27 @@ const reserved = new Set<{ server: string; quest?: string }>()
 export const tight = ({ load: l }: Server) => !!l?.online && (memoryHeadroom(l) < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB))
 /** Who works on a server: all agents, those that have just begun, and those of the same quest. */
 export function crowd(server: string, quest?: string) {
-  const here = work().filter(x => x.run.server === server), held = [...reserved].filter(x => x.server === server)
-  return {
-    agents: here.length + held.length,
-    fresh: here.filter(x => Date.now() - x.run.started < WARMING_MS).length + held.length,
-    siblings: quest ? [...here, ...held].filter(x => x.quest === quest).length : 0,
+  return crowds(quest, server).get(server) ?? emptyCrowd
+}
+
+type Crowd = { agents: number; fresh: number; siblings: number }
+const emptyCrowd: Crowd = { agents: 0, fresh: 0, siblings: 0 }
+
+/** One snapshot per placement, shared by the capacity check and the scoring pass. */
+function crowds(quest?: string, only?: string) {
+  const result = new Map<string, Crowd>()
+  const now = Date.now()
+  const count = (server: string, fresh: boolean, theirQuest?: string) => {
+    if (only && server !== only) return
+    const c = result.get(server) ?? { ...emptyCrowd }
+    c.agents++
+    if (fresh) c.fresh++
+    if (quest && quest === theirQuest) c.siblings++
+    result.set(server, c)
   }
+  for (const { run, quest: theirQuest } of work()) count(run.server, now - run.started < WARMING_MS, theirQuest)
+  for (const hold of reserved) count(hold.server, true, hold.quest)
+  return result
 }
 /** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
 export function reserve(server: string, title: string) {
@@ -270,26 +299,23 @@ export async function wave(server: string): Promise<() => void> {
 }
 
 /** Memory for new agents. A writing agent waits for its model nearly all the time, so cores and the number of agents hold nobody back. */
-function serverHeadroom(s: Server) {
+function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd) {
   const l = s.load
   if (!s.on || (s.rented && s.rented.state !== "awake") || !l?.online || Date.now() - l.at > STALE_MS) return undefined
   const headroom = memoryHeadroom(l)
   if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
-  const here = work().filter(x => x.run.server === s.id)
-  const held = [...reserved].filter(x => x.server === s.id)
-  const warming = here.filter(x => Date.now() - x.run.started < WARMING_MS).length + held.length
-  return { l, here, held, memHead: headroom - warming * AGENT_GB }
+  const c = occupancy ?? crowd(s.id, quest)
+  return { l, memHead: headroom - c.fresh * AGENT_GB, siblings: c.siblings }
 }
 
 /** How well new work fits on a server: 0 when memory or disk is short, else up to 1. A busy server comes later, but it is never full because of its cores. */
-export function room(s: Server, quest?: string): number {
-  const h = serverHeadroom(s)
+export function room(s: Server, quest?: string, occupancy?: Crowd): number {
+  const h = serverHeadroom(s, quest, occupancy)
   if (!h) return 0
   if (h.memHead < AGENT_GB) return 0
   const best = Math.min(1, h.memHead * 2 / h.l.totalGb) - 0.4 * Math.min(1, h.l.load1 / h.l.cores)
   // Tasks of one quest prefer different servers.
-  const siblings = quest ? [...h.here, ...h.held].filter(x => x.quest === quest).length : 0
-  return Math.max(0.01, best - siblings * 0.15)
+  return Math.max(0.01, best - h.siblings * 0.15)
 }
 
 /** Whether a server has the memory and disk for one job of compiling and testing. */
@@ -373,9 +399,14 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   // A preference probe (e.g. the busiest rented Angel server) can see just one candidate.
   // Let the caller try all compatible servers before retrying one that refused this quest.
   if (ask && quest && can && well.length && !others.length) return { full: "Try another server for this quest.", cause: "room" }
+  let snapshot: Map<string, Crowd> | undefined
+  const candidate = (s: Server) => {
+    const occupancy = (snapshot ??= crowds(quest)).get(s.id) ?? emptyCrowd
+    return { s, r: room(s, quest, occupancy), occupancy }
+  }
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
   if (!quest) {
-    const best = bestOf(fit.map(s => ({ s, r: room(s) })))
+    const best = bestOf(fit.map(candidate))
     if (best) {
       if (!ask) waiting.delete(p.id)
       return best.s
@@ -402,18 +433,18 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     const gp = get("project", firstClaim.projectId)
     if (gp && !gp.archived) {
       const unclaimed = fit.filter(s => !takes(gp, s))
-      const bestFree = bestOf(unclaimed.map(s => ({ s, r: room(s, quest) })), quest)
+      const bestFree = bestOf(unclaimed.map(candidate), quest)
       if (bestFree) {
         if (!ask) waiting.delete(p.id)
         return bestFree.s
       }
-      if (fit.some(s => room(s, quest) > 0)) {
+      if (fit.some(s => candidate(s).r > 0)) {
         return { full: SHORT_MEMORY, cause: "room" }
       }
     }
   }
 
-  const best = bestOf(fit.map(s => ({ s, r: room(s, quest) })), quest)
+  const best = bestOf(fit.map(candidate), quest)
   if (best) {
     if (!ask && inGroup) firstClaim = undefined
     if (!ask) waiting.delete(p.id)
