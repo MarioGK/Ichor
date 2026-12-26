@@ -219,8 +219,23 @@ async function verifyPlantedFaults() {
     return `<button type="button">Action ${n}</button>`
   }).join("")
 
+  // With the keyboard open the button is inside the screen but below the
+  // form's scrollport. A fixed obstruction must still fail after scrolling.
+  const nestedForm = (blocked: boolean) => `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing:border-box; margin:0 }
+      body { background:black; color:white }
+      section { height:50vh; overflow-y:auto }
+      footer { height:50vh }
+      input, button { display:block; height:44px; font-size:16px; color:white; background:black }
+      button { margin-top:160px }
+      @media (max-height:400px) { aside { position:fixed; inset:calc(50vh - 44px) 0 0; background:black } }
+    </style><section><form><input aria-label="Name"><button type="submit">Continue</button></form></section>
+    <footer></footer>${blocked ? "<aside></aside>" : ""}`
   const fixtures: Record<string, string> = {
     ...layoutFixtures(),
+    nestedForm: nestedForm(false),
+    blockedForm: nestedForm(true),
     overflow: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#fff;font:16px/1.5 sans-serif}.page{width:100vw;overflow-x:auto}.wide{width:520px;height:48px}</style></head><body><div class="page"><div class="wide">Too wide</div></div></body></html>`,
     clippedX: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#fff;font:16px/1.5 sans-serif;padding:16px}.box{width:200px;overflow:hidden}.line{width:500px;white-space:nowrap}</style></head><body><div class="box"><div class="line">This is a five hundred pixel wide single line inside a two hundred pixel overflow hidden container.</div></div></body></html>`,
     clippedY: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#fff;font:16px/1.5 sans-serif;padding:16px}.box{width:240px;height:20px;overflow:hidden}</style></head><body><div class="box">First line of text<br>Second line of text<br>Third line of text</div></body></html>`,
@@ -261,6 +276,8 @@ async function verifyPlantedFaults() {
         { path: "covered", expectKind: "covered" },
         { path: "coveredMiddle", expectKind: "covered" },
         { path: "keyboard", expectKind: "keyboard", checkKeyboard: true },
+        { path: "nestedForm", checkKeyboard: true },
+        { path: "blockedForm", expectKind: "keyboard", checkKeyboard: true },
         { path: "target", expectKind: "target-size" },
         { path: "fieldFont", expectKind: "field-font" },
         { path: "contrast", expectKind: "contrast" },
@@ -281,6 +298,10 @@ async function verifyPlantedFaults() {
           checkKeyboard: c.checkKeyboard,
         })
         if (c.expectKind) {
+          if (c.path === "blockedForm") {
+            need(found.some(f => f.kind === "keyboard" && f.detail.includes("Continue) covered with keyboard open by aside")),
+              `Blocked form must identify the obstruction after scrolling: ${JSON.stringify(found)}`)
+          }
           need(
             found.some(f => f.kind === c.expectKind),
             `Planted fault "${c.path}" must produce "${c.expectKind}", got: ${JSON.stringify(found)}`,

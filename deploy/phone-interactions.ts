@@ -54,7 +54,19 @@ const write = ".write textarea"
 const edit = ".folder-editor .folder-textarea"
 
 async function settle(page: PageHandle) {
-  // The WebKit driver does not await promises returned by eval.
+  // WPE can suspend animation frames in a background tab. Compare layout across
+  // inspector polls instead, including the viewport and the focused control.
+  if (page.engine === "webkit") {
+    const layout = `JSON.stringify([innerWidth, innerHeight, visualViewport?.height,
+      document.activeElement?.getBoundingClientRect(), document.activeElement?.scrollHeight])`
+    await page.eval("window.__phoneLayout = null")
+    await page.waitFor(`(() => {
+      const previous = window.__phoneLayout;
+      window.__phoneLayout = ${layout};
+      return previous === window.__phoneLayout;
+    })()`, "stable interaction layout", 4000)
+    return
+  }
   await page.eval("window.__painted = false; requestAnimationFrame(() => requestAnimationFrame(() => window.__painted = true)); void 0")
   await page.waitFor("window.__painted", "two frames after interaction", 4000)
 }
