@@ -2,6 +2,7 @@
 import { allowedFor } from "./models.ts"
 import { formatProveList } from "./proving.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
+import { carsSay, type Car } from "./train.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 
 const json = (shape: string) => `End with one \`\`\`json block, exact shape, nothing after:\n${shape}`
@@ -433,7 +434,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: s
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; with?: number[]; passed?: string; early?: boolean; righted?: string[] }) => {
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
@@ -449,6 +450,8 @@ ${bullets(q.rest.what)}
 ` : ""}${x.righted?.length ? `
 These tests were called wrong and were changed while the quest was repaired. Check each: is it true, and does the test still prove the feature? A test made weaker to hide a fault is a "must":
 ${bullets(x.righted)}
+` : ""}${x.cars?.length ? `
+${carsSay(x.cars)}
 ` : ""}${x.early ? `
 Others have changed ${p.branch} meanwhile. That is joined afterwards, so what is missing or older here because of it is no fault. Your verdict stands: after the join you only look at the join.
 ` : ""}${x.passed ? `

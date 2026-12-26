@@ -3,20 +3,26 @@
  * overtaken again and again (quest 49 eight times on 25 December 2026). Now a finished quest that clashes gets the turn: until it is live
  * nothing lands that would clash with it, and those that wait for the turn are not joined meanwhile. Pure decisions, no store.
  */
-export const TURN = { most: 20 * 60_000 }
+export const TURN = { most: 20 * 60_000, train: 30 * 60_000 }
 
 export type Clash = { files: string[]; other?: string; from?: "task" | "quest" | "other" | "clean" }
-export type Turn = { at: number; files: string[] }
+export type Turn = { at: number; files: string[]; /** Quests that ride with it, see train.ts. */ with?: number[]; /** Its branch before they were joined. */ before?: string; /** How many finished ones went live before it in the same places. */ let?: number }
 export type InLine = { n: number; at: number; passed?: boolean; round: number; clash?: Clash; turn?: Turn }
 
 const shares = (a: readonly string[], b: readonly string[]) => !a.length || !b.length || a.some(f => b.includes(f))
 
-/** Who gets the turn now, and who has had it for too long while somebody waits for the same places. */
-export function turns(line: readonly InLine[], now: number): { give: number[]; end: number[] } {
+/**
+ * Something that is ready lands in seconds, so it goes before one that still has minutes to go, though that one has to be joined once more.
+ * Only when the turn is nearly over, or when two have gone before it already, does it wait. Without that end nothing went live for 19 minutes.
+ */
+export const keepsTurn = (h: { state: string; proven: boolean; turn?: Turn }) => h.state === "pushing" || h.proven || (h.turn?.let ?? 0) >= 2
+
+/** Who gets the turn now, and who has had it for too long while somebody waits. `ready` says that a finished quest is held up by a turn. */
+export function turns(line: readonly InLine[], now: number, ready = false): { give: number[]; end: number[] } {
   const waiting = line.filter(q => q.clash && !q.turn)
     // Nearest to live first: the Angel has passed it, then the one that has come through more rounds, then the oldest.
     .sort((a, b) => Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at || a.n - b.n)
-  const end = line.filter(q => q.turn && now - q.turn.at > TURN.most && waiting.some(w => shares(w.clash!.files, q.turn!.files))).map(q => q.n)
+  const end = line.filter(q => q.turn && now - q.turn.at > (q.turn.with?.length ? TURN.train : TURN.most) && (ready || waiting.some(w => shares(w.clash!.files, q.turn!.files)))).map(q => q.n)
   const held = line.filter(q => q.turn && !end.includes(q.n)).map(q => q.turn!.files)
   const give: number[] = []
   for (const w of waiting) {
