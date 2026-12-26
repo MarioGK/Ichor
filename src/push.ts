@@ -120,6 +120,7 @@ db.run(`CREATE TABLE IF NOT EXISTS push_told (
   reminded INTEGER NOT NULL, tag TEXT NOT NULL,
   PRIMARY KEY (device, key)
 )`)
+db.run("CREATE INDEX IF NOT EXISTS push_told_key ON push_told (key)")
 db.run(`CREATE TABLE IF NOT EXISTS push_closes (
   device TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL,
   PRIMARY KEY (device, day)
@@ -128,7 +129,7 @@ db.run(`CREATE TABLE IF NOT EXISTS push_closes (
 type KeyRow = { public: string; private: string }
 type DeviceRow = { id: string; user: string; session: string; endpoint: string; p256dh: string; auth: string; tz: string; prefs: string; at: number; v: number }
 type QueueRow = { device: string; tag: string; payload: string; kind: string; due: number; tries: number }
-type SeenRow = { key: string; at: number }
+type SeenRow = { key: string; at: number; told: number }
 
 const qKey = db.query<KeyRow, []>("SELECT public, private FROM push_keys WHERE id = 'vapid'")
 const qSaveKey = db.query("INSERT OR IGNORE INTO push_keys VALUES ('vapid', ?, ?, ?)")
@@ -159,7 +160,8 @@ const qRescheduleExact = db.query("UPDATE push_queue SET due = ?, tries = ? WHER
 const qUpdateCalledDue = db.query("UPDATE push_queue SET due = ? WHERE device = ? AND kind = 'called' AND tries = 0")
 
 const qInsertSeen = db.query("INSERT OR IGNORE INTO push_seen (key, at) VALUES (?, ?)")
-const qAllSeen = db.query<SeenRow, []>("SELECT key, at FROM push_seen")
+const qAllSeen = db.query<SeenRow, []>(`SELECT key, at,
+  EXISTS (SELECT 1 FROM push_told WHERE key = push_seen.key) AS told FROM push_seen`)
 const qOldSeen = db.query<{ key: string }, [number]>("SELECT key FROM push_seen WHERE at <= ?")
 const qDelSeenIfUnused = db.query("DELETE FROM push_seen WHERE key = ? AND NOT EXISTS (SELECT 1 FROM push_told WHERE key = push_seen.key)")
 
@@ -490,7 +492,7 @@ export function decide(input: {
     const n = sendNeeds[0]!
     const icon = n.project ? iconOf?.(n.project) : undefined
     const actions: PushAction[] | undefined = device.v >= 2 && n.answers.length > 0
-      ? n.answers.slice(0, 2).map((a, i) => ({ action: String(i), title: a.label }))
+      ? n.answers.slice(0, 2).map((a, i) => ({ action: String(a.sourceIndex ?? i), title: a.label }))
       : undefined
     return finish({
       send: {
@@ -877,7 +879,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
   if (!need) return { ok: false, url: fallbackUrl(x.key) }
   if (!/^\d+$/.test(x.action)) return { ok: false, url: need.url }
   const idx = Number(x.action)
-  const chosen = need.answers[idx]
+  const chosen = need.answers.slice(0, 2).find((a, i) => (a.sourceIndex ?? i) === idx)
   if (!chosen) return { ok: false, url: need.url }
 
   if (chosen.do === "model") {
@@ -1027,13 +1029,11 @@ function onChange(c: Change) {
   if ("gone" in c) {
     if (c.kind === "quest") questStates.delete(c.gone)
     else if (c.kind === "message") seenMessages.delete(c.gone)
-    return
-  }
-  if (c.kind === "quest") onQuest(c.doc)
+  } else if (c.kind === "quest") onQuest(c.doc)
   else if (c.kind === "message") onMessage(c.doc)
-  if (liveLoop && (c.kind === "quest" || c.kind === "message" || c.kind === "settings" || c.kind === "project")) {
-    const now = nowFn()
-    for (const n of currentNeeds()) qInsertSeen.run(n.key, now)
+  if (["quest", "task", "message", "settings", "project", "user"].includes(c.kind)) {
+    // Manual flushes supply their own clock. Still observe settlements between them.
+    reconcileNeeds(qAllDevices.all(), liveLoop ? nowFn() : undefined)
   }
 }
 
@@ -1062,22 +1062,44 @@ function dropFailedNeedSend(deviceId: string, now: number, toldKeys: readonly st
   }
 }
 
-/** Evaluates openNeeds(), reminders, quiet hours, live quests, calls, close pushes and 30-day cleanup once at `now`. */
-export async function flushOnce(now = nowFn(), sender: typeof send = send) {
+/** A skipped delivery (even an expired session) does not settle a member's question. */
+function reconcileNeeds(devices: DeviceRow[], now?: number) {
   const needs = currentNeeds()
   const openSet = new Set(needs.map(n => n.key))
+  const forPerson = new Map<string, Need[]>()
+  for (const d of devices) {
+    if (forPerson.has(d.user)) continue
+    const me = live(d.session) ?? { id: d.user, owner: isOwnerUser(d.user), session: d.session }
+    if (me.owner || me.id !== d.user) continue
+    const theirs = needsFor(me)
+    forPerson.set(me.id, theirs)
+    for (const n of theirs) openSet.add(n.key)
+  }
 
-  // 1. Record first-seen timestamps for open needs.
-  for (const n of needs) qInsertSeen.run(n.key, now)
   const seen = new Map<string, number>()
-  for (const row of qAllSeen.all()) seen.set(row.key, row.at)
+  for (const row of qAllSeen.all()) {
+    if (openSet.has(row.key)) seen.set(row.key, row.at)
+    else if (!row.told) qDelSeenIfUnused.run(row.key)
+  }
+  if (now !== undefined) {
+    for (const key of openSet) {
+      if (seen.has(key)) continue
+      qInsertSeen.run(key, now)
+      seen.set(key, now)
+    }
+  }
+  return { needs, openSet, forPerson, seen }
+}
 
+/** Evaluates openNeeds(), reminders, quiet hours, live quests, calls, close pushes and 30-day cleanup once at `now`. */
+export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   const keys = await loadKeys()
+  const devices = qAllDevices.all()
+  const { needs, openSet, forPerson, seen } = reconcileNeeds(devices, now)
   const subject = https ? origin : "mailto:ichor@example.com"
 
   // 2. Evaluate every device via pure decide().
-  const forPerson = new Map<string, Need[]>()
-  for (const d of qAllDevices.all()) {
+  for (const d of devices) {
     const flightKey = `dev:${d.id}`
     if (inFlight.has(flightKey)) continue
     const host = pushHost(d.endpoint)
@@ -1088,12 +1110,7 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
     inFlight.add(flightKey)
     try {
       const prefs = parsePrefs(d.prefs, me.owner)
-      if (!me.owner && !forPerson.has(me.id)) {
-        const theirs = needsFor(me)
-        forPerson.set(me.id, theirs)
-        for (const n of theirs) { openSet.add(n.key); qInsertSeen.run(n.key, now); if (!seen.has(n.key)) seen.set(n.key, now) }
-      }
-      const waiting = me.owner ? needs : forPerson.get(me.id)!
+      const waiting = me.owner ? needs : forPerson.get(me.id) ?? needsFor(me)
       const told = qDeviceTold.all(d.id)
       const day = localDate(now, d.tz)
       const closesToday = qGetCloseCount.get(d.id, day)?.n ?? 0
@@ -1276,6 +1293,7 @@ export async function start(loop = true, clock: () => number = Date.now) {
   await loadKeys()
   migrateDevices(nowFn())
   if (!unlisten) {
+    memberNeeds.clear()
     questStates.clear()
     seenMessages.clear()
     for (const q of all("quest")) questStates.set(q.id, q.state)
