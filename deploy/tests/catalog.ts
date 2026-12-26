@@ -65,7 +65,9 @@ shift
 cmd="$1"
 printf '%s\\n' "$host" >> "${sshLog}"
 export T3CODE_HOME="${root}/t3-$host"
-exec bash -c "$cmd"
+# Keep the fake host's curl wrapper on PATH even where /etc/profile resets it.
+export ICHOR_RT="${process.execPath}"
+exec bash -c "\${cmd/bash -lc/bash --noprofile -lc}"
 `)
 chmodSync(`${binDir}/ssh`, 0o755)
 
