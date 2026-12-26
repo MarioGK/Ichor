@@ -1080,18 +1080,20 @@ export class WebKitBrowser {
     const prefs = this.pagePrefs.get(pageProxyId) ?? { theme: "dark" }
     try {
       await this.sendToTargetId(pageProxyId, targetId, "Page.enable")
-      await this.sendToTargetId(pageProxyId, targetId, "Runtime.enable")
-      await this.sendToTargetId(pageProxyId, targetId, "Console.enable")
-      await this.sendToTargetId(pageProxyId, targetId, "Page.setBootstrapScript", { source: BOOTSTRAP_SCRIPT })
-      await this.sendToTargetId(pageProxyId, targetId, "Page.setTouchEmulationEnabled", { enabled: true })
-      await this.sendToTargetId(pageProxyId, targetId, "Page.overrideUserPreference", {
-        name: "PrefersColorScheme",
-        value: prefs.theme === "light" ? "Light" : "Dark",
-      })
-      await this.sendToTargetId(pageProxyId, targetId, "Page.overrideUserPreference", {
-        name: "PrefersReducedMotion",
-        value: "Reduce",
-      })
+      // Only Page.enable must precede Runtime. Queue the independent commands
+      // together so a busy inspector can process them in one batch before resume.
+      const send = (method: string, params = {}) => this.sendToTargetId(pageProxyId, targetId, method, params)
+      await Promise.all([
+        send("Runtime.enable"),
+        send("Console.enable"),
+        send("Page.setBootstrapScript", { source: BOOTSTRAP_SCRIPT }),
+        send("Page.setTouchEmulationEnabled", { enabled: true }),
+        send("Page.overrideUserPreference", {
+          name: "PrefersColorScheme",
+          value: prefs.theme === "light" ? "Light" : "Dark",
+        }),
+        send("Page.overrideUserPreference", { name: "PrefersReducedMotion", value: "Reduce" }),
+      ])
     } finally {
       if (paused) await this.send("Target.resume", { targetId }, { pageProxyId })
     }
@@ -1205,13 +1207,9 @@ export class WebKitBrowser {
       const id = this.pageTargets.get(pageProxyId)
       const ready = id && this.initializing.get(id)
       if (id && ready) {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const error = await Promise.race([
-          ready,
-          new Promise<Error>(resolve => {
-            timer = setTimeout(() => resolve(new Error(`WebKit target ${id} initialization timeout`)), end - Date.now())
-          }),
-        ]).finally(() => clearTimeout(timer))
+        // The creation deadline only covers discovery. Each inspector command
+        // already has its own bounded timeout naming the operation that stalled.
+        const error = await ready
         if (this.pageTargets.get(pageProxyId) !== id) continue
         if (error) throw error
         return id

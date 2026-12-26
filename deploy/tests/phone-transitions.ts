@@ -126,6 +126,16 @@ async function navigation() {
       method: "Target.dispatchMessageFromTarget",
       params: { targetId: target, message: JSON.stringify({ id: call.id, result }) },
     })
+    // Hold the Runtime reply for one dispatch batch. A slow reply must not
+    // block sending the bootstrap, and resume must still wait for the reply.
+    if (call.method === "Runtime.enable") {
+      queueMicrotask(() => {
+        assert(bootstrapped.has(target), "bootstrap queued behind a slow Runtime.enable reply")
+        assert(!resumed.has(target), "target resumed before Runtime.enable completed")
+        reply({})
+      })
+      return
+    }
     if (call.method === "Page.setBootstrapScript") bootstrapped.add(target)
     if (call.method !== "Runtime.evaluate") return reply({})
     const expr = call.params.expression
