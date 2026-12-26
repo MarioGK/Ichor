@@ -4,6 +4,8 @@ Every place in the quest engine (`src/quests.ts`, `src/waits.ts`, `src/ask-run.t
 
 Non-owner waits are silent until `waitTiming.delayMs` (10 minutes) without a break; owner waits are told at once with `asks: true` and a notification. A quest from a room tells the room while it is live, and the workspace's God conversation when the room is archived or gone. Several quests of one workspace sharing a server, project-storage, or rented-server wait make one message.
 
+When another God requested the quest, its conversation also gets one informational report per owner wait and one per open agent question. The report names the workspace, quest and action without quoting the question. Only the original conversation asks the owner and notifies them. Restarting keeps the same report, while clearing a wait and returning to it starts a new one. A stuck quest has its own report.
+
 | Stage | Place / condition | Who is told | When | How it ends |
 | --- | --- | --- | --- | --- |
 | `posted` | Claiming a Leader throws (`once`) | Conversation (`wait-`) while retrying; then `stuck-` + card + notification | After 10 min (retrying); at once on 6th error | Next tick succeeds or 6th error calls `stuck()` |
