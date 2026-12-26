@@ -263,6 +263,49 @@ async function checkCity(page: BrowserPage, label: string) {
   if (errors.length) throw new Error(`${label}: ${errors.join(", ")}`)
 }
 
+// With reduced motion a focus pan can move the button between mouse down and mouse up.
+async function checkPartialCity(page: BrowserPage, touch: boolean) {
+  const city = `document.querySelector('button[data-place="city:interface"]')`
+  const stage = 'document.querySelector(".atlas-stage").getBoundingClientRect()'
+  const zoomOut = `document.querySelector('.atlas-controls [aria-label="Zoom out"]')`
+  const fit = await page.eval<number>(WORLD_SCALE_EXPR)
+  await page.eval(clickControlExpr("Zoom in"))
+  await settle(page)
+  const scale = await page.eval<number>(WORLD_SCALE_EXPR)
+  if (Math.abs(scale / fit - 1.5) > 0.001) throw new Error("Expected 1.5× zoom before city tap")
+  // Bring the centre near the top edge if this viewport left the city fully visible.
+  await page.eval(`${zoomOut}.focus({preventScroll:true})`)
+  const steps = await page.eval<number>(`(() => {
+    const r = ${city}.getBoundingClientRect();
+    return Math.round((r.top + r.height / 2 - ${stage}.top) / 80);
+  })()`)
+  for (let i = 0; i < Math.abs(steps); i++) await page.key(steps > 0 ? "ArrowDown" : "ArrowUp")
+  await settle(page)
+  const point = await page.eval<{ x: number; y: number }>(`(() => {
+    const button = ${city}, r = button.getBoundingClientRect(), top = ${stage}.top;
+    if (!(r.top < top && top < r.bottom)) throw new Error("Interface must straddle the map edge");
+    const x = r.left + r.width / 2, y = (top + r.bottom) / 2;
+    if (!button.contains(document.elementFromPoint(x, y))) throw new Error("Interface tap is covered");
+    return { x, y };
+  })()`)
+  const before = await page.eval<string>(camera)
+  if (touch) await page.touchTap(point.x, point.y)
+  else await page.mouseClick(point.x, point.y)
+  await checkCity(page, "one activation on partially visible Interface")
+  await page.eval('document.querySelector(".atlas-city-back").click()')
+  await page.waitFor('document.querySelector(".atlas-world")', "Back from partially visible city")
+  await settle(page)
+  const after = await page.eval<string>(camera)
+  if (after !== before) throw new Error(`Pointer focus moved the world from ${before} to ${after}`)
+
+  // Shift+Tab from the first map control must still reveal the city.
+  await page.eval(`${zoomOut}.focus({preventScroll:true})`)
+  await page.key("Tab", { modifiers: 8 })
+  await page.waitFor(`document.activeElement === ${city} && ${city}.getBoundingClientRect().top >= ${stage}.top`, "keyboard reveals Interface")
+  await page.eval(clickControlExpr("Whole world"))
+  await settle(page)
+}
+
 // The single-city fixture has enough deliveries to require scrolling on desktop too.
 async function checkCityReturn(page: BrowserPage, ds: WorldDataset, width: number, saved: string[]) {
   const shot = async (name: string) => {
@@ -648,6 +691,7 @@ async function run(): Promise<number> {
             }
 
             if (ds.name === "1c-150q") {
+              await checkPartialCity(page, vp.touch)
               await checkCityReturn(page, ds, vp.width, savedPictures)
               audited++
             }
