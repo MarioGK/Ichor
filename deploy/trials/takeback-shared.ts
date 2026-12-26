@@ -2,6 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { root } from "../trial-root.ts"
 import type { Trial } from "../trial.ts"
 
 export default async ({ scenario, need: must, gitCmd }: Trial) => {
@@ -9,6 +10,17 @@ export default async ({ scenario, need: must, gitCmd }: Trial) => {
 
   await scenario("the train: finished quests that wait are joined — take it back: a change that two of a train both made stays for the other", async c => {
     const { lookUndo } = await import("../../src/undo.ts")
+    // The engine runs Git in a login shell. Reproduce Git 2.39's missing option even on newer hosts.
+    writeFileSync(join(root, ".bash_profile"), `
+git() {
+  if [[ $1 == merge-tree ]]; then
+    for arg in "$@"; do
+      case "$arg" in --merge-base|--merge-base=*) return 129 ;; esac
+    done
+  fi
+  command git "$@"
+}
+`, { flag: "wx" })
     const p = c.project({ push: "alone" }, { "setting.txt": "disabled\n" })
     const dir = mkdtempSync(join(tmpdir(), "train-"))
     const git = (...args: string[]) => gitCmd(args, dir).trim()
