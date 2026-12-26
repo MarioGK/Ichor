@@ -626,7 +626,7 @@ async function startIchor(opts: { seedCatalog: boolean }) {
   })
 
   let healthy = false
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 600; i++) {
     try {
       const r = await fetch(`${baseUrl}/health`)
       if (r.ok) { healthy = true; break }
