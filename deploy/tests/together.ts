@@ -101,6 +101,8 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(first.runWants.map(w => w.run), ["bun deploy/starts.ts", "bun a.ts"], "the start test and the part's own test")
   const said = mergeQuestProofs(first, [{ id: "P0", what: first.runWants[0]!, state: "ok" }, { id: "P1", what: first.runWants[1]!, state: "ok" }])
   eq(said.map(p => [p.id, p.state]), [["P0", "ok"], ["P1", "ok"], ["P2", "waits"]], "the whole check is said to come later")
+  const older = startFirst(plan, undefined, false, true)
+  eq([older.runWants.map(w => w.run), older.runIds, older.entries.map(e => e.after ?? false)], [["bun a.ts"], ["P1"], [false, true]], "a version from before the start test does not run the whole check either")
   const last = startFirst(collectQuestProofs([t], said), "bun deploy/starts.ts", true)
   eq(last.runWants.map(w => w.run), ["bun deploy/starts.ts"], "just before going live only that it starts")
   eq(mergeQuestProofs(last, [{ id: "P0", what: last.runWants[0]!, state: "ok" }], said).map(p => p.state), ["ok", "ok", "waits"], "what the parts proved stands")
