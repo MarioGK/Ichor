@@ -12,7 +12,7 @@ import { can } from "./rights.ts"
 import { isRentWait } from "./rent-words.ts"
 import { caseLookingLine } from "./slow-words.ts"
 export { needsYou, partialNote, stateWord, type Forecast }
-import type { Happened, MergeFrom, Message, Quest, QuestHelpCase, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
+import type { Happened, MergeFrom, Message, Quest, QuestHelp, QuestHelpCase, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
@@ -1049,7 +1049,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   stuck: (q, _qTasks, opts) => {
     if (q.help?.state === "looking") {
       return {
-        now: "This got stuck and the God is looking into it.",
+        now: lookingLine(q.help),
         next: "The God will repair it or ask you.",
         you: "You have nothing to do.",
         needs: false,
@@ -1149,6 +1149,16 @@ function ownerWaitNow(q: Quest): string {
 }
 
 const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
+
+export function lookingLine(help: QuestHelp, active?: QuestHelpCase): string {
+  const blocked = help.blocked
+  if (help.state === "looking" && blocked?.n === help.n) {
+    const retry = " The God will retry automatically."
+    const why = clip(blocked.why, 90 - retry.length - 1)
+    if (why) return why + (/[.!?…]$/.test(why) ? "" : ".") + retry
+  }
+  return active ? caseLookingLine(active) : "This got stuck and the God is looking into it."
+}
 
 function activeCase(q: Pick<Quest, "state" | "help">): QuestHelpCase | undefined {
   return CASE_STATES.has(q.state) && q.help?.case ? q.help.case : undefined
@@ -1270,7 +1280,7 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
   if (hCase && q.help!.state === "looking") {
     return {
       ...out,
-      now: caseLookingLine(hCase),
+      now: lookingLine(q.help!, hCase),
       you: "You have nothing to do.",
       needs: false,
       group: "run",
