@@ -3,6 +3,7 @@ import type { Kind as FileKind } from "./kinds.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { ActionWhat } from "./status.ts"
+import type { Word } from "./words.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
 /** A machine with T3 Code. No project has a server: work goes where there is room. */
@@ -617,7 +618,18 @@ export type Tavern = { id: string; project: string; quest?: string; from: string
 export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean }
+/** A recording whose text comes later, because the speech service was away or used up. */
+export type LateVoice = {
+  /** Who sent it, and whether that was the owner: their words are known then. */
+  by: string
+  owner?: boolean
+  project?: string
+  /** The oldest comes first, and after seven days it is given up. */
+  since: number
+  /** The text, when it was there before the message. */
+  text?: string
+}
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: LateVoice }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }
@@ -648,6 +660,8 @@ export type Settings = {
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */
   stars?: string[]
+  /** The owner's own speech word list (canonical spelling and "heard as" variants). Never sent to guests. */
+  words?: Word[]
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
 }
