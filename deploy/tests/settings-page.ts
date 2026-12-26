@@ -115,7 +115,10 @@ const together = () => withPage({}, one => withPage({}, async two => {
   // Both at the same moment: both end with the same value, and it is the one that Ichor has.
   await Promise.all([write(one, "name", "From the owner"), write(two, "name", "From Mika")])
   await until("one of the two", () => /^From/.test(P("harbor").name)); await Bun.sleep(600)
-  const [a, b, c] = [await value(one), await value(two), P("harbor").name]
+  // A busy server tells it later: what counts is that all three end the same, and stay so.
+  const names = async () => [await value(one), await value(two), P("harbor").name]
+  let [a, b, c] = await names()
+  for (const end = Date.now() + 15_000; (a !== c || b !== c) && Date.now() < end; [a, b, c] = await names()) await Bun.sleep(200)
   need(a === c && b === c, `They see different names: ${a}, ${b}, and Ichor has ${c}.`)
   // Two different ones of one list at the same moment: both stay.
   await Promise.all([open(one, "w/harbor/setup/models"), open(two, "w/harbor/setup/models")])

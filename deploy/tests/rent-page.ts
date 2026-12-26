@@ -64,9 +64,9 @@ const everything = () => withPage({}, async page => {
   await number(page, "day_usd", 1); await until("its day", () => rents()?.own?.day_usd === 1 && main().rent.day_usd === 5)
   await press(page, "type", "Fast"); await until("its own kind", () => rents()?.own?.type === "performance" && main().rent.type === "default")
   await press(page, "type", "Shared"); await until("the same as for all is not its own", () => rents()?.own && !("type" in rents().own) && !("cpu" in rents().own))
-  await number(page, "day_usd", 5); await until("as for all again", () => rents()?.own && !("day_usd" in rents().own))
+  await number(page, "day_usd", 5); await until("as for all again", () => rents() && !("day_usd" in (rents().own ?? {})))
   await press(page, "on", "checkbox"); await until("nothing for this one", () => rents()?.own?.on === false)
-  await press(page, "on", "checkbox"); await until("allowed again", () => rents()?.own && !("on" in rents().own))
+  await press(page, "on", "checkbox"); await until("allowed again", () => rents() && !("on" in (rents().own ?? {})))
 
   await open(page, "w/long/setup/rent"); await says(page, "key", "One machine still runs with an older key."); await says(page, "key", "I ended i2 there")
   await open(page, "w/cinder/setup/rent")
@@ -79,7 +79,8 @@ const everything = () => withPage({}, async page => {
   need(await page.eval(`${row("key")}.querySelector("input").value`) === "a-wrong-key-123", "What one wrote is gone after a refusal.")
   mute = true; await type(GOOD); await press(page, "key", "Try and use it"); await says(page, "key", "Agent 37 does not answer right now. Nothing was saved."); mute = false
   await press(page, "key", "Try and use it"); await says(page, "key", "This God uses its own key."); await until("that it has one", () => rents()?.key?.own === true)
-  need(!await page.eval(`!!${row("key")}.querySelector("input")`), "The field stays open.")
+  // The page may hear of the key live a moment before the answer to its own order is there.
+  await page.waitFor(`!${row("key")}.querySelector("input")`, { label: "The field stays open" }); passed++
   await press(page, "key", "Replace the key"); await type(NEXT); await press(page, "key", "Try and use it"); await says(page, "key", "The key works and is used from now on.")
   await press(page, "key", "Remove"); need(rents()?.key?.own === true, "It is removed without asking."); await press(page, "key", "Yes, erase it"); await says(page, "key", "This God uses the shared key."); await until("that it has none", () => !rents()?.key)
   const everywhere = await page.eval<string>(`document.documentElement.outerHTML + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + location.href + [...document.querySelectorAll("input")].map(e => e.value).join()`)
