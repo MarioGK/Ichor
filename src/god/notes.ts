@@ -3,6 +3,7 @@ import { consumeDeletion } from "./delete-quest.ts"
 import { directStatus } from "../direct-status.ts"
 import { chatQuest, requireChatQuest } from "./quest-chat.ts"
 import { freshNote } from "../fresh-notes.ts"
+import { stageQuestWish } from "../todos.ts"
 import { wakeEngine } from "../hear.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { bindOwnerNote } from "../owner-action.ts"
@@ -188,7 +189,10 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
     applySettledCorrection(p, [saved], close)
     return get("message", saved.id) ?? saved
   }
-  if (saved.note === "open") wakeEngine()
+  if (saved.note === "open") {
+    if (!hidden && !saved.about && !saved.questChat) stageQuestWish(p, saved)
+    wakeEngine()
+  }
   return saved
 }
 

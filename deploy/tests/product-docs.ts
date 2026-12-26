@@ -1,14 +1,91 @@
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
 import { checkProductDocs } from "../product-docs.ts"
 
 checkProductDocs()
 
-const dir = join(import.meta.dir, "..", "..", "docs", "product")
-const readPage = (page: string) => readFileSync(join(dir, page), "utf8")
-const models = readPage("models.md")
-const media = readPage("media.md")
+const root = resolve(import.meta.dir, "..", "..")
+const read = (rel: string) => readFileSync(resolve(root, rel), "utf8")
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+const guide = read("docs/product/conversation.md")
+function guideSection(heading: string) {
+  const at = guide.indexOf(heading)
+  need(at >= 0, `conversation.md must keep the "${heading}" section`)
+  const rest = guide.slice(at + heading.length)
+  const next = rest.search(/\n##\s/)
+  return next >= 0 ? rest.slice(0, next) : rest
+}
+
+guideSection("## One wish, one place to follow it")
+const section = guideSection("## Continuity")
+
+// Implementation and proof links for proactive follow-ups.
+const links = [
+  "../../src/todos.ts",
+  "../../src/god/prompt.ts",
+  "../../deploy/tests/todo-progress.ts",
+  "../../deploy/tests/todo-conversation.ts",
+  "../../deploy/tests/todo-wake-answer.ts",
+  "../../deploy/tests/todo-conflicts.ts",
+  "../../deploy/tests/todo-quest-privacy.ts",
+]
+for (const href of links) {
+  need(section.includes(`](${href})`), `Continuity must link ${href}`)
+  need(existsSync(resolve(root, "docs/product", href)), `Continuity link target is missing: ${href}`)
+}
+
+// The linked implementation keeps the documented owner-only list, limits and wake rules.
+const todos = read("src/todos.ts")
+for (const marker of [
+  "export const MAX_OPEN = 20",
+  "export const MAX_TEXT = 200",
+  "export const KEEP_ENDED_MS = 7 * 86_400_000",
+  "export function buildTodoState",
+  "export function todosDue",
+  "export function settleClosedTodoWake",
+  "export function applyGodTodos",
+  "export function setOwnerTodo",
+  "recordTodoMissed",
+]) need(todos.includes(marker), `src/todos.ts is missing the documented implementation: ${marker}`)
+
+const prompt = read("src/god/prompt.ts")
+for (const marker of [
+  "const scope = todoScope(p, notes)",
+  'const showTodos = scope === "private"',
+  "showTodos ? buildTodoState(p, tz) : undefined",
+  "todoNews:",
+]) need(prompt.includes(marker), `src/god/prompt.ts is missing the owner-only to-do prompt path: ${marker}`)
+
+for (const rel of ["deploy/tests/todo-progress.ts", "deploy/tests/todo-conversation.ts"]) {
+  need(read(rel).trim().length > 0, `${rel} must contain the proof for proactive follow-ups`)
+}
+
+// Owner-facing limits and behavior stay documented in Continuity.
+for (const [topic, re] of [
+  ["owner-only list and privacy", /owner-only[\s\S]*members and guests never see/i],
+  ["20 open limit", /\b20 open\b/i],
+  ["200 character limit", /\b200 characters\b/i],
+  ["week of ended history", /\bweek of ended history\b/i],
+  ["implicit commitments", /implicit commitment/i],
+  ["changing instructions", /changing instructions/i],
+  ["deferral", /deferral/i],
+  ["duplicate handling", /duplicate handling/i],
+  ["quest delivery versus follow-up after delivery", /`with`[\s\S]*`after`/i],
+  ["evidence before completing", /\bevidence\b/i],
+  ["explicit dates", /explicit date/i],
+  ["owner corrections", /owner corrections/i],
+  ["recovery when the list is full", /list is full/i],
+  ["list maintenance versus idle work", /separate from starting work on an idle thread/i],
+] as const) {
+  need(re.test(section), `Continuity must keep explaining ${topic}`)
+}
+
+const models = read("docs/product/models.md")
+const media = read("docs/product/media.md")
 const both = `${models}\n${media}`
 
 const voiceLinks = [
@@ -52,26 +129,14 @@ for (const [page, text, phrases] of [
     assert.ok(text.includes(phrase), `${page} is missing "${phrase}"`)
 }
 
-const root = resolve(import.meta.dir, "..", "..")
-const read = (rel: string) => readFileSync(resolve(root, rel), "utf8")
-function need(ok: unknown, what: string): asserts ok {
-  if (!ok) throw new Error(what)
-}
-
-const guide = read("docs/product/conversation.md")
-const heading = "## What happens after Send"
-const at = guide.indexOf(heading)
-need(at >= 0, `conversation.md must keep the "${heading}" section`)
-const rest = guide.slice(at + heading.length)
-const next = rest.search(/\n##\s/)
-const section = next >= 0 ? rest.slice(0, next) : rest
+const afterSend = guideSection("## What happens after Send")
 
 // Implementation and proof links for the live map message list.
 for (const href of [
   "../../src/web/atlas/message-progress.tsx",
   "../../deploy/tests/atlas-message-progress.ts",
 ]) {
-  need(section.includes(`](${href})`), `What happens after Send must link ${href}`)
+  need(afterSend.includes(`](${href})`), `What happens after Send must link ${href}`)
   need(existsSync(resolve(root, "docs/product", href)), `What happens after Send link target is missing: ${href}`)
 }
 need(read("src/web/atlas/message-progress.tsx").trim().length > 0, "src/web/atlas/message-progress.tsx must contain the map message list")
@@ -90,5 +155,5 @@ for (const [topic, re] of [
   ["folded latest three outcomes", /latest three outcomes stay visible[\s\S]*older outcomes are folded/i],
   ["privacy of the list", /only the signed-in person’s own messages|No other member’s outgoing messages/i],
 ] as const) {
-  need(re.test(section), `What happens after Send must explain ${topic}`)
+  need(re.test(afterSend), `What happens after Send must explain ${topic}`)
 }
