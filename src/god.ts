@@ -1819,7 +1819,6 @@ function applyStep(
   const reply = hide(clean(a.reply, 8_000))
   const hasOpenNow = notes.some(m => (get("message", m.id) ?? m).note === "open")
   const namesNote = said.length > 0 || wanted.some(q => list(q?.notes, 100).some(noteOf))
-  const afterRead = turn.follow?.kind === "read" || turn.follow?.kind === "read-refused"
   // An answer with a save, read, or to-do (or a final reply for already-closed notes) is still applied.
   if (!namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
     return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
@@ -2333,8 +2332,11 @@ function applyStep(
     return { left: openAfter, turn, follow, nextNotes, newlySaved: newlySaved.length > 0 }
   }
 
-  // An answer after a granted or refused read without a reply did not deal with the question yet.
-  if (followCapable && afterRead && !reply && !readFailedWhy) {
+  // Folder actions can be finished while the question still needs an answer.
+  const incoming = turn.follow?.kind
+  const afterRead = incoming === "read" || incoming === "read-refused"
+  const afterRefusal = incoming === "save-refused" || incoming === "answer-only"
+  if (followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
     const openAfter = notes.filter(m => !closed.has(m.id))
     return {
       left: openAfter,
@@ -2342,9 +2344,11 @@ function applyStep(
       nextNotes: openAfter.length ? openAfter : notes,
       newlySaved: newlySaved.length > 0,
       unhandled: true,
-      missWhy: turn.follow?.kind === "read-refused"
-        ? "I did not reply after the folder read was refused"
-        : "I did not reply after reading the folder",
+      missWhy: afterRefusal
+        ? "I did not reply after the save was refused"
+        : incoming === "read-refused"
+          ? "I did not reply after the folder read was refused"
+          : "I did not reply after reading the folder",
     }
   }
 
