@@ -730,6 +730,185 @@ try {
   const joinedCite = await shared.resolveCites(guestMe, [{ quest: target.id, part: "asked", text: edit }], pShared.id)
   eq(joinedCite?.length, 1, "member can cite the joined edit")
 
+  // --- 7a. Separating a joined private quest via Again (apart): historical added events stay hidden across every live update and reconnect ---
+  const assertAgainApartClean = async (sourceId: string, destId: string, privateMarkers: readonly string[], label: string) => {
+    const apartFrames: string[] = []
+    const apartSocket = shared.connect(signedIn, text => apartFrames.push(text), () => {}, "")
+    quests.act(store.get("quest", sourceId)!, "again")
+    apartSocket.off()
+    need(apartFrames.length >= 2, `${label}: expected live frames during Again/apart, got ${apartFrames.length}`)
+    for (const [i, frame] of apartFrames.entries()) {
+      for (const marker of privateMarkers) {
+        need(!frame.includes(marker), `${label}: live update frame ${i} leaked ${marker}: ${frame}`)
+      }
+    }
+    // Reconnect snapshot must also contain neither marker in either quest.
+    const reconn = shared.connect(signedIn, () => {}, () => {}, null)
+    const reconnJson = JSON.stringify(reconn.start)
+    reconn.off()
+    for (const marker of privateMarkers) {
+      need(!reconnJson.includes(marker), `${label}: reconnect snapshot leaked ${marker}`)
+    }
+    const destAfter = store.get("quest", destId)!
+    const srcAfter = store.get("quest", sourceId)!
+    eq(srcAfter.joined, undefined, `${label}: reopened source cleared joined`)
+    need(srcAfter.state !== "stopped", `${label}: reopened source is active again`)
+    await assertHiddenFromMember(destAfter, privateMarkers, `${label} destination after apart`)
+    await assertHiddenFromMember(srcAfter, privateMarkers, `${label} source after apart`)
+    for (const marker of privateMarkers) {
+      await mustThrow(
+        () => shared.resolveCites(signedIn, [{ quest: destId, part: "timeline", text: marker }], pShared.id),
+        shared.BAD_CITE,
+        `${label}: member timeline cite must reject ${marker}`,
+      )
+    }
+    // Owner retains historical activity event on destination and original context on source.
+    need((destAfter.events ?? []).some(e => e.what === "added" && privateMarkers.some(m => e.why?.includes(m))),
+      `${label}: owner retains historical added event on destination`)
+    const ownerSrcWords = (srcAfter.words ?? []).join("\n")
+    for (const marker of privateMarkers) need(ownerSrcWords.includes(marker), `${label}: owner source retains ${marker}`)
+  }
+
+  // Case 1: Stored quoted-title follow-up (`qQuotedAfterPublic`) separated from `target`.
+  await assertAgainApartClean(qQuotedAfterPublic.id, target.id, markers, "apart stored quoted follow-up")
+  eq(shared.view(signedIn, "quest", store.get("quest", target.id)!)?.goal, "Group the toolbar actions.",
+    "separated destination restores its clean public goal")
+
+  // Case 2: Direct wake quest (`wakeQuest` joined into `qJoinTarget` in section 5a) separated via Again.
+  await assertAgainApartClean(wakeQuest.id, qJoinTarget.id, [ORIG_MARKER, TODO_MARKER], "apart direct wake quest")
+  eq(shared.view(signedIn, "quest", store.get("quest", qJoinTarget.id)!)?.goal, "Polish the shared status area.",
+    "separated direct wake destination restores its clean public goal")
+
+  // --- 7b. Retention boundary: 20+ public improvements evict `better` join provenance while `words` (30) and `events` (400) retain private text ---
+  const RET_ORIG = "RETENTION_ORIG_MARKER_811"
+  const RET_TODO = "RETENTION_TODO_MARKER_812"
+  const mRetOrig = god.wish(store.get("project", pShared.id)!, {
+    text: `Private retention context ${RET_ORIG}.`,
+    by: owner.id,
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+    at: T0 + 9_975,
+  })
+  god.apply(store.get("project", pShared.id)!, [mRetOrig], {
+    reply: "Noted for retention test.",
+    asks: false,
+    notes: [{ id: mRetOrig.id.slice(-6), became: "answer" }],
+    todo: [{ text: `Private retention todo ${RET_TODO}`, when: "now" }],
+  }, mkRun(T0 + 9_975), T0 + 9_975)
+  const retWakes = todos.todosDue(T0 + 9_978).filter(m => m.project === pShared.id)
+  eq(retWakes.length, 1, "todosDue created retention test wake")
+  const retWake = retWakes[0]!
+  god.apply(store.get("project", pShared.id)!, [retWake], {
+    reply: "Started retention wake quest.",
+    asks: false,
+    notes: [{ id: retWake.id.slice(-6), became: "quest" }],
+    quests: [{ title: "Audit log retention helper", goal: "Keep audit log filters consistent.", notes: [retWake.id.slice(-6)] }],
+  }, mkRun(T0 + 9_980), T0 + 9_980)
+  const qRetWake = store.all("quest").find(q => q.project === pShared.id && q.title === "Audit log retention helper")!
+  need(qRetWake, "retention wake quest created")
+  const qRetDest = quests.post(store.get("project", pShared.id)!, {
+    title: "Audit log table",
+    goal: "Render workspace audit log entries.",
+    words: ["Render workspace audit log entries."],
+    by: guest.id,
+  })
+  need(same.joinInto(qRetWake, qRetDest, q => quests.act(q, "stop")), "join retention wake quest into ordinary destination")
+
+  const retLiveFrames: string[] = []
+  const retSocket = shared.connect(signedIn, text => retLiveFrames.push(text), () => {}, "")
+  for (let i = 1; i <= 20; i++) {
+    const label = `Public audit refinement #${i}`
+    same.improve(store.get("quest", qRetDest.id)!, { text: label, change: label, by: guest.id })
+    if (i === 19 || i === 20) {
+      const cur = store.get("quest", qRetDest.id)!
+      const ownerJoined = (cur.words ?? []).join("\n")
+      need(ownerJoined.includes(RET_ORIG) && ownerJoined.includes(RET_TODO),
+        `owner retains copied private words at edit ${i}`)
+      if (i === 20) {
+        eq(cur.better?.length, 20, "better capped at 20 improvements")
+        need(!cur.better?.some(b => b.from === qRetWake.id), "join entry rolled off better at edit 20")
+      }
+      const { mQuest: mRet } = await assertHiddenFromMember(cur, [RET_ORIG, RET_TODO], `retention boundary edit ${i}`)
+      eq(mRet.words, undefined, `member quest omits words at edit ${i}`)
+      need(mRet.goal.includes(label) && mRet.goal.includes("Render workspace audit log entries."),
+        `member keeps public edits and wish at edit ${i}`)
+      need(searchMod.search(signedIn, { project: pShared.id, text: label }).some(h => h.id === qRetDest.id),
+        `member search finds public edit ${i}`)
+    }
+  }
+  // Even reopening the joined wake quest AFTER edit 20 (when `mine` is already gone from `better`) must keep `qRetDest` private.
+  quests.act(store.get("quest", qRetWake.id)!, "again")
+  retSocket.off()
+  for (const [i, frame] of retLiveFrames.entries()) {
+    need(!frame.includes(RET_ORIG) && !frame.includes(RET_TODO), `retention live frame ${i} leaked private marker: ${frame}`)
+  }
+  const retAfterAgain = store.get("quest", qRetDest.id)!
+  eq(store.get("quest", qRetWake.id)!.joined, undefined, "retention wake quest reopened after edit 20")
+  await assertHiddenFromMember(retAfterAgain, [RET_ORIG, RET_TODO], "retention destination after edit 20 + Again")
+  need(searchMod.search(ownerMe, { project: pShared.id, text: RET_ORIG }).some(h => h.id === retAfterAgain.id),
+    "owner search still finds retention destination by private marker")
+
+  // Historical pre-fix stored join where 20 public edits already evicted `better[].from` and `joinedFrom` was never stored.
+  const HIST_RET_ORIG = "HIST_RETENTION_ORIG_813"
+  const HIST_RET_TODO = "HIST_RETENTION_TODO_814"
+  const histRetWords = `Historical joined orig ${HIST_RET_ORIG}\nHistorical joined todo ${HIST_RET_TODO}`
+  const mHistRetWake = store.save("message", {
+    id: "m-hist-ret-wake",
+    project: pShared.id,
+    from: "you",
+    text: `To-do [hret]: ${HIST_RET_TODO}`,
+    todo: { id: "td-hist-ret-gone", why: "now" },
+    note: "done",
+    became: { kind: "quest", quest: "q-hist-ret-src" },
+    quest: "q-hist-ret-src",
+    at: T0 + 9_985,
+  })
+  const histDestN = nextN()
+  const histSrcN = histDestN + 1
+  store.save("quest", {
+    id: "q-hist-ret-src",
+    n: histSrcN,
+    project: pShared.id,
+    title: "Historical joined wake quest",
+    goal: "Public historical wake goal.",
+    words: [histRetWords],
+    notes: [mHistRetWake.id],
+    joined: histDestN,
+    state: "stopped",
+    round: 1,
+    at: T0 + 9_986,
+    ended: T0 + 9_987,
+  })
+  const histBetter = Array.from({ length: 20 }, (_, idx) => ({
+    at: T0 + 9_988 + idx,
+    text: `Historical public edit #${idx + 1}`,
+    words: `Historical public edit #${idx + 1}`,
+    by: guest.id,
+  }))
+  const qHistRetDest = store.save("quest", {
+    id: "q-hist-ret-dest",
+    n: histDestN,
+    project: pShared.id,
+    title: "Historical audit destination",
+    wish: "Keep historical audit entries clear.",
+    goal: `Improved. These newer words win over everything below that says otherwise:\n${[...histBetter].reverse().map(b => `- ${b.text}`).join("\n")}\n\nKeep historical audit entries clear.`,
+    better: histBetter,
+    words: ["Keep historical audit entries clear.", histRetWords, ...histBetter.map(b => b.words)],
+    events: [
+      { at: T0 + 9_985, what: "posted" },
+      { at: T0 + 9_987, what: "added", why: histRetWords },
+    ],
+    state: "planning",
+    round: 1,
+    at: T0 + 9_985,
+  })
+  need(JSON.stringify(shared.view(ownerMe, "quest", qHistRetDest)).includes(HIST_RET_ORIG)
+    && JSON.stringify(shared.view(ownerMe, "quest", qHistRetDest)).includes(HIST_RET_TODO),
+    "owner retains historical joined markers after better rollover")
+  const { mQuest: mHistRet } = await assertHiddenFromMember(qHistRetDest, [HIST_RET_ORIG, HIST_RET_TODO], "historical stored join past 20-edit boundary")
+  eq(mHistRet.words, undefined, "historical stored join past 20 edits omits words for members")
+  need(mHistRet.goal.includes("Historical public edit #20") && mHistRet.goal.includes("Keep historical audit entries clear."),
+    "historical stored join keeps public edits and wish for members")
+
   // 6d. Positive control: ordinary public steer without explicit steer text still shows its text to members.
   const PUB_IMPLICIT_MARKER = "PUBLIC_IMPLICIT_STEER_999"
   const mPubImplicitSteer = god.wish(store.get("project", pShared.id)!, {

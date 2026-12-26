@@ -115,14 +115,17 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
     return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
   }
   if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
+  const joinedFrom = x.from ? [...new Set([...(now.joinedFrom ?? []), x.from])] : now.joinedFrom
+  const privateNotes = x.privateSource && x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
   if (!change) {
-    const notes = x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
-    const withNotes = notes && notes.length !== (now.notes?.length ?? 0) ? save("quest", { ...now, notes }) : now
-    return add(withNotes, x.text, x.media, { by: x.by, ...((x.from || x.note) && { note: true }) })
+    const nextNotes = x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
+    const changed = (nextNotes?.length ?? 0) !== (now.notes?.length ?? 0) || (joinedFrom?.length ?? 0) !== (now.joinedFrom?.length ?? 0)
+    const next = changed ? save("quest", { ...now, ...(nextNotes?.length && { notes: nextNotes }), ...(joinedFrom?.length && { joinedFrom }) }) : now
+    return add(next, x.text, x.media, { by: x.by, ...((x.from || x.note) && { note: true }) })
   }
   const wish = now.wish ?? now.goal
   const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }), ...(x.notes?.length && { notes: x.notes }) }].slice(-20)
-  save("quest", { ...now, wish, better, goal: whole(wish, better) })
+  save("quest", { ...now, wish, better, goal: whole(wish, better), ...(joinedFrom?.length && { joinedFrom }), ...(privateNotes !== now.notes && { notes: privateNotes }) })
   return add(now, x.text, x.media, { by: x.by, change, ...((x.from || x.note) && { note: true }) })
 }
 
@@ -150,11 +153,17 @@ export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): bo
 export function apart(from: Quest) {
   if (from.joined === undefined) return
   const into = all("quest").find(q => q.project === from.project && q.n === from.joined)
+  if (into) {
+    const mine = into.better?.find(b => b.from === from.id)
+    const joinedFrom = [...new Set([...(into.joinedFrom ?? []), from.id])]
+    if (mine && stage(into) !== "live") {
+      const better = into.better!.filter(b => b !== mine)
+      save("quest", { ...into, better, goal: whole(into.wish ?? into.goal, better), words: into.words?.filter(w => w !== mine.words), joinedFrom })
+    } else if (!into.joinedFrom?.includes(from.id)) {
+      save("quest", { ...into, joinedFrom })
+    }
+  }
   save("quest", { ...get("quest", from.id)!, joined: undefined })
-  const mine = into?.better?.find(b => b.from === from.id)
-  if (!into || !mine || stage(into) === "live") return
-  const better = into.better!.filter(b => b !== mine)
-  save("quest", { ...into, better, goal: whole(into.wish ?? into.goal, better), words: into.words?.filter(w => w !== mine.words) })
 }
 
 // --- What Ichor held back ---

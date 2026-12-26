@@ -54,6 +54,7 @@ const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", 
 const made = new WeakMap<object, Map<string, unknown>>()
 let questMade = new WeakMap<object, Map<string, unknown>>()
 let privateTargets: Set<string> | undefined
+let joinedByTarget: Map<string, string[]> | undefined
 function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T {
   let all = cache.get(doc)
   if (!all) cache.set(doc, all = new Map())
@@ -343,6 +344,19 @@ function privateQuestTargets(): ReadonlySet<string> {
   return (privateTargets = out)
 }
 
+function joinedSourcesMap(): ReadonlyMap<string, string[]> {
+  if (joinedByTarget) return joinedByTarget
+  const out = new Map<string, string[]>()
+  for (const o of all("quest")) {
+    if (o.joined === undefined) continue
+    const key = `${o.project}\0${o.joined}`
+    const arr = out.get(key)
+    if (arr) arr.push(o.id)
+    else out.set(key, [o.id])
+  }
+  return (joinedByTarget = out)
+}
+
 /** True when any source provenance of `q` is an owner-only note (including closed to-do wakes), so raw source words stay private. */
 function hasPrivateSource(q: Quest | undefined, visited = new Set<string>()): boolean {
   if (!q || visited.has(q.id)) return false
@@ -350,7 +364,10 @@ function hasPrivateSource(q: Quest | undefined, visited = new Set<string>()): bo
   if (hasPrivateNoteIds(q.notes)) return true
   if (privateQuestTargets().has(q.id)) return true
   if (q.part?.from && hasPrivateSource(get("quest", q.part.from), visited)) return true
+  if (q.joinedFrom?.some(id => hasPrivateSource(get("quest", id), visited))) return true
   if (q.better?.some(b => hasPrivateNoteIds(b.notes) || (!!b.from && hasPrivateSource(get("quest", b.from), visited)))) return true
+  const joinedSources = joinedSourcesMap().get(`${q.project}\0${q.n}`)
+  if (joinedSources?.some(id => hasPrivateSource(get("quest", id), visited))) return true
   const rest = /^Rest of quest (\d+): /.exec(q.title)
   if (rest) {
     const parentN = Number(rest[1])
@@ -367,6 +384,7 @@ listen(c => {
     privateTargets = undefined
     if ("gone" in c || isPrivateNote(c.doc) || c.doc.quest || c.doc.became?.quest || c.doc.became?.also?.length) questMade = new WeakMap()
   } else if (c.kind === "quest") {
+    joinedByTarget = undefined
     questMade = new WeakMap()
   }
 })

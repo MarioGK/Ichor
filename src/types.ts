@@ -645,6 +645,8 @@ export type Quest = {
   also?: string[]
   /** Number of the quest that does this now. */
   joined?: number
+  /** Quests that were joined into this one, kept even if their `better` entry rolls off or is separated. */
+  joinedFrom?: string[]
   /** The exact words of the person, and what was added later. */
   words?: string[]
   /** How many of the first `words` are the wish of the whole campaign and not of this quest alone. */
