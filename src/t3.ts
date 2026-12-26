@@ -98,7 +98,7 @@ export type Listed = {
   snoozed?: boolean
   pinned?: boolean
   blockedOnThreadWait?: boolean
-  pendingBackgroundTasks?: number | null
+  pendingBackgroundTasks?: unknown[] | number | null
   waitingForInput?: boolean
   parentThreadId?: string | null
 }
@@ -150,7 +150,7 @@ type ShownThread = {
   pinned?: boolean
   waitingForInput?: boolean
   blockedOnThreadWait?: boolean
-  pendingBackgroundTasks?: number | null
+  pendingBackgroundTasks?: unknown[] | number | null
   runCount?: number
   pendingRequestCount?: number
   pendingRequests?: unknown[]

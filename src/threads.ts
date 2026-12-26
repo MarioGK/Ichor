@@ -323,10 +323,13 @@ export function checkQuiet(
   }
 
   if (t.pendingBackgroundTasks !== undefined && t.pendingBackgroundTasks !== null) {
-    if (typeof t.pendingBackgroundTasks !== "number" || !Number.isFinite(t.pendingBackgroundTasks)) {
+    if (Array.isArray(t.pendingBackgroundTasks)) {
+      if (t.pendingBackgroundTasks.length > 0) return { ok: false, why: "background tasks are still running" }
+    } else if (typeof t.pendingBackgroundTasks === "number" && Number.isFinite(t.pendingBackgroundTasks)) {
+      if (t.pendingBackgroundTasks > 0) return { ok: false, why: "background tasks are still running" }
+    } else {
       return { ok: false, unknown: true, why: "background task count is unknown" }
     }
-    if (t.pendingBackgroundTasks > 0) return { ok: false, why: "background tasks are still running" }
   }
 
   if (t.pinned) return { ok: false, why: "thread is pinned" }

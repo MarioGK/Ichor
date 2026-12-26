@@ -137,7 +137,7 @@ export default async function (kit: any) {
     const tBg = seedThread({
       threadId: "thr-bg", projectId: t3Proj.id, projectDir: projDir,
       title: "[Q12][T4][BUILDER] Background", status: "completed", branch: "ichor/q12-4",
-      pendingBackgroundTasks: 2, createdAt: oldAt, updatedAt: oldAt,
+      pendingBackgroundTasks: [{ id: "bg-1" }, { id: "bg-2" }], createdAt: oldAt, updatedAt: oldAt,
     })
     const tPinned = seedThread({
       threadId: "thr-pinned", projectId: t3Proj.id, projectDir: projDir,
@@ -151,6 +151,7 @@ export default async function (kit: any) {
       need(readFakeThread(t.threadId)?.settled === false, `Thread ${t.threadId} must stay unsettled.`)
     }
     need(!res.threads?.length, `Expected 0 settled threads, got ${JSON.stringify(res.threads)}`)
+    need(!res.changes?.length, `Expected no Left/unknown lines, got ${JSON.stringify(res.changes)}`)
   })
 
   // 3. Ended quest, check, Judge, care, old God, lost start, child thread, uncleaned quest, open quest

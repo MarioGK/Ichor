@@ -271,6 +271,11 @@ const threadPath = (id: string) => \`\${threadsDir}/\${id}.json\`
 const readThread = (id: string) => { const p = threadPath(id); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined }
 const readInput = async (arg: string | undefined) => arg === "-" ? await Bun.stdin.text() : (arg ?? "")
 const readProjects = (): { id?: string; dir: string; title: string }[] => existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+const bgTasks = (v: unknown) => Array.isArray(v)
+  ? v
+  : typeof v === "number" && Number.isFinite(v) && v > 0
+    ? Array.from({ length: Math.floor(v) }, (_, i) => ({ id: "bg-" + (i + 1) }))
+    : []
 
 async function askAgent(payload: Record<string, unknown>) {
   const endpoint = readFileSync(urlFile, "utf8").trim()
@@ -319,7 +324,7 @@ if (cmd === "thread" && sub === "list") {
       createdAt: d.createdAt ?? d.updatedAt,
       updatedAt: d.updatedAt,
       settled: !!d.settled,
-      pendingBackgroundTasks: d.pendingBackgroundTasks ?? 0,
+      pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks),
       waitingForInput: !!d.waitingForInput || (d.pendingRequestCount ?? 0) > 0,
       blockedOnThreadWait: !!d.blockedOnThreadWait,
       pinned: !!d.pinned,
@@ -337,7 +342,7 @@ if (cmd === "thread" && sub === "show") {
   const n = Number(flag("--messages") ?? 0)
   const messages = n > 0 ? (d.messages ?? []).slice(-n) : []
   console.log(JSON.stringify({
-    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0 },
+    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks) },
     messages,
     ...(d.error !== undefined ? { error: d.error } : {}),
   }))
@@ -412,13 +417,13 @@ if (cmd === "thread" && sub === "settle") {
       if (rule.left === 0) delete rules[id]
       atomicWrite(refuseFile, rules)
     }
-    d.pendingBackgroundTasks = 1
+    d.pendingBackgroundTasks = [{ id: "bg-1" }]
     atomicWrite(threadPath(id), d)
     console.error(rule.why ?? "Cannot settle thread: still running background agents or commands")
     process.exit(1)
   }
   d.settled = true
-  d.pendingBackgroundTasks = 0
+  d.pendingBackgroundTasks = []
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
   console.log(JSON.stringify({ ok: true }))
@@ -454,6 +459,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   const doc: any = {
     threadId, projectId: proj?.id ?? "", projectDir, title, provider, model, options: opts, effort, fullModel, branch, worktree,
     link: \`t3://trial/\${threadId}\`, status: "running", createdAt: nowIso, updatedAt: nowIso, runCount: 1, pendingRequestCount: 0,
+    pendingBackgroundTasks: [],
     waitingForInput: false, blockedOnThreadWait: false, pinned: false, snoozed: false, parentThreadId: null,
     messages: [{ role: "user", runId: \`run-\${threadId}:ordinal:1\`, text: message }],
   }
@@ -725,7 +731,7 @@ function refuseConfigure(threadId: string) {
 function clearRefuseConfigure() {
   if (existsSync(refuseConfigureFile)) rmSync(refuseConfigureFile, { force: true })
 }
-function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: number; status?: string; title?: string; [k: string]: unknown } | undefined {
+function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: unknown[] | number | null; status?: string; title?: string; [k: string]: unknown } | undefined {
   const p = `${t3Home}/threads/${threadId}.json`
   return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined
 }
@@ -767,7 +773,7 @@ type SeedThread = {
   createdAt?: string | number
   updatedAt?: string | number
   settled?: boolean
-  pendingBackgroundTasks?: number
+  pendingBackgroundTasks?: unknown[] | number | null
   pendingRequestCount?: number
   waitingForInput?: boolean
   blockedOnThreadWait?: boolean
@@ -815,7 +821,11 @@ function seedThread(t: SeedThread) {
     createdAt,
     updatedAt,
     settled: !!t.settled,
-    pendingBackgroundTasks: t.pendingBackgroundTasks ?? 0,
+    pendingBackgroundTasks: Array.isArray(t.pendingBackgroundTasks)
+      ? t.pendingBackgroundTasks
+      : typeof t.pendingBackgroundTasks === "number" && Number.isFinite(t.pendingBackgroundTasks) && t.pendingBackgroundTasks > 0
+        ? Array.from({ length: Math.floor(t.pendingBackgroundTasks) }, (_, i) => ({ id: `bg-${i + 1}` }))
+        : [],
     pendingRequestCount: t.pendingRequestCount ?? (t.waitingForInput ? 1 : 0),
     waitingForInput: !!t.waitingForInput,
     blockedOnThreadWait: !!t.blockedOnThreadWait,
