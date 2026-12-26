@@ -617,6 +617,12 @@ const origRunning = going.probe.running
 const origPage = going.probe.page
 const origProvingTiming = { ...provingMod.timing }
 const origLiveTiming = { ...quests.liveTiming }
+/** A live page that is well. Trials that need another one put it here. */
+const { trying } = await import("../src/tryout.ts")
+const { tryTiming } = await import("../src/live-try.ts")
+const well = async () => ({ at: Date.now(), how: "browser" as const, checks: [{ what: "page" as const, ok: true, saw: "The page opened without errors." }] })
+const wellAgain = () => { Object.assign(trying, { page: well, own: () => false, failed: () => undefined }); Object.assign(tryTiming, { againMs: 5, checkMs: 60_000 }) }
+wellAgain()
 const origHour = { ...clockMod.HOUR }
 const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
@@ -756,7 +762,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   going.probe.running = origRunning
   going.probe.page = origPage
   Object.assign(provingMod.timing, origProvingTiming)
-  Object.assign(quests.liveTiming, origLiveTiming)
+  Object.assign(quests.liveTiming, origLiveTiming); wellAgain()
   Object.assign(clockMod.HOUR, origHour)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
@@ -829,7 +835,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     going.probe.running = origRunning
     going.probe.page = origPage
     Object.assign(provingMod.timing, origProvingTiming)
-    Object.assign(quests.liveTiming, origLiveTiming)
+    Object.assign(quests.liveTiming, origLiveTiming); wellAgain()
   Object.assign(clockMod.HOUR, origHour)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
@@ -2023,7 +2029,7 @@ try {
     need(!!(c.store.get("quest", qB1.id) as Kept | undefined)?.moved, "qB1.moved must be set while Judge runs after qA1 delivers.")
     finishFakeThread(judgingB1.judge!.thread, json({ passed: false, evidence: ["b.txt is v1"], problems: ["b.txt must say v2"] }))
     const doneB1 = await c.waitFor(qB1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-    need(repairSawA1, "Clean merge: repair must begin with A's change already merged.")
+    need(!repairSawA1, "The repair does not wait for main: what others brought is joined once, at the end.")
     need(c.tasks(qB1.id).filter(t => t.role === "repair").length === 1 && !doneB1.merges,
       `Clean merge must not create a merge task, got tasks=${JSON.stringify(c.tasks(qB1.id).map(t => t.title))} merges=${doneB1.merges}.`)
     const mainShared1 = c.mainFile(p1, "shared.txt")
@@ -2644,6 +2650,102 @@ try {
     need(c.tasks(q.id).every(t => t.state === "done" && !!t.run?.ended), "An agent of the quest still works.")
     need(c.store.all("message").some(m => m.quest === q.id && m.text.includes("There is a hand now.")), "The owner is not told.")
     await c.waitUntil("the next one starts", () => !c.store.get("quest", next.id)?.behind?.length && !!c.store.get("quest", next.id)?.leader)
+  })
+
+  /** A project with a live page that always runs what main has, quests that each write a file, and a page that breaks when a bad file is there. */
+  const livePage = (c: Parameters<Parameters<typeof scenario>[1]>[0], own: boolean, page: { what: "page" | "signin" | "board"; saw: string }) => {
+    quests.liveTiming.pollMs = 20
+    const p = c.project({ push: "alone", live: "https://app.example.com/health" })
+    c.probe.running = async () => ({ commit: c.mainCommit(p) })
+    const broken = () => { try { return !!c.mainFile(p, "bad.txt")?.includes("broken") } catch { return false } }
+    let looks = 0
+    Object.assign(trying, { own: () => own, page: async () => { looks++; return { at: Date.now(), how: "browser" as const, checks: [{ what: page.what, ok: !broken(), saw: broken() ? page.saw : "All is well." }] } } })
+    let mended = 0
+    const builds: Agent = t => {
+      if (t.title.includes("Repair")) { mended++; t.write("bad.txt", "mended\n") }
+      else { const name = /(\w+)\.txt/.exec(t.title)![0]; t.write(name, name === "bad.txt" ? "broken\n" : "fine\n") }
+      t.write(`notes/${t.thread}.txt`, "work\n"); t.ship("Work")
+      return json({ done: true, summary: "Written", checks: [{ what: "read it", passed: true, saw: "ok" }] })
+    }
+    c.agent(byRole({
+      leader: t => { const name = t.title.includes("bad") ? "bad.txt" : t.title.includes("other") ? "other.txt" : "good.txt"; return json({ summary: `Write ${name}`, hard: 1, tasks: [{ n: 1, title: `Write ${name}`, brief: `Write ${name}`, role: "builder", done_means: `${name} is there`, files: [name], after: [] }], tests: [`${name} is there`], ask: false }) },
+      builder: builds, repair: builds,
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["it is there"], problems: [] }),
+    }))
+    return { p, looks: () => looks, mended: () => mended, said: (w: string) => c.store.all("message").some(m => m.project === p.id && m.from === "god" && m.text.includes(w)) }
+  }
+
+  await scenario("live page: a quest that breaks Ichor's own page is taken back by itself, repaired and goes live again", async c => {
+    const L = livePage(c, true, { what: "page", saw: "The page stayed empty." })
+    const good = c.post(L.p, { title: "A good one", goal: "good.txt is there" })
+    await c.waitFor(good.id, x => x.state === "delivered")
+    const before = c.mainCommit(L.p), bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" })
+    await c.waitUntil("it is taken back", () => (c.store.get("quest", bad.id)?.events ?? []).some(e => e.what === "back" && e.why?.includes("stayed empty")))
+    const log = gitCmd(["--git-dir", L.p.url, "log", "--format=%s", "main"])
+    need(log.includes(`Take back quest ${bad.n}`) && gitCmd(["--git-dir", L.p.url, "merge-base", "--is-ancestor", before, "main"]) === "", `Main was not given back with a new commit:\n${log}`)
+    need(c.mainFile(L.p, "good.txt") === "fine\n", "The quest before must stay.")
+    const done = await c.waitFor(bad.id, x => x.state === "delivered")
+    need(L.mended() === 1 && c.mainFile(L.p, "bad.txt") === "mended\n" && !done.broke, "The repaired quest must go live again, with its whole work.")
+    await c.waitUntil("the God says it", () => L.said("is taken back"))
+    need(!c.store.get("project", L.p.id)?.backs?.length, "After a good one the count of broken ones begins anew.")
+  })
+
+  await scenario("live page: elsewhere the owner is asked, and only the owner's yes takes it back", async c => {
+    const L = livePage(c, false, { what: "signin", saw: "The page asked to sign in instead of opening." })
+    const bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" })
+    const waits = await c.waitFor(bad.id, x => x.state === "stuck")
+    need(waits.broke?.saw[0] === "The page asked to sign in instead of opening." && !waits.help, `The owner must be asked, and no God repairs it: ${JSON.stringify(waits.broke)}`)
+    const { say } = await import("../src/status.ts"), s = say(waits, [], { live: true })
+    need(s.needs && s.act?.what === "back" && s.act.label === "Take it back", `The button is missing: ${JSON.stringify(s)}`)
+    await Bun.sleep(300)
+    need(c.mainFile(L.p, "bad.txt") === "broken\n", "Nothing may be taken back without the owner.")
+    c.act(c.store.get("quest", bad.id)!, "back")
+    await c.waitUntil("it is taken back", () => { try { return c.mainFile(L.p, "bad.txt") !== "broken\n" } catch { return true } })
+    await c.waitFor(bad.id, x => x.state === "delivered")
+    need(c.mainFile(L.p, "bad.txt") === "mended\n", "The repaired quest must go live.")
+  })
+
+  await scenario("live page: a small fault stays live and becomes one repair, slowness is nothing, and an old fault is not blamed", async c => {
+    const L = livePage(c, true, { what: "board", saw: "The quest board did not show quests or its empty state." })
+    const bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" })
+    await c.waitFor(bad.id, x => x.state === "delivered")
+    need(c.mainFile(L.p, "bad.txt") === "broken\n", "A small fault must stay live.")
+    await c.waitUntil("one repair", () => c.store.all("quest").some(q => q.project === L.p.id && q.title === "Repair what broke on the live page"))
+    const next = c.post(L.p, { title: "The other one", goal: "other.txt is there" })
+    await c.waitFor(next.id, x => x.state === "delivered")
+    need(c.store.all("quest").filter(q => q.project === L.p.id && q.title === "Repair what broke on the live page").length === 1, "An old fault must not be blamed on the next quest.")
+    trying.page = async () => ({ at: Date.now(), how: "browser", checks: [{ what: "page", ok: true, saw: "ok" }, { what: "signin", ok: false, saw: "The signed-in page did not open in time." }] })
+    const slow = c.post(L.p, { title: "A good one", goal: "good.txt is there" })
+    await c.waitFor(slow.id, x => x.state === "delivered")
+    need(c.store.all("quest").filter(q => q.project === L.p.id).length === 4 && c.mainFile(L.p, "good.txt") === "fine\n", "A slow page is no fault.")
+  })
+
+  await scenario("live page: two that went live together are taken back, and only the broken one is held", async c => {
+    const L = livePage(c, true, { what: "page", saw: "The page stayed empty." })
+    c.store.save("project", { ...c.store.get("project", L.p.id)!, push: "ask" })
+    const bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" }), other = c.post(L.p, { title: "The other one", goal: "other.txt is there" })
+    await c.waitFor(bad.id, x => x.state === "push?"); await c.waitFor(other.id, x => x.state === "push?")
+    c.store.save("project", { ...c.store.get("project", L.p.id)!, push: "alone" })
+    c.act(c.store.get("quest", bad.id)!, "push"); c.act(c.store.get("quest", other.id)!, "push")
+    await c.waitFor(other.id, x => x.state === "delivered" || x.state === "push?")
+    if (c.store.get("quest", other.id)!.state === "push?") c.act(c.store.get("quest", other.id)!, "push")
+    await c.waitFor(other.id, x => x.state === "delivered")
+    need(c.mainFile(L.p, "other.txt") === "fine\n", "The good one must be live.")
+    await c.waitFor(bad.id, x => { if (x.state === "push?") c.act(x, "push"); return x.state === "delivered" })
+    need(c.mainFile(L.p, "bad.txt") === "mended\n", "The broken one must go live repaired.")
+  })
+
+  await scenario("live page: two in a row stop going live by itself, and a version that does not start is taken back too", async c => {
+    const L = livePage(c, true, { what: "page", saw: "The page stayed empty." })
+    c.store.save("project", { ...c.store.get("project", L.p.id)!, backs: [7] })
+    const at = c.mainCommit(L.p)
+    c.probe.running = async () => ({ commit: at })
+    trying.failed = () => "The new version did not start, so the one before runs on."
+    const bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" })
+    await c.waitUntil("it is taken back", () => (c.store.get("quest", bad.id)?.events ?? []).some(e => e.what === "back" && e.why?.includes("did not start")))
+    await c.waitUntil("nothing goes live by itself", () => c.store.get("project", L.p.id)?.push === "ask")
+    need(L.said("Two quests in a row"), "The owner must be told.")
   })
 
   await scenario("restart in the middle of going finishes delivery cleanly", async c => {
@@ -11958,6 +12060,80 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
     need(done.rest?.what.join() === "Measure before and after" && c.tasks(q.id).length === 1, `It must say what was left out: ${JSON.stringify(done.rest)}`)
     need(judgePrompt.includes("left out on purpose"), "The Angel must know that it is no fault.")
+  })
+
+  await scenario("a test that is wrong itself is put right, said to the Angel, and never makes a quest stand still", async c => {
+    const p = c.project({ push: "alone" })
+    let mends = 0, judgePrompt = "", homes = ""
+    c.agent(byRole({
+      leader: json({ summary: "One.", hard: 1, tasks: [{ n: 1, title: "Write it", brief: "Write a.txt and its test", role: "builder", done_means: "ok", proof: [{ run: `echo "$HOME" >> ${root}/homes.log; mkdir -p "$HOME/left"; bash a.test.sh`, before: true }], files: ["a.txt", "a.test.sh"], after: [] }], tests: ["ok"], ask: false }),
+      builder: t => {
+        t.write("a.txt", "good\n"); t.write("a.test.sh", "grep -q perfect a.txt || { echo 'error: a.txt is not perfect'; exit 1; }\n"); t.ship("Write a.txt")
+        return json({ done: true, summary: "Wrote it" })
+      },
+      repair: t => {
+        mends++
+        need(/is the feature wrong, or the test\?/.test(t.message), `The one who repairs must ask first:\n${t.message}`)
+        // Four times it does not help, which is more than the rounds that the Angel gives.
+        if (mends < 5) { t.write("note.txt", `try ${mends}\n`); t.ship(`Try ${mends}`); return json({ done: true, summary: "Tried" }) }
+        t.write("a.test.sh", "grep -q good a.txt\n"); t.ship("The test asked for more than the wish")
+        return json({ done: true, summary: "Test put right", test: "TEST_WAS_TOO_STRICT: it asked for perfect, the wish is good" })
+      },
+      judge: t => { judgePrompt = t.message; return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const q = c.post(p, { title: "Good, not perfect", goal: "a.txt says good" })
+    await c.waitFor(q.id, x => x.state === "stuck" || (x.state === "delivered" && !!x.cleaned)).then(x => need(x.state === "delivered", `It must not stand still over its own test: ${x.why}`))
+    need(mends === 5 && judgePrompt.includes("TEST_WAS_TOO_STRICT") && judgePrompt.includes("called wrong"), `The Angel must look at the changed test (${mends}).`)
+    homes = readFileSync(`${root}/homes.log`, "utf8")
+    const all_ = homes.trim().split("\n")
+    need(new Set(all_).size === all_.length && all_.every(h => h !== root && !existsSync(h)), `Each run has a home of its own, which is gone afterwards:\n${homes}`)
+  })
+
+  await scenario("a finished quest that clashes gets the turn: nothing overtakes it, others land, and each is joined once", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n", "free.txt": "0\n" })
+    const joins: Turn[] = [], models: string[] = []
+    const who = (t: Turn) => /Turn quest (\w+)/.exec(t.title)?.[1] ?? /Turn quest (\w+)/.exec(t.message)![1]!
+    const hold = new Set<string>(["two"])
+    const waiting = new Map<string, Turn>()
+    const verdict = json({ passed: true, evidence: ["ok"], problems: [] })
+    const write = (t: Turn, w: string) => { t.write(w === "free" ? "free.txt" : "shared.txt", `${w}\n`); t.ship(`Write ${w}`); return json({ done: true, summary: `Wrote ${w}` }) }
+    c.agent(byRole({
+      leader: t => { const w = who(t); return json({ summary: w, hard: 1, tasks: [{ n: 1, title: `Turn quest ${w}`, brief: "x", role: "builder", done_means: "ok", files: [w === "free" ? "free.txt" : "shared.txt"], after: [] }], tests: ["ok"], ask: false }) },
+      builder: t => { const w = who(t); if (hold.has(w)) { waiting.set(w, t); return { status: "running", text: "" } } return write(t, w) },
+      repair: t => { joins.push(t); models.push(t.model); return { status: "running", text: "" } },
+      judge: verdict,
+    }))
+    const join_ = (t: Turn, text: string) => {
+      t.git("fetch", "-q", "origin")
+      try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
+      t.write("shared.txt", text)
+      t.ship("Join")
+      finishFakeThread(t.thread, json({ done: true, summary: "Joined" }))
+    }
+    // Two begins, and one lands in the same place before it is finished.
+    const two = c.post(p, { title: "Turn quest two", goal: "Turn quest two" })
+    await c.waitUntil("two is being written", () => waiting.has("two") && c.tasks(two.id)[0]?.run)
+    hold.add("three")
+    const three = c.post(p, { title: "Turn quest three", goal: "Turn quest three" })
+    await c.waitUntil("three is being written", () => waiting.has("three") && c.tasks(three.id)[0]?.run)
+    const one = c.post(p, { title: "Turn quest one", goal: "Turn quest one" })
+    await c.waitFor(one.id, x => x.state === "delivered")
+    finishFakeThread(waiting.get("two")!.thread, write(waiting.get("two")!, "two"))
+    await c.waitUntil("two has the turn and is being joined", () => (c.store.get("quest", two.id) as Kept).turn && joins.length === 1)
+    // Three is finished too. It waits, says for whom, and nobody joins it meanwhile. A quest elsewhere lands.
+    finishFakeThread(waiting.get("three")!.thread, write(waiting.get("three")!, "three"))
+    const held = await c.waitFor(three.id, x => /waits for its turn/.test(x.why ?? ""))
+    need(held.why!.includes(`quest ${two.n}`), `It must say for whom it waits: ${held.why}`)
+    const free = c.post(p, { title: "Turn quest free", goal: "Turn quest free" })
+    await c.waitFor(free.id, x => x.state === "delivered")
+    need(joins.length === 1 && c.store.get("quest", three.id)!.state === "judging", `Nobody joins the one that waits, saw ${joins.length} joins.`)
+    join_(joins[0]!, "one\ntwo\n")
+    await c.waitFor(two.id, x => x.state === "delivered")
+    await c.waitUntil("then three has the turn", () => joins.length === 2)
+    join_(joins[1]!, "one\ntwo\nthree\n")
+    await c.waitFor(three.id, x => x.state === "delivered" && !!x.cleaned)
+    need(joins.length === 2 && models.every(m => m === defaultModels.judge), `Each is joined once, by the strongest model: ${joins.length}, ${models.join()}`)
+    need(c.mainFile(p, "shared.txt") === "one\ntwo\nthree\n" && c.mainFile(p, "free.txt") === "free\n", "Nothing of anybody is lost.")
   })
 
   await scenario("an agent far over its time is replaced once, and the next one goes on with its work", async c => {

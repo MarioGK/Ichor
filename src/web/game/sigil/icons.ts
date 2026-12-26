@@ -128,11 +128,9 @@ export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ["s1", "M12.5 16L18.5 10V8L15.5 5H12L5.5 11.5V13L6.5 14L13.5 7L15.5 9L7.5 17H5L2.5 14.5V11L11.5 2H16.5L21.5 7V11L14.5 18Z"],
   ],
 
-  // Stop: solid chamfered forged halt square (pure cut silver; form-following bevel)
+  // Stop: solid chamfered forged halt square (single path, no internal seam)
   stop: [
-    ["s1", "M7 4.5H17L19.5 7L16.5 10H10V16.5L7 19.5L4.5 17V7Z"],
-    ["s2", "M10 10H16.5L19.5 7V17L17 19.5H7L10 16.5Z"],
-    ["s3", "M16.5 10L19.5 7V17L17 19.5H7L10 16.5H16.5Z"],
+    ["s1", "M7 4.5H17L19.5 7V17L17 19.5H7L4.5 17V7Z"],
   ],
 
   // Tune: two bold horizontal forged slider rails with chamfered knobs (crisp at 14px)
@@ -148,11 +146,10 @@ export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ["s1", "M13 3H21V11L18 8V6H16Z M10.5 15.5L8.5 13.5L15.5 6.5L17.5 8.5Z"],
   ],
 
-  // File: beveled document slab with folded corner (pure cut silver)
+  // File: single-path document slab with separate folded corner flap
   file: [
-    ["s1", "M5 3.5L6.5 2H14V8.5H19V11H5Z"],
-    ["s2", "M5 11H19V20.5L17.5 22H6.5L5 20.5Z"],
-    ["s3", "M15 2L19 6V7.5H15Z M16 11H19V20.5L17.5 22H16Z"],
+    ["s1", "M5 3.5L6.5 2H14V8.5H19V20.5L17.5 22H6.5L5 20.5Z"],
+    ["s3", "M15 2L19 6V7.5H15Z"],
   ],
 
   // List: three stacked chiseled bars with cut ends (pure cut silver)
@@ -200,11 +197,9 @@ export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ["r1", "M8 8H16.5L15 11H8Z"],
   ],
 
-  // Chat: chamfered speech plate with sharp tail + arterial active bar (approved)
+  // Chat: single-path chamfered speech bubble with sharp tail (no seam)
   chat: [
-    ["s1", "M3 5L5 3H19L21 5V11H3Z"],
-    ["s3", "M3 11H21V15.5L19 17.5H10.5L5.5 21.5V17.5H5L3 15.5Z"],
-    ["r1", "M7 8.5L9 6.5H17L15 10.5H7Z"],
+    ["s1", "M5 3H19L21 5V15.5L19 17.5H10.5L5.5 21.5V17.5H5L3 15.5V5Z"],
   ],
 
   // Inbox: forged receiving hopper tray + arterial incoming wedge-arrow (approved)
@@ -280,11 +275,9 @@ export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ["s2", "M10.5 7H13V11.5L16.5 14L15 16L10.5 13Z"],
   ],
 
-  // Repair: mended split iron plate fused by a diagonal arterial weld seam (no cross look!)
+  // Repair: forged diagonal wrench with open jaw at the upper right
   repair: [
-    ["s1", "M5.5 3.5H13.5L9.5 11.5L12 14L7 20.5H4.5L3 19V6Z"],
-    ["s3", "M17 3.5H19.5L21 5V18L18.5 20.5H10.5L14.5 12.5L12 10Z"],
-    ["r1", "M15 2.5L17.5 4L12.5 11.5L15 14L9 21.5L6.5 20L11.5 12.5L9 10Z"],
+    ["s1", "M14 2H18L14.5 5.5L18.5 9.5L22 6V10L17.5 14.5H13.5L6.5 21.5L2.5 17.5L9.5 10.5V6.5Z"],
   ],
 
   // Next: forged right-pointing step arrow with cut shaft (pure cut silver)

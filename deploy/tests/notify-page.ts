@@ -26,8 +26,8 @@ import {
   toggle,
   type PushState,
 } from "../../src/web/notify.tsx"
+import { counts, needsLabel } from "../../src/web/counts.ts"
 import { NotificationsView } from "../../src/web/settings/tabs/alerts.tsx"
-import { groupNeeds, needCountLabel } from "../../src/web/game/menu.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -663,16 +663,36 @@ const messages: Message[] = [
   eq(guestList.length, 0, "Guest openNeeds count must be 0")
 
   // A member has what waits for them: a question by the God to them, and their own wishes; never what waits for the owner.
-  const theirs = liveNeeds({ ...baseLive, me: { ...guestUser, role: "member" }, message: [...messages, { id: "m-to", project: pActive.id, from: "god", text: "Which size?", asks: true, to: guestUser.id, at: T0 + 800 }], quest: [{ ...qModel, id: "q-own", by: guestUser.id, may: ["model"] }, { ...qModel, may: [] }] })
+  const memberMessages: Message[] = [...messages, { id: "m-to", project: pActive.id, from: "god", text: "Which size?", asks: true, to: guestUser.id, at: T0 + 800 }]
+  const memberQuests: Quest[] = [{ ...qModel, id: "q-own", by: guestUser.id, may: ["model"] }, { ...qModel, may: [] }]
+  const theirs = liveNeeds({ ...baseLive, me: { ...guestUser, role: "member" }, message: memberMessages, quest: memberQuests })
   eq(theirs.map(n => n.key.split(":").slice(0, 2).join(":")).sort().join(), "ask:m-to,q-own:model", "What waits for a member")
-  eq(liveNeeds({ ...baseLive, me: ownerUser, message: [...messages, { id: "m-to", project: pActive.id, from: "god", text: "Which size?", asks: true, to: guestUser.id, at: T0 + 800 }] }).length, 2, "A question to a member must not wait for the owner")
+  eq(liveNeeds({ ...baseLive, me: ownerUser, message: memberMessages }).length, 2, "A question to a member must not wait for the owner")
 
-  // Rail grouping: 2 things in p-active -> "2 things need you".
-  const grouped = groupNeeds(ownerList)
-  eq(grouped.byProject.get(pActive.id), 2, "Workspace row counts what waits there")
-  eq(grouped.byProject.get(pArchived.id), undefined, "Archived workspace must have no count")
-  eq(needCountLabel(2), "2 things need you", "Plural rail label mismatch")
-  eq(needCountLabel(1), "Needs you", "Singular rail label mismatch")
+  // Menu scope counts from src/web/counts.ts: 2 things in p-active, 0 on archived, and member counts match liveNeeds.
+  const scoped = counts({
+    projects: baseLive.project,
+    quests: baseLive.quest,
+    tasks: baseLive.task,
+    messages: baseLive.message,
+    users: baseLive.user,
+    settings: baseLive.settings[0],
+  })
+  eq(scoped.forProject(pActive.id).needsYou, 2, "Workspace row counts what waits there")
+  eq(scoped.forProject(pArchived.id).needsYou, 0, "Archived workspace must have no count")
+  const memberScoped = counts({
+    projects: baseLive.project,
+    quests: memberQuests,
+    tasks: baseLive.task,
+    messages: memberMessages,
+    users: baseLive.user,
+    settings: baseLive.settings[0],
+    owner: false,
+    member: guestUser.id,
+  })
+  eq(memberScoped.forProject(pActive.id).needsYou, theirs.length, "Member counts.ts must match liveNeeds")
+  eq(needsLabel(2), "2 need you", "Plural needs label mismatch")
+  eq(needsLabel(1), "1 needs you", "Singular needs label mismatch")
 }
 
 // =========================================================================
