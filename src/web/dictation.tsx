@@ -460,7 +460,6 @@ type TextSession = {
   settled: boolean
   uploadStarted: boolean
   uploadFailed: boolean
-  stoppedAt?: number
   sentEarly: boolean
   rawText: string
   tidiedText: string
@@ -832,7 +831,6 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       setNote(voice.resumed && voice.state === "done" ? "Your earlier dictation is ready." : "")
     }
 
-    if (voice.state === "ending") s.stoppedAt ??= Date.now()
     if (s.sentEarly) return
 
     const firmParts = voice.parts.filter(p => p.firm)
@@ -893,16 +891,6 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     }
   }, [voice, makeSession, resolveTarget, attachRecording, applyPostStopRepair])
 
-  // Keep the deadline tied to Stop even when the user presses Send a little later.
-  useEffect(() => {
-    if (!pending || pending.early || voice?.state !== "ending" || voice.whole) return
-    const remaining = (pending.session.stoppedAt ?? Date.now()) + 8000 - Date.now()
-    const timer = setTimeout(() => {
-      setPending(current => current === pending ? { ...current, early: true } : current)
-    }, Math.max(0, remaining))
-    return () => clearTimeout(timer)
-  }, [pending, voice?.state, voice?.whole])
-
   // The upload removes the take from useVoice before its promise resolves. Keep
   // the request on the session until both the attachment and final render exist.
   useEffect(() => {
@@ -927,6 +915,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       return
     }
     if (voice.whole || !voice.recording || !voice.name) return
+    // The recorder handles speech timeouts. Only a second Send skips an in-flight request.
     if (voice.state !== "waits" && !(pending.early && voice.state === "ending")) return
     s.sentEarly = true
     void attachRecording(voice, s)

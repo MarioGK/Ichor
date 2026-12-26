@@ -315,6 +315,11 @@ async function sends(page: Page, db: Database) {
         const end = Date.now() + 5000
         while (requests === before && Date.now() < end) await Bun.sleep(40)
         need(requests > before, "No speech request after Stop or Send")
+        if (mode === "slow") {
+          await Bun.sleep(12_000)
+          unchanged()
+          need(requests === before + 1, "Send started another transcription while the first was pending")
+        }
         await page.waitFor(`${state} === "ending"`, { label: "finishing while speech is delayed" })
         await page.eval(frames)
         unchanged()
