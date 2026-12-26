@@ -27,6 +27,7 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 8. **Size & shape discipline:** UI icons `<=5` paths / `<600 B`; 64-grid assets `<=9` paths / `<1.2 KB`; Citadel/Judge `<=16` paths / `<1.4 KB`.
 9. **Zero micro-dirt:** No 1–2 px floating droplets or hairlines that smudge at 16–20 px.
 10. **Chromium QA gate:** Render at 16/20 px mono silhouette plus 20/32/64/128 px dark & light. Keep only pieces recognized without labels and equal in weight to neighbors.
+11. **No touching seams:** Shapes that belong together overlap or are one path, because edges that only touch show a hairline.
 
 ---
 
@@ -64,7 +65,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `check` | Done / verified | Completed line, done step/task/node mark, passed check or Angel round, proven row, confirm (`kit.tsx`) | Live quest beacon (`questState("live")`) |
 | `bolt` | Fast / powered / active | Energy, live pulse, quick action (`kit.tsx`) | Offline fault (`offline`), stuck quest |
 | `clock` | Time & ETA | Running duration or ETA badge (`kit.tsx`) | Full changelog (`history`), recurring habit (`schedule`) |
-| `repair` | Active weld / fix | Repairing an Angel problem or bug (`kit.tsx`), and `repair` task role | Global settings (`gear`), build hammer (`step:build`) |
+| `repair` | Forged wrench / fix | Repairing an Angel problem or bug (`kit.tsx`), and `repair` task role | Global settings (`gear`), build hammer (`step:build`) |
 | `next` | Queued next step / start | Upcoming line in "Left" list (`kit.tsx`), and task graph start (`way.tsx`) | Send wish (`send`), external link (`out`) |
 | `now` | Happening right now | Active running line (`kit.tsx`), active step (`now.tsx`), running task (`tasks.tsx`), running proof (`proof.tsx`) | Skip/override (`start-anyway`) |
 | `you` | Owner action required | Needs-you banner, card header (`kit.tsx`), and `asking` quest state (gold applied via CSS) | Technical error (`alert`) |
