@@ -12,7 +12,7 @@ import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import { riderFaults } from "../train.ts"
 import type { Project, Quest, Shot } from "../types.ts"
-import { FINDINGS_MAX, type Kept, message, clean, list, texts, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
+import { FINDING_MAX, FINDINGS_MAX, type Kept, message, clean, list, texts, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
 import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, mainFrom, numbers } from "./say.ts"
 import { type Event, move, record, stepEvent, closeWait, judgeOpen, times, withThread } from "./record.ts"
 import { sending, patientAnswer, runSince, tellRun, settle, halt, over, limitReason, agent, keepJudge, unusable } from "./threads.ts"
@@ -166,7 +166,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
-    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media,
+    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
       message: files => beforeJudge.small
         ? prompts.look(p, beforeJudge, { files, proofs: proofsText || undefined })
         : prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })
@@ -209,7 +209,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     return
   }
   const a = l.state === "done" && !limitHit(l)
-    ? t3.answer<{ passed?: unknown; small?: unknown; built?: unknown; customers?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; gone?: unknown; shots?: unknown; pair?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
+    ? t3.answer<{ passed?: unknown; small?: unknown; built?: unknown; customers?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; notes?: unknown; gone?: unknown; shots?: unknown; pair?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
     : undefined
   if (a && now.small && a.small === false) {
     void settle(over(r, l.link))
@@ -222,7 +222,9 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   if (!applied.musts.length && !a.passed && !rawFindings.length) {
-    rawFindings = [{ text: "The Angel did not say why.", weight: "must" }]
+    // Some say why only in their notes: that is what has to be repaired.
+    const why = clean(texts(a.notes, FINDINGS_MAX, FINDING_MAX).join("\n"), FINDING_MAX)
+    rawFindings = [{ text: why || "The Angel did not say why.", weight: "must" }]
     applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   }
   const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)

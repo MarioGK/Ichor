@@ -24,7 +24,7 @@ import { type Kept, type KeptRun, type KeptTask, message, hash, clean, list, tas
 import { type Event, record, stepEvent, taskOpen, rememberThread } from "./record.ts"
 import { cutText, stuck, questLine } from "./say.ts"
 import { suggestions } from "./plan.ts"
-import { sending, patientAnswer, runSince, tellRun, settle, halt, over, serverOf, bring, decisionFor, bringHistory, agent, keepTask, late } from "./threads.ts"
+import { sending, patientAnswer, runSince, tellRun, settle, halt, over, serverOf, bringWithSound, decisionFor, bringHistory, agent, keepTask, late } from "./threads.ts"
 import { taskWaits, wait, gitWait, updateQuestWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
 import { campaignSiblings } from "./cut.ts"
@@ -98,20 +98,26 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       const byIchor = !!t.retryProof
       stepEvent(q, "start", t.n)
       await tellRun(r, async () => {
-        const media = addedWords?.length ? await bring(s, q.media) : ""
         const project = get("project", p.id), now = fresh(q), server = serverOf(r)
         const task = get("task", t.id) as KeptTask | undefined
         const next = project && now && task && decisionFor(project, now, task)
         if (!project || project.archived || !task?.retryRun || now?.state !== "working" || !next || "wait" in next
           || next.model !== model || !server?.on || !takes(project, server) || !supportsTask(server, model))
           throw new Error("The task needs a new routing decision.")
-        return merge
+        const formatRedo = (media: string) => merge
           ? merge.need
             ? prompts.tookMain(merge.questBranch, merge.need, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
             : prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
+        if (!addedWords?.length || !q.media?.length) return formatRedo("")
+        const brought = await bringWithSound(s, q.media, { model: r.model, noteText: formatRedo(""), forceWords: !!t.soundFailed })
+        return {
+          text: formatRedo(brought.text),
+          went: brought.went,
+          ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => formatRedo(await brought.buildFallbackText()) } } : {}),
+        }
       }, nextRun => {
         sent = nextRun
         const cur = get("task", t.id) as KeptTask | undefined
@@ -270,7 +276,7 @@ export async function taskStep(questId: string, id: string) {
     const had = q.words?.length ?? 0
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? q.words?.slice(cur.wordsAt ?? q.words.length) : undefined
-    const r = await agent(p, cur.merge ? "judge" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n,
+    const r = await agent(p, cur.merge ? "judge" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })
@@ -372,7 +378,8 @@ export async function taskStep(questId: string, id: string) {
     const tried = [...(cur.tried ?? []), clean(why, 10_000)]
     // Whoever wrote it says that the plan's own command is wrong: only a new plan can change that, so no second try is lost.
     const state = cur.tries < TASK_TRIES && !(cur.together && cur.tested && saidNo) ? "waiting" : "stuck"
-    save("task", { ...cur, run: done, why, tried, state, parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
+    const soundFailed = cur.soundFailed || !!done.went?.some(w => w.way === "sound")
+    save("task", { ...cur, run: done, why, tried, state, ...(soundFailed && { soundFailed: true }), parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: cur.n, server: done.server, model: done.model, cause, why })
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: cur.n, run: done })
   }

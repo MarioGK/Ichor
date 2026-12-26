@@ -585,15 +585,18 @@ export function modelList(now = Date.now()): ModelList {
     }
   }
 
-  const models: Model[] = [...byKey.values()].map(m => ({
-    key: m.key,
-    name: m.name,
-    maker: m.maker,
-    levels: m.levels,
-    ...(m.level ? { level: m.level } : {}),
-    servers: [...m.servers.values()].sort((a, b) => a.id.localeCompare(b.id)),
-    star: ownerStars ? ownerStars.has(m.key) : m.favorite,
-  }))
+  const models: Model[] = [...byKey.values()].map(m => {
+    const serverEntries = [...m.servers.values()].sort((a, b) => a.id.localeCompare(b.id))
+    return {
+      key: m.key,
+      name: m.name,
+      maker: m.maker,
+      levels: m.levels,
+      ...(m.level ? { level: m.level } : {}),
+      servers: serverEntries,
+      star: ownerStars ? ownerStars.has(m.key) : m.favorite,
+    }
+  })
   models.sort((a, b) => Number(b.star) - Number(a.star) || a.maker.localeCompare(b.maker) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
 
   const at = activeSnaps.reduce((max, s) => Math.max(max, s.at), 0)

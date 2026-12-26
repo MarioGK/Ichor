@@ -78,6 +78,7 @@ import type { TaskChangeCount } from "../tasks.tsx"
 import { TaskRule } from "../teach/why.tsx"
 import { questPath } from "../ui.tsx"
 import { useJumpSeq } from "./search.tsx"
+import { TaskEvidence, taskEvidence } from "./task-evidence.tsx"
 import { busy, clock, day, folderHref, go, isShortCheck, mark, over, span, WorkspaceLogo } from "../ui.tsx"
 import { formatModel, RoleIcon } from "../way.tsx"
 import {
@@ -1053,12 +1054,7 @@ const PartsMap = memo(function PartsMap({
             {ts.waits && <p className="gq-part-warn">{ts.waits}</p>}
             {ts.again && <p className="gq-part-warn">{ts.again}</p>}
 
-            {selectedTask.checked && (
-              <div className="gq-part-block">
-                <span className="gq-kicker">Helper's note</span>
-                <ProofEntry text={selectedTask.checked} place={place} />
-              </div>
-            )}
+            <TaskEvidence entries={taskEvidence(selectedTask)} place={place} detail />
 
             {(selectedTask.summary || selectedTask.summaryRef) && (
               <div className="gq-part-block">
@@ -1307,7 +1303,7 @@ function QuestOrders({
   const showStop = canAct && can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
   const showModels = canAct && can(q, "model") && !!(q.wants && !over(q))
 
-  const showQuickAct = canAct && !status.needs && !!status.act && (q.state === "paused" || status.act.what === "first")
+  const showQuickAct = canAct && !!status.act && (status.act.what === "first" || (q.state === "paused" && !status.needs))
 
   const hasRow = showQuickAct || showResume || showAgain || showChanges || showAdds || showPause || showStop
   if (!hasRow && !composerMode && !showModels && !additions.length) return shown && canAct ? voice.offers : null
@@ -1598,7 +1594,7 @@ export function questHasLocalPaths(q: Quest, tasks: readonly Task[]): boolean {
   if (q.learned && (q.learned.memory.some(hasLocalFileRef) || q.learned.skills.some(s => hasLocalFileRef(s.text)))) return true
   for (const t of tasks) {
     if (hasLocalFileRef(t.brief) || hasLocalFileRef(t.done_means) || hasLocalFileRef(t.why) || hasLocalFileRef(t.summary) || hasLocalFileRef(t.checked)) return true
-    if (t.tried?.some(hasLocalFileRef)) return true
+    if (t.notes?.some(hasLocalFileRef) || t.tried?.some(hasLocalFileRef)) return true
     const tc = (t as TaskWithChecks).checks
     if (tc?.some(c => hasLocalFileRef(c.what) || hasLocalFileRef(c.saw))) return true
   }
@@ -2341,6 +2337,10 @@ export function QuestPageView({
 
   const handleMove = (m: Move) => {
     if (!canAct) return
+    if (m.target) {
+      navigate(m.target.href)
+      return
+    }
     if (m.id === "change") {
       setComposerMode(cur => (cur === "change" ? null : "change"))
       return
@@ -2505,7 +2505,18 @@ export function QuestPageView({
         <div className="gq-sub">
           <h3>Files</h3>
           <ul className="gq-media">
-            {q.media.map(id => <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} onMark={markProof} /></li>)}
+            {q.media.map(id => {
+              const runs = [
+                ...(q.leader ? [{ who: "Leader", run: q.leader }] : []),
+                ...tasks.flatMap(t => [
+                  ...(t.run ? [{ who: `Part #${t.n}`, run: t.run }] : []),
+                  ...(t.check ? [{ who: `Check #${t.n}`, run: t.check }] : []),
+                ]),
+                ...(q.judge ? [{ who: "Angel", run: q.judge }] : []),
+                ...(q.short?.by && q.short.by.thread !== q.judge?.thread ? [{ who: "Angel", run: q.short.by }] : []),
+              ]
+              return <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} questRuns={runs} onMark={markProof} /></li>
+            })}
           </ul>
         </div>
       )}
@@ -2830,7 +2841,8 @@ export function QuestPageView({
   if (!guest && activeTab !== "quest") {
     const changesParsed = activeTab === "changes" ? parseChangesTarget(here!, q.id, target) : undefined
     const laterFindings = (q.findings ?? []).filter(f => f.weight === "later" && f.open)
-    const checkedTasks = tasks.filter(t => !!t.checked || !!((t as TaskWithChecks).checks?.length))
+    const checkedTasks = tasks.map((t: TaskWithChecks) => ({ t, entries: taskEvidence(t) }))
+      .filter(({ t, entries }) => entries.length || t.checks?.length)
     const hasPassedRound = rounds.some(r => r.verdict === "passed")
     const hasStandaloneEvidence = !!q.evidence?.length && !hasPassedRound && !shouldShowJudgeFight(q)
     const allShots = otherShots(q, tasks)
@@ -2976,8 +2988,8 @@ export function QuestPageView({
                   >
                     <h2>Commands and checks</h2>
                     <ol className="qp-proof-checks">
-                      {checkedTasks.map(t => {
-                        const tc = (t as TaskWithChecks).checks
+                      {checkedTasks.map(({ t, entries }) => {
+                        const tc = t.checks
                         return (
                           <li key={t.id} className="qp-proof-check">
                             <div className="qp-proof-check-head">
@@ -2987,11 +2999,7 @@ export function QuestPageView({
                                 {scope && !t.check?.thread && t.run?.thread && <a className="agent-open" href={agentHref(scope, q.id, t.run.thread)}>Open</a>}
                               </div>
                             </div>
-                            {t.checked && (
-                              <div className="task-checked">
-                                <ProofEntry text={t.checked} place={place} />
-                              </div>
-                            )}
+                            <TaskEvidence entries={entries} place={place} />
                             {!!tc?.length && (
                               <ul className="qp-proof-cmds">
                                 {tc.map((c, idx) => (

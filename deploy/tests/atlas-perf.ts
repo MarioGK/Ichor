@@ -721,7 +721,9 @@ try {
       await Bun.sleep(16)
     }
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
-    await Bun.sleep(100)
+    // Let the drag's 300 ms click-suppression window expire before a separate tap.
+    // Keep logging throughout so a delayed drag click still fails this assertion.
+    await Bun.sleep(350)
 
     const afterDrag = await readCam()
     const dragLog = await readLog()
@@ -740,6 +742,9 @@ try {
     }, sid)
     await Bun.sleep(20)
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
+    // Chromium may defer the synthetic click while checking for a double tap.
+    const deadline = Date.now() + 2000
+    while (!(await readLog()).some(e => e.kind === "city") && Date.now() < deadline) await Bun.sleep(20)
     await Bun.sleep(120)
 
     const tapLog = (await readLog()).filter(e => e.kind === "city")

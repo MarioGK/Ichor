@@ -8,6 +8,7 @@ import { FileName } from "./filename.tsx"
 import { holds } from "./live.ts"
 import { MarkHost } from "./picture-host.tsx"
 import { openPicture } from "./picture-open.ts"
+import { VoicePlayer } from "./voice-message.tsx"
 import { Icon, size } from "./ui.tsx"
 
 type Phase = "ready" | "error" | "wait" | "queued" | "packing" | "prepare" | "stills" | "words" | "finishing" | "up"
@@ -329,7 +330,8 @@ export function Tray({
           const kindWord = label(kind, f.name)
           const isReady = Boolean(f.ready && f.id && !f.error)
           const isPacking = Boolean(f.packing && !f.ready && !f.error)
-          const isUploading = !f.ready && !f.error && !isPacking
+          const sound = !blocked && kind === "sound"
+          const isUploading = !f.voicePending && !f.ready && !f.error && !isPacking
           const isProgram = kind === "program"
           const hasWarn = isProgram || Boolean(f.macros) || Boolean(f.odd)
           const busy = phase === "prepare" || phase === "stills" || phase === "words" || phase === "finishing"
@@ -414,9 +416,9 @@ export function Tray({
                 if (el) itemRefs.current.set(f.key, el)
                 else itemRefs.current.delete(f.key)
               }}
-              className="chip"
+              className={sound ? "chip chip-sound" : "chip"}
               data-kind={kind}
-              data-state={f.error ? "error" : isReady ? "ready" : isPacking ? "packing" : "uploading"}
+              data-state={f.error ? "error" : isReady ? "ready" : isPacking ? "packing" : f.voicePending ? "pending" : "uploading"}
               data-warn={hasWarn ? "true" : undefined}
               data-wrong={f.error ? "true" : undefined}
               data-wait={waiting ? "true" : undefined}
@@ -426,7 +428,24 @@ export function Tray({
             >
               <b className="sr-only" aria-hidden="true">{f.name}</b>
               <div className="chip-row">
-                {canOpen ? (
+                {sound ? (
+                  <div className="chip-sound-main">
+                    {!f.takeId && !/^voice-\d{4}-\d{2}-\d{2}T/.test(f.name) && (
+                      <div className="chip-sound-meta">
+                        <span className="chip-sound-name"><FileName name={f.name} /></span>
+                        <span className="chip-size">{size(f.size)}</span>
+                      </div>
+                    )}
+                    <VoicePlayer
+                      src={f.previewKind === "sound" ? f.preview : mediaUrl}
+                      name={f.name}
+                      seconds={f.seconds}
+                      peaks={f.peaks}
+                      compact
+                      note={f.voicePending ? "Listening…" : isUploading ? inProgressStatus(f, pct) : undefined}
+                    />
+                  </div>
+                ) : canOpen ? (
                   <button type="button" className="chip-main chip-open" onClick={open} aria-label={`Open ${f.name}`}>
                     {thumb}
                     {info}
@@ -457,6 +476,11 @@ export function Tray({
                   <Icon name="close" size={15} />
                 </button>
               </div>
+              {f.wordsStatus ? (
+                <p className="chip-sound-words" role="status">{f.wordsStatus}</p>
+              ) : f.wordsFailed ? (
+                <p className="chip-sound-words" data-missing="true" role="status">{f.wordsFailed}</p>
+              ) : null}
               {f.error ? (
                 <div className="chip-foot chip-foot-error" role="status">
                   <small className="chip-error">{f.error}</small>
