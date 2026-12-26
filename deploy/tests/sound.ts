@@ -728,7 +728,49 @@ try {
   const waitElapsed = Date.now() - tWait0
   need(waitElapsed >= 120 && waitElapsed < 2_000, `Expected wait to finish near timeout, took ${waitElapsed}ms`)
   need(bTimeout.text.includes("words are missing") && bTimeout.went[0]?.way === "none", `Timeout should say words are missing: ${JSON.stringify(bTimeout)}`)
-  console.log("PASS 5: wait for late words succeeds when words arrive and ends cleanly when missing")
+
+  // 5b. Full transcript >2,000 chars preserved in words-only, sound, and fallback delivery
+  const longTail = "Final instruction cancel Friday."
+  const longWords = `${"Context detail. ".repeat(165)}${longTail}`
+  need(longWords.length > 2_600, `Expected >2,600 char transcript, got ${longWords.length}`)
+  const longDoc = await keep(makeToneWav(0.8), { name: "long-note.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  save("media", { ...longDoc, words: longWords })
+  const bLongWords = await bringFilesWithSound(localServer, [longDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "" })
+  need(bLongWords.went[0]?.way === "words" && bLongWords.text.includes(longTail), `Long words-only transcript truncated tail: len=${bLongWords.text.length}`)
+  const bLongSound = await bringFilesWithSound(localServer, [longDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "" })
+  need(bLongSound.text.includes(longTail), "Long sound-route transcript truncated tail")
+  const bLongFallback = await bLongSound.buildFallbackText()
+  need(bLongFallback.includes(longTail), "Long fallback transcript truncated tail")
+
+  // 5c. Non-empty caption with zero stored words must NOT falsely claim "words already in the message" or went="words";
+  //     report missing honestly when proxy unavailable, and obtain words automatically when proxy is available.
+  const savedSpeech = process.env.SPEECH
+  try {
+    delete process.env.SPEECH
+    const capDoc = await keep(makeToneWav(0.8), { name: "caption-only.wav", by: "owner", project: proj.id, type: "audio/wav" })
+    const bCap = await bringFilesWithSound(localServer, [capDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "Please summarize this." })
+    need(!bCap.text.includes("words already in the message"), `Caption alone must not count as audio transcript: ${bCap.text}`)
+    need(bCap.text.includes("words are missing") && bCap.went.length === 1 && bCap.went[0]?.way === "none", `Missing words with caption must report way=none: ${JSON.stringify(bCap)}`)
+  } finally {
+    process.env.SPEECH = savedSpeech
+  }
+  const obtainDoc = await keep(makeToneWav(0.8), { name: "obtain-me.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  const bObtained = await bringFilesWithSound(localServer, [obtainDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "Please summarize this." })
+  need(bObtained.went.length === 1 && bObtained.went[0]?.way === "words" && bObtained.text.includes("Heard obtain-me.wav"), `Expected missing words to be obtained from proxy: ${JSON.stringify(bObtained)}`)
+  need(get("media", obtainDoc.id)?.words === "Heard obtain-me.wav", "Obtained words should be saved on Media.words")
+
+  // 5d. Failed copyBundle transfer preserves audio metadata, records went, and delivers available words
+  const copyFailDoc = await keep(makeToneWav(0.8), { name: "meeting.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  save("media", { ...copyFailDoc, words: "Send the invoice." })
+  const bCopyFail = await bringFilesWithSound(localServer, [copyFailDoc.id], {
+    model: "antigravity/gemini-4-neon:high",
+    noteText: "",
+    run: async () => ({ ok: false, out: "", err: "Transfer failed." }),
+  })
+  need(bCopyFail.attachments.length === 0, `Failed transfer must not attach remote path: ${JSON.stringify(bCopyFail)}`)
+  need(bCopyFail.went.length === 1 && bCopyFail.went[0]?.media === copyFailDoc.id && bCopyFail.went[0]?.way === "words", `Failed transfer must preserve went=words: ${JSON.stringify(bCopyFail)}`)
+  need(bCopyFail.text.includes("meeting.wav") && bCopyFail.text.includes("Send the invoice."), `Failed transfer must still deliver stored transcript: ${bCopyFail.text}`)
+  console.log("PASS 5: wait for late words, full long transcript, honest missing/obtained words with caption, and words delivery on copy failure")
 
   // =========================================================================
   // 6. 30 MB WAV cut into <24 MB pieces at quiet place, transcribed in order & joined
