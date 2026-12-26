@@ -32,6 +32,10 @@ try {
     part(quest, 1, "builder", [{ run: sound }], [ran(sound, 0)]),
     part(quest, 2, "builder", [{ run: live }, { run: proxy }], [ran(live, 1), ran(proxy, 0)]),
   ]
+  const before38 = [
+    part("q38", 1, "builder", [{ run: sound }], [ran(sound, 0)]),
+    part("q38", 2, "builder", [{ run: live }], [ran(live, 1)]),
+  ]
   const put = (id: string, n: number, more: object, tasks: Task[]) => {
     store.save("quest", reload({ id, n, project: "p", title: id, goal: "g", state: "stuck", round: 8, merges: 0, at: 1, ...more } as unknown as Kept))
     for (const t of tasks) store.save("task", reload(t))
@@ -44,7 +48,7 @@ try {
   const deferred = put("rest", 126, { state: "paused", goal: "Send the sound itself to the model and compare it live. True when done: the comparison passes." }, [])
   const deferredWas = reload(deferred)
   const tasks38 = [
-    ...before("q38"),
+    ...before38,
     // A repair after the cut named the old command again, because it still ran and failed.
     part("q38", 3, "repair", [], [ran(live, 1)]),
     part("q38", 4, "tester", [{ run: types }], [ran(types, 0)]),
@@ -53,7 +57,7 @@ try {
     plan: { summary: "Deliver recordings and transcripts", tests: [`\`${proxy}\``, "Recordings play in the chat"], risks: [], hard: 1 },
     rest: { quest: 126, what: ["Direct model audio"], movedFindings: [] },
     events: [{ at: 1, what: "planned" }, { at: 2, what: "done", n: 1 }, { at: 3, what: "done", n: 2 }, { at: 4, what: "planned" }, { at: 5, what: "done", n: 4 }, { at: 6, what: "done", n: 3 }],
-    proofs: [{ ...ran(sound, 0), id: "P1", n: 1 }, { ...ran(live, 1), id: "P2", n: 2 }, { ...ran(proxy, 0), id: "P3", n: 2 }],
+    proofs: [{ ...ran(sound, 0), id: "P1", n: 1 }, { ...ran(live, 1), id: "P9", n: 2 }],
     findings: [{ n: 1, text: `$ ${live}\nNow: exit 1 in 54.0s`, weight: "must", rounds: [8], open: true }],
     provedCommit: "c",
   }, tasks38)
@@ -81,9 +85,17 @@ try {
   const failing = mergeQuestProofs(plan, plan.runWants.map((w): Proof => ran(w.run!, w.run === types ? 2 : 0)), after.proofs)
   eq(failing.filter(p => p.state === "bad").map(p => p.what.run), [types], "an active failure still blocks")
 
-  // A repair that comes later may require any check again.
+  // A repair that comes later may require any check again, and no result may hide another.
   store.save("task", part("q38", 5, "repair", [{ run: live }]))
   eq(chosen(tasksOf("q38"), after.proofs, after.scope), [live, proxy, types].sort(), "a later repair's own check is active")
+  // The command of the plan has an ID that a part had given its own old result.
+  const retained = [{ ...ran(proxy, 1), id: "P1" }]
+  const restored = collectQuestProofs(tasksOf("q38"), retained, after.scope)
+  eq(new Set(restored.entries.map(e => e.id)).size, restored.entries.length, "every active check has an ID of its own")
+  const mixed = mergeQuestProofs(restored, restored.runWants.map((w): Proof => ran(w.run!, w.run === proxy ? 1 : 0)), retained)
+  eq(mixed.filter(p => p.state === "bad").map(p => p.what.run), [proxy], "a restored command does not hide the failure of a retained one")
+  eq(after.scope!.history.find(p => p.what.run === live)?.id, "P9", "the evidence keeps the quest's ID")
+  eq(["Recordings play", `${proxy} prints both transcripts`, `\`${proxy}\` passes.`].map(scopes.planCommand), [undefined, undefined, proxy], "only a command alone runs")
 
   // A cut that is accepted now, with no new tasks, then another one.
   const old = before("new")

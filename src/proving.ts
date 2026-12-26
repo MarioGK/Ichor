@@ -1402,11 +1402,15 @@ const oldCode = (t: Pick<Task, "role" | "base">) => t.role === "repair" && t.bas
 export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[], scope?: ProofScope): QuestProofPlan {
   const idByKey = new Map<string, string>()
   let maxId = 0
-  // A superseded check keeps its ID, so that no new one is taken for it.
-  for (const p of [...(scope?.history ?? []), ...(existing ?? [])]) {
+  // A superseded check keeps its ID where no active one has it. Two entries never share one: the later result would hide the other.
+  const claimed = new Set<string>()
+  for (const p of [...(existing ?? []), ...(scope?.history ?? [])]) {
     const m = /^P(\d+)$/.exec(p.id)
     if (m) maxId = Math.max(maxId, Number(m[1]))
-    idByKey.set(proveKey(p.what, p.n), p.id)
+    const k = proveKey(p.what, p.n)
+    if (idByKey.has(k) || claimed.has(p.id)) continue
+    idByKey.set(k, p.id)
+    claimed.add(p.id)
   }
   const idFor = (what: Prove, n?: number) => {
     const k = proveKey(what, n)
@@ -1447,6 +1451,11 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
         cur.base = oldCode(t)
       }
     }
+  }
+
+  for (const run of scope?.planned ?? []) {
+    if ([...byKey.values()].some(e => e.what.run === run)) continue
+    byKey.set(proveKey({ run }), { id: idFor({ run }), what: { run }, base: OLD_MAIN })
   }
 
   const numOf = (id: string) => Number(/^P(\d+)$/.exec(id)?.[1] ?? 0)

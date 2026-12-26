@@ -11,6 +11,8 @@ export type ProofScope = {
   tasks: number[]
   /** proveKey() of each check that is no longer required of them. */
   retired: string[]
+  /** Commands that the accepted plan names itself. They are required even when no part declared them. */
+  planned?: string[]
   /** What the superseded checks had said, as evidence. Never run and never enforced. */
   history: Proof[]
 }
@@ -29,16 +31,37 @@ export function required(scope: ProofScope | undefined, n: number | undefined, w
   return wants.filter(w => !scope.retired.includes(proveKey(w, n)))
 }
 
+/** One command of a known runner with flags or quoted words, and nothing else. */
+const COMMAND = /^(?:[A-Z_][A-Z0-9_]*=[\w./-]* )*(?:bun (?:(?:run|test) [\w./:-]+|(?:[\w.-]+\/)+[\w.-]+)|(?:npm|pnpm|yarn) (?:run [\w.:-]+|test)|(?:make|just) (?:check|test|ci)|cargo test|go test \.\/\.\.\.|dotnet test|pytest)(?: (?:--?[\w.=:/-]+|'[^'`]*'|"[^"`$]*"))*$/
+
+/** An entry of the plan's tests that is a command alone, also with "passes" after it. Any other words make it prose, which never runs. */
+export function planCommand(entry: string): string | undefined {
+  const said = entry.trim().replace(/^-\s+/, "").replace(/(?:\s+passes)?(?<![./])\.?$/, "")
+  const cmd = said.replace(/^`([^`]+)`(?:\s+\[[^\]]*\])?$/, "$1").replace(/^\$\s+/, "").trim()
+  return COMMAND.test(cmd) ? cmd : undefined
+}
+
+const planCommands = (tests: readonly string[]) => [...new Set(tests.flatMap(t => planCommand(t) ?? []))]
+/** The first that said it stays: the quest's own entries come before those of its parts, whose IDs count only within a part. */
+const evidence = (said: readonly Proof[]) => {
+  const out = new Map<string, Proof>()
+  for (const p of said) {
+    const key = `${proveKey(p.what, p.n)} ${p.now?.key ?? ""}`
+    if (!out.has(key)) out.set(key, p)
+  }
+  return [...out.values()]
+}
+
 const nameOf = (w: Prove) => w.run ?? w.picture ?? w.page ?? ""
 /** An entry that is one declaration and nothing else, with or without the marks of Markdown. Words around it make it prose. */
-const exact = (s: string) => s.trim().replace(/^-\s+/, "").replace(/^`([^`]+)`(?:\s+\[[^\]]*\])?\.?$/, "$1").replace(/^\$\s+/, "").trim()
+const exact = (s: string) => planCommand(s) ?? s.trim().replace(/^-\s+/, "").replace(/^`([^`]+)`(?:\s+\[[^\]]*\])?\.?$/, "$1").replace(/^\$\s+/, "").trim()
 const declared = (t: Part): Prove[] => [...(t.prove ?? []), ...(t.proofs ?? []).map(p => p.what)]
 const namesOf = (tasks: readonly Part[]) => new Set(tasks.flatMap(t => declared(t).map(nameOf)))
 
 /** The checks of the finished parts, one line each, as the Leader names them in "keep". */
 export const finishedChecks = (tasks: readonly Part[]) => [...namesOf(tasks.filter(t => t.state === "done"))].join("\n")
 
-export const KEEP_RULE = `"keep" lists, word for word, the command, picture or page of each check of a finished task that still proves what stays here. Every other check of a finished task is no longer required. [] when none stays.`
+export const KEEP_RULE = `"keep" lists, word for word, the command, picture or page of each check of a finished task that still proves what stays here. Every other check of a finished task is no longer required. [] when none stays. An entry of "tests" that is a command alone, such as "bun deploy/name.ts", is run as a proof.`
 
 /** Why the Leader's "keep" cannot be taken, or nothing. */
 export function keepProblem(tasks: readonly Part[], keep: unknown): string | undefined {
@@ -58,34 +81,38 @@ export function cutScope(x: { tasks: readonly Part[]; keep: readonly string[]; t
   const named = new Set(x.tasks.flatMap(t => declared(t).filter(w => retained.has(nameOf(w))).map(w => proveKey(w, t.n))))
   for (const key of x.before?.retired ?? []) if (!named.has(key)) retired.add(key)
   for (const t of done) for (const w of declared(t)) if (!retained.has(nameOf(w))) retired.add(proveKey(w, t.n))
+  const planned = planCommands(x.tests)
+  // What an earlier plan named itself and this one does not is superseded too.
+  for (const run of x.before?.planned ?? []) if (!retained.has(run)) retired.add(proveKey({ run }))
+  for (const run of planned) retired.delete(proveKey({ run }))
   const said = [...(x.before?.history ?? []), ...(x.had ?? []), ...x.tasks.flatMap(t => t.proofs ?? [])]
-  const history = new Map(said.filter(p => retired.has(proveKey(p.what, p.n)) && (p.now || p.before || p.shot || p.status !== undefined))
-    .map(p => [`${proveKey(p.what, p.n)} ${p.now?.key ?? ""}`, p]))
-  return { tasks: [...new Set([...(x.before?.tasks ?? []), ...done.map(t => t.n)])], retired: [...retired], history: [...history.values()] }
+  const history = evidence(said.filter(p => retired.has(proveKey(p.what, p.n)) && (p.now || p.before || p.shot || p.status !== undefined)))
+  return { tasks: [...new Set([...(x.before?.tasks ?? []), ...done.map(t => t.n)])], retired: [...retired], planned, history }
 }
 
 type Older = { rest?: object; plan?: { tests?: string[] }; events?: Happened[]; proofs?: Proof[] }
 
 /**
  * The scope of a cut that was accepted before scopes were kept. Only a cut records "movedFindings"; the last plan is the one in
- * force, and its tests name what stays. Only commands are superseded, and nothing when the plan names none of them exactly.
+ * force, and its tests name what stays. Only commands are superseded, and nothing when the plan names no command exactly.
  */
 export function olderScope(q: Older, tasks: readonly Part[]): ProofScope | undefined {
   if (!q.rest || !("movedFindings" in q.rest) || !q.rest.movedFindings) return
-  const events = q.events ?? [], planned = events.findLastIndex(e => e.what === "planned")
-  if (planned < 0) return
-  const earlier = new Set(events.slice(0, planned).flatMap(e => e.what === "done" && e.n !== undefined ? [e.n] : []))
+  const events = q.events ?? [], last = events.findLastIndex(e => e.what === "planned")
+  if (last < 0) return
+  const earlier = new Set(events.slice(0, last).flatMap(e => e.what === "done" && e.n !== undefined ? [e.n] : []))
   const known = namesOf(tasks.filter(t => t.state === "done"))
-  const listed = (q.plan?.tests ?? []).map(exact).filter(s => known.has(s))
+  const planned = planCommands(q.plan?.tests ?? [])
+  const listed = [...planned, ...(q.plan?.tests ?? []).map(exact).filter(s => known.has(s))]
   if (!listed.length) return
   // A repair made after the cut may name a superseded command only because that one still ran and failed.
   const covered = tasks.filter(t => earlier.has(t.n) || t.role === "repair")
   const planTasks = tasks.filter(t => !covered.includes(t))
   const retained = new Set([...listed, ...planTasks.flatMap(t => declared(t).map(nameOf))])
   const retired = new Set(tasks.filter(t => earlier.has(t.n)).flatMap(t => declared(t).filter(w => w.run && !retained.has(w.run)).map(w => proveKey(w))))
-  if (!retired.size) return
+  if (!retired.size && planned.every(run => known.has(run))) return
   const history = [...(q.proofs ?? []), ...covered.flatMap(t => t.proofs ?? [])].filter(p => retired.has(proveKey(p.what, p.n)) && (p.now || p.before))
-  return { tasks: covered.map(t => t.n), retired: [...retired], history: [...new Map(history.map(p => [`${proveKey(p.what)} ${p.now?.key ?? ""}`, p])).values()] }
+  return { tasks: covered.map(t => t.n), retired: [...retired], planned, history: evidence(history) }
 }
 
 /**
@@ -94,9 +121,9 @@ export function olderScope(q: Older, tasks: readonly Part[]): ProofScope | undef
  */
 export function scopeChange(q: { proofs?: Proof[]; findings?: Finding[] }, scope: ProofScope, tasks: readonly Part[]) {
   const gone = (p: Proof) => scope.retired.includes(proveKey(p.what, p.n))
-  const active = new Set(tasks.flatMap(t => required(scope, t.n, declared(t)).flatMap(w => w.run ? [w.run] : [])))
-  const heads = new Set(tasks.flatMap(t => declared(t).flatMap(w =>
-    w.run && !active.has(w.run) && scope.retired.includes(proveKey(w, t.n)) ? [`$ ${hide(w.run).replace(/\r?\n/g, " ")}`] : [])))
+  const active = new Set([...(scope.planned ?? []), ...tasks.flatMap(t => required(scope, t.n, declared(t)).flatMap(w => w.run ? [w.run] : []))])
+  const superseded = scope.retired.flatMap(k => k.startsWith("run:") ? [k.slice(4, k.lastIndexOf("|"))] : []).filter(run => !active.has(run))
+  const heads = new Set(superseded.map(run => `$ ${hide(run).replace(/\r?\n/g, " ")}`))
   return {
     scope,
     proofs: q.proofs?.filter(p => !gone(p)),
