@@ -84,4 +84,4 @@ export function citeTargets(v: unknown): shared.CiteInput[] {
     }
   })
 }
-export const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join", "back"] as const
+export const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "first", "change", "say", "model", "later", "make", "join", "back"] as const
