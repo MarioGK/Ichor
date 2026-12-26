@@ -371,6 +371,18 @@ if (cmd === "thread" && sub === "send") {
   d.pendingQuestionRequestIds = null
   d.pendingRequests = undefined
   d.pendingQuestionCount = undefined
+  const sendErrFile = threadPath(id) + ".send-error"
+  if (existsSync(sendErrFile)) {
+    const spec = JSON.parse(readFileSync(sendErrFile, "utf8")) as { left: number; msg: string; deleteThread?: boolean }
+    if (spec.left > 0) {
+      spec.left--
+      if (spec.left === 0) rmSync(sendErrFile, { force: true })
+      else atomicWrite(sendErrFile, spec)
+      if (spec.deleteThread) rmSync(threadPath(id), { force: true })
+      console.error(spec.msg)
+      process.exit(1)
+    }
+  }
   const refusal = threadPath(id) + ".refuse-send"
   if (existsSync(refusal)) {
     const attempts = Number(readFileSync(refusal, "utf8"))

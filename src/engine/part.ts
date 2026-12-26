@@ -6,7 +6,7 @@ import { readCommandFixes, withCommands } from "../command-fix.ts"
 import { git } from "../git.ts"
 import { known } from "../leaders.ts"
 import { canRun, modelList } from "../catalog.ts"
-import { limitHit, spent, atLimit } from "../models.ts"
+import { limitHit, limitSaid, spent, atLimit } from "../models.ts"
 import { pictures, taskRoom } from "../proof.ts"
 import * as prompts from "../prompts.ts"
 import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../proving.ts"
@@ -301,7 +301,7 @@ export async function taskStep(questId: string, id: string) {
   const done = over(r, l.link)
   if (limitHit(l)) {
     const lm = limitModelOf(r)
-    spent(lm, `${l.why ?? ""} ${l.text}`)
+    spent(lm, limitSaid(l))
     const s = serverOf(r)
     if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
       await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
@@ -317,9 +317,17 @@ export async function taskStep(questId: string, id: string) {
     void settle(done)
     leftBehind(done)
     taskWaits.delete(id)
-    save("task", { ...now, state: "waiting", run: done, tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch, from: r.server, why: `${r.server} did not answer any more.`, said: l.text && clean(l.text, 1_500) }, retryRun: undefined } as KeptTask)
+    save("task", { ...now, state: "waiting", run: done, tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch, from: r.server, why: `The server ${r.server} did not answer any more.`, said: l.text && clean(l.text, 1_500) }, retryRun: undefined } as KeptTask)
     record(q, { what: "lost", who: "task", n: now.n, server: done.server, model: done.model, cause: "server", why: l.why })
     maybeOpenTwiceCase(q.id, { step: "task", n: now.n, run: done })
+    return
+  }
+  if (l.gone === "agent") {
+    void settle(done)
+    taskWaits.delete(id)
+    const why = l.why ?? "The agent is gone."
+    save("task", { ...now, state: "waiting", run: done, tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch, why, said: l.text && clean(l.text, 1_500) }, retryRun: undefined } as KeptTask)
+    record(q, { what: "lost", who: "task", n: now.n, server: done.server, model: done.model, cause: "answer", why })
     return
   }
   let saidNo = false

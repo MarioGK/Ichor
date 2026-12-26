@@ -6,7 +6,7 @@ import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
 import { canRun, modelList } from "../catalog.ts"
 import { bringFiles, bringFilesWithSound, type BringSoundOptions } from "../files.ts"
-import { allowedFor, LIMIT, limitHit, noServer, pick, spent, type Wait } from "../models.ts"
+import { allowedFor, LIMIT, limitHit, limitSaid, noServer, pick, spent, type Wait } from "../models.ts"
 import { FLASH_ANGEL } from "../model-sets.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
@@ -58,12 +58,24 @@ export async function patient(r: KeptRun): Promise<Seen> {
   if (sending.has(r.thread)) return busy()
   if (last && now - last.at < LOOK_MS && !heard(r)) return busy(last.look)
   let look: t3.Look
-  try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
+  try { look = await t3.look(r) } catch (e) {
+    if (e instanceof t3.AgentFailure && e.gone === "agent") return { state: "failed", text: "", link: r.link, gone: "agent", why: e.message }
+    if (e instanceof t3.AgentFailure && e.gone === "server") return { state: "failed", text: "", link: r.link, gone: "server", lost: true, why: e.message }
+    return { state: "failed", text: "", link: r.link, why: message(e), lost: true }
+  }
   if (sending.has(r.thread)) return busy()
+  if (look.gone === "server") {
+    looks.delete(r.thread)
+    return { ...look, state: "failed", lost: true, why: look.why ?? `The server ${r.server} is gone.` }
+  }
+  if (look.gone === "agent") {
+    looks.delete(r.thread)
+    return { ...look, state: "failed", why: look.why ?? "The agent is gone." }
+  }
   const empty = look.state === "done" && !look.text ? last?.empty ?? now : undefined
   const lost = look.state === "unknown" ? last?.lost ?? now : undefined
   looks.set(r.thread, { at: now, look, started: r.started, lost, empty })
-  if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
+  if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `The server ${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
   // The same words as before the last message: the new answer is not there yet.
   const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
@@ -87,15 +99,27 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   if (sending.has(r.thread)) return busy()
   if (last && now - last.at < pauseTiming.lookMs && !heard(r)) return busy(last.look)
   let look: t3.Look
-  try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
+  try { look = await t3.look(r) } catch (e) {
+    if (e instanceof t3.AgentFailure && e.gone === "agent") return { state: "failed", text: "", link: r.link, gone: "agent", why: e.message }
+    if (e instanceof t3.AgentFailure && e.gone === "server") return { state: "failed", text: "", link: r.link, gone: "server", lost: true, why: e.message }
+    return { state: "failed", text: "", link: r.link, why: message(e), lost: true }
+  }
   if (sending.has(r.thread)) return busy()
   const at = Date.now()
   if (look.state === "unknown") {
     const lost = last?.lost ?? at
     looks.set(r.thread, { at, look, started: r.started, lost, pause: last?.pause, refused: last?.refused })
     return at - lost > pauseTiming.lostMs
-      ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` }
+      ? { ...look, state: "failed", lost: true, why: `The server ${r.server} did not answer for three minutes.` }
       : busy(look)
+  }
+  if (look.gone === "server") {
+    looks.delete(r.thread)
+    return { ...look, state: "failed", lost: true, why: look.why ?? `The server ${r.server} is gone.` }
+  }
+  if (look.gone === "agent") {
+    looks.delete(r.thread)
+    return { ...look, state: "failed", why: look.why ?? "The agent is gone." }
   }
   if (look.state === "failed" || look.state === "asks" || limitHit(look)) {
     looks.delete(r.thread)
@@ -160,11 +184,19 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     })
     return busy(look)
   } catch (e) {
+    if (e instanceof t3.AgentFailure && e.gone === "agent") {
+      looks.delete(r.thread)
+      return { ...look, state: "failed", gone: "agent", why: e.message }
+    }
+    if (e instanceof t3.AgentFailure && e.gone === "server") {
+      looks.delete(r.thread)
+      return { ...look, state: "failed", gone: "server", lost: true, why: e.message }
+    }
     console.warn("Could not ask thread for answer:", message(e))
     const failed = Date.now(), refused = last?.refused ?? failed
     if (failed - refused > pauseTiming.lostMs) {
       looks.delete(r.thread)
-      return { ...look, state: "failed", lost: true, why: `${r.server} did not take the question for three minutes.` }
+      return { ...look, state: "failed", lost: true, why: `The server ${r.server} did not take the question for three minutes.` }
     }
     looks.set(r.thread, { at: failed, look, started: r.started, pause, refused })
     return busy(look)
@@ -357,7 +389,7 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
   const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined, retryShorter: undefined } : {}
   if (limitHit(l)) {
     const lm = limitModelOf(r)
-    spent(lm, `${l.why ?? ""} ${l.text}`)
+    spent(lm, limitSaid(l))
     const why = `The model ${lm} has reached its limit.`
     return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "limit", why })
   }
@@ -366,6 +398,10 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
     const saved = move(q, { [tier]: undefined, ...clearAsked, why: l.why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "server", why: l.why })
     if (saved) maybeOpenTwiceCase(saved.id, { step: tier, run: over(r, l.link) })
     return saved
+  }
+  if (l.gone === "agent") {
+    const why = l.why ?? "The agent is gone."
+    return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why })
   }
   const tries = (q.tries ?? 0) + 1
   const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`

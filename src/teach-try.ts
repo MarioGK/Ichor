@@ -5,7 +5,7 @@
 import { canRun, modelList } from "./catalog.ts"
 import { label } from "./model-words.ts"
 import { splitModel } from "./model-list.ts"
-import { allow, allowedFor, limited, LIMIT, limitHit, pick, spent } from "./models.ts"
+import { allow, allowedFor, limited, LIMIT, limitHit, limitSaid, pick, spent } from "./models.ts"
 import { modelGuide } from "./prompts.ts"
 import { settings } from "./rent-money.ts"
 import { hide } from "./secret.ts"
@@ -128,7 +128,7 @@ export async function finishTry(id: string, p: Project, wish: string, run: Run, 
         return await stop()
       }
       if (limitHit(l)) {
-        spent(run.model, `${l.why ?? ""} ${l.text}`)
+        spent(run.model, limitSaid(l))
         return failed(id, "The Leader's model is at its limit. Try again later.")
       }
       // A thread that has just been started can look finished before it began.

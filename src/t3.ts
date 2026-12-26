@@ -140,6 +140,78 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
 }
 
 const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
+const MULTI_QUESTION_REFUSAL_RE = /\bwaiting on (\d+) questions?\b/i
+const SINGLE_QUESTION_REFUSAL_RE = /\bwaiting on a question\b/i
+const LIMIT_DIAG_RE = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
+
+export type GoneKind = "agent" | "server"
+export type RefusalKind = "approval" | "questions"
+
+/** Structured failure from agent transport, lookup, or send boundaries. Absence of `gone` means disappearance was not established. */
+export class AgentFailure extends Error {
+  readonly gone?: GoneKind
+  readonly refusal?: RefusalKind
+  readonly questionCount?: number
+  readonly diagnostic?: string
+  constructor(
+    message: string,
+    opts?: { gone?: GoneKind; refusal?: RefusalKind; questionCount?: number; diagnostic?: string },
+  ) {
+    super(message)
+    this.name = "AgentFailure"
+    if (opts?.gone) this.gone = opts.gone
+    if (opts?.refusal) this.refusal = opts.refusal
+    if (typeof opts?.questionCount === "number" && Number.isFinite(opts.questionCount) && opts.questionCount > 0) {
+      this.questionCount = Math.floor(opts.questionCount)
+    }
+    if (opts?.diagnostic) this.diagnostic = opts.diagnostic
+  }
+}
+
+function errorText(err: unknown): string {
+  if (typeof err === "string") return err
+  if (err instanceof Error) return err.message
+  if (err && typeof err === "object") {
+    try { return JSON.stringify(err) } catch {}
+  }
+  return err === undefined || err === null ? "" : String(err)
+}
+
+function classifySendError(raw: string, serverId: string): AgentFailure | undefined {
+  if (!raw) return undefined
+  if (GONE.test(raw)) return new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
+  if (isApprovalRefusal(raw)) {
+    return new AgentFailure("The agent waits for a permission that Ichor cannot give.", {
+      refusal: "approval",
+      diagnostic: raw.slice(0, 300),
+    })
+  }
+  const multi = MULTI_QUESTION_REFUSAL_RE.exec(raw)
+  if (multi) {
+    const count = Number(multi[1])
+    if (Number.isFinite(count) && count > 1) {
+      return new AgentFailure(`The agent waits on ${count} questions that Ichor cannot read.`, {
+        refusal: "questions",
+        questionCount: count,
+        diagnostic: raw.slice(0, 300),
+      })
+    }
+    return new AgentFailure("The agent waits for an answer that Ichor cannot read.", {
+      refusal: "questions",
+      questionCount: Number.isFinite(count) && count > 0 ? count : 1,
+      diagnostic: raw.slice(0, 300),
+    })
+  }
+  if (SINGLE_QUESTION_REFUSAL_RE.test(raw)) {
+    return new AgentFailure("The agent waits for an answer that Ichor cannot read.", {
+      refusal: "questions",
+      questionCount: 1,
+      diagnostic: raw.slice(0, 300),
+    })
+  }
+  void serverId
+  return undefined
+}
 
 export type ThreadMessage = {
   role: string
@@ -968,9 +1040,10 @@ export async function startScratch(s: Server, x: { title: string; message: strin
   return { server: s.id, thread: res.threadId, link, model: x.model, started: Date.now() }
 }
 
+const serverOf = (r: Pick<Run, "server">) => all("server").find(s => s.id === r.server)
 const at = (r: Pick<Run, "server">) => {
-  const s = all("server").find(s => s.id === r.server)
-  if (!s) throw new Error(`The server ${r.server} is gone.`)
+  const s = serverOf(r)
+  if (!s) throw new AgentFailure(`The server ${r.server} is gone.`, { gone: "server" })
   return s
 }
 
@@ -1032,7 +1105,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
   let before = initialBefore
   let beforePending: number | undefined
   let beforeQIds: string[] | undefined
-  let why = "The server does not answer."
+  let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
@@ -1066,15 +1139,20 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
       beforeQIds ??= curQIds
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
       if (x.ok) return hear.unsure(r)
-      why = short(x)
-      if (!passing.test(said(x))) break
+      const raw = said(x)
+      const typed = classifySendError(raw, r.server)
+      if (typed) throw typed
+      diag = short(x)
+      if (!passing.test(raw)) break
     } else {
-      why = short(d)
-      if (!passing.test(said(d))) break
+      const raw = said(d)
+      if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
+      diag = short(d)
+      if (!passing.test(raw)) break
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw new Error(`The server ${r.server} did not take the message: ${why}`)
+  throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
 }
 
 export type Look = {
@@ -1082,6 +1160,8 @@ export type Look = {
   text: string
   link: string
   why?: string
+  /** Raw provider error/limit detail kept for internal limit/reset checks; never shown directly to owners. */
+  diagnostic?: string
   runCount?: number
   updatedAt?: string
   pendingRequestCount?: number
@@ -1090,7 +1170,7 @@ export type Look = {
   pendingApprovalRequestIds?: string[] | null
   pendingRequests?: unknown[]
   approval?: boolean
-  gone?: boolean
+  gone?: GoneKind
 }
 /** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
 export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
@@ -1103,7 +1183,7 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   fits(text)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
   let before: number | undefined
-  let why = "The server does not answer."
+  let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
@@ -1119,31 +1199,39 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
         attachments: sanitizeAttachments(sound.attachments),
       }, 180_000)
       if (res.ok) return hear.unsure(r)
-      why = res.err
+      const typedRes = classifySendError(res.err, r.server)
+      diag = res.err
       // Before falling back, confirm the message did NOT arrive on T3.
       const check = await show(s, r.thread)
       if ("thread" in check) {
         if ((check.thread.runCount ?? 0) > before) return hear.unsure(r)
+        if (typedRes?.refusal) throw typedRes
         // Confirmed not arrived: fall back to sending words via the old CLI route.
         const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
         sound.onFallback?.("Could not send sound; sent words instead")
         return sendCli(r, fb, s, false, before)
       }
+      const rawCheck = said(check)
+      if (GONE.test(rawCheck)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: rawCheck.slice(0, 300) })
+      if (typedRes) throw typedRes
       // Cannot confirm whether the message arrived; retry checking rather than sending twice.
-      why = short(check)
-      if (!passing.test(said(check))) break
+      diag = short(check)
+      if (!passing.test(rawCheck)) break
     } else {
-      why = short(d)
-      if (!passing.test(said(d))) break
+      const raw = said(d)
+      if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
+      diag = short(d)
+      if (!passing.test(raw)) break
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw new Error(`The server ${r.server} did not take the message: ${why}`)
+  throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
 }
 
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
+  if (!serverOf(r)) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   const h = !fresh && r.link ? hear.heard(r) : undefined
   if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
@@ -1152,10 +1240,15 @@ export async function look(r: Run, fresh = false): Promise<Look> {
 }
 
 async function reallyLook(r: Run): Promise<Look> {
-  const d = await show(at(r), r.thread, 1)
+  const s = serverOf(r)
+  if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  const d = await show(s, r.thread, 1)
   if (!("thread" in d)) {
-    const gone = GONE.test(said(d))
-    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d), ...(gone && { gone: true }) }
+    const raw = said(d)
+    const gone = GONE.test(raw)
+    return gone
+      ? { state: "failed", text: "", link: r.link, gone: "agent", why: "The agent is gone.", diagnostic: raw.slice(0, 300) }
+      : { state: "unknown", text: "", link: r.link, why: `The server ${r.server} did not answer.`, diagnostic: short(d) }
   }
   const { status, link, updatedAt, pendingRequestCount, pendingQuestionRequestIds, pendingRequests, runCount } = d.thread
   const last = d.messages?.at(-1)
@@ -1186,7 +1279,19 @@ async function reallyLook(r: Run): Promise<Look> {
   }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
-  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, updatedAt, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
+  if (status !== "completed" && status !== "idle") {
+    const rawErr = errorText(d.error)
+    if (GONE.test(rawErr)) {
+      return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }
+    }
+    const diag = rawErr ? rawErr.slice(0, 300) : undefined
+    const why = rawErr && LIMIT_DIAG_RE.test(rawErr)
+      ? "The model reached its limit."
+      : rawErr
+        ? "The agent failed."
+        : `The agent ended with "${status}".`
+    return { state: "failed", text, link, runCount, updatedAt, why, ...(diag && { diagnostic: diag }) }
+  }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
   return { state: "done", text, link, runCount, updatedAt }
@@ -1248,11 +1353,11 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
     }
     await send(r, STOP, { answers: true })
   } catch (e) {
-    const why = e instanceof Error ? e.message : String(e)
-    if (GONE.test(why)) {
+    if (e instanceof AgentFailure && e.gone === "agent") {
       onSettled?.({ ok: true })
       return
     }
+    const why = e instanceof Error ? e.message : String(e)
     console.warn("Not stopped:", why)
     onSettled?.({ ok: false, why })
     return

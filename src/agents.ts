@@ -14,6 +14,7 @@ import { open, rename, rm } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { https, origin as configuredOrigin, sha, token, tooMany, type Me } from "./auth.ts"
 import { hide, hideAsync } from "./secret.ts"
+import { scrubEngineText } from "./owner-view.ts"
 import { byAgent, type Ran } from "./servers.ts"
 import { all, get, home, listen, newId, save, saveQuiet, show, terrascale } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -154,7 +155,7 @@ export async function deleteTranscriptFile(id: string | undefined): Promise<void
 // --- Hashing, message normalization, result extraction, diff-safe splitting ---
 
 const textHash = (s: string) => Bun.hash(s.trim()).toString(36)
-const plainWhy = (why?: string) => why ? hide(why).replace(/\s+/g, " ").trim().slice(0, 240) || undefined : undefined
+const plainWhy = (why?: string) => why ? scrubEngineText(hide(why).replace(/\s+/g, " ").trim()).slice(0, 240) || undefined : undefined
 const utf8Len = (s: string) => Buffer.byteLength(s, "utf8")
 
 /** Assigns a turn ordinal to each raw message using `runId` (`ordinal:N`) with fallback for messages without `runId`. */
@@ -525,7 +526,7 @@ function publicAgent(a: KeptAgent): AgentRun {
     started: a.started,
     ...(a.ended !== undefined && { ended: a.ended }),
     state: a.state,
-    ...(a.why && { why: a.why }),
+    ...(a.why && { why: plainWhy(a.why) }),
     ...(a.size !== undefined && { size: a.size }),
     ...(a.cut && { cut: true }),
   }
@@ -541,7 +542,7 @@ function publicTurn(t: KeptTurn): GodTurn & { role: "god" } {
     model: t.model,
     ...(t.room && { room: t.room }),
     state: t.state,
-    ...(t.why && { why: t.why }),
+    ...(t.why && { why: plainWhy(t.why) }),
     ...(t.size !== undefined && { size: t.size }),
     ...(t.cut && { cut: true }),
   }

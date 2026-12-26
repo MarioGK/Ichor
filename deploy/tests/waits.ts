@@ -8,7 +8,7 @@
  * - workspace grouping for server / Git / rent waits and open-question exclusion
  * - persisted stepFails / finishFails counters and harmless help.state "looking"
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -130,6 +130,15 @@ const pOnlyNone: Project = store.save("project", {
     `free-alternative pick must be owner:true, cause:owner: ${JSON.stringify(pChoice)}`)
   modelsMod.clearLimits()
 }
+
+// --- 1b. Q202 first new assertion: legacy wording through existing public scrubEngineText ---
+const ownerViewMod = await import("../../src/owner-view.ts")
+const t3Mod = await import("../../src/t3.ts")
+eq(
+  ownerViewMod.scrubEngineText("The thread is gone from T3 Code."),
+  "The agent is gone.",
+  "legacy thread-gone sentence must normalize to plain wording",
+)
 
 for (const rel of ["../../src/waits.ts", "../../src/ask.ts", "../../src/decide.ts"]) {
   need(existsSync(join(import.meta.dir, rel)), `Required wait/question module is missing: ${rel}`)
@@ -420,4 +429,142 @@ const waitsMod = await import("../../src/waits.ts")
   }
 }
 
-console.log("All waits unit tests passed (sentences, needsYou/openNeeds, pickServer/gitWait, >400 events waitSeq, archived rooms, grouping, open-question exclusion, persisted fail stores, help.state looking).")
+// --- 6. Q202 plain-word normalization, status fields, owner projection immutability, and direct look/send ---
+{
+  const LEGACY_FORBIDDEN = /t3\s*code|t3\.codes|t3(?:code)?:\/\/|\bopen the thread\b|\banswer (?:it|them) in\b/i
+  const cases: [string, string, string][] = [
+    ["thread gone with provider", "The thread is gone from T3 Code.", "The agent is gone."],
+    ["messages gone without provider", "The agent's messages are gone from its server.", "The agent is gone."],
+    ["follow-up thread gone", "the follow-up thread is gone", "The agent is gone."],
+    ["provider no longer available", "The thread is no longer available.", "The agent is gone."],
+    ["provider was not found", "Thread thr-99 was not found.", "The agent is gone."],
+    ["send fail with provider and suffix", "T3 Code on gamma did not take the message: ssh reset", "The server gamma did not take the message."],
+    ["send fail without provider with suffix", "The server gamma did not take the message: connection refused", "The server gamma did not take the message."],
+    ["old timeout without prefix", "gamma did not answer for three minutes.", "The server gamma did not answer for three minutes."],
+    ["old timeout with Server prefix", "Server gamma did not answer for three minutes.", "The server gamma did not answer for three minutes."],
+    ["old question timeout without prefix", "gamma did not take the question for three minutes.", "The server gamma did not take the question for three minutes."],
+    ["permission refusal with provider", "Thread thr-1 is waiting on a permission approval. Answer it in T3 Code.", "The agent waits for a permission that Ichor cannot give. Try again in Ichor."],
+    ["multi-question refusal with provider", "Thread thr-2 is waiting on 3 questions. Answer them in T3 Code.", "The agent waits on 3 questions that Ichor cannot read. Try again in Ichor."],
+    ["open thread instruction", "Open the thread to give it.", "Try again in Ichor."],
+    ["provider url removed", "See https://t3.codes/t/abc for details", "See for details"],
+    ["unrelated url preserved", "See https://example.com/docs for details", "See https://example.com/docs for details"],
+  ]
+  for (const [label, input, expected] of cases) {
+    const out = ownerViewMod.scrubEngineText(input)
+    eq(out, expected, `scrubEngineText(${label})`)
+    need(!LEGACY_FORBIDDEN.test(out), `scrubEngineText(${label}) left forbidden text: ${out}`)
+  }
+
+  // Table-driven check across all returned say() fields
+  const sayStates: Quest[] = [
+    { id: "sq-1", n: 101, project: p.id, title: "Posted", goal: "g", state: "posted", round: 1, at: now },
+    { id: "sq-2", n: 102, project: p.id, title: "Planning", goal: "g", state: "planning", round: 1, at: now },
+    { id: "sq-3", n: 103, project: p.id, title: "Working", goal: "g", state: "working", round: 1, at: now, why: "T3 Code on gamma did not take the message: boom" },
+    { id: "sq-4", n: 104, project: p.id, title: "Stuck", goal: "g", state: "stuck", round: 1, at: now, why: "The thread is gone from T3 Code.", events: [{ at: now, what: "stuck", cause: "error", why: "The thread is gone from T3 Code." }] },
+    { id: "sq-5", n: 105, project: p.id, title: "Looking", goal: "g", state: "working", round: 1, at: now, help: { state: "looking", n: 1, reasons: [], total: 0, blocked: { n: 1, why: "T3 Code on gamma did not take the message: boom" } } },
+  ]
+  for (const sq of sayStates) {
+    const projected = ownerViewMod.forOwner("quest", sq)
+    const st = statusMod.say(projected, [])
+    for (const [field, val] of [["now", st.now], ["next", st.next], ["you", st.you], ["act.label", st.act?.label], ["act.text", st.act?.text]] as const) {
+      if (!val) continue
+      need(!LEGACY_FORBIDDEN.test(val), `say(${sq.id}).${field} leaked forbidden text: ${val}`)
+    }
+  }
+
+  // Owner projection normalizes stored failures without mutating originals, while keeping user words and server settings intact.
+  const rawQuest: Quest = {
+    id: "q-proj", n: 110, project: p.id, title: "Keep T3 Code title", goal: "Keep t3.codes goal",
+    words: ["Owner asked about T3 Code and https://example.com/guide"],
+    state: "stuck", round: 1, at: now,
+    why: "The thread is gone from T3 Code.",
+    replanned: "T3 Code on gamma did not take the message: reset",
+    events: [{ at: now, what: "lost", why: "gamma did not answer for three minutes." }],
+    questions: [{
+      id: "q-proj-q1", n: 1, who: "task", task: 1, thread: "thr-p", server: "gamma", at: now,
+      parts: [{ text: "Open the thread to give it.", choices: ["Try again"] }],
+      about: "unknown", kind: "approval", state: "closed", why: "The agent's messages are gone from its server.",
+    }],
+    cleanup: { tries: 1, at: now, left: [{ kind: "worktree", server: "gamma", path: "/tmp/x", why: "outside T3 Code's worktree folder", final: true }] },
+  }
+  const origQuestJson = JSON.stringify(rawQuest)
+  const outQuest = ownerViewMod.forOwner("quest", rawQuest)
+  eq(JSON.stringify(rawQuest), origQuestJson, "forOwner must not mutate stored quest")
+  eq(outQuest.why, "The agent is gone.", "projected quest why")
+  eq(outQuest.replanned, "The server gamma did not take the message.", "projected quest replanned")
+  eq(outQuest.events?.[0]?.why, "The server gamma did not answer for three minutes.", "projected event why")
+  eq(outQuest.questions?.[0]?.why, "The agent is gone.", "projected question why")
+  eq(outQuest.questions?.[0]?.parts[0]?.text, "Try again in Ichor.", "projected approval question text")
+  eq(outQuest.title, "Keep T3 Code title", "user quest title preserved")
+  eq(outQuest.words?.[0], "Owner asked about T3 Code and https://example.com/guide", "owner words and unrelated link preserved")
+
+  const rawMsg = { id: "m-god", project: p.id, from: "god" as const, text: "The thread is gone from T3 Code. https://t3.codes/t/1", at: now, became: { kind: "dropped" as const, why: "T3 Code on gamma did not take the message: x" } }
+  const outMsg = ownerViewMod.forOwner("message", rawMsg)
+  eq(outMsg.text, "The agent is gone.", "projected God message text")
+  eq(outMsg.became?.why, "The server gamma did not take the message.", "projected became.why")
+
+  const userMsg = { id: "m-you", project: p.id, from: "you" as const, by: owner.id, text: "T3 Code link https://example.com/keep", at: now }
+  eq(ownerViewMod.forOwner("message", userMsg).text, userMsg.text, "user message preserved")
+
+  const srvDiag: Server = { id: "s-diag", ssh: null, on: true, load: { at: now, online: false, cores: 4, load1: 0, freeGb: 8, totalGb: 16, error: "T3 Code does not run there." } }
+  eq(ownerViewMod.forOwner("server", srvDiag).load?.error, "T3 Code does not run there.", "server settings diagnostic preserved")
+
+  // Direct look() and send() checks against a fake local provider in the isolated test home.
+  const t3Home = process.env.T3CODE_HOME!
+  const verDir = join(t3Home, "runtime/versions/waits-t1")
+  mkdirSync(join(t3Home, "userdata"), { recursive: true })
+  mkdirSync(verDir, { recursive: true })
+  writeFileSync(join(t3Home, "userdata/server-runtime.json"), JSON.stringify({ serverVersion: "waits-t1" }))
+  const fakeScript = join(verDir, "t3.ts")
+  writeFileSync(fakeScript, `const [cmd, sub, id] = process.argv.slice(2)
+if (cmd === "thread" && sub === "show") {
+  if (id === "w-gone") { console.error("The thread was not found."); process.exit(1) }
+  if (id === "w-temp") { console.error("connection reset by peer"); process.exit(1) }
+  console.log(JSON.stringify({ thread: { status: "completed", link: "t3://w/ok", updatedAt: new Date().toISOString(), runCount: 1, pendingRequestCount: 0 }, messages: [] }))
+  process.exit(0)
+}
+if (cmd === "thread" && sub === "send") {
+  if (id === "w-sgone") { console.error("The thread is no longer available."); process.exit(1) }
+  console.error("ssh: timed out (file was not found)")
+  process.exit(1)
+}
+process.exit(1)
+`)
+  writeFileSync(join(verDir, "t3"), `#!/usr/bin/env bash\nexec "${process.execPath}" "${fakeScript}" "$@"\n`)
+  chmodSync(join(verDir, "t3"), 0o755)
+  const localSrv = store.save("server", { id: "waits-local", ssh: null, on: true })
+  try {
+    const mk = (thread: string, server = localSrv.id) => ({ server, thread, link: `t3://w/${thread}`, model: "a/m", started: now })
+    const lGone = await t3Mod.look(mk("w-gone"))
+    eq(lGone.gone, "agent", "direct look missing agent gone")
+    eq(lGone.why, "The agent is gone.", "direct look missing agent why")
+
+    const lTemp = await t3Mod.look(mk("w-temp"))
+    eq(lTemp.state, "unknown", "direct look temp state")
+    eq(lTemp.gone, undefined, "direct look temp gone absent")
+
+    const lSrv = await t3Mod.look(mk("w-ok", "missing-srv"))
+    eq(lSrv.gone, "server", "direct look removed server gone")
+    eq(lSrv.why, "The server missing-srv is gone.", "direct look removed server why")
+
+    const catchErr = async (fn: () => Promise<unknown>) => {
+      try { await fn() } catch (e) { return e as { message?: string; gone?: unknown } }
+      throw new Error("expected send to fail")
+    }
+    const eGone = await catchErr(() => t3Mod.send(mk("w-sgone"), "hi"))
+    eq(eGone.gone, "agent", "direct send missing agent gone")
+    eq(eGone.message, "The agent is gone.", "direct send missing agent message")
+
+    const eTemp = await catchErr(() => t3Mod.send(mk("w-stemp"), "hi"))
+    eq(eTemp.gone, undefined, "direct send temp gone absent")
+    eq(eTemp.message, "The server waits-local did not take the message.", "direct send temp message")
+
+    const eSrv = await catchErr(() => t3Mod.send(mk("w-ok", "missing-srv"), "hi"))
+    eq(eSrv.gone, "server", "direct send removed server gone")
+    eq(eSrv.message, "The server missing-srv is gone.", "direct send removed server message")
+  } finally {
+    store.remove("server", localSrv.id)
+  }
+}
+
+console.log("All waits unit tests passed (sentences, needsYou/openNeeds, pickServer/gitWait, >400 events waitSeq, archived rooms, grouping, open-question exclusion, persisted fail stores, help.state looking, Q202 plain wording & adapter checks).")
