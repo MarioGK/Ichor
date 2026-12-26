@@ -3,7 +3,8 @@
  * - undoView() for every state and every warning, without Git words and without "safe"
  * - the rendered page for each state; no button for a guest, a member, an archived workspace or a report
  * - a taken back quest reads "Taken back", never "Stopped" or "Live", also in the history
- * - with Chromium, at 360x640, 390x844 and 1440x900 at once: sizes, nothing covered, the orders, the kept words
+ * - with Chromium, at 360x640, 390x844 and 1440x900 at once: sizes, nothing covered, no button text cut,
+ *   the orders, the kept words
  * `--shots DIR` saves pictures.
  */
 import { mkdirSync } from "node:fs"
@@ -45,6 +46,7 @@ const UNDOS: Record<string, Undo | undefined> = {
   taking: { state: "taking", at: NOW, found: found() },
   taken: { state: "taken", at: NOW, back: "made-up" },
   bringing: { state: "bringing", at: NOW },
+  bad: { state: "taken", at: NOW, back: "made-up", seen: true, bad: true },
 }
 const NAMES = Object.keys(UNDOS)
 
@@ -123,7 +125,7 @@ const acts = (html: string) => html.includes("tb-open") || answers(html).length 
 {
   const wanted: Record<string, string[]> = {
     live: [], looking: ["no"], asks: ["yes", "no"], warns: ["yes", "no"], clash: ["no"], unknown: ["no"],
-    failed: ["yes", "no"], taking: [], taken: ["repair"], bringing: [],
+    failed: ["yes", "no"], taking: [], taken: ["repair"], bringing: [], bad: ["repair"],
   }
   for (const name of NAMES) {
     const q = questOf(name), html = page(q)
@@ -146,7 +148,7 @@ const acts = (html: string) => html.includes("tb-open") || answers(html).length 
   }
   need(page(questOf("live")).includes("Take it back"), "the button on a live quest")
 
-  for (const name of ["taken", "bringing"]) {
+  for (const name of ["taken", "bringing", "bad"]) {
     const q = questOf(name)
     eq(badge(q), "Taken back", `${name}: badge`)
     eq(questGlance(q, { tasks: [], project, quests: [q], leaders: [], servers: [], now: NOW, guest: false }).state, "Taken back", `${name}: glance`)
@@ -199,7 +201,7 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
     await Bun.sleep(120)
   }
   const fits = async (name: string) => {
-    const m = await tab.eval<{ top: number; bottom: number; from: number; to: number; wide: number; buttons: { text: string; top: number; bottom: number; height: number }[] }>(`(() => {
+    const m = await tab.eval<{ top: number; bottom: number; from: number; to: number; wide: number; buttons: { text: string; top: number; bottom: number; height: number; label: { wide: number; room: number; tall: number; high: number } }[] }>(`(() => {
       const card = document.querySelector(".tb-focus, .tb-open");
       card.scrollIntoView({ block: "nearest" });
       const scroll = document.querySelector(".gq-scroll"), sr = scroll.getBoundingClientRect(), r = card.getBoundingClientRect();
@@ -207,15 +209,32 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
       return {
         top: r.top, bottom: r.bottom, from: sr.top, to: Math.min(sr.bottom, innerHeight, bar && bar.height ? bar.top : innerHeight),
         wide: Math.max(document.documentElement.scrollWidth - innerWidth, scroll.scrollWidth - scroll.clientWidth, card.scrollWidth - card.clientWidth),
-        buttons: [...card.querySelectorAll("button.gk-btn")].map(b => { const x = b.getBoundingClientRect(); return { text: b.textContent.trim(), top: x.top, bottom: x.bottom, height: x.height } }),
+        buttons: [...card.querySelectorAll("button.gk-btn")].map(b => {
+          const x = b.getBoundingClientRect(), l = b.querySelector(".gk-btn-label");
+          return { text: b.textContent.trim(), top: x.top, bottom: x.bottom, height: x.height, label: { wide: l.scrollWidth, room: l.clientWidth, tall: l.scrollHeight, high: l.clientHeight } };
+        }),
       };
     })()`)
     need(m.wide <= 1, `${at} ${name}: scrolls sideways by ${m.wide}`)
+    for (const b of m.buttons) {
+      const l = b.label
+      need(l.wide <= l.room + 1 && l.tall <= l.high + 1, `${at} ${name}: the text of "${b.text}" is cut (${l.wide}x${l.tall} in ${l.room}x${l.high})`)
+    }
     need(m.top >= m.from - 1 && m.bottom <= m.to + 1, `${at} ${name}: the question does not fit the screen (${Math.round(m.top)}..${Math.round(m.bottom)} in ${Math.round(m.from)}..${Math.round(m.to)})`)
     for (const b of m.buttons) {
       need(b.height >= 43.5, `${at} ${name}: "${b.text}" is ${b.height} px high`)
       need(b.top >= m.from - 1 && b.bottom <= m.to + 1, `${at} ${name}: "${b.text}" is covered`)
     }
+  }
+  /** A text wider than the card wraps inside its button. */
+  const longText = async () => {
+    const label = `document.querySelector('.tb-focus [data-answer="yes"] .gk-btn-label')`
+    const write = (text: string) => tab.eval(`${label}.firstChild.nodeValue = ${JSON.stringify(text)}`)
+    const before = await tab.eval<string>(`${label}.firstChild.nodeValue`)
+    await write("Take it back anyway, although newer work is built on it and may stop working")
+    await fits("warns, a long text")
+    if (mobile) need(await tab.eval<boolean>(`${label}.clientHeight > 30`), `${at}: a long text wraps`)
+    await write(before)
   }
   const tap = async (selector: string) => {
     const p = await tab.eval<{ x: number; y: number }>(`(() => {
@@ -240,7 +259,8 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
   for (const name of NAMES) {
     await open(name)
     await fits(name)
-    if (["live", "asks", "warns", "clash", "taken"].includes(name)) await picture(name)
+    if (["live", "asks", "warns", "clash", "taken", "bad"].includes(name)) await picture(name)
+    if (name === "warns") await longText()
   }
 
   await open("live")
