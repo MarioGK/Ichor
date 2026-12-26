@@ -926,6 +926,12 @@ pre {
   text-align: center;
   box-shadow: var(--plinth-sm);
   transition: transform 110ms var(--ease-land), opacity 110ms ease;
+  flex-shrink: 0;
+}
+
+.lr-btn svg {
+  flex-shrink: 0;
+  max-width: none;
 }
 
 .lr-btn:active {
