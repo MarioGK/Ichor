@@ -37,6 +37,7 @@ import { AgentList } from "../agent.tsx"
 import type { ChangesInitial, ChangesLoader } from "../changes.tsx"
 import {
   CiteGoneBanner,
+  findPassageRanges,
   highlightPassageInElement,
   questCiteAttr,
   readCiteSource,
@@ -53,6 +54,7 @@ import { markQuest } from "../mark-quest.ts"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { agentsLabel, counts } from "../counts.ts"
+import { foldKey, readBody, ScoutNote, type ReportFolds } from "../report-body.tsx"
 import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
@@ -1055,10 +1057,10 @@ const PartsMap = memo(function PartsMap({
               </div>
             )}
 
-            {selectedTask.summary && (
+            {(selectedTask.summary || selectedTask.summaryRef) && (
               <div className="gq-part-block">
                 <span className="gq-kicker">Note for the next one</span>
-                <Markdown text={selectedTask.summary} place={place} />
+                <ScoutNote task={selectedTask} place={place} />
               </div>
             )}
 
@@ -1731,6 +1733,8 @@ export function QuestPageView({
   const [fightCiteOpen, setFightCiteOpen] = useState<FightCiteOpen | undefined>()
   const [proofRevealSeq, setProofRevealSeq] = useState(0)
   const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
+  const reportFolds = useRef<ReportFolds>(new Map())
+  const [reportLookup, setReportLookup] = useState<"loading" | "retry">()
   const [activeCiteJump, setActiveCiteJump] = useState<{ seq: number; req: CiteOpenRequest } | undefined>()
   const [composerMode, setComposerMode] = useState<"change" | "add" | null>(null)
   const [pendingAdditions, setPendingAdditions] = useState<string[]>([])
@@ -1783,6 +1787,7 @@ export function QuestPageView({
       }
 
       setGoneCite(undefined)
+      setReportLookup(undefined)
       const part = c.part
       const isLiveQuest = curQ.state === "delivered"
       if (c.task) {
@@ -1905,11 +1910,14 @@ export function QuestPageView({
 
   // Locate, scroll to, and highlight the cited passage after folds & panels commit (or show gone/changed banner).
   useEffect(() => {
-    if (!activeCiteJump) return
+    if (!activeCiteJump || activeCiteJump.req.cite.quest !== effectiveQuestId) return
     let cancelled = false
     let rafId: number | undefined
     let timerId: ReturnType<typeof setTimeout> | undefined
     let flashClear: ReturnType<typeof setTimeout> | undefined
+    let stopRead: (() => void) | undefined
+    let observer: MutationObserver | undefined
+    let searched = false
     const { req } = activeCiteJump
     const c = req.cite
     const part = c.part
@@ -1939,6 +1947,12 @@ export function QuestPageView({
         const fk = `task:${c.task}`
         add(queryVisible(root, `[data-task-detail="${CSS.escape(c.task)}"]`), fk)
         add(queryVisible(root, `[data-task-id="${CSS.escape(c.task)}"]`), fk)
+        return out
+      }
+
+      if (part === "report") {
+        // Highlighting a container opens every nested details. Search its leaves instead.
+        add(queryVisible(root, ".report-short, .report-fold > summary, .report-suggests li, .report .md"), part)
         return out
       }
 
@@ -1975,7 +1989,7 @@ export function QuestPageView({
 
       // Whole quest / title cite
       add(queryVisible(root, `.gq-title, .jf-v-title`), "built")
-      add(queryVisible(root, `[data-cite]`), "built")
+      add(queryVisible(root, `[data-cite]:not(.report)`), "built")
       return out
     }
 
@@ -2005,6 +2019,45 @@ export function QuestPageView({
           return
         }
       }
+      if (part === "report" && !searched) {
+        searched = true
+        // Older inline reports can already contain a folded passage.
+        for (const el of root.querySelectorAll<HTMLElement>(".report details:not([open]) .md")) {
+          if (findPassageRanges(el, c.text).length && highlightPassageInElement(el, c.text, () => flashFallback("report"))) {
+            req.resolve("reached")
+            return
+          }
+        }
+        if (reportFolds.current.size && c.quest) {
+          setReportLookup("loading")
+          stopRead = readBody({ source: "cite", quest: c.quest, text: c.text }, result => {
+            if (cancelled || result.status === "loading") return
+            stopRead?.()
+            if (result.status === "retry") {
+              setReportLookup("retry")
+              req.resolve("offline")
+              return
+            }
+            setReportLookup(undefined)
+            const resume = () => {
+              if (!cancelled) rafId = requestAnimationFrame(() => attemptLocate(0))
+            }
+            if (result.status === "ready" && result.match &&
+              reportFolds.current.get(foldKey(result.match))?.(result.match, resume)) return
+            resume()
+          })
+          return
+        }
+      }
+      if (c.task && candidates.some(({ el }) => el.querySelector('[data-read="loading"]'))) {
+        // The selected detail owns the request. Resume on commit, even on a slow connection.
+        observer = new MutationObserver(() => {
+          observer?.disconnect()
+          rafId = requestAnimationFrame(() => attemptLocate(attempt))
+        })
+        observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-read"] })
+        return
+      }
       // Wait for proof output fetches or async React fold commits before declaring gone/changed.
       const proofLoading = part === "proof" && queryVisible(root, `.proof-out-state`).some(e => e.textContent?.includes("Loading"))
       if (proofLoading && attempt < 25) {
@@ -2028,8 +2081,10 @@ export function QuestPageView({
       if (rafId !== undefined) cancelAnimationFrame(rafId)
       clearTimeout(timerId)
       clearTimeout(flashClear)
+      stopRead?.()
+      observer?.disconnect()
     }
-  }, [activeCiteJump])
+  }, [activeCiteJump, effectiveQuestId])
 
   const jumpTo = useCallback((selector: string, openDetailsFirst?: boolean) => {
     if (openDetailsFirst) {
@@ -3059,7 +3114,16 @@ export function QuestPageView({
                 >
                   {q.title}
                 </h1>
+                {activeCiteJump && activeCiteJump.req.cite.quest === q.id && reportLookup === "loading" &&
+                  <p role="status">Finding the passage…</p>}
+                {activeCiteJump && activeCiteJump.req.cite.quest === q.id && reportLookup === "retry" &&
+                  <div role="alert" className="report-body">Could not load the passage. <Button onClick={() => {
+                    setReportLookup(undefined)
+                    setActiveCiteJump({ ...activeCiteJump })
+                  }}>Retry</Button></div>}
                 <ReportView
+                  quest={q.id}
+                  folds={reportFolds.current}
                   report={q.report}
                   canAct={canAct}
                   tell={tell}
