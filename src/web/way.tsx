@@ -2,20 +2,13 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { taskSay } from "../status.ts"
 import type { Quest, Role, Task } from "../types.ts"
+import { Icon, RoleIcon } from "./icons.tsx"
 import { Markdown } from "./markdown.tsx"
-import { Icon } from "./ui.tsx"
+
+export { RoleIcon }
 
 export const roleNames: Record<Role, string> = { scout: "Scout", builder: "Builder", tester: "Tester", repair: "Repair" }
 const roleShort: Record<Role, string> = { scout: "Scout", builder: "Build", tester: "Test", repair: "Repair" }
-const rolePaths: Record<Role, string> = {
-  scout: "M1.5 8s2.6-4 6.5-4 6.5 4 6.5 4-2.6 4-6.5 4S1.5 8 1.5 8z M8 6.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4z",
-  builder: "M3 13l4.2-4.2 M6.2 4.5l3.3-2 4 4-2 3.3-5.3-5.3z",
-  tester: "M8 1.5l5.5 2.4v4.2c0 3.1-2.2 5.2-5.5 6.4-3.3-1.2-5.5-3.3-5.5-6.4V3.9z M5.7 8l1.6 1.6 3.2-3.4",
-  repair: "M11.6 2.4a3.2 3.2 0 00-4 4.1L2.6 11.5l1.9 1.9 5-5a3.2 3.2 0 004.1-4l-1.9 1.9-2-2z",
-}
-
-export const RoleIcon = ({ role, size = 13 }: { role: Role; size?: number }) =>
-  <svg className="role-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true"><path d={rolePaths[role]} /></svg>
 
 export function formatModel(model?: string) {
   if (!model) return ""
@@ -276,9 +269,7 @@ export const Way = memo(function Way({
       </svg>}
 
       <span className="way-start" data-way-start="" aria-hidden="true" title="Start">
-        <svg width="12" height="12" viewBox="0 0 12 12">
-          <path d={vertical ? "M1.5 2L6 10.5 10.5 2z" : "M2 1.5L10.5 6 2 10.5z"} />
-        </svg>
+        <Icon name="next" size={14} />
       </span>
 
       <div className="way-stages">
@@ -332,9 +323,9 @@ export const Way = memo(function Way({
                 <span className="node-num">{t.n}</span>
                 <RoleIcon role={role} />
                 <span className="node-mark" aria-hidden="true">
-                  {st === "done" ? <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 6.3l2.7 2.7 5.3-5.6" /></svg>
+                  {st === "done" ? <Icon name="check" size={14} />
                     : st === "running" ? <i className="node-pulse" />
-                    : st === "stuck" ? <svg width="11" height="11" viewBox="0 0 12 12"><path d="M6 2v5 M6 9.2v1" /></svg>
+                    : st === "stuck" ? <Icon name="alert" size={14} />
                     : <i className="node-wait" />}
                 </span>
               </span>
@@ -345,10 +336,7 @@ export const Way = memo(function Way({
       </div>
 
       <span className="way-goal" data-goal="" data-task={goalState} title={delivered ? "Delivered" : "Delivery"} aria-label={delivered ? "Delivered" : "Delivery"} role="img">
-        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
-          <path className="gem" d="M12 2L22 12 12 22 2 12z" />
-          <path className="tick" d="M8 12.2l2.6 2.7 5.4-5.7" />
-        </svg>
+        <Icon name="live" size={26} />
       </span>
     </div>
 
@@ -357,7 +345,7 @@ export const Way = memo(function Way({
       <header className="way-detail-head">
         <div>
           <span className="way-detail-kicker">
-            Task {activeTask.n} · <RoleIcon role={activeTask.role ?? "builder"} size={12} /> {roleNames[activeTask.role ?? "builder"]}
+            Task {activeTask.n} · <RoleIcon role={activeTask.role ?? "builder"} size={14} /> {roleNames[activeTask.role ?? "builder"]}
           </span>
           <p className="way-detail-title">{activeTask.title}</p>
         </div>

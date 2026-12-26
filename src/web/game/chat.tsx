@@ -28,6 +28,7 @@ import { isOwner } from "../../rights.ts"
 import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, ReplyRef, Run, SavedFile, Task, User } from "../../types.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
+import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileAttachment } from "../filecard.tsx"
@@ -1681,6 +1682,10 @@ export const QuestLineView = memo(function QuestLineView({
   const [unfolded, setUnfolded] = useState(hasFocusedHistory)
   const [writeMode, setWriteMode] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const typeDraft = (t: string) => { draftRef.current = t; setDraft(t) }
 
   useEffect(() => {
     if (hasFocusedHistory) setUnfolded(true)
@@ -1705,6 +1710,16 @@ export const QuestLineView = memo(function QuestLineView({
 
   const isGoldCard = canAct && (!!status?.needs || needs(q))
   const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q))
+  const canChange = q.state === "asking" || q.state === "push?" || q.state === "stuck"
+  const voice = useQuestVoice(q, writeMode, setWriteMode, isGoldCard && canChange, false)
+  const sendDraft = () => {
+    const text = draftRef.current.trim()
+    if (!writeMode || !text || !tell(writeMode === "change" && q.state === "asking" ? "change" : "say", text)) return
+    notifySent(voice.field, text)
+    feel("send")
+    typeDraft("")
+    setWriteMode(undefined)
+  }
 
   // Compute questGlance lazily only for running/gold/unfolded quests so 60 live rows cost almost nothing.
   const resolvedGlance = useMemo<QuestGlance | undefined>(() => {
@@ -1898,6 +1913,7 @@ export const QuestLineView = memo(function QuestLineView({
           {chevronBtn}
         </div>
         {q.report && <ReportView report={q.report} canAct={canAct} tell={tell} linkOf={linkOf} />}
+        {voice.offers}
         {foldDrawer}
       </article>
     )
@@ -1960,13 +1976,14 @@ export const QuestLineView = memo(function QuestLineView({
         >
           <span className="gchat-thin-fill" style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, progress))})` }} />
         </div>
+        {voice.offers}
         {foldDrawer}
       </article>
     )
   }
 
   // --- TIER 3: NEEDS THE OWNER -> Forged Gold Card with Buttons ---
-  const showChangeBtn = q.state === "asking" || q.state === "push?" || q.state === "stuck"
+  const showChangeBtn = canChange
   const showStartAnyway = isBehind(q) && status?.act?.what !== "anyway"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
@@ -2053,25 +2070,15 @@ export const QuestLineView = memo(function QuestLineView({
         </div>
 
         {writeMode && (
-          <form
-            className="gchat-qcard-form"
-            onSubmit={e => {
-              e.preventDefault()
-              const text = draft.trim()
-              if (text && tell(writeMode === "change" && q.state === "asking" ? "change" : "say", text)) {
-                feel("send")
-                setDraft("")
-                setWriteMode(undefined)
-              }
-            }}
-          >
+          <form className="gchat-qcard-form" onSubmit={e => { e.preventDefault(); sendDraft() }}>
             <textarea
+              ref={areaRef}
               name="text"
               rows={3}
               autoFocus
               maxLength={8000}
               value={draft}
-              onChange={e => setDraft(e.target.value)}
+              onChange={e => typeDraft(e.target.value)}
               aria-label={writeMode === "change" ? "What to change" : "What to add"}
               placeholder={writeMode === "change" ? "What should be different?" : "What else should the Leader know or do?"}
               onKeyDown={e => {
@@ -2085,12 +2092,14 @@ export const QuestLineView = memo(function QuestLineView({
                 }
               }}
             />
+            <Dictation field={voice.field} target={voice.target} value={draft} onChange={typeDraft} textarea={areaRef} onSend={sendDraft} hideOffer />
             <div className="gchat-qcard-actions">
               <Button type="submit" kind="main" disabled={!draft.trim()}>Send</Button>
               <Button kind="quiet" onClick={() => setWriteMode(undefined)}>Cancel</Button>
             </div>
           </form>
         )}
+        {voice.offers}
 
         {foldDrawer}
       </div>

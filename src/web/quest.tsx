@@ -4,7 +4,9 @@ import { sends } from "./device.ts"
 import { can } from "../rights.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { AgentRun, Leader, Project, Quest, Role, Run, Task } from "../types.ts"
+import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
+import { useVoice } from "./voice/take.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
@@ -200,7 +202,7 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
   if (!hasWhy && !hasCommit && !runs.length) return null
 
   return <details className="quest-details">
-    <summary><Icon name="down" size={13} />Details</summary>
+    <summary><Icon name="down" size={14} />Details</summary>
     <div className="quest-details-body">
       {hasWhy && <p className="quest-details-why">{q.why}</p>}
       {runs.length > 0 && <div className="quest-details-agents">
@@ -310,7 +312,14 @@ export function Orders({
 }) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
-  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
+  const draftRef = useRef("")
+  draftRef.current = draft
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const changeField = `quest ${q.id} change`
+  const addField = `quest ${q.id} add`
+  const changeVoice = useVoice(changeField)
+  const addVoice = useVoice(addField)
+  const target = useMemo(() => ({ project: q.project }), [q.project])
   const showAnyway = can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = can(q, "resume") && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
   const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
@@ -318,8 +327,28 @@ export function Orders({
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
+
+  useEffect(() => {
+    if (write) return
+    if (changes && changeVoice && changeVoice.state !== "failed") setWrite("change")
+    else if (adds && addVoice && addVoice.state !== "failed") setWrite("add")
+  }, [write, changes, adds, changeVoice, addVoice])
+
+  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
   const hasRow = showAnyway || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasRow && !write) return null
+
+  const activeField = write === "change" ? changeField : addField
+  const submit = () => {
+    const text = draftRef.current.trim()
+    // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
+    if (write && text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+      notifySent(activeField, text)
+      draftRef.current = ""
+      setDraft("")
+      setWrite(undefined)
+    }
+  }
 
   return <>
     <div className="orders">
@@ -331,22 +360,15 @@ export function Orders({
       {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}
       {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
     </div>
-    {write && <form className="stack" onSubmit={e => {
-      e.preventDefault()
-      const text = draft.trim()
-      // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
-      if (text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
-        setDraft("")
-        setWrite(undefined)
-      }
-    }}>
+    {write && <form className="stack" onSubmit={e => { e.preventDefault(); submit() }}>
       <textarea
+        ref={areaRef}
         name="text"
         rows={3}
         autoFocus
         maxLength={8000}
         value={draft}
-        onChange={e => setDraft(e.target.value)}
+        onChange={e => { draftRef.current = e.target.value; setDraft(e.target.value) }}
         aria-label={write === "change" ? "What to change" : "What to add"}
         placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
         onKeyDown={e => {
@@ -354,8 +376,11 @@ export function Orders({
           if (e.key === "Escape") { e.stopPropagation(); setWrite(undefined) }
         }}
       />
+      <Dictation field={activeField} target={target} value={draft} onChange={t => { draftRef.current = t; setDraft(t) }} textarea={areaRef} onSend={submit} hideOffer />
       <div className="orders"><button className="go" disabled={!draft.trim()}>Send</button><button type="button" onClick={() => setWrite(undefined)}>Cancel</button></div>
     </form>}
+    <VoiceOffer field={changeField} />
+    <VoiceOffer field={addField} />
   </>
 }
 
@@ -607,11 +632,7 @@ export const JudgeRounds = memo(function JudgeRounds({
               else if (e.key === "Escape" && active) { e.preventDefault(); e.stopPropagation(); close(r.key) }
             }}
           >
-            <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-              {r.verdict === "passed" ? <path d="M2 6.3l2.7 2.7 5.3-5.6" />
-                : r.verdict === "back" ? <path d="M9.5 3.5L6 6l3.5 2.5 M5.5 3.5L2 6l3.5 2.5" />
-                : <path d="M6 1.5L10.5 6 6 10.5 1.5 6z" />}
-            </svg>
+            <Icon name={r.verdict === "passed" ? "check" : r.verdict === "back" ? "retry" : "judge"} size={14} />
             <span>R{r.n} {text}</span>
           </button>
         })}

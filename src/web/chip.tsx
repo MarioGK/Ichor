@@ -5,6 +5,7 @@
 import { kindOf, label, type Kind } from "../kinds.ts"
 import { openViewer, resolveKind, svgOrHtmlKind } from "./filecard.tsx"
 import { FileName, nameFor } from "./filename.tsx"
+import type { IconName } from "./icons.tsx"
 import { parseKind, parseStoredFile, type StoredFile, type Target } from "./outbox.ts"
 import { Icon, size } from "./ui.tsx"
 import "./chip.css"
@@ -284,34 +285,30 @@ export function parseUploadResponse(responseText: string, status: number, curren
   }
 }
 
-// --- Icons (sharp forged lines matching filecard.tsx) ---
+// --- Icons (shared forged set from icons.tsx) ---
 
-const KIND_PATHS: Record<Kind, string> = {
-  pdf: "M6 3h9l4 4v14H6z M14 3v5h5 M9 13h6 M9 16.5h4",
-  word: "M6 3h9l4 4v14H6z M14 3v5h5 M9 11.5h6 M9 14.5h6 M9 17.5h4",
-  oldoffice: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h6 M9 15.5h5",
-  excel: "M4 5h16v14H4z M4 10h16 M4 14.5h16 M10 10v9",
-  table: "M4 5h16v14H4z M4 10h16 M4 14.5h16 M10 10v9",
-  powerpoint: "M3 5h18v11H3z M12 16v4 M8 20h8 M7 9h6 M7 12.5h4",
-  code: "M8.5 8L4.5 12l4 4 M15.5 8l4 4-4 4 M13.5 6.5l-3 11",
-  html: "M4 5h16v14H4z M4 9h16 M9.5 12.5L7.5 14.5l2 2 M14.5 12.5l2 2-2 2",
-  svg: "M5 5h4v4H5z M15 5h4v4h-4z M15 15h4v4h-4z M9 7h6 M17 9v6 M7 9v8h8",
-  text: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h6 M9 15.5h5",
-  zip: "M4 6h16v14H4z M4 10h16 M12 6v4 M10 14h4",
-  archive: "M4 6h16v14H4z M4 10h16 M12 6v4 M10 14h4",
-  program: "M12 3l9 9-9 9-9-9z M12 8.5v4.5 M12 15.5v1",
-  picture: "M4 5h16v14H4z M8 15l3-4 3 3 2-2 3 3 M9 9.5h.01",
-  sound: "M6 10h4l5-4v12l-5-4H6z M18 9a4 4 0 010 6",
-  video: "M3 6h13v12H3z M16 10l5-3v10l-5-3z",
-  unknown: "M6 3h9l4 4v14H6z M14 3v5h5",
+const KIND_ICONS: Record<Kind, IconName> = {
+  pdf: "file",
+  word: "note",
+  oldoffice: "file",
+  excel: "list",
+  table: "list",
+  powerpoint: "picture",
+  code: "diff",
+  html: "diff",
+  svg: "picture",
+  text: "note",
+  zip: "archive",
+  archive: "archive",
+  program: "alert",
+  picture: "picture",
+  sound: "sound-on",
+  video: "play",
+  unknown: "file",
 }
 
 function ChipIcon({ kind }: { kind: Kind }) {
-  return (
-    <svg className="chip-svg" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={KIND_PATHS[kind]} />
-    </svg>
-  )
+  return <Icon name={KIND_ICONS[kind]} size={18} />
 }
 
 function FileChip({

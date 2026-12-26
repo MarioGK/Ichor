@@ -66,10 +66,11 @@ type Common<T> = {
 /** What every row with a value does. `text` says a value in words. */
 function useRow<T>({ s, value, save, usual, ask, follows, children }: Common<T>, text: (v: T) => string) {
   const id = useId(), k = useKeeper(`${useContext(Space)}/${s.id}`, value, save, follows)
-  const [asked, setAsked] = useState<{ v: T; why: string }>()
-  const put = (v: T) => { const why = same(v, k.has) ? undefined : ask?.(v); if (why) setAsked({ v, why }); else { setAsked(undefined); void k.keep(v) } }
+  // The sentence is made anew each time it shows: a limit of money in it may have changed meanwhile.
+  const [asked, setAsked] = useState<{ v: T }>()
+  const put = (v: T) => { const why = same(v, k.has) ? undefined : ask?.(v); if (why) setAsked({ v }); else { setAsked(undefined); void k.keep(v) } }
   const below = <>
-    {asked && <div className="st-note" data-bad="" role="alert"><p>{asked.why}</p><div className="orders">
+    {asked && <div className="st-note" data-bad="" role="alert"><p>{ask?.(asked.v)}</p><div className="orders">
       <Button kind="main" size="sm" onClick={() => { setAsked(undefined); void k.keep(asked.v) }}>Yes, change it</Button>
       <Button size="sm" onClick={() => { setAsked(undefined); k.drop() }}>No</Button></div></div>}
     {children}
