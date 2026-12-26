@@ -470,7 +470,7 @@ function computeDesktopPos(btn: HTMLElement | null): DesktopPos | undefined {
   const rect = btn.getBoundingClientRect()
   const vw = window.innerWidth
   const vh = window.innerHeight
-  const width = Math.min(560, vw - 16)
+  const width = Math.min(600, vw - 16)
   const left = Math.max(8, Math.min(rect.left, vw - width - 8))
   const below = vh - rect.bottom - 14
   const above = rect.top - 14
@@ -563,6 +563,8 @@ export function ModelPick({
   const panelRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const manualRef = useRef<HTMLInputElement>(null)
+  const manualBoxRef = useRef<HTMLDivElement>(null)
+  const manualFrameRef = useRef(0)
   const railRef = useRef<HTMLDivElement>(null)
   const railBarRef = useRef<HTMLSpanElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -950,6 +952,33 @@ export function ModelPick({
     return () => window.removeEventListener("keydown", onAltDigit, true)
   }, [open])
 
+  // Above the phone keyboard the list is low. Only the list scrolls: scrollIntoView can move the page behind on an iPhone.
+  const showManual = useCallback(() => {
+    const body = bodyRef.current
+    const box = manualBoxRef.current
+    const field = manualRef.current
+    if (!body || !box || !field) return
+    const view = body.getBoundingClientRect()
+    const block = box.getBoundingClientRect()
+    body.scrollTop += block.height > body.clientHeight
+      ? field.getBoundingClientRect().top - view.top
+      : block.top + block.height / 2 - (view.top + view.height / 2)
+  }, [])
+
+  const showManualSoon = useCallback(() => {
+    cancelAnimationFrame(manualFrameRef.current)
+    manualFrameRef.current = requestAnimationFrame(showManual)
+  }, [showManual])
+
+  useEffect(() => () => cancelAnimationFrame(manualFrameRef.current), [])
+
+  // The keyboard may open after the field got focus, and an error makes the block higher.
+  useEffect(() => {
+    if (!open || !phone || document.activeElement !== manualRef.current) return
+    showManualSoon()
+    return () => cancelAnimationFrame(manualFrameRef.current)
+  }, [open, phone, vv?.height, manualErr, showManualSoon])
+
   const submitManual = () => {
     const trimmed = manualText.trim()
     if (!trimmed) return
@@ -1221,7 +1250,7 @@ export function ModelPick({
                       pickModelRow(m)
                     }}
                   >
-                    {showMaker && <span className="mp-mark" aria-hidden="true">{markOf(m.maker)}</span>}
+                    {showMaker && <span className="mp-mark" aria-hidden="true" title={m.maker}>{markOf(m.maker)}</span>}
                     <div className="mp-row-main">
                       <div className="mp-row-head">
                         <b className="mp-name">{m.name}</b>
@@ -1256,6 +1285,7 @@ export function ModelPick({
                     </div>
                   </div>
                   {histOpen && <div className="mp-hist-box" role="region" aria-label={`Details for ${m.name}`}>
+                    {gf && <p className="mp-hist-good">{gf}</p>}
                     {recent ? <RecentDetails report={recent} model={m.key} /> : <>
                     {hl && <p className="mp-hist-line">{hl}</p>}
                     {st && st.enough ? <dl className="mp-hist-grid">
@@ -1287,7 +1317,7 @@ export function ModelPick({
           >
             Another one
           </button>
-          {manualOpen && <div className="mp-manual">
+          {manualOpen && <div ref={manualBoxRef} className="mp-manual">
             <div className="joined">
               <input
                 ref={manualRef}
@@ -1301,9 +1331,11 @@ export function ModelPick({
                 aria-label="Type a model as provider/model:level"
                 value={manualText}
                 onChange={e => { setManualText(e.target.value); if (manualErr) setManualErr("") }}
+                onFocus={showManualSoon}
                 onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
               />
-              <button type="button" onClick={submitManual} disabled={!manualText.trim()}>Use</button>
+              {/* A tap must not take focus from the field: the layout would shift before the click. */}
+              <button type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</button>
             </div>
             {manualErr && <p className="why" role="alert">{manualErr}</p>}
           </div>}
