@@ -50,6 +50,8 @@ try {
     `ABILITIES.routines must describe schedule changes and the Schedules page rule for own threads: ${prompts.ABILITIES.routines}`)
   need(prompts.ABILITIES.steer.includes("what changes, falls away") && prompts.ABILITIES.steer.includes('"steer"'),
     `ABILITIES.steer must keep main's steer/improve wording: ${prompts.ABILITIES.steer}`)
+  need(prompts.ABILITIES.steer.includes("add=same topic, new topic->quests[]"),
+    `ABILITIES.steer must distinguish clarifications from new topics: ${prompts.ABILITIES.steer}`)
   need(prompts.ABILITIES.small.includes('"small":true'), `ABILITIES.small must describe small field: ${prompts.ABILITIES.small}`)
 
   // 2. FIRST_INSTRUCTIONS vs src/blocks.ts: every form named is one the chat draws, and all FORMS are covered.
@@ -196,6 +198,19 @@ try {
     }
     need(t2.message.includes("Instructions from the folder:") && t2.message.includes("Be visual."),
       `Changed folder instructions must appear on turn 2:\n${t2.message}`)
+
+    const addition = { ...note1, about: qOpen.id, text: "Also add an overdue invoice alert in Slack." }
+    const openLabel = ' (addition to quest 2, "CSV export"; same topic: steer add; a topic of its own: new quest in quests[])'
+    const [openLine] = god.formatNotes(p, [addition])
+    need(openLine?.includes(openLabel), `Open addition missing its topic rule: ${openLine}`)
+    const later = god.buildTurn(p, [addition], "", folderSnap, t2.told)
+    need(t2.told.abilities.includes("steer") && !later.full && later.message.startsWith("New notes.")
+      && !later.message.includes("Abilities:") && !later.message.includes("- steer:"),
+      `Later addition must use a delta without repeating abilities:\n${later.message}`)
+    need(later.message.includes(openLabel), `Later addition lost its topic rule:\n${later.message}`)
+    const [doneLine] = god.formatNotes(p, [{ ...addition, about: "q-done" }])
+    need(doneLine?.includes(' (addition to quest 1, "Done")') && !doneLine.includes("a topic of its own"),
+      `Delivered addition must keep its original label: ${doneLine}`)
 
     // Turn 3 with NO state changes -> ONLY short reminder + open notes, NO abilities repeated!
     const t3 = god.buildTurn(p, [note1], "", folderSnap, t2.told)
