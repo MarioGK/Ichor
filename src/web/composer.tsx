@@ -294,7 +294,7 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
     const old = box(chat).text
     const text = (old.trim() ? `${old.trimEnd()}\n\n${added}` : added).slice(0, 20_000)
     change(chat, { text, queued: false })
-  }
+  } else if (x.files?.length) change(chat, { queued: false })
   if (x.files?.length) take(chat, target, x.files, "shared")
 }
 

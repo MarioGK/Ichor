@@ -1849,6 +1849,18 @@ function allYou(
       ],
     }
   }
+  if ((q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length && (q.behindStopped ?? []).some(n => q.behind!.includes(n))) {
+    const stopped = [...new Set(q.behindStopped!)].filter(n => q.behind!.includes(n))
+    const text = stopped.length === 1
+      ? `Quest ${stopped[0]} was stopped. Restart it or open Details to skip the wait.`
+      : "An earlier quest was stopped. Restart it or open Details to skip the wait."
+    return {
+      text,
+      moves: [
+        { id: "stop", say: "Stop", tip: "Close this quest without starting it.", asksFirst: true },
+      ],
+    }
+  }
 
   return undefined
 }

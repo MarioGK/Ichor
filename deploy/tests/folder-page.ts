@@ -604,31 +604,82 @@ fi
     const stillPreserved = await evaluate<string>(`document.querySelector("textarea.folder-textarea")?.value ?? ""`)
     need(stillPreserved === liveDraft, `Live conflict overwrote owner draft: ${JSON.stringify(stillPreserved)}`)
 
-    // 7d. Phone rules (AGENTS.md): at 390 px and 360 px with touch, text fields >= 16px and tappable controls >= 44px with no sideways overflow.
+    // 7d. Leave the live conflict before measuring a newly opened editor.
+    await evaluate(`document.querySelector(".folder-editor > .orders button[type=button]").click()`)
+    await waitPage("closed conflict editor", `!document.querySelector(".folder-editor")`)
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
-    for (const width of [390, 360]) {
-      await cdp("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 2, mobile: true })
+    const phone = async (width: number, height = 800) => {
+      await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: true })
+      await waitPage(`phone ${width}×${height}`, `innerWidth === ${width} && innerHeight === ${height} && navigator.maxTouchPoints > 0`)
+    }
+    const checkEditor = async (name: "Edit" | "New skill", width: number) => {
+      const label = `${name} at ${width}×800`
+      const body = "Keep this line in the draft.\n".repeat(40)
+      const reason = `Keep my ${name} reason at ${width}`
+      const values = name === "Edit" ? [body, reason] : ["a".repeat(64), "Check the release", body, reason]
+      const inspect = async (stage: string, expected?: string[], allowScroll = false) => {
+        const state = await evaluate<{
+          visible: boolean; hits: boolean; rect: object; overflow: number; scroll: number
+          fields: boolean; values: string[]; hint: string; scrollable: boolean
+        }>(`(() => {
+          const form = document.querySelector(".folder-editor")
+          const page = form.closest(".page")
+          const save = form.querySelector("button[type=submit]")
+          const rect = save.getBoundingClientRect()
+          const bounds = page.getBoundingClientRect()
+          const bar = document.querySelector(".tabbar")?.getBoundingClientRect()
+          const bottom = Math.min(innerHeight, bounds.bottom, bar?.height ? bar.top : innerHeight)
+          const fields = [...form.querySelectorAll("input, textarea")]
+          const ta = form.querySelector("textarea")
+          return {
+            visible: save.textContent.trim() === "Save" && !save.disabled && rect.width >= 44 && rect.height >= 44
+              && rect.left >= 0 && rect.right <= innerWidth && rect.top >= Math.max(0, bounds.top) && rect.bottom <= bottom,
+            hits: [0.15, 0.5, 0.85].every(x => [0.1, 0.5, 0.9].every(y =>
+              save.contains(document.elementFromPoint(rect.left + x * rect.width, rect.top + y * rect.height)))),
+            rect: rect.toJSON(),
+            overflow: Math.max(document.documentElement.scrollWidth - innerWidth, page.scrollWidth - page.clientWidth),
+            scroll: page.scrollTop,
+            fields: fields.every(f => parseFloat(getComputedStyle(f).fontSize) >= 16 && f.getBoundingClientRect().height >= 44)
+              && ta.clientHeight >= 110 && [...form.querySelectorAll("button")].every(b => b.getBoundingClientRect().height >= 44),
+            values: fields.map(f => f.value),
+            hint: form.querySelector("small")?.textContent ?? "",
+            scrollable: ta.scrollHeight > ta.clientHeight && ["auto", "scroll"].includes(getComputedStyle(ta).overflowY),
+          }
+        })()`)
+        need(state.visible && state.hits && (allowScroll || state.scroll === 0), `${label} ${stage}: Save clipped, obstructed or scrolled: ${JSON.stringify(state.rect)}, scroll ${state.scroll}`)
+        need(state.fields && state.overflow <= 0, `${label} ${stage}: field or touch sizing failed or horizontal overflow ${state.overflow}px`)
+        if (expected) {
+          need(JSON.stringify(state.values) === JSON.stringify(expected), `${label} ${stage}: draft fields changed`)
+          need(state.scrollable, `${label} ${stage}: long draft must scroll inside the textarea`)
+          if (name === "New skill") need(state.hint.includes(`skills/${expected[0]}/SKILL.md`), `${label}: missing skill path`)
+        }
+      }
+      await inspect("on open")
+      // Native setters exercise React's input handlers without scrolling a field into view.
+      await evaluate(`((values) => {
+        document.querySelectorAll(".folder-editor input, .folder-editor textarea").forEach((field, i) => {
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, values[i])
+          field.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+      })(${JSON.stringify(values)})`)
+      await inspect("filled", values)
+      // A short viewport stands in for a keyboard that resizes the layout.
+      await evaluate(`document.querySelector(".folder-textarea").focus({ preventScroll: true })`)
+      await phone(width === 390 ? 360 : 390, 480)
+      await evaluate(`document.querySelector(".folder-editor button[type=submit]").scrollIntoView({ block: "center" })`)
+      await inspect("short viewport", values, true)
+      await evaluate(`document.querySelector(".folder-textarea").blur()`)
+      await phone(width)
+      await inspect("after resize", values)
+    }
 
-      // Edit view: .folder-textarea font-size >= 16px, no overflow.
+    for (const width of [390, 360]) {
+      await phone(width)
       await evaluate(`location.hash = "#folder/god%2FINSTRUCTIONS.md"`)
-      await waitPage(`edit textarea or file at ${width}px`, `Boolean(document.querySelector("textarea.folder-textarea") || [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Edit"))`)
-      await evaluate(`(() => {
-        if (!document.querySelector("textarea.folder-textarea")) {
-          const btn = [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Edit")
-          if (!btn) throw new Error("Edit button missing on phone")
-          btn.click()
-        }
-      })()`)
+      await waitPage(`Edit button at ${width}px`, `Boolean(document.querySelector(".folder-file-bar button.go"))`)
+      await evaluate(`document.querySelector(".folder-file-bar button.go").click()`)
       await waitPage(`folder edit textarea at ${width}px`, `Boolean(document.querySelector("textarea.folder-textarea"))`)
-      const editCheck = await evaluate<{ fontSize: number; overflow: number }>(`(() => {
-        const ta = document.querySelector("textarea.folder-textarea")
-        return {
-          fontSize: parseFloat(getComputedStyle(ta).fontSize),
-          overflow: document.documentElement.scrollWidth - window.innerWidth,
-        }
-      })()`)
-      need(editCheck.fontSize >= 16, `Edit .folder-textarea font-size at ${width}px must be >= 16px, got ${editCheck.fontSize}px`)
-      need(editCheck.overflow <= 0, `Edit view overflows horizontally at ${width}px by ${editCheck.overflow}px`)
+      await checkEditor("Edit", width)
 
       // Cancel Edit -> open History -> expand first entry -> check .folder-seg-tabs buttons >= 44px.
       await evaluate(`(() => {
@@ -664,18 +715,8 @@ fi
         btn.click()
       })()`)
       await waitPage(`New skill textarea at ${width}px`, `Boolean(document.querySelector("textarea.folder-textarea"))`)
-      const newSkillCheck = await evaluate<{ fontSize: number; minInputFont: number; overflow: number }>(`(() => {
-        const ta = document.querySelector("textarea.folder-textarea")
-        const inputs = [...document.querySelectorAll(".folder-editor input")]
-        return {
-          fontSize: parseFloat(getComputedStyle(ta).fontSize),
-          minInputFont: Math.min(...inputs.map(i => parseFloat(getComputedStyle(i).fontSize))),
-          overflow: document.documentElement.scrollWidth - window.innerWidth,
-        }
-      })()`)
-      need(newSkillCheck.fontSize >= 16, `New skill .folder-textarea font-size at ${width}px must be >= 16px, got ${newSkillCheck.fontSize}px`)
-      need(newSkillCheck.minInputFont >= 16, `New skill inputs font-size at ${width}px must be >= 16px, got ${newSkillCheck.minInputFont}px`)
-      need(newSkillCheck.overflow <= 0, `New skill view overflows horizontally at ${width}px by ${newSkillCheck.overflow}px`)
+      await checkEditor("New skill", width)
+      await evaluate(`document.querySelector(".folder-editor > .orders button[type=button]").click()`)
 
       // Chat view: SavedLine link and .md-quest-ref card >= 44px tall, no overflow.
       await evaluate(`location.hash = "#w/p-folder-test/chat"`)

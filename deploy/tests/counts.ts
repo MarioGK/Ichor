@@ -15,12 +15,13 @@ import type { Leader, Message, Project, Quest, Routine, Server, Task, User } fro
 import * as AtlasMod from "../../src/web/atlas/index.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
+import { resolveView } from "../../src/web/atlas/route.ts"
 import { AtlasSheetView, type CitadelOverview } from "../../src/web/atlas/sheet.tsx"
 import * as BoardMod from "../../src/web/game/board.tsx"
 import { collectGoldItems, GodHead, NeedsBar } from "../../src/web/game/chat.tsx"
 import { serverGlance } from "../../src/web/game/glance.ts"
 import { HistoryPage, HistoryTable } from "../../src/web/game/history.tsx"
-import { Menu } from "../../src/web/game/menu.tsx"
+import { Menu, PhoneBar } from "../../src/web/game/menu.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { Servers } from "../../src/web/game/servers.tsx"
 import { loadAllBeings } from "../../src/web/game/sigil/being.ts"
@@ -1408,9 +1409,76 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
   need(vc.needsYou === 0 && vc.running === 0 && vc.waiting === 0 && vc.agentsCount === 0, "Archived workspace must have 0 counts everywhere")
 }
 
+function checkBadge(button: string, className: string, expected: number, where: string) {
+  need(button, `Missing ${where}`)
+  const badge = extractByClass(button, className)
+  if (!expected) {
+    need(!badge, `${where} should have no badge, got ${badge}`)
+    return
+  }
+  const label = expected === 1 ? "1 needs you" : `${expected} need you`
+  need(stripTags(badge) === String(expected) && badge.includes('data-tone="you"') && badge.includes(`aria-label="${label}"`),
+    `${where} expected gold ${label}, got ${badge}`)
+}
+
+function checkTabs(state: State, path: string, project: Project | undefined, gods: number, quests: number) {
+  const route = parseRoute(path)
+  const { view } = resolveView({
+    route, project, seen: true, lastViews: new Map(),
+    guest: state.me?.role === "guest", member: state.me?.role === "member",
+    world: state.project.filter(p => !p.archived).length > 1,
+  })
+  const html = renderToStaticMarkup(createElement(PhoneBar, { route, view, project, live: state, tasks: state.task }))
+  for (const [tab, expected] of [["Gods", gods], ["Quests", quests]] as const) {
+    checkBadge(extractButtonsContaining(html, `>${tab}<`), "mn-ptab-badge", expected, `${path || "home"} (${view}) ${tab}`)
+  }
+}
+
+function checkGodRow(state: State, project: Project, expected: number, more: number) {
+  const html = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: state, tasks: state.task, now: NOW }))
+  const row = extractButtonsContaining(html, `data-god="${project.id}"`)
+  checkBadge(row, "mn-badge", expected, project.name)
+  const line = stripTags(extractByClass(row, "mn-row-line"))
+  const counts = stripTags(extractByClass(row, "mn-row-counts"))
+  const label = expected === 1 ? "1 needs you" : `${expected} need you`
+  need((counts || line) === label, `${project.name} expected visible "${label}", got "${line}" / "${counts}"`)
+  need(more ? line.endsWith(`, and ${more} more`) : !line.includes(" more"), `${project.name} wrong remainder: ${line}`)
+}
+
+{
+  const question = live.message.find(m => m.id === "m-l-question")!
+  const lone: State = { ...live, project: [lantern], message: [question], quest: [], task: [], routine: [] }
+  checkTabs(lone, "w/lantern", lantern, 0, 1)
+  checkTabs(lone, "", lantern, 0, 1)
+  checkGodRow(lone, lantern, 1, 0)
+
+  const local: State = {
+    ...lone,
+    message: [question, { ...question, id: "second", text: "Keep the footer?", at: ago(3) }],
+    quest: lanternQuests.filter(q => q.id === "q-l-asking"),
+  }
+  const both: State = {
+    ...local,
+    project: [lantern, forge],
+    message: [...local.message, { ...question, id: "forge-question", project: forge.id, text: "Include tax?" }],
+    quest: [...local.quest, ...forgeQuests.filter(q => q.id === "q-f-ask")],
+  }
+  for (const path of ["w/lantern", "w/lantern/chat", "w/lantern/board", "w/lantern/quest/q-l-asking"]) {
+    checkTabs(local, path, lantern, 0, 3)
+    checkTabs(both, path, lantern, 2, 3)
+  }
+  checkTabs(both, "w/forge", forge, 3, 2)
+  for (const path of ["", "menu", "servers"]) checkTabs(both, path, lantern, 5, 3)
+  checkTabs({ ...both, quest: [], message: [question] }, "w/forge", forge, 1, 0)
+  checkGodRow(local, lantern, 3, 2)
+  checkGodRow(both, lantern, 3, 2)
+  checkGodRow(both, forge, 2, 1)
+}
+
 // Money need: counts ONLY in All Gods (not on any single God), shown in Start page Needs you with gold button to #servers
 {
   const moneyFx = makeFixture(true)
+  checkTabs(moneyFx.live, "w/lantern", lantern, 2, 6)
   const mc = liveCounts(moneyFx.live, moneyFx.tasks, NOW)
   need(mc.hasMoney === true, "Money need must set hasMoney")
   need(mc.all.needsYou === EXPECTED.all.needs + 1, `Money need must increment All Gods needsYou to ${EXPECTED.all.needs + 1}, got ${mc.all.needsYou}`)
@@ -1453,6 +1521,7 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
     quest: memberQuests,
     message: lanternMsgs,
   }
+  checkTabs(memberLive, "", lantern, 0, 2)
   const mc = liveCounts(memberLive, tasks, NOW)
   const mScope = mc.forProject(lantern.id)
   const mNeeds = liveNeeds(memberLive)
@@ -1645,6 +1714,7 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
 // Guest privacy: never sees needsYou, agents, servers, or models; Board keeps "For owner"
 {
   const guestLive: State = { ...live, me: live.user[1] }
+  checkTabs(guestLive, "", undefined, 0, 0)
   const gc = counts({
     projects: guestLive.project,
     quests: guestLive.quest,
