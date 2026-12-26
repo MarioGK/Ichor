@@ -1,3 +1,4 @@
+import { recoveryTime } from "../recovery-time.ts"
 import type { Project, Routine, Schedule, ScheduleId } from "../types.ts"
 
 export const scheduleKinds = { memory: "tidy", learn: "improve", threads: "threads" } as const
@@ -42,9 +43,11 @@ export function scheduleStatus(
   }
 
   const result = latest && resultAt(latest) >= (schedule?.last ?? 0) ? latest : undefined
-  const retryAt = result?.state === "interrupted" && (result.restartAttempt ?? 0) < 3 && !running
-    ? result.retryAt : undefined
-  const summary = recovering ? undefined : result ? describe(result) : schedule?.said
-  const failed = !recovering && (result ? result.state === "failed" : !!summary?.startsWith("Failed"))
-  return { running, failed, workspaceWait, retryAt, summary, lastAt: result ? resultAt(result) : schedule?.last }
+  const retryAt = result && !running
+    ? recoveryTime(result, routines, schedule, byId.get(result.project)) : undefined
+  const pending = recovering || retryAt !== undefined
+  const summary = pending ? undefined : result ? describe(result) : schedule?.said
+  const failed = !pending && (result ? result.state === "failed" : !!summary?.startsWith("Failed"))
+  const retryReason = result?.state === "failed" ? result.why || "The last try did not finish." : interruptedReason
+  return { running, failed, workspaceWait, retryAt, retryReason, summary, lastAt: result ? resultAt(result) : schedule?.last }
 }

@@ -1,7 +1,7 @@
 import type { Routine, Schedule } from "../src/types.ts"
 
 // Seed an empty owner store for each picture. Times below are São Paulo local time.
-export function recoveryFixture(state: "waiting" | "failed" | "success" | "independent") {
+export function recoveryFixture(state: "waiting" | "queued" | "failed" | "success" | "independent") {
   const at = (hour: number, minute: number) => Date.UTC(2026, 11, 26, hour + 3, minute)
   const original = "Ichor was restarted before the agent began."
   const schedule: Schedule = {
@@ -27,6 +27,14 @@ export function recoveryFixture(state: "waiting" | "failed" | "success" | "indep
         changes: ["Cleared one finished thread."],
       }),
     })
+  }
+  if (state === "queued" || state === "independent") {
+    const second = routines.at(-1)!
+    second.state = "failed"
+    second.why = "Could not reach gamma."
+    delete second.retryAt
+    schedule.last = second.at
+    schedule.said = "Failed: Could not reach gamma."
   }
   if (state === "failed" || state === "success") {
     routines.push({
