@@ -3703,6 +3703,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   }, [guest, q?.id, summaryKey, needsFilesForPlace, hasLikelyChanges])
 
   return <>
+    <style>{questCss}</style>
     <QuestPageView
       q={q}
       questId={questId}
