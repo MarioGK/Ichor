@@ -143,13 +143,13 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
 
 // 2. Named dependencies inside the group never run together, free places unusable by group go to others, stuck blocker doesn't hold others forever.
 {
-  // 5 running (1 free place): marked q10 waits on running q1 -> q10 cannot use the place, so q6 gets it even though four plans touch the common path.
+  // 5 running (1 free place): marked q10 waits on running q1 -> q10 cannot use the place, so q6 gets it because it shares only infrastructure.
   const q1 = mkLine(1, { begun: true, liveAgent: true, files: ["src/shared.ts"] })
   const r2to5 = [2, 3, 4, 5].map(n => mkLine(n, { begun: true, liveAgent: true }))
-  const q6 = mkLine(6, { files: ["src/shared.ts"] })
-  const history = mkLine(7, { state: "delivered", files: ["src/shared.ts"] })
+  const q6 = mkLine(6, { files: ["src/shared.ts", "src/cart.ts"] })
+  const history = [11, 12, 13, 14].map(n => mkLine(n, { state: "delivered", files: ["src/shared.ts", `src/feature-${n}.ts`] }))
   const q10 = mkLine(10, { buildsOn: [1], files: ["src/shared.ts"], first: { at: NOW, with: [] } })
-  const dec1 = decideLine([q1, ...r2to5, q6, q10, history], { now: NOW, agentsFit: () => 1 })
+  const dec1 = decideLine([q1, ...r2to5, q6, q10, ...history], { now: NOW, agentsFit: () => 1 })
   eq(dec1.find(d => d.id === "q-10")?.action, "named", "marked quest 10 still waits behind running blocker 1")
   eq(dec1.find(d => d.id === "q-6")?.action, "admit", "free place goes to q6 when sharing only a common file")
 

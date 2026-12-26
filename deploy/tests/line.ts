@@ -54,12 +54,26 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
 
   const opts = { now: NOW, agentsFit: () => 9 }
   const active = mk(1, { begun: true, liveAgent: true, files: ["src/types.ts", "./src/cart/", "README.md"] })
-  const history = [2, 3].map(n => mk(n, { state: "delivered", files: ["src/types.ts"] }))
+  const history = [6, 7, 8, 9].map(n => mk(n, { state: "delivered", files: ["src/types.ts", `src/feature-${n}.ts`] }))
   const common = mk(4, { files: ["src/types.ts", "README.md"] })
   eq(decideLine([active, ...history, common], opts)[0]?.action, "admit", "common and ignored paths stay parallel")
+  eq(decideLine([{ ...active, files: ["src/types.ts"] }, ...history, common], opts)[0]?.action, "files", "even a common path stays exclusive when it is the whole job")
   const cart = mk(5, { files: ["src/cart/checkout.ts"], anyway: true })
   eq(decideLine([active, cart], opts)[0]?.action, "files", "Start anyway cannot bypass an active writer")
   eq(decideLine([active, { ...cart, project: "elsewhere" }], opts)[0]?.action, "admit", "paths belong to their project")
+
+  const checkout = { files: ["checkout.ts"], tasks: 1 }
+  const writer = mk(1, { ...checkout, begun: true, liveAgent: true })
+  const marked = mk(2, { ...checkout, first: { at: NOW, with: [] } })
+  const waiting = [marked, mk(3, checkout), mk(4, checkout)]
+  eq(decideLine([writer, ...waiting], opts).map(d => d.action).join(), "files,files,files", "three requests cannot make checkout common")
+  const paused = mk(1, { ...writer, state: "paused" })
+  eq(decideLine([paused, marked], opts)[0]?.action, "files", "Pause keeps the active writer's reservation")
+  eq(decideLine([{ ...paused, liveAgent: false }, ...waiting], opts).map(d => d.action).join(), "admit,files,files", "only the mark starts after the writer finishes")
+  const resume = { ...writer, liveAgent: false, resuming: true }
+  const next = { ...marked, begun: true, liveAgent: true }
+  eq(decideLine([resume, next], opts)[0]?.action, "files", "Resume waits for the new writer")
+  eq(decideLine([resume, mk(3, checkout)], opts).map(d => d.action).join(), "admit,files", "Resume reclaims the file before another start")
 
   // A quest that names another waits for it, also when that one is stuck, but not once it is on the main branch.
   const named = mk(2, { buildsOn: [1], files: ["src/y.ts"] })

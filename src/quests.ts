@@ -15,7 +15,7 @@ import { scoutFiles } from "./history.ts"
 import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
 import { canRun } from "./catalog.ts"
-import { decideLine, type LineQuest } from "./line.ts"
+import { decideLine, isActiveState, type LineQuest } from "./line.ts"
 import { bringFiles } from "./files.ts"
 import { allow, clearLimits, LIMIT, limitHit, noServer, pick, spent, type Wait } from "./models.ts"
 import { angelRoom, pictures, taskRoom } from "./proof.ts"
@@ -94,6 +94,7 @@ export type Kept = Quest & {
   short?: { judged: string; by?: Run; tries?: number; checks?: number; commit?: string; files?: { shared: string[]; quest: string[]; main: string[] } }
   /** When this quest was admitted to start working. */
   began?: number
+  resuming?: boolean
   /** Untouched quest branch must be brought to newest main before the first task starts. */
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
@@ -1001,7 +1002,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     dropWaits()
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
-    set({ state: "stopped", before: undefined, behind: undefined, behindStuck: undefined, resetBranch: undefined, help: undefined, advice: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
+    set({ state: "stopped", before: undefined, resuming: undefined, behind: undefined, behindStuck: undefined, resetBranch: undefined, help: undefined, advice: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
   } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) set({ state: "paused", before: q.state }, { what: "paused" })
   else if (what === "resume" && q.state === "paused") {
     clearLimits(); dropWaits()
@@ -1010,7 +1011,10 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       : target === "judging" && !q.judge ? [{ what: "step", step: "join" }]
       : target === "pushing" ? [{ what: "step", step: "send" }]
       : []
-    set({ state: target, before: undefined, why: undefined }, ...closeWait(q), { what: "resumed" }, ...nextStep)
+    const tasks = tasksOf(q)
+    const resuming = isActiveState({ state: target, replanned: !!q.replanned })
+      && (q.began !== undefined || hasBegun(q, tasks)) && !hasLiveAgent(q, tasks)
+    set({ state: target, resuming: resuming || undefined, before: undefined, why: undefined }, ...closeWait(q), { what: "resumed" }, ...nextStep)
   }
   else if (what === "again" && (q.state === "stuck" || q.state === "stopped")) {
     clearQuestHelp(q.id)
@@ -1275,7 +1279,9 @@ const hasBegun = (q: Quest, tasks = tasksOf(q)) =>
   || (q.events ?? []).some(e => e.what === "begun" || e.what === "done")
 const hasLiveAgent = (q: Quest, tasks: Task[]) =>
   !!(q.leader && !q.leader.ended) || !!(q.judge && !q.judge.ended)
-  || tasks.some(t => t.state === "running" && ((!!t.run && !t.run.ended) || (!!t.check && !t.check.ended)))
+  || tasks.some(t => q.state === "paused"
+    ? t.state === "running" || busy.has(`task ${t.id}`)
+    : t.state === "running" && ((!!t.run && !t.run.ended) || (!!t.check && !t.check.ended)))
 
 function buildOnBlockers(q: Quest, opts: { afterOnly?: boolean } = {}): Quest[] {
   const fromWords = opts.afterOnly ? [] : buildsOnNumbers(q)
@@ -1319,6 +1325,7 @@ function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<st
       hard: q.plan?.hard,
       begun,
       liveAgent: begun && hasLiveAgent(q, tasks),
+      resuming: q.resuming,
       replanned: !!q.replanned,
       anyway: q.anyway,
       behind: q.behind,
@@ -1384,8 +1391,10 @@ function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> } {
   })
   for (const d of decisions) {
     const q = fresh(byId.get(d.id)!)
-    if (!q || q.state !== "working" || q.began !== undefined) continue
-    if (d.action === "admit") {
+    if (!q || (!q.resuming && (q.state !== "working" || q.began !== undefined))) continue
+    if (d.action === "admit" && q.resuming) {
+      move(q, { resuming: undefined, behind: undefined, behindStuck: undefined, why: undefined }, ...closeWait(q))
+    } else if (d.action === "admit") {
       const needsReset = !!(q.behind?.length || q.resetBranch || q.moved)
       move(q, {
         began: now,
@@ -3355,7 +3364,7 @@ function keepHour(p: Project, q: Kept): boolean {
 async function step(q: Kept) {
   const p = get("project", q.project)
   if (!p) return stuck(q, "The workspace is gone.", "error")
-  if (p.archived) return
+  if (p.archived || q.resuming) return
   if (keepHour(p, q)) return
   if (q.state === "posted") return void claim(p, q)
   if (q.state === "planning") return planning(p, q)

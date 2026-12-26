@@ -29,6 +29,8 @@ export type LineQuest = {
   begun: boolean
   /** True when the quest currently has at least one live agent (leader, judge, task run or check). */
   liveAgent?: boolean
+  /** Already started, but must reclaim its files after Pause. */
+  resuming?: boolean
   replanned?: boolean
   anyway?: boolean
   behind?: number[]
@@ -60,11 +62,11 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
   return !q.anyway && !!(q.behind?.length)
 }
 
-/** Whether a quest really works right now: begun, in an active state, not archived, and not itself held. */
+/** Pause lets an existing writer finish before releasing its files. */
 export function reallyWorking(
-  q: Pick<LineQuest, "state" | "replanned" | "begun" | "anyway" | "behind" | "archived">,
+  q: Pick<LineQuest, "state" | "replanned" | "begun" | "liveAgent" | "resuming" | "anyway" | "behind" | "archived">,
 ): boolean {
-  return !q.archived && q.begun && isActiveState(q) && !isHeld(q)
+  return !q.archived && q.begun && (q.state === "paused" ? !!q.liveAgent : !q.resuming && isActiveState(q) && !isHeld(q))
 }
 
 /** Whether another quest may begin. Only memory counts: `agentsFit` more agents fit, and quests that have just begun take one each. */
@@ -104,13 +106,13 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
     .sort((a, b) => a.n - b.n)
 }
 
-/** Count common paths in open plans, filling a sample of twelve with recent finished plans. */
+/** Only the last twelve delivered plans establish common paths. */
 function fileConflicts(quests: readonly LineQuest[]) {
   const paths = new Map<LineQuest, string[]>()
   const files = (q: LineQuest) => {
     let list = paths.get(q)
     if (!list) {
-      list = (q.files ?? []).map(cleanPath).filter(f => f && f !== "." && !IGNORED_PATH.test(f))
+      list = [...new Set((q.files ?? []).map(cleanPath).filter(f => f && f !== "." && !IGNORED_PATH.test(f)))]
       paths.set(q, list)
     }
     return list
@@ -127,13 +129,9 @@ function fileConflicts(quests: readonly LineQuest[]) {
     if (known !== undefined) return known
     let sample = samples.get(project)
     if (!sample) {
-      const plans = quests.filter(q => q.project === project && files(q).length)
-      sample = plans.filter(q => !isEnded(q.state)).map(files)
-      if (sample.length < 12) {
-        const recent = plans.filter(q => isEnded(q.state))
-          .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
-        sample.push(...recent.slice(0, 12 - sample.length).map(files))
-      }
+      sample = quests.filter(q => q.project === project && q.state === "delivered" && files(q).length)
+        .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+        .slice(0, 12).map(files)
       samples.set(project, sample)
     }
     const count = sample.filter(plan => plan.some(f => touches(f, path))).length
@@ -141,8 +139,12 @@ function fileConflicts(quests: readonly LineQuest[]) {
     cached.set(path, result)
     return result
   }
-  return (q: LineQuest, other: LineQuest) => q.project === other.project
-    && files(q).some(a => files(other).some(b => touches(a, b) && !common(q.project, covers(a, b) ? b : a)))
+  return (q: LineQuest, other: LineQuest) => {
+    if (q.project !== other.project) return false
+    const left = files(q), right = files(other)
+    if (left.length === 1 && right.length === 1) return touches(left[0]!, right[0]!)
+    return left.some(a => right.some(b => touches(a, b) && !common(q.project, covers(a, b) ? b : a)))
+  }
 }
 
 /** Reserve special files in priority order, including dependencies and starts in this pass. */
@@ -151,7 +153,8 @@ export function decideLine(
   opts: { now: number; agentsFit: (project: string) => number },
 ): LineDecision[] {
   const rawCandidates = allQuests.filter(q => !q.archived && q.state === "working" && !q.begun && q.tasks > 0)
-  if (!rawCandidates.length) return []
+  const resumes = allQuests.filter(q => !q.archived && q.resuming && isActiveState(q))
+  if (!rawCandidates.length && !resumes.length) return []
   const group = firstGroup(allQuests)
   const cmp = (a: LineQuest, b: LineQuest) => compareLine(a, b, opts.now)
   const inGroup = group.groupIds.size
@@ -162,6 +165,16 @@ export function decideLine(
 
   const reserved = allQuests.filter(reallyWorking)
   const conflicts = fileConflicts(allQuests)
+  const decisions: LineDecision[] = []
+  // Reclaim files before new starts, without restarting a partially built branch.
+  for (const q of resumes) {
+    const blockers = reserved.filter(o => conflicts(q, o)).map(o => o.n).sort((a, b) => a - b)
+    if (blockers.length) decisions.push({ id: q.id, action: "files", blockers })
+    else {
+      reserved.push(q)
+      decisions.push({ id: q.id, action: "admit" })
+    }
+  }
   let starting = reserved.filter(o => !o.liveAgent && (o.state === "working" || o.state === "judging")).length
 
   const fitCache = new Map<string, number>()
@@ -170,8 +183,6 @@ export function decideLine(
     if (f === undefined) { f = opts.agentsFit(project); fitCache.set(project, f) }
     return f
   }
-
-  const decisions: LineDecision[] = []
 
   for (const q of candidates) {
     const named = q.anyway ? [] : namedBlockers(q, allQuests)
