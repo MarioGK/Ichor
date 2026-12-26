@@ -37,37 +37,18 @@ export function todoWakeId(todoId: string, occasion: string): string {
 // Keep symbols and combining marks, including emoji, distinct.
 const normTodo = (s: string) => s.normalize("NFC").toLowerCase().replace(/[\p{P}\s]+/gu, " ").trim()
 
-// Compare complete toggle instructions. Keep every qualifier with its target,
-// including states like "open" and possessives like "my".
-function toggleKey(text: string): string | undefined {
-  const actions: string[] = []
-  const targets = new Set<string>()
-  for (const part of text.split(/\s+(?:and|plus)\s+/iu)) {
-    if (part.match(/\bturn\s+(?:on|off)\b/giu)?.length !== 1) return undefined
-    // Move only a leading qualifier, never a preceding complete instruction.
-    const intro = part.trim().match(/^((?:for|at|in|on)\s+[^,]+),\s*(.+)$/iu)
-    const action = normTodo(intro ? intro[2]! + " " + intro[1]! : part)
-    const match = action.match(/^(?:do not )?turn (?:on|off) (.+)$/u)
-    // Reversing two actions on the same target can change the final state.
-    if (!match || targets.has(match[1]!)) return undefined
-    targets.add(match[1]!)
-    actions.push(action)
-  }
-  return JSON.stringify(actions.sort())
-}
-
 export function sameTodo(a: string, b: string): boolean {
-  const key = normTodo(a)
-  if (!key) return a === b
-  if (key === normTodo(b)) return true
-  const toggles = toggleKey(a)
-  return toggles !== undefined && toggles === toggleKey(b)
+  return normTodo(a) === normTodo(b)
 }
 
 // --- Order & store helpers ---
 
 function projectTodos(projectId: string): Todo[] {
   return all("todo").filter(t => t.project === projectId)
+}
+
+function openMatchFor(todos: Todo[], text: string, excludeId?: string): Todo | undefined {
+  return todos.find(t => t.state === "open" && t.id !== excludeId && sameTodo(t.text, text))
 }
 
 function lowestOpenOrder(projectId: string, excludeId?: string): number {
@@ -531,19 +512,17 @@ function cleanGodTodoText(raw: unknown): string | undefined {
 
 function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
   if (typeof rawId !== "string") return undefined
-  const trimmed = rawId.trim().replace(/^\[|\]$/g, "").trim()
+  const trimmed = rawId.trim().replace(/^\[([^\[\]]+)\]$/, "$1").trim()
   if (!trimmed) return undefined
   const direct = get("todo", trimmed)
-  if (direct && direct.project === projectId) return direct
-  const todos = projectTodos(projectId)
-  const low = trimmed.toLowerCase()
-  const byExactTag = todos.find(t => t.state === "open" && todoTag(t.id).toLowerCase() === low)
-    ?? todos.find(t => todoTag(t.id).toLowerCase() === low)
-  if (byExactTag) return byExactTag
-  const hex = trimmed.replace(/[^0-9a-f]/gi, "").slice(-6).toLowerCase()
-  if (hex.length < 4) return undefined
-  return todos.find(t => t.state === "open" && todoTag(t.id).toLowerCase() === hex)
-    ?? todos.find(t => todoTag(t.id).toLowerCase() === hex)
+  if (direct) return direct.project === projectId ? direct : undefined
+  // Only the complete short tag shown in the prompt can stand in for an id.
+  if (trimmed.length !== 6) return undefined
+  const tag = trimmed.toLowerCase()
+  const matches = projectTodos(projectId).filter(t => todoTag(t.id).toLowerCase() === tag)
+  const open = matches.filter(t => t.state === "open")
+  if (open.length) return open.length === 1 ? open[0] : undefined
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 function recordTodoMissed(projectId: string, text: string, firstNoteId: string, idx: number) {
@@ -598,7 +577,8 @@ export function applyGodTodos(
 
   for (const { x, idx } of ordered) {
     if (!x || typeof x !== "object" || Array.isArray(x)) continue
-    const rawId = typeof x.id === "string" ? x.id.trim() : ""
+    if (x.id !== undefined && typeof x.id !== "string") continue
+    const rawId = x.id?.trim()
     const action = typeof x.do === "string" ? x.do.trim().toLowerCase() : ""
     const parsedText = x.text !== undefined ? cleanGodTodoText(x.text) : undefined
     const parsedWhen = parseGodWhen(x.when, p, { tz, now, newQuests: opts.newQuests })
@@ -640,6 +620,7 @@ export function applyGodTodos(
 
       // `keep` or edit (text and/or when).
       const nextText = parsedText ?? existing.text
+      if (nextText !== existing.text && openMatchFor(projectTodos(p.id), nextText, existing.id)) continue
       let nextWhen = parsedWhen.specified ? parsedWhen.when : existing.when
       // If `keep` without a new `when` on a due item, clear the fired `when` so it does not re-trigger immediately.
       if (action === "keep" && !parsedWhen.specified && existing.due) {
@@ -682,7 +663,7 @@ export function applyGodTodos(
       : (opts.inWakeTurn ? (wakeParent?.from ?? opts.firstNote.id) : opts.firstNote.id)
 
     const todosNow = projectTodos(p.id)
-    const openMatch = todosNow.find(t => t.state === "open" && sameTodo(t.text, parsedText))
+    const openMatch = openMatchFor(todosNow, parsedText)
 
     if (action === "done" || action === "drop") {
       if (!openMatch) continue
@@ -850,9 +831,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
     const reopening = old.state !== "open" && nextState === "open"
     const renaming = nextText !== old.text
     if (nextState === "open" && (renaming || reopening)) {
-      const conflict = projectTodos(old.project).find(
-        t => t.id !== old.id && t.state === "open" && sameTodo(t.text, nextText),
-      )
+      const conflict = openMatchFor(projectTodos(old.project), nextText, old.id)
       if (conflict) return no(`An open to-do already covers this: "${conflict.text}".`)
     }
     if (reopening) {
@@ -937,7 +916,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
   const when = x.when === undefined || x.when === null ? undefined : parseOwnerWhen(x.when, p.id, now)
 
   const todosNow = projectTodos(p.id)
-  const existing = todosNow.find(t => t.state === "open" && sameTodo(t.text, text))
+  const existing = openMatchFor(todosNow, text)
   if (existing) {
     const nextWhen = x.when !== undefined ? when : existing.when
     const resched = x.when !== undefined && !sameWhen(nextWhen, existing.when)

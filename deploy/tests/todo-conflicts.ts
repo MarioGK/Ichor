@@ -1,7 +1,4 @@
-/**
- * Focused regression tests for owner to-do conflict checks (rename & reopen)
- * and opposing-instruction distinction in sameTodo and stored additions.
- */
+/** Store regressions for to-do identity, schedules and conflicting edits. */
 import { mkdtempSync, rmSync } from "node:fs"
 
 const failures: string[] = []
@@ -127,7 +124,7 @@ try {
   })
 
   section("conflicting rename (normalized match + clear schedule + top)", () => {
-    const p = mkProject("p-rename-normalized", "RenameFuzzy")
+    const p = mkProject("p-rename-normalized", "RenameNormalized")
     const tA = todos.setOwnerTodo({ project: p.id, text: "Check billing invoices", when: { at: T0 + 2 * HOUR } }, T0)
     const tB = todos.setOwnerTodo({ project: p.id, text: "Audit webhook retries", when: { at: T0 + 3 * HOUR } }, T0 + 1_000)
 
@@ -252,59 +249,15 @@ try {
     check(!todos.sameTodo("Check 📙", "Check 📘"), "symbols are meaningful")
   })
 
-  // --- 5. Opposite instructions through stored additions (owner & God) and rename ---
-  section("opposite instructions through stored owner and God additions", () => {
-    const pOwn = mkProject("p-opp-own", "OppOwn")
-    const tOn = todos.setOwnerTodo({ project: pOwn.id, text: "Turn backups on", when: { at: T0 + 2 * HOUR } }, T0)
-    const tOff = todos.setOwnerTodo({ project: pOwn.id, text: "Turn backups off", when: { at: T0 + 3 * HOUR } }, T0 + 1_000)
-    check(tOff.id !== tOn.id, "adding opposite instruction (on -> off) must create a separate todo")
-    eq(wsTodos(pOwn.id).filter(t => t.state === "open").length, 2, "both turn backups on and off stay open")
-    eq(store.get("todo", tOn.id)?.text, "Turn backups on", "original turn backups on text preserved")
-    eq(store.get("todo", tOff.id)?.text, "Turn backups off", "new turn backups off text stored")
-
-    const tOff2 = todos.setOwnerTodo({ project: pOwn.id, text: "Turn off alerts" }, T0 + 2_000)
-    const tOn2 = todos.setOwnerTodo({ project: pOwn.id, text: "Turn on alerts" }, T0 + 3_000)
-    check(tOn2.id !== tOff2.id, "adding opposite instruction (off -> on) must create a separate todo")
-    eq(wsTodos(pOwn.id).filter(t => t.state === "open").length, 4, "reverse-order opposite instructions both stored")
-
-    // Genuine duplicate add-and-update still updates the matching open item without touching its opposite.
-    const tOnUpdated = todos.setOwnerTodo({ project: pOwn.id, text: "turn backups ON!", when: { at: T0 + 4 * HOUR } }, T0 + 4_000)
-    eq(tOnUpdated.id, tOn.id, "genuine duplicate add updates existing open 'on' todo")
-    eq(wsTodos(pOwn.id).filter(t => t.state === "open").length, 4, "duplicate add does not create a fifth open todo")
-    eq(store.get("todo", tOff.id)?.text, "Turn backups off", "opposite 'off' todo untouched by updating 'on' todo")
-
-    // Renaming another item to the opposite of an existing open item succeeds.
-    todos.setOwnerTodo({ project: pOwn.id, text: "Turn debug logging on" }, T0 + 5_000)
-    const tSwap = todos.setOwnerTodo({ project: pOwn.id, text: "Temporary logging task" }, T0 + 6_000)
-    const tSwapped = todos.setOwnerTodo({ id: tSwap.id, text: "Turn debug logging off" }, T0 + 7_000)
-    eq(tSwapped.text, "Turn debug logging off", "renaming to opposite of an open item is allowed")
-
-    // God stored additions via applyGodTodos also keep opposite instructions separate while deduplicating genuine duplicates.
-    const pGod = mkProject("p-opp-god", "OppGod")
-    const m = god.wish(pGod, { text: "Schedule backup toggles.", by: owner.id, at: T0 })
-    todos.applyGodTodos(pGod, [
-      { text: "Turn on nightly backups" },
-      { text: "Turn off nightly backups" },
-    ], {
+  const apply = (p: Project, entries: unknown[]) => {
+    const m = god.wish(p, { text: "Update reminders.", by: owner.id, at: T0 })
+    return todos.applyGodTodos(p, entries, {
       notes: [m], firstNote: m, turnStarted: T0, inWakeTurn: false, newQuests: [], doneTodos: [], now: T0, tz: "UTC",
       noteOf: () => m,
     })
-    const openGod = wsTodos(pGod.id).filter(t => t.state === "open")
-    eq(openGod.length, 2, "applyGodTodos keeps opposite instructions as two distinct open todos")
+  }
 
-    todos.applyGodTodos(pGod, [
-      { id: openGod.find(t => t.text === "Turn on nightly backups")!.id, text: "Turn nightly backups on" },
-    ], {
-      notes: [m], firstNote: m, turnStarted: T0 + 1_000, inWakeTurn: false, newQuests: [], doneTodos: [], now: T0 + 1_000, tz: "UTC",
-      noteOf: () => m,
-    })
-    const openGodAfter = wsTodos(pGod.id).filter(t => t.state === "open")
-    eq(openGodAfter.length, 2, "an explicit id edits just the intended item")
-    check(openGodAfter.some(t => t.text === "Turn nightly backups on"), "explicit rename took effect")
-    check(openGodAfter.some(t => t.text === "Turn off nightly backups"), "applyGodTodos preserves opposite 'off' todo")
-  })
-
-  for (const [name, first, inverse, reordered] of [
+  for (const [name, ...texts] of [
     ["servers",
       "Turn on backups for server1 and turn off backups for server2",
       "Turn off backups for server1 and turn on backups for server2",
@@ -317,64 +270,69 @@ try {
       "Turn on backups for open accounts and turn off backups for closed accounts",
       "Turn off backups for open accounts and turn on backups for closed accounts",
       "Turn off backups for closed accounts and turn on backups for open accounts"],
-    ["owner",
-      "Turn on backups for my account and turn off backups for your account",
-      "Turn off backups for my account and turn on backups for your account",
-      "Turn off backups for your account and turn on backups for my account"],
-    ["intro",
-      "Turn on backups for staging and turn off backups for production",
-      "For staging, turn off backups and for production, turn on backups",
-      "For production, turn off backups and for staging, turn on backups"],
-    ["plus",
-      "Turn on nightly backups plus turn off alerts",
-      "Turn off nightly backups plus turn on alerts",
-      "Turn off alerts plus turn on nightly backups"],
-    ["negation",
-      "Turn on backup alerts and do not turn on security alerts",
-      "Do not turn on backup alerts and turn on security alerts",
-      "Do not turn on security alerts and turn on backup alerts"],
+    ["staging", "Turn on backups for staging", "For staging, turn on backups"],
+    ["backups", "Turn backups on", "Turn backups off"],
+    ["decimal", "Check 1.5", "Check 15"],
+    ["accent", "Rever café", "Rever cafe"],
+    ["script", "確認 東京", "確認 京都"],
   ] as const) {
-    section(`stored action targets: ${name}`, () => {
-      const { id: project } = mkProject(`p-actions-${name}`, name)
-      const add = (text: string, delay: number) =>
-        todos.setOwnerTodo({ project, text, when: { at: T0 + delay } }, T0)
-      const stored = (id: string, text: string, delay: number) => {
-        const saved = store.get("todo", id)
-        eq(saved?.text, text, `${name}: text for ${id}`)
-        deepEq(saved?.when, { at: T0 + delay }, `${name}: schedule for ${id}`)
-        eq(saved?.state, "open", `${name}: ${id} stays open`)
+    section(`different wording keeps its text and time: ${name}`, () => {
+      const own = mkProject(`p-owner-${name}`, name)
+      const other = mkProject(`p-god-${name}`, name)
+      const expected = texts.map((text, i) => ({ text, when: { at: T0 + (i + 1) * HOUR } }))
+      for (const item of expected) todos.setOwnerTodo({ project: own.id, ...item }, T0)
+      apply(other, texts.map((text, i) => ({ text, when: `2026-07-01 ${13 + i}:00` })))
+      for (const p of [own, other]) {
+        const rows = wsTodos(p.id).sort((a, b) => a.order - b.order)
+        deepEq(rows.map(({ text, when }) => ({ text, when })), expected, p.id)
+        check(rows.every(t => t.state === "open"), `${p.id}: all reminders stay open`)
       }
-      const a = add(first, 60_000)
-      const b = add(inverse, 120_000)
-      check(a.id !== b.id, `${name}: inverse must have its own ID`)
-      stored(a.id, first, 60_000)
-      stored(b.id, inverse, 120_000)
-
-      eq(add(reordered, 180_000).id, a.id, `${name}: reordered duplicate reuses first ID`)
-      eq(wsTodos(project).length, 2, `${name}: only two reminders stored`)
-      stored(a.id, reordered, 180_000)
-      stored(b.id, inverse, 120_000)
     })
   }
 
-  section("introductory qualifier matches on rename and add", () => {
-    check(!todos.sameTodo("Turn on backups and turn off backups", "Turn off backups and turn on backups"),
-      "action order matters for the same target")
-    check(!todos.sameTodo("Turn on backups for my account", "For your account, turn on backups"),
-      "moving a qualifier cannot change the owner")
+  section("reordered wording is allowed on rename and reopen", () => {
     const { id: project } = mkProject("p-staging", "Staging")
-    const first = todos.setOwnerTodo({ project, text: "Turn on backups for staging", when: { at: T0 + 60_000 } }, T0)
-    const other = todos.setOwnerTodo({ project, text: "Review invoices" }, T0)
+    const first = todos.setOwnerTodo({ project, text: "Turn on backups for staging", when: { at: T0 + HOUR } }, T0)
+    const other = todos.setOwnerTodo({ project, text: "Review invoices", when: { at: T0 + 2 * HOUR } }, T0)
     const text = "For staging, turn on backups"
-    const before = snap(wsTodos(project))
-    throwsError(() => todos.setOwnerTodo({ id: other.id, text }, T0), "reject duplicate staging rename")
-    deepEq(wsTodos(project), before, "rejected staging rename preserves both items")
+    const renamed = todos.setOwnerTodo({ id: other.id, text }, T0)
+    eq(renamed.text, text, "rename keeps the new wording")
+    todos.setOwnerTodo({ id: other.id, state: "done" }, T0)
+    const reopened = todos.setOwnerTodo({ id: other.id, state: "open" }, T0)
+    eq(reopened.state, "open", "reordered reminder can reopen")
+    deepEq(reopened.when, other.when, "reopening keeps its own schedule")
+    deepEq(store.get("todo", first.id), first, "original reminder untouched")
+  })
 
-    const when = { at: T0 + 120_000 }
-    eq(todos.setOwnerTodo({ project, text, when }, T0).id, first.id, "staging add reuses the original ID")
-    eq(wsTodos(project).length, 2, "no extra staging item")
-    eq(store.get("todo", first.id)?.text, text, "staging wording updated")
-    deepEq(store.get("todo", first.id)?.when, when, "staging schedule updated")
+  section("folded text or an existing id updates one reminder", () => {
+    const p = mkProject("p-identity", "Identity")
+    const original = todos.setOwnerTodo({ project: p.id, text: "Olá, João!", when: { at: T0 + HOUR } }, T0)
+    const again = todos.setOwnerTodo({ project: p.id, text: "  OLÁ   JOÃO " }, T0)
+    eq(again.id, original.id, "owner reuses the id")
+    deepEq(again.when, original.when, "omitted time preserves schedule")
+    apply(p, [{ text: "olá—joão", when: "2026-07-01 14:00" }])
+    eq(wsTodos(p.id).length, 1, "God reuses the same reminder")
+    deepEq(store.get("todo", original.id)?.when, { at: T0 + 2 * HOUR }, "explicit time replaces schedule")
+
+    const tag = todos.todoTag(original.id)
+    const before = snap(wsTodos(p.id))
+    apply(p, [
+      { id: "missing-" + tag, text: "Wrong reminder", when: "now" },
+      { id: "unknown", text: "olá joão", when: "now" },
+      { id: 123, text: "olá joão", when: "now" },
+    ])
+    deepEq(wsTodos(p.id), before, "invalid ids cannot fall back to a tag or equal text")
+
+    apply(p, [{ id: original.id, text: "Call João" }])
+    eq(store.get("todo", original.id)?.text, "Call João", "full id allows new wording")
+    apply(p, [{ id: `[${tag}]`, text: "Email João" }])
+    eq(store.get("todo", original.id)?.text, "Email João", "prompt tag identifies the same reminder")
+    eq(wsTodos(p.id).length, 1, "named edits keep one record")
+
+    todos.setOwnerTodo({ project: p.id, text: "Call João", when: { at: T0 + HOUR } }, T0)
+    const both = snap(wsTodos(p.id))
+    apply(p, [{ id: original.id, text: "CALL, João!", when: "now" }])
+    deepEq(wsTodos(p.id), both, "conflicting God rename preserves both records and times")
   })
 
   // --- 6. Successful nonconflicting controls & open limit ---
