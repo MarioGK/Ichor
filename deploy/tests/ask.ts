@@ -316,8 +316,34 @@ try {
     "Should we support an authenticator app?",
     "Should I write code for an authenticator app?",
     "Which 6-digit hex code should we use?",
+    "Should the password reset link expire after 15 minutes or one hour?",
+    "Should we require an API key for this endpoint?",
+    "Should we hash passwords with Argon2 or bcrypt?",
+    "How long should access tokens stay valid?",
+    "Should session cookies be HttpOnly and SameSite=Lax?",
+    "Should we support GitHub PATs or OAuth tokens?",
+    "Should we add 2FA recovery codes to user settings?",
+    "Should we show a 12-word recovery phrase during wallet onboarding?",
+    "What is the minimum password length?",
+    "What is the password reset link expiration?",
+    "What header name should we use for the API key?",
+    "Does this endpoint require an API key?",
+    "¿Debería el enlace de restablecimiento de contraseña expirar en 15 minutos?",
+    "Devemos exigir uma chave de API neste endpoint?",
   ]) {
     need(!asksForSecret(text), `not a request for a credential: ${text}`)
+  }
+  for (const [question, choices] of [
+    ["Should the password reset link expire after 15 minutes or one hour?", ["15 minutes", "One hour"]],
+    ["Should we require an API key for this endpoint?", ["Yes", "No"]],
+    ["Which auth method should this endpoint use?", ["Require an API key", "Use session cookies", "Allow public access"]],
+  ] as const) {
+    const pOrd = parseAsk({ ask: [{ question, choices: [...choices] }], about: "other" })
+    need(pOrd && !pOrd.secret && pOrd.about === "other", `ordinary policy decision must not become secret: ${question}`)
+    eq(JSON.stringify(pOrd.parts[0]!.choices), JSON.stringify([...choices]), `ordinary policy choices must be preserved: ${question}`)
+    const pFlag = parseAsk({ ask: [{ question, choices: [...choices] }], about: "keys" })
+    need(pFlag && pFlag.secret === true && pFlag.about === "keys", `explicit about:keys flag must still protect: ${question}`)
+    eq(JSON.stringify(pFlag.parts[0]!.choices), JSON.stringify([...SECRET_CHOICES]), `explicit about:keys replaces choices: ${question}`)
   }
   for (const text of ["Your Stripe Ｋｅｙ?", "Your API k\u200bey?", "ＰＡＳＳＷＯＲＤ?"]) {
     need(asksForSecret(text), "typography must not bypass the settings-only answer boundary")
@@ -935,6 +961,30 @@ process.exit(1)
       })
       eq(answerQuestion(pinNormal.q.id, "q-pin-sidebar-q1", "Yes", "owner").ok, true, "pinning verb question must accept Yes")
       eq(store.get("quest", pinNormal.q.id)?.questions?.[0]?.answer, "Yes", "pinning verb question stores Yes")
+
+      const resetPolicy = mkRestricted("q-policy-reset", 791, {
+        id: "q-policy-reset-q1", n: 1, who: "task", task: 1, thread: "thr-policy-reset", server: "alpha", at: now,
+        parts: [{ text: "Should the password reset link expire after 15 minutes or one hour?", choices: ["15 minutes", "One hour"] }],
+        about: "other", kind: "asked", state: "open",
+      })
+      eq(answerQuestion(resetPolicy.q.id, "q-policy-reset-q1", "sk_live_1234567890abcdef123456", "owner").ok, false,
+        "secret-looking reply to ordinary policy question must still be refused")
+      eq(store.get("quest", resetPolicy.q.id)?.questions?.[0]?.answer, undefined,
+        "refused secret-looking reply to ordinary policy question must never be stored")
+      eq(answerQuestion(resetPolicy.q.id, "q-policy-reset-q1", "15 minutes", "owner").ok, true,
+        "ordinary password reset expiry decision must accept 15 minutes")
+      eq(store.get("quest", resetPolicy.q.id)?.questions?.[0]?.answer, "15 minutes",
+        "ordinary password reset expiry decision stores 15 minutes")
+
+      const apiKeyPolicy = mkRestricted("q-policy-apikey", 792, {
+        id: "q-policy-apikey-q1", n: 1, who: "task", task: 1, thread: "thr-policy-apikey", server: "alpha", at: now,
+        parts: [{ text: "Should we require an API key for this endpoint?", choices: ["Yes", "No"] }],
+        about: "other", kind: "asked", state: "open",
+      })
+      eq(answerQuestion(apiKeyPolicy.q.id, "q-policy-apikey-q1", "Yes", "owner").ok, true,
+        "ordinary API key requirement decision must accept Yes")
+      eq(store.get("quest", apiKeyPolicy.q.id)?.questions?.[0]?.answer, "Yes",
+        "ordinary API key requirement decision stores Yes")
 
       // 15b. Unread question refuses arbitrary text ("no") and accepts only Try again.
       const unr = mkRestricted("q-restrict-unread", 71, {
