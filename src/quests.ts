@@ -10,7 +10,7 @@ import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf, writeTime } from "./clock.ts"
 import { saidSoFar } from "./said-so-far.ts"
 import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
-import { collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
+import { AFTER_LIVE, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
@@ -3648,10 +3648,11 @@ export function readRawFindings(a: { findings?: unknown; problems?: unknown }): 
     }
     if (!item || typeof item !== "object") continue
     const rec = item as { text?: unknown; plain?: unknown; stops?: unknown; was?: unknown }
-    const text = clean(rec.text, FINDING_MAX)
-    if (!text) continue
+    const said = clean(rec.text, FINDING_MAX)
+    if (!said) continue
+    const text = rec.stops === "live" ? clean(`${AFTER_LIVE} ${said}`, FINDING_MAX) : said
     const plain = plainLine(rec.plain) || undefined
-    const weight: "must" | "later" = rec.stops === "later" ? "later" : "must"
+    const weight: "must" | "later" = rec.stops === "later" || rec.stops === "live" ? "later" : "must"
     const was = typeof rec.was === "number" && Number.isInteger(rec.was) && rec.was >= 0 ? rec.was : undefined
     out.push({ text, ...(plain && { plain }), weight, was })
     seen.add(normFinding(text))
@@ -3669,16 +3670,18 @@ export function readMissingAsked(raw: unknown): RawFinding[] {
   const out: RawFinding[] = []
   for (const item of list(raw, FINDINGS_MAX)) {
     if (!item || typeof item !== "object") continue
-    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; was?: unknown; plain?: unknown }
+    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; was?: unknown; plain?: unknown; live?: unknown }
     if (rec.there === true) continue
+    // It can only be seen once people use it, so it stops nobody: quest 74 was sent back four times for chats that cannot exist before it is live.
+    const live = rec.live === true
     const what = clean(rec.what, FINDING_MAX)
     const saw = clean(rec.saw, FINDING_MAX)
     const ofN = typeof rec.of === "number" && Number.isInteger(rec.of) && rec.of > 0 ? rec.of : undefined
     const was = typeof rec.was === "number" && Number.isInteger(rec.was) && rec.was >= 0 ? rec.was : undefined
     const label = what || (ofN ? `wish ${ofN}` : "something asked for")
-    const text = clean(`Asked for and not there: ${label}${saw ? ` (${saw})` : ""}`, FINDING_MAX)
+    const text = clean(`${live ? AFTER_LIVE : "Asked for and not there:"} ${label}${saw ? ` (${saw})` : ""}`, FINDING_MAX)
     const plain = plainLine(rec.plain) || undefined
-    if (text) out.push({ text, ...(plain && { plain }), weight: "must", was, asked: { of: ofN, what, saw } })
+    if (text) out.push({ text, ...(plain && { plain }), weight: live ? "later" : "must", was, asked: { of: ofN, what, saw } })
   }
   return out
 }

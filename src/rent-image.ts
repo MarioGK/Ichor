@@ -98,7 +98,8 @@ async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId
   const mine = createHash("sha256").update(text("Dockerfile")).update(text("seed.sh")).digest("hex").slice(0, 24)
   if (x.tried && now - x.tried < (x.recipe !== mine ? timing.recipeMs : x.use ? timing.dayMs : timing.againMs)) return
   const own = all("server").filter(s => s.on && !s.rented && s.load?.online).sort((a, b) => (a.load?.load1 ?? 0) / (a.load?.cores ?? 1) - (b.load?.load1 ?? 0) / (b.load?.cores ?? 1))[0]
-  if (!own) return
+  // Right after a start nothing is measured yet. It looks again soon and not in an hour, or a day with many releases would never have a new image.
+  if (!own) return void looked.set(id(k), now - timing.lookMs + timing.pollMs)
   const v = await run(own, VERSIONS, {}, "", 90_000), have = Object.fromEntries([...v.out.matchAll(/^@v (\w+) ([\w.-]+)$/gm)].map(m => [m[1]!, m[2]!]))
   const ids = all("project").filter(p => !p.archived && /^[\w./-]+$/.test(p.branch)).map(p => `${p.id}:${p.branch}`).sort().join(" ")
   const r = await run(own, PACK, { IDS: ids }, `${recipe(have)}\n@seed.sh\n${text("seed.sh")}`, 120_000), mark = /^@mark (\w+)$/m.exec(r.out)?.[1], tgz = /^@tgz (\S+)$/m.exec(r.out)?.[1]
