@@ -10,6 +10,7 @@ import { privateTable } from "./private-store.ts"
 import { looksSecret } from "./secret.ts"
 import { SkillCheckQueue, type Check } from "./skill-check-queue.ts"
 import { makeSkillScan } from "./skill-scan.ts"
+import { skillDispatch } from "./skill-dispatch.ts"
 import { run } from "./servers.ts"
 import { all, get, listen } from "./store.ts"
 import type { Server } from "./types.ts"
@@ -780,6 +781,7 @@ const checks = new SkillCheckQueue(checkServer)
 const bringWanted = new Set<string>()
 const fullWanted = new Set<string>()
 const retryAfter = new Map<string, number>()
+const decisions = skillDispatch()
 const listeners = new Set<() => void>()
 
 /** Subscribe to changes in skill view state (acceptance, targets, scans, brings, library updates). */
@@ -813,11 +815,12 @@ function reconcileRemovedFromLibrary() {
   }
 }
 
-function markAllServersForBring() {
+function markAllServersForBring(immediate = false) {
   for (const s of all("server")) {
     if (s.on && (!s.rented || s.rented.state === "awake")) {
       bringWanted.add(s.id)
       retryAfter.delete(s.id)
+      if (immediate && canLoopTouch(s)) decisions.wake(s.id)
     }
   }
 }
@@ -1070,6 +1073,15 @@ function desiredForServer(server: Server): Map<string, AcceptedSkill> {
  * Throws if the server cannot be reached or the install fails; does nothing when the library is off or never read.
  */
 export async function bring(server: Server): Promise<void> {
+  return bringSkills(server)
+}
+
+function eligible(id: string, signal?: AbortSignal) {
+  const current = get("server", id)
+  return !signal?.aborted && current && canLoopTouch(current) ? current : undefined
+}
+
+async function bringSkills(server: Server): Promise<void> {
   if (!isLibraryReady()) return
   if (server.rented) {
     if (server.rented.state !== "awake" && server.rented.state !== "making") {
@@ -1171,7 +1183,7 @@ export function accept(name: string, hash: string, to?: SkillTarget): { ok: true
   const target: SkillTarget = to ?? prev?.to ?? "own"
   const desc = skillDescription(name, sk.files)
   saveAccepted(name, curHash, lib.commit, target, sk.files, desc)
-  markAllServersForBring()
+  markAllServersForBring(true)
   notifySkills()
   return { ok: true }
 }
@@ -1184,7 +1196,7 @@ export function where(name: string, to: SkillTarget): { ok: true } | { ok: false
   if (prev.to === to) return { ok: true }
   const row = acceptedTable.get(name)
   if (row) acceptedTable.set(name, { ...row, target: to })
-  markAllServersForBring()
+  markAllServersForBring(true)
   notifySkills()
   return { ok: true }
 }
@@ -1217,6 +1229,7 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
   }
 
   const acceptedNames: string[] = []
+  let changed = false
   for (const [path, writtenText] of writtenByPath) {
     const m = /^skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/.exec(path)
     if (!m) continue
@@ -1244,13 +1257,14 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
     if (!othersMatch) continue
 
     const curHash = skillHash(sk.files)
+    if (prev?.hash !== curHash) changed = true
     const desc = skillDescription(name, sk.files)
     saveAccepted(name, curHash, lib.commit, prev?.to ?? "own", sk.files, desc)
     acceptedNames.push(name)
   }
 
   if (acceptedNames.length) {
-    markAllServersForBring()
+    if (changed) markAllServersForBring(true)
     notifySkills()
   }
   return acceptedNames
@@ -1335,7 +1349,7 @@ export async function take(name: string, serverId: string, hash: string): Promis
   if (!saved.ok) return { ok: false, error: saved.error }
 
   saveAccepted(name, hash, saved.commit, "own", files, parsed.description)
-  markAllServersForBring()
+  markAllServersForBring(true)
   notifySkills()
   return { ok: true }
 }
@@ -1683,7 +1697,7 @@ listen(c => {
 
 /**
  * Background loop for skill syncing and server scanning.
- * - Immediately brings accepted skills when library or decisions change, or when a server comes back online.
+ * - Wakes on owner decisions. Periodic work also picks up library changes and servers coming back online.
  * - Quick look (directory & manifest list, no file hashing) about every 30 s.
  * - Full scan (with content hashes) about every 5 minutes, after a change, and when `look()` is called.
  * - Never calls a rented machine that is not awake, and one slow server never holds up the others.
@@ -1699,34 +1713,30 @@ export async function skillsLoop(signal?: AbortSignal): Promise<void> {
     }
   }
 
-  while (!signal?.aborted) {
-    homeFolder.homeTick()
+  function schedule(s: Server, periodic: boolean) {
+    if (signal?.aborted || !canLoopTouch(s) || decisions.busy(s.id)) return
     const now = Date.now()
-    const ready = isLibraryReady()
+    if (now < (retryAfter.get(s.id) ?? 0)) return
+    const st = serverStates.get(s.id)
+    const needsBring = isLibraryReady() && bringWanted.has(s.id)
+    const needsFull = fullWanted.has(s.id) || !st?.online || !st?.fullAt || now - st.fullAt >= skillsTiming.fullMs
+    const needsQuick = !st?.at || now - st.at >= skillsTiming.quickMs
+    if (!needsBring && (!periodic || (!needsFull && !needsQuick))) return
 
-    for (const s of all("server")) {
-      if (!canLoopTouch(s) || checks.running(s.id)) continue
-      const waitUntil = retryAfter.get(s.id) ?? 0
-      if (now < waitUntil) continue
-      const st = serverStates.get(s.id)
-      const needsBring = ready && bringWanted.has(s.id)
-      const needsFull = fullWanted.has(s.id) || !st?.online || !st.fullAt || now - st.fullAt >= skillsTiming.fullMs
-      const needsQuick = !st?.at || now - st.at >= skillsTiming.quickMs
-
-      if (!needsBring && !needsFull && !needsQuick) continue
-
-      void checks.check(s.id, { full: needsFull, manual: false, background: { signal } }).catch(() => {})
-    }
-
-    await new Promise<void>(resolve => {
-      if (signal?.aborted) return resolve()
-      const finish = () => {
-        clearTimeout(t)
-        signal?.removeEventListener("abort", finish)
-        resolve()
-      }
-      const t = setTimeout(finish, skillsTiming.tickMs)
-      signal?.addEventListener("abort", finish, { once: true })
-    })
+    decisions.started(s.id)
+    void checks.check(s.id, { full: needsFull, manual: false, background: { signal } })
+      .catch(() => {})
+      .finally(() => decisions.finished(s.id))
   }
+
+  await decisions.run(id => {
+    const s = eligible(id, signal)
+    if (s) {
+      retryAfter.delete(id)
+      schedule(s, false)
+    }
+  }, () => {
+    homeFolder.homeTick()
+    for (const s of all("server")) schedule(s, true)
+  }, () => skillsTiming.tickMs, signal)
 }
