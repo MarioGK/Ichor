@@ -1,5 +1,6 @@
 /** The documents of the server, live. */
 import { useCallback, useSyncExternalStore } from "react"
+import { historyStart, REACH_MAX } from "../chat-history.ts"
 import type { AgentJoinEntry } from "../agents.ts"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
@@ -35,6 +36,8 @@ export type State = All & {
   update: boolean
   /** Workspaces that have no older messages than the ones here. */
   first: Record<string, boolean>
+  /** Oldest timestamp reached without gaps, independent of pending messages. */
+  historyStart?: Record<string, number>
   version: string
   /** Increments on each socket `hello`. */
   hellos: number
@@ -369,7 +372,7 @@ function update() {
 let mark = ""
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
 // Which workspaces were asked for older messages, in the order of the answers.
-type AskedOlder = { key: string; to?: string; since?: number }
+type AskedOlder = { key: string; before?: number; to?: string; since?: number }
 let asked: AskedOlder[] = []
 function dropAsked() {
   if (!asked.length) return
@@ -447,7 +450,11 @@ function take(m: Incoming) {
     const skillsWaiting = typeof m.skillsWaiting === "number"
       ? m.skillsWaiting
       : m.more ? (pending.skillsWaiting ?? now.skillsWaiting) : undefined
-    set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech, ...(!m.more && { first: {} }), here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
+    set({
+      state: "open", seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech,
+      ...(!m.more && { first: {}, historyStart: historyStart(maps.message.values()) }),
+      here: {}, hellos: (pending.hellos ?? now.hellos) + 1,
+    })
     onOutboxHello(liveMe?.id)
 
     const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
@@ -503,6 +510,14 @@ function take(m: Incoming) {
     const req = asked.shift()
     if (req && req.to === undefined && req.since === undefined && !m.older.length) {
       set({ first: { ...(pending.first ?? now.first), [req.key]: true } })
+    } else if (req && m.older.length) {
+      const starts = pending.historyStart ?? now.historyStart ?? {}
+      const start = starts[req.key] ?? Infinity
+      // Targeted replies start near the hit. A capped reply can stop short of the loaded page.
+      const gap = (req.before !== undefined && req.before < start && Number.isFinite(start))
+        || (req.to && m.older.length === REACH_MAX && m.older.at(-1)!.at < start)
+      const at = m.older[0]!.at
+      set(!gap && at < start ? { historyStart: { ...starts, [req.key]: at } } : {})
     } else set({})
     if (req) {
       emitOlder({
@@ -649,9 +664,10 @@ export function order(name: string, x: object = {}) {
   const body = clean(name, x)
   ws.send(JSON.stringify({ order: name, ...body }))
   if (name === "older") {
-    const o = body as { project?: string; to?: string; since?: number }
+    const o = body as { project?: string; before?: number; to?: string; since?: number }
     asked.push({
       key: o.project ?? "",
+      before: o.before,
       ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
       ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),
     })

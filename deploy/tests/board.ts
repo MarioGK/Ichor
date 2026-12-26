@@ -229,7 +229,7 @@ for (const q of quests) {
 
   // working_wants: model choice main button + Other models selector
   const wantsHtml = renderCard("working_wants")
-  need(wantsHtml.includes(">Use anvil (high)<"), "working_wants: missing main model button")
+  need(wantsHtml.includes(">Use Anvil<"), "working_wants: missing main model button")
   need(wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"), "working_wants: missing Other models selector")
 
   // working_wants_none_free: 0 main buttons, Other models selector prominent
@@ -252,6 +252,25 @@ for (const q of quests) {
   need(planHtml.includes(`href="#w/${project.id}/quest/${byKey.planning!.id}/agent/th-plan-10"`), "planning: Leader in Details must link to in-Ichor agent page")
   need(!planHtml.includes("https://t3.example.invalid/10") && !/T3 Code|t3\.codes/i.test(planHtml), "planning: external T3 Code link or mention must not appear")
   need(planHtml.includes(">Pause<") && planHtml.includes(">Add something<") && planHtml.includes(">Stop<"), "planning: missing Pause / Add something / Stop")
+}
+
+// Only the owner's running row shortens the Angel's status.
+for (const [key, leader, suffix] of [
+  ["judging", "Bramble", ""],
+  ["judging_round2", "Sable", " (round 2)"],
+] as const) {
+  const q = byKey[key]!
+  const qTasks = tasks.filter(t => t.quest === q.id)
+  const board = (guest: boolean) => renderToStaticMarkup(createElement(QuestsView, {
+    quests: [q], tasks: qTasks, leaders, project, notes: [], chosen: "", guest, now: NOW,
+  }))
+  const full = say(q, qTasks, { now: NOW }).now
+  need(full === `The Angel is trying the whole quest${suffix}.`, `${key}: unexpected full status: ${full}`)
+  const ownerRow = board(false)
+  need(hasText(ownerRow, `${leader} + Angel · Trial in progress`), `${key}: missing compact trial status`)
+  const guestRow = board(true)
+  need(hasText(guestRow, say(q, qTasks, { guest: true, now: NOW }).now), `${key}: missing guest status`)
+  need(!guestRow.includes("Trial in progress") && !guestRow.includes(leader), `${key}: guest saw owner party details`)
 }
 
 // 3. Board grouping: exact order, Done folded with count, chosen in Done opens fold, Show older, guest & empty board.
