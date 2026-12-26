@@ -1,0 +1,57 @@
+/**
+ * Which model an agent gets, and where. The chosen model does the work as long as it has not reached its limit. A machine that does not have
+ * it, or has not shown it yet, is no reason for another model: then the agent starts on a server that has it.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
+const dir = mkdtempSync("/tmp/ichor-agent-model-"), home = join(dir, "home")
+mkdirSync(join(home, ".ichor"), { recursive: true }); mkdirSync(join(home, "bin"))
+const ASTRA = "codex/gpt-6.3-astra:medium", OPUS = "claudeAgent/claude-opus-5-6:high", NEON = "antigravity/gemini-4-neon"
+/** What the made-up model proxy answers with. The machine really runs its questions. */
+let silent = new Set<string>()
+const asked: string[] = []
+const away = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(r) {
+  const u = new URL(r.url)
+  if (u.pathname.startsWith("/v1/")) { const { model } = await r.json() as { model: string }; asked.push(`${u.pathname.slice(4)} ${model}`); return new Response("{}", { status: silent.has(model) || (model.includes("neon") && !u.pathname.includes("chat")) ? 502 : 200 }) }
+  const { command } = await r.json() as { command: string }
+  const p = Bun.spawn(["bash", "-c", command], { stdout: "pipe", stderr: "pipe", env: { PATH: `${home}/bin:${process.env.PATH}`, HOME: home } })
+  const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
+  return Response.json({ exit_code: await p.exited, stdout, stderr })
+} })
+writeFileSync(join(home, ".ichor/env"), `export ANTHROPIC_BASE_URL=http://127.0.0.1:${away.port} ICHOR_MODEL_KEY=k PATH="${home}/bin:$PATH"\n`)
+for (const t of ["codex", "claude", "opencode"]) { writeFileSync(join(home, "bin", t), "#!/bin/sh\n"); Bun.spawnSync(["chmod", "+x", join(home, "bin", t)]) }
+Object.assign(process.env, { ICHOR_HOME: join(dir, "ichor"), ICHOR_TEST: "1", AGENT37_KEY: "k", AGENT37_EXEC_URL: `http://127.0.0.1:${away.port}/x` })
+let code = 0
+try {
+  const { save, get } = await import("../../src/store.ts"), { pick, spent, clearLimits } = await import("../../src/models.ts"), { canRun } = await import("../../src/catalog.ts")
+  const { place } = await import("../../src/servers.ts"), { ask, timing, wants } = await import("../../src/rent-answers.ts")
+  const models = { god: OPUS, leader: ASTRA, party: ASTRA, judge: ASTRA, helper: ASTRA }
+  const p = save("project", { id: "p", name: "P", url: "https://example.test/p", branch: "main", rule: "any", servers: [], push: "ask", models, allowed: { judge: [OPUS], party: [NEON] }, fallback: "auto" })
+  save("settings", { id: "main", rent: { on: true, day_usd: 1, month_usd: 1, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 1, delete_days: 1, use: "both" } })
+  const load = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+  save("server", { id: "own", ssh: null, on: true, load: load() })
+  save("server", { id: "far", ssh: null, on: true, load: load(), rented: { instance: "i1", state: "awake", made: Date.now(), project: "p", shop: true, from: "ichor-tools@1" } })
+  const model = () => { const m = pick(p, "judge", { avoid: ["codex/gpt-6.3-astra"] }); if ("wait" in m) throw new Error(m.wait); return m.model }
+  const at = (m: string, only?: string) => { const s = place(p, undefined, m, sv => (!only || sv.id === only) && canRun(sv, m), true); return "full" in s ? s.full : s.id }
+
+  // Nobody has asked the machine yet: the same model, at home.
+  need(model() === ASTRA && !canRun("far", ASTRA) && at(ASTRA) === "own", `Not asked yet: ${model()} on ${at(ASTRA)}`)
+  need(/still checks/.test(at(ASTRA, "far")), `Where only that machine may be used it is not said that it still checks: ${at(ASTRA, "far")}`)
+  // The machine has no Astra: the same model, at home.
+  silent = new Set(["gpt-6.3-astra"]); await ask("far")
+  need(model() === ASTRA && !canRun("far", ASTRA) && at(ASTRA) === "own", `Astra is missing there: ${model()} on ${at(ASTRA)}`)
+  need(canRun("far", OPUS) && canRun("far", NEON), `What answers is not known: ${JSON.stringify(get("server", "far")!.rented!.answers)}`)
+  need(asked.includes("chat/completions gemini-4-neon") && asked.includes("messages claude-opus-5-6"), `Asked in the wrong language: ${asked}`)
+  const n = asked.length; await ask("far"); need(asked.length === n, "It asks again and again.")
+  // It answers now, and the agent may go there.
+  silent = new Set(); await ask("far", Date.now() + timing.againMs + 1)
+  need(model() === ASTRA && canRun("far", ASTRA) && at(ASTRA, "far") === "far", "What answers there does not go there.")
+  // Only a limit brings the stand-in.
+  spent(ASTRA); need(model() === OPUS, `At its limit: ${model()}`); clearLimits(); need(model() === ASTRA, "The stand-in stays after the limit.")
+  // A model that only one quest wants is asked too.
+  need(!canRun("far", "claudeAgent/claude-fable-5-2:low") && wants("p").includes("claudeAgent/claude-fable-5-2"), "A model of a single quest is never asked.")
+  console.log("Model and server of an agent: a machine without the model is no reason for another one, only a limit is.")
+} catch (e) { console.error(e); code = 1 } finally { away.stop(true); rmSync(dir, { recursive: true, force: true }) }
+process.exit(code)

@@ -1,5 +1,5 @@
 /**
- * Extended forged UI icons (63 icons on 24x24 grid) for secondary screens:
+ * Extended forged UI icons (82 icons on 24x24 grid) for secondary screens:
  * Settings, History, Servers, Composer controls, Search filters, and Dev stats.
  * Kept separate from ./icons.ts so the initial screen stays light.
  *
@@ -15,8 +15,8 @@ export type ExtendedUiIconName =
   | "up" | "home" | "sidebar" | "expand" | "collapse" | "more"
   // Game & destinations (6)
   | "citadel" | "judge" | "history" | "room" | "workspace" | "folder"
-  // Composer & media (6)
-  | "mention" | "reply" | "play" | "waveform-stop" | "upload" | "download"
+  // Composer & media (7)
+  | "mention" | "reply" | "quote" | "play" | "waveform-stop" | "upload" | "download"
   // Quest & execution lifecycle (13)
   | "pause" | "resume" | "retry" | "start-anyway" | "decline" | "make-quest"
   | "add-scope" | "change-scope" | "tidy" | "improve" | "launch" | "schedule" | "queue"
@@ -130,6 +130,12 @@ export const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = 
   reply: [
     ["s1", "M10 4L3 10.5L10 17V13H15.5L17.5 15V20H21V13.5L17 9.5H10Z"],
     ["s3", "M10 13V17L3 10.5H15.5L19 14V20H17.5V15L15.5 13Z"],
+  ],
+
+  // Quote: two heavy forged quotation marks with cut tails
+  quote: [
+    ["s1", "M3 5H10.5V13L7 19H3.5L5.5 13H3Z"],
+    ["s3", "M13.5 5H21V13L17.5 19H14L16 13H13.5Z"],
   ],
 
   // Play: solid forged right-pointing play wedge with arterial leading edge

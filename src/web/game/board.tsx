@@ -1328,13 +1328,23 @@ export const QuestCardView = memo(function QuestCardView({
   const [goLiveChange, setGoLiveChange] = useState(false)
   const [goLiveDraft, setGoLiveDraft] = useState("")
   const [goLiveSent, setGoLiveSent] = useState<string[]>([])
+  const showGoLive = useRef(false)
 
   useEffect(() => {
     if (chosen) {
       if (expandable) setExpanded(true)
-      rowRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+      // Go live is in the card below the steps: show the card. Not drawn yet: the effect below does it.
+      const card = rowRef.current?.querySelector('[data-golive-card="true"]')
+      if (!card) showGoLive.current = true
+      ;(card ?? rowRef.current)?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
     }
   }, [chosen, expandable])
+
+  useEffect(() => {
+    if (!showGoLive.current) return
+    showGoLive.current = false
+    rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+  }, [expanded])
 
   const { glance, status, qSteps, parts } = useMemo(
     () =>
@@ -1381,6 +1391,7 @@ export const QuestCardView = memo(function QuestCardView({
     if (!expandable) return
     const next = !expanded
     feel(next ? "open" : "close")
+    showGoLive.current = next && isPushAsk
     setExpanded(next)
   }
 
@@ -1869,7 +1880,7 @@ export function OpenNotesSection({
           const state = reading ? "reading" : m.state === "failed" ? "failed" : "waiting"
           const label = reading ? "The God is reading" : m.state === "failed" ? "Not answered" : "Waits"
           const to = `w/${m.project}/chat/${m.id}`
-          const text = m.todo ? `Due: ${wakeTodoTitle(m, todos)}` : (m.text.trim() || "Attached a file")
+          const text = m.todo ? `Due: ${wakeTodoTitle(m, todos)}` : (m.text.trim() || (m.cites?.length ? "Cited a passage" : "Attached a file"))
           return (
             <li key={m.id}>
               <a className="gb-note open-note" href={`#${to}`} data-state={state}>

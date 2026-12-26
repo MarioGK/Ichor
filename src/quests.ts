@@ -3,14 +3,11 @@
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
-import { sortsThroughGod } from "./additions.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
-import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
+import { fitAddText } from "./cite.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
-import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf, writeTime } from "./clock.ts"
-import { saidSoFar } from "./said-so-far.ts"
-import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
-import { AFTER_LIVE, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
+import { asksOwner, HOUR, nextHour, ownerTime, replacedWhy, spent as minutesOf, stillWriting, writeTime } from "./clock.ts"
+import { giveBack as giveTryBack } from "./tries.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
@@ -30,26 +27,31 @@ import { doubleOf, SURE, touched } from "./near.ts"
 import * as prompts from "./prompts.ts"
 import { apart, joinInto } from "./same.ts"
 import { proofLine } from "./proven.ts"
-import { changesHome, checksAll, collectQuestProofs, endProof, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, OLD_MAIN, planProofProblems, proofText, prove, proveKey, readProve, startFirst } from "./proving.ts"
+import { changesHome, checksAll, collectQuestProofs, endProof, lightShop, formatProofs, hasRequiredTaskProof, mergeProve, mergeQuestProofs, OLD_MAIN, planProofProblems, proofText, prove, proveKey, readProve, startFirst } from "./proving.ts"
 import { hide } from "./secret.ts"
 import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
 import { rentWait } from "./rent-money.ts"
 import { agentsFit, forgetWaiting, place, run, takes, type Ran } from "./servers.ts"
-import { began, questsWait, shopFree, shopSpare, shopWait, takeShop, shopFullest } from "./shop.ts"
-import { extractBlock, forbiddenSmall, limitModelOf, normalizePath, parseNameStatusZ, withEffort } from "./small.ts"
+import { questsWait, shopFree, shopWait, takeShop, began, shopSpare, shopFullest } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
-import { clearedCaseHelp, clearQuestHelp, clockMayReplace, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey } from "./stuck.ts"
+import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey, clockMayReplace } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { todosDue } from "./todos.ts"
 import { joinAllWhy, pickRiders, rideWhy, riderFaults, type Car } from "./train.ts"
 import { turns, turnWhy, type Clash, type Turn } from "./turn.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "./together.ts"
+import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier, Shot, Undo, UndoFound } from "./types.ts"
+import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
+import { sortsThroughGod } from "./additions.ts"
+import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
+import { saidSoFar } from "./said-so-far.ts"
+import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
+import { AFTER_LIVE, collect, isLeftover, LEFT, leftGoal, leftTitle, leftWords, makesNone } from "./leftovers.ts"
+import { extractBlock, forbiddenSmall, limitModelOf, normalizePath, parseNameStatusZ, withEffort } from "./small.ts"
 import { readTouched, unsureNotice } from "./touched.ts"
 import { lookUndo, rememberRange, type UndoLater, type UndoRange } from "./undo.ts"
-import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, Shot, StepKind, StuckCause, Task, Tier, Undo, UndoFound } from "./types.ts"
-import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 import { splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
 import { rulesOf } from "./taught.ts"
@@ -95,6 +97,7 @@ export const noticeTiming = { baseMs: 2_000, maxMs: 60_000, tries: 4 }
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  rest?: prompts.Rest
   /** Work taken back before this quest was repaired. */
   earlier?: UndoRange[]
   /** The notes that it was made from. */
@@ -654,7 +657,8 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
   // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
   const fullest = tier === "judge" ? shopFullest(p)?.id : undefined
-  const angel = tier === "judge" ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
+  // The look at a small one is short, so it stays where the repository is: a new machine needed 72 seconds to begin.
+  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
   const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
@@ -693,7 +697,7 @@ function currentWait(p: Project, q: Quest): Wait | undefined {
   for (const t of tasks) {
     if (t.state === "waiting" && t.after.every(done)) {
       if (stepIsHeld(q, "task", t.n)) continue
-      const m = pickFor(p, "party", q, t.model, undefined, t.merge ? undefined : fitFor(p, t))
+      const m = pickFor(p, "party", q, t.model, undefined, (t as KeptTask).merge ? undefined : fitFor(p, t))
       if ("wait" in m) {
         if (m.wants) return m
         owner ??= m
@@ -1051,7 +1055,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return quest
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  text = hide(text).trim().slice(0, 20_000)
+  text = fitAddText(hide(text).trim(), 20_000)
   if (!text) return q
   if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing" || q.state === "going") {
     const campaign = q.campaign
@@ -1150,7 +1154,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
     const leftTexts = leftProblems(q)
     if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
     if (tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text, tasks, q.small))
-    return writeQuest(base, { state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, godNote: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, why: undefined })
+    return writeQuest(base, { state: "posted", leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, godNote: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, why: undefined, clock: nextHour(q.clock) })
   }
   if (at !== "posted") {
     const tasks = tasksOf(q), running = tasks.filter(t => t.state === "running" && t.run && !t.run.ended)
@@ -1249,22 +1253,22 @@ export type ReopenOpts = {
   cause?: StuckCause
   model?: { tier: "party" | "judge"; model: string }
   forSmaller?: string
+  wholeQuest?: boolean
   help?: QuestHelp
 }
 
 /** Shared reopening logic used by both owner Try again and the God's stuck-quest repairs. */
 export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
-  const old = fresh(quest)
-  if (!old) return
-  // Whoever starts it again gives it a new hour. With the old one it would end again at once.
-  const q = old.clock ? save("quest", { ...old, clock: { from: Date.now(), ...(old.clock.again && { again: old.clock.again }) } }) as Kept : old
+  const q = fresh(quest)
+  if (!q) return
   clearLimits()
   for (const t of tasksOf(q)) taskWaits.delete(t.id)
   goingState.delete(q.id)
   for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
 
   const helpUpdate = opts.clearHelp ? { help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}
-  const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, change, ...events)
+  // Whoever starts it again gives it a new hour. With the old one it would end again at once.
+  const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, { clock: nextHour(q.clock), ...change }, ...events)
 
   if (q.pushed && q.commit) {
     if (p.live) set({ ...helpUpdate, state: "going", pushed: Date.now(), broke: undefined, backWanted: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }, { what: "pushing" })
@@ -1283,7 +1287,11 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     set({
       ...helpUpdate,
       state: "planning",
-      advice: opts.forSmaller,
+      advice: opts.wholeQuest ? prompts.SMALLER + opts.forSmaller : opts.forSmaller,
+      ...(opts.wholeQuest && {
+        round: 1, testRounds: 0, merges: 0, found: [], asked: undefined, passed: undefined,
+        trying: undefined, tested: undefined, clash: undefined, alone: undefined, slow: undefined,
+      }),
       leader: undefined,
       absentAsked: undefined,
       cutAsked: undefined,
@@ -1492,7 +1500,7 @@ export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: 
 
 // --- One step of a quest ---
 
-type Plan = { campaign?: unknown; split?: unknown; summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown; rest?: unknown }
+type Plan = { campaign?: unknown; split?: unknown; summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown; rest?: unknown; movedFindings?: unknown; restWait?: unknown }
 
 const fmtNum = (n: number) => n.toLocaleString("en-US")
 const measuredLen = (x: unknown) => {
@@ -2177,7 +2185,15 @@ fi`
     return
   }
   const tasks = readTasks(a.tasks, p, keepBranch ? { after: highestTask(now, existing), done: doneTasks.map(t => t.n) } : {})
-  if (!tasks.length) return unusable(now, "leader", r, l, "The Leader made no plan")
+  const smaller = now.advice?.startsWith(prompts.SMALLER)
+  // A retry of a failed implementation can still cover the whole wish with replacement tasks.
+  const retry = smaller && now.replanned && existing.some(t => t.state === "stuck") && tasks.length &&
+    !now.findings?.some(f => f.open) && a.rest === undefined && a.movedFindings === undefined && a.restWait === undefined
+  const cut = smaller ? readCut(now, a) : undefined
+  if (smaller && !retry && (!cut || !Array.isArray(a.tasks) || tasks.length !== a.tasks.length))
+    return unusable(now, "leader", r, l, "The smaller plan needs a goal with True when done, open must numbers and a prerequisite or empty string")
+  if (!tasks.length && !(cut && doneTasks.some(t => t.role === "builder" || (t.role === "repair" && !(t as KeptTask).merge))))
+    return unusable(now, "leader", r, l, "The Leader made no plan")
   const big = allowCut && !now.cutAsked && !lookOnly(tasks) ? tooBig(tasks) : undefined
   if (big) {
     const marked = move(now, { cutAsked: true })
@@ -2210,6 +2226,8 @@ fi`
       latest = cur
     }
   }
+  if (cut && !applyCut(p, latest, cut, all_.map(t => t.title)))
+    return unusable(latest, "leader", r, l, "The linked rest is no longer open")
   const existingNow = tasksOf(latest)
   for (const t of existingNow) if (t.state !== "done") {
     if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
@@ -2238,7 +2256,7 @@ fi`
   const next = move(latest, { leader: over(r, l.link), absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), why: undefined, tries: 0 }, ...closeWait(latest), { what: "planned" })
   if (!next) return
   if (next.hero) setField(next.hero, a.field)
-  const rest = now.clock?.again ? clean(a.rest, 8_000) : ""
+  const rest = !smaller && now.clock?.again ? clean(a.rest, 8_000) : ""
   if (rest && makesNone(next)) leaveOver(next, [rest])
   else if (rest && next.rest?.quest === undefined) nextQuest(p, next, [rest], tasks.map(t => t.title))
   overlap(next)
@@ -2301,7 +2319,8 @@ async function working(p: Project, q: Kept) {
         remove("task", t.id)
       }
       record(q, { what: "step", step: "cut", why: `Left out, so that it holds up nothing: ${left.map(t => t.title).join("; ")}` })
-      move(q, { rest: { ...q.rest, what: [...(q.rest?.what ?? []), ...left.map(t => t.title)] } })
+      const key = q.rest?.quest || q.rest?.pageOnly ? "omitted" : "what"
+      move(q, { rest: { what: [], ...q.rest, [key]: [...(q.rest?.[key] ?? []), ...left.map(t => t.title)] } })
       return
     }
   }
@@ -3052,7 +3071,7 @@ async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
-  const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), at = new Map<string, number>()
+  const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), news = new Set<number>(), at = new Map<string, number>()
   const plans = group.map(q => {
     const now = fresh(q) ?? q
     const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing, j.older)
@@ -3066,6 +3085,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
       let k = at.get(key)
       if (k === undefined) { k = wants.push(w) - 1; bases.push(plan.runBases[i] === OLD_MAIN ? j.main : plan.runBases[i]); at.set(key, k) }
       if (failed.has(plan.runIds[i]!)) first.add(k)
+      if (full.before) news.add(k)
       return k
     })
     return { q, plan, where }
@@ -3076,7 +3096,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
     for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main }), onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on && { on }), ...((!on || group.every(q => q.small)) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news: [...news] }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
@@ -3263,6 +3283,15 @@ function testTick(p: Project) {
     // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
     .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
+  // One line of a page has one short test. It waits for no workshop and for no other test: two small quests waited four minutes for 40 seconds
+  // of work (26 December 2026).
+  const small = ready.filter(q => q.small && !q.clash && !q.turn?.with?.length), quick = small.length ? lightShop(p) : undefined
+  if (quick && !("wait" in quick)) {
+    for (const q of small) testing.add(q.id)
+    once(`test ${small[0]!.id}`, async () => { try { await sift(p, quick.server, small) } finally { for (const q of small) testing.delete(q.id) } },
+      (why, n) => { if (n < 6) wait(fresh(small[0]!), why); else stuck(fresh(small[0]!) ?? small[0]!, why, "error") })
+    return
+  }
   // Ichor was started again in the middle of a test: the same quests go on with the same version.
   const going_ = ready.find(q => q.trying)?.trying?.commits
   const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
@@ -3753,7 +3782,8 @@ export function applyFindings(
   const pushWish = (list: number[], ofN?: number) => { if (ofN !== undefined && !list.includes(ofN)) list.push(ofN) }
 
   for (const item of incoming) {
-    if (item.asked) continue
+    // A wish that only shows in use is a later one like any other. All else that was asked for and is missing is a must.
+    if (item.asked && item.weight === "must") continue
     const norm = normFinding(item.text)
     if (!norm) continue
     const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
@@ -3775,7 +3805,7 @@ export function applyFindings(
         cur.isNew = false
       }
     } else {
-      const m: Merged = { text: item.text, ...(item.plain && { plain: item.plain }), weight: item.weight, prev, isNew: itemIsNew, fromAsked: false, wishes: [] }
+      const m: Merged = { text: item.text, ...(item.plain && { plain: item.plain }), weight: item.weight, prev, isNew: itemIsNew, fromAsked: false, wishes: item.asked?.of !== undefined ? [item.asked.of] : [] }
       merged.push(m)
       mergedByNorm.set(norm, m)
     }
@@ -3783,7 +3813,7 @@ export function applyFindings(
 
   const usedWishPrev = new Set<number>()
   for (const item of incoming) {
-    if (!item.asked) continue
+    if (!item.asked || item.weight !== "must") continue
     const norm = normFinding(item.text)
     if (!norm) continue
     const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
@@ -3861,6 +3891,7 @@ export function applyFindings(
       if (!entry.rounds.includes(round)) entry.rounds.push(round)
       entry.open = true
       if (m.weight === "must") entry.weight = "must"
+      else if (m.text.startsWith(AFTER_LIVE)) entry.weight = "later"
       addWishes(entry, m.wishes)
       claimedEarlier.add(m.prev.n)
     } else {
@@ -4553,12 +4584,63 @@ async function readQuestNotice(p: Project, q: Kept) {
   save("quest", { ...now, notice: res.notice } as Kept)
 }
 
+type Cut = { rest: string; moved: number[]; wait: string }
+
+function readCut(q: Kept, a: Plan): Cut | undefined {
+  const rest = clean(a.rest, 8_001), wait = clean(a.restWait, 1_001)
+  if (rest.length > 8_000 || !/^\S[\s\S]*True when done:\s*\S/i.test(rest) ||
+      typeof a.restWait !== "string" || wait.length > 1_000 || !Array.isArray(a.movedFindings)) return
+  const open = new Set(q.findings?.filter(f => f.open && f.weight === "must").map(f => f.n))
+  const moved: number[] = []
+  for (const n of a.movedFindings) {
+    if (!open.delete(n)) return
+    moved.push(n)
+  }
+  return { rest, moved, wait }
+}
+
+function applyCut(p: Project, q: Kept, cut: Cut, done: string[]) {
+  const pageOnly = makesNone(q)
+  const previous = q.rest
+  const what = previous?.quest || previous?.pageOnly ? previous.what : []
+  const added = !what.some(w => oneLine(w) === oneLine(cut.rest))
+  const rest: prompts.Rest = {
+    what: added ? [...what, cut.rest] : what,
+    omitted: previous?.quest || previous?.pageOnly ? previous.omitted : previous?.what,
+    movedFindings: [...new Set([...(previous?.movedFindings ?? []), ...cut.moved])],
+  }
+  if (pageOnly) {
+    rest.pageOnly = true
+    if (added) leaveOver(q, [cut.rest + (cut.wait ? `\nResume when: ${cut.wait}` : "")])
+  } else {
+    const child = previous?.quest === undefined
+      ? nextQuest(p, q, [cut.rest], done)
+      : all("quest").find(o => o.project === p.id && o.n === previous.quest && isOpenQuest(o))
+    if (!child) return false
+    rest.quest = child.n
+    const goal = previous?.quest && added ? `Additional work:\n${cut.rest}\n\n${child.goal}` : child.goal
+    const reason = `Resume when: ${cut.wait}`
+    const prior = child.state === "paused" ? child.why : undefined
+    const why = !prior ? reason : prior.includes(reason) ? prior : `${prior}\n${reason}`
+    save("quest", { ...child, goal, after: [...new Set([...(child.after ?? []), q.n])],
+      ...(cut.wait && { state: "paused" as const, before: "posted" as const, why }) })
+  }
+  const now = fresh(q) ?? q
+  const remaining = now.left?.findings.filter(n => !cut.moved.includes(n))
+  writeQuest(now, {
+    rest,
+    findings: now.findings?.map(f => cut.moved.includes(f.n) ? { ...f, open: false } : f),
+    left: remaining?.length ? { ...now.left, findings: remaining } : undefined,
+  })
+  return true
+}
+
 // --- The hour ---
 
 /** What a quest made of leftovers leaves over itself stands on its page, and becomes a quest only when the owner wants it. */
 function leaveOver(q: Kept, left: string[]) {
   const now = fresh(q) ?? q, n = Math.max(0, ...(now.findings ?? []).map(f => f.n))
-  save("quest", { ...now, findings: [...(now.findings ?? []), ...left.map((text, i) => ({ n: n + 1 + i, text: clean(text, 2_000), weight: "later" as const, rounds: [now.round], open: true }))] } as Kept)
+  save("quest", { ...now, findings: [...(now.findings ?? []), ...left.map((text, i) => ({ n: n + 1 + i, text: clean(text, 10_000), weight: "later" as const, rounds: [now.round], open: true }))] } as Kept)
 }
 
 /** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
@@ -4569,21 +4651,25 @@ function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
   const campaign = from.campaign
     ? { ...from.campaign, order: nextOrder(all("quest").filter(o => o.project === p.id), from.campaign.id) }
     : undefined
+  const goal = `The rest of quest ${q.n}, which goes live first with: ${done.join("; ")}.\n\nLeft of the wish:\n${left.map(l => `- ${l}`).join("\n")}\n\nThe whole wish, to understand it (what quest ${q.n} did is no part of this one):\n${q.goal}`
   const made = post(p, {
     title: `Rest of quest ${q.n}: ${q.title}`, hero: q.hero, words: from.words, media: from.media, by: q.by,
     ...(campaign && { campaign }),
     ...(from.part && { part: from.part }),
-    goal: `The rest of quest ${q.n}, which goes live first with: ${done.join("; ")}.\n\nLeft of the wish:\n${left.map(l => `- ${l}`).join("\n")}\n\nThe whole wish, to understand it (what quest ${q.n} did is no part of this one):\n${q.goal}`.slice(0, 8_000),
+    goal, after: [q.n],
   })
-  const now = get("quest", made.id) as Kept | undefined
-  if (now) save("quest", { ...now, after: [...new Set([...(now.after ?? []), q.n])] } as Kept)
-  move(q, { rest: { quest: made.n, what: [...((fresh(q) ?? q).rest?.what ?? []), ...left.map(l => oneLine(l).slice(0, 200))] } })
-  return made
+  // post caps ordinary goals. Keep the full deferred work and original context together.
+  const smaller = from.advice?.startsWith(prompts.SMALLER)
+  const child = smaller && made.goal !== goal ? save("quest", { ...made, goal }) : made
+  const previous = (fresh(q) ?? q).rest
+  const what = smaller ? left : left.map(l => oneLine(l).slice(0, 200))
+  move(q, { rest: { quest: made.n, what, omitted: previous?.what } })
+  return child
 }
 
 /** Keeps the hour: replaces nothing, but decides in time what goes live and what comes next. True when it changed the quest. */
 export function keepHour(p: Project, q: Kept): boolean {
-  if (q.state === "planning" && q.clock?.again && q.replanned?.startsWith("Not done in time")) {
+  if (q.state === "planning" && !q.advice?.startsWith(prompts.SMALLER) && q.clock?.again && !q.clock.last && q.replanned?.startsWith("Not done in time")) {
     const all_ = tasksOf(q) as KeptTask[], parts = all_.filter(x => x.role !== "repair")
     // It was sent back although every part was written. It goes on where it was.
     if (parts.length && parts.every(x => x.state === "done") && parts.some(x => x.role !== "scout")) {
@@ -4610,7 +4696,7 @@ export function keepHour(p: Project, q: Kept): boolean {
     return !q.clock.held
   }
   // Now it can begin, and what Ichor decides by the hour counts from here.
-  if (q.clock.held) { move(q, { clock: { from: Date.now(), ...(q.clock.again && { again: q.clock.again }) } }); return true }
+  if (q.clock.held) { move(q, { clock: { from: Date.now(), ...(q.clock.again && { again: q.clock.again }), ...(q.clock.last && { last: true }) } }); return true }
   const t = minutesOf(q)
   if (t < HOUR.cut) return false
   const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
@@ -4619,6 +4705,7 @@ export function keepHour(p: Project, q: Kept): boolean {
   // end after a second hour stopped one six seconds into its last repair, and each new start of another one after a single second.
   if (q.clash || q.turn) return false
   if (done.length && !open.length) return false
+  if (stillWriting(q, tasks)) return false
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)
@@ -4651,8 +4738,12 @@ export function keepHour(p: Project, q: Kept): boolean {
     taskWaits.delete(x.id)
     save("task", { ...x, state: "stuck", why: "Not done in time.", tried: [...(x.tried ?? []), "Not done in time."], run: x.run && over(x.run) } as KeptTask)
   }
+  if (q.clock.again || q.clock.last) {
+    const said = q.clock.again ? "Not done in time for the second time." : "Not done in time after it was started again."
+    stuck(q, `${said} ${why}`, "plans", { judge: undefined, leader: undefined, help: giveTryBack(q, tasks) })
+    return true
+  }
   if (q.small) { leaveLane(q, why, lastTryBranch(q)); return true }
-  if (q.clock.again) { stuck(q, `Not done in time for the second time. ${why}`, "plans", { judge: undefined, leader: undefined }); return true }
   const next = move(q, {
     state: "planning", leader: undefined, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined, tries: 0, round: 1, slow: undefined, why: undefined,
     replanned: `${why} Now plan the smallest part that is useful by itself and can be written in 15 minutes.`, clock: { from: Date.now(), again: 1 },

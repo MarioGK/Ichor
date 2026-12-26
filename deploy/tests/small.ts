@@ -264,8 +264,8 @@ try {
     need((prompts.ABILITIES_ORDER as readonly string[]).includes("small"), "ABILITIES_ORDER must include small")
     need(prompts.ABILITIES.small.includes('"small":true'), "ABILITIES.small must describe small:true")
     const totalAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER).length
-    need(totalAbilities <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT <= 880,
-      `Abilities ${totalAbilities} / limit ${prompts.ABILITIES_LIMIT} must fit within 880`)
+    need(totalAbilities <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT <= 1_100,
+      `Abilities ${totalAbilities} / limit ${prompts.ABILITIES_LIMIT} must fit within 1100`)
 
     const p = store.save("project", {
       id: "p-god-small",

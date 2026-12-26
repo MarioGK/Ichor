@@ -896,6 +896,9 @@ console.log("final tail marker");
   ] })
   need("proofs" in res, "the job came back")
   eq(res.proofs.map(p => p.state).join(), "none,bad,bad", "only the same failure counts as the one of main")
+  // What shows something new fails on main by nature: it is a fault here all the same.
+  const own = await prove(project, { commit: c2, main: c1, news: [0], wants: [{ run: "echo 'FAIL the new button is gone'; exit 1" }] })
+  need("proofs" in own && own.proofs[0]!.state === "bad", `a missing feature is a fault: ${JSON.stringify(own).slice(0, 300)}`)
   need(/no fault of this quest/.test(res.proofs[0]!.why ?? ""), `it says so: ${res.proofs[0]!.why}`)
 }
 

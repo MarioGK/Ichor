@@ -56,8 +56,16 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 12px 20px;
   scroll-padding-block: 8px;
+}
+
+/* The world map also uses this class for its noninteractive building labels. */
+.atlas-city-scroll > .atlas-city-body {
+  position: relative;
+  display: flow-root;
+  white-space: normal;
+  pointer-events: auto;
+  padding: 0 16px 20px;
 }
 
 .atlas-city-scroll h2 {
@@ -75,13 +83,14 @@
   list-style: none;
 }
 
-.atlas-city-list li {
+.atlas-city-list > li {
   display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
 .atlas-city-card {
-  flex: 1;
+  flex: none;
   min-width: 0;
   min-height: 88px;
   display: flex;
