@@ -1,4 +1,4 @@
-/** Copy this file alone to the previous revision. The public answer boundary used to accept the first call. */
+/** The pre-quest revision exposes needsYou but has no agent question module. */
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -12,7 +12,7 @@ try {
   delete process.env.TS_KEY
   delete process.env.TS_KEY_FILE
   const store = await import("../../src/store.ts")
-  const { answerQuestion, ensureOpenMessages, openQuestions, parseAsk } = await import("../../src/ask.ts")
+  const { needsYou } = await import("../../src/needs.ts")
   const at = Date.now()
   const question: Question = {
     id: "owner-q1", n: 1, who: "leader", thread: "leader", server: "alpha", at,
@@ -23,6 +23,9 @@ try {
     id: "owner", n: 1, project: "isolated", title: "Palette", goal: "Choose", state: "working",
     round: 1, at, questions: [question],
   })
+  assert.equal(needsYou({ ...q, questions: [] }), false, "Work alone needs no owner action")
+  assert.equal(needsYou(q), true, "An open agent question must immediately need the owner")
+  const { answerQuestion, ensureOpenMessages, openQuestions, parseAsk } = await import("../../src/ask.ts")
   let writes = 0
   const unlisten = store.listen(() => { writes++ })
   for (const by of ["god", "guest", undefined, null]) {
@@ -33,6 +36,7 @@ try {
   unlisten()
   const legacy = { ...question, hold: at + 60_000 }
   const held = store.save("quest", { ...q, questions: [legacy] })
+  assert.equal(needsYou(held), true, "A legacy hold must not hide the question")
   assert.equal(openQuestions().length, 1)
   ensureOpenMessages(held)
   ensureOpenMessages(held)
