@@ -467,10 +467,13 @@ throw new Error("Quest did not deliver after restart between store and send: " +
 
       const q = c.post(p, { title: "Tool redirect", goal: "tool-a.txt exists" })
       const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 120_000)
-      need(sawRedirect, "Engine must send the tool-redirect text once.")
       const question = qOpen.questions![0]!
+      need(sawRedirect, `Expected a text redirect for a tool question without IDs, got ${question.kind} without a redirect.`)
       need(question.kind === "asked" && question.parts[0]!.text === "Which colors for tool-a?" && question.parts[0]!.multi === true,
         `Redirected tool question must become a normal asked question with multi=true: ${JSON.stringify(question)}`)
+      const message = c.store.get("message", `ask-${question.id}`)
+      need(statusMod.needsYou(qOpen) && message?.from === "god" && message.asks && message.quest === q.id && message.question === question.id,
+        "The redirected question must appear in Needs you and the God's conversation before the owner answers.")
       need(readFakeThread(bThread)?.runCount === 1, `Answering tool question with redirect must keep runCount=1, got ${readFakeThread(bThread)?.runCount}`)
       need(askMod.answerQuestion(q.id, question.id, "blue, green, and gold", "owner").ok, "Answer to redirected question failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
