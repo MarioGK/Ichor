@@ -6,7 +6,7 @@
 import {
   approvalParts, askTiming, closeQuestions, ensureOpenMessages, ensureQuestionMessage,
   formatAnswerForAgent, hasUnreadAsk, hear, markQuestionSent, normalizeRequestIds,
-  openQuestionForThread, parseAsk, recordQuestion, sameRequestIds, setAnswerHandler,
+  openQuestionForThread, parseAsk, parsePendingRequests, recordQuestion, sameRequestIds, setAnswerHandler,
   unheard, unreadParts, unsentAnswerForThread, unsentAnswers, wordsTotal, type KeptQuestion,
 } from "./ask.ts"
 import { limitHit } from "./models.ts"
@@ -132,6 +132,16 @@ function setQuestionSentHeard(questId: string, questionId: string, heard: number
     return { ...q, sentHeard: heard }
   })
   if (changed) save("quest", { ...cur, questions: next })
+}
+
+const MULTI_QUESTION_ERR = /\bwaiting on (\d+) questions?\b/i
+const PERMANENT_TOOL_REFUSAL = /\bwaiting on (?:\d+ questions?|a permission approval)\b/i
+
+function refusedQuestionCount(err: string, qIdsCount: number): number | undefined {
+  const m = MULTI_QUESTION_ERR.exec(err)
+  const n = m ? Number(m[1]) : 0
+  const count = Math.max(Number.isFinite(n) ? n : 0, qIdsCount)
+  return count > 1 ? count : undefined
 }
 
 export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTask>(d: AskEngineDeps<Q, T>) {
@@ -317,13 +327,19 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     watchedQuestions.set(rec.question.id, Date.now())
   }
 
-  /** Handles `l.state === "asks"`: approval -> kind "approval"; first tool question (or same ids after restart) -> redirect once; other ids or refusal -> kind "unread". */
+  /**
+   * Handles `l.state === "asks"`:
+   * - permission approval -> kind "approval";
+   * - complete structured `pendingRequests` exposed by the provider -> record kind "asked" with all parts & choices;
+   * - first opaque tool question (or same ids after restart) -> redirect once with ASK_TOOL;
+   * - other ids, incomplete/unreadable requests, or CLI refusal -> explicitly surface kind "unread".
+   */
   async function handleToolAsk(
     p: Project,
     q: Q,
     target: AttendTarget,
     r: KeptRun,
-    l: Pick<t3.Look, "pendingRequestCount" | "pendingQuestionRequestIds" | "runCount">,
+    l: Pick<t3.Look, "pendingRequestCount" | "pendingQuestionRequestIds" | "pendingRequests" | "runCount">,
   ) {
     const task = target.who === "task" || target.who === "check" ? (get("task", target.taskId) as T | undefined)?.n : undefined
     const qIds = normalizeRequestIds(l.pendingQuestionRequestIds)
@@ -336,13 +352,28 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       watchedQuestions.set(rec.question.id, Date.now())
       return
     }
+    const recovered = parsePendingRequests(l.pendingRequests, Math.max(1, qIds.length))
+    if (recovered) {
+      if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
+      const rec = recordQuestion(d.fresh(q) ?? q, {
+        who: target.who,
+        ...(task !== undefined && { task }),
+        run: r,
+        ...recovered,
+        kind: "asked",
+        atRunCount: l.runCount,
+      })
+      watchedQuestions.set(rec.question.id, Date.now())
+      return
+    }
+    const multiCount = qIds.length > 1 ? qIds.length : undefined
     const procKey = `${r.thread}:${qIds.join(",")}`
     const prior = r.toolAsked
     const sameAsPrior = sameRequestIds(prior, qIds)
     if (prior !== undefined && !sameAsPrior) {
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
       const rec = recordQuestion(d.fresh(q) ?? q, {
-        who: target.who, task, run: r, parts: unreadParts(target.who, task), about: "unknown", kind: "unread", atRunCount: l.runCount,
+        who: target.who, task, run: r, parts: unreadParts(target.who, task, multiCount), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
       return
@@ -351,7 +382,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (Date.now() - r.started < d.quietMs) return
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
       const rec = recordQuestion(d.fresh(q) ?? q, {
-        who: target.who, task, run: r, parts: unreadParts(target.who, task), about: "unknown", kind: "unread", atRunCount: l.runCount,
+        who: target.who, task, run: r, parts: unreadParts(target.who, task, multiCount), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
       return
@@ -384,8 +415,9 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         return
       }
       stampSlot(target, r.thread, { toolAsking: undefined })
+      const count = refusedQuestionCount(err, qIds.length)
       const rec = recordQuestion(d.fresh(q) ?? q, {
-        who: target.who, task, run: r, parts: unreadParts(target.who, task), about: "unknown", kind: "unread", atRunCount: l.runCount,
+        who: target.who, task, run: r, parts: unreadParts(target.who, task, count), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
     }
@@ -404,7 +436,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       nq,
       { who: "task", questId: nq.id, taskId: cur.id },
       liveRun,
-      { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds },
+      { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds, pendingRequests: e.pendingRequests },
     )
   }
 
@@ -419,7 +451,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       saved,
       { who: "leader", questId: saved.id },
       saved.leader!,
-      { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds },
+      { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds, pendingRequests: e.pendingRequests },
     )
   }
 
@@ -446,10 +478,10 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (afterClose) restartAgentForQuestion(afterClose, curQuestion)
       return
     }
-    const wentOn = curQuestion.kind === "asked"
+    const wentOn = curQuestion.kind === "asked" && curQuestion.atTextHash
       ? (l.state === "busy" || (l.state === "done" && (
           (curQuestion.atRunCount !== undefined && l.runCount !== undefined && l.runCount > curQuestion.atRunCount)
-          || (!!curQuestion.atTextHash && d.hash(l.text) !== curQuestion.atTextHash)
+          || d.hash(l.text) !== curQuestion.atTextHash
         )))
       : (l.state === "busy" || l.state === "done")
     if (wentOn) {
@@ -527,7 +559,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         restartNow(false)
         return
       }
-      if (probe.state === "busy" || (probe.runCount !== undefined && probe.runCount > question.atRunCount)) {
+      if (probe.state === "busy" || (probe.state === "done" && !question.atTextHash) || (probe.runCount !== undefined && probe.runCount > question.atRunCount)) {
         answerLost.delete(question.id)
         answerRetryAt.delete(question.id)
         const curSlot = readSlot(target)
@@ -637,7 +669,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       const err = d.message(e)
       const gone = /\bthread\b[^\r\n]*no longer available/i.test(err)
       const serverRemoved = !d.serverOf(run) || /\bserver\b[^\r\n]*is gone/i.test(err)
-      if (!gone && !serverRemoved) return deferOrRestart(err)
+      const toolRefused = PERMANENT_TOOL_REFUSAL.test(err)
+      if (!gone && !serverRemoved && !toolRefused) return deferOrRestart(err)
       console.warn(`Quest ${q.n}: answer could not reach agent, starting a new one:`, err)
       restartNow(!gone)
     }

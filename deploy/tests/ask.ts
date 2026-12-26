@@ -46,6 +46,7 @@ const {
   onlyQuestions,
   openQuestions,
   parseAsk,
+  parsePendingRequests,
   questionMessageText,
   recordQuestion,
   setMayHold,
@@ -74,7 +75,7 @@ function eq<T>(actual: T, expected: T, what: string) {
 const FORBIDDEN = /\b(branch|branches|commit|commits|committed|merge|merges|merged|merging|push|pushes|pushed|pushing|main|origin|conflict|conflicts|worktree|worktrees|thread|threads|rebase|rebased|rebasing|undefined|nan|t3 code)\b/i
 
 try {
-  // 1. parseAsk: boolean ask ignored, array ask parsed, limits enforced, clean() hides keys, unknown/missing about is risky.
+  // 1. parseAsk: boolean ask ignored, array ask parsed without truncating parts or choices, clean() hides keys, unknown/missing about is risky.
   eq(parseAsk({ ask: true, tasks: [] }), undefined, "boolean ask=true is not an agent question")
   eq(parseAsk({ ask: false, tasks: [] }), undefined, "boolean ask=false is not an agent question")
   eq(parseAsk({ ask: [] }), undefined, "empty ask array is ignored")
@@ -85,20 +86,56 @@ try {
       { question: "Second with sk_live_1234567890abcdef123456?", choices: ["ok"], multi: true },
       { question: "Third?", choices: ["X", "Y"], multiSelect: true },
       { question: "Fourth?", multi: true },
-      { question: "Fifth (must be dropped)?" },
+      { question: "Fifth (must be kept)?" },
     ],
     about: "other",
   })
   need(parsed, "valid ask array should parse")
-  eq(parsed.parts.length, 4, "parts capped at 4")
-  eq(parsed.parts[0]!.choices.length, 6, "choices capped at 6 and deduplicated")
+  eq(parsed.parts.length, 5, "all 5 parts preserved without truncation")
+  eq(parsed.parts[0]!.choices.length, 7, "all 7 deduplicated choices preserved without truncation")
+  eq(JSON.stringify(parsed.parts[0]!.choices), JSON.stringify(["A", "B", "C", "D", "E", "F", "G"]), "choice order and full set preserved")
   eq(parsed.parts[0]!.multi, undefined, "single-select part leaves multi unset")
   eq(parsed.parts[1]!.multi, true, "multi:true preserved when choices exist")
   eq(parsed.parts[2]!.multi, true, "multiSelect:true normalized to multi:true")
   eq(parsed.parts[3]!.multi, undefined, "multi without choices stays unset")
+  eq(parsed.parts[4]!.text, "Fifth (must be kept)?", "fifth part preserved")
   need(!parsed.parts[1]!.text.includes("sk_live_"), "clean() must hide secrets in question text")
   eq(parsed.about, "other", "known about preserved")
   eq(isRisky({ about: parsed.about, secret: parsed.secret, kind: "asked" }), false, "about=other non-secret is not risky")
+
+  // 1b. parsePendingRequests: complete recovery preserves all parts & choices; incomplete/opaque/approval returns undefined.
+  const recovered = parsePendingRequests([{
+    requestId: "req-1",
+    questions: [
+      { question: "Color?", options: [{ label: "C1" }, { label: "C2" }, { label: "C3" }, { label: "C4" }, { label: "C5" }, { label: "C6" }, { label: "C7" }] },
+      { question: "Animals?", options: ["Otter", "Falcon", "Fox"], multiSelect: true },
+      { question: "Port?" },
+      { question: "Region?" },
+      { question: "Notes?" },
+    ],
+  }], 1)
+  need(recovered, "complete multi-question pendingRequests should recover")
+  eq(recovered.parts.length, 5, "parsePendingRequests preserves all 5 parts")
+  eq(recovered.parts[0]!.choices.length, 7, "parsePendingRequests preserves all 7 choices")
+  eq(recovered.parts[1]!.multi, true, "parsePendingRequests preserves multiSelect")
+  eq(recovered.about, "unknown", "tool requests default to unknown (risky, owner-only)")
+
+  const recoveredMultiEntries = parsePendingRequests([
+    { question: "First?", choices: ["Yes", "No"] },
+    { prompt: "Second?", options: [{ label: "Alpha" }, { label: "Beta" }] },
+  ], 2)
+  need(recoveredMultiEntries && recoveredMultiEntries.parts.length === 2, "two pendingRequests entries recover when complete")
+
+  eq(parsePendingRequests(undefined, 1), undefined, "missing pendingRequests returns undefined")
+  eq(parsePendingRequests([], 1), undefined, "empty pendingRequests returns undefined")
+  eq(parsePendingRequests([{ question: "Only one?" }], 2), undefined, "fewer parts than expectedMinParts returns undefined")
+  eq(parsePendingRequests([{ questions: [{ question: "Q1?" }, { question: "" }] }], 1), undefined, "missing sub-question text returns undefined")
+  eq(parsePendingRequests([{ questionCount: 2, questions: [{ question: "Q1?" }] }], 1), undefined, "declared questionCount > extracted returns undefined")
+  eq(parsePendingRequests([{ kind: "approval", message: "Run bash?" }], 1), undefined, "approval pendingRequest returns undefined")
+
+  const secRecovered = parsePendingRequests([{ questions: [{ question: "What is the API key?", options: ["a", "b"] }] }], 1)
+  need(secRecovered && secRecovered.secret === true, "parsePendingRequests flags secret questions")
+  eq(JSON.stringify(secRecovered.parts[0]!.choices), JSON.stringify([...SECRET_CHOICES]), "secret pendingRequest gets fixed secret choices")
 
   const unknownAbout = parseAsk({ ask: [{ question: "Do thing?" }], about: "mystery" })
   need(unknownAbout, "unknown about still parses")
@@ -127,11 +164,12 @@ try {
   eq(isRisky({ about: secAsk.about, secret: secAsk.secret, kind: "asked" }), true, "secret question is risky")
 
   // 3. Unread & approval parts have plain text (no T3 Code, no thread) and fixed Try again choice.
-  for (const parts of [unreadParts("leader"), unreadParts("task", 2), unreadParts("check", 2), unreadParts("judge"), approvalParts("task", 1)]) {
+  for (const parts of [unreadParts("leader"), unreadParts("task", 2), unreadParts("task", 2, 2), unreadParts("check", 2), unreadParts("judge"), approvalParts("task", 1)]) {
     eq(parts.length, 1, "one part")
     eq(JSON.stringify(parts[0]!.choices), JSON.stringify([TRY_AGAIN]), "fixed Try again choice")
     need(!/t3 code|\bthread\b/i.test(parts[0]!.text), `plain wording required: ${parts[0]!.text}`)
   }
+  need(unreadParts("task", 2, 2)[0]!.text.includes("2 questions that Ichor cannot read"), "multi-question unreadParts states question count")
 
   // 4. Prompts: ASK_RULE in all 7 agent prompts, and "Questions already answered" appears when answered.
   const proj: Project = store.save("project", {
@@ -392,6 +430,7 @@ if (args[0] === "thread" && args[1] === "show") {
       runCount: st.runCount ?? 1,
       pendingRequestCount: pending,
       pendingQuestionRequestIds: pending ? ["req-1"] : [],
+      ...(pending && st.pendingRequests ? { pendingRequests: st.pendingRequests } : {}),
     },
     messages: [],
   }))
@@ -415,9 +454,13 @@ process.exit(1)
     const srv = store.save("server", { id: "local-ask", ssh: null, on: true })
     const run = { server: srv.id, thread: "thr-wait", link: "t3://fake", model: "m", started: Date.now() }
 
-    // 12a. Pending request on try 1 -> throws t3.Asking and sends nothing.
-    writeFileSync(stateFile, JSON.stringify({ pending: 1, runCount: 1 }))
+    // 12a. Pending request on try 1 -> throws t3.Asking (forwarding pendingRequests) and sends nothing.
+    const exposedReqs = [{ questions: [{ question: "Q1?", choices: ["A", "B"] }, { question: "Q2?", choices: ["C", "D"] }] }]
+    writeFileSync(stateFile, JSON.stringify({ pending: 1, runCount: 1, pendingRequests: exposedReqs }))
     writeFileSync(logFile, "")
+    const looked = await t3.look(run, true)
+    eq(looked.state, "asks", "t3.look sees asks state")
+    eq(JSON.stringify(looked.pendingRequests), JSON.stringify(exposedReqs), "t3.look forwards pendingRequests")
     let threwAsking = false
     let errSeen: unknown
     try {
@@ -427,6 +470,7 @@ process.exit(1)
       threwAsking = e instanceof t3.Asking
     }
     need(threwAsking, `t3.send must throw t3.Asking when pendingRequestCount > 0 without answers:true, got ${String(errSeen)}`)
+    eq(JSON.stringify((errSeen as InstanceType<typeof t3.Asking>).pendingRequests), JSON.stringify(exposedReqs), "t3.Asking forwards pendingRequests")
     eq(readFileSync(logFile, "utf8"), "", "t3.send must send nothing when refused")
 
     // 12b. With { answers: true }, t3.send delivers to the waiting thread.

@@ -341,11 +341,13 @@ const at = (r: Pick<Run, "server">) => {
 export class Asking extends Error {
   readonly pendingRequestCount: number
   readonly pendingQuestionRequestIds: string[]
-  constructor(pendingRequestCount: number, pendingQuestionRequestIds: string[] = []) {
+  readonly pendingRequests?: unknown[]
+  constructor(pendingRequestCount: number, pendingQuestionRequestIds: string[] = [], pendingRequests?: unknown[]) {
     super("The thread waits for an answer to a question.")
     this.name = "Asking"
     this.pendingRequestCount = pendingRequestCount
     this.pendingQuestionRequestIds = pendingQuestionRequestIds
+    if (pendingRequests?.length) this.pendingRequests = pendingRequests
   }
 }
 
@@ -380,7 +382,12 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ma
         const idsGone = beforeQIds?.length ? beforeQIds.some(id => !curQIds.includes(id)) : false
         if (curPending < beforePending || idsGone) return hear.unsure(r)
       }
-      if (curPending > 0 && !answers) throw new Asking(curPending, curQIds)
+      if (curPending > 0 && !answers) {
+        const curReqs = Array.isArray(d.thread.pendingRequests) && d.thread.pendingRequests.length
+          ? d.thread.pendingRequests
+          : undefined
+        throw new Asking(curPending, curQIds, curReqs)
+      }
       before ??= curCount
       beforePending ??= curPending
       beforeQIds ??= curQIds
@@ -406,6 +413,7 @@ export type Look = {
   updatedAt?: string
   pendingRequestCount?: number
   pendingQuestionRequestIds?: string[] | null
+  pendingRequests?: unknown[]
   gone?: boolean
 }
 
@@ -424,7 +432,7 @@ async function reallyLook(r: Run): Promise<Look> {
     const gone = GONE.test(said(d))
     return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d), ...(gone && { gone: true }) }
   }
-  const { status, link, updatedAt, pendingRequestCount, pendingQuestionRequestIds, runCount } = d.thread
+  const { status, link, updatedAt, pendingRequestCount, pendingQuestionRequestIds, pendingRequests, runCount } = d.thread
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
   if (pendingRequestCount) {
@@ -438,6 +446,7 @@ async function reallyLook(r: Run): Promise<Look> {
       updatedAt,
       pendingRequestCount,
       pendingQuestionRequestIds: qIds,
+      ...(Array.isArray(pendingRequests) && pendingRequests.length ? { pendingRequests } : {}),
       why: approval
         ? "The agent waits for a permission that Ichor cannot give."
         : "The agent waits for an answer that Ichor cannot read.",

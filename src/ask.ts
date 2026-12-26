@@ -14,8 +14,6 @@ export const SECRET_CHOICES = ["It is in the settings now", "Go on without it"] 
 export const TRY_AGAIN = "Try again"
 export const SECRET_NOTICE = "Put keys and passwords in Ichor's settings, not in this conversation."
 
-const MAX_PARTS = 4
-const MAX_CHOICES = 6
 const HOLD_MS = 60_000
 const EVENTS_MAX = 400
 
@@ -66,52 +64,84 @@ export function setAnswerHandler(fn: ((questId: string, questionId: string) => v
   onAnswerHook = fn
 }
 
-export function unreadParts(who: QuestionWho, task?: number): QuestionPart[] {
-  return [{ text: `${whoLabel(who, task)} waits for an answer that Ichor cannot read. You can try again.`, choices: [TRY_AGAIN] }]
+export function unreadParts(who: QuestionWho, task?: number, count?: number): QuestionPart[] {
+  const what = typeof count === "number" && Number.isFinite(count) && count > 1
+    ? `an answer to ${Math.floor(count)} questions`
+    : "an answer"
+  return [{ text: `${whoLabel(who, task)} waits for ${what} that Ichor cannot read. You can try again.`, choices: [TRY_AGAIN] }]
 }
 
 export function approvalParts(who: QuestionWho, task?: number): QuestionPart[] {
   return [{ text: `${whoLabel(who, task)} waits for a permission that Ichor cannot give. You can try again.`, choices: [TRY_AGAIN] }]
 }
 
-/**
- * Parses an agent's JSON ask block. Only an array `ask` is a question (Leader plans use boolean `ask`).
- * Texts and choices go through clean(). At most 4 parts and 6 choices per part.
- */
-export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
-  const rec = raw as { ask?: unknown; about?: unknown }
-  if (!Array.isArray(rec.ask) || rec.ask.length === 0) return undefined
+function choiceText(raw: unknown): string {
+  if (typeof raw === "string") return cleanText(raw, 200)
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as { label?: unknown; text?: unknown; value?: unknown; name?: unknown }
+    return cleanText(obj.label ?? obj.text ?? obj.value ?? obj.name, 200)
+  }
+  return ""
+}
 
-  const parts: QuestionPart[] = []
-  for (const item of rec.ask.slice(0, MAX_PARTS)) {
-    let text = ""
-    let choices: string[] = []
-    let multi = false
-    if (typeof item === "string") {
-      text = cleanText(item, 2_000)
-    } else if (item && typeof item === "object" && !Array.isArray(item)) {
-      const obj = item as { question?: unknown; text?: unknown; choices?: unknown; multi?: unknown; multiSelect?: unknown; multiple?: unknown }
-      text = cleanText(obj.question ?? obj.text, 2_000)
-      multi = obj.multi === true || obj.multiSelect === true || obj.multiple === true
-      if (Array.isArray(obj.choices)) {
-        const seen = new Set<string>()
-        for (const c of obj.choices) {
-          const s = cleanText(c, 200)
-          if (!s || seen.has(s.toLowerCase())) continue
-          seen.add(s.toLowerCase())
-          choices.push(s)
-          if (choices.length >= MAX_CHOICES) break
-        }
+function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | undefined {
+  let text = ""
+  const choices: string[] = []
+  let multi = false
+  if (typeof item === "string") {
+    text = cleanText(item, 2_000)
+  } else if (item && typeof item === "object" && !Array.isArray(item)) {
+    const obj = item as {
+      question?: unknown
+      text?: unknown
+      prompt?: unknown
+      message?: unknown
+      title?: unknown
+      choices?: unknown
+      options?: unknown
+      multi?: unknown
+      multiSelect?: unknown
+      multiple?: unknown
+      is_multi_select?: unknown
+      isMultiSelect?: unknown
+    }
+    text = cleanText(
+      allowExtraTextKeys
+        ? (obj.question ?? obj.text ?? obj.prompt ?? obj.message ?? obj.title)
+        : (obj.question ?? obj.text),
+      2_000,
+    )
+    multi = obj.multi === true
+      || obj.multiSelect === true
+      || obj.multiple === true
+      || obj.is_multi_select === true
+      || obj.isMultiSelect === true
+    const rawChoices = Array.isArray(obj.choices)
+      ? obj.choices
+      : Array.isArray(obj.options)
+        ? obj.options
+        : undefined
+    if (rawChoices) {
+      const seen = new Set<string>()
+      for (const c of rawChoices) {
+        const s = choiceText(c)
+        if (!s || seen.has(s.toLowerCase())) continue
+        seen.add(s.toLowerCase())
+        choices.push(s)
       }
     }
-    if (text) parts.push({ text, choices, ...(multi && choices.length > 0 && { multi: true }) })
   }
-  if (!parts.length) return undefined
+  if (!text) return undefined
+  return { text, choices, ...(multi && choices.length > 0 && { multi: true }) }
+}
 
-  const rawAbout = typeof rec.about === "string" ? rec.about.trim().toLowerCase() : ""
-  const about: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(rawAbout)
-    ? (rawAbout as QuestionAbout)
+function finalizeParsedAsk(
+  parts: QuestionPart[],
+  rawAbout: unknown,
+): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } {
+  const normAbout = typeof rawAbout === "string" ? rawAbout.trim().toLowerCase() : ""
+  const about: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
+    ? (normAbout as QuestionAbout)
     : "unknown"
 
   const secret = about === "keys" || parts.some(p => asksForSecret(p.text))
@@ -120,6 +150,106 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
     : parts
 
   return { parts: finalParts, about, ...(secret && { secret: true }) }
+}
+
+/**
+ * Parses an agent's JSON ask block. Only an array `ask` is a question (Leader plans use boolean `ask`).
+ * Texts and choices go through clean(). Preserves the complete question set and all deduplicated choices.
+ */
+export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const rec = raw as { ask?: unknown; about?: unknown }
+  if (!Array.isArray(rec.ask) || rec.ask.length === 0) return undefined
+
+  const parts: QuestionPart[] = []
+  for (const item of rec.ask) {
+    const part = parsePart(item)
+    if (part) parts.push(part)
+  }
+  if (!parts.length) return undefined
+
+  return finalizeParsedAsk(parts, rec.about)
+}
+
+const APPROVAL_KIND_RE = /^(?:approval|permission|confirm|confirmation|tool[_-]?approval)$/i
+
+function nestedQuestionsOf(rec: Record<string, unknown>): unknown[] | undefined {
+  if (Array.isArray(rec.questions)) return rec.questions
+  if (Array.isArray(rec.ask)) return rec.ask
+  for (const key of ["input", "args", "arguments", "payload", "params"] as const) {
+    const sub = rec[key]
+    if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+      const subRec = sub as Record<string, unknown>
+      if (Array.isArray(subRec.questions)) return subRec.questions
+      if (Array.isArray(subRec.ask)) return subRec.ask
+    }
+  }
+  return undefined
+}
+
+/**
+ * Recovers the complete question set and choices from structured `pendingRequests` exposed by a provider.
+ * Returns undefined whenever any pending request or sub-question is missing, unreadable, or an approval,
+ * so the caller explicitly surfaces an unread request rather than silently showing a partial set.
+ */
+export function parsePendingRequests(
+  raw: unknown,
+  expectedMinParts = 1,
+): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const parts: QuestionPart[] = []
+  let rawAbout: unknown
+
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      const part = parsePart(entry, true)
+      if (!part) return undefined
+      parts.push(part)
+      continue
+    }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined
+    const rec = entry as Record<string, unknown>
+    const kind = typeof rec.kind === "string" ? rec.kind : typeof rec.type === "string" ? rec.type : ""
+    if (kind && APPROVAL_KIND_RE.test(kind.trim())) return undefined
+    if (rawAbout === undefined && typeof rec.about === "string") rawAbout = rec.about
+
+    const nested = nestedQuestionsOf(rec)
+    if (nested) {
+      if (nested.length === 0) return undefined
+      const before = parts.length
+      for (const item of nested) {
+        const part = parsePart(item, true)
+        if (!part) return undefined
+        parts.push(part)
+      }
+      const declared = typeof rec.questionCount === "number" ? rec.questionCount
+        : typeof rec.count === "number" ? rec.count
+        : 0
+      if (declared > parts.length - before) return undefined
+      continue
+    }
+
+    let part = parsePart(rec, true)
+    if (!part) {
+      for (const key of ["input", "args", "arguments", "payload", "params"] as const) {
+        const sub = rec[key]
+        if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+          part = parsePart(sub, true)
+          if (part) break
+        }
+      }
+    }
+    if (!part) return undefined
+    const declared = typeof rec.questionCount === "number" ? rec.questionCount
+      : typeof rec.count === "number" ? rec.count
+      : 0
+    if (declared > 1) return undefined
+    parts.push(part)
+  }
+
+  const minParts = Math.max(1, Number.isFinite(expectedMinParts) ? Math.floor(expectedMinParts) : 1)
+  if (parts.length < minParts) return undefined
+  return finalizeParsedAsk(parts, rawAbout)
 }
 
 /** True when a parsed JSON turn holds an unread ask and not a finished role answer (a finished answer beats an ask). */

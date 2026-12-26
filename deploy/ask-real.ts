@@ -145,6 +145,7 @@ function summarizeShow(json: Record<string, unknown> | undefined) {
     runCount: thread.runCount,
     pendingRequestCount: thread.pendingRequestCount,
     pendingQuestionRequestIds: thread.pendingQuestionRequestIds,
+    ...(Array.isArray(thread.pendingRequests) ? { pendingRequests: thread.pendingRequests } : {}),
     messageCount: messages.length,
     messages: messages.map(m => ({
       keys: Object.keys(m),

@@ -531,9 +531,114 @@ throw new Error("Quest did not deliver after restart between store and send: " +
       const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 120_000)
       const question = qOpen.questions![0]!
       need(question.kind === "unread", `Two tool questions must become unread: ${JSON.stringify(question)}`)
+      need(question.parts[0]!.text.includes("2 questions that Ichor cannot read"),
+        `Unread two-question message must state 2 questions cannot be read: ${question.parts[0]!.text}`)
       need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-c.txt") === "two-q\n", "Two-question Try again must deliver with tries=1.")
+    }
+
+    // Part D: multi-question tool request exposed via pendingRequests (5 questions, 7 choices on Q1, CLI refuses 1-text send)
+    // recovers all parts & choices as kind "asked", then restarts builder without counting a try with Questions already answered.
+    {
+      const p = c.project({ push: "alone" })
+      let firstThread = "", secondPrompt = ""
+      c.agent(byRole({
+        leader: json({
+          summary: "Exposed multi-question tool recovery.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Multi tool task", brief: "Write tool-d.txt", role: "builder", done_means: "tool-d.txt exists", files: ["tool-d.txt"], after: [] }],
+          tests: ["tool-d.txt exists"],
+          ask: false,
+        }),
+        builder: t => {
+          if (!firstThread) {
+            firstThread = t.thread
+            return {
+              status: "running",
+              pendingRequestCount: 1,
+              pendingQuestionRequestIds: ["req-multi-1"],
+              pendingQuestionCount: 5,
+              pendingRequests: [{
+                requestId: "req-multi-1",
+                questions: [
+                  { question: "Pick color?", options: [{ label: "A" }, { label: "B" }, { label: "C" }, { label: "D" }, { label: "E" }, { label: "F" }, { label: "G" }] },
+                  { question: "Pick animals?", options: ["Otter", "Falcon", "Fox"], multiSelect: true },
+                  { question: "Target port?", choices: ["3000", "8080"] },
+                  { question: "Include docs?", choices: ["Yes", "No"] },
+                  { question: "Extra note?" },
+                ],
+              }],
+            }
+          }
+          secondPrompt = t.message
+          t.write("tool-d.txt", "recovered-5\n")
+          t.ship("Write tool-d.txt")
+          return json({ done: true, summary: "Wrote tool-d.txt", checks: [{ what: "cat", passed: true, saw: "recovered-5" }] })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      const q = c.post(p, { title: "Exposed multi-question tool", goal: "tool-d.txt exists" })
+      const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 120_000)
+      const question = qOpen.questions![0]!
+      need(question.kind === "asked", `Exposed multi-question tool request must recover as kind "asked", got ${JSON.stringify(question)}`)
+      need(question.parts.length === 5, `All 5 questions must be preserved, got ${question.parts.length}`)
+      need(question.parts[0]!.choices.length === 7 && question.parts[0]!.choices[6] === "G",
+        `All 7 choices must be preserved, got ${JSON.stringify(question.parts[0]!.choices)}`)
+      need(question.parts[1]!.multi === true, "multiSelect must be preserved as multi=true")
+      need(question.parts[4]!.text === "Extra note?", "5th question must be preserved")
+      const ownerReply = "1. G\n2. Otter, Falcon\n3. 8080\n4. Yes\n5. Keep short"
+      need(askMod.answerQuestion(q.id, question.id, ownerReply, "owner").ok, "Owner answer to recovered multi-question failed.")
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
+      need(secondPrompt.includes("Questions already answered:") && secondPrompt.includes("Extra note?") && secondPrompt.includes("1. G"),
+        `Restarted builder must receive all answered questions in prompt:\n${secondPrompt.slice(0, 600)}`)
+      need(c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-d.txt") === "recovered-5\n",
+        `Recovered multi-question tool must deliver on tries=1, got tries=${c.tasks(done.id)[0]!.tries}`)
+    }
+
+    // Part E: single request with 2 questions where pendingRequests is incomplete -> explicitly surfaces unread (no partial question).
+    {
+      const p = c.project({ push: "alone" })
+      let firstThread = ""
+      c.agent(byRole({
+        leader: json({
+          summary: "Incomplete multi-question tool.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Incomplete tool", brief: "Write tool-e.txt", role: "builder", done_means: "tool-e.txt exists", files: ["tool-e.txt"], after: [] }],
+          tests: ["tool-e.txt exists"],
+          ask: false,
+        }),
+        builder: t => {
+          if (!firstThread) {
+            firstThread = t.thread
+            return {
+              status: "running",
+              pendingRequestCount: 1,
+              pendingQuestionRequestIds: ["req-inc-1"],
+              pendingQuestionCount: 2,
+              pendingRequests: [{ questions: [{ question: "Only first?" }, { question: "" }] }],
+            }
+          }
+          t.write("tool-e.txt", "unread-fallback\n")
+          t.ship("Write tool-e.txt")
+          return json({ done: true, summary: "Wrote tool-e.txt", checks: [{ what: "cat", passed: true, saw: "unread-fallback" }] })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      const q = c.post(p, { title: "Incomplete multi-question tool", goal: "tool-e.txt exists" })
+      const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 120_000)
+      const question = qOpen.questions![0]!
+      need(question.kind === "unread", `Incomplete multi-question request must surface unread, got ${JSON.stringify(question)}`)
+      need(question.parts[0]!.text.includes("2 questions that Ichor cannot read"),
+        `Incomplete multi-question unread text must mention 2 unreadable questions: ${question.parts[0]!.text}`)
+      need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again failed.")
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
+      need(c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-e.txt") === "unread-fallback\n",
+        "Incomplete multi-question Try again must deliver with tries=1.")
     }
   })
 }

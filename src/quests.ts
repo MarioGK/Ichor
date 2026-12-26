@@ -2107,7 +2107,7 @@ fi`
         if (e instanceof t3.Asking) {
           looks.delete(r.thread)
           const reset = move(marked, { absentAsked: undefined })
-          if (reset?.leader) await handleToolAsk(p, reset, { who: "leader", questId: reset.id }, reset.leader, { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds })
+          if (reset?.leader) await handleToolAsk(p, reset, { who: "leader", questId: reset.id }, reset.leader, { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds, pendingRequests: e.pendingRequests })
         }
       }
       return true

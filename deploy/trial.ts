@@ -187,6 +187,8 @@ export type Reply =
       error?: unknown
       pendingRequestCount?: number
       pendingQuestionRequestIds?: string[] | null
+      pendingRequests?: unknown[]
+      pendingQuestionCount?: number
     }
 export type Agent = (t: Turn) => Reply | Promise<Reply>
 type Step = Agent | Reply
@@ -279,7 +281,7 @@ async function askAgent(payload: Record<string, unknown>) {
   const endpoint = readFileSync(urlFile, "utf8").trim()
   const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })
   if (!r.ok) { console.error(await r.text()); process.exit(1) }
-  return await r.json() as { text?: string; status?: string; error?: unknown; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null }
+  return await r.json() as { text?: string; status?: string; error?: unknown; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null; pendingRequests?: unknown[]; pendingQuestionCount?: number }
 }
 
 const [cmd, sub] = args
@@ -352,7 +354,7 @@ if (cmd === "thread" && sub === "show") {
   }
   const messages = n > 0 ? (d.messages ?? []).slice(-n) : []
   console.log(JSON.stringify({
-    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks), pendingQuestionRequestIds: d.pendingQuestionRequestIds ?? null },
+    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks), pendingQuestionRequestIds: d.pendingQuestionRequestIds ?? null, ...(Array.isArray(d.pendingRequests) ? { pendingRequests: d.pendingRequests } : {}) },
     messages,
     ...(d.error !== undefined ? { error: d.error } : {}),
   }))
@@ -479,6 +481,8 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   const pendingCount = reply.pendingRequestCount ?? (qIds ? qIds.length : 0)
   doc.pendingRequestCount = pendingCount
   doc.pendingQuestionRequestIds = pendingCount > 0 ? qIds : null
+  doc.pendingRequests = pendingCount > 0 && Array.isArray(reply.pendingRequests) ? reply.pendingRequests : undefined
+  doc.pendingQuestionCount = pendingCount > 0 && typeof reply.pendingQuestionCount === "number" ? reply.pendingQuestionCount : undefined
   doc.status = reply.status ?? (pendingCount > 0 ? "running" : "completed")
   doc.error = reply.error
   doc.waitingForInput = doc.pendingRequestCount > 0
@@ -498,8 +502,9 @@ if (cmd === "thread" && sub === "send") {
     console.error(\`Thread \${id} is waiting on a permission approval. Answer it in T3 Code.\`)
     process.exit(1)
   }
-  if (curQIds.length > 1) {
-    console.error(\`Thread \${id} is waiting on \${curQIds.length} questions. Answer them in T3 Code.\`)
+  const curQuestionCount = Math.max(curQIds.length, typeof d.pendingQuestionCount === "number" ? d.pendingQuestionCount : 0)
+  if (curQuestionCount > 1) {
+    console.error(\`Thread \${id} is waiting on \${curQuestionCount} questions. Answer them in T3 Code.\`)
     process.exit(1)
   }
   const answeringTool = curPending === 1 && curQIds.length === 1
@@ -508,6 +513,8 @@ if (cmd === "thread" && sub === "send") {
   d.calls = (d.calls ?? d.runCount ?? 1) + 1
   d.pendingRequestCount = 0
   d.pendingQuestionRequestIds = null
+  d.pendingRequests = undefined
+  d.pendingQuestionCount = undefined
   d.messages.push({ role: "user", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: message })
   d.status = "running"
   d.updatedAt = new Date().toISOString()
@@ -517,6 +524,8 @@ if (cmd === "thread" && sub === "send") {
   const nextPending = reply.pendingRequestCount ?? (nextQIds ? nextQIds.length : 0)
   d.pendingRequestCount = nextPending
   d.pendingQuestionRequestIds = nextPending > 0 ? nextQIds : null
+  d.pendingRequests = nextPending > 0 && Array.isArray(reply.pendingRequests) ? reply.pendingRequests : undefined
+  d.pendingQuestionCount = nextPending > 0 && typeof reply.pendingQuestionCount === "number" ? reply.pendingQuestionCount : undefined
   d.status = reply.status ?? (nextPending > 0 ? "running" : "completed")
   d.error = reply.error
   if (d.status !== "running" && reply.text !== undefined) d.messages.push({ role: "assistant", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: reply.text })
