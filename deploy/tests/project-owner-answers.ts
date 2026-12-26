@@ -39,7 +39,6 @@ try {
   const role = (value: "owner" | "member") => setProjectRole(global, p.id, scoped.id, value, get("project", p.id)!.peopleRev ?? 0)
   save("server", { id: "local", ssh: null, on: true })
   const wakes: string[] = [], sent: string[] = []
-  setAnswerHandler((_, id) => wakes.push(id))
   // Exercise the real delivery runner and final transport guard, replacing only the external agent.
   const runner = createAskRunner<Quest, Task>({
     patient: async r => ({ state: "done", text: "done", link: r.link }),
@@ -55,6 +54,8 @@ try {
     wakeQuest() {}, wakeTask() {}, clearLook() {}, clearTaskWait() {}, branchOf: () => "main",
     hash: oa.contentHash, message: String, quietMs: 1000,
   })
+  // Install the spy after the runner registers its own answer handler.
+  setAnswerHandler((_, id) => wakes.push(id))
   let n = 0
   function ask(about: Question["about"], project = p.id, kind: Question["kind"] = "asked") {
     const id = "quest-" + ++n
@@ -168,7 +169,7 @@ try {
   assert.throws(() => submit(scoped, stale, "Yes"))
   assert.throws(() => acceptProjectReply(scoped, p.id, open.id, "Yes", newId()))
   sessions.set(scoped.session, expired)
-  removePerson(p.id, scoped.id)
+  removePerson(global, p.id, scoped.id)
   assert.throws(() => submit(scoped, stale, "Yes"))
   assert.throws(() => acceptProjectReply(scoped, p.id, open.id, "Yes", newId()))
   assert.equal(get("quest", stale.quest)!.questions![0]!.state, "open")
