@@ -153,6 +153,12 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   eq(dec1.find(d => d.id === "q-10")?.action, "named", "marked quest 10 still waits behind running blocker 1")
   eq(dec1.find(d => d.id === "q-6")?.action, "admit", "free place goes to q6 when sharing only a common file")
 
+  // Once the marked quest's only remaining blocker is already pushing, hold the freed place for the marked quest.
+  const q1Pushing = mkLine(1, { state: "pushing", begun: true, liveAgent: false })
+  const decPushing = decideLine([q1Pushing, ...r2to5, mkLine(6), mkLine(10, { buildsOn: [1], first: { at: NOW, with: [] } })], { now: NOW, agentsFit: () => 1 })
+  eq(decPushing.find(d => d.id === "q-10")?.action, "named", "marked quest 10 still waits while blocker 1 is pushing")
+  eq(decPushing.find(d => d.id === "q-6")?.action, "room", "unrelated quest does not steal the place freed while blocker 1 is pushing")
+
   // Stuck blocker: marked q10 waits on stuck q9 -> q9 is not in movedUp, and q6 still gets the free place (nothing waits forever).
   const q9Stuck = mkLine(9, { state: "stuck", begun: true })
   const q10Stuck = mkLine(10, { buildsOn: [9], first: { at: NOW, with: [] } })

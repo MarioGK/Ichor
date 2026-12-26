@@ -192,8 +192,18 @@ export function decideLine(
 
   for (const q of candidates) {
     const named = q.anyway ? [] : namedBlockers(q, allQuests)
-    if (group.groupIds.has(q.id)) reserved.push(q)
+    const inPriority = group.groupIds.has(q.id)
+    if (inPriority) reserved.push(q)
     if (named.length) {
+      const namedIds = new Set(named.map(o => o.id))
+      if (
+        inPriority
+        && named.every(o => o.state === "pushing")
+        && !reserved.some(o => o !== q && !namedIds.has(o.id) && conflicts(q, o))
+        && hasPlace(fitOf(q.project), starting)
+      ) {
+        starting++
+      }
       decisions.push({
         id: q.id,
         action: "named",
@@ -204,6 +214,9 @@ export function decideLine(
     }
     const blockers = reserved.filter(o => o !== q && conflicts(q, o))
     if (blockers.length) {
+      if (inPriority && blockers.every(o => o.state === "pushing") && hasPlace(fitOf(q.project), starting)) {
+        starting++
+      }
       decisions.push({ id: q.id, action: "files", blockers: blockers.map(o => o.n).sort((a, b) => a - b) })
       continue
     }
@@ -211,7 +224,7 @@ export function decideLine(
       decisions.push({ id: q.id, action: "room" })
       continue
     }
-    if (!group.groupIds.has(q.id)) reserved.push(q)
+    if (!inPriority) reserved.push(q)
     decisions.push({ id: q.id, action: "admit" })
     starting++
   }
