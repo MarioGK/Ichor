@@ -16,7 +16,7 @@ import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
 import type { MemberQuota, OwnerLine } from "../quota-member.ts"
 import type { OwnUse } from "../own-use.ts"
-import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
+import { endSaying, forgetSaying, replaces, sayingKeys, stillSaying, takePiece, type Piece } from "./saying.ts"
 import { connect, type Outage } from "./connection.ts"
 import { chatMark } from "./seen.ts"
 
@@ -167,7 +167,7 @@ function set(x: Partial<State>) { Object.assign(pending, x); due ??= setTimeout(
 let silent: string[] = []
 function flush() {
   due = undefined
-  if (silent.length) { const keys = silent; silent = []; queueMicrotask(() => endSaying(keys)) }
+  if (silent.length) { const keys = silent; silent = []; endSaying(keys) }
   const cur = useLiveStore.getState()
   const hasPending = Object.keys(pending).length > 0
   const taskOnly = !hasPending && dirty.size === 1 && dirty.has("task") && !rebuildAllTaskQuests
@@ -338,11 +338,19 @@ attach(payload => {
 function take(m: Incoming, ready?: () => void) {
   const cur = useLiveStore.getState()
   if ("saying" in m) {
-    if (!takePiece(m.saying)) { silent.push(m.saying.key); set({}) }
+    const piece = m.saying
+    if (!takePiece(piece)) { silent.push(piece.key); set({}) }
+    else if (silent.length && stillSaying(piece)) silent = silent.filter(key => key !== piece.key)
   } else if ("quota" in m || "left" in m) emitQuota(m)
   else if ("own" in m) useLiveStore.setState({ ownUse: m.own })
   else if ("hello" in m) {
-    silent = []; forgetSaying()
+    // A hello can include the final reply, followed immediately by resumed streams.
+    // Retire missing rows with the document batch so the reading position never sees an empty gap.
+    if (m.me?.id !== liveMe?.id) forgetSaying()
+    silent = sayingKeys()
+    for (const doc of m.docs.message ?? []) {
+      if (doc.from === "god" && !maps.message.has(doc.id)) replaces(doc)
+    }
     if (version && version !== m.hello) {
       update()
       if (!writing()) return

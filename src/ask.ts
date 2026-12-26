@@ -3,7 +3,7 @@
  * crash-safe chat messages, storing answers, and closing questions.
  */
 import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeatOwnerReply, commitSettledRepeat, ensureRepeatMessages, evaluateDraftRepeat, matchesLiveSlot, reconcileRepeatWith } from "./answer-repeat.ts"
-import { commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
+import { directAnswerActor, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -517,6 +517,14 @@ export function answerQuestion(
     : ownerActionFor(questId, questionId, allowed.text, noteId)
   if (!actionId) {
     return { ok: false, why: "Only an authenticated owner action can answer this question." }
+  }
+
+  if (!noteId && /\bdelete\b/i.test(allowed.text)) {
+    // The engine installs its answer handler while loading. Defer that dependency until dispatch.
+    const { deleteFromAnswer }: typeof import("./god/delete-quest.ts") = require("./god/delete-quest.ts")
+    const actor = directAnswerActor(actionId)
+    const deletion = actor && deleteFromAnswer(q, question, allowed.text, actor)
+    if (deletion) return deletion
   }
 
   const now = Date.now()

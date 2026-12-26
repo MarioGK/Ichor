@@ -31,6 +31,7 @@ import {
   StateLine,
   Working,
 } from "../../src/web/game/chat.tsx"
+import { ChromiumBrowser, findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
 import { findChromium } from "../logo-shots.ts"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
@@ -365,6 +366,9 @@ import {
   StreamRows,
   Working,
 } from ${JSON.stringify(join(REPO, "src/web/game/chat.tsx"))}
+import { Speaking } from ${JSON.stringify(join(REPO, "src/web/game/chat/entry.tsx"))}
+import { Scroll } from ${JSON.stringify(join(REPO, "src/web/game/chat/scroll.tsx"))}
+import { endSaying, forgetSaying, replaces, takePiece } from ${JSON.stringify(join(REPO, "src/web/saying.ts"))}
 import { TipAnnouncer, useKeys } from ${JSON.stringify(join(REPO, "src/web/game/kit.tsx"))}
 import { etaModel } from ${JSON.stringify(join(REPO, "src/web/game/glance.ts"))}
 import { Icon } from ${JSON.stringify(join(REPO, "src/web/ui.tsx"))}
@@ -401,6 +405,67 @@ const longWish =
   "3. Keep desktop keyboard shortcuts (/, j, k, Enter) working, verify dark and light contrast, and remember the last chosen sort order across reloads."
 
 function makeScenario(mode: string) {
+  if (mode === "god-expand") {
+    const qWithQuestion = {
+      ...byKey.asking!,
+      id: "q-expand-ask",
+      n: 42,
+      state: "asking" as const,
+      at: ago(20),
+      questions: [
+        {
+          id: "qn-expand-1",
+          n: 1,
+          who: "leader" as const,
+          thread: "th-q-42",
+          server: "north",
+          at: ago(6),
+          parts: [{ text: "Which report format should we keep?", choices: ["Summary", "Detailed"] }],
+          about: "other" as const,
+          kind: "asked" as const,
+          state: "open" as const,
+        },
+      ],
+    }
+    const fillers = Array.from({ length: 8 }, (_, i) => ({
+      id: \`m-filler-\${i + 1}\`,
+      project: lantern.id,
+      from: "you" as const,
+      by: owner.id,
+      text: \`Earlier check-in note \${i + 1} so the thread has enough height to scroll at desktop width.\`,
+      at: ago(180 - i * 4),
+    }))
+    const longGodA =
+      "Here is the first detailed plan update from the God before any edits start.\\n\\n" +
+      "1. Every God text reply opens expanded by default, including unwatched replies.\\n" +
+      "2. Folding one reply leaves its neighbors untouched.\\n" +
+      "3. Choices stay saved per reader, workspace and message across live updates.\\n\\n" +
+      "Additional context for the first long reply. ".repeat(5) + "GOD_LONG_A_TAIL"
+    const longGodB =
+      "Here is the second detailed update so you can verify independent folding and scroll anchoring.\\n\\n" +
+      "1. Keyboard focus stays on the toggle button after activation.\\n" +
+      "2. Reading position stays steady when a new reply arrives below.\\n" +
+      "3. Streaming replies transition cleanly into one saved row.\\n\\n" +
+      "Additional context for the second long reply. ".repeat(5) + "GOD_LONG_B_TAIL"
+    return {
+      project: lantern,
+      shared: false,
+      guest: false,
+      archived: false,
+      quests: [qWithQuestion],
+      tasks: [],
+      messages: [
+        ...fillers,
+        { id: "m-long", project: lantern.id, from: "you" as const, by: owner.id, text: longWish, at: ago(120) },
+        { id: "m-god-long-a", project: lantern.id, from: "god" as const, text: longGodA, at: ago(90) },
+        { id: "m-god-long-b", project: lantern.id, from: "god" as const, text: longGodB, at: ago(60) },
+        { id: "m-god-short", project: lantern.id, from: "god" as const, text: "Short update ready.", at: ago(40) },
+        { id: "m-agent-qn", project: lantern.id, from: "god" as const, quest: qWithQuestion.id, question: "qn-expand-1", text: "Which report format should we keep?", at: ago(6), asks: true },
+      ],
+      thinking: [],
+      typing: [],
+    }
+  }
   if (mode === "little") {
     return {
       project: cinder,
@@ -475,24 +540,56 @@ function Harness() {
   const [flashed, setFlashed] = useState<string | undefined>()
   const [ensureTarget, setEnsureTarget] = useState<{ id: string; type: "msg" | "quest" } | undefined>()
   const [actions, setActions] = useState<string[]>([])
+  const [extraMsgs, setExtraMsgs] = useState<any[]>([])
+  const [replayVersion, setReplayVersion] = useState(0)
   const scrollerRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
 
-  ;(window as any).__setMode = (m: string) => { setFlashed(undefined); setEnsureTarget(undefined); setMode(m) }
+  ;(window as any).__setMode = (m: string) => { setFlashed(undefined); setEnsureTarget(undefined); setExtraMsgs([]); setReplayVersion(0); setMode(m) }
   ;(window as any).__getActions = () => actions
+  ;(window as any).__streamStart = (key: string, text: string) => {
+    takePiece({ key, project: lantern.id, at: Date.now(), from: 0, text })
+  }
+  ;(window as any).__streamFinish = (id: string, text: string) => {
+    const key = replaces({ id, project: lantern.id, text })
+    const msg = { id, project: lantern.id, from: "god" as const, text, at: Date.now() }
+    setExtraMsgs(prev => [...prev.filter(x => x.id !== id), msg])
+    if (key) endSaying([key])
+  }
+  ;(window as any).__appendGodReply = (id: string, text: string) => {
+    const msg = { id, project: lantern.id, from: "god" as const, text, at: Date.now() }
+    setExtraMsgs(prev => [...prev.filter(x => x.id !== id), msg])
+  }
+  ;(window as any).__reconnectReplay = (newId: string, newText: string) => {
+    forgetSaying()
+    setReplayVersion(v => v + 1)
+    setExtraMsgs(prev => [
+      ...prev.map(x => ({ ...x })),
+      { id: newId, project: lantern.id, from: "god" as const, text: newText, at: Date.now() },
+    ])
+  }
 
   const sc = useMemo(() => makeScenario(mode), [mode])
   const allProjects = [sc.project ?? lantern, cinder]
   const usualMap = useMemo(() => usual(sc.quests, sc.tasks, lantern.id), [sc.quests, sc.tasks])
   const sharedEta = useMemo(() => etaModel(sc.quests, sc.tasks), [sc.quests, sc.tasks])
 
+  const mergedMessages = useMemo(() => {
+    const byId = new Map<string, any>()
+    for (const m of sc.messages) byId.set(m.id, replayVersion ? { ...m } : m)
+    // Simulate duplicate delivery during reconnect replay, deduped by id.
+    for (const m of extraMsgs) byId.set(m.id, replayVersion ? { ...m } : m)
+    return [...byId.values()]
+  }, [sc.messages, extraMsgs, replayVersion])
+
   const built = useMemo(() => buildChatStream({
-    messages: sc.messages,
+    messages: mergedMessages,
     quests: sc.quests,
     projects: allProjects,
     guest: sc.guest,
     meId: sc.guest ? guest.id : owner.id,
-  }), [sc])
+  }), [sc, mergedMessages])
 
   const jumpTo = useCallback((id: string, type: "msg" | "quest", flash = true) => {
     setEnsureTarget({ id, type })
@@ -577,6 +674,8 @@ function Harness() {
             guest={sc.guest}
             needsAnswer={it.needsAnswer}
             focused={flashed === it.message.id}
+            connected
+            onAnswerQuestion={() => true}
             onReplyAsk={() => composerRef.current?.focus()}
           />
         </div>
@@ -613,14 +712,30 @@ function Harness() {
           onSettings={!sc.guest ? () => setActions(a => [...a, "settings"]) : undefined}
         />
         <OffscreenNeedsBar scrollRef={scrollerRef} items={built.gold} onJump={item => jumpTo(item.targetId, item.targetType)} />
-        <div className="scroller">
-          <div ref={scrollerRef} className="chat" role="log" aria-label="Messages" tabIndex={0}>
-            <div className="gchat-stream">
-              <StreamRows entries={built.stream} renderEntry={renderEntry} />
-              <Working thinking={sc.thinking} typing={sc.typing} guest={sc.guest} />
+        {mode === "god-expand" ? (
+          <Scroll
+            scrollRef={scrollerRef}
+            innerRef={innerRef}
+            chatKey={\`test-god-expand-\${lantern.id}\`}
+            divider=""
+            count={built.stream.length}
+            first={built.stream[0]?.key}
+            last={built.stream.at(-1)?.key}
+          >
+            <StreamRows entries={built.stream} renderEntry={renderEntry} />
+            <Speaking project={sc.project?.id} users={users} projects={allProjects} meId={owner.id} MessageComponent={Message} />
+            <Working thinking={sc.thinking} typing={sc.typing} guest={sc.guest} />
+          </Scroll>
+        ) : (
+          <div className="scroller">
+            <div ref={scrollerRef} className="chat" role="log" aria-label="Messages" tabIndex={0}>
+              <div className="gchat-stream">
+                <StreamRows entries={built.stream} renderEntry={renderEntry} />
+                <Working thinking={sc.thinking} typing={sc.typing} guest={sc.guest} />
+              </div>
             </div>
           </div>
-        </div>
+        )}
         {sc.archived ? (
           <div className="archived-bar" role="status">
             <p>This workspace is archived. Nothing runs.</p>
@@ -1082,6 +1197,258 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   need(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join(" | ")}`)
   ws.close()
   console.log("All game-chat v2 browser & performance checks passed.")
+
+  // ==========================================================================
+  // 3. GOD REPLY EXPANSION, TOGGLES, LIVE UPDATES & RECONNECT (CHROMIUM + WEBKIT)
+  // ==========================================================================
+  const streamText =
+    "Streaming God reply that should open in full while streaming and stay a single expanded row after completion.\\n\\n" +
+    "Extra streaming details to exceed the human fold threshold. ".repeat(5) + "STREAM_TAIL"
+  const reconnectText =
+    "Unwatched God reply received during reconnect replay that must open expanded by default.\\n\\n" +
+    "Extra reconnect details to exceed the human fold threshold. ".repeat(5) + "RECONNECT_TAIL"
+  const awayText =
+    "New unwatched God reply arriving while the reader is scrolled up reading an older reply.\\n\\n" +
+    "Extra away reply details to exceed the human fold threshold. ".repeat(5) + "AWAY_TAIL"
+  const bottomText =
+    "New unwatched God reply arriving while the reader is following the bottom of the chat.\\n\\n" +
+    "Extra bottom reply details to exceed the human fold threshold. ".repeat(5) + "BOTTOM_TAIL"
+
+  const openPage = async (p: PageHandle, url: string) => {
+    await p.eval("window.before = true").catch(() => {})
+    await p.navigate(url)
+    await p.waitFor(`!window.before && document.readyState === "complete"`, "page load")
+  }
+
+  const runGodExpand = async (engine: "chromium" | "webkit", p: PageHandle, w: number, h: number, mobile: boolean) => {
+    const label = `god-expand-${engine}-${w}`
+    await p.setViewport(w, h, "dark", false, mobile)
+    await openPage(p, `${baseUrl}/?mode=god-expand&e=${engine}&w=${w}`)
+    await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-long-a"] .gchat-fold-btn') && document.querySelector('.say textarea') && document.querySelector('.gask textarea'))`, `${label} ready`)
+    await Bun.sleep(100)
+
+    // 1. Expanded defaults for God replies + folded default for long human wish + 44px targets + no overflow
+    const defaults = await p.eval<{
+      overflow: boolean
+      aExpanded: string | null
+      bExpanded: string | null
+      sExpanded: string | null
+      hExpanded: string | null
+      aHasTail: boolean
+      bHasTail: boolean
+      sHasText: boolean
+      hHasPreview: boolean
+      smallBtns: string[]
+    }>(`(() => {
+      const btn = id => document.querySelector('[data-msg="' + id + '"] .gchat-fold-btn');
+      const txt = id => document.querySelector('[data-msg="' + id + '"]')?.textContent || "";
+      const smallBtns = [];
+      for (const id of ["m-god-long-a", "m-god-long-b", "m-god-short", "m-long"]) {
+        const b = btn(id);
+        const r = b ? b.getBoundingClientRect() : null;
+        if (!r || r.height < 43.5) smallBtns.push(id + ":" + (r ? Math.round(r.height) : "missing"));
+      }
+      const scroller = document.querySelector(".chat");
+      return {
+        overflow: document.documentElement.scrollWidth > innerWidth + 1 || (scroller ? scroller.scrollWidth > scroller.clientWidth + 1 : false),
+        aExpanded: btn("m-god-long-a")?.getAttribute("aria-expanded") ?? null,
+        bExpanded: btn("m-god-long-b")?.getAttribute("aria-expanded") ?? null,
+        sExpanded: btn("m-god-short")?.getAttribute("aria-expanded") ?? null,
+        hExpanded: btn("m-long")?.getAttribute("aria-expanded") ?? null,
+        aHasTail: txt("m-god-long-a").includes("GOD_LONG_A_TAIL") && !document.querySelector('[data-msg="m-god-long-a"] .gchat-fold-preview'),
+        bHasTail: txt("m-god-long-b").includes("GOD_LONG_B_TAIL") && !document.querySelector('[data-msg="m-god-long-b"] .gchat-fold-preview'),
+        sHasText: txt("m-god-short").includes("Short update ready.") && txt("m-god-short").includes("Fold message"),
+        hHasPreview: Boolean(document.querySelector('[data-msg="m-long"] .gchat-fold-preview')) && txt("m-long").includes("Show full message"),
+        smallBtns,
+      };
+    })()`)
+    need(!defaults.overflow, `[${label}] horizontal overflow`)
+    need(defaults.aExpanded === "true" && defaults.aHasTail, `[${label}] long unwatched God reply A must open expanded`)
+    need(defaults.bExpanded === "true" && defaults.bHasTail, `[${label}] long unwatched God reply B must open expanded`)
+    need(defaults.sExpanded === "true" && defaults.sHasText, `[${label}] short God reply must open expanded with Fold message`)
+    need(defaults.hExpanded === "false" && defaults.hHasPreview, `[${label}] long human wish must stay folded by default`)
+    need(defaults.smallBtns.length === 0, `[${label}] fold toggle targets < 44px: ${defaults.smallBtns.join(", ")}`)
+
+    // 2. Independent toggle (folding A must not fold B or short reply)
+    const afterFoldA = await p.eval<{ a: string | null; aPreview: boolean; b: string | null; s: string | null; h: string | null }>(`(() => {
+      const btn = id => document.querySelector('[data-msg="' + id + '"] .gchat-fold-btn');
+      btn("m-god-long-a").click();
+      return {
+        a: btn("m-god-long-a")?.getAttribute("aria-expanded") ?? null,
+        aPreview: Boolean(document.querySelector('[data-msg="m-god-long-a"] .gchat-fold-preview')),
+        b: btn("m-god-long-b")?.getAttribute("aria-expanded") ?? null,
+        s: btn("m-god-short")?.getAttribute("aria-expanded") ?? null,
+        h: btn("m-long")?.getAttribute("aria-expanded") ?? null,
+      };
+    })()`)
+    need(afterFoldA.a === "false" && afterFoldA.aPreview, `[${label}] folding A must collapse A to preview`)
+    need(afterFoldA.b === "true" && afterFoldA.s === "true", `[${label}] folding A must not change B or short reply`)
+    need(afterFoldA.h === "false", `[${label}] folding A must not change human wish`)
+
+    // 3. Focus stays on the toggle button across fold & reopen
+    const focusKept = await p.eval<{ closed: string | null; keptClosed: boolean; opened: string | null; keptOpen: boolean }>(`(() => {
+      const btn = document.querySelector('[data-msg="m-god-long-b"] .gchat-fold-btn');
+      btn.focus();
+      btn.click();
+      const closed = btn.getAttribute("aria-expanded");
+      const keptClosed = document.activeElement === btn;
+      btn.click();
+      const opened = btn.getAttribute("aria-expanded");
+      const keptOpen = document.activeElement === btn;
+      return { closed, keptClosed, opened, keptOpen };
+    })()`)
+    need(focusKept.closed === "false" && focusKept.keptClosed, `[${label}] focus must stay on toggle after folding (${JSON.stringify(focusKept)})`)
+    need(focusKept.opened === "true" && focusKept.keptOpen, `[${label}] focus must stay on toggle after reopening (${JSON.stringify(focusKept)})`)
+
+    // 4. Stream completion: expanded while streaming, single expanded row after completion
+    await p.eval(`window.__streamStart("stream-1", ${JSON.stringify(streamText)})`)
+    await p.waitFor(`Boolean(document.querySelector('.gchat-speaking [aria-expanded="true"]'))`, `${label} streaming expanded`)
+    await p.eval(`window.__streamFinish("m-stream-1", ${JSON.stringify(streamText)})`)
+    await p.waitFor(`Boolean(document.querySelector('[data-msg="m-stream-1"]') && !document.querySelector('.gchat-speaking .gchat-msg'))`, `${label} stream completed`)
+    const streamCheck = await p.eval<{ expanded: string | null; tailCount: number }>(`(() => {
+      const rows = [...document.querySelectorAll('.gchat-msg')].filter(el => el.textContent?.includes("STREAM_TAIL"));
+      return {
+        expanded: document.querySelector('[data-msg="m-stream-1"] .gchat-fold-btn')?.getAttribute("aria-expanded") ?? null,
+        tailCount: rows.length,
+      };
+    })()`)
+    need(streamCheck.expanded === "true" && streamCheck.tailCount === 1, `[${label}] completed stream must be one expanded row (${JSON.stringify(streamCheck)})`)
+
+    // 5. Reconnect replay preserves choices, unique rows, composer draft & caret, and focused answer input & caret
+    await p.eval(`(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      const composer = document.querySelector(".say textarea");
+      window.__composerNode = composer;
+      setter.call(composer, "Draft keep caret here");
+      composer.dispatchEvent(new Event("input", { bubbles: true }));
+      composer.setSelectionRange(6, 10);
+
+      const answer = document.querySelector(".gask textarea");
+      window.__answerNode = answer;
+      setter.call(answer, "Keep detailed format");
+      answer.dispatchEvent(new Event("input", { bubbles: true }));
+      answer.focus();
+      answer.setSelectionRange(5, 13);
+    })()`)
+    await p.eval(`window.__reconnectReplay("m-god-after-reconnect", ${JSON.stringify(reconnectText)})`)
+    await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-after-reconnect"]'))`, `${label} reconnect replay message`)
+    await Bun.sleep(80)
+    const replay = await p.eval<{
+      uniqueRows: boolean
+      aExpanded: string | null
+      bExpanded: string | null
+      newExpanded: string | null
+      newHasTail: boolean
+      composerSame: boolean
+      composerVal: string
+      composerSel: [number, number]
+      answerSame: boolean
+      answerFocused: boolean
+      answerVal: string
+      answerSel: [number, number]
+    }>(`(() => {
+      const ids = [...document.querySelectorAll('[data-msg]')].map(el => el.getAttribute("data-msg"));
+      const uniqueRows = ids.length === new Set(ids).size;
+      const btn = id => document.querySelector('[data-msg="' + id + '"] .gchat-fold-btn');
+      const composer = document.querySelector(".say textarea");
+      const answer = document.querySelector(".gask textarea");
+      return {
+        uniqueRows,
+        aExpanded: btn("m-god-long-a")?.getAttribute("aria-expanded") ?? null,
+        bExpanded: btn("m-god-long-b")?.getAttribute("aria-expanded") ?? null,
+        newExpanded: btn("m-god-after-reconnect")?.getAttribute("aria-expanded") ?? null,
+        newHasTail: (document.querySelector('[data-msg="m-god-after-reconnect"]')?.textContent || "").includes("RECONNECT_TAIL"),
+        composerSame: composer === window.__composerNode,
+        composerVal: composer?.value ?? "",
+        composerSel: [composer?.selectionStart ?? -1, composer?.selectionEnd ?? -1],
+        answerSame: answer === window.__answerNode,
+        answerFocused: document.activeElement === answer,
+        answerVal: answer?.value ?? "",
+        answerSel: [answer?.selectionStart ?? -1, answer?.selectionEnd ?? -1],
+      };
+    })()`)
+    need(replay.uniqueRows, `[${label}] duplicate [data-msg] rows after reconnect replay`)
+    need(replay.aExpanded === "false", `[${label}] manually folded A must stay folded after reconnect`)
+    need(replay.bExpanded === "true", `[${label}] expanded B must stay expanded after reconnect`)
+    need(replay.newExpanded === "true" && replay.newHasTail, `[${label}] new God reply after reconnect must open expanded`)
+    need(replay.composerSame && replay.composerVal === "Draft keep caret here" && replay.composerSel[0] === 6 && replay.composerSel[1] === 10, `[${label}] composer draft/caret/node lost: ${JSON.stringify(replay)}`)
+    need(replay.answerSame && replay.answerFocused && replay.answerVal === "Keep detailed format" && replay.answerSel[0] === 5 && replay.answerSel[1] === 13, `[${label}] answer input focus/draft/caret lost: ${JSON.stringify(replay)}`)
+
+    // 6. Visible reading anchor stays steady when scrolled away; bottom following sticks when at bottom
+    const anchorBefore = await p.eval<{ away: boolean; top: number }>(`(() => {
+      const scroller = document.querySelector(".chat");
+      const target = document.querySelector('[data-msg="m-god-long-b"]');
+      const sRect = scroller.getBoundingClientRect();
+      const tRect = target.getBoundingClientRect();
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + (tRect.top - sRect.top) - 40);
+      scroller.dispatchEvent(new Event("scroll"));
+      const afterRect = target.getBoundingClientRect();
+      return {
+        away: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 80,
+        top: afterRect.top - sRect.top,
+      };
+    })()`)
+    await Bun.sleep(100)
+    await p.eval(`window.__appendGodReply("m-god-new-away", ${JSON.stringify(awayText)})`)
+    await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-new-away"]'))`, `${label} away reply`)
+    await Bun.sleep(120)
+    const anchorAfter = await p.eval<{ top: number; expanded: string | null }>(`(() => {
+      const scroller = document.querySelector(".chat");
+      const target = document.querySelector('[data-msg="m-god-long-b"]');
+      return {
+        top: target.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+        expanded: document.querySelector('[data-msg="m-god-new-away"] .gchat-fold-btn')?.getAttribute("aria-expanded") ?? null,
+      };
+    })()`)
+    need(anchorAfter.expanded === "true", `[${label}] away reply must open expanded`)
+    if (anchorBefore.away) {
+      need(Math.abs(anchorAfter.top - anchorBefore.top) <= 4, `[${label}] reading anchor shifted: before=${anchorBefore.top} after=${anchorAfter.top}`)
+    }
+
+    await p.eval(`(() => {
+      const scroller = document.querySelector(".chat");
+      scroller.scrollTop = scroller.scrollHeight;
+      scroller.dispatchEvent(new Event("scroll"));
+    })()`)
+    await Bun.sleep(100)
+    await p.eval(`window.__appendGodReply("m-god-new-bottom", ${JSON.stringify(bottomText)})`)
+    await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-new-bottom"]'))`, `${label} bottom reply`)
+    await Bun.sleep(120)
+    const bottomCheck = await p.eval<{ gap: number; expanded: string | null; overflow: boolean }>(`(() => {
+      const scroller = document.querySelector(".chat");
+      return {
+        gap: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+        expanded: document.querySelector('[data-msg="m-god-new-bottom"] .gchat-fold-btn')?.getAttribute("aria-expanded") ?? null,
+        overflow: document.documentElement.scrollWidth > innerWidth + 1,
+      };
+    })()`)
+    need(bottomCheck.expanded === "true", `[${label}] bottom reply must open expanded`)
+    need(bottomCheck.gap < 80, `[${label}] chat must stay at bottom when following (gap=${bottomCheck.gap})`)
+    need(!bottomCheck.overflow, `[${label}] horizontal overflow after live updates`)
+  }
+
+  const runEngine = async (engine: "chromium" | "webkit", launch: () => Promise<{ newPage(o?: object): Promise<PageHandle>; close(): Promise<void> }>) => {
+    const b = await launch()
+    try {
+      const p = await b.newPage({ ignoreHttpErrors: true })
+      for (const [w, h, mobile] of [[360, 740, true], [390, 844, true], [1440, 900, false]] as const) {
+        await runGodExpand(engine, p, w, h, mobile)
+      }
+      const errs = await p.takeErrors()
+      need(errs.length === 0, `[${engine}] page errors: ${errs.join(" | ")}`)
+      console.log(`ok   god-expand ${engine} (360, 390, 1440)`)
+    } finally {
+      await b.close()
+    }
+  }
+
+  await runEngine("chromium", () => ChromiumBrowser.launch(chromeBin, tmp))
+  const webkit = findWebKit()
+  if (webkit.bin) {
+    await runEngine("webkit", () => WebKitBrowser.launch(webkit.bin!))
+  } else {
+    console.log(`WebKit absent; skipping WebKit checks in game-chat.ts (${webkit.why}).`)
+  }
 } finally {
   await cleanup()
 }
