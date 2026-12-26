@@ -307,7 +307,9 @@ shop="$root/shop"; mkdir -p "$shop" "$root/done"
 find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
-  if ! flock -w "$LIMIT" 8 && [ ! -s "$root/done/$KEY" ]; then
+  # What was cut off counts again only for one that would give it the same time.
+  known() { for f in "$root/done/$KEY" "$root/done/$KEY.$LIMIT"; do [ ! -s "$f" ] || { printf %s "$f"; return 0; }; done; return 1; }
+  if ! flock -w "$LIMIT" 8 && ! known >/dev/null; then
     # The same command began before Ichor was started again and has not ended in all this time either.
     for i in 1 2 3; do
       for o in $(grep -z -l -F -x -- "KEY=$KEY" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do [ "$o" = "$$" ] || kill -KILL "$o" 2>/dev/null || true; done
@@ -316,7 +318,7 @@ if [ -z "\${AGAIN:-}" ]; then
     rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
     printf '@code \\n@late 1\\n@ms %s\\n@size 0\\n@all \\n@proof-done\\n' "$((LIMIT * 1000))"; exit 0
   fi
-  if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
+  if had=$(known); then cat "$had"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
 else
   # Who asks for the same after a restart waits for this second try, and does not begin it again.
   flock -n 8 || true
@@ -510,11 +512,12 @@ else
 fi
 printf '@proof-done\\n'
 }
-# What was cut off says nothing for the next time, which may give it longer.
-if [ "$late" -eq 1 ]; then answer; exit 0; fi
-answer > "$root/done/$KEY.new"
-mv "$root/done/$KEY.new" "$root/done/$KEY"
-cat "$root/done/$KEY"`
+# What was cut off says nothing for one that gives it longer. But it is kept: tests that were cut off at four minutes began again after each release
+# of Ichor and never came to an end (quests 38 and 57, 26 December 2026).
+to="$root/done/$KEY"; [ "$late" -eq 0 ] || to="$to.$LIMIT"
+answer > "$to.new"
+mv "$to.new" "$to"
+cat "$to"`
 
 type PrepInfo = {
   commitTree: string

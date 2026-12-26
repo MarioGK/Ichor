@@ -1,0 +1,631 @@
+/* ==========================================================================
+   GOD'S TO-DO LIST — True black, forged silver, arterial blood red.
+   Zero gold (gold is only for what waits for the owner). Dark only.
+   ========================================================================== */
+
+.todo-root {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  align-content: start;
+}
+
+.todo-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.todo-head-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.todo-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.todo-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-count-open {
+  color: var(--dim);
+}
+
+.todo-count-due {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 2px;
+  background: var(--blood);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 11.5px;
+}
+
+/* --- Add & Edit forms --- */
+
+.todo-form-wrap,
+.todo-full-wrap {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.todo-form,
+.todo-edit-form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.todo-form-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.todo-input,
+.todo-select,
+.todo-datetime {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+  line-height: 1.3;
+  padding: 8px 10px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate);
+  color: var(--text);
+}
+
+.todo-input:focus,
+.todo-select:focus,
+.todo-datetime:focus {
+  border-color: var(--blood-bright);
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -1px;
+}
+
+.todo-form-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.todo-form-when > .todo-select {
+  flex: 1 1 130px;
+}
+
+.todo-form-when > .todo-datetime,
+.todo-form-when > .todo-quest-select {
+  flex: 1 1 180px;
+}
+
+.todo-add-btn,
+.todo-save-btn {
+  min-height: 44px;
+  min-width: 68px;
+  padding: 0 14px;
+  border-radius: 3px;
+  border: 1px solid var(--blood);
+  background: var(--blood);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 660;
+}
+
+.todo-add-btn:hover:not(:disabled),
+.todo-save-btn:hover:not(:disabled) {
+  border-color: var(--blood-bright);
+}
+
+.todo-add-btn:disabled,
+.todo-save-btn:disabled {
+  background: var(--raise);
+  border-color: var(--seam);
+  color: var(--dim);
+}
+
+.todo-cancel-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 3px;
+  border: 1px solid var(--seam);
+  background: transparent;
+  color: var(--silver);
+  font-size: 14px;
+  font-weight: 560;
+}
+
+.todo-cancel-btn:hover {
+  color: var(--text);
+  border-color: var(--seam-2);
+}
+
+.todo-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.todo-quiet {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.todo-full {
+  padding: 9px 11px;
+  border: 1px solid var(--blood-border);
+  border-left: 3px solid var(--blood);
+  border-radius: 3px;
+  background: var(--blood-soft);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.todo-error {
+  color: var(--blood-bright);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.todo-empty {
+  padding: 14px 12px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* --- Open to-do rows --- */
+
+.todo-list {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.todo-row {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--seam);
+  border-left: 2px solid var(--seam-2);
+  border-radius: 3px;
+  background: var(--plate);
+}
+
+.todo-row[data-due="true"] {
+  border-color: var(--blood-border);
+  border-left: 3px solid var(--blood);
+  background: var(--blood-soft);
+}
+
+.todo-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.todo-tick,
+.todo-more {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--silver);
+}
+
+.todo-tick:hover:not(:disabled),
+.todo-more:hover:not(:disabled) {
+  background: var(--raise);
+  color: var(--text);
+}
+
+.todo-box {
+  width: 20px;
+  height: 20px;
+  border: 1.8px solid var(--silver);
+  border-radius: 2px;
+  background: var(--ground);
+  display: inline-block;
+}
+
+.todo-tick:hover:not(:disabled) .todo-box,
+.todo-tick:focus-visible .todo-box {
+  border-color: var(--blood-bright);
+  background: var(--blood-soft);
+}
+
+.todo-row[data-due="true"] .todo-box {
+  border-color: var(--blood-bright);
+}
+
+.todo-body {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 2px;
+  display: grid;
+  gap: 4px;
+}
+
+.todo-text {
+  font-size: 14.5px;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.todo-due-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.todo-due-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: var(--blood);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 720;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.todo-due-why {
+  color: var(--blood-bright);
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+.todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--dim);
+  min-width: 0;
+}
+
+.todo-when {
+  color: var(--silver);
+}
+
+.todo-link {
+  color: var(--silver);
+  text-decoration: underline;
+  text-decoration-color: var(--blood-border);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.todo-link:hover,
+.todo-link:focus-visible {
+  color: var(--text);
+  text-decoration-color: var(--blood-bright);
+}
+
+/* Secondary actions behind "more" */
+.todo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 6px 4px;
+  border-top: 1px solid var(--seam);
+}
+
+.todo-act {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 3px;
+  border: 1px solid var(--seam);
+  background: var(--raise);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 560;
+}
+
+.todo-act:hover:not(:disabled) {
+  border-color: var(--seam-2);
+}
+
+.todo-drop {
+  color: var(--blood-bright);
+  border-color: var(--blood-border);
+  background: transparent;
+}
+
+.todo-drop[data-armed] {
+  background: var(--blood);
+  border-color: var(--blood-bright);
+  color: #ffffff !important;
+}
+
+/* --- Folded Done section --- */
+
+.todo-done {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
+  min-width: 0;
+}
+
+.todo-done-sum {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--silver);
+  font-size: 13.5px;
+  font-weight: 620;
+  user-select: none;
+}
+
+.todo-done-sum::-webkit-details-marker {
+  display: none;
+}
+
+.todo-done-sum > .icon {
+  color: var(--dim);
+  transform: rotate(-90deg);
+  transition: transform 120ms ease;
+}
+
+.todo-done[open] > .todo-done-sum > .icon {
+  transform: none;
+}
+
+.todo-done-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 2px;
+  background: var(--seam);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-done-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
+.todo-done-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
+  min-width: 0;
+}
+
+.todo-done-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.todo-done-text {
+  font-size: 13.5px;
+  line-height: 1.38;
+  color: var(--dim);
+  text-decoration: line-through;
+  text-decoration-color: var(--seam-2);
+  overflow-wrap: anywhere;
+}
+
+.todo-done-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.todo-done-state {
+  color: var(--silver);
+  font-weight: 600;
+}
+
+.todo-done-state[data-state="dropped"] {
+  color: var(--blood-bright);
+}
+
+.todo-done-why {
+  overflow-wrap: anywhere;
+}
+
+.todo-putback {
+  flex: none;
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: 3px;
+  border: 1px solid var(--seam);
+  background: transparent;
+  color: var(--silver);
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.todo-putback:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--seam-2);
+  background: var(--raise);
+}
+
+/* --- Chat to-do change line & wake line --- */
+
+.gchat-todo-line {
+  display: grid;
+  gap: 4px;
+  max-width: min(100%, 620px);
+  min-width: 0;
+  align-self: flex-start;
+  border-radius: 2px;
+  border: 1px solid var(--seam);
+  border-left: 2px solid var(--blood-border);
+  background: var(--plate);
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.gchat-todo-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text);
+  font: 560 13px/1.35 inherit;
+  text-align: left;
+}
+
+.gchat-todo-toggle:hover {
+  background: var(--plate-2);
+}
+
+.gchat-todo-toggle-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gchat-todo-chev {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--dim);
+  transform: rotate(-90deg);
+  transition: transform 120ms ease;
+}
+
+.gchat-todo-chev[data-open] {
+  transform: none;
+}
+
+.gchat-todo-details {
+  display: grid;
+  gap: 6px;
+  padding: 2px 10px 8px;
+  border-top: 1px solid var(--seam);
+}
+
+.gchat-todo-items {
+  display: grid;
+  gap: 4px;
+}
+
+.gchat-todo-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gchat-todo-what {
+  color: var(--blood-bright);
+  font-weight: 640;
+}
+
+.gchat-todo-open-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  justify-self: start;
+  color: var(--silver);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--blood-border);
+  text-underline-offset: 3px;
+}
+
+.gchat-todo-open-link:hover,
+.gchat-todo-open-link:focus-visible {
+  color: var(--text);
+  text-decoration-color: var(--blood-bright);
+}
+
+.gchat-todo-wake {
+  border-color: var(--blood-border);
+  border-left-color: var(--blood);
+  background: var(--blood-soft);
+}
+
+.gchat-todo-wake .gchat-sline-body {
+  gap: 4px;
+}
+
+.gchat-todo-wake-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .todo-done-sum > .icon,
+  :root:not([data-motion="anyway"]) .gchat-todo-chev {
+    transition: none !important;
+  }
+}

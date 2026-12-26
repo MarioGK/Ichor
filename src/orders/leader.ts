@@ -1,5 +1,6 @@
 /** Orders of the page: leader. */
 import type { Orders } from "../orders.ts"
+import { saveLeaderEdit } from "../leaders.ts"
 import { AVATARS } from "../level.ts"
 import { save } from "../store.ts"
 import { no, id, line, flag, opt, hero } from "../asked.ts"
@@ -11,7 +12,7 @@ export const orders = {
     const field = opt(x.field, v => line(v, 80))
     const named = field !== undefined && field !== l.field ? "owner" as const : l.named
     const avatar = opt(x.avatar, v => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= AVATARS ? v as number : no("There is no such face."))
-    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: field ?? l.field, named, avatar: avatar ?? l.avatar, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
+    saveLeaderEdit(l, { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: field ?? l.field, named, avatar: avatar ?? l.avatar, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
   },
   "leader.forget"(x) {
     const l = hero(x.id)

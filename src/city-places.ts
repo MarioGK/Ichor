@@ -20,6 +20,20 @@ function founders(project: Project, leaders: readonly Leader[]) {
   return first
 }
 
+// Between field edits Atlas may never open. Keep empty fields for the rename transfer.
+export function refreshFounders(project: Project, leaders: readonly Leader[]): Places | undefined {
+  if (!project.places || project.archived) return project.places
+  const first = founders(project, leaders)
+  let places = project.places
+  for (const [key, current] of Object.entries(project.places)) {
+    const leader = first.get(key)
+    if (!leader || current.founder === leader.id) continue
+    if (places === project.places) places = { ...places }
+    places[key] = { ...current, founder: leader.id }
+  }
+  return places
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object") return false
   const proto = Object.getPrototypeOf(value)
@@ -59,7 +73,14 @@ export function mergePlaces(project: Project, leaders: readonly Leader[], propos
   let changed = false
   const additions: [string, Places[string]][] = []
   for (const [key, place] of entries) {
-    if (places.has(key) || first.get(key)?.id !== place.founder) continue
+    if (first.get(key)?.id !== place.founder) continue
+    const current = places.get(key)
+    if (current) {
+      if (current.founder === place.founder) continue
+      places.set(key, { ...current, founder: place.founder })
+      changed = true
+      continue
+    }
     const old = orphan.get(place.founder)
     if (old) {
       places.set(key, places.get(old)!)
@@ -87,8 +108,8 @@ export function mergePlaces(project: Project, leaders: readonly Leader[], propos
 export function proposePlaces(project: Project, next: Places, leaders: readonly Leader[]): Places | undefined {
   if (project.archived) return
   const first = founders(project, leaders)
-  const missing = Object.entries(next).filter(([key, place]) =>
-    !Object.hasOwn(project.places ?? {}, key) && valid(place) && first.get(key)?.id === place.founder,
+  const changes = Object.entries(next).filter(([key, place]) =>
+    valid(place) && first.get(key)?.id === place.founder && project.places?.[key]?.founder !== place.founder,
   )
-  return missing.length ? Object.fromEntries(missing) : undefined
+  return changes.length ? Object.fromEntries(changes) : undefined
 }

@@ -163,16 +163,16 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(say(q).needs, entry.yes, `say().needs event ${what}`)
   }
 
-  // 2d. Kind (all 14)
+  // 2d. Kind (all 15)
   const docKinds = Object.keys(RULE.doc) as Kind[]
-  eq(docKinds.length, 14, "RULE.doc must list all 14 Kind values")
+  eq(docKinds.length, 15, "RULE.doc must list all 15 Kind values")
   for (const k of docKinds) {
     need(RULE.doc[k].why.trim().length > 0, `RULE.doc.${k} missing why`)
   }
   eq(RULE.doc.quest.yes, true, "RULE.doc.quest.yes")
   eq(RULE.doc.message.yes, true, "RULE.doc.message.yes")
   eq(RULE.doc.settings.yes, true, "RULE.doc.settings.yes")
-  for (const k of ["server", "project", "task", "leader", "tavern", "user", "room", "media", "routine", "habit", "schedule"] as const) {
+  for (const k of ["server", "project", "task", "leader", "tavern", "user", "room", "media", "routine", "habit", "schedule", "todo"] as const) {
     eq(RULE.doc[k].yes, false, `RULE.doc.${k}.yes must be false`)
   }
 
