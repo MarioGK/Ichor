@@ -27,6 +27,7 @@ import {
   unheard, unreadParts, unsentAnswerForThread, unsentAnswers, wordsTotal, type KeptQuestion,
 } from "./ask.ts"
 import { isApprovalRequest } from "./pending.ts"
+import { TranscriptUnavailable } from "./transcript-unavailable.ts"
 import { limitHit } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { get, save } from "./store.ts"
@@ -92,7 +93,8 @@ export type RunStamp = {
 export type AskEngineDeps<Q extends AskEngineQuest, T extends AskEngineTask> = {
   patient: (r: KeptRun, target: AttendTarget) => Promise<Seen>
   tellRun: (r: Run, text: () => Promise<string> | string, keep: (stamp: KeptRun) => void, opts?: TellOpts) => Promise<boolean>
-  bring: (s: Server | undefined, ids: string[] | undefined) => Promise<string>
+  bring: (s: Server | undefined, ids: string[] | undefined, project: string, model: string) => Promise<string>
+  transcriptFailed?: (q: Quest, why: string) => void
   halt: (r: Run) => Promise<void>
   settle: (r: Run) => Promise<void>
   over: (r: Run, link?: string) => Run
@@ -717,12 +719,12 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           const eff = wantsWords ? effectiveHeard(curTask, curRun) : curRun
           const addedWords = wantsWords ? unheard(curQ, eff) : []
           const totalNow = wordsTotal(curQ)
+          const media = addedWords.length ? await d.bring(s, curQ.media, curQ.project, curRun.model) : ""
 
           if (target.who === "task" && curTask?.retryRun) {
             clearRetry = true
             heardTo = totalNow
             setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
-            const media = addedWords.length ? await d.bring(s, curQ.media) : ""
             const branch = curRun.branch ?? d.branchOf(curQ)
             const curP = get("project", curQ.project)
             const redoBlock = curTask.retryMerge
@@ -743,7 +745,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
               setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
             }
             const steerBlock = addedWords.length
-              ? prompts.steer(addedWords.join("\n"), await d.bring(s, curQ.media))
+              ? prompts.steer(addedWords.join("\n"), media)
               : undefined
             const extra = steerBlock ? `${shorterBlock}\n\n${steerBlock}` : shorterBlock
             return formatDeliveryText(sendQuestion, extra)
@@ -754,7 +756,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
           }
           const steerBlock = addedWords.length
-            ? prompts.steer(addedWords.join("\n"), await d.bring(s, curQ.media))
+            ? prompts.steer(addedWords.join("\n"), media)
             : undefined
           return formatDeliveryText(sendQuestion, steerBlock)
         },
@@ -796,6 +798,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         },
       )
     } catch (e) {
+      if (e instanceof TranscriptUnavailable) return d.transcriptFailed?.(q, e.message)
       if (e instanceof t3.SendCancelled) {
         if (isGodRepeat) revalidateUnsentRepeat(q.id, question.id)
         return
@@ -922,7 +925,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           const words = unheard(curSlot.q, eff)
           if (!words.length) return ""
           heardTo = wordsTotal(curSlot.q)
-          return prompts.steer(words.join("\n"), await d.bring(s, curSlot.q.media))
+          return prompts.steer(words.join("\n"), await d.bring(s, curSlot.q.media, curSlot.q.project, curSlot.run.model))
         },
         stamp => {
           if (heardTo === undefined) return
@@ -938,6 +941,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       )
     } catch (e) {
       if (e instanceof t3.Asking) { d.clearLook(r.thread); return }
+      if (e instanceof TranscriptUnavailable) return d.transcriptFailed?.(q, e.message)
       console.error(`Quest ${q.n}: a thread did not get the message:`, d.message(e))
     }
   }

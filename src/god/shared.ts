@@ -5,6 +5,7 @@ import * as home from "../home.ts"
 import { ownerOnlyMessage, publicQuest, safeQuestTitle } from "../member.ts"
 import { line as statusLine, say } from "../status.ts"
 import { all, get, manualOnly, save } from "../store.ts"
+import { sortTodos } from "../todowords.ts"
 import type { FollowUp, Fresh, Message, Project, Quest, ReplyRef, Run, RunTold, RunTurn, ScheduleId, Todo, Went } from "../types.ts"
 
 export { HOPS }
@@ -26,7 +27,9 @@ export const retryTiming = { baseMs: 1_500, maxMs: 15_000, timeoutMs: TURN_MS }
 
 export type Kept = Project
 /** `back` is the answer of another God, which is not answered to it again. */
-export type Note = Message & { back?: boolean; soundFailed?: boolean; soundUnknown?: string }
+export type Note = Message & { back?: boolean; soundFailed?: boolean; soundUnknown?: string; transcriptFailedAtRetry?: number }
+
+export const heldTranscript = (m: Note) => m.state === "failed" && m.transcriptFailedAtRetry === (m.retrySeq ?? 0)
 
 export type TurnUpdate = { lane: string; turn: RunTurn | undefined }
 
@@ -192,6 +195,27 @@ export const mayTell = (p: Project, notes: Note[], other: Project) =>
 /** Keep queued wakeups intact until automatic work is enabled again. */
 export const heldWake = (m: Message) => manualOnly && !!(m.wake || m.todo || (m.habit && !m.manualHabit))
 export const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open" && !heldWake(m)).sort(inOrder) as Note[]
+
+/** Only a pickup at the front of the chronological queue yields its slot.
+ * Scheduled reminders and other lanes keep their usual precedence. */
+export function nextFreshNote(p: Project, open: Note[]): Note | undefined {
+  const claimed = new Set(Object.values(p.turns ?? {}).flatMap(t => t.notes))
+  const pickups: (Todo & { note: Note })[] = []
+  for (const m of open) {
+    if ((m.missed ?? 0) >= MISSES || claimed.has(m.id)) continue
+    if (m.todo) {
+      const t = get("todo", m.todo.id)
+      if (!t || t.project !== p.id || t.state !== "open" || t.due?.note !== m.id || t.due.why !== m.todo.why) continue
+      if (t.pickup === true && m.todo.why === "now") {
+        if (m.state === "failed" || (t.when && !("now" in t.when))) continue
+        pickups.push({ ...t, note: m })
+        continue
+      }
+    }
+    if (!pickups.length || isOwnerNote(m)) return m
+  }
+  return sortTodos(pickups)[0]?.note
+}
 
 export const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string, linkQuest?: string) =>
   save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, soundFailed: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id ?? linkQuest } as Note)
