@@ -12,7 +12,7 @@ import { all, get, newId, save } from "../store.ts"
 import { applyGodTodos, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, todoClock } from "../todos.ts"
 import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
-import { applyQuestsAndSteers } from "./apply-quests.ts"
+import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { wish } from "./notes.ts"
 import { routineRequested, scheduleRequested } from "./schedule-request.ts"
 import {
@@ -237,6 +237,34 @@ export function applyStep(
     if (!id) return undefined
     return uniqueNote(id)
   }
+  // A wake has its own lane. Re-check ownership and the current occasion
+  // before even parsing side effects from a delayed or replayed answer.
+  const wake = notePool.find(m => m.todo?.why === "now")
+  const item = wake?.todo && get("todo", wake.todo.id)
+  const pickup = item?.pickup === true
+  if (wake && (pickup || !item || item.by === "you")) {
+    const workspace = project(p.id)
+    const stored = get("message", wake.id)
+    if (!workspace || workspace.archived || !stored || stored.project !== p.id || !item || item.project !== p.id
+      || item.state !== "open" || item.due?.note !== wake.id || item.due.why !== "now"
+      || (item.touched ?? 0) > turn.started || notePool.length !== 1 || turn.notes.length !== 1
+      || wake.by || wake.habit || wake.back || wake.hops || wake.wake
+      || (pickup && (item.by !== "you" || (item.when && !("now" in item.when))))) {
+      const left = notes.filter(m => get("message", m.id)?.note === "open")
+      return { left, turn, nextNotes: left, newlySaved: false }
+    }
+    if (pickup) {
+      p = workspace
+      notes = notePool
+      if (stored.note === "done") {
+        const line = settleClosedTodoWake(p, item, stored, { now, fromScan: true })
+        if (line) emitTodoLine(p.id, [line], now)
+        return { left: [], turn, nextNotes: [], newlySaved: false }
+      }
+      if (stored.note !== "open") return { left: [], turn, nextNotes: [], newlySaved: false }
+      a = pickupAnswer(p, wake, turn, a, noteOf)
+    }
+  }
   const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
   const reQuestOf = (m: Note) => {
     if (m.re?.quest) {
@@ -301,7 +329,7 @@ export function applyStep(
     || answerEntries.some(x => !!noteOf(x.note))
     || list(a.steer, 20).some(s => !!noteOf(s?.note))
   // An answer with a save, read, or to-do (or a final reply for already-closed notes) is still applied.
-  if (!namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
+  if (!pickup && !namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
     return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
   }
 
@@ -314,6 +342,13 @@ export function applyStep(
   )
   const closed = new Set<string>(preClosed.keys())
   const doneNote = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => {
+    if (pickup) {
+      // Only a quest link is durable work. Reuse the quest settlement path
+      // even when the God selected or improved an existing quest.
+      if (kind === "dropped" || kind === "answer") return
+      if (!q || q.project !== p.id || q.state === "stopped") return
+      kind = "quest"
+    }
     closed.add(m.id)
     const cur = get("message", m.id) as Note | undefined
     if (cur?.note === "done") {
@@ -328,7 +363,7 @@ export function applyStep(
   const qs = applyQuestsAndSteers({
     p, first, notes, notePool, run, turn, said, wanted,
     rawAnswer: a.answer, rawSteer: a.steer, fallbackQuests, readTargets, hasSave,
-    trusted, followCapable, preClosed, closed,
+    trusted, pickup, followCapable, preClosed, closed,
     noteOf, byNumber, reQuestOf, questWords, joinQuestWords, authorOf, doneNote,
   })
   const { newQuests, unstarted, decideNotices, decideRefused, firstResults, ask, held, instead } = qs
@@ -441,7 +476,7 @@ export function applyStep(
   const incoming = turn.follow?.kind
   const afterRead = incoming === "read" || incoming === "read-refused"
   const afterRefusal = incoming === "save-refused" || incoming === "answer-only"
-  if (followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
+  if (!pickup && followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
     const openAfter = notes.filter(m => !closed.has(m.id))
     return {
       left: openAfter,
@@ -492,7 +527,15 @@ export function applyStep(
   const replacedByFirst = !!firstRefusal || (!!firstOk && onlyFirstSteer)
 
   const fromPerson = notePool.some(m => !otherGodNote(m))
-  const asks = fromPerson && !replacedByFirst && a.asks === true
+  const unresolved = pickup && !closed.has(first.id)
+  const question = unresolved && a.asks === true && reply
+    ? reply
+    : `I couldn't start “${item?.text}”. Which quest should I use? Edit the to-do or reply here.`
+  if (unresolved) {
+    close(first, "answer", undefined, question)
+    closed.add(first.id)
+  }
+  const asks = unresolved || fromPerson && !replacedByFirst && a.asks === true
   const withFirstReply = firstRefusal
     ? firstRefusal.text
     : firstOk
@@ -502,7 +545,7 @@ export function applyStep(
       : replyText
 
   // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
-  const finalReply = readFailedWhy
+  const finalReply = unresolved ? question : readFailedWhy
     ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
     : decideStrippedReply || newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
@@ -563,6 +606,10 @@ export function applyStep(
         turnStarted: turn.started,
       })
       if (line) stepTodoLines.push(line)
+      // Consume the automatic opportunity even for an unanswered question.
+      // The owner can edit the item to request another attempt.
+      const settled = unresolved && get("todo", td.id)
+      if (settled && settled.pickup && !settled.due) save("todo", { ...settled, pickup: undefined })
     }
     if (stepTodoLines.length) emitTodoLine(p.id, stepTodoLines, now)
     clearHeardTodoNews(p.id, run.heardNews, run.heardMissed)
