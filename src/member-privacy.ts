@@ -229,6 +229,9 @@ function privateCopiedMap(): ReadonlyMap<string, ProjectPrivacyIndex> {
   }
   for (const m of all("message")) {
     if (!isPrivateNote(m)) continue
+    // Cleanup drops todo.from. A separated join can retain only the first 300
+    // characters of that private message, before any to-do words or reply quote.
+    if (m.text.length >= 300) bucket(m.project).whys.add(cleanWhy300(m.text))
     const usedInQuest = referencedNotes.has(m.id)
       || !!m.quest
       || (!!m.became?.quest && (m.became.kind === "quest" || m.became.kind === "steer"))
@@ -282,6 +285,18 @@ function privateNoteSigsForQuest(q: Quest): PrivateNoteSig[] {
   }
   return out
 }
+
+// The old "same" fallback used the note itself, independently of questWords.
+function copiedFallback(q: Quest, text: string, title: boolean): boolean {
+  return !!q.notes?.some(id => {
+    const m = get("message", id)
+    if (!m || !isPrivateNote(m) || !m.text) return false
+    if (title) return text === m.text.replace(/\s+/g, " ").slice(0, 80).trim()
+    return text === m.text.slice(0, 8_000) || text.startsWith(m.text + "\n\nQuest ")
+  })
+}
+
+export const safeQuestTitle = (q: Quest) => copiedFallback(q, q.title, true) ? "Follow-up quest" : q.title
 
 function stripFollowUpFallback(q: Quest, text: string): string {
   const m = FOLLOW_UP_GOAL.exec(text)
@@ -341,10 +356,11 @@ function sanitizeReplyQuotes(q: Quest, text: string, visited: Set<string>): stri
     const nextVisited = new Set(visited)
     nextVisited.add(q.id)
     const origSafe = safeGoalParts(orig, true, visibleBetter(orig, true), nextVisited).goal
-    const safeQuote = exact([orig.title, origSafe].filter(Boolean).join("\n"), 400).trim()
+    const title = safeQuestTitle(orig)
+    const safeQuote = exact([title, origSafe].filter(Boolean).join("\n"), 400).trim()
     const replacement = safeQuote
-      ? `[In reply to quest ${orig.n} "${orig.title}": ${safeQuote}]`
-      : `[In reply to quest ${orig.n} "${orig.title}"]`
+      ? `[In reply to quest ${orig.n} "${title}": ${safeQuote}]`
+      : `[In reply to quest ${orig.n} "${title}"]`
     out += text.slice(pos, start) + replacement
     pos = end
     re.lastIndex = end
@@ -353,6 +369,10 @@ function sanitizeReplyQuotes(q: Quest, text: string, visited: Set<string>): stri
 }
 
 function sanitizeGoalText(q: Quest, text: string, hideSource: boolean, visited: Set<string>): string {
+  if (hideSource && copiedFallback(q, text, false)) {
+    const stopped = /\n\nQuest (\d+) \("[\s\S]*"\) wanted this and was stopped\.$/.exec(text)
+    return stopped ? `Quest ${stopped[1]} was stopped.` : "Follow-up from an owner note."
+  }
   let out = hideSource ? stripFollowUpFallback(q, text) : text
   out = sanitizeReplyQuotes(q, out, visited)
   if (hideSource) {
@@ -416,7 +436,7 @@ export function safeGoalParts(
         nextVisited.add(q.id)
         const srcSafe = safeGoalParts(src, true, visibleBetter(src, true), nextVisited).goal
         // A saved join may contain a shortened, whitespace-collapsed copy of the owner's goal.
-        text = joinedGoal(src, srcSafe)
+        text = joinedGoal({ ...src, title: safeQuestTitle(src) }, srcSafe)
       } else {
         text = sanitizeReplyQuotes(q, text, visited)
       }

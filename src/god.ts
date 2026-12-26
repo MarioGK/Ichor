@@ -9,7 +9,7 @@ import { canMarkFirst, directDeps, isOpenDep } from "./first.ts"
 import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
 import { freshNote } from "./fresh-notes.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
-import { onlyOf, ownerOnlyMessage, publicQuest } from "./member.ts"
+import { onlyOf, ownerOnlyMessage, publicQuest, safeQuestTitle } from "./member.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
@@ -459,7 +459,7 @@ function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
     if (origQuest) {
       const tasks = all("task").filter(t => t.quest === origQuest.id)
       const peers = all("quest").filter(o => o.project === origQuest.project)
-      const byN = new Map(peers.map(o => [o.n, o.title]))
+      const byN = new Map(peers.map(o => [o.n, memberVisible ? safeQuestTitle(o) : o.title]))
       const qp = project(origQuest.project) ?? p
       const st = statusLine(say(origQuest, tasks, {
         ask: qp.push === "ask",
@@ -467,7 +467,7 @@ function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
         archived: !!qp.archived,
         title: n => byN.get(n),
       }))
-      shortWho = `quest ${origQuest.n} "${origQuest.title}"`
+      shortWho = `quest ${origQuest.n} "${memberVisible ? safeQuestTitle(origQuest) : origQuest.title}"`
       whoLabel = `${shortWho} (${origQuest.state}: ${st})`
     } else {
       shortWho = re.text ? `quest "${re.text}"` : "a quest"
@@ -526,7 +526,7 @@ function formatNote(p: Project, m: Note, wakeDir?: string): string {
   const rule = aq && stage(aq) === "open"
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
-  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}"${rule})` : ""
+  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${guest(m) ? safeQuestTitle(aq) : aq.title}"${rule})` : ""
   const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
   const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (m.wake || (!m.re && !m.cites?.length)) return head
@@ -556,7 +556,7 @@ function questEntries(p: Project, member: boolean) {
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
   const open = mine.filter(q => !ended(q))
   const hasOpen = open.length > 0
-  const byN = new Map(mine.map(q => [q.n, q.title]))
+  const byN = new Map(mine.map(q => [q.n, member ? safeQuestTitle(q) : q.title]))
   const campaignTotals = new Map<string, number>()
   if (!member) {
     for (const q of mine) {
@@ -581,7 +581,7 @@ function questEntries(p: Project, member: boolean) {
       const camp = !member && q.campaign?.id
         ? ` [${q.campaign.name} ${q.campaign.order} of ${Math.max(q.campaign.order, campaignTotals.get(q.campaign.id) ?? 1)}]`
         : ""
-      return { n: String(q.n), line: `${q.n}. ${q.title}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
+      return { n: String(q.n), line: `${q.n}. ${byN.get(q.n)}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
     })
   return { hasOpen, open, list }
 }

@@ -4,7 +4,7 @@
  */
 import { nextCampaign } from "./additions.ts"
 import { overAt } from "./clock.ts"
-import { joinedGoal, publicQuest } from "./member.ts"
+import { joinedGoal, publicQuest, safeQuestTitle } from "./member.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
@@ -50,7 +50,7 @@ export function nearLines(p: Project, notes: readonly { text: string; by?: strin
     if (words.length > 14) for (let i = 0; i < words.length && i < 600; i += 8) for (const x of nearest(words.slice(i, i + 12).join(" "), there, 1, 0.3)) take(x.q)
   }
   const member = notes.some(m => m.by && get("user", m.by)?.role === "guest")
-  const titles = new Map(there.map(q => [q.n, q.title]))
+  const titles = new Map(there.map(q => [q.n, member ? safeQuestTitle(q) : q.title]))
   const u = [...found.values()].some(q => q.state !== "delivered" && q.state !== "stopped")
     ? usual(inPlace(p), all("task"), p.id, { live: !!p.live })
     : undefined
@@ -62,7 +62,7 @@ export function nearLines(p: Project, notes: readonly { text: string; by?: strin
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
     const est = u && eta(q, tasks, u, { now, live: !!p.live, archived: !!p.archived })
     const when = est?.known ? ` ${est.text}.` : ""
-    return `${q.n}. ${q.title} [${SAYS[at]}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
+    return `${q.n}. ${viewQ.title} [${SAYS[at]}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
   })
 }
 
@@ -141,7 +141,8 @@ export function alsoFor(q: Quest, by: string | undefined) {
 export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): boolean {
   if (from.id === into.id || from.project !== into.project || stage(from) !== "open" || stage(into) !== "open") return false
   // improve publishes immediately, so shorten only the member-visible goal.
-  const change = joinedGoal(from, short(publicQuest(from).goal, 6_000))
+  const visible = publicQuest(from)
+  const change = joinedGoal(visible, short(visible.goal, 6_000))
   improve(into, { text: (from.words?.length ? from.words : [from.goal]).join("\n\n"), change, media: from.media, by: from.by, from: from.id })
   // What it wants is read in full by everybody who works on the quest.
   const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: joinedGoal(from, from.goal) } : b)

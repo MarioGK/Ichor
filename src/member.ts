@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
-import { clearPrivacyCache, hasPrivateSource, isPrivateNote, joinedGoal, ownerOnlyMessage, safeGoalParts, safeQuestEvents, safeQuestNotes, safeQuestWords, visibleBetter } from "./member-privacy.ts"
+import { clearPrivacyCache, hasPrivateSource, isPrivateNote, joinedGoal, ownerOnlyMessage, safeGoalParts, safeQuestEvents, safeQuestNotes, safeQuestTitle, safeQuestWords, visibleBetter } from "./member-privacy.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -54,7 +54,7 @@ const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", 
 
 const made = new WeakMap<object, Map<string, unknown>>()
 let questMade = new WeakMap<object, Map<string, unknown>>()
-export { joinedGoal, ownerOnlyMessage }
+export { joinedGoal, ownerOnlyMessage, safeQuestTitle }
 function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T {
   let all = cache.get(doc)
   if (!all) cache.set(doc, all = new Map())
@@ -102,9 +102,10 @@ function questOf(q: Quest): Quest {
   const notes = safeQuestNotes(q)
   const events = safeQuestEvents(q, hideSource)
   return {
-    ...deep(pick(q, "id", "n", "project", "campaign", "title", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
+    ...deep(pick(q, "id", "n", "project", "campaign", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
       "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
+    title: deep(safeQuestTitle(q)),
     goal: deep(parts.goal),
     ...(parts.wish !== undefined && { wish: deep(parts.wish) }),
     ...(words && { words: deep(words) }),

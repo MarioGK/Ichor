@@ -1526,6 +1526,70 @@ try {
   need(mPubSteered && mPubSteered.goal.includes(PUB_IMPLICIT_MARKER) && mPubSteered.better?.some(b => b.text.includes(PUB_IMPLICIT_MARKER) && b.words.includes(PUB_IMPLICIT_MARKER)),
     `ordinary public implicit steer must stay visible to members: ${JSON.stringify(mPubSteered)}`)
 
+  // Old "same" against a stopped quest copied the wake itself, not questWords.
+  const stopped = quests.post(pShared, { title: "Public calendar", goal: "Show the calendar." })
+  quests.act(stopped, "stop")
+  const repeat = store.save("message", {
+    id: "m-repeat-wake", project: pShared.id, from: "you", at: T0 + 110_000,
+    text: 'To-do [repeat]: MapleRepeat\nWhy now: due now.\nFrom message: "CedarRepeat"',
+    todo: { id: "td-repeat-gone", why: "now" }, note: "done",
+    became: { kind: "quest", quest: "q-repeat" }, quest: "q-repeat",
+  })
+  const repeatQuest = store.save("quest", {
+    id: "q-repeat", project: pShared.id, n: nextN(), at: repeat.at, state: "planning", round: 1,
+    title: repeat.text.replace(/\s+/g, " ").slice(0, 80),
+    goal: `${repeat.text}\n\nQuest ${stopped.n} ("${stopped.title}") wanted this and was stopped.`,
+    notes: [repeat.id], words: ["CedarRepeat\nMapleRepeat"],
+  })
+  const repeatMarkers = ["MapleRepeat", "CedarRepeat"]
+  const { mQuest: visibleRepeat } = await assertHiddenFromMember(repeatQuest, repeatMarkers, "historical same fallback")
+  const address = await import("../../src/address.ts")
+  const path = address.words(`w/${pShared.id}/quest/${repeatQuest.id}`, [pShared], [visibleRepeat])
+  need(path && !/maplerepeat|cedarrepeat/i.test(path), "member quest address omits wake title")
+  const repeatEdit = same.improve(repeatQuest, { text: "Show public holidays.", by: guest.id })
+  const { mQuest: editedRepeat } = await assertHiddenFromMember(repeatEdit, repeatMarkers, "edited same fallback")
+  need(editedRepeat.goal.includes("Show public holidays.") && editedRepeat.wish?.includes(`Quest ${stopped.n}`),
+    "public improvement and stopped quest reference survive")
+  need(repeatEdit.title.includes("MapleRepeat") && repeatEdit.wish?.includes("CedarRepeat"), "owner retains fallback context")
+
+  // Old Again removed all join links but left the truncated added event behind.
+  const launchAt = T0 + 120_000
+  const launch = god.wish(pShared, {
+    text: "Confidential CedarLaunch " + "private planning details ".repeat(20), by: owner.id, at: launchAt,
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+  })
+  god.apply(store.get("project", pShared.id)!, [launch], {
+    reply: "Added.", asks: false, notes: [{ id: launch.id.slice(-6), became: "answer" }],
+    todo: [{ text: "MapleLaunch", when: "now" }],
+  }, mkRun(launchAt), launchAt)
+  const launchWake = todos.todosDue(launchAt + 1).find(m => m.todo && store.get("todo", m.todo.id)?.from === launch.id)
+  need(launchWake?.todo, "long private message created a wake")
+  god.apply(store.get("project", pShared.id)!, [launchWake], {
+    reply: "Started.", asks: false, notes: [{ id: launchWake.id.slice(-6), became: "quest" }],
+    quests: [{ title: "Launch checklist", goal: "Publish the checklist.", notes: [launchWake.id.slice(-6)] }],
+  }, mkRun(launchAt + 2), launchAt + 2)
+  const launchSource = store.all("quest").find(q => q.notes?.includes(launchWake.id))!
+  const launchDest = quests.post(pShared, { title: "Release notes", goal: "Publish release notes." })
+  need(same.joinInto(launchSource, launchDest, q => quests.act(q, "stop")), "join long wake")
+  quests.act(store.get("quest", launchSource.id)!, "again")
+  const separated = store.save("quest", { ...store.get("quest", launchDest.id)!, joinedFrom: undefined })
+  eq(separated.events?.find(e => e.what === "added")?.why, launch.text.slice(0, 300), "owner retains exactly the truncated original")
+  for (let i = 1; i <= 31; i++) same.improve(store.get("quest", launchSource.id)!, { text: `Public checklist edit ${i}`, by: guest.id })
+  need(!store.get("quest", launchSource.id)!.words?.join("").includes("CedarLaunch"), "source words rolled over")
+  todos.setOwnerTodo({ id: launchWake.todo.id, state: "done" }, launchAt + 3)
+  todos.todosDue(launchAt + 9 * 86_400_000)
+  eq(store.get("todo", launchWake.todo.id), undefined, "normal cleanup removed the completed to-do")
+  const { mQuest: visibleDest } = await assertHiddenFromMember(separated, ["CedarLaunch", "MapleLaunch"], "pruned long separated join")
+  eq(visibleDest.goal, launchDest.goal, "ordinary destination goal survives separation")
+  await mustThrow(
+    () => shared.resolveCites(signedIn, [{ quest: separated.id, part: "timeline", text: "CedarLaunch" }], pShared.id),
+    shared.BAD_CITE, "timeline cannot cite truncated private original",
+  )
+  const upgraded = shared.connect(signedIn, () => {}, () => {}, null)
+  const snapshot = JSON.stringify(upgraded.start)
+  upgraded.off()
+  for (const marker of [...repeatMarkers, "CedarLaunch", "MapleLaunch"]) need(!snapshot.includes(marker), `upgrade snapshot leaked ${marker}`)
+
   console.log("All to-do quest privacy checks passed (live wake, stored closed wake, mixed sources, positive control, joinInto, alternate better, wake steer, implicit wake steer & stored fallbacks).")
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
