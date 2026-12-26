@@ -305,19 +305,22 @@ async function outage() {
   await write("whole", "torn")
   accept("torn")
   await write("waiting", "torn")
-  writeFileSync(join(bin, "ln"), `#!/bin/bash
+  const realLn = Bun.which("ln")
+  assert(realLn, "ln must be on PATH")
+  writeFileSync(join(bin, "ln"), `#!/usr/bin/env bash
 if [[ "$HOME" == "${remote}" ]]; then
   rm -f "$0"
   kill -9 "$PPID"
   exit 137
 fi
-exec /usr/bin/ln "$@"
+exec "${realLn}" "$@"
 `, { mode: 0o755 })
   const count = failures
   stop = start()
   reconnect()
   await until("interrupted link", () => failures > count && existsSync(intent))
   await stop()
+  assert(!existsSync(join(bin, "ln")), "The one-shot link interruption did not run")
   assert(matches("torn", "whole"))
   // With no TerraScale credentials the private store is memory-only. Persist its exact rows across processes.
   writeFileSync(snapshot, JSON.stringify(accepted.entries()))
