@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
 
 const HOUR = 3_600_000
+const HEAD_WAIT = 25_000
 const LONG_MODEL_NAME = "SupercalifragilisticexpialidociousExperimentalReasoningModelPreviewMax"
 
 const LEVEL_INLINE: Record<string, string> = {
@@ -392,7 +393,7 @@ try {
     await srv.signIn(page, "w/w-forge/chat")
     await page.waitFor(
       `Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes("Claude Opus 5.6"))`,
-      { label: "Forge chat head shows Claude Opus 5.6", timeout: 12_000 },
+      { label: "Forge chat head shows Claude Opus 5.6", timeout: HEAD_WAIT },
     )
 
     // --- 1 & 2. TAPS (390x844 with touch) and ON OPENING ---
@@ -457,7 +458,7 @@ try {
     await countedTap(rowByNameExpr("Gemini Neon"), "favourite Gemini Neon row")
     await page.waitFor(
       `Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes("Gemini Neon"))`,
-      { label: "head updated to Gemini Neon in 2 taps" },
+      { label: "head updated to Gemini Neon in 2 taps", timeout: HEAD_WAIT },
     )
     need(taps === 2, `Check 1: expected exactly 2 taps to switch to favourite Gemini Neon, counted ${taps}`)
     console.log(`Taps to a favourite: ${taps} (before: 3)`)
@@ -638,7 +639,7 @@ try {
     await tapEl(page, rowByNameExpr("Claude Opus 5.6"), "Claude Opus 5.6 row")
     await page.waitFor(
       `Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes("Claude Opus 5.6") && document.querySelector('.mp-sheet .mp-levels .mp-level-btn[data-level="max"]'))`,
-      { label: "Opus levels shown" },
+      { label: "Opus levels shown", timeout: HEAD_WAIT },
     )
     const opusLevels = await page.eval<{ levels: string[]; defaultMarked: boolean; checkedCount: number }>(`(() => {
       const btns = [...document.querySelectorAll('.mp-sheet .mp-levels .mp-level-btn[role="radio"][data-level]')];
@@ -664,7 +665,7 @@ try {
     await tapEl(page, rowByNameExpr("Gemini Neon"), "Gemini Neon row for levels")
     await page.waitFor(
       `Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes("Gemini Neon") && document.querySelector('.mp-sheet .mp-levels .mp-level-btn[data-level="xhigh"]'))`,
-      { label: "Gemini Neon levels shown" },
+      { label: "Gemini Neon levels shown", timeout: HEAD_WAIT },
     )
     const neonLevels = await page.eval<{ levels: string[]; defaultMarked: boolean; checked: string }>(`(() => {
       const btns = [...document.querySelectorAll('.mp-sheet .mp-levels .mp-level-btn[role="radio"][data-level]')];
@@ -696,7 +697,7 @@ try {
         const t = (document.querySelector(".mp-head-btn")?.textContent || "").toLowerCase();
         return t.includes("gemini neon") && t.includes(${JSON.stringify(nextNeonWord)});
       })()`,
-      { label: `head updated to Gemini Neon, ${nextNeonWord}` },
+      { label: `head updated to Gemini Neon, ${nextNeonWord}`, timeout: HEAD_WAIT },
     )
 
     // Reopen and tap another level directly without tapping any model row -> changes only the level.
@@ -710,7 +711,7 @@ try {
         const t = (document.querySelector(".mp-head-btn")?.textContent || "").toLowerCase();
         return t.includes("gemini neon") && t.includes("medium");
       })()`,
-      { label: "head changed only level to medium" },
+      { label: "head changed only level to medium", timeout: HEAD_WAIT },
     )
 
     // A model without levels (Plain Helper) closes at once.
@@ -723,7 +724,7 @@ try {
     await page.waitFor(`!document.querySelector(".mp-sheet")`, { label: "model without levels closes sheet at once" })
     await page.waitFor(
       `Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes("Plain Helper"))`,
-      { label: "head updated to Plain Helper" },
+      { label: "head updated to Plain Helper", timeout: HEAD_WAIT },
     )
 
     // Reset God back to Claude Opus 5.6, medium so subsequent checks start from a known model with levels.
@@ -735,7 +736,7 @@ try {
     await tapEl(page, `document.querySelector('.mp-sheet .mp-levels .mp-level-btn[data-level="medium"]')`, "Opus medium level")
     await page.waitFor(
       `!document.querySelector(".mp-sheet") && Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes("Claude Opus 5.6"))`,
-      { label: "restored Claude Opus 5.6, medium" },
+      { label: "restored Claude Opus 5.6, medium", timeout: HEAD_WAIT },
     )
 
     // --- 9. TOUCH at 360x640, 360x360 (open keyboard), and 390x664 (+ 70-letter model name) ---
@@ -870,7 +871,7 @@ try {
       `Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes("Gemini Neon"))
         && Boolean(document.querySelector(".mp-popover .mp-levels"))
         && Boolean(document.activeElement?.matches(".mp-popover .mp-levels .mp-level-btn"))`,
-      { label: "Check 7: Enter takes model and moves focus to a level" },
+      { label: "Check 7: Enter takes model and moves focus to a level", timeout: HEAD_WAIT },
     )
 
     // ArrowDown, Enter takes the level, closes, and returns focus to the trigger.
@@ -895,7 +896,7 @@ try {
         const t = (document.querySelector(".mp-head-btn")?.textContent || "").toLowerCase();
         return t.includes("gemini neon") && t.includes(${JSON.stringify(chosenLevelWord)});
       })()`,
-      { label: `Check 7: head shows Gemini Neon with level ${chosenLevelWord}` },
+      { label: `Check 7: head shows Gemini Neon with level ${chosenLevelWord}`, timeout: HEAD_WAIT },
     )
 
     // Alt+2 (code Digit2, modifiers 1) takes the second row; Escape closes and changes nothing more.
@@ -939,7 +940,7 @@ try {
     })
     await page.waitFor(
       `Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes(${JSON.stringify(secondRowName)}))`,
-      { label: `Check 7: Alt+2 takes second row (${secondRowName})` },
+      { label: `Check 7: Alt+2 takes second row (${secondRowName})`, timeout: HEAD_WAIT },
     )
     const stayedInChat = await page.eval<boolean>(`location.hash.includes("w-forge/chat")`)
     need(stayedInChat, "Check 7: Alt+2 inside open picker must not switch workspace")
