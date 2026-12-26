@@ -8,7 +8,7 @@ import type { Project } from "../../src/types.ts"
 import { fakeTs } from "../fake-ts.ts"
 
 const opus = "claudeAgent/claude-opus-5-6"
-const proxy = "opencode/cliproxy/anthropic/claude-opus-5-6"
+const proxy = "cliProxy/claude-opus-5-6"
 const astra = "codex/gpt-astra"
 const reserved = { "future/voice": "audio" } as const
 const initial: Project = {
