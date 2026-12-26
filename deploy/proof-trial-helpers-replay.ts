@@ -134,29 +134,36 @@ function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
 
-function git(args: string[], cwd?: string): string {
-  const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
-  const out = new TextDecoder().decode(r.stdout), err = new TextDecoder().decode(r.stderr)
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${(err || out).trim()}`)
-  return out.trim()
+function gitWithEnv(args: string[], cwd?: string, env?: Record<string, string | undefined>): { ok: boolean; out: string; err: string } {
+  const r = Bun.spawnSync(["git", ...args], { cwd, env, stdout: "pipe", stderr: "pipe" })
+  return {
+    ok: r.exitCode === 0,
+    out: new TextDecoder().decode(r.stdout).trim(),
+    err: new TextDecoder().decode(r.stderr).trim(),
+  }
 }
 
-function hasCommit(sha: string): boolean {
-  const r = Bun.spawnSync(["git", "cat-file", "-e", `${sha}^{commit}`], { cwd: REPO_DIR, stdout: "pipe", stderr: "pipe" })
-  return r.exitCode === 0
+function git(args: string[], cwd?: string): string {
+  const r = gitWithEnv(args, cwd)
+  if (!r.ok) throw new Error(`git ${args.join(" ")} failed: ${r.err || r.out}`)
+  return r.out
+}
+
+function hasCommit(sha: string, dir = REPO_DIR): boolean {
+  return gitWithEnv(["cat-file", "-e", `${sha}^{commit}`], dir).ok
 }
 
 async function runHistoricalReplay(): Promise<void> {
   const root = process.env.ICHOR_Q14_REPLAY_ROOT
   if (!root) {
-    if (!hasCommit(CANDIDATE) || !hasCommit(BASE)) {
-      console.error(`Historical commits unavailable in ${REPO_DIR}: candidate=${CANDIDATE.slice(0, 8)} (${hasCommit(CANDIDATE)}), base=${BASE.slice(0, 8)} (${hasCommit(BASE)})`)
-      process.exit(1)
-    }
     const track = tracker()
     const tmp = mkdtempSync("/tmp/ichor-q14-replay-")
     track.addDir(tmp)
     const realHome = process.env.HOME ?? ""
+    const bunCache = process.env.BUN_INSTALL_CACHE_DIR
+      || (realHome && existsSync(`${realHome}/.bun/install/cache`) ? `${realHome}/.bun/install/cache` : "")
+    const realGitConfig = process.env.GIT_CONFIG_GLOBAL
+      || (realHome && existsSync(`${realHome}/.gitconfig`) ? `${realHome}/.gitconfig` : "")
     const env: Record<string, string> = {
       PATH: process.env.PATH!,
       HOME: tmp,
@@ -164,9 +171,11 @@ async function runHistoricalReplay(): Promise<void> {
       T3CODE_HOME: `${tmp}/t3`,
       ICHOR_TEST: "1",
       ICHOR_Q14_REPLAY_ROOT: tmp,
-      ...(realHome && existsSync(`${realHome}/.bun/install/cache`)
-        ? { BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? `${realHome}/.bun/install/cache` }
-        : {}),
+      ...(bunCache ? { BUN_INSTALL_CACHE_DIR: bunCache } : {}),
+      ...(realHome ? { ICHOR_Q14_REPLAY_REAL_HOME: realHome } : {}),
+      ...(realGitConfig ? { ICHOR_Q14_REPLAY_GIT_CONFIG: realGitConfig } : {}),
+      ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}),
+      ...(process.env.GIT_SSH_COMMAND ? { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND } : {}),
     }
     const child = spawnGroup([process.execPath, import.meta.path], { inherit: true, env })
     track.addChild(child)
@@ -201,12 +210,36 @@ async function runHistoricalReplay(): Promise<void> {
   // Create a local bare mirror containing both named commits without touching the working repo.
   const bareMirror = `${root}/q14-mirror.git`
   git(["init", "--bare", "-q", bareMirror])
-  git(["push", "-q", bareMirror, `${BASE}:refs/heads/q14-base`, `${CANDIDATE}:refs/heads/q14-candidate`], REPO_DIR)
+  const localRefs: string[] = []
+  if (hasCommit(BASE, REPO_DIR)) localRefs.push(`${BASE}:refs/heads/q14-base`)
+  if (hasCommit(CANDIDATE, REPO_DIR)) localRefs.push(`${CANDIDATE}:refs/heads/q14-candidate`)
+  if (localRefs.length) git(["push", "-q", bareMirror, ...localRefs], REPO_DIR)
+  if (!hasCommit(BASE, bareMirror) || !hasCommit(CANDIDATE, bareMirror)) {
+    const originUrl = gitWithEnv(["config", "--get", "remote.origin.url"], REPO_DIR).out
+    if (originUrl) {
+      const fetchEnv: Record<string, string | undefined> = {
+        ...process.env,
+        ...(process.env.ICHOR_Q14_REPLAY_REAL_HOME ? { HOME: process.env.ICHOR_Q14_REPLAY_REAL_HOME } : {}),
+        GIT_TERMINAL_PROMPT: "0",
+        ...(process.env.ICHOR_Q14_REPLAY_GIT_CONFIG ? { GIT_CONFIG_GLOBAL: process.env.ICHOR_Q14_REPLAY_GIT_CONFIG } : {}),
+      }
+      gitWithEnv(["fetch", "-q", originUrl, `${BASE}:refs/heads/q14-base`, `${CANDIDATE}:refs/heads/q14-candidate`], bareMirror, fetchEnv)
+      if (!hasCommit(BASE, bareMirror) || !hasCommit(CANDIDATE, bareMirror)) {
+        gitWithEnv(["fetch", "-q", originUrl, "refs/heads/ichor/q14:refs/heads/q14-branch"], bareMirror, fetchEnv)
+      }
+    }
+  }
+  if (!hasCommit(CANDIDATE, bareMirror) || !hasCommit(BASE, bareMirror)) {
+    console.error(`Historical commits unavailable in ${REPO_DIR}: candidate=${CANDIDATE.slice(0, 8)} (${hasCommit(CANDIDATE, bareMirror)}), base=${BASE.slice(0, 8)} (${hasCommit(BASE, bareMirror)})`)
+    process.exit(1)
+  }
+  git(["update-ref", "refs/heads/q14-base", BASE], bareMirror)
+  git(["update-ref", "refs/heads/q14-candidate", CANDIDATE], bareMirror)
 
-  const baseTree = git(["rev-parse", `${BASE}^{tree}`], REPO_DIR)
-  const candidateTree = git(["rev-parse", `${CANDIDATE}^{tree}`], REPO_DIR)
-  const q1Blob = git(["rev-parse", `${CANDIDATE}:${q1File}`], REPO_DIR)
-  const helperBlob = git(["rev-parse", `${CANDIDATE}:${helperFile}`], REPO_DIR)
+  const baseTree = git(["rev-parse", `${BASE}^{tree}`], bareMirror)
+  const candidateTree = git(["rev-parse", `${CANDIDATE}^{tree}`], bareMirror)
+  const q1Blob = git(["rev-parse", `${CANDIDATE}:${q1File}`], bareMirror)
+  const helperBlob = git(["rev-parse", `${CANDIDATE}:${helperFile}`], bareMirror)
 
   // --- Step 1: Reproduce the missing import with the incomplete scenario-only manifest ---
   {
@@ -347,7 +380,7 @@ async function runHistoricalReplay(): Promise<void> {
     need(verdict.ok, verdict.ok ? "" : verdict.why)
 
     // --- Step 3: Verify simulated t3.send no-repeat scenario on eae9aa4f (real-provider measurements remain optional) ---
-    const q2Src = git(["show", `${CANDIDATE}:${q2File}`], REPO_DIR)
+    const q2Src = git(["show", `${CANDIDATE}:${q2File}`], bareMirror)
     need(
       q2Src.includes("getSendCalls() === 1 && ft.runCount === 1"),
       "eae9aa4f:deploy/trials/agent-question-2.ts must retain sendCalls === 1 && ft.runCount === 1 assertions",
