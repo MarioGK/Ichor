@@ -51,8 +51,9 @@ for (const marker of [
 
 const prompt = read("src/god/prompt.ts")
 for (const marker of [
-  "const showTodos = !theirs",
-  "buildTodoState(p, tz)",
+  "const scope = todoScope(p, notes)",
+  'const showTodos = scope === "private"',
+  "showTodos ? buildTodoState(p, tz) : undefined",
   "todoNews:",
 ]) need(prompt.includes(marker), `src/god/prompt.ts is missing the owner-only to-do prompt path: ${marker}`)
 
