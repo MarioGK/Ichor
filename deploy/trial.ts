@@ -16318,7 +16318,7 @@ throw new Error("Restart child timed out: q1=" + JSON.stringify(store.get("quest
   })
 
   await scenario("silent wait: servers away and back before time (none), after time (one), and restart in between (still one)", async c => {
-    waitsMod.waitTiming.delayMs = 500
+    waitsMod.waitTiming.delayMs = 800
     const p = c.project({ push: "alone" })
     c.agent(byRole({
       leader: json({
@@ -16359,7 +16359,7 @@ throw new Error("Restart child timed out: q1=" + JSON.stringify(store.get("quest
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
 import * as waits from ${JSON.stringify(join(import.meta.dir, "../src/waits.ts"))}
 import * as needs from ${JSON.stringify(join(import.meta.dir, "../src/needs.ts"))}
-waits.waitTiming.delayMs = 500
+waits.waitTiming.delayMs = 800
 const off = () => ({ at: Date.now(), online: false, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100, error: "offline" })
 const syncOff = () => { for (const s of store.all("server")) store.show("server", { ...s, load: off() }) }
 syncOff()
@@ -16389,7 +16389,7 @@ throw new Error("Timed out waiting for wait message after restart 1")
     writeFileSync(child2, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
 import * as waits from ${JSON.stringify(join(import.meta.dir, "../src/waits.ts"))}
-waits.waitTiming.delayMs = 500
+waits.waitTiming.delayMs = 800
 const off = () => ({ at: Date.now(), online: false, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100, error: "offline" })
 const syncOff = () => { for (const s of store.all("server")) store.show("server", { ...s, load: off() }) }
 for (let i = 0; i < 6; i++) {
@@ -16477,7 +16477,7 @@ process.exit(0)
       const away = `${p.url}.away`
       renameSync(p.url, away)
       try {
-        const q = c.post(p, { title: "Git away", goal: "git-back.txt exists" })
+        const q = c.post(p, { title: "Storage away", goal: "git-back.txt exists" })
         const msg = await c.waitUntil("git wait message", () =>
           c.store.all("message").find(m => m.quest === q.id && m.id.startsWith("wait-")), 20_000)
         need(!msg.asks, "Git away message must be informational (no asks:true).")
@@ -16685,8 +16685,8 @@ process.exit(0)
   })
 
   await scenario("silent wait: step errors over a restart end in stuck with a message (quest, task, and finish)", async c => {
-    waitsMod.waitTiming.retryBaseMs = 30
-    waitsMod.waitTiming.retryCapMs = 150
+    waitsMod.waitTiming.retryBaseMs = 40
+    waitsMod.waitTiming.retryCapMs = 200
     waitsMod.waitTiming.stepTries = 6
     waitsMod.waitTiming.finishTries = 6
 
@@ -16704,8 +16704,8 @@ import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts
 import * as waits from ${JSON.stringify(join(import.meta.dir, "../src/waits.ts"))}
 import * as stuck from ${JSON.stringify(join(import.meta.dir, "../src/stuck.ts"))}
 stuck.stuckHelp.on = false
-waits.waitTiming.retryBaseMs = 30
-waits.waitTiming.retryCapMs = 150
+waits.waitTiming.retryBaseMs = 40
+waits.waitTiming.retryCapMs = 200
 waits.waitTiming.stepTries = 6
 const load = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const sync = () => { for (const s of store.all("server")) store.show("server", { ...s, load: load() }) }
@@ -16754,8 +16754,8 @@ import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts
 import * as waits from ${JSON.stringify(join(import.meta.dir, "../src/waits.ts"))}
 import * as stuck from ${JSON.stringify(join(import.meta.dir, "../src/stuck.ts"))}
 stuck.stuckHelp.on = false
-waits.waitTiming.retryBaseMs = 30
-waits.waitTiming.retryCapMs = 150
+waits.waitTiming.retryBaseMs = 40
+waits.waitTiming.retryCapMs = 200
 waits.waitTiming.stepTries = 6
 const load = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const sync = () => { for (const s of store.all("server")) store.show("server", { ...s, load: load() }) }
@@ -16787,23 +16787,36 @@ throw new Error("Task error chain did not end in stuck after restart: " + JSON.s
     // Part C: finish() cleanup errors persist across restart and end with cleaned:true and a conversation message.
     {
       const p3 = c.project({ push: "alone" })
+      const projDir3 = `${root}/ichor/projects/${p3.id}`
+      mkdirSync(dirname(projDir3), { recursive: true })
+      gitCmd(["clone", "-q", p3.url, projDir3])
+      gitCmd(["push", "-q", "origin", "origin/main:refs/heads/ichor/q99-1-aaa"], projDir3)
+      need(
+        gitCmd(["--git-dir", p3.url, "for-each-ref", "--format=%(refname)", "refs/heads/ichor/q99-*"]).trim() === "refs/heads/ichor/q99-1-aaa",
+        "Expected ichor/q99-1-aaa branch on origin before cleanup test.",
+      )
+      const hook3 = join(p3.url, "hooks", "pre-receive")
+      writeFileSync(hook3, "#!/usr/bin/env bash\necho 'delete rejected' >&2\nexit 1\n")
+      chmodSync(hook3, 0o755)
       const q3 = c.store.save("quest", {
         id: c.store.newId(), n: 99, project: p3.id, title: "Failing cleanup", goal: "g",
         state: "delivered", round: 1, at: Date.now() - 5_000, ended: Date.now() - 1_000,
         closed: true, cleaned: false,
       })
-      gitCmd(["--git-dir", p3.url, "branch", `ichor/q${q3.n}`, "main"])
-      writeFileSync(`${p3.url}/hooks/pre-receive`, "#!/bin/sh\necho 'delete rejected' >&2\nexit 1\n", { mode: 0o755 })
-      chmodSync(`${p3.url}/hooks/pre-receive`, 0o755)
 
-      await c.waitFor(q3.id, x => (x.finishFails?.n ?? 0) >= 3 && !x.cleaned, 30_000)
+      await c.waitUntil("cleanup reaches 3 persisted errors", () => {
+        const cur = c.store.get("quest", q3.id)
+        if (cur?.cleaned) throw new Error(`Cleanup unexpectedly marked cleaned before 3 errors: ${JSON.stringify(cur)}`)
+        if (cur?.cleanup?.next) throw new Error(`Cleanup unexpectedly deferred instead of failing: ${JSON.stringify(cur.cleanup)}`)
+        return cur && (cur.finishFails?.n ?? 0) >= 3 ? cur : undefined
+      }, 30_000)
 
       const childF = `${root}/restart-err-finish.ts`
       writeFileSync(childF, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
 import * as waits from ${JSON.stringify(join(import.meta.dir, "../src/waits.ts"))}
-waits.waitTiming.retryBaseMs = 30
-waits.waitTiming.retryCapMs = 150
+waits.waitTiming.retryBaseMs = 40
+waits.waitTiming.retryCapMs = 200
 waits.waitTiming.finishTries = 6
 const load = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const sync = () => { for (const s of store.all("server")) store.show("server", { ...s, load: load() }) }
