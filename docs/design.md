@@ -13,12 +13,13 @@ Read this before you write code. It says where a new thing goes, so that two que
 | Hands | `src/git.ts`, `src/t3.ts`, `src/servers.ts` | Git, agents and commands on the servers | store, words |
 | Engine | `src/quests.ts` | Takes each quest one step further | store, hands, words, and the God to tell it |
 | God | `src/god.ts`, `src/prompts.ts` | Answers people and makes quests | engine, store, words |
-| Door | `src/main.ts` | Signing in, orders of the page, the API | all of `src/` |
+| Door | `src/main.ts`, `src/orders/` | Signing in, the API; what the page may ask for | all of `src/`; nothing imports `src/main.ts` |
 | Page | `src/web/` | What one sees | itself, and words and sums |
 | Tests and tools | `deploy/` | Try and ship | everything; nothing imports them |
 
 Checked by `deploy/tests/design.ts`:
 
+- `src/main.ts` holds no order and `deploy/trial.ts` no scenario: they only find them.
 - What runs in the browser never loads the store, a server or a key.
 - The server takes only drawings and words from the page that both must have the same.
 - A file that both sides need goes into `src/`, without store and without waiting.
@@ -28,10 +29,10 @@ Checked by `deploy/tests/design.ts`:
 | You add | Do this | Touch in shared files |
 |---|---|---|
 | A test | `deploy/tests/NAME.ts`. It is found by itself. | nothing |
-| A trial of the engine | `deploy/trials/NAME.ts` with `export default async (t: Trial) => { await t.scenario("…", async c => { … }) }`. It is found by itself. Never add one to `deploy/trial.ts`. | nothing |
+| A trial of the engine | `deploy/trials/NAME.ts`: `await scenario("what it shows", async c => { … })`. What it can use is in `deploy/trial-kit.ts`. It is found by itself. | nothing |
 | A setting | One file in `src/web/settings/tabs/`, as `docs/ui.md` says | its import and its place in `src/web/settings/tabs.ts` |
 | A page or a part of one | `src/web/game/NAME.tsx`, and `NAME.css` beside it | a line in `src/web/routes.ts`, and where it is shown |
-| An order of the page | The work in `src/NAME.ts` as one function that checks what it gets | one line in `orders` in `src/main.ts`, one in `src/rights.ts` |
+| An order of the page | `src/orders/NAME.ts`: `export const orders = { "thing.do"(x, me) { … } } satisfies Orders`. It is found by itself. What the page sends is checked with `src/asked.ts`. The work itself is in `src/NAME.ts`. | one line in `src/rights.ts` |
 | A step or a rule of the engine | `src/NAME.ts`: decide there, without the store, as `src/turn.ts` does; the engine asks it | the line in `src/quests.ts` that asks |
 | A prompt, or a rule in one | The text as a constant in the file of your feature | one `${…}` in `src/prompts.ts` |
 | A kind of document | Its type in the file of your feature | a line in `src/types.ts`, `src/schema.ts`, `src/member.ts` |

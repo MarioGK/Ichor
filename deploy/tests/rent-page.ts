@@ -114,6 +114,12 @@ const looks = () => withPage({}, async page => {
       const bad = await page.eval<string[]>(AUDIT)
       need(!bad.length, `${name} at ${w}: ${bad.slice(0, 6).join("; ")}`)
       if (dir) await page.shot(`${dir}/rent-${name}-${w}.png`)
+      if (name !== "ichor") continue
+      // The list of tools is folded, and fits when it is open.
+      await page.eval(`(() => { const d = ${row("tools")}.querySelector("details"); d.open = true; d.scrollIntoView({ block: "center" }) })()`)
+      const open_ = await page.eval<string[]>(AUDIT)
+      need(!open_.length, `the open list of tools at ${w}: ${open_.slice(0, 6).join("; ")}`)
+      if (dir) await page.shot(`${dir}/rent-tools-${w}.png`)
     }
   }
 })

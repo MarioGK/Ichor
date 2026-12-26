@@ -35,6 +35,8 @@ const NAME = process.env.ICHOR_RENT_NAME || "ichor-rent"
 const TICK_MS = 2_000
 /** A new or woken machine needs this long until its load is known. */
 const SETTLE_MS = 90_000
+/** When three or more tests still wait, the next one comes sooner: a release of Ichor lets all of them begin again at once. */
+const QUICK_MS = 20_000
 const RETRY_MS = 5 * 60_000
 /** Waking a machine is quick, so nobody waits longer than this for an own server when one sleeps. */
 const WAKE_MS = 20_000
@@ -438,11 +440,14 @@ async function tools(s: Machine) {
   if (get("server", s.id)?.rented?.state === "awake") change(s.id, {}, { shop: true })
 }
 const fitting = new Set<string>()
+/** When each was last begun, so that one that fails is not tried without end. */
+const fitted = new Map<string, number>()
 /** Makes it a workshop while agents may already write there. */
 function fitOut(id: string) {
   const s = get("server", id) as Machine | undefined
   if (!s || s.rented.shop || fitting.has(id) || rentOf(s.rented.project).use === "write") return
   fitting.add(id)
+  fitted.set(id, Date.now())
   void tools(s).catch(e => console.error("Agent 37:", why(e))).finally(() => fitting.delete(id))
 }
 
@@ -695,6 +700,8 @@ export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; l
 
 /** One look at one workspace: at most one step begins. */
 function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: number; many: number }>, now: number, opts: Timing) {
+  // A machine that tested the image is given back at once, also when a new version of Ichor cut the test off.
+  if (l.id === TRIAL) { const old = inLane(TRIAL)[0]; if (old && !l.busy && old.rented.instance) step(l, () => leave(old)); return }
   const retryMs = opts.retryMs ?? RETRY_MS
   const r = rentOf(l.id), key = keyNow(l.id), list = inLane(l.id)
   // The owner changed a setting: what was refused a moment ago may be allowed now.
@@ -748,7 +755,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   const called = list.find(s => s.rented.state === "asleep" && (a37.wanted.has(s.rented.instance) || busyRuns(s.id).length))
   if (called) return step(l, () => wake(l, called, opts))
 
-  if (!l.waitsSince || now - l.grown < (opts.settleMs ?? SETTLE_MS)) return
+  if (!l.waitsSince || now - l.grown < (opts.settleMs ?? ((asks?.many ?? 0) > 2 ? QUICK_MS : SETTLE_MS))) return
   // Own servers come first, for as long as the owner says. Where none is allowed there is nothing to wait for. Waking costs some
   // minutes of a machine, so one short test alone waits as long for it as for a new one, and several at once get it sooner.
   const own = all("server").some(s => s.on && !s.rented && p && takes(p, s)), patience = (r.wait_s ?? 60) * 1_000, several = (asks?.many ?? 0) > 1
@@ -785,6 +792,8 @@ function tick(opts: Timing) {
     }
   }
   for (const s of machines()) { const job = shopJobs().filter(j => j.server === s.id).map(j => j.what).join(", ") || undefined; if (job !== s.rented.job) change(s.id, {}, { job }) }
+  // A new version of Ichor in the middle of a wake-up left it awake and no workshop: nobody gave it work.
+  for (const s of machines()) if (s.on && s.rented.state === "awake" && !s.rented.shop && now - (fitted.get(s.id) ?? 0) > RETRY_MS) fitOut(s.id)
   // How full they are, for the page and to know when one is hardly used.
   const ms = Math.min(ALONE_MS, now - counted_at)
   counted_at = now

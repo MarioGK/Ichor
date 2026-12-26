@@ -1,0 +1,91 @@
+/** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
+import { rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { need, root } from "../trial-root.ts"
+import { gitCmd, quests, scenario, passCheck } from "../trial-kit.ts"
+import { json, byRole } from "../trial-t3.ts"
+
+await scenario("going live delivers on matching or later main commit, ignores non-main commits", async c => {
+  quests.liveTiming.pollMs = 20
+  quests.liveTiming.waitMs = 30_000
+  const p = c.project({ push: "alone", live: "https://app.example.com/health" })
+  const initialCommit = c.mainCommit(p)
+  let runningCommit = initialCommit
+  let probes = 0
+  c.probe.running = async () => { probes++; return { commit: runningCommit } }
+
+  c.agent(byRole({
+    leader: t => json({
+      summary: `Plan for ${t.title}`,
+      hard: 1,
+      tasks: [{ n: 1, title: "Write live file", brief: "Write live.txt", role: "builder", done_means: "live.txt updated", files: ["live.txt"], after: [] }],
+      tests: ["live.txt updated"],
+      ask: false,
+    }),
+    builder: t => {
+      t.write("live.txt", `${t.branch}\n`)
+      t.ship(`Ship ${t.branch}`)
+      return json({ done: true, summary: "Updated live.txt", checks: [{ what: "cat live.txt", passed: true, saw: "ok" }] })
+    },
+    check: passCheck,
+    judge: json({ passed: true, evidence: ["live.txt verified"], problems: [] }),
+  }))
+
+  // 1) Exact / shortened commit match; non-main descendant and unknown commits do NOT deliver.
+  const q1 = c.post(p, { title: "Live exact commit", goal: "live.txt updated" })
+  const g1 = await c.waitFor(q1.id, x => x.state === "going" && !!x.commit && !!x.pushed && !!x.why)
+  need(g1.why === `On main; app.example.com still runs ${initialCommit.slice(0, 9)}.`, `Unexpected going why: ${g1.why}`)
+
+  // Repeated polls with same running commit must not save q1 again.
+  let saves = 0
+  const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.id === q1.id) saves++ })
+  const beforeProbes = probes
+  await c.waitUntil("more probes with same commit", () => probes >= beforeProbes + 3)
+  off()
+  need(saves === 0, `Expected 0 saves when running commit unchanged, saw ${saves}.`)
+
+  // Create a commit descending from q1.commit on a side branch (NOT on origin/main).
+  const tmpSide = `${root}/side-${Date.now()}`
+  gitCmd(["clone", "-q", p.url, tmpSide])
+  gitCmd(["checkout", "-q", "-b", "side-only", g1.commit!], tmpSide)
+  writeFileSync(join(tmpSide, "side.txt"), "not on main\n")
+  gitCmd(["add", "side.txt"], tmpSide)
+  gitCmd(["commit", "-q", "-m", "Side branch commit"], tmpSide)
+  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/side-only"], tmpSide)
+  const sideCommit = gitCmd(["rev-parse", "HEAD"], tmpSide).trim()
+  rmSync(tmpSide, { recursive: true, force: true })
+
+  runningCommit = sideCommit
+  const pSide = probes
+  await c.waitUntil("probed side commit", () => probes >= pSide + 3)
+  need(c.store.get("quest", q1.id)?.state === "going", "A commit not on origin/main must not mark quest delivered.")
+  need(c.store.get("quest", q1.id)?.why?.includes(sideCommit.slice(0, 9)), "q.why should update to the side commit.")
+
+  // Unknown commit must not mark delivered.
+  runningCommit = "deadbeef0123456"
+  const pUnk = probes
+  await c.waitUntil("probed unknown commit", () => probes >= pUnk + 2)
+  need(c.store.get("quest", q1.id)?.state === "going", "An unknown commit must not mark quest delivered.")
+
+  // Shortened prefix of q1.commit delivers it.
+  runningCommit = g1.commit!.slice(0, 9)
+  const done1 = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned)
+  need(done1.state === "delivered", "Quest 1 must deliver on shortened matching commit.")
+
+  // 2) Later commit on origin/main delivers Quest 2.
+  runningCommit = initialCommit
+  const q2 = c.post(p, { title: "Live later commit on main", goal: "live.txt updated again" })
+  const g2 = await c.waitFor(q2.id, x => x.state === "going" && !!x.commit)
+  const tmpLater = `${root}/later-${Date.now()}`
+  gitCmd(["clone", "-q", p.url, tmpLater])
+  writeFileSync(join(tmpLater, "later.txt"), "newer on main\n")
+  gitCmd(["add", "later.txt"], tmpLater)
+  gitCmd(["commit", "-q", "-m", "Later commit on main"], tmpLater)
+  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], tmpLater)
+  const laterCommit = gitCmd(["rev-parse", "HEAD"], tmpLater).trim()
+  rmSync(tmpLater, { recursive: true, force: true })
+
+  runningCommit = laterCommit.slice(0, 9)
+  const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
+  need(done2.state === "delivered", "Quest 2 must deliver when a later commit on origin/main runs.")
+})

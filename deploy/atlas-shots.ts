@@ -717,7 +717,6 @@ async function run(): Promise<number> {
     // 3. Chat, draft persistence across map -> chat -> reload -> map, and Back from quest opened via city list
     await phoneCheck(3, "Chat, draft and quest Back", async page => {
       await signIn(page, app.url, app.key)
-      const pid = madeUp.project.id
       const draft = "Check lantern print margins before shipping"
       await openWorld(page, madeUp, "chat-draft")
 
@@ -732,13 +731,13 @@ async function run(): Promise<number> {
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`)
       await page.touchTap(godPt.x, godPt.y)
-      await page.waitFor(`location.hash === "#w/${pid}/chat" && document.querySelector(".chatpane")`, "1-tap chat")
+      await page.waitFor(`/^\\/[a-z0-9-]+\\/chat$/.test(location.pathname) && document.querySelector(".chatpane")`, "1-tap chat")
       await settle(page)
       const inChat = await page.eval<string>(`document.querySelector(".chatpane .write textarea")?.value ?? ""`)
 
       const beforeReload = await page.eval<number>("performance.timeOrigin")
       await page.reload()
-      await page.waitFor(`performance.timeOrigin !== ${beforeReload} && location.hash === "#w/${pid}/chat" && document.querySelector(".chatpane .write textarea")`, "chat after reload")
+      await page.waitFor(`performance.timeOrigin !== ${beforeReload} && /^\\/[a-z0-9-]+\\/chat$/.test(location.pathname) && document.querySelector(".chatpane .write textarea")`, "chat after reload")
       await settle(page)
       const afterReload = await page.eval<string>(`document.querySelector(".chatpane .write textarea")?.value ?? ""`)
 
@@ -748,7 +747,7 @@ async function run(): Promise<number> {
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`)
       await page.touchTap(mapPt.x, mapPt.y)
-      await page.waitFor(`location.hash === "#w/${pid}" && document.querySelector(".atlas-stage .atlas-world")`, "back to map")
+      await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector(".atlas-stage .atlas-world")`, "back to map")
       await settle(page)
       const backOnMap = await page.eval<string>(`document.querySelector(".atlas .write textarea")?.value ?? ""`)
 
@@ -768,7 +767,7 @@ async function run(): Promise<number> {
       await page.waitFor(back, "quest header Back button")
       await settle(page)
       await page.eval(`${back}.click()`)
-      await page.waitFor(`location.hash === "#w/${pid}" && document.querySelector(".atlas-stage .atlas-world")`, "Back to map")
+      await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector(".atlas-stage .atlas-world")`, "Back to map")
 
       const ok = inChat === draft && afterReload === draft && backOnMap === draft
       return [
@@ -876,7 +875,7 @@ async function run(): Promise<number> {
 
       await page.cdp("Network.setBlockedURLs", { urls: [] })
       await page.touchTap(fb.x, fb.y)
-      await page.waitFor(`location.hash === "#w/${pid}" && document.querySelector("main.atlas .atlas-world")`, "Reload restores map")
+      await page.waitFor(`/^\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelector("main.atlas .atlas-world")`, "Reload restores map")
       return [true, `${script} showed fallback with ${fb.detail}, Reload restored the map`]
     })
   } finally {

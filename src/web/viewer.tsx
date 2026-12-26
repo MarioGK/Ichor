@@ -10,6 +10,7 @@ import { holds } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { activePdfPages, freeCanvas, openPdfDocument, PdfLoadError, renderPdfPage, type PdfSession } from "./pdfview.ts"
 import { Icon, size } from "./ui.tsx"
+import { where } from "./where.ts"
 import "./viewer.css"
 
 export type ViewerFile = {
@@ -67,7 +68,7 @@ export function openFile(file: ViewerFile): void {
       ? document.activeElement
       : null
     if (typeof history !== "undefined" && typeof location !== "undefined") {
-      openedHash = location.hash
+      openedHash = where()
       activeHistorySeq = nextId
       const prev = history.state && typeof history.state === "object" ? history.state as Record<string, unknown> : {}
       try {
@@ -98,7 +99,7 @@ export function closeFile(): void {
     && typeof history !== "undefined"
     && typeof location !== "undefined"
     && (history.state as { __ichorViewer?: unknown } | null)?.__ichorViewer === mySeq
-    && location.hash === myHash
+    && where() === myHash
   ) {
     history.back()
   }

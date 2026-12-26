@@ -11,6 +11,8 @@ export type Server = {
   id: string
   ssh: string | null
   on: boolean
+  /** What alone may run there. "gods": the threads of all Gods and nothing else. Without it, all work. */
+  only?: "gods"
   load?: Load
   /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
   quiet?: string
@@ -109,6 +111,9 @@ export type Project = {
   expected?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
   was?: string[]
+  /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
+  names?: string[]
+  named?: number
 }
 
 export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "shared"
@@ -824,7 +829,7 @@ export type WorkspaceRent = {
 /** One tool of a rented machine: its version, and why it does not work when it does not. */
 export type Tool = { name: string; version?: string; why?: string }
 /** The image that rented machines of one account start from. `use` is the last one that passed its test. */
-export type RentImage = { use?: string; mark?: string; at?: number; tested?: number; tools?: Tool[]; tried?: number; building?: { id: string; mark: string; at: number }; bad?: { at: number; mark: string; why: string } }
+export type RentImage = { use?: string; mark?: string; at?: number; tested?: number; tools?: Tool[]; tried?: number; /** Of the files in deploy/rent that it was last tried with. */ recipe?: string; building?: { id: string; mark: string; at: number }; bad?: { at: number; mark: string; why: string } }
 
 export type Settings = {
   id: "main"

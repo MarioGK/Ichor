@@ -1,7 +1,7 @@
 /**
- * When a file of Ichor was split (deploy/moves), quests that still have the old file join through deploy/moves/join.ts, which brings them
- * into the new shape first. This is where Ichor's own joining learns of it. While nothing is split it does nothing at all, and it only
- * looks at Ichor's own repository. The script always comes from the main branch, never from a quest.
+ * When a file of Ichor was split (deploy/moves), a branch that still has the old file joins through deploy/moves/join.ts, which brings it
+ * into the new shape first. This is where Ichor's own joining learns of it. While both sides have the same shape it is Git and nothing
+ * else, and it only looks at Ichor's own repository.
  */
 import { repoOf } from "./github.ts"
 import type { Project } from "./types.ts"
@@ -11,48 +11,51 @@ const isOwn = (p: Pick<Project, "url">) => { const own = process.env.ICHOR_REPO 
 const split = new Set<string>()
 
 /**
- * Bash, run in a copy after the fetch. With a split on main, `git merge` and `git merge-tree --write-tree` of two versions of different
- * shape go through the script; everything else is Git itself. A look only says 0 or 1. What a look or a new shape gave is kept, because the same is asked often.
+ * Bash, run in a copy after the fetch. `git merge` and `git merge-tree --write-tree` of two versions of different shape go through the
+ * script, of whichever side has the split; everything else is Git itself. What a look gave is kept, because the same is asked often.
  */
-const SHAPES = `ichor_split=$(git ls-tree --name-only "origin/$MAIN" deploy/moves/ 2>/dev/null | grep '\\.done$' || true)
-if [ -n "$ichor_split" ]; then
-  echo @split
-  ichor_moves="$HOME/ichor/bin/moves/$(git rev-parse "origin/$MAIN:deploy/moves")"
-  if [ ! -e "$ichor_moves/deploy/moves/join.ts" ]; then
-    mkdir -p "$ichor_moves.$$" && git archive "origin/$MAIN" deploy/moves | tar x -C "$ichor_moves.$$"
-    mv -T "$ichor_moves.$$" "$ichor_moves" 2>/dev/null || rm -rf "$ichor_moves.$$"
+const SHAPES = `[ -z "$(git ls-tree --name-only "origin/$MAIN" deploy/moves/ 2>/dev/null | grep '\.done$' || true)" ] || echo @split
+exec 8>&2
+ichor_shape() { command git ls-tree --name-only "$1" deploy/moves/ 2>/dev/null | grep '\.done$' | sort || true; }
+# A script that cannot run is no clash: the step ends here with an error, so the quest waits and tries it again, and its branch stays as it is.
+ichor_join() {
+  local rc=0 said at="$HOME/ichor/bin/moves/$(command git rev-parse "$1:deploy/moves")"; shift
+  if [ ! -e "$at/deploy/moves/join.ts" ]; then
+    said=$(mktemp -d "$at.XXXXXX" 2>/dev/null) || { mkdir -p "$HOME/ichor/bin/moves"; said=$(mktemp -d "$at.XXXXXX"); }
+    command git archive "$ichor_from" deploy/moves | tar x -C "$said"
+    mv -T "$said" "$at" 2>/dev/null || rm -rf "$said"
   fi
-  mkdir -p "$ichor_moves/seen"; exec 8>&2
-  ichor_shape() { command git ls-tree --name-only "$1" deploy/moves/ 2>/dev/null | grep '\\.done$' || true; }
-  # A script that cannot run is no clash: the step ends here with an error, so the quest waits and tries it again, and its branch stays as it is.
-  ichor_join() {
-    local rc=0 said
-    said=$(bun "$ichor_moves/deploy/moves/join.ts" "$@" 2>&1) || rc=$?
-    if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && ! grep -q '^CONFLICT in ' <<< "$said"; }; then
-      echo "Joining across a split file did not work: $(tail -n 3 <<< "$said" | tr '\n' ' ' | cut -c1-300)" >&8
-      exit 70
-    fi
-    return "$rc"
-  }
-  git() {
-    local a b m="" i rc=0 seen
-    if [ "\${1:-}" = merge ] && [ $# -gt 1 ] && [[ "\${!#}" != -* ]]; then
-      b="\${!#}"
-      [ "$(ichor_shape HEAD)" != "$(ichor_shape "$b")" ] || { command git "$@"; return; }
-      for ((i = 1; i < $#; i++)); do [ "\${!i}" != -m ] || { i=$((i + 1)); m="\${!i}"; }; done
-      ichor_join "$b" \${m:+-m "$m"}
-      return
-    fi
-    if [ "\${1:-}" = merge-tree ] && [ "\${2:-}" = --write-tree ] && [ $# -eq 4 ]; then
-      a=$(command git rev-parse -q --verify "$3^{commit}") && b=$(command git rev-parse -q --verify "$4^{commit}") || { command git "$@"; return; }
-      [ "$(ichor_shape "$a")" != "$(ichor_shape "$b")" ] || { command git "$@"; return; }
-      seen="$ichor_moves/seen/$a-$b"
-      if [ ! -e "$seen" ]; then ichor_join --look "$a" "$b" || rc=$?; echo "$rc" > "$seen"; fi
-      return "$(cat "$seen")"
-    fi
-    command git "$@"
-  }
-fi
+  said=$(bun "$at/deploy/moves/join.ts" "$@" 2>&1) || rc=$?
+  if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && ! grep -q '^CONFLICT in ' <<< "$said"; }; then
+    echo "Joining across a split file did not work: $(tail -n 3 <<< "$said" | tr '\n' ' ' | cut -c1-300)" >&8
+    exit 70
+  fi
+  return "$rc"
+}
+# Whether two versions have another shape, and in ichor_from the one with a split that the other lacks: only there is its script sure to be.
+ichor_other() {
+  local a b; a=$(ichor_shape "$1"); b=$(ichor_shape "$2")
+  [ "$a" != "$b" ] || return 1
+  ichor_from="$2"; [ -n "$(comm -13 <(printf '%s\n' "$a") <(printf '%s\n' "$b") | grep . || true)" ] || ichor_from="$1"
+}
+git() {
+  local a b m="" i rc=0 seen ichor_from
+  if [ "\${1:-}" = merge ] && [ $# -gt 1 ] && [[ "\${!#}" != -* ]]; then
+    b="\${!#}"
+    ichor_other HEAD "$b" || { command git "$@"; return; }
+    for ((i = 1; i < $#; i++)); do [ "\${!i}" != -m ] || { i=$((i + 1)); m="\${!i}"; }; done
+    ichor_join "$ichor_from" "$b" \${m:+-m "$m"}
+    return
+  fi
+  if [ "\${1:-}" = merge-tree ] && [ "\${2:-}" = --write-tree ] && [ $# -eq 4 ]; then
+    a=$(command git rev-parse -q --verify "$3^{commit}") && b=$(command git rev-parse -q --verify "$4^{commit}") || { command git "$@"; return; }
+    ichor_other "$a" "$b" || { command git "$@"; return; }
+    seen="$HOME/ichor/bin/moves/seen/$(command git rev-parse "$ichor_from:deploy/moves")/$a-$b"
+    if [ ! -e "$seen" ]; then ichor_join "$ichor_from" --look "$a" "$b" || rc=$?; mkdir -p "\${seen%/*}"; echo "$rc" > "$seen"; fi
+    return "$(cat "$seen")"
+  fi
+  command git "$@"
+}
 `
 
 /** What Git steps of this workspace begin with. */

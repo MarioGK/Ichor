@@ -6,6 +6,7 @@ import type { Project, Quest } from "../types.ts"
 import { counts } from "./counts.ts"
 import { order, type Answer, type State } from "./live.ts"
 import type { Route } from "./ui.tsx"
+import { innerOf } from "./where.ts"
 import { worker } from "./worker.ts"
 
 export type PushPrefs = {
@@ -508,7 +509,9 @@ async function clearSettled(needsList: readonly Need[], quests: readonly Quest[]
   if (!list.length) return
   const visible = document.visibilityState === "visible"
   for (const n of list) {
-    if (shouldCloseNotification(n, { needs: needsList, quests, open, visible })) n.close()
+    const data = n.data && typeof n.data === "object" ? n.data as { url?: unknown } : {}
+    const said = typeof data.url === "string" ? { tag: n.tag, data: { ...data, url: `/#${innerOf(data.url)}` } } : n
+    if (shouldCloseNotification(said, { needs: needsList, quests, open, visible })) n.close()
   }
 }
 

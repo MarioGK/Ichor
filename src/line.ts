@@ -36,6 +36,8 @@ export type LineQuest = {
   archived?: boolean
   /** True when the quest is in the fast lane (never waits behind others and never holds others). */
   small?: boolean
+  /** Made by Ichor out of leftovers. Every wish of a person goes first. */
+  low?: boolean
 }
 
 export type LineDecision =
@@ -67,13 +69,13 @@ export function hasPlace(agentsFit: number, starting: number): boolean {
 
 /** Order of waiting quests: one-task quests or waited over an hour since `ready` first, then oldest by `at`, then by number. */
 export function compareLine(
-  a: Pick<LineQuest, "n" | "at" | "ready" | "tasks">,
-  b: Pick<LineQuest, "n" | "at" | "ready" | "tasks">,
+  a: Pick<LineQuest, "n" | "at" | "ready" | "tasks" | "low">,
+  b: Pick<LineQuest, "n" | "at" | "ready" | "tasks" | "low">,
   now: number,
 ): number {
   const pa = a.tasks === 1 || (a.ready !== undefined && now - a.ready > HOUR_MS) ? 0 : 1
   const pb = b.tasks === 1 || (b.ready !== undefined && now - b.ready > HOUR_MS) ? 0 : 1
-  return pa - pb || a.at - b.at || a.n - b.n
+  return Number(!!a.low) - Number(!!b.low) || pa - pb || a.at - b.at || a.n - b.n
 }
 
 /** Quests named in a quest's wish that are still open (not delivered, stopped, small, or stuck after pushing). */

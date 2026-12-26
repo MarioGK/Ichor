@@ -16,8 +16,19 @@ export type Move = {
    * New file → the names of the pieces that go there, and one sentence for the head of the file. A piece that nobody names, because
    * a quest has only just written it, goes where the piece above it goes: so what two quests add does not pile up in one place.
    */
-  to: Record<string, { what: string; names: string[] }>
+  to: Record<string, Target & { names: string[] }>
+  /** Unfolds what lies inside of something else, so that each part is a piece of its own. The text stays the same otherwise. */
+  unfold?: (ts: typeof TS, code: string) => string
+  /** A place by a rule instead of a name, also for a statement that has no name: then `name` is empty. */
+  place?: (ts: typeof TS, name: string, node: TS.Statement) => (Target & { file: string }) | undefined
+  /** The last touch on a new text. */
+  finish?: (path: string, text: string) => string
+  /** Small new files that call the pieces together again. */
+  extra?: Record<string, string>
+  /** Nothing may import the file that was split: it still waits for the others while they load. */
+  alone?: boolean
 }
+type Target = { what: string }
 /** Gives the text of a file of one version, or nothing when it is not there. */
 export type Read = (path: string) => string | undefined
 export const doneFile = (name: string) => `deploy/moves/${name}.done`
@@ -118,8 +129,9 @@ function importsFor(needs: Bound[], from: string, to: string): string[] {
 /** The files that change: path → new text. Nothing when the file is not there. Throws when the move would not work:
  * for main itself. An open branch (`strict` false) is joined all the same, and the start test and the types say what is wrong with it. */
 export function apply(ts: typeof TS, move: Move, read: Read, strict = true): Map<string, string> {
-  const out = new Map<string, string>(), code = read(move.from)
-  if (code === undefined) return out
+  const out = new Map<string, string>(), was = read(move.from)
+  if (was === undefined) return out
+  const code = move.unfold?.(ts, was) ?? was, targets: Record<string, Target> = { ...move.to }
   const { pieces, imports, uses, file } = outline(ts, move.from, code)
   const place = new Map<string, string>()
   for (const [to, { names }] of Object.entries(move.to)) for (const n of names) {
@@ -128,7 +140,12 @@ export function apply(ts: typeof TS, move: Move, read: Read, strict = true): Map
   }
   for (const n of move.stay) place.set(n, move.from)
   let above = move.from
-  const home = pieces.map(p => p.names.length ? above = p.names.map(n => place.get(n)).find(Boolean) ?? above : move.from)
+  const home = pieces.map(p => {
+    const named = p.names.map(n => place.get(n)).find(Boolean)
+    const ruled = named ? undefined : move.place?.(ts, p.names[0] ?? "", p.node)
+    if (ruled) targets[ruled.file] ??= { what: ruled.what }
+    return named || ruled ? above = named ?? ruled!.file : p.names.length ? above : move.from
+  })
   // Only the file that holds a `let` can change it, so it goes to the one that does.
   pieces.forEach((p, i) => {
     if (!p.lets) return
@@ -149,13 +166,15 @@ export function apply(ts: typeof TS, move: Move, read: Read, strict = true): Map
   const reaches = (a: string, b: string, seen = new Set<string>()): boolean => a === b || !seen.has(a) && (seen.add(a), [...(linked.get(a) ?? [])].some(x => reaches(x, b, seen)))
   if (strict) for (const [a, set] of early) for (const b of set) if (reaches(b, a)) throw new Error(`${a} needs ${b} while it loads, and ${b} needs ${a}.`)
 
+  if (move.alone && strict) pieces.forEach((p, i) => { for (const n of uses[i]!.mine) if (home[i] !== move.from && where.get(n) === move.from && !types.has(n)) throw new Error(`${p.names[0] ?? home[i]} needs ${n}, which stays in ${move.from}, and nothing may import that.`) })
+
   const exported = (p: Piece) => ts.canHaveModifiers(p.node) && ts.getModifiers(p.node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
   const usedOutside = new Set(pieces.flatMap((_, i) => [...uses[i]!.mine].filter(n => where.get(n) !== home[i])))
   const text = (i: number, to: string) => {
     const p = pieces[i]!, edits: [number, number, string][] = []
     const at = p.node.getStart(file)
     if (p.names.length && !exported(p) && (to !== move.from || p.names.some(n => usedOutside.has(n)))) edits.push([at, at, "export "])
-    if (to !== move.from) {
+    if (posix.dirname(to) !== posix.dirname(move.from)) {
       const look = (n: TS.Node) => {
         if (ts.isMetaProperty(n)) throw new Error(`${p.names[0]} asks where its file is (import.meta) and cannot move.`)
         const lit = ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword ? n.arguments[0] : ts.isImportTypeNode(n) && ts.isLiteralTypeNode(n.argument) ? n.argument.literal : undefined
@@ -168,24 +187,27 @@ export function apply(ts: typeof TS, move: Move, read: Read, strict = true): Map
     for (const [a, b, x] of edits.sort((x, y) => x[0] - y[0])) { s += code.slice(last, a) + x; last = b }
     return s + code.slice(last, p.end)
   }
-  for (const to of [move.from, ...Object.keys(move.to)]) {
+  for (const to of [move.from, ...Object.keys(targets)]) {
     const mine = pieces.map((_, i) => i).filter(i => home[i] === to)
     if (!mine.length && to !== move.from) continue
     const names = [...new Set(mine.flatMap(i => [...uses[i]!.mine].filter(n => where.get(n) !== to)))].sort((a, b) => order.get(a)! - order.get(b)!)
     const sibling = names.map((n): Bound => ({ name: n, original: n, kind: "named", typeOnly: types.has(n), at: 1e9 + order.get(n)!, from: slash(posix.relative(posix.dirname(move.from), where.get(n)!)) }))
     const bare = to === move.from ? imports.filter(i => !i.importClause).map(i => i.getText(file)) : []
-    const head = to === move.from ? (imports[0] ? code.slice(0, imports[0].getStart(file)) : "") : `/** ${move.to[to]!.what} */\n`
+    const head = to === move.from ? (imports[0] ? code.slice(0, imports[0].getStart(file)) : "") : `/** ${targets[to]!.what} */\n`
     const lines = [...bare, ...importsFor([...mine.flatMap(i => [...uses[i]!.theirs]), ...sibling], move.from, to)]
     let body = mine.map(i => text(i, to)).join("").replace(/^\n+/, "")
     if (to === move.from) {
-      const door = Object.keys(move.to).map(file => {
+      const door = Object.keys(targets).map(file => {
         const gone = pieces.flatMap((p, i) => home[i] === file && exported(p) ? p.names : [])
         const mark = (n: string) => types.has(n) ? `type ${n}` : n
-        return gone.length ? `export { ${gone.map(mark).join(", ")} } from ${JSON.stringify(slash(posix.relative(posix.dirname(move.from), file)))}` : ""
+        // One that waits while the others load gives their types on, for that nothing is loaded.
+        return gone.length ? `export ${move.alone ? "type " : ""}{ ${(move.alone ? gone : gone.map(mark)).join(", ")} } from ${JSON.stringify(slash(posix.relative(posix.dirname(move.from), file)))}` : ""
       }).filter(Boolean)
       if (door.length) body = `${door.join("\n")}\n\n${body}`
     }
-    out.set(to, `${head}${lines.join("\n")}\n\n${body.trimEnd()}\n`)
+    const text_ = `${head}${lines.join("\n")}\n\n${body.trimEnd()}\n`
+    out.set(to, move.finish?.(to, text_) ?? text_)
   }
+  for (const [path, text] of Object.entries(move.extra ?? {})) out.set(path, text)
   return out
 }

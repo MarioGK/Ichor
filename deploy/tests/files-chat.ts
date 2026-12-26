@@ -709,16 +709,16 @@ try {
   bCheck(darkPixels > 200, `guide.pdf page 1 canvas must have drawn pixels, got ${darkPixels}`)
 
   // Escape closes ONLY the viewer and leaves hash at #w/p1/chat
-  const hashBeforeEsc = await page.eval<string>(`location.hash`)
+  const hashBeforeEsc = await page.eval<string>(`location.pathname`)
   await page.press("Escape")
   await page.waitFor(`!document.querySelector('[role="dialog"].vf-sheet')`, { timeout: 6_000, label: "Escape closes viewer" })
-  bCheck((await page.eval<string>(`location.hash`)) === hashBeforeEsc, `Escape changed route from ${hashBeforeEsc}`)
+  bCheck((await page.eval<string>(`location.pathname`)) === hashBeforeEsc, `Escape changed route from ${hashBeforeEsc}`)
 
   // Browser Back closes ONLY the viewer and leaves hash at #w/p1/chat
   await openCard(page, samplesByFile.get("calc.ts")!.id)
   await page.eval(`history.back()`)
   await page.waitFor(`!document.querySelector('[role="dialog"].vf-sheet')`, { timeout: 6_000, label: "Back closes viewer" })
-  bCheck((await page.eval<string>(`location.hash`)) === hashBeforeEsc, `Back changed route from ${hashBeforeEsc}`)
+  bCheck((await page.eval<string>(`location.pathname`)) === hashBeforeEsc, `Back changed route from ${hashBeforeEsc}`)
 
   // ---------------------------------------------------------------------------
   // 4. Download byte-for-byte equality (SHA-256) for samples, picture, and sound
@@ -858,7 +858,7 @@ try {
   await page.waitFor(`(document.querySelector('[role="dialog"].vf-sheet')?.textContent || '').includes('LEGACY-NO-KIND-11')`, { timeout: 8_000, label: "quest page legacy file opened" })
   await page.press("Escape")
   await page.waitFor(`!document.querySelector('[role="dialog"].vf-sheet')`, { timeout: 6_000, label: "Escape closed quest viewer" })
-  bCheck((await page.eval<string>(`location.hash`)) === "#w/p1/quest/q1", "Escape in quest page viewer must keep quest route")
+  bCheck((await page.eval<string>(`location.pathname`)) === "/forge/1-attachments-on-quest-page", "Escape in quest page viewer must keep quest route")
 
   // ---------------------------------------------------------------------------
   // 7. Direct navigation to HTML & SVG media URLs leaves no XSS mark
@@ -892,7 +892,7 @@ try {
   await guestPage.waitFor(`(document.querySelector('[role="dialog"].vf-sheet')?.textContent || '').includes('AMBER-LANTERN-41')`, { timeout: 8_000, label: "guest viewer shows AMBER-LANTERN-41" })
   await guestPage.press("Escape")
   await guestPage.waitFor(`!document.querySelector('[role="dialog"].vf-sheet')`, { timeout: 6_000, label: "guest Escape closes viewer" })
-  bCheck((await guestPage.eval<string>(`location.hash`)) === "#w/hall/chat", "Guest Escape must leave the route untouched")
+  bCheck((await guestPage.eval<string>(`location.pathname`)) === "/hall/chat", "Guest Escape must leave the route untouched")
 
   // Guest downloads files with matching bytes
   const gDocDl = await fetchDownloadViaLink(guestPage, hallDoc.id)

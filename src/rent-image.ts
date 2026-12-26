@@ -13,7 +13,7 @@ import type { RentImage, Tool } from "./types.ts"
 
 const NAME = process.env.ICHOR_RENT_IMAGE || "ichor-tools"
 const text = (file: string) => readFileSync(new URL(`../deploy/rent/${file}`, import.meta.url), "utf8")
-export const timing = { lookMs: 60 * 60_000, dayMs: 24 * 60 * 60_000, againMs: 3 * 60 * 60_000, pollMs: 15_000, longMs: 60 * 60_000, /** After something went wrong. */ restMs: 2 * 60_000 }
+export const timing = { lookMs: 60 * 60_000, dayMs: 24 * 60 * 60_000, againMs: 3 * 60 * 60_000, /** When the recipe itself has changed. */ recipeMs: 20 * 60_000, pollMs: 15_000, longMs: 60 * 60_000, /** After something went wrong. */ restMs: 2 * 60_000 }
 
 const ARG = /\b([A-Z][A-Z0-9]+)=([\w.-]+)(?=\s)/g
 let known: Record<string, string> | undefined
@@ -93,14 +93,15 @@ async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId
   }
   // Every day the one in use shows that it still works.
   if (x.use && now - (x.tested ?? 0) > timing.dayMs) { const tools = await trial(k, x.use); return keep(k, { tested: now, tools }) }
-  if (x.tried && now - x.tried < (x.use ? timing.dayMs : timing.againMs)) return
+  const mine = createHash("sha256").update(text("Dockerfile")).update(text("seed.sh")).digest("hex").slice(0, 24)
+  if (x.tried && now - x.tried < (x.recipe !== mine ? timing.recipeMs : x.use ? timing.dayMs : timing.againMs)) return
   const own = all("server").filter(s => s.on && !s.rented && s.load?.online).sort((a, b) => (a.load?.load1 ?? 0) / (a.load?.cores ?? 1) - (b.load?.load1 ?? 0) / (b.load?.cores ?? 1))[0]
   if (!own) return
   const v = await run(own, VERSIONS, {}, "", 90_000), have = Object.fromEntries([...v.out.matchAll(/^@v (\w+) ([\w.-]+)$/gm)].map(m => [m[1]!, m[2]!]))
   const ids = all("project").filter(p => !p.archived && /^[\w./-]+$/.test(p.branch)).map(p => `${p.id}:${p.branch}`).sort().join(" ")
   const r = await run(own, PACK, { IDS: ids }, `${recipe(have)}\n@seed.sh\n${text("seed.sh")}`, 120_000), mark = /^@mark (\w+)$/m.exec(r.out)?.[1], tgz = /^@tgz (\S+)$/m.exec(r.out)?.[1]
   if (!r.ok || !mark || !tgz) throw new Error(`its parts could not be brought together on ${own.id}. ${r.err}`)
-  if (mark === x.mark || mark === x.bad?.mark) return
-  keep(k, { tried: now })
+  if (mark === x.mark || mark === x.bad?.mark) return x.recipe === mine ? undefined : keep(k, { recipe: mine })
+  keep(k, { tried: now, recipe: mine })
   keep(k, { building: { id: await a37.build(k, NAME, Buffer.from(tgz, "base64"), `Tools for rented machines, made by Ichor. ${createHash("sha256").update(mark).digest("hex").slice(0, 8)}`), mark, at: now } })
 }

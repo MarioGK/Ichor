@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { mergePlaces, proposePlaces } from "../../src/city-places.ts"
 import type { Leader, Project } from "../../src/types.ts"
 import { remember, worldModel, type SlotMemory } from "../../src/web/atlas/cities.ts"
@@ -77,6 +79,42 @@ assert.equal(Object.hasOwn(moved, "conversations"), false)
 assert.equal(moved.storage!.slot, 7)
 console.log("Rename and collision", moved["team chat"], moved.storage)
 
+assert.deepEqual(known.interface, { slot: 0, founder: "mw-lead-1" })
+const design = leaders.map(l => l.id === "mw-lead-1" ? { ...l, field: "Design" } : l)
+const split = browser(shared, design)
+const afterSplit = mergePlaces(shared, design, split.proposal)
+const successor = { slot: 0, founder: "mw-lead-extra-1" }
+assert.deepEqual(afterSplit.interface, successor)
+assert.deepEqual(afterSplit, { ...known, interface: successor, design: { slot: 7, founder: "mw-lead-1" } })
+const corrected = { ...project, places: afterSplit }
+assert.strictEqual(mergePlaces(corrected, design, original.proposal), afterSplit)
+assert.strictEqual(mergePlaces(corrected, design, split.proposal), afterSplit)
+
+// A workspace that already saved Design may still have the old Interface founder.
+const legacy = { ...project, places: { ...known, design: afterSplit.design! } }
+const correction = browser(legacy, design).proposal
+assert.deepEqual(correction, { interface: successor })
+assert.deepEqual(mergePlaces(legacy, design, correction), afterSplit)
+const wrongSlot = { interface: { ...successor, slot: 99 } }
+assert.deepEqual(mergePlaces(legacy, design, wrongSlot), afterSplit)
+assert.strictEqual(mergePlaces(corrected, design, wrongSlot), afterSplit)
+assert.strictEqual(mergePlaces(shared, leaders, wrongSlot), known)
+
+const frontend = design.map(l => l.id === successor.founder ? { ...l, field: "Frontend" } : l)
+const transfer = browser(corrected, frontend)
+const transferred = mergePlaces(corrected, frontend, transfer.proposal)
+const { interface: previous, ...unchanged } = afterSplit
+assert.deepEqual(transferred, { ...unchanged, frontend: previous })
+assert.equal(Object.hasOwn(transferred, "interface"), false)
+const settled = { ...project, places: transferred }
+assert.strictEqual(mergePlaces(settled, frontend, split.proposal), transferred)
+for (const view of [browser(settled, frontend), browser(settled, frontend, original.next)]) {
+  assert.deepEqual(view.slots, transfer.slots)
+  assert.equal(view.slots.frontend, 0)
+  assert.equal(view.proposal, undefined)
+}
+console.log("Interface founder changed", afterSplit.interface, "then Frontend inherited", transferred.frontend)
+
 const duplicate = { storage: { founder: early.id, slot: 4 }, conversations: { founder: removed.id, slot: 4 } }
 const collision = mergePlaces(project, [...changed, removed], duplicate)
 assert.deepEqual(collision, mergePlaces(project, [...changed, removed], {
@@ -122,3 +160,35 @@ for (const input of invalid) {
   assert.deepEqual(known, before.known)
 }
 console.log("Malformed proposals refused without changes", invalid.length)
+
+// Save both field edits before opening Atlas, through the same store used by Heroes.
+const home = mkdtempSync(`${tmpdir()}/ichor-atlas-places-`)
+process.env.ICHOR_HOME = home
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+try {
+  const { all, get, save } = await import("../../src/store.ts")
+  const { saveLeaderEdit, setField } = await import("../../src/leaders.ts")
+  for (const source of ["plan", "Heroes"]) {
+    save("project", shared)
+    for (const leader of leaders) save("leader", leader)
+    function edit(id: string, field: string) {
+      if (source === "plan") return setField(id, field)
+      const leader = get("leader", id)!
+      return saveLeaderEdit(leader, { ...leader, field, named: "owner" })
+    }
+    edit("mw-lead-1", "Design")
+    assert.deepEqual(get("project", project.id)!.places!.interface, successor)
+    edit("mw-lead-extra-1", "Frontend")
+    const closed = get("project", project.id)!
+    const crew = all("leader")
+    const opened = browser(closed, crew)
+    assert.deepEqual(opened.slots, transfer.slots)
+    const merged = mergePlaces(closed, crew, opened.proposal)
+    assert.deepEqual(merged, transferred)
+    assert.equal(browser({ ...closed, places: merged }, crew, original.next).proposal, undefined)
+    console.log(source, "two edits before opening Atlas", opened.slots)
+  }
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
