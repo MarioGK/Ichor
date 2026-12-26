@@ -14,13 +14,15 @@ import { isTransient, type ReadableOptions } from "./readable.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
 import type { decideSound, SoundDecision } from "./sound.ts"
-import { PROXY_MAX_BYTES, speech, transcribe } from "./speech.ts"
+import { PROXY_MAX_BYTES, speech, transcribe, transcribeBytes } from "./speech.ts"
 import { get, home, save } from "./store.ts"
 import type { SoundAttachment } from "./t3.ts"
 import type { Server, Went } from "./types.ts"
 import { peekZipFileCount, unpackSafe, type SafeUnpackOptions, type SafeUnpackResult } from "./unpack.ts"
 import { kindOfFile, view } from "./view.ts"
 import { isLateVoice, waitForWords } from "./voice.ts"
+import { voiceDeliveryFor } from "./voice-delivery.ts"
+import { TranscriptUnavailable } from "./transcript-unavailable.ts"
 import { containsWords } from "./transcript.ts"
 
 const MAX_FILES = 10
@@ -374,10 +376,6 @@ async function prepareAndCopyOne(
 
   try {
     const doc = get("media", id)
-    if (s && doc?.type.startsWith("video/")) {
-      return { kind: "line", line: await bringFilm(s, doc, MEDIA_MOST, runFn) }
-    }
-
     if (!copySound && doc && (doc.kind === "sound" || doc.type.startsWith("audio/"))) {
       const name = safeName(doc.name)
       return {
@@ -385,6 +383,10 @@ async function prepareAndCopyOne(
         line: `- ${name} (${doc.type})`,
         sound: { id, name, mimeType: doc.type, size: doc.size },
       }
+    }
+
+    if (s && doc?.type.startsWith("video/")) {
+      return { kind: "line", line: await bringFilm(s, doc, MEDIA_MOST, runFn) }
     }
 
     const m = await readMedia(id).catch(() => undefined)
@@ -717,6 +719,8 @@ export type DirectSoundRoute = {
 }
 
 export type BringSoundOptions = BringFilesOptions & {
+  /** Workspace of the recipient, independent of who uploaded the file. */
+  project?: string
   model: string
   /** Existing text of the note/message so we do not repeat words already in it. */
   noteText?: string
@@ -739,7 +743,7 @@ export type BroughtWithSound = {
 const obtainingWords = new Map<string, Promise<void>>()
 
 /** Waits for an in-flight transcription or transcribes an untranscribed audio file via the proxy when possible. */
-async function ensureWords(mediaId: string, waitMs: number): Promise<void> {
+async function ensureWords(mediaId: string, waitMs: number, transcriptOnly = false): Promise<void> {
   const doc = get("media", mediaId)
   if (!doc) return
   if (doc.words?.trim()) return
@@ -750,12 +754,17 @@ async function ensureWords(mediaId: string, waitMs: number): Promise<void> {
     return
   }
   if (!speech()) return
-  if (doc.type !== "audio/wav" && doc.size > PROXY_MAX_BYTES) return
+  if (!transcriptOnly && doc.type !== "audio/wav" && doc.size > PROXY_MAX_BYTES) return
   let job = obtainingWords.get(mediaId)
   if (!job) {
     job = (async () => {
       try {
-        const heard = await transcribe(mediaId, { project: doc.project })
+        // Older sound slots can have a generic MIME type. Only the local
+        // detector classified these as sound, so use the proxy's audio gate.
+        const sound = transcriptOnly && !/^(audio|video)\//.test(doc.type) ? await readMedia(mediaId) : undefined
+        const heard = sound
+          ? await transcribeBytes(sound.bytes, doc.name, "audio/unknown", { project: doc.project })
+          : await transcribe(mediaId, { project: doc.project })
         const clean = hide(heard).trim()
         if (!clean) return
         const latest = get("media", mediaId)
@@ -880,7 +889,9 @@ export async function bringFilesWithSound(
   const attachments: SoundAttachment[] = []
   const went: Went[] = []
   const waitMs = opts.waitMs ?? 60_000
-  const directSound = opts.directSound
+  const project = opts.project && get("project", opts.project)
+  const transcriptOnly = !!project && voiceDeliveryFor(project, opts.model) === "transcript"
+  const directSound = transcriptOnly ? undefined : opts.directSound
 
   const validIds = (ids ?? []).filter(id => typeof id === "string" && /^[\w-]+$/.test(id))
   const chosen = validIds.slice(0, MAX_FILES)
@@ -897,8 +908,8 @@ export async function bringFilesWithSound(
     const slot = prepared[i]!
     if (slot.kind !== "sound") continue
     if (!directSound) {
-      soundDecisions.set(i, { way: "words", why: PROXY_WORDS_WHY })
-      waitList.push(ensureWords(slot.sound.id, waitMs))
+      soundDecisions.set(i, { way: "words", why: transcriptOnly ? "Transcript only in Models" : PROXY_WORDS_WHY })
+      waitList.push(ensureWords(slot.sound.id, waitMs, transcriptOnly))
       continue
     }
     const hearing = s ? directSound.getHearing(s.id, opts.model) : undefined
@@ -977,6 +988,7 @@ export async function bringFilesWithSound(
           inlineLeft -= inlineWords.length
         }
         const formatted = formatSoundLine(slot.sound, way, why, inlineWords, alreadyInNote, transcriptPath)
+        if (transcriptOnly && !formatted.hasWords) throw new TranscriptUnavailable()
         lines.push(formatted.line)
         wentOut.push({
           media: slot.sound.id,
