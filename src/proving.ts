@@ -336,14 +336,87 @@ if [ -n "\${TRIAL_SCAN:-}" ]; then
       read -r _mode kind obj <<< "$meta"
       [ "$kind" = "blob" ] || continue
       printf '@trial-file %s %s\\n' "$obj" "$path"
-    done < <(git -C "$d" -c core.quotepath=false ls-tree -r --full-tree "$ct" deploy/trial.ts deploy/trials 2>/dev/null || true)
+    done < <(git -C "$d" -c core.quotepath=false ls-tree -r --full-tree "$ct" deploy 2>/dev/null || true)
+    trial_q=()
+    dq='"'
     while IFS= read -r hit; do
       [ -z "$hit" ] && continue
       rest="\${hit#\${ct}:}"
       path="\${rest%%:*}"
       line="\${rest#*:}"
       printf '@trial-line %s\\t%s\\n' "$path" "$line"
+      if [ -n "\${TRIAL_FILTERS:-}" ] && [ "$path" != "deploy/trial.ts" ]; then
+        after="\${line#*await scenario($dq}"
+        if [ "$after" != "$line" ]; then
+          sname="\${after%%$dq*}"
+          while IFS= read -r flt; do
+            [ -n "$flt" ] || continue
+            if [[ "$sname" == *"$flt"* ]]; then
+              trial_q+=("$path")
+              break
+            fi
+          done <<< "$TRIAL_FILTERS"
+        fi
+      fi
     done < <(git -C "$d" -c core.quotepath=false grep -E '^[[:space:]]*await scenario\\("[^"]+"' "$ct" -- deploy/trial.ts 'deploy/trials/*.ts' 2>/dev/null || true)
+    if [ -n "\${CHECK_FILES:-}" ]; then
+      while IFS= read -r cf; do
+        case "$cf" in
+          deploy/trial.ts|deploy/trial-run.ts|deploy/trial-root.ts|deploy/trial-kit.ts|deploy/trial-help.ts) continue ;;
+          deploy/*) trial_q+=("$cf") ;;
+        esac
+      done <<< "$CHECK_FILES"
+    fi
+    norm_rel() {
+      local base="$1" rel="$2" combined seg out=""
+      combined="\${base%/*}/$rel"
+      local -a segs=() stack=()
+      IFS='/' read -r -a segs <<< "$combined"
+      for seg in "\${segs[@]}"; do
+        case "$seg" in
+          ''|'.') continue ;;
+          '..') [ "\${#stack[@]}" -gt 0 ] || return 1; unset "stack[$(( \${#stack[@]} - 1 ))]" ;;
+          *) stack+=("$seg") ;;
+        esac
+      done
+      for seg in "\${stack[@]}"; do out="\${out:+$out/}$seg"; done
+      printf '%s' "$out"
+    }
+    trial_seen=$'\\n'
+    qi=0
+    emitted=0
+    while [ "$qi" -lt "\${#trial_q[@]}" ] && [ "$emitted" -lt 24 ]; do
+      cur="\${trial_q[$qi]}"
+      qi=$((qi + 1))
+      [ -n "$cur" ] || continue
+      case "$trial_seen" in *$'\\n'"$cur"$'\\n'*) continue ;; esac
+      trial_seen+="$cur"$'\\n'
+      [ "$(git -C "$d" cat-file -t "\${ct}:\${cur}" 2>/dev/null || true)" = "blob" ] || continue
+      sz=$(git -C "$d" cat-file -s "\${ct}:\${cur}" 2>/dev/null || echo 999999)
+      [ "$sz" -le 262144 ] || continue
+      printf '@trial-src %s ' "$cur"
+      git -C "$d" cat-file blob "\${ct}:\${cur}" | base64 | tr -d '\\n\\r'
+      printf '\\n'
+      emitted=$((emitted + 1))
+      while IFS= read -r raw; do
+        [ -n "$raw" ] || continue
+        spec="\${raw#?}"
+        spec="\${spec%?}"
+        norm=$(norm_rel "$cur" "$spec" 2>/dev/null) || continue
+        case "$norm" in
+          deploy/trial.ts|deploy/trial-run.ts|deploy/trial-root.ts|deploy/trial-kit.ts|deploy/trial-help.ts) continue ;;
+          deploy/*) ;;
+          *) continue ;;
+        esac
+        for cand in "$norm" "$norm.ts" "$norm.tsx" "$norm.mts" "$norm.js" "$norm.mjs" "$norm/index.ts"; do
+          case "$trial_seen" in *$'\\n'"$cand"$'\\n'*) break ;; esac
+          if [ "$(git -C "$d" cat-file -t "\${ct}:\${cand}" 2>/dev/null || true)" = "blob" ]; then
+            trial_q+=("$cand")
+            break
+          fi
+        done
+      done < <(git -C "$d" cat-file blob "\${ct}:\${cur}" 2>/dev/null | grep -oE "[\\"']\\.\\.?/[^\\"'[:space:]?#]+[\\"']" || true)
+    done
   fi
 fi
 printf '@prep-ok\\n'`
@@ -664,8 +737,9 @@ async function prepRepo(
   commit: string,
   bases: string[],
   filesToCheck: string[],
-  scanTrials = false,
+  trialFilters: readonly string[] = [],
 ): Promise<PrepInfo | { wait: string; cause?: WaitCause; owner?: boolean }> {
+  const scanTrials = trialFilters.length > 0
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
   const env: Record<string, string> = {
     ID: repoId(p.id),
@@ -674,7 +748,7 @@ async function prepRepo(
     PRUNE_MIN: String(pruneMin),
     ...(bases.length ? { BASES: bases.join(" ") } : {}),
     ...(filesToCheck.length ? { CHECK_FILES: filesToCheck.join("\n") } : {}),
-    ...(scanTrials ? { TRIAL_SCAN: "1" } : {}),
+    ...(scanTrials ? { TRIAL_SCAN: "1", TRIAL_FILTERS: trialFilters.join("\n") } : {}),
   }
   const r = await run(server, PREP_SCRIPT, env, "", 180_000).catch(e => ({ ok: false, out: "", err: String(e) }))
   if (!r.ok || !/^@prep-ok$/m.test(r.out)) {
@@ -696,6 +770,7 @@ async function prepRepo(
   const missing = new Set<string>()
   const trialBlobs = new Map<string, string>()
   const trialScenarios = new Map<string, string[]>()
+  const trialSources = new Map<string, string>()
   for (const line of r.out.split("\n")) {
     if (line.startsWith("@file ")) {
       const sp = line.indexOf(" ", 6)
@@ -716,10 +791,17 @@ async function prepRepo(
           else trialScenarios.set(path, [name])
         }
       }
+    } else if (line.startsWith("@trial-src ")) {
+      const sp = line.indexOf(" ", 11)
+      if (sp > 11) {
+        const path = line.slice(11, sp)
+        const b64 = line.slice(sp + 1)
+        trialSources.set(path, new TextDecoder("utf-8", { fatal: false }).decode(Buffer.from(b64, "base64")))
+      }
     }
   }
-  const trials = scanTrials && (trialBlobs.size || trialScenarios.size)
-    ? { blobs: trialBlobs, scenarios: trialScenarios }
+  const trials = scanTrials && (trialBlobs.size || trialScenarios.size || trialSources.size)
+    ? { blobs: trialBlobs, scenarios: trialScenarios, ...(trialSources.size ? { sources: trialSources } : {}) }
     : undefined
   return { commitSha, commitTree, baseShas, baseTrees, files, missing, ...(trials ? { trials } : {}) }
 }
@@ -1056,11 +1138,12 @@ export async function prove(
     const pathErrors = new Map<number, string>()
     const cleanFilesByWant = new Map<number, string[]>()
     const uniqueFiles = new Set<string>()
-    let scanTrials = false
+    const trialFilters = new Set<string>()
     for (let i = 0; i < wants.length; i++) {
       const w = wants[i]!
       if (!w.run || !w.before) continue
-      if (parseTrialFilter(w.run)) scanTrials = true
+      const filter = parseTrialFilter(w.run)
+      if (filter) trialFilters.add(filter)
       const list: string[] = []
       for (const raw of w.files ?? []) {
         const chk = checkFilePath(raw)
@@ -1073,7 +1156,8 @@ export async function prove(
 
     const main = x.main && validRef(x.main) && x.main !== x.commit ? x.main : undefined
     const bases = [...new Set([...wants.map((_, i) => baseOf(i)), main].filter((b): b is string => !!b))]
-    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], scanTrials)
+    const trialFilterList = [...trialFilters]
+    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], trialFilterList)
     if ("wait" in prep) return onlyAgents && prep.cause === "room" ? agentWait : prep
 
     // A mixed batch keeps its ordinary workshop. Acquire at most one other
@@ -1083,7 +1167,7 @@ export async function prove(
       if ("wait" in selected) return selected
       if (selected.server.id === server.id) return { server }
       extra = selected
-      const ready = await prepRepo(selected.server, p, x.commit, bases, [...uniqueFiles], scanTrials)
+      const ready = await prepRepo(selected.server, p, x.commit, bases, [...uniqueFiles], trialFilterList)
       if ("wait" in ready) return ready.cause === "room" ? agentWait : ready
       return { server: selected.server }
     }
