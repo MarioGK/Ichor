@@ -5,6 +5,7 @@ import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
@@ -19,6 +20,7 @@ import * as githubApp from "./github-app.ts"
 import { hearMain } from "./moved.ts"
 import { habits } from "./habits.ts"
 import { history } from "./history.ts"
+import { homeKeeper } from "./gods-home.ts"
 import * as homeFolder from "./home.ts"
 import { logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { moveRooms } from "./move.ts"
@@ -267,6 +269,13 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
 type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
 type Socket = PageSocket | agents.AgentSocketData
 
+/** The app, the same at every address of a page. In development Bun makes it. */
+function page(r: Request): Response | Promise<Response> {
+  const app = files.get("/")
+  if (!app) return fetch(new URL("/", server.url))
+  return new Response(app.body, { headers: { "content-type": app.body.type, "cache-control": app.cache, vary: "accept", ...(session(r)?.owner && { "content-security-policy": ownerRules }) } })
+}
+
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
   // The session with which Ichor tries its own page can only look, whatever is asked for.
@@ -274,7 +283,9 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
-  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
+  // Every place in Ichor has an address of its own, and the app itself finds what is there.
+  if (reads && (path === "/" || isPage(path) && r.headers.get("accept")?.includes("text/html"))) return page(r)
+  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
@@ -310,7 +321,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     }
     return toPage(out.cookie)
   }
-  if (path === "/auth/login" && reads) return hurried("login") ? slow() : login()
+  if (path === "/auth/login" && reads) return hurried("login") ? slow() : login(wayBack(url.searchParams.get("to")))
   if (path === "/auth/callback" && reads) {
     if (hurried("callback")) return slow()
     s.timeout(r, 30)
@@ -596,6 +607,7 @@ void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 listenToGods()
 hearMain()
+if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
 voice.start(() => stopping)
 // Tests hear a made-up T3 Code, without an engine that would work with it.
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()

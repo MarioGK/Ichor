@@ -22,7 +22,7 @@ export const opt = <T>(v: unknown, f: (v: unknown) => T) => v === undefined ? un
 
 export const SERVER = /^[a-z0-9][a-z0-9-]{0,39}$/
 // A name that begins with "-" would be an option of ssh.
-export const SSH = /^[A-Za-z0-9_][\w.@-]{0,200}$/
+export const SSH = /^(?:[A-Za-z0-9_][\w.@-]{0,200}|ssh:\/\/[A-Za-z0-9_][\w.-]{0,60}@[A-Za-z0-9][\w.-]{0,120}(?::\d{1,5})?)$/
 export const model = (v: unknown) => match(v, /^(?=.{3,120}$)[\w.-]+\/[\w./[\]-]+(:[\w-]+)?$/, "A model is written as provider/model:effort.")
 export const TIERS = ["god", "leader", "party", "judge", "helper"] as const
 export function tiers<T>(v: unknown, each: (x: unknown) => T): Partial<Record<Tier, T>> {

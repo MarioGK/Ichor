@@ -14,7 +14,10 @@ export const orders = {
     if (old?.rented && x.ssh !== undefined) no("Ichor looks after a rented server itself.")
     const ssh = x.ssh === undefined ? (old ? old.ssh : name) : x.ssh === null || x.ssh === "" ? null : match(x.ssh, SSH, "That is no SSH name.")
     const on = opt(x.on, flag) ?? old?.on ?? true
-    save("server", old ? { ...old, ssh, on } : { id: name, ssh, on })
+    const only = opt(x.gods, flag) ?? old?.only === "gods"
+    if (only && old?.rented) no("A rented server costs money while it is awake, so it is not kept for the Gods.")
+    const { only: _, ...rest } = old ?? { id: name }
+    save("server", { ...rest, ssh, on, ...(only && { only: "gods" as const }) })
   },
   "server.gone"(x) {
     const name = id(x.id)

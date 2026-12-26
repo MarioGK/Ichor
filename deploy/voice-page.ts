@@ -189,7 +189,7 @@ class CDP {
       await Bun.sleep(100)
     }
     const diag = await this.eval(`(() => ({
-      hash: location.hash,
+      at: location.pathname + location.hash,
       state: document.querySelector(".dictation")?.getAttribute("data-state"),
       val: document.querySelector(".say textarea, :is(.gb-inline-form, .gchat-qcard-form) textarea, .gn-form textarea")?.value,
       status: document.querySelector(".voice-status")?.textContent,

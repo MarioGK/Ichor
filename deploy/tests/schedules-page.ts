@@ -855,7 +855,7 @@ try {
     await browser.navigate(`${srvA.url}/#schedules`)
     await browser.waitFor(`document.querySelector(".sched-page .sched-card")`, "schedules before Escape")
     await browser.pressEscape()
-    await browser.waitFor(`location.hash === "" || location.hash === "#"`, "Escape leaves #schedules")
+    await browser.waitFor(`location.pathname === "/"`, "Escape leaves #schedules")
 
     // --- D. Phone measurements at 360px and 390px in dark & light ---
     const auditSchedulesPhone = async (url: string, w: number, h: number, theme: "dark" | "light", label: string, checkFirstCardAboveFold: boolean) => {

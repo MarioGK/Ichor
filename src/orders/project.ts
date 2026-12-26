@@ -1,11 +1,12 @@
 /** Orders about a workspace. */
 import type { Orders } from "../orders.ts"
+import { renamed } from "../address.ts"
 import { godModelChanged } from "../god.ts"
 import { goodAddress } from "../going.ts"
 import { BALANCED } from "../model-sets.ts"
 import { archiveProject } from "../quests.ts"
 import { hide } from "../secret.ts"
-import { save, newId } from "../store.ts"
+import { all, save, newId } from "../store.ts"
 import type { Project } from "../types.ts"
 import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, workspace } from "../asked.ts"
 
@@ -27,7 +28,7 @@ export function setProject(x: Record<string, unknown>) {
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
   if (old) {
-    const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
     if (archived === true) { archiveProject(next); return next }
     const saved = save("project", next)
     godModelChanged(saved, old.models.god, saved.models.god)
