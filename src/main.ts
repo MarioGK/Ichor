@@ -251,7 +251,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const project = opt(x.project, id)
     return { found: { ask, hits: search(me, { project, text: q }) } }
   },
-  quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  quest(x, me) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "", me.id) },
   "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
   async "agent.say"(x) {
     const q = quest(x.quest)
@@ -645,8 +645,9 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const x = await body(r)
       // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
       if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
-      act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
-      return Response.json(withTasks(get("quest", q.id)!))
+      const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+      const out = withTasks(get("quest", q.id)!)
+      return Response.json(res?.note ? { ...out, note: res.note } : out)
     }
   }
   return missing()

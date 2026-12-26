@@ -371,10 +371,10 @@ function ichorProved(q: Quest, tasks: Task[]): boolean {
   return all > 0 && proven === all
 }
 
-/** The quest's pictures without those a proof row on the same page already shows. */
+/** The quest's pictures without those a proof row or Before/After pair on the same page already shows. */
 export function otherShots(q: Quest, tasks: Task[]): Shot[] {
   const shown = proofShotIds(q, tasks)
-  return (q.shots ?? []).filter(s => !shown.has(s.id))
+  return (q.shots ?? []).filter(s => !shown.has(s.id) && !s.pair)
 }
 
 /** Short row of Judge round faces (judgeSign from sigil/world.ts) with inline verdict & proof. */
