@@ -38,7 +38,7 @@
 .atlas-particles[data-strength="wild"] .atlas-embers i { animation-duration: calc(var(--map-journey) / 6); }
 @keyframes atlasEmber {
   0% { transform: translateY(1px) rotate(30deg); opacity: 0; }
-  24% { opacity: .75; }
+  24% { opacity: .65; }
   100% { transform: translate(var(--drift), -28px) rotate(70deg); opacity: 0; }
 }
 .atlas-delivery-sparks {

@@ -4,7 +4,7 @@ import { branchOf } from "../../src/engine/kept.ts"
 import { ready, start, titles } from "../../src/t3.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { catalogMod, defaultModels, freshLoad, readFakeThread, scenario, seedThread, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { catalogMod, defaultModels, freshLoad, readFakeThread, scenario, seedThread, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
 
 await scenario("Flash Angel does not resume legacy providers or adopt wrong recovery threads", async c => {
   const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
@@ -46,4 +46,37 @@ await scenario("Flash Angel does not resume legacy providers or adopt wrong reco
   need(!c.turns.some(t => t.thread === legacy.threadId || t.thread === forged.threadId), "A legacy review received a model call.")
   await c.waitUntil("Legacy review interrupted without a model turn", () => readFakeThread(legacy.threadId)?.status === "completed")
   need(c.turns.filter(t => t.thread === fresh.thread).length === 1, "Recovering a Flash review sent a duplicate turn.")
+})
+
+await scenario("Flash Angel recovers a bare verdict in the same review", async c => {
+  setPause(150, 40)
+  const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
+  c.store.save("server", beta)
+  world.serverCapabilities = { "beta-gods": { providers: TRIAL_CAPABILITIES.providers.map(p =>
+    p.providerInstanceId !== "opencode" ? p : { ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }] },
+  ) } }
+  await catalogMod.refreshModels()
+  const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } })
+  let first = "", turns = 0, correction = ""
+  c.agent(byRole({
+    leader: json({ summary: "Add greeting.", tasks: [{ n: 1, title: "Write greeting", role: "builder", brief: "Write hello.txt", files: ["hello.txt"], after: [] }] }),
+    builder: t => {
+      t.write("hello.txt", "Hello\n")
+      t.ship("Add greeting")
+      return json({ done: true, summary: "Greeting written." })
+    },
+    judge: t => {
+      if (++turns === 1) {
+        first = t.thread
+        return json({ passed: true })
+      }
+      correction = t.message
+      return json({ passed: true, evidence: ["hello.txt contains Hello followed by a newline."] })
+    },
+  }))
+  const q = c.post(p, { title: "Check the greeting", goal: "Write Hello in hello.txt." })
+  const done = await c.waitFor(q.id, v => v.state === "delivered")
+  need(turns === 2 && done.judge?.thread === first, "A bare Flash verdict restarted the review instead of requesting evidence once.")
+  need(correction.includes('"evidence"') && correction.includes('"must"'), "Missing guidance for proof and blockers.")
+  need(done.evidence?.[0]?.includes("hello.txt"), "The corrected proof did not reach delivery.")
 })
