@@ -4,19 +4,30 @@
 
 ## Sharing a workspace
 
-The owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. The owner can cancel a pending invite or remove a member. Removal also cuts access on open pages.
+The global owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. The global owner can cancel a pending invite or remove a member. Removal also cuts access on open pages.
 
 | Audience | What to expect |
 | --- | --- |
 | Guest | Home, menu and limited personal settings. Workspace links require access. |
 | Member | Shared history from the first message, presence, map, quests, changes and proof for their workspaces. Some workspace settings and quest actions are editable. |
-| Owner | Membership, repository and live policy, private files, schedules, to-dos, agent transcripts, Inbox, credentials and release approvals. |
+| Project Owner | A saved role in one workspace. Currently has the same controls as a Member. |
+| Global owner | Membership, repository and live policy, private files, schedules, to-dos, agent transcripts, Inbox, credentials and release approvals. |
 
 Sharing exposes earlier chat too. Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
 
+## Project ownership
+
+Several Members can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
+
+Role changes are available through the [live order](../../src/orders/people.ts) only. Settings has no role selector yet. The approved scope for project Owners includes managing Members and approving releases for their project. Those controls still require the global owner today.
+
+Send `people.role` with exactly the workspace ID (`project`), an existing Member’s account ID (`user`), `role` (`owner` or `member`) and the current `peopleRev` (a nonnegative safe integer). The global owner’s project record holds the private `owners` list and revision. Missing values mean an empty list and revision zero. If the revision is stale, reload the project, review who still belongs and submit the intended change with the new revision.
+
+Choosing `member` removes ownership and keeps membership. Removing the person ends both. Inviting them back restores membership only. The [access rules](../../src/access.ts) and [socket tests](../../deploy/tests/rights.ts) cover these changes and conflicting requests.
+
 ## When a control is missing
 
-Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Pushing, joining and taking back are owner actions. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
+Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Pushing, joining and taking back require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
 
 ## Adding a capability
 
