@@ -208,6 +208,22 @@ check_wt() {
     printf '@kept %s\\t%s\\n' "has an ignored .env file" "$w"
     return 0
   fi
+  if [ -n "$EXACT_BRANCH" ]; then
+    other_ignored=$(git -C "$w" -c core.quotePath=false ls-files -o -i --exclude-standard -- . ':(exclude,glob)node_modules/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob).env*' ':(exclude,glob)**/.env*' 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not check ignored files" "$w"; return 0; }
+    other_lost=""
+    if [ -n "$other_ignored" ]; then
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        if [ -s "$w/$f" ] || [ ! -r "$w/$f" ] || [ -L "$w/$f" ]; then
+          other_lost="$other_lost$f "
+        fi
+      done <<< "$other_ignored"
+    fi
+    if [ -n "$other_lost" ]; then
+      printf '@kept %s\\t%s\\n' "has an ignored private file" "$w"
+      return 0
+    fi
+  fi
 
   # Rule 4: commit must be contained in a branch of origin after fetch --prune.
   # Exception: untouched plan/judge/check worktrees whose HEAD log starts at HEAD

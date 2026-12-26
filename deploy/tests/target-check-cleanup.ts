@@ -144,7 +144,7 @@ function makeRepo(name: string): Fixture {
   git(["init", "-q", "-b", "main", seedDir])
   git(["remote", "add", "origin", bareDir], seedDir)
   writeFileSync(join(seedDir, "README.md"), "# Fixture\n")
-  writeFileSync(join(seedDir, ".gitignore"), "node_modules/\n.env\n.env.*\n")
+  writeFileSync(join(seedDir, ".gitignore"), "node_modules/\n*.db*\n.env\n.env.*\n")
   git(["add", "."], seedDir)
   git(["commit", "-q", "-m", "initial commit"], seedDir)
   const originMain = git(["rev-parse", "HEAD"], seedDir)
@@ -338,6 +338,32 @@ function expectKept(
   writeFileSync(join(wtNestedEnv, "sub/.env.local"), "PRIVATE_KEY=1\n")
   const rNestedEnv = await runWorktreeCleanup(localServer, fNestedEnv.id, { mode: "quest", questN: 8, exactBranch: Q8_BRANCH })
   expectKept(rNestedEnv, wtNestedEnv, /\.env/i, true, "ignored nested .env.local")
+
+  // Ignored nonempty database at root (private.db) and nested WAL file (*.db* in .gitignore)
+  const fDb = makeRepo("private-db")
+  const wtDb = addWt(fDb.projDir, Q7_BRANCH, `${fDb.id}-wt`, fDb.offOrigin)
+  writeFileSync(join(wtDb, "private.db"), "sqlite-private-data\n")
+  const rDb = await runWorktreeCleanup(localServer, fDb.id, { mode: "quest", questN: 7, exactBranch: Q7_BRANCH })
+  expectKept(rDb, wtDb, /ignored private file/i, true, "ignored nonempty private.db")
+  need(existsSync(join(wtDb, "private.db")), "ignored private.db must survive on disk.")
+
+  const fNestedDb = makeRepo("nested-db")
+  const wtNestedDb = addWt(fNestedDb.projDir, Q8_BRANCH, `${fNestedDb.id}-wt`, fNestedDb.offOrigin)
+  mkdirSync(join(wtNestedDb, "data"), { recursive: true })
+  writeFileSync(join(wtNestedDb, "data/state.db-wal"), "wal-data\n")
+  const rNestedDb = await runWorktreeCleanup(localServer, fNestedDb.id, { mode: "quest", questN: 8, exactBranch: Q8_BRANCH })
+  expectKept(rNestedDb, wtNestedDb, /ignored private file/i, true, "ignored nested database file")
+  need(existsSync(join(wtNestedDb, "data/state.db-wal")), "ignored nested database file must survive on disk.")
+
+  // Other ignored private file (via .git/info/exclude) outside disposable node_modules/
+  const fExclude = makeRepo("exclude-private")
+  const wtExclude = addWt(fExclude.projDir, Q7_BRANCH, `${fExclude.id}-wt`, fExclude.offOrigin)
+  mkdirSync(join(fExclude.projDir, ".git/info"), { recursive: true })
+  writeFileSync(join(fExclude.projDir, ".git/info/exclude"), "local.secret\n")
+  writeFileSync(join(wtExclude, "local.secret"), "do-not-delete\n")
+  const rExclude = await runWorktreeCleanup(localServer, fExclude.id, { mode: "quest", questN: 7, exactBranch: Q7_BRANCH })
+  expectKept(rExclude, wtExclude, /ignored private file/i, true, "git-excluded private file")
+  need(existsSync(join(wtExclude, "local.secret")), "git-excluded private file must survive on disk.")
 
   // Locked worktree
   const fLocked = makeRepo("locked")
