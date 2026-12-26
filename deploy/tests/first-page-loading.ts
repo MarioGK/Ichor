@@ -1,10 +1,9 @@
 /** Production first-page budget and lazy page styles, without a browser or server. */
 import { bundleWeb, DIFF_WORKER_PREFIX } from "../../src/bundle.ts"
+import { budgetLimits, type BudgetSpec } from "../phone-weight.ts"
 
-const budget = await Bun.file(new URL("../phone-budget.json", import.meta.url)).json()
-if (budget.rawBytes !== 1259877 || budget.gzipBytes !== 350136 || budget.maxIncreasePct !== 10) {
-  throw new Error("First-page baseline or allowance changed")
-}
+const budget: BudgetSpec = await Bun.file(new URL("../phone-budget.json", import.meta.url)).json()
+if (budget.maxIncreasePct !== 10) throw new Error("First-page allowance changed")
 
 const files = await bundleWeb()
 const html = await files.get("/")!.body.text()
@@ -22,9 +21,10 @@ for (const path of direct) {
   raw += bytes.byteLength
   gzip += Bun.gzipSync(bytes).byteLength
 }
-const factor = 1 + budget.maxIncreasePct / 100
-const rawLimit = Math.floor(budget.rawBytes * factor)
-const gzipLimit = Math.floor(budget.gzipBytes * factor)
+// Keep the original quest ceilings even when another feature raises the phone baseline.
+const limits = budgetLimits(budget)
+const rawLimit = Math.min(limits.rawBytes, 1_385_864)
+const gzipLimit = Math.min(limits.gzipBytes, 385_149)
 console.log(`First page raw ${raw} B, limit ${rawLimit} B, remaining ${rawLimit - raw} B`)
 console.log(`First page gzip ${gzip} B, limit ${gzipLimit} B, remaining ${gzipLimit - gzip} B`)
 
@@ -62,4 +62,4 @@ for (const marker of [".gb-row-flash", "@keyframes gbFlash", "@keyframes gbLiveI
   if (!initialCss.includes(marker)) throw new Error(`Missing shared first-page style ${marker}`)
 }
 console.log(`Deferred board and quest styles: ${markers.join(", ")}`)
-if (raw >= rawLimit || gzip >= gzipLimit) throw new Error("No first-page budget headroom")
+if (!(raw < rawLimit && gzip < gzipLimit)) throw new Error("No first-page budget headroom")
