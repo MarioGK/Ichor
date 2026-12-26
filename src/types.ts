@@ -194,8 +194,11 @@ export type RunTurn = {
   missed?: number
 }
 
+/** How a sound file reached an agent: directly as audio, as transcribed words, or neither. */
+export type Went = { media: string; way: "sound" | "words" | "none"; model: string; why?: string }
+
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** How each sound file on this run was delivered. */ went?: Went[] }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -317,6 +320,8 @@ export type Message = {
   saved?: SavedFile[]
   /** Dedup guard of actions already applied for this open note, kept so later retries never repeat them. */
   done?: TurnDone
+  /** How each sound file on this message reached the model. */
+  went?: Went[]
   /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
   wake?: { quest: string; n: number }
 }
@@ -629,7 +634,7 @@ export type LateVoice = {
   /** The text, when it was there before the message. */
   text?: string
 }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: LateVoice }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: boolean | LateVoice; words?: string; hearing?: number; seconds?: number; peaks?: number[] }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }

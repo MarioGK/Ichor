@@ -1,0 +1,963 @@
+/**
+ * End-to-end and unit tests for Quest 38 (voice messages sent as sound where the model hears it,
+ * words otherwise):
+ * - Maker table, T3 cache reading (slug + supportsAudioInput only), real probe with committed WAV
+ * - Pure routing (heard, not heard, T3 true + real not, too large, wrong type, per-message caps)
+ * - Exact bytes (SHA-256) + machine transcript reaching a hearing model over MCP/upload
+ * - Words-only CLI route for non-hearing models and T3-true/probe-failed models
+ * - Failing upload falls back with exactly ONE message delivered (start & send) and recording kept
+ * - Lost response after send/launch does NOT send twice
+ * - Wait for late words (Media.hearing) and its timeout end
+ * - 30 MB WAV cut into <24 MB pieces at quiet places, transcribed in order and joined with seam.ts
+ * - POST /media/<id>/words piece upload (auth, sender-only, retryable failed piece, ordered join)
+ * - Media metadata (seconds, peaks, voice, words, hearing), Message.went, search over Media.words,
+ *   member/guest scoping (only their Gods, no server names or raw errors, owner-only model.hear)
+ * - Every MCP token revoked and absent from curl argv, hearing.json, and logs.
+ */
+import { Database } from "bun:sqlite"
+import { createHash } from "node:crypto"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { freePort } from "../side.ts"
+import { started } from "../pace.ts"
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new Error(what)
+}
+
+const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex")
+
+// Re-exec in an isolated child process with throwaway HOME, ICHOR_HOME, T3CODE_HOME and wrapped curl/t3.
+const root = process.env.ICHOR_SOUND_TEST_ROOT
+if (!root) {
+  const tmp = mkdtempSync("/tmp/ichor-sound-test-")
+  const binDir = `${tmp}/bin`
+  mkdirSync(binDir, { recursive: true })
+  const child = Bun.spawn([process.execPath, import.meta.path], {
+    cwd: `${import.meta.dir}/../..`,
+    stdout: "inherit",
+    stderr: "inherit",
+    env: {
+      PATH: `${binDir}:${process.env.PATH!}`,
+      HOME: tmp,
+      ICHOR_HOME: `${tmp}/ichor`,
+      T3CODE_HOME: `${tmp}/t3`,
+      ICHOR_EMPTY: "1",
+      ICHOR_TEST: "1",
+      ICHOR_SOUND_TEST_ROOT: tmp,
+    },
+  })
+  let code = 1
+  try { code = await child.exited } finally { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) }
+  process.exit(code)
+}
+
+const binDir = `${root}/bin`
+const ichorHome = process.env.ICHOR_HOME!
+const t3Home = process.env.T3CODE_HOME!
+mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
+mkdirSync(`${t3Home}/userdata`, { recursive: true, mode: 0o700 })
+mkdirSync(`${t3Home}/caches`, { recursive: true, mode: 0o700 })
+
+const curlArgsLog = `${root}/curl-argv.log`
+const TOKEN_PREFIX = "secret-sound-tok-"
+const STT_SECRET = "stt-secret-key-999-xyz"
+
+// Wrap real curl so we prove no bearer token ever enters argv.
+const cleanPath = process.env.PATH!.split(":").filter(p => p !== binDir).join(":")
+const realCurl = Bun.spawnSync(["bash", "-c", `PATH="${cleanPath}" command -v curl`], { stdout: "pipe" }).stdout.toString().trim()
+need(realCurl, "curl must be available on PATH.")
+writeFileSync(`${binDir}/curl`, `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${curlArgsLog}"
+exec "${realCurl}" "$@"
+`)
+chmodSync(`${binDir}/curl`, 0o755)
+writeFileSync(`${root}/.gitconfig`, "[user]\n\tname = Sound Test\n\temail = test@localhost\n[init]\n\tdefaultBranch = main\n")
+
+// Seed T3 server runtime version and provider caches (including antigravity/claude with supportsAudioInput: true!).
+writeFileSync(`${t3Home}/userdata/server-runtime.json`, JSON.stringify({ serverVersion: "0.1.18-test.1" }))
+writeFileSync(`${t3Home}/caches/antigravity.json`, JSON.stringify({
+  instanceId: "antigravity",
+  auth: { email: "private-must-not-leak@example.invalid" },
+  models: [
+    { slug: "gemini-4-neon", name: "Gemini Neon", supportsAudioInput: true },
+    { slug: "claude-opus-5-5", name: "Claude Opus 5.5", supportsAudioInput: true },
+  ],
+}))
+writeFileSync(`${t3Home}/caches/claudeAgent.json`, JSON.stringify({
+  instanceId: "claudeAgent",
+  auth: { email: "private-must-not-leak@example.invalid" },
+  models: [
+    { slug: "claude-opus-5-6", name: "Claude Opus 5.6" },
+  ],
+}))
+
+// --- Fake T3 control + MCP + Upload HTTP server ---
+
+type FakeThread = {
+  threadId: string
+  projectId: string
+  title: string
+  branch: string
+  model: string
+  provider: string
+  status: string
+  link: string
+  runCount: number
+  settled: boolean
+  messages: { role: string; text: string; attachments?: { id: string; name: string; mimeType: string; sizeBytes: number }[] }[]
+}
+
+const t3State = {
+  sessions: new Map<string, string>(), // sessionId -> token
+  issuedTokens: [] as string[],
+  revokedSessions: [] as string[],
+  projects: new Map<string, { id: string; title: string; workspaceRoot: string }>(),
+  threads: new Map<string, FakeThread>(),
+  uploads: new Map<string, { name: string; mimeType: string; sizeBytes: number; bytes?: Uint8Array; sha256?: string }>(),
+  settledIds: [] as string[],
+  failUpload: false,
+  dropSendResponseAfterAccept: false,
+  dropLaunchResponseAfterAccept: false,
+  probeReplyForModel: new Map<string, { status?: string; text: string; error?: string }>(),
+  cliStarts: 0,
+  cliSends: 0,
+  mcpLaunches: 0,
+  mcpSends: 0,
+  nextId: 1,
+}
+
+const controlServer = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 60,
+  async fetch(r) {
+    const url = new URL(r.url)
+    const p = url.pathname
+
+    if (p === "/session/issue") {
+      const sid = `ses-${t3State.nextId++}`
+      const tok = `${TOKEN_PREFIX}${crypto.randomUUID()}`
+      t3State.sessions.set(sid, tok)
+      t3State.issuedTokens.push(tok)
+      return Response.json({ sessionId: sid, token: tok })
+    }
+    if (p === "/session/revoke") {
+      const body = await r.json() as { sessionId?: string }
+      if (body.sessionId) {
+        t3State.sessions.delete(body.sessionId)
+        t3State.revokedSessions.push(body.sessionId)
+      }
+      return Response.json({ ok: true })
+    }
+    if (p === "/project/add") {
+      const body = await r.json() as { path: string; title: string }
+      for (const existing of t3State.projects.values()) {
+        if (existing.workspaceRoot === body.path) return new Response("ProjectAlreadyExists", { status: 409 })
+      }
+      const id = `proj-${t3State.nextId++}`
+      t3State.projects.set(id, { id, title: body.title, workspaceRoot: body.path })
+      return Response.json({ id })
+    }
+    if (p === "/thread/list") {
+      const body = await r.json() as { path: string }
+      const proj = [...t3State.projects.values()].find(x => x.workspaceRoot === body.path)
+      const list = [...t3State.threads.values()]
+        .filter(t => proj && t.projectId === proj.id)
+        .map(t => ({ threadId: t.threadId, title: t.title, status: t.status, link: t.link, updatedAt: new Date().toISOString(), settled: t.settled }))
+      return Response.json(list)
+    }
+    if (p === "/thread/show") {
+      const body = await r.json() as { id: string; messages?: number }
+      const th = t3State.threads.get(body.id)
+      if (!th) return new Response("thread was not found", { status: 404 })
+      const msgs = body.messages ? th.messages.slice(-body.messages) : []
+      return Response.json({
+        thread: {
+          status: th.status,
+          link: th.link,
+          branch: th.branch,
+          updatedAt: new Date().toISOString(),
+          runCount: th.runCount,
+        },
+        messages: msgs,
+      })
+    }
+    if (p === "/thread/start") {
+      const body = await r.json() as { path: string; title: string; provider: string; model: string; branch: string; message: string }
+      t3State.cliStarts++
+      const proj = [...t3State.projects.values()].find(x => x.workspaceRoot === body.path)
+      if (!proj) return new Response("No T3 Code project for path", { status: 404 })
+      const threadId = `th-cli-${t3State.nextId++}`
+      const th: FakeThread = {
+        threadId,
+        projectId: proj.id,
+        title: body.title,
+        branch: body.branch,
+        provider: body.provider,
+        model: body.model,
+        status: "completed",
+        link: `http://127.0.0.1/threads/${threadId}`,
+        runCount: 1,
+        settled: false,
+        messages: [{ role: "user", text: body.message }, { role: "assistant", text: "ok" }],
+      }
+      t3State.threads.set(threadId, th)
+      return Response.json({ threadId })
+    }
+    if (p === "/thread/send") {
+      const body = await r.json() as { id: string; message: string }
+      t3State.cliSends++
+      const th = t3State.threads.get(body.id)
+      if (!th) return new Response("thread was not found", { status: 404 })
+      th.runCount++
+      th.messages.push({ role: "user", text: body.message }, { role: "assistant", text: "ok" })
+      return Response.json({ ok: true })
+    }
+    if (p === "/thread/configure") {
+      const body = await r.json() as { id: string; provider?: string; model?: string }
+      const th = t3State.threads.get(body.id)
+      if (!th) return new Response("thread was not found", { status: 404 })
+      if (body.provider) th.provider = body.provider
+      if (body.model) th.model = body.model
+      return Response.json({ instanceId: th.provider, model: th.model, options: [] })
+    }
+    if (p === "/thread/settle") {
+      const body = await r.json() as { id: string }
+      const th = t3State.threads.get(body.id)
+      if (th) th.settled = true
+      t3State.settledIds.push(body.id)
+      return Response.json({ ok: true })
+    }
+
+    // Authenticated upload endpoint
+    if (p.startsWith("/upload/")) {
+      const auth = r.headers.get("authorization") ?? ""
+      const validTok = [...t3State.sessions.values()].some(tok => auth === `Bearer ${tok}`)
+      if (!validTok) return new Response("unauthorized", { status: 401 })
+      if (t3State.failUpload) return new Response("upload failed", { status: 500 })
+      const aid = p.slice("/upload/".length)
+      const slot = t3State.uploads.get(aid)
+      if (!slot) return new Response("missing upload", { status: 404 })
+      const bytes = new Uint8Array(await r.arrayBuffer())
+      slot.bytes = bytes
+      slot.sha256 = sha256(bytes)
+      return Response.json({ ok: true, id: aid, sizeBytes: bytes.byteLength })
+    }
+
+    // Authenticated MCP endpoint
+    if (p === "/mcp") {
+      const auth = r.headers.get("authorization") ?? ""
+      const validTok = [...t3State.sessions.values()].some(tok => auth === `Bearer ${tok}`)
+      if (!validTok) return new Response("unauthorized", { status: 401 })
+      const rpc = await r.json() as { id?: number; method?: string; params?: Record<string, unknown> }
+      if (rpc.method === "initialize") {
+        return Response.json(
+          { jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18", capabilities: {} } },
+          { headers: { "mcp-session-id": "mcp-ses-1" } },
+        )
+      }
+      if (rpc.method === "notifications/initialized") return new Response("", { status: 202 })
+      if (rpc.method === "tools/call") {
+        const name = String(rpc.params?.name ?? "")
+        const args = (rpc.params?.arguments ?? {}) as Record<string, unknown>
+        const wrap = (obj: unknown) => Response.json({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result: { content: [{ type: "text", text: JSON.stringify(obj) }] },
+        })
+
+        if (name === "t3_project_list") {
+          return wrap({ projects: [...t3State.projects.values()] })
+        }
+        if (name === "t3_attachment_prepare_upload") {
+          const up = args.upload as { name: string; mimeType: string; sizeBytes: number }
+          const attachmentId = `att-${t3State.nextId++}`
+          t3State.uploads.set(attachmentId, { name: up.name, mimeType: up.mimeType, sizeBytes: up.sizeBytes })
+          return wrap({ attachmentId, relativeUrl: `/upload/${attachmentId}` })
+        }
+        if (name === "t3_thread_launch") {
+          t3State.mcpLaunches++
+          const ms = args.modelSelection as { instanceId: string; model: string }
+          const ws = args.workspaceStrategy as { branch?: string } | undefined
+          const atts = (args.attachments ?? []) as { id: string; name: string; mimeType: string; sizeBytes: number }[]
+          const key = `${ms.instanceId}/${ms.model}`
+          const threadId = `th-mcp-${t3State.nextId++}`
+          const probe = t3State.probeReplyForModel.get(key)
+          const th: FakeThread = {
+            threadId,
+            projectId: String(args.projectId ?? "scratch"),
+            title: String(args.title ?? ""),
+            branch: ws?.branch ?? "",
+            provider: ms.instanceId,
+            model: ms.model,
+            status: probe?.status ?? "completed",
+            link: `http://127.0.0.1/threads/${threadId}`,
+            runCount: 1,
+            settled: false,
+            messages: [
+              { role: "user", text: String(args.message ?? ""), attachments: atts },
+              { role: "assistant", text: probe?.text ?? "received audio" },
+            ],
+          }
+          t3State.threads.set(threadId, th)
+          if (t3State.dropLaunchResponseAfterAccept) {
+            return new Response("gateway dropped after launch", { status: 502 })
+          }
+          return wrap({ threadId, link: th.link })
+        }
+        if (name === "t3_thread_send_attachments") {
+          t3State.mcpSends++
+          const th = t3State.threads.get(String(args.threadId ?? ""))
+          if (!th) return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "not found" }] } })
+          const atts = (args.attachments ?? []) as { id: string; name: string; mimeType: string; sizeBytes: number }[]
+          th.runCount++
+          th.messages.push(
+            { role: "user", text: String(args.message ?? ""), attachments: atts },
+            { role: "assistant", text: "received attachment" },
+          )
+          if (t3State.dropSendResponseAfterAccept) {
+            return new Response("gateway dropped after send", { status: 502 })
+          }
+          return wrap({ ok: true })
+        }
+      }
+      return new Response("unknown mcp call", { status: 400 })
+    }
+
+    return new Response("not found", { status: 404 })
+  },
+})
+
+const controlUrl = `http://127.0.0.1:${controlServer.port}`
+
+// Fake `t3` script using python3 + realCurl against controlServer.
+writeFileSync(`${binDir}/t3`, `#!/usr/bin/env python3
+import json, os, sys, urllib.request, urllib.error
+
+BASE = "${controlUrl}"
+args = sys.argv[1:]
+
+def post(path, payload):
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(BASE + path, data=data, headers={"content-type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status, r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8")
+
+if args == ["--version"]:
+    print("0.1.18-test.1")
+    sys.exit(0)
+
+if args[:3] == ["auth", "session", "issue"]:
+    code, out = post("/session/issue", {})
+    print(out)
+    sys.exit(0 if code == 200 else 1)
+
+if args[:3] == ["auth", "session", "revoke"]:
+    sid = args[3] if len(args) > 3 else ""
+    post("/session/revoke", {"sessionId": sid})
+    sys.exit(0)
+
+if args[:2] == ["mcp", "url"]:
+    print(json.dumps({"url": BASE + "/mcp"}))
+    sys.exit(0)
+
+if args[:2] == ["project", "add"]:
+    path = args[2]
+    title = args[args.index("--title") + 1] if "--title" in args else "Project"
+    code, out = post("/project/add", {"path": path, "title": title})
+    if code == 409:
+        sys.stderr.write("ProjectAlreadyExists\\n")
+        sys.exit(1)
+    print(out)
+    sys.exit(0 if code == 200 else 1)
+
+if args[:2] == ["thread", "list"]:
+    path = args[args.index("--project") + 1] if "--project" in args else ""
+    code, out = post("/thread/list", {"path": path})
+    print(out)
+    sys.exit(0 if code == 200 else 1)
+
+if args[:2] == ["thread", "show"]:
+    tid = args[2]
+    n = int(args[args.index("--messages") + 1]) if "--messages" in args else 0
+    code, out = post("/thread/show", {"id": tid, "messages": n})
+    if code != 200:
+        sys.stderr.write(out + "\\n")
+        sys.exit(1)
+    print(out)
+    sys.exit(0)
+
+if args[:2] == ["thread", "start"]:
+    path = args[2]
+    msg = sys.stdin.read()
+    title = args[args.index("--title") + 1] if "--title" in args else ""
+    prov = args[args.index("--provider") + 1] if "--provider" in args else ""
+    model = args[args.index("--model") + 1] if "--model" in args else ""
+    branch = args[args.index("--branch") + 1] if "--branch" in args else ""
+    code, out = post("/thread/start", {"path": path, "title": title, "provider": prov, "model": model, "branch": branch, "message": msg})
+    if code != 200:
+        sys.stderr.write(out + "\\n")
+        sys.exit(1)
+    print(out)
+    sys.exit(0)
+
+if args[:2] == ["thread", "send"]:
+    tid = args[2]
+    msg = sys.stdin.read()
+    code, out = post("/thread/send", {"id": tid, "message": msg})
+    if code != 200:
+        sys.stderr.write(out + "\\n")
+        sys.exit(1)
+    print(out)
+    sys.exit(0)
+
+if args[:2] == ["thread", "configure"]:
+    tid = args[2]
+    prov = args[args.index("--provider") + 1] if "--provider" in args else None
+    model = args[args.index("--model") + 1] if "--model" in args else None
+    code, out = post("/thread/configure", {"id": tid, "provider": prov, "model": model})
+    print(out)
+    sys.exit(0 if code == 200 else 1)
+
+if args[:2] == ["thread", "settle"]:
+    tid = args[2]
+    code, out = post("/thread/settle", {"id": tid})
+    sys.exit(0 if code == 200 else 1)
+
+sys.stderr.write("Unsupported fake t3 args: " + repr(args) + "\\n")
+sys.exit(1)
+`)
+chmodSync(`${binDir}/t3`, 0o755)
+
+// --- Fake STT proxy ---
+
+const sttCalls: { name: string; size: number }[] = []
+let failMediaPieceOnce = true
+const sttServer = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 60,
+  async fetch(r) {
+    const auth = r.headers.get("authorization") ?? ""
+    if (auth !== `Bearer ${STT_SECRET}`) return new Response("bad key", { status: 401 })
+    const form = await r.formData()
+    const file = form.get("file") as File | null
+    if (!file) return new Response("missing file", { status: 400 })
+    if (file.size > 25 * 1024 * 1024) return new Response("file exceeds 25 MB proxy limit", { status: 413 })
+    sttCalls.push({ name: file.name, size: file.size })
+
+    // Support retryable failure on piece 1 of browser multi-piece upload
+    if (file.name === "media-piece-1.wav" && failMediaPieceOnce) {
+      failMediaPieceOnce = false
+      return new Response("temporary error", { status: 503 })
+    }
+    if (file.name === "media-piece-0.wav") return Response.json({ text: "Browser part one", language: "en" })
+    if (file.name === "media-piece-1.wav") return Response.json({ text: "one Browser part two", language: "en" })
+    if (file.name === "piece-0.wav") return Response.json({ text: "First big half alpha beta" })
+    if (file.name === "piece-1.wav") return Response.json({ text: "alpha beta second big half" })
+    return Response.json({ text: `Heard ${file.name}`, language: "en" })
+  },
+})
+
+process.env.SPEECH = JSON.stringify({ url: `http://127.0.0.1:${sttServer.port}`, token: STT_SECRET })
+
+// Now import Ichor modules (after ICHOR_HOME, T3CODE_HOME, PATH and SPEECH are set!).
+const { openStore, save, get } = await import("../../src/store.ts")
+const { encodeWav, SAMPLE_RATE } = await import("../../src/web/voice/wav.ts")
+const { decideSound, decideSounds, MiB } = await import("../../src/sound.ts")
+const { getHearing, heardProbe, MAKER_HEARING, makerHearing, probeModel, PROBE_PROMPT, readServerHearing } = await import("../../src/hearing.ts")
+const { keep, wavMetrics } = await import("../../src/media.ts")
+const { bringFilesWithSound } = await import("../../src/files.ts")
+const { cutWavUnder, transcribe } = await import("../../src/speech.ts")
+const t3 = await import("../../src/t3.ts")
+
+await openStore()
+
+function makeToneWav(seconds: number, amp = 0.25): Uint8Array {
+  const n = Math.round(SAMPLE_RATE * seconds)
+  const samples = new Int16Array(n)
+  for (let i = 0; i < n; i++) {
+    samples[i] = Math.round(Math.sin((2 * Math.PI * 440 * i) / SAMPLE_RATE) * amp * 32767)
+  }
+  return encodeWav(samples, SAMPLE_RATE)
+}
+
+try {
+  // Create a local throwaway bare + clone git repo for t3.start()
+  const bareRepo = `${root}/bare.git`
+  const seedRepo = `${root}/seed`
+  const gitInit = Bun.spawnSync(["bash", "-euo", "pipefail", "-c", `
+    git init -q --bare "${bareRepo}"
+    git init -q "${seedRepo}"
+    git -C "${seedRepo}" checkout -q -b main
+    echo "hello" > "${seedRepo}/README.md"
+    git -C "${seedRepo}" add README.md
+    git -C "${seedRepo}" commit -q -m init
+    git -C "${seedRepo}" remote add origin "${bareRepo}"
+    git -C "${seedRepo}" push -q origin main
+  `], { stdout: "pipe", stderr: "pipe" })
+  need(gitInit.exitCode === 0, `git init failed: ${gitInit.stderr.toString()}`)
+
+  const localServer = save("server", {
+    id: "local",
+    ssh: null,
+    on: true,
+    load: { at: Date.now(), online: true, cores: 4, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 50 },
+  })
+  const proj = save("project", {
+    id: "proj1",
+    name: "Lantern",
+    url: bareRepo,
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models: {
+      god: "antigravity/gemini-4-neon:high",
+      leader: "antigravity/gemini-4-neon:high",
+      party: "claudeAgent/claude-opus-5-6:medium",
+      judge: "antigravity/claude-opus-5-5:high",
+      helper: "claudeAgent/claude-opus-5-6:low",
+    },
+  })
+
+  // =========================================================================
+  // 1. Maker table, T3 cache reading, and Real Probe with committed WAV
+  // =========================================================================
+  need(MAKER_HEARING.length >= 4 && MAKER_HEARING.every(e => e.url.startsWith("https://") && /^\d{4}-\d{2}-\d{2}$/.test(e.date)), "Maker hearing table must include verified URLs and dates")
+  need(makerHearing("antigravity/gemini-4-neon")?.yes === true, "Gemini maker hearing should be true")
+  need(makerHearing("claudeAgent/claude-opus-5-6")?.yes === false, "Claude maker hearing should be false")
+  need(makerHearing("antigravity/claude-opus-5-5")?.yes === false, "Claude on Antigravity maker hearing should be false")
+
+  const probeWavPath = new URL("../../src/hearing-probe.wav", import.meta.url)
+  const probeWavBytes = new Uint8Array(readFileSync(probeWavPath))
+  need(probeWavBytes.byteLength > 1000 && probeWavBytes.byteLength < 200 * 1024, `Probe WAV must be under 200 KB, got ${probeWavBytes.byteLength}`)
+  const probeWavSha = sha256(probeWavBytes)
+  for (const forbidden of ["copper", "pelican", "juggle", "seven", "velvet", "compass"]) {
+    need(!PROBE_PROMPT.toLowerCase().includes(forbidden), `PROBE_PROMPT must not contain spoken word "${forbidden}"`)
+  }
+  need(heardProbe("Copper pelicans juggle seven velvet compasses."), "heardProbe should accept exact sentence")
+  need(!heardProbe("I cannot hear audio files."), "heardProbe should reject non-hearing answer")
+
+  const cacheRead = await readServerHearing(localServer)
+  need(cacheRead.t3Version === "0.1.18-test.1", `Unexpected t3Version: ${cacheRead.t3Version}`)
+  need(getHearing("local", "antigravity/gemini-4-neon")?.t3 === true, "Gemini t3 flag should be true")
+  need(getHearing("local", "antigravity/claude-opus-5-5")?.t3 === true, "Antigravity Claude t3 flag should be true")
+  need(getHearing("local", "claudeAgent/claude-opus-5-6")?.t3 === false, "ClaudeAgent t3 flag should be false")
+
+  // Configure fake probe responses
+  t3State.probeReplyForModel.set("antigravity/gemini-4-neon", { text: "Copper pelicans juggle seven velvet compasses." })
+  t3State.probeReplyForModel.set("antigravity/claude-opus-5-5", { text: "I do not have audio input capability." })
+  t3State.probeReplyForModel.set("claudeAgent/claude-opus-5-6", { status: "failed", text: "Rate limit exceeded: 429 too many requests" })
+
+  // Probe Gemini -> heard!
+  const rGemini = await probeModel(localServer, "antigravity/gemini-4-neon", { pollMs: 10 })
+  need(rGemini.real === "heard" && typeof rGemini.ms === "number" && rGemini.t3 === true && rGemini.maker === true, `Expected Gemini heard, got ${JSON.stringify(rGemini)}`)
+  const probeThread = [...t3State.threads.values()].find(t => t.model === "gemini-4-neon" && t.title.startsWith("[HEAR]"))
+  need(probeThread && probeThread.settled, "Probe thread must be settled afterwards")
+  need(!probeThread.messages[0]!.text.includes("/ichor/media"), "Probe prompt must not give model a file path")
+  const probeAttId = probeThread.messages[0]!.attachments?.[0]?.id
+  need(probeAttId && t3State.uploads.get(probeAttId)?.sha256 === probeWavSha, "Probe upload bytes SHA-256 mismatch")
+
+  // Probe Antigravity Claude (T3 flag is TRUE, but real try fails!) -> real === "not"
+  const rAntiClaude = await probeModel(localServer, "antigravity/claude-opus-5-5", { pollMs: 10 })
+  need(rAntiClaude.real === "not" && rAntiClaude.t3 === true, `Expected Antigravity Claude real=not with t3=true, got ${JSON.stringify(rAntiClaude)}`)
+
+  // Probe ClaudeAgent with a limit error -> MUST stay "unknown" with >=30 min wait, NEVER "not"!
+  const rLimit = await probeModel(localServer, "claudeAgent/claude-opus-5-6", { pollMs: 10 })
+  need(rLimit.real === "unknown" && (rLimit.retryAfter ?? 0) >= Date.now() + 29 * 60_000, `Limit must leave real=unknown with >=30m retryAfter, got ${JSON.stringify(rLimit)}`)
+
+  // Re-probe ClaudeAgent forced with non-hearing response -> real === "not"
+  t3State.probeReplyForModel.set("claudeAgent/claude-opus-5-6", { status: "completed", text: "Cannot hear." })
+  const rClaude = await probeModel(localServer, "claudeAgent/claude-opus-5-6", { force: true, pollMs: 10 })
+  need(rClaude.real === "not", `Expected ClaudeAgent real=not, got ${JSON.stringify(rClaude)}`)
+
+  // Verify hearing.json exists with mode 0600 and no leaked emails
+  const hearingFile = `${ichorHome}/hearing.json`
+  need(existsSync(hearingFile), "hearing.json was not written")
+  need((statSync(hearingFile).mode & 0o777) === 0o600, `hearing.json mode must be 0600, got ${(statSync(hearingFile).mode & 0o777).toString(8)}`)
+  need(!readFileSync(hearingFile, "utf8").includes("private-must-not-leak"), "hearing.json leaked cache PII")
+  console.log("PASS 1: maker table, T3 cache flags, real probes, limit->unknown, 0600 hearing.json")
+
+  // =========================================================================
+  // 2. Pure routing decisions (heard, not, t3-true+not, too large, wrong type)
+  // =========================================================================
+  const dHeard = decideSound({ file: { name: "note.wav", type: "audio/wav", size: 50_000 }, model: "antigravity/gemini-4-neon", server: "local", hearing: rGemini })
+  need(dHeard.way === "sound", `Expected sound for heard model, got ${JSON.stringify(dHeard)}`)
+
+  const dT3TrueButNot = decideSound({ file: { name: "note.wav", type: "audio/wav", size: 50_000 }, model: "antigravity/claude-opus-5-5", server: "local", hearing: rAntiClaude })
+  need(dT3TrueButNot.way === "words", `T3 flag true + real=not must give words, got ${JSON.stringify(dT3TrueButNot)}`)
+
+  const dTooBig = decideSound({ file: { name: "big.wav", type: "audio/wav", size: 21 * MiB }, model: "antigravity/gemini-4-neon", server: "local", hearing: rGemini })
+  need(dTooBig.way === "words", `>20 MiB on antigravity must give words, got ${JSON.stringify(dTooBig)}`)
+
+  const dWrongType = decideSound({ file: { name: "note.amr", type: "audio/amr", size: 50_000 }, model: "antigravity/gemini-4-neon", server: "local", hearing: rGemini })
+  need(dWrongType.way === "words", `Unsupported audio type must give words, got ${JSON.stringify(dWrongType)}`)
+
+  const dOtherAcpWrongExt = decideSound({ file: { name: "note.ogg", type: "audio/ogg", size: 50_000 }, model: "otherAcp/some-model", server: "local", hearing: { real: "heard" } })
+  need(dOtherAcpWrongExt.way === "words", `Other ACP provider .ogg must give words, got ${JSON.stringify(dOtherAcpWrongExt)}`)
+
+  const dOtherAcpTooBig = decideSound({ file: { name: "big.wav", type: "audio/wav", size: 11 * MiB }, model: "otherAcp/some-model", server: "local", hearing: { real: "heard" } })
+  need(dOtherAcpTooBig.way === "words", `Other ACP provider >10 MiB must give words, got ${JSON.stringify(dOtherAcpTooBig)}`)
+
+  const dBatch = decideSounds([
+    { name: "a.wav", type: "audio/wav", size: 16 * MiB },
+    { name: "b.wav", type: "audio/wav", size: 16 * MiB },
+  ], { model: "antigravity/gemini-4-neon", server: "local", hearing: rGemini })
+  need(dBatch[0]!.way === "sound" && dBatch[1]!.way === "words", `30 MiB per-message cap failed: ${JSON.stringify(dBatch)}`)
+
+  const dUntried = decideSound({ file: { name: "note.wav", type: "audio/wav", size: 50_000 }, model: "antigravity/new-model", server: "local", hearing: undefined })
+  need(dUntried.way === "words" && dUntried.shouldTry === true, `Untried model must route to words and request background try`)
+  console.log("PASS 2: pure sound routing decisions (heard, not, T3 true/failed, too large, wrong type, batch cap)")
+
+  // =========================================================================
+  // 3. Real bringWithSound + t3.start: exact bytes (SHA-256) & words vs words-only
+  // =========================================================================
+  const clipBytes = makeToneWav(1.2, 0.3)
+  const clipSha = sha256(clipBytes)
+  const directMetrics = wavMetrics(clipBytes)
+  need(directMetrics && directMetrics.seconds > 1 && directMetrics.peaks.length === 64, `Expected wavMetrics peaks, got ${JSON.stringify(directMetrics)}`)
+  const clipDoc = await keep(clipBytes, { name: "voice-note.wav", by: "owner", project: proj.id, type: "audio/wav", voiceDone: true })
+  need(clipDoc.seconds && clipDoc.seconds > 1 && Array.isArray(clipDoc.peaks) && clipDoc.peaks.length === 64, `Expected server WAV metrics, got ${JSON.stringify(clipDoc)}`)
+  save("media", { ...clipDoc, words: "Ship the lantern fix today." })
+
+  // 3a. Hearing model gets exact bytes (SHA-256) + words
+  const bSound = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "" })
+  need(bSound.attachments.length === 1 && bSound.went[0]?.way === "sound", `Expected sound attachment, got ${JSON.stringify(bSound)}`)
+  need(bSound.text.includes("sent as sound") && bSound.text.includes("Ship the lantern fix today.") && bSound.text.includes("machine transcript"), `Expected sound line + marked transcript, got ${bSound.text}`)
+  // Does NOT repeat words already in noteText
+  const bDedup = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/gemini-4-neon:high", noteText: "Ship the lantern fix today." })
+  need(!bDedup.text.includes("Ship the lantern fix today.") && bDedup.text.includes("words already in the message"), `Must not repeat words already in note: ${bDedup.text}`)
+
+  const runSound = await t3.start(localServer, proj, {
+    title: "[Q1][T1][BUILDER] Sound delivery",
+    message: `Attached:\n${bSound.text}`,
+    model: "antigravity/gemini-4-neon:high",
+    base: "origin/main",
+    branch: "ichor/sound-ok",
+    sound: { attachments: bSound.attachments, buildFallback: async () => `Fallback:\n${await bSound.buildFallbackText()}` },
+  })
+  const deliveredThread = t3State.threads.get(runSound.thread)
+  need(deliveredThread, "Sound thread not found")
+  const deliveredAttId = deliveredThread.messages[0]?.attachments?.[0]?.id
+  need(deliveredAttId && t3State.uploads.get(deliveredAttId)?.sha256 === clipSha, "Uploaded sound bytes SHA-256 did not match original file!")
+  need(deliveredThread.messages[0]!.text.includes("Ship the lantern fix today."), "Hearing model should also receive the words when present")
+
+  // 3b. Non-hearing model (and T3-true + probe-failed model) gets words only over CLI, no MCP upload
+  const uploadsBefore = t3State.uploads.size
+  const bWords = await bringFilesWithSound(localServer, [clipDoc.id], { model: "antigravity/claude-opus-5-5:high", noteText: "" })
+  need(bWords.attachments.length === 0 && bWords.went[0]?.way === "words", `Expected words-only for T3-true/probe-failed model, got ${JSON.stringify(bWords)}`)
+  need(bWords.text.includes("words only") && bWords.text.includes("Ship the lantern fix today."), `Expected words-only line: ${bWords.text}`)
+  const runWords = await t3.start(localServer, proj, {
+    title: "[Q1][T2][BUILDER] Words only",
+    message: `Attached:\n${bWords.text}`,
+    model: "antigravity/claude-opus-5-5:high",
+    base: "origin/main",
+    branch: "ichor/words-only",
+  })
+  need(t3State.uploads.size === uploadsBefore, "Words-only route must not upload audio")
+  need(t3State.threads.get(runWords.thread)?.messages[0]?.text.includes("Ship the lantern fix today."), "Words-only thread must receive transcript")
+  console.log("PASS 3: hearing model gets exact SHA-256 bytes + words; non-hearing & T3-true/failed get words only")
+
+  // =========================================================================
+  // 4. Failing upload falls back with EXACTLY ONE message; lost answer does NOT send twice
+  // =========================================================================
+  // 4a. Upload fails on send -> falls back to CLI words, exactly 1 new message arrives, recording kept
+  t3State.failUpload = true
+  let fbCalled = false
+  const beforeMsgs = deliveredThread.messages.length
+  const beforeRuns = deliveredThread.runCount
+  await t3.send(runSound, "Sound send attempt", localServer, {
+    attachments: bSound.attachments,
+    buildFallback: async () => `Fallback words:\n${await bSound.buildFallbackText()}`,
+    onFallback: () => { fbCalled = true },
+  })
+  t3State.failUpload = false
+  need(fbCalled, "Expected onFallback to fire when upload failed")
+  need(deliveredThread.runCount === beforeRuns + 1, `Expected exactly 1 new run on fallback, got delta=${deliveredThread.runCount - beforeRuns}`)
+  need(deliveredThread.messages.length === beforeMsgs + 2, `Expected exactly 1 user+assistant turn on fallback`)
+  need(deliveredThread.messages.at(-2)?.text.includes("Fallback words:"), "Fallback words text was not sent")
+  need(existsSync(`${ichorHome}/media/${clipDoc.id}`), "Stored recording must never be deleted on fallback")
+
+  // 4b. Upload fails on start -> falls back to CLI start, exactly 1 thread created for that branch
+  t3State.failUpload = true
+  let startFbCalled = false
+  const threadsBefore = t3State.threads.size
+  const runFb = await t3.start(localServer, proj, {
+    title: "[Q1][T3][BUILDER] Fallback start",
+    message: "Sound start attempt",
+    model: "antigravity/gemini-4-neon:high",
+    base: "origin/main",
+    branch: "ichor/sound-fb-start",
+    sound: {
+      attachments: bSound.attachments,
+      fallbackMessage: "Fallback start with words",
+      onFallback: () => { startFbCalled = true },
+    },
+  })
+  t3State.failUpload = false
+  need(startFbCalled, "Expected start onFallback to fire")
+  need(t3State.threads.size === threadsBefore + 1, `Expected exactly 1 thread created on start fallback, got delta=${t3State.threads.size - threadsBefore}`)
+  need(t3State.threads.get(runFb.thread)?.messages[0]?.text.includes("Fallback start with words"), "Fallback start message missing")
+
+  // 4c. Lost answer AFTER send accepted -> must NOT send twice!
+  t3State.dropSendResponseAfterAccept = true
+  let lostFbCalled = false
+  const runsBeforeLost = deliveredThread.runCount
+  await t3.send(runSound, "Single sound send whose response drops", localServer, {
+    attachments: bSound.attachments,
+    fallbackMessage: "SHOULD NEVER BE SENT",
+    onFallback: () => { lostFbCalled = true },
+  })
+  t3State.dropSendResponseAfterAccept = false
+  need(!lostFbCalled, "Must not fall back when message already arrived")
+  need(deliveredThread.runCount === runsBeforeLost + 1, `Lost response sent message twice! delta=${deliveredThread.runCount - runsBeforeLost}`)
+  need(!deliveredThread.messages.some(m => m.text.includes("SHOULD NEVER BE SENT")), "Fallback message leaked after message already arrived")
+
+  // 4d. Lost answer AFTER launch accepted -> must NOT launch twice!
+  t3State.dropLaunchResponseAfterAccept = true
+  let lostLaunchFb = false
+  const threadsBeforeLost = t3State.threads.size
+  const runLost = await t3.start(localServer, proj, {
+    title: "[Q1][T4][BUILDER] Lost launch response",
+    message: "Launch whose response drops",
+    model: "antigravity/gemini-4-neon:high",
+    base: "origin/main",
+    branch: "ichor/sound-lost-launch",
+    sound: {
+      attachments: bSound.attachments,
+      fallbackMessage: "SHOULD NEVER LAUNCH TWICE",
+      onFallback: () => { lostLaunchFb = true },
+    },
+  })
+  t3State.dropLaunchResponseAfterAccept = false
+  need(!lostLaunchFb, "Must not fall back when launch thread already exists")
+  need(t3State.threads.size === threadsBeforeLost + 1, `Lost launch response created duplicate thread! delta=${t3State.threads.size - threadsBeforeLost}`)
+  need(runLost.thread.startsWith("th-mcp-"), `Expected recovered MCP thread, got ${runLost.thread}`)
+  console.log("PASS 4: upload fallback delivers 1 message (recording kept); lost response never sends twice")
+
+  // =========================================================================
+  // 5. Wait for late words (Media.hearing) and its end
+  // =========================================================================
+  const lateDoc = await keep(makeToneWav(0.8), { name: "late.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  save("media", { ...lateDoc, hearing: Date.now() })
+  setTimeout(() => {
+    const cur = get("media", lateDoc.id)
+    if (cur) save("media", { ...cur, words: "Arrived while waiting.", hearing: undefined })
+  }, 120)
+  const bLate = await bringFilesWithSound(localServer, [lateDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "", waitMs: 3_000 })
+  need(bLate.text.includes("Arrived while waiting.") && bLate.went[0]?.way === "words", `Wait for late words failed: ${JSON.stringify(bLate)}`)
+
+  const missingDoc = await keep(makeToneWav(0.8), { name: "stuck-late.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  save("media", { ...missingDoc, hearing: Date.now() })
+  const tWait0 = Date.now()
+  const bTimeout = await bringFilesWithSound(localServer, [missingDoc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: "", waitMs: 150 })
+  const waitElapsed = Date.now() - tWait0
+  need(waitElapsed >= 120 && waitElapsed < 2_000, `Expected wait to finish near timeout, took ${waitElapsed}ms`)
+  need(bTimeout.text.includes("words are missing") && bTimeout.went[0]?.way === "none", `Timeout should say words are missing: ${JSON.stringify(bTimeout)}`)
+  console.log("PASS 5: wait for late words succeeds when words arrive and ends cleanly when missing")
+
+  // =========================================================================
+  // 6. 30 MB WAV cut into <24 MB pieces at quiet place, transcribed in order & joined
+  // =========================================================================
+  const bigSamples = new Int16Array(15_750_000) // ~31.5 MB WAV at 16 kHz mono 16-bit PCM
+  for (let i = 0; i < bigSamples.length; i++) {
+    // Non-silent signal with a continuous speech region so overlap seam joining is exercised
+    bigSamples[i] = (i % 64 < 32) ? 3000 : -3000
+  }
+  const bigWav = encodeWav(bigSamples, SAMPLE_RATE)
+  need(bigWav.byteLength > 30 * 1024 * 1024, `Expected >30 MB WAV, got ${bigWav.byteLength}`)
+  const pieces = cutWavUnder(bigWav)
+  need(pieces.length >= 2, `Expected >=2 pieces for 30 MB WAV, got ${pieces.length}`)
+  for (let i = 0; i < pieces.length; i++) {
+    need(pieces[i]!.wav.byteLength < 24 * 1024 * 1024, `Piece ${i} exceeds 24 MB: ${pieces[i]!.wav.byteLength}`)
+  }
+  const bigDoc = await keep(bigWav, { name: "long-30mb.wav", by: "owner", project: proj.id, type: "audio/wav" })
+  sttCalls.length = 0
+  const bigText = await transcribe(bigDoc.id)
+  need(sttCalls.length === pieces.length, `Expected ${pieces.length} proxy calls, got ${sttCalls.length}`)
+  need(sttCalls[0]!.name === "piece-0.wav" && sttCalls[1]!.name === "piece-1.wav", `Pieces not sent in order: ${JSON.stringify(sttCalls)}`)
+  need(bigText === "First big half alpha beta second big half", `Expected seam-joined ordered text, got "${bigText}"`)
+  console.log("PASS 6: 30 MB WAV cut under 24 MB, transcribed in order, joined with seam.ts")
+
+  // =========================================================================
+  // 7. Live HTTP/WS server: POST /media/<id>/words, search over Media.words,
+  //    member scoping (only their Gods, no server names/errors), owner-only model.hear
+  // =========================================================================
+  const srvHome = mkdtempSync("/tmp/ichor-sound-srv-")
+  const port = freePort()
+  const baseUrl = `http://127.0.0.1:${port}`
+  const now = Date.now()
+  {
+    const auth = new Database(`${srvHome}/auth.db`, { create: true })
+    auth.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
+    for (const [id, email] of [["owner", "owner@example.invalid"], ["mem", "mem@example.invalid"], ["other", "other@example.invalid"]]) {
+      auth.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha256(id), id, email, now + 3_600_000])
+    }
+    auth.close()
+    const db = new Database(`${srvHome}/ichor.db`, { create: true })
+    db.run("CREATE TABLE docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
+    const seedDocs: Record<string, Record<string, unknown>[]> = {
+      user: [
+        { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 },
+        { id: "mem", name: "Member", email: "mem@example.invalid", role: "guest", at: 1 },
+        { id: "other", name: "Other", email: "other@example.invalid", role: "guest", at: 1 },
+      ],
+      project: [
+        { id: "harbor", name: "Harbor", url: "https://example.invalid/harbor.git", branch: "main", rule: "any", servers: [], push: "ask", models: proj.models, members: ["mem"] },
+        { id: "secretvault", name: "SecretVault", url: "https://example.invalid/secret.git", branch: "main", rule: "any", servers: [], push: "ask", models: proj.models, members: ["other"] },
+      ],
+      media: [
+        { id: "mharbor", name: "voice.wav", type: "audio/wav", size: 5000, by: "owner", at: 10, project: "harbor", voice: true, words: "Anchor the sailboat at Harbor pier", seconds: 3.5, peaks: [10, 40, 80, 20] },
+        { id: "msecret", name: "secret.wav", type: "audio/wav", size: 5000, by: "owner", at: 10, project: "secretvault", voice: true, words: "Confidential SecretVault blueprint", seconds: 2.1, peaks: [5, 50] },
+      ],
+      message: [
+        {
+          id: "1".repeat(24), project: "harbor", from: "you", by: "owner", text: "", media: ["mharbor"], at: 20,
+          went: [{ media: "mharbor", way: "sound", model: "antigravity/gemini-4-neon", why: "Sent as sound via deploy@10.9.8.7" }],
+        },
+        {
+          id: "2".repeat(24), project: "secretvault", from: "you", by: "owner", text: "", media: ["msecret"], at: 20,
+          went: [{ media: "msecret", way: "sound", model: "antigravity/gemini-4-neon", why: "Sent as sound" }],
+        },
+      ],
+      server: [
+        { id: "delta", ssh: "deploy@10.9.8.7", on: true },
+      ],
+    }
+    for (const [k, list] of Object.entries(seedDocs)) {
+      for (const d of list) db.run("INSERT INTO docs VALUES (?, ?, ?)", [k, String(d.id), JSON.stringify(d)])
+    }
+    db.close()
+    mkdirSync(`${srvHome}/media`, { recursive: true })
+  }
+
+  const app = Bun.spawn([process.execPath, "src/main.ts"], {
+    cwd: `${import.meta.dir}/../..`,
+    stdout: "ignore",
+    stderr: "pipe",
+    env: {
+      PATH: process.env.PATH!,
+      HOME: srvHome,
+      ICHOR_HOME: srvHome,
+      T3CODE_HOME: t3Home,
+      ICHOR_PORT: `${port}`,
+      ICHOR_HOST: "127.0.0.1",
+      ICHOR_ORIGIN: baseUrl,
+      ICHOR_OWNER: "owner@example.invalid",
+      ICHOR_EMPTY: "1",
+      SPEECH: process.env.SPEECH!,
+    },
+  })
+
+  try {
+    await started(`${baseUrl}/health`, app.exited)
+    const as = (user: string, path: string, init: RequestInit = {}) =>
+      fetch(baseUrl + path, { redirect: "manual", ...init, headers: { cookie: `ichor=${user}`, origin: baseUrl, ...init.headers } })
+
+    // 7a. POST /media with checked seconds & peaks (non-WAV audio) + voice=done
+    const fakeMp3 = new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x00, 0, 0, 0, 0])
+    const upMp3 = await as("mem", `/media?name=memo.mp3&project=harbor&voice=done&seconds=12.4&peaks=5,50,100,25`, {
+      method: "POST",
+      headers: { "content-type": "audio/mpeg" },
+      body: fakeMp3 as BodyInit,
+    })
+    need(upMp3.ok, `Upload mp3 failed: ${upMp3.status}`)
+    const mp3Doc = await upMp3.json() as { id: string; seconds?: number; peaks?: number[]; voice?: unknown }
+    need(mp3Doc.seconds === 12.4 && JSON.stringify(mp3Doc.peaks) === "[5,50,100,25]" && mp3Doc.voice === true, `Bad mp3 metadata: ${JSON.stringify(mp3Doc)}`)
+
+    // 7b. POST /media/<id>/words?n=<index>&of=<count>
+    const p0 = makeToneWav(0.5, 0.3)
+    const p1 = makeToneWav(0.5, 0.3)
+    // Wrong sender (owner trying to upload pieces for mem's file) -> 403
+    const badSender = await as("owner", `/media/${mp3Doc.id}/words?n=0&of=2`, { method: "POST", headers: { "content-type": "audio/wav" }, body: p0 as BodyInit })
+    need(badSender.status === 403, `Non-sender must get 403, got ${badSender.status}`)
+    // Wrong origin -> 403
+    const badOrigin = await fetch(`${baseUrl}/media/${mp3Doc.id}/words?n=0&of=2`, { method: "POST", headers: { cookie: "ichor=mem", origin: "https://evil.invalid", "content-type": "audio/wav" }, body: p0 as BodyInit })
+    need(badOrigin.status === 403, `Wrong origin must get 403, got ${badOrigin.status}`)
+    // Piece 0 succeeds
+    const rP0 = await as("mem", `/media/${mp3Doc.id}/words?n=0&of=2`, { method: "POST", headers: { "content-type": "audio/wav" }, body: p0 as BodyInit })
+    need(rP0.ok, `Piece 0 failed: ${rP0.status}`)
+    const jP0 = await rP0.json() as { done: boolean; got: number }
+    need(jP0.done === false && jP0.got === 1, `Expected done=false got=1: ${JSON.stringify(jP0)}`)
+    // Piece 1 fails first time (503) -> can be sent again!
+    const rP1Fail = await as("mem", `/media/${mp3Doc.id}/words?n=1&of=2&overlap=1`, { method: "POST", headers: { "content-type": "audio/wav" }, body: p1 as BodyInit })
+    need(rP1Fail.status === 503, `Expected retryable 503 on first try of piece 1, got ${rP1Fail.status}`)
+    // Retry piece 1 -> succeeds and joins into Media.words!
+    const rP1Ok = await as("mem", `/media/${mp3Doc.id}/words?n=1&of=2&overlap=1`, { method: "POST", headers: { "content-type": "audio/wav" }, body: p1 as BodyInit })
+    need(rP1Ok.ok, `Piece 1 retry failed: ${rP1Ok.status}`)
+    const jP1 = await rP1Ok.json() as { done: boolean; words?: string }
+    need(jP1.done === true && jP1.words?.toLowerCase().includes("browser part one") && jP1.words?.toLowerCase().includes("browser part two"), `Expected joined words, got ${JSON.stringify(jP1)}`)
+
+    // 7c. Member WebSocket: sees own God's media fields + Message.went (scrubbed of server/IP), never other God's;
+    //     search finds Media.words through its message; model.hear refused for member.
+    const connectWs = (user: string) => {
+      const msgs: any[] = []
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: `ichor=${user}`, origin: baseUrl } } as never)
+      ws.onmessage = e => msgs.push(JSON.parse(String(e.data)))
+      const until = async <T>(what: string, find: (m: any) => T, ms = 4_000): Promise<NonNullable<T>> => {
+        for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(10)) {
+          for (const m of msgs) { const x = find(m); if (x) return x as NonNullable<T> }
+        }
+        throw new Error(`Timed out waiting for ${what}: ${JSON.stringify(msgs.slice(-3)).slice(0, 400)}`)
+      }
+      const order = (name: string, x: object = {}) => ws.send(JSON.stringify({ order: name, ...x }))
+      return { msgs, until, order, close: () => ws.close() }
+    }
+
+    const memWs = connectWs("mem")
+    const hello = await memWs.until("mem hello", m => m.docs && m)
+    const memJson = JSON.stringify(hello)
+    need(!memJson.toLowerCase().includes("secretvault") && !memJson.toLowerCase().includes("blueprint") && !memJson.includes("10.9.8.7"), `Member saw leaked data: ${memJson.slice(0, 500)}`)
+    const mHarbor = (hello.docs.media as any[]).find(m => m.id === "mharbor")
+    need(mHarbor && mHarbor.words === "Anchor the sailboat at Harbor pier" && mHarbor.seconds === 3.5 && mHarbor.peaks?.length === 4 && mHarbor.voice === true, `Member missing media fields: ${JSON.stringify(mHarbor)}`)
+    const msgHarbor = (hello.docs.message as any[]).find(m => m.id === "1".repeat(24))
+    need(msgHarbor?.went?.[0]?.way === "sound" && !msgHarbor.went[0].why.includes("10.9.8.7"), `Member missing/unclean Message.went: ${JSON.stringify(msgHarbor)}`)
+
+    // Search finds Media.words through its message for member's God, never other God's
+    memWs.order("search", { ask: 1, text: "sailboat" })
+    const foundOwn = await memWs.until("search sailboat", m => m.found?.ask === 1 && m.found)
+    need(foundOwn.hits.some((h: any) => h.kind === "message" && h.id === "1".repeat(24)), `Search did not find Media.words through message: ${JSON.stringify(foundOwn)}`)
+
+    memWs.order("search", { ask: 2, text: "blueprint" })
+    const foundOther = await memWs.until("search blueprint", m => m.found?.ask === 2 && m.found)
+    need(foundOther.hits.length === 0, `Member search leaked other God's Media.words: ${JSON.stringify(foundOther)}`)
+
+    // Owner-only order "model.hear" refused for member
+    memWs.msgs.length = 0
+    memWs.order("model.hear", { model: "antigravity/gemini-4-neon" })
+    const refused = await memWs.until("model.hear refused", m => m.wrong)
+    need(refused === "Only the owner can do that.", `Expected owner-only refusal for model.hear, got "${refused}"`)
+
+    memWs.close()
+    console.log("PASS 7: POST /media/<id>/words, Media metrics, Media.words search, member scoping, owner-only model.hear")
+  } finally {
+    app.kill()
+    await app.exited
+    rmSync(srvHome, { recursive: true, force: true })
+  }
+
+  // =========================================================================
+  // 8. Token revocation & zero-leak checks
+  // =========================================================================
+  need(t3State.issuedTokens.length > 0, "Expected at least one MCP token issued")
+  need(t3State.sessions.size === 0, `Unrevoked MCP sessions remain: ${[...t3State.sessions.keys()].join(", ")}`)
+  need(t3State.revokedSessions.length === t3State.issuedTokens.length, `Issued ${t3State.issuedTokens.length} tokens but revoked ${t3State.revokedSessions.length}`)
+
+  const curlLog = existsSync(curlArgsLog) ? readFileSync(curlArgsLog, "utf8") : ""
+  for (const tok of t3State.issuedTokens) {
+    need(!curlLog.includes(tok), "MCP bearer token leaked into curl command-line argv!")
+  }
+  need(!curlLog.includes(TOKEN_PREFIX), "Token prefix leaked into curl argv!")
+  need(!curlLog.includes(STT_SECRET), "STT proxy secret leaked into curl argv!")
+  const hearingRaw = readFileSync(hearingFile, "utf8")
+  need(!hearingRaw.includes(TOKEN_PREFIX) && !hearingRaw.includes(STT_SECRET), "Secrets leaked into hearing.json!")
+  console.log("PASS 8: every MCP token revoked; zero tokens/keys in curl argv or hearing.json")
+  console.log("All sound tests passed.")
+} finally {
+  controlServer.stop(true)
+  sttServer.stop(true)
+}

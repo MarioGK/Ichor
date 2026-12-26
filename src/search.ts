@@ -4,7 +4,7 @@ import { seen } from "./member.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import { partOf } from "./shared.ts"
 import { all, get } from "./store.ts"
-import type { Docs, Kind, Leader, Message, Project, Quest, Task, Tavern, User } from "./types.ts"
+import type { Docs, Kind, Leader, Media, Message, Project, Quest, Task, Tavern, User } from "./types.ts"
 
 export type HitKind = "message" | "quest" | "task" | "result" | "tavern" | "memory"
 export type Hit = {
@@ -293,18 +293,40 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
     const scopeProject = x.project
     const questInScope = new Map<string, Quest>()
 
-    // 1. Messages
+    const seeMedia = (id: string): Media | undefined => {
+      const d = get("media", id)
+      if (!d) return undefined
+      return s ? (partOf(s, "media", d) as Media | undefined) : d
+    }
+
+    // 1. Messages (including Media.words attached to each message)
     for (const m of see("message")) {
       if (m.wake) continue
       if (scopeProject && m.project !== scopeProject) continue
-      if (!hasAll(normMessage(m), terms)) continue
+      const baseText = shownMessageText(m)
+      let rawText = baseText
+      let hay = normMessage(m)
+      if (m.media?.length) {
+        const extra: string[] = []
+        for (const mid of m.media) {
+          const w = seeMedia(mid)?.words?.trim()
+          if (!w) continue
+          const fw = fold(w)
+          if (fw && !hay.includes(fw)) {
+            extra.push(w)
+            hay = hay ? `${hay}\n${fw}` : fw
+          }
+        }
+        if (extra.length) rawText = baseText ? `${baseText} · ${extra.join(" · ")}` : extra.join(" · ")
+      }
+      if (!hasAll(hay, terms)) continue
       push(buckets.message, {
         kind: "message",
         id: m.id,
         project: m.project,
         ...(m.quest && { quest: m.quest }),
         title: messageTitle(m, me.id),
-        raw: shownMessageText(m),
+        raw: rawText,
         rank: 1,
         at: m.at,
       })

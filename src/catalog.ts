@@ -1,5 +1,6 @@
 /** Reads the real model catalog and usage limits from each server over T3 Code's MCP endpoint, and caches the last good list. */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readServerHearing, soundSummary } from "./hearing.ts"
 import {
   defaultOptionId,
   extractLevelOption,
@@ -430,6 +431,7 @@ async function readServer(s: Server): Promise<ServerSnapshot> {
   }
   const limBlock = extractBlocks(r.out, "@ichor-limits-begin", "@ichor-limits-end")[0]
   const limits = limBlock ? parseLimits(limBlock) : []
+  await readServerHearing(s).catch(() => {})
   return buildSnapshot(s.id, caps, limits, now)
 }
 
@@ -555,15 +557,19 @@ export function modelList(now = Date.now()): ModelList {
     }
   }
 
-  const models: Model[] = [...byKey.values()].map(m => ({
-    key: m.key,
-    name: m.name,
-    maker: m.maker,
-    levels: m.levels,
-    ...(m.level ? { level: m.level } : {}),
-    servers: [...m.servers.values()].sort((a, b) => a.id.localeCompare(b.id)),
-    star: ownerStars ? ownerStars.has(m.key) : m.favorite,
-  }))
+  const models: Model[] = [...byKey.values()].map(m => {
+    const serverEntries = [...m.servers.values()].sort((a, b) => a.id.localeCompare(b.id))
+    return {
+      key: m.key,
+      name: m.name,
+      maker: m.maker,
+      levels: m.levels,
+      ...(m.level ? { level: m.level } : {}),
+      servers: serverEntries,
+      star: ownerStars ? ownerStars.has(m.key) : m.favorite,
+      sound: soundSummary(m.key, serverEntries.map(s => s.id)),
+    }
+  })
   models.sort((a, b) => Number(b.star) - Number(a.star) || a.maker.localeCompare(b.maker) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
 
   const at = activeSnaps.reduce((max, s) => Math.max(max, s.at), 0)

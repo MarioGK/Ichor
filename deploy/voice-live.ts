@@ -1,0 +1,258 @@
+/**
+ * Manual live proof for Quest 38 (never part of `bun run check`).
+ * Synthesizes one English and one Portuguese spoken recording via `deploy/voice/make.ts`,
+ * sends each as sound to a hearing model and as words (via the real SPEECH proxy when set)
+ * to a non-hearing model through real T3 Code on a throwaway project, asks a question that
+ * can only be answered from the recording, settles every thread, and prints a table of results.
+ * Never prints the proxy address or key.
+ *
+ * Usage:
+ *   bun deploy/voice-live.ts [--sound-model antigravity/gemini-4-neon] [--words-model claudeAgent/claude-opus-5-6] [--voices /path/to/piper-models]
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+function parseArgs(argv: string[]) {
+  let soundModel = "antigravity/gemini-4-neon"
+  let wordsModel = "claudeAgent/claude-opus-5-6"
+  let voicesDir: string | undefined
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    const next = () => {
+      if (i + 1 >= argv.length) throw new Error(`Missing value for ${a}`)
+      return argv[++i]!
+    }
+    if (a === "--sound-model") soundModel = next()
+    else if (a === "--words-model") wordsModel = next()
+    else if (a === "--voices") voicesDir = next()
+    else if (a === "-h" || a === "--help") {
+      console.log("Usage: bun deploy/voice-live.ts [--sound-model provider/model] [--words-model provider/model] [--voices <dir>]")
+      process.exit(0)
+    }
+  }
+  return { soundModel, wordsModel, voicesDir }
+}
+
+const args = parseArgs(process.argv.slice(2))
+const work = mkdtempSync("/tmp/ichor-voice-live-")
+const ichorHome = join(work, "ichor")
+const audioDir = join(work, "audio")
+mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
+mkdirSync(audioDir, { recursive: true, mode: 0o700 })
+
+// Isolate Ichor store in throwaway directory while keeping real T3CODE_HOME and real SPEECH.
+process.env.ICHOR_HOME = ichorHome
+process.env.ICHOR_EMPTY = "1"
+
+const { openStore, save, get } = await import("../src/store.ts")
+const { keep } = await import("../src/media.ts")
+const { speech, transcribe } = await import("../src/speech.ts")
+const { probeModel, readServerHearing } = await import("../src/hearing.ts")
+const { bringFilesWithSound } = await import("../src/files.ts")
+const t3 = await import("../src/t3.ts")
+
+type Row = {
+  lang: string
+  model: string
+  way: string
+  wordsMs: string
+  answerMs: string
+  answer: string
+}
+
+const CASES = [
+  {
+    id: "live-en",
+    lang: "en",
+    sentence: "The emerald submarine docked at pier forty two before sunrise.",
+    question: "Where did the submarine dock and what color was it? Answer in one short sentence using only what was spoken. Do not use any tools.",
+  },
+  {
+    id: "live-pt",
+    lang: "pt",
+    sentence: "O farol dourado acendeu na ilha dezenove durante a tempestade.",
+    question: "Em qual ilha o farol acendeu e de que cor ele era? Responda em uma frase curta usando apenas o que foi falado. Não use nenhuma ferramenta.",
+  },
+] as const
+
+async function waitDone(run: { server: string; thread: string; link: string; model: string; started: number }, timeoutMs = 90_000): Promise<string> {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    const l = await t3.look(run)
+    if (l.state === "done") return l.text.replace(/\s+/g, " ").trim()
+    if (l.state === "failed") return `FAILED: ${l.why ?? "unknown"}`
+    await Bun.sleep(1_500)
+  }
+  return "TIMEOUT"
+}
+
+const settledRuns: { server: string; thread: string }[] = []
+
+try {
+  // 1. Synthesize English and Portuguese WAVs with deploy/voice/make.ts
+  const setFile = join(work, "set.json")
+  writeFileSync(setFile, JSON.stringify({
+    version: 1,
+    seed: 382026,
+    names: [],
+    recordings: CASES.map(c => ({
+      id: c.id,
+      description: `Live voice proof (${c.lang})`,
+      language: c.lang,
+      noise: { kind: "none" },
+      segments: [{ voice: c.lang, text: c.sentence, pauseAfterMs: 300 }],
+      literal: c.sentence,
+      wanted: c.sentence,
+      names: [],
+      fillers: [],
+    })),
+  }, null, 2))
+
+  const makeCmd = [process.execPath, join(import.meta.dir, "voice", "make.ts"), "--set", setFile, "--out", audioDir]
+  if (args.voicesDir) makeCmd.push("--voices", args.voicesDir)
+  const mk = Bun.spawnSync(makeCmd, { cwd: join(import.meta.dir, ".."), stdout: "inherit", stderr: "inherit" })
+  if (mk.exitCode !== 0) throw new Error(`deploy/voice/make.ts exited with ${mk.exitCode}`)
+
+  // 2. Throwaway git repo and Ichor workspace
+  const bareRepo = join(work, "bare.git")
+  const seedRepo = join(work, "seed")
+  const gi = Bun.spawnSync(["bash", "-euo", "pipefail", "-c", `
+    git init -q --bare "${bareRepo}"
+    git init -q "${seedRepo}"
+    git -C "${seedRepo}" checkout -q -b main
+    echo "voice live proof" > "${seedRepo}/README.md"
+    git -C "${seedRepo}" -c user.name=Proof -c user.email=proof@localhost add README.md
+    git -C "${seedRepo}" -c user.name=Proof -c user.email=proof@localhost commit -q -m init
+    git -C "${seedRepo}" remote add origin "${bareRepo}"
+    git -C "${seedRepo}" push -q origin main
+  `], { stdout: "pipe", stderr: "pipe" })
+  if (gi.exitCode !== 0) throw new Error(`git init failed: ${gi.stderr.toString()}`)
+
+  await openStore()
+  const server = save("server", {
+    id: "local",
+    ssh: null,
+    on: true,
+    load: { at: Date.now(), online: true, cores: 4, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 50 },
+  })
+  const proj = save("project", {
+    id: "voice-live-proof",
+    name: "Voice Live Proof",
+    url: bareRepo,
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models: {
+      god: args.soundModel,
+      leader: args.soundModel,
+      party: args.wordsModel,
+      judge: args.wordsModel,
+      helper: args.wordsModel,
+    },
+  })
+
+  // 3. Read T3 cache flags and run real hearing probes for both models
+  await readServerHearing(server)
+  const [soundProbe, wordsProbe] = [
+    await probeModel(server, args.soundModel, { force: true }),
+    await probeModel(server, args.wordsModel, { force: true }),
+  ]
+  console.log(`Probes: ${args.soundModel} => ${soundProbe.real} (${soundProbe.ms ?? "-"} ms), ${args.wordsModel} => ${wordsProbe.real} (${wordsProbe.ms ?? "-"} ms)`)
+
+  // Store the generated WAV files in throwaway Ichor media store
+  const mediaByCase = new Map<string, string>()
+  for (const c of CASES) {
+    const wavPath = join(audioDir, `${c.id}.wav`)
+    if (!existsSync(wavPath)) throw new Error(`Missing synthesized WAV: ${wavPath}`)
+    const doc = await keep(new Uint8Array(readFileSync(wavPath)), { name: `${c.id}.wav`, by: "owner", project: proj.id, type: "audio/wav" })
+    mediaByCase.set(c.id, doc.id)
+  }
+
+  const runSoundCase = async (c: (typeof CASES)[number]): Promise<Row> => {
+    const mid = mediaByCase.get(c.id)!
+    const brought = await bringFilesWithSound(server, [mid], { model: args.soundModel, noteText: "" })
+    const t0 = Date.now()
+    const run = await t3.start(server, proj, {
+      title: `[VOICE-LIVE][SOUND][${c.lang.toUpperCase()}]`,
+      model: args.soundModel,
+      base: "origin/main",
+      branch: `ichor/vl-sound-${c.lang}-${Date.now().toString(36)}`,
+      message: `${c.question}\n\nAttached files:\n${brought.text}`,
+      sound: brought.attachments.length ? { attachments: brought.attachments } : undefined,
+    })
+    settledRuns.push(run)
+    const answer = await waitDone(run)
+    return {
+      lang: c.lang,
+      model: args.soundModel,
+      way: brought.went[0]?.way ?? "unknown",
+      wordsMs: "-",
+      answerMs: String(Date.now() - t0),
+      answer: answer.slice(0, 140),
+    }
+  }
+
+  const runWordsCasesSequential = async (): Promise<Row[]> => {
+    const rows: Row[] = []
+    const hasProxy = speech()
+    for (const c of CASES) {
+      if (!hasProxy) {
+        rows.push({
+          lang: c.lang,
+          model: args.wordsModel,
+          way: "not proven",
+          wordsMs: "-",
+          answerMs: "-",
+          answer: "SPEECH proxy is not configured",
+        })
+        continue
+      }
+      const mid = mediaByCase.get(c.id)!
+      const tw0 = Date.now()
+      const words = await transcribe(mid, { project: proj.id })
+      const wordsMs = Date.now() - tw0
+      const cur = get("media", mid)
+      if (cur) save("media", { ...cur, words })
+      const brought = await bringFilesWithSound(server, [mid], { model: args.wordsModel, noteText: "" })
+      const ta0 = Date.now()
+      const run = await t3.start(server, proj, {
+        title: `[VOICE-LIVE][WORDS][${c.lang.toUpperCase()}]`,
+        model: args.wordsModel,
+        base: "origin/main",
+        branch: `ichor/vl-words-${c.lang}-${Date.now().toString(36)}`,
+        message: `${c.question}\n\nAttached files:\n${brought.text}`,
+      })
+      settledRuns.push(run)
+      const answer = await waitDone(run)
+      rows.push({
+        lang: c.lang,
+        model: args.wordsModel,
+        way: brought.went[0]?.way ?? "words",
+        wordsMs: String(wordsMs),
+        answerMs: String(Date.now() - ta0),
+        answer: answer.slice(0, 140),
+      })
+    }
+    return rows
+  }
+
+  // Run sound cases side by side with the sequential proxy cases (never competing on the same proxy slot).
+  const [soundEn, soundPt, wordsRows] = await Promise.all([
+    runSoundCase(CASES[0]),
+    runSoundCase(CASES[1]),
+    runWordsCasesSequential(),
+  ])
+
+  const table = [soundEn, wordsRows[0]!, soundPt, wordsRows[1]!]
+  console.log("\n| Lang | Model | Way | Time to words (ms) | Time to answer (ms) | Answer |")
+  console.log("| --- | --- | --- | ---: | ---: | --- |")
+  for (const r of table) {
+    console.log(`| ${r.lang} | ${r.model} | ${r.way} | ${r.wordsMs} | ${r.answerMs} | ${r.answer.replace(/\|/g, "\\|")} |`)
+  }
+} finally {
+  for (const r of settledRuns) {
+    await t3.settle(r).catch(() => {})
+  }
+  rmSync(work, { recursive: true, force: true })
+}

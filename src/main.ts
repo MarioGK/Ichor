@@ -8,7 +8,7 @@ import { bearer, callback, caller, checkOwner, https, live, login, logout, openK
 import { bundleWeb } from "./bundle.ts"
 import { care, careNow, undo } from "./care.ts"
 import { behind } from "./behind.ts"
-import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
+import { canRun, refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
 import { defaults, elastic, forgetMachine, go, stopAll } from "./elastic.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
@@ -16,13 +16,14 @@ import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import * as githubApp from "./github-app.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
+import { forceHear, watchHearing } from "./hearing.ts"
 import { history } from "./history.ts"
 import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { moveRooms } from "./move.ts"
-import { MOST, read, serve, TooBig, upload } from "./media.ts"
+import { MOST, parseAudioQuery, read, serve, TooBig, upload } from "./media.ts"
 import { MODEL_KEY_RE } from "./model-list.ts"
 import { BALANCED } from "./model-sets.ts"
 import { modelsFor } from "./model-view.ts"
@@ -359,6 +360,10 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "rent.go": () => { go() },
   words: voice.setWords, "word.add": voice.addWord, word: voice.setWord, "word.gone": voice.removeWord,
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
+  "model.hear"(x) {
+    const key = match(x.model, MODEL_KEY_RE, "A model is written as provider/model.")
+    void forceHear(key, canRun)
+  },
   home: setHome,
   "home.list": async x => {
     const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
@@ -612,9 +617,14 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (project !== undefined ? !access.belongs(me, project) : !me.owner) return wrong(403, access.NOT_HERE)
     // A large file over a phone connection takes a while.
     s.timeout(r, 255)
-    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project })
+    const audioMeta = parseAudioQuery(q)
+    const voiceMode = q.get("voice")
+    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...audioMeta, voiceDone: voiceMode === "done" })
     if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
-    return voice.recorded(file, me, project, q.get("voice"))
+    return voice.recorded(file, me, project, voiceMode)
+  }
+  if (first === "media" && rest && more === "words" && extra === undefined && r.method === "POST") {
+    return voice.mediaWordsPiece(r, url, rest, ours(r), seconds => s.timeout(r, seconds))
   }
   if (first === "media" && rest && more === undefined && reads) {
     const me = session(r)
@@ -826,5 +836,5 @@ voice.start(() => stopping)
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, behind, care, elastic, habits, logos, watchCatalog, agentsLoop]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, behind, care, elastic, habits, logos, watchCatalog, () => watchHearing(canRun), agentsLoop]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

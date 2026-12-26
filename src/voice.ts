@@ -6,10 +6,14 @@ import { session, tooMany, type Me } from "./auth.ts"
 import { defaults } from "./elastic.ts"
 import { wish } from "./god.ts"
 import { hide, looksSecret } from "./secret.ts"
-import { makeRight, transcribe, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
-import { all, get, save } from "./store.ts"
-import type { Media, Message } from "./types.ts"
+import { makeRight, MEDIA_PIECE_MAX, PROXY_MAX_BYTES, transcribe, transcribeMediaPiece, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
+import { all, get, listen, save } from "./store.ts"
+import type { LateVoice, Media, Message } from "./types.ts"
+import { joinParts } from "./web/voice/seam.ts"
 import { fold, type Part, type Word } from "./words.ts"
+
+/** True when `Media.voice` holds a pending/deferred late-voice job object rather than a boolean marker. */
+export const isLateVoice = (v: Media["voice"]): v is LateVoice => typeof v === "object" && v !== null
 
 const no = (why: string): never => { throw new Error(why) }
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
@@ -142,19 +146,65 @@ export function deliverText(media: string, raw: string): boolean {
   return true
 }
 
-/** A message whose recording has its text already takes it along. */
+/** A message whose recording has its text already takes it along, and a `voice=done` recording keeps its words on Media.words. */
 export function withText(words: string, media: readonly string[], me: Pick<Me, "id" | "owner">): string {
+  const voiceDoneDocs: Media[] = []
   for (const m of media) {
     const doc = get("media", m)
-    if (!doc?.voice?.text || (!me.owner && doc.by !== me.id)) continue
-    words = together(words, doc.voice.text)
-    save("media", { ...doc, voice: undefined })
+    if (!doc) continue
+    if (isLateVoice(doc.voice) && doc.voice.text && (me.owner || doc.by === me.id)) {
+      words = together(words, doc.voice.text)
+      save("media", { ...doc, words: doc.words || doc.voice.text, voice: undefined, hearing: undefined })
+      continue
+    }
+    if (doc.voice === true && doc.type.startsWith("audio/") && !doc.words && (me.owner || doc.by === me.id)) {
+      voiceDoneDocs.push(doc)
+    }
+  }
+  const cleanWords = hide(words).trim().slice(0, 20_000)
+  if (cleanWords && voiceDoneDocs.length === 1) {
+    const d = voiceDoneDocs[0]!
+    save("media", { ...d, words: cleanWords })
   }
   return words
 }
 
-// Persistent late background transcriptions for audio uploaded with voice=later.
-// Open jobs live on the Media document (`media.voice`), resume after restart, run oldest first
+/** Non-blocking wait (up to `maxMs`, default 60 s) for a background transcription (`Media.hearing` / `LateVoice`) to finish. */
+export function waitForWords(mediaId: string, maxMs = 60_000): Promise<string | undefined> {
+  const cur = get("media", mediaId)
+  if (!cur) return Promise.resolve(undefined)
+  if (cur.words?.trim()) return Promise.resolve(cur.words.trim())
+  const pending = typeof cur.hearing === "number" || (isLateVoice(cur.voice) && !cur.voice.text)
+  if (!pending || maxMs <= 0) return Promise.resolve(cur.words?.trim() || undefined)
+  return new Promise(resolve => {
+    let settled = false
+    const finish = (val: string | undefined) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      off()
+      resolve(val)
+    }
+    const off = listen(c => {
+      if (c.kind !== "media") return
+      if ("gone" in c) {
+        if (c.gone === mediaId) finish(undefined)
+        return
+      }
+      if (c.doc.id !== mediaId) return
+      if (c.doc.words?.trim()) return finish(c.doc.words.trim())
+      const stillPending = typeof c.doc.hearing === "number" || (isLateVoice(c.doc.voice) && !c.doc.voice.text)
+      if (!stillPending) finish(undefined)
+    })
+    const timer = setTimeout(() => {
+      const latest = get("media", mediaId)
+      finish(latest?.words?.trim() || undefined)
+    }, maxMs)
+  })
+}
+
+// Persistent late background transcriptions for audio uploaded with voice=later or interrupted mid-transcription.
+// Open jobs live on the Media document (`media.voice` and/or `media.hearing`), resume after restart, run oldest first
 // one after the other, wait as long as the speech service says (else 30 s growing to 15 min),
 // and expire after 7 days.
 const LATE_VOICE_MAX_AGE = 7 * 86_400_000
@@ -174,18 +224,27 @@ function clearLateVoice(mediaId: string) {
   lateTries.delete(mediaId)
   lateNext.delete(mediaId)
   const cur = get("media", mediaId)
-  if (cur?.voice) save("media", { ...cur, voice: undefined })
+  if (!cur) return
+  if (isLateVoice(cur.voice) || cur.hearing !== undefined) {
+    save("media", {
+      ...cur,
+      ...(isLateVoice(cur.voice) && { voice: undefined }),
+      hearing: undefined,
+    })
+  }
 }
 
 function scheduleLateVoice(file: Media, opts: { me: Me; project?: string }) {
   const cur = get("media", file.id) ?? file
+  const now = Date.now()
   save("media", {
     ...cur,
+    hearing: cur.hearing ?? now,
     voice: {
       by: opts.me.id,
       owner: opts.me.owner,
       ...(opts.project && { project: opts.project }),
-      since: Date.now(),
+      since: now,
     },
   })
   wakeLateVoice()
@@ -197,20 +256,29 @@ export function wakeLateVoice() {
   void runLateVoice()
 }
 
+const activeForeground = new Set<string>()
+
+function pendingTimestamp(m: Media): number | undefined {
+  if (activeForeground.has(m.id) || mediaParts.has(m.id)) return undefined
+  if (isLateVoice(m.voice)) return m.voice.text ? undefined : m.voice.since
+  if (typeof m.hearing === "number" && !m.words && m.type.startsWith("audio/")) return m.hearing
+  return undefined
+}
+
 async function runLateVoice() {
   if (lateRunning || ending()) return
   lateRunning = true
   try {
     while (!ending()) {
       const now = Date.now()
-      const withVoice = all("media").filter(m => !!m.voice)
-      for (const m of withVoice) {
-        if (now - m.voice!.since >= LATE_VOICE_MAX_AGE) clearLateVoice(m.id)
+      for (const m of all("media")) {
+        const since = isLateVoice(m.voice) ? m.voice.since : (typeof m.hearing === "number" ? m.hearing : undefined)
+        if (since !== undefined && now - since >= LATE_VOICE_MAX_AGE) clearLateVoice(m.id)
       }
 
       const open = all("media")
-        .filter(m => m.voice && !m.voice.text)
-        .sort((a, b) => a.voice!.since - b.voice!.since || a.id.localeCompare(b.id))
+        .filter(m => pendingTimestamp(m) !== undefined)
+        .sort((a, b) => (pendingTimestamp(a)! - pendingTimestamp(b)!) || a.id.localeCompare(b.id))
       if (!open.length) break
 
       const target = open[0]!
@@ -221,10 +289,12 @@ async function runLateVoice() {
         break
       }
 
-      const job = target.voice!
-      const owner = job.owner ?? (get("user", job.by)?.role === "owner" || job.by === "owner")
-      const me: Me = { id: job.by, owner, session: "" }
-      const opts = { me, project: job.project }
+      const lateJob = isLateVoice(target.voice) ? target.voice : undefined
+      const by = lateJob?.by ?? target.by
+      const project = lateJob?.project ?? target.project
+      const owner = lateJob?.owner ?? (get("user", by)?.role === "owner" || by === "owner")
+      const me: Me = { id: by, owner, session: "" }
+      const opts = { me, project }
 
       try {
         const raw = await transcribe(target.id, opts)
@@ -242,17 +312,25 @@ async function runLateVoice() {
           continue
         }
         const latest = get("media", target.id)
-        if (!latest?.voice) continue
-        if (deliverText(target.id, text)) {
-          clearLateVoice(target.id)
-        } else {
+        if (!latest) continue
+        if (isLateVoice(latest.voice)) {
+          if (deliverText(target.id, text)) {
+            lateTries.delete(target.id)
+            lateNext.delete(target.id)
+            save("media", { ...latest, words: text, voice: undefined, hearing: undefined })
+          } else {
+            lateTries.delete(target.id)
+            lateNext.delete(target.id)
+            save("media", { ...latest, words: text, hearing: undefined, voice: { ...latest.voice, text } })
+          }
+        } else if (typeof latest.hearing === "number") {
           lateTries.delete(target.id)
           lateNext.delete(target.id)
-          save("media", { ...latest, voice: { ...latest.voice, text } })
+          save("media", { ...latest, words: text, hearing: undefined })
         }
       } catch (e) {
         if (ending()) break
-        if (e instanceof VoiceBadError || (e instanceof Error && e.message === "That is no recording.")) {
+        if (e instanceof VoiceBadError || e instanceof VoiceTooBigError || (e instanceof Error && e.message === "That is no recording.")) {
           console.error("Voice later:", e.message)
           clearLateVoice(target.id)
           continue
@@ -270,7 +348,7 @@ async function runLateVoice() {
   } finally {
     lateRunning = false
     if (!ending() && !lateTimer) {
-      const more = all("media").some(m => m.voice && !m.voice.text && (lateNext.get(m.id) ?? 0) <= Date.now())
+      const more = all("media").some(m => pendingTimestamp(m) !== undefined && (lateNext.get(m.id) ?? 0) <= Date.now())
       if (more) queueMicrotask(() => wakeLateVoice())
     }
   }
@@ -279,13 +357,14 @@ async function runLateVoice() {
 // --- Addresses ---
 
 async function readBytes(r: Request, max: number): Promise<Uint8Array> {
-  if (Number(r.headers.get("content-length") ?? 0) > max) throw new VoiceTooBigError("A speech piece may be at most 700 KB.")
+  const limitLabel = max === VOICE_PIECE_MAX ? "700 KB" : `${Math.round(max / (1024 * 1024))} MB`
+  if (Number(r.headers.get("content-length") ?? 0) > max) throw new VoiceTooBigError(`A speech piece may be at most ${limitLabel}.`)
   if (!r.body) return new Uint8Array(0)
   const chunks: Uint8Array[] = []
   let total = 0
   for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) {
     total += chunk.byteLength
-    if (total > max) throw new VoiceTooBigError("A speech piece may be at most 700 KB.")
+    if (total > max) throw new VoiceTooBigError(`A speech piece may be at most ${limitLabel}.`)
     chunks.push(chunk)
   }
   const out = new Uint8Array(total)
@@ -363,13 +442,145 @@ export async function route(r: Request, url: URL, ours: boolean, longer: (second
   }
 }
 
+// --- Multi-piece browser transcription for non-WAV audio files > 25 MB (POST /media/<id>/words) ---
+
+const MAX_MEDIA_PIECES = 200
+const MEDIA_PARTS_TTL_MS = 30 * 60_000
+
+type MediaParts = {
+  of: number
+  parts: Map<number, { text: string; overlapped: boolean }>
+  at: number
+}
+const mediaParts = new Map<string, MediaParts>()
+
+function pruneMediaParts(now: number) {
+  if (mediaParts.size <= 200) return
+  for (const [k, v] of mediaParts) if (now - v.at > MEDIA_PARTS_TTL_MS) mediaParts.delete(k)
+}
+
+/** Handles `POST /media/<id>/words?n=<index>&of=<count>` for browser-cut 16 kHz mono WAV pieces. */
+export async function mediaWordsPiece(
+  r: Request,
+  url: URL,
+  mediaId: string,
+  ours: boolean,
+  longer: (seconds: number) => void,
+): Promise<Response> {
+  if (!ours) return wrong(403, "Wrong origin.")
+  const me = session(r)
+  if (!me) return wrong(401, "Sign in first.")
+  if (ending()) return Response.json({ wrong: "Ichor is restarting.", retry: 2 }, { status: 503, headers: { "retry-after": "2" } })
+  if (tooMany(`media-words ${me.id}`, me.owner ? 240 : 60)) return Response.json({ wrong: "That was too much at once. Wait a moment.", retry: 5 }, { status: 429, headers: { "retry-after": "5" } })
+
+  if (!/^\w+$/.test(mediaId)) return wrong(404, "Nothing here.")
+  const m = get("media", mediaId)
+  if (!m) return wrong(404, "Nothing here.")
+  if (m.project !== undefined ? !belongs(me, m.project) : !me.owner) return wrong(403, NOT_HERE)
+  if (m.by !== me.id) return wrong(403, "Only who sent the file can add its words.")
+  if (!m.type.startsWith("audio/")) return wrong(400, "That is no audio file.")
+
+  const q = url.searchParams
+  const nRaw = q.get("n") ?? ""
+  const ofRaw = q.get("of") ?? ""
+  if (!/^\d{1,3}$/.test(nRaw) || !/^\d{1,3}$/.test(ofRaw)) return wrong(400, "Send piece index n and count of.")
+  const n = Number(nRaw)
+  const of = Number(ofRaw)
+  if (of < 1 || of > MAX_MEDIA_PIECES) return wrong(400, `Piece count must be from 1 to ${MAX_MEDIA_PIECES}.`)
+  if (n < 0 || n >= of) return wrong(400, "Piece index is out of range.")
+  const overlapRaw = q.get("overlap") ?? "0"
+  if (overlapRaw !== "0" && overlapRaw !== "1") return wrong(400, "Bad overlap flag.")
+  const overlapped = overlapRaw === "1"
+
+  const ct = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase()
+  if (ct && !["audio/wav", "audio/wave", "audio/x-wav", "application/octet-stream"].includes(ct)) return wrong(400, "Send audio/wav.")
+
+  const now = Date.now()
+  pruneMediaParts(now)
+  let state = mediaParts.get(mediaId)
+  if (state && now - state.at > MEDIA_PARTS_TTL_MS) {
+    mediaParts.delete(mediaId)
+    state = undefined
+  }
+  if (state && state.of !== of) {
+    if (state.parts.size > 0) return wrong(400, "Piece count does not match earlier pieces.")
+    state = undefined
+  }
+  if (!state) {
+    state = { of, parts: new Map(), at: now }
+    mediaParts.set(mediaId, state)
+  }
+  state.at = now
+
+  if (m.hearing === undefined && !m.words) {
+    save("media", { ...m, hearing: now })
+  }
+
+  longer(65)
+  const bytes = await readBytes(r, MEDIA_PIECE_MAX)
+  const result = await transcribeMediaPiece(bytes, { me, n, project: m.project, signal: r.signal })
+
+  // Store piece (retries of the same index overwrite cleanly).
+  state.parts.set(n, { text: result.text, overlapped })
+  state.at = Date.now()
+
+  if (state.parts.size < of) {
+    return Response.json({ n, of, done: false, got: state.parts.size, text: result.text })
+  }
+
+  const ordered: { text: string; overlapped: boolean }[] = []
+  for (let i = 0; i < of; i++) {
+    const p = state.parts.get(i)
+    if (!p) return Response.json({ n, of, done: false, got: state.parts.size, text: result.text })
+    ordered.push(p)
+  }
+  mediaParts.delete(mediaId)
+
+  const joined = joinParts(ordered).trim()
+  const tidied = joined ? await makeRight([{ text: joined }], { me, project: m.project, signal: r.signal }).then(res => res.text, () => joined) : ""
+  const words = hide(tidied || joined).trim().slice(0, 20_000)
+
+  const latest = get("media", mediaId)
+  if (latest) {
+    save("media", { ...latest, ...(words ? { words } : {}), hearing: undefined })
+  }
+  return Response.json({ n, of, done: true, got: of, text: result.text, words })
+}
+
 /** A recording that was sent as a file: `later` means that the page asks for its text when it can be had. */
 export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<Response> {
   if (mode === "done") return Response.json(file)
   if (mode === "later") { scheduleLateVoice(file, { me, project }); return Response.json(file) }
-  // The recording is kept, whether or not the speech service can read it.
-  const heard = await transcribe(file.id, { me, project }).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
-  return Response.json({ ...file, text: heard })
+  // Non-WAV audio files over 25 MB are transcribed via browser-made WAV pieces at POST /media/<id>/words.
+  if (file.size > PROXY_MAX_BYTES && file.type !== "audio/wav") {
+    return Response.json(file)
+  }
+  // Mark hearing while transcribing so starting()/agent() can wait if needed and restarts pick it up.
+  activeForeground.add(file.id)
+  const startAt = Date.now()
+  save("media", { ...(get("media", file.id) ?? file), hearing: startAt })
+  try {
+    const heard = await transcribe(file.id, { me, project })
+    const cleanWords = hide(heard).trim().slice(0, 20_000)
+    const latest = get("media", file.id) ?? file
+    const saved = save("media", {
+      ...latest,
+      ...(cleanWords ? { words: cleanWords } : {}),
+      hearing: undefined,
+    }) as Media
+    return Response.json({ ...saved, text: cleanWords || undefined })
+  } catch (e) {
+    if (e instanceof VoiceRetryError) {
+      scheduleLateVoice(get("media", file.id) ?? file, { me, project })
+      return Response.json(file)
+    }
+    const latest = get("media", file.id)
+    if (latest && latest.hearing !== undefined) save("media", { ...latest, hearing: undefined })
+    console.error("Voice:", e instanceof Error ? e.message : e)
+    return Response.json(file)
+  } finally {
+    activeForeground.delete(file.id)
+  }
 }
 
 /** What the page is told when something of this went wrong. */

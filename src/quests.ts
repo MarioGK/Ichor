@@ -15,7 +15,7 @@ import { homeTick, recordPlan } from "./home.ts"
 import { alike, brief, cleanPath, delivered, heroFor, known, knows, overlap, rested, setField, speak, tavernFor, touches } from "./leaders.ts"
 import { canRun } from "./catalog.ts"
 import { decideLine, type LineQuest } from "./line.ts"
-import { bringFiles } from "./files.ts"
+import { bringFiles, bringFilesWithSound, type BringSoundOptions } from "./files.ts"
 import { allow, clearLimits, LIMIT, limitHit, noServer, pick, spent, type Wait } from "./models.ts"
 import { angelRoom, pictures, taskRoom } from "./proof.ts"
 import { doubleOf, SURE, touched } from "./near.ts"
@@ -34,7 +34,7 @@ import { all, get, newId, remove, save } from "./store.ts"
 import { clearQuestHelp, formatOwnerAnswer, onQuestStuck, OVERRIDE_LINE, recordLostTasks, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { blame, bestOwner, halves, JOIN_ALL, readJoin, type Joined, type Owner } from "./together.ts"
-import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
+import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier, Went } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 
 export { git, type Git } from "./git.ts"
@@ -108,10 +108,14 @@ export type Kept = Quest & {
   alone?: boolean
   /** True once the current Leader was told once that files from another open quest cannot be waited for. */
   absentAsked?: boolean
+  /** True after a non-limit failed sound turn so the next try uses words. */
+  soundFailed?: { leader?: boolean; judge?: boolean }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & {
+  /** True after a non-limit failed sound turn so the next try uses words. */
+  soundFailed?: boolean
   /** It was given to another agent once because it took too long. */
   slow?: boolean
   /** Goes on in the thread of the part that it repairs, while others repair other failures. */
@@ -439,13 +443,19 @@ export async function patient(r: KeptRun, pause = true): Promise<Seen> {
   return look
 }
 
+export type TellPayload = string | { text: string; sound?: t3.SoundSendOptions; went?: Went[] }
+
 /** Writes into a thread that runs or ran, one message after the other. `keep` stores the run before anybody looks again. */
-export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: KeptRun) => void): Promise<void> {
+export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void): Promise<void> {
   const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const before = await t3.look(r)
-    await t3.send(r, await text())
+    const payload = await text()
+    const msg = typeof payload === "string" ? payload : payload.text
+    const sound = typeof payload === "string" ? undefined : payload.sound
+    const went = typeof payload === "string" ? undefined : payload.went
+    await t3.send(r, msg, undefined, sound)
     looks.delete(r.thread)
-    keep({ ...r, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined, seenCount: before.runCount } as KeptRun)
+    keep({ ...r, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined, seenCount: before.runCount, ...(went?.length ? { went: [...went] } : {}) } as KeptRun)
   })
   sending.set(r.thread, next)
   return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })
@@ -461,6 +471,11 @@ const serverOf = (r: Run): Server | undefined => get("server", r.server)
 /** Puts the files of a message on a server, and says where. Agents have no key to fetch them themselves. */
 export async function bring(s: Server | undefined, ids: string[] | undefined): Promise<string> {
   return bringFiles(s, ids)
+}
+
+/** Puts files on a server and routes audio files as sound or words for the target model. */
+export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions) {
+  return bringFilesWithSound(s, ids, opts)
 }
 
 const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>) =>
@@ -479,7 +494,7 @@ async function bringHistory(s: Server, q: Quest): Promise<string> {
 }
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
-export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; instead?: Partial<Record<Tier, string>>; n?: number; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
+export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; instead?: Partial<Record<Tier, string>>; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const q = quest ? get("quest", quest) : undefined
   const m = pickFor(p, tier, q, x.model, x.instead)
@@ -488,16 +503,25 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
   if (quest) stepEvent(quest, "start", x.n)
-  const files = await bring(s, x.media)
+  const brought = x.media?.length
+    ? await bringWithSound(s, x.media, { model: m.model, noteText: x.noteText, forceWords: x.forceWords })
+    : undefined
+  const files = brought ? brought.text : ""
   const extra = await x.extra?.(s)
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
+  const soundOpt: t3.SoundSendOptions | undefined = brought?.attachments.length
+    ? {
+        attachments: brought.attachments,
+        buildFallback: async () => x.message(await brought.buildFallbackText(), extra),
+      }
+    : undefined
   try {
-    const r = await t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: m.model, message: x.message(files, extra) })
+    const r = await t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: m.model, message: x.message(files, extra), sound: soundOpt })
     if (get("project", p.id)?.archived) {
       await halt(r)
       return { wait: "This workspace is archived." }
     }
-    return { ...r, here }
+    return { ...r, here, ...(brought?.went.length ? { went: [...brought.went] } : {}) }
   } catch (e) {
     if (!LIMIT.test(message(e))) throw e
     spent(m.model, message(e))
@@ -642,7 +666,15 @@ function noteAhead(q: Quest, subject: string) {
 
 /** Writes the added words into the threads that work on the quest now. */
 function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => void) {
-  tellRun(r, async () => prompts.steer(text, await bring(serverOf(r), q.media)), keep)
+  tellRun(r, async () => {
+    if (!q.media?.length) return prompts.steer(text, "")
+    const brought = await bringWithSound(serverOf(r), q.media, { model: r.model, noteText: text })
+    return {
+      text: prompts.steer(text, brought.text),
+      went: brought.went,
+      ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => prompts.steer(text, await brought.buildFallbackText()) } } : {}),
+    }
+  }, keep)
     .catch(e => console.error(`Quest ${q.n}: a thread did not get the message:`, message(e)))
 }
 const keepTask = (id: string) => (r: Run) => {
@@ -1207,12 +1239,13 @@ function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: stri
   const tries = (q.tries ?? 0) + 1
   const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`
   const lost: Event = { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why }
-  if (tries < TRIES) move(q, { [tier]: undefined, ...clearAsked, tries, why }, lost)
+  const soundFailed = r.went?.some(w => w.way === "sound") ? { ...q.soundFailed, [tier]: true } : q.soundFailed
+  if (tries < TRIES) move(q, { [tier]: undefined, ...clearAsked, ...(soundFailed && { soundFailed }), tries, why }, lost)
   else stuck(
     q,
     tier === "leader" && q.replanned ? `No new plan came (${why}). Tried before: ${q.replanned.slice(0, 900)}` : why,
     tier === "leader" && q.replanned ? "plans" : "answer",
-    { [tier]: over(r, l.link), ...clearAsked, tries: 0 },
+    { [tier]: over(r, l.link), ...clearAsked, ...(soundFailed && { soundFailed }), tries: 0 },
     lost,
   )
 }
@@ -1485,7 +1518,7 @@ fi`
     const base = keepBranch ? `origin/${B}` : `origin/${p.branch}`
     const startAt = highestTask(q, existing) + 1
     const remembered = known(p, q, { leader: hero, godOnly: true })
-    const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead,
+    const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead, noteText: (q.words ?? []).join("\n"), forceWords: !!q.soundFailed?.leader,
       message: files => keepBranch
         ? prompts.replan(p, q, { brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt })
         : prompts.leader(p, q, { on: buildOnBlockers(q), brief: brief(hero, q), remembered, tavern: tavernFor(p, q), files }) })
@@ -1821,12 +1854,18 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
       const byIchor = !!t.retryProof
       stepEvent(q, "start", t.n)
       await tellRun(r, async () => {
-        const media = addedWords?.length ? await bring(s, q.media) : ""
-        return merge
+        const formatRedo = (media: string) => merge
           ? prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
+        if (!addedWords?.length || !q.media?.length) return formatRedo("")
+        const brought = await bringWithSound(s, q.media, { model: r.model, noteText: addedWords.join("\n"), forceWords: !!t.soundFailed })
+        return {
+          text: formatRedo(brought.text),
+          went: brought.went,
+          ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => formatRedo(await brought.buildFallbackText()) } } : {}),
+        }
       }, nextRun => {
         sent = nextRun
         const cur = get("task", t.id) as KeptTask | undefined
@@ -2040,7 +2079,7 @@ async function taskStep(questId: string, id: string) {
     const had = q.words?.length ?? 0
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? q.words?.slice(cur.wordsAt ?? q.words.length) : undefined
-    const r = await agent(p, "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, model: cur.model, instead: q.instead, n: cur.n,
+    const r = await agent(p, "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, model: cur.model, instead: q.instead, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })
@@ -2105,7 +2144,8 @@ async function taskStep(questId: string, id: string) {
     const tried = [...(now.tried ?? []), clean(why, 10_000)]
     // Whoever wrote it says that the plan's own command is wrong: only a new plan can change that, so no second try is lost.
     const state = now.tries < TASK_TRIES && !(now.together && now.tested && saidNo) ? "waiting" : "stuck"
-    save("task", { ...now, run: done, why, tried, state, parked: undefined, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
+    const soundFailed = now.soundFailed || !!done.went?.some(w => w.way === "sound")
+    save("task", { ...now, run: done, why, tried, state, ...(soundFailed && { soundFailed: true }), parked: undefined, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: now.n, server: done.server, model: done.model, cause, why })
   }
   const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown }>(l.text) : undefined
@@ -2492,7 +2532,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     const beforeJudge = fresh(cur)
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
-    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, instead: beforeJudge.instead,
+    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, instead: beforeJudge.instead, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
       message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed }) })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
