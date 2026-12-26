@@ -29,12 +29,14 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
+import { pickFirst } from "../../first.ts"
 import { overAt } from "../../clock.ts"
 import { sortsThroughGod } from "../../additions.ts"
 import { noticeOf } from "../../notice.ts"
 import { hide } from "../../secret.ts"
 import {
   badge,
+  canBeFirst,
   eta,
   needsYou,
   say,
@@ -74,7 +76,7 @@ import { LimitModels } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
-import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
+import { canOrderSmall, shortModel } from "../promises.tsx"
 import { questAdditions, type QuestAddition } from "../quest.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
@@ -86,6 +88,7 @@ import {
   Button,
   CountUp,
   Empty,
+  FirstMark,
   formatMs,
   formatSince,
   Glyph,
@@ -349,7 +352,45 @@ export type WaitChainGroup =
       quest: Quest
     }
 
-export function buildChainGroups(waitingQuests: readonly Quest[], allQuests: readonly Quest[]): WaitChainGroup[] {
+function resolveActiveFirst(allQuests?: readonly Quest[], archived?: ReadonlySet<string>): Quest | undefined {
+  return allQuests?.length ? pickFirst(allQuests, archived ? { archived } : undefined) : undefined
+}
+
+function isFirstActive(q: Quest, owner: boolean, activeFirst?: Quest, allQuests?: readonly Quest[]): boolean {
+  if (!owner || !q.first || over(q)) return false
+  if (allQuests?.length && allQuests.some(x => x.id === q.id)) return activeFirst?.id === q.id
+  return true
+}
+
+function isMovedUpActive(q: Quest, owner: boolean, activeFirst?: Quest, allQuests?: readonly Quest[]): boolean {
+  if (!owner || q.firstFor === undefined || q.first || over(q)) return false
+  if (activeFirst && allQuests?.some(x => x.id === q.id)) {
+    return activeFirst.project === q.project && activeFirst.n === q.firstFor
+  }
+  return true
+}
+
+function waitingPriority(q: Quest, owner: boolean, activeFirst?: Quest, allQuests?: readonly Quest[]): number {
+  if (isFirstActive(q, owner, activeFirst, allQuests)) return 0
+  if (isMovedUpActive(q, owner, activeFirst, allQuests)) return 1
+  return 2
+}
+
+function compareWaiting(a: Quest, b: Quest, owner: boolean, activeFirst?: Quest, allQuests?: readonly Quest[]): number {
+  const pa = waitingPriority(a, owner, activeFirst, allQuests)
+  const pb = waitingPriority(b, owner, activeFirst, allQuests)
+  if (pa !== pb) return pa - pb
+  if (pa === 1) return (a.n ?? 0) - (b.n ?? 0)
+  return (b.n ?? 0) - (a.n ?? 0)
+}
+
+export function buildChainGroups(
+  waitingQuests: readonly Quest[],
+  allQuests: readonly Quest[],
+  opts?: { owner?: boolean; archived?: ReadonlySet<string> },
+): WaitChainGroup[] {
+  const owner = opts?.owner ?? true
+  const activeFirst = owner ? resolveActiveFirst(allQuests, opts?.archived) : undefined
   const byN = new Map<number, Quest>()
   for (const q of allQuests) {
     if (q.n !== undefined) byN.set(q.n, q)
@@ -376,26 +417,56 @@ export function buildChainGroups(waitingQuests: readonly Quest[], allQuests: rea
     for (const other of effective.slice(1)) bucket.extras.add(other)
   }
 
-  const out: WaitChainGroup[] = []
-  const sortedChains = [...chains.entries()].sort((a, b) => b[1].quests.length - a[1].quests.length || a[0] - b[0])
-  for (const [blockerN, bucket] of sortedChains) {
+  type RankedGroup = { group: WaitChainGroup; rank: number; movedN: number; size: number; keyN: number }
+  const ranked: RankedGroup[] = []
+
+  for (const [blockerN, bucket] of chains.entries()) {
     if (bucket.quests.length >= 2) {
-      out.push({
-        kind: "chain",
-        key: `chain:${blockerN}`,
-        blockerN,
-        blockerQuest: byN.get(blockerN),
-        extraBlockers: [...bucket.extras].sort((a, b) => a - b),
-        quests: bucket.quests,
+      const ordered = [...bucket.quests].sort((a, b) => compareWaiting(a, b, owner, activeFirst, allQuests))
+      const hasFirst = ordered.some(q => isFirstActive(q, owner, activeFirst, allQuests))
+      const movedNums = ordered
+        .filter(q => isMovedUpActive(q, owner, activeFirst, allQuests))
+        .map(q => q.n ?? Number.MAX_SAFE_INTEGER)
+      const rank = hasFirst ? 0 : movedNums.length > 0 ? 1 : 2
+      ranked.push({
+        group: {
+          kind: "chain",
+          key: `chain:${blockerN}`,
+          blockerN,
+          blockerQuest: byN.get(blockerN),
+          extraBlockers: [...bucket.extras].sort((a, b) => a - b),
+          quests: ordered,
+        },
+        rank,
+        movedN: movedNums.length ? Math.min(...movedNums) : Number.MAX_SAFE_INTEGER,
+        size: ordered.length,
+        keyN: blockerN,
       })
     } else {
       singles.push(bucket.quests[0]!)
     }
   }
+
   for (const q of singles) {
-    out.push({ kind: "single", key: `wait:${q.id}`, quest: q })
+    const prio = waitingPriority(q, owner, activeFirst, allQuests)
+    const rank = prio === 0 ? 0 : prio === 1 ? 1 : 3
+    ranked.push({
+      group: { kind: "single", key: `wait:${q.id}`, quest: q },
+      rank,
+      movedN: q.n ?? Number.MAX_SAFE_INTEGER,
+      size: 1,
+      keyN: q.n ?? 0,
+    })
   }
-  return out
+
+  ranked.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank
+    if (a.rank === 1) return a.movedN - b.movedN
+    if (a.rank === 2) return b.size - a.size || a.keyN - b.keyN
+    return b.keyN - a.keyN
+  })
+
+  return ranked.map(r => r.group)
 }
 
 export function splitDoneQuests(doneQuests: readonly Quest[], now: number): { todayWins: Quest[]; olderDone: Quest[] } {
@@ -968,7 +1039,7 @@ const RunningPartySummary = memo(function RunningPartySummary({
   ].filter(Boolean)
   // Keep compact status crisp when badge already shows With the Angel / Planning / Going live
   const compactNow = statusNow
-    .replace(/^(?:An Angel|A Judge) is trying the whole quest(?: \(round \d+\))?\.?$/i, "Trial in progress")
+    .replace(/^(?:The Angel|An Angel|A Judge) is trying the whole quest(?: \(round \d+\))?\.?$/i, "Trial in progress")
     .replace(/^A Leader is writing the plan\.?$/i, "Writing plan")
     .replace(/^The work is added and the live site is updating\.?$/i, "Updating live site")
   const tip = workers.length
@@ -1070,12 +1141,14 @@ function GoLiveAdditions({ q, pending }: { q: Quest; pending: readonly string[] 
 
 function CardActionRow({
   q,
+  tasks,
   status,
   full,
   tell,
   hidePrimary,
 }: {
   q: Quest
+  tasks: readonly Task[]
   status: Status
   full?: boolean
   tell: (what: string, text?: string) => boolean
@@ -1100,8 +1173,7 @@ function CardActionRow({
   const hasModelPicker = can(q, "model") && !!q.wants && !over(q)
   const act = status.act
 
-  const canOrders = q.state !== "delivered" && (full || canOrderSmall(q))
-  const showAnyway = canOrders && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
+  const canOrders = q.state !== "delivered" && (full || canOrderSmall(q, tasks))
   const showResume = canOrders && can(q, "resume") && q.state === "paused" && mainAction !== "resume" && full
   const showAgain = canOrders && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped" && !q.undo))
   const changes = canOrders && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
@@ -1112,7 +1184,7 @@ function CardActionRow({
   const voice = useQuestVoice(q, write, setWrite, changes, !!adds)
 
   const showMainHere = !!act && !hidePrimary
-  const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
+  const hasAny = showMainHere || hasModelPicker || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasAny && !write && !additions.length) return voice.offers
 
   const send = () => {
@@ -1132,17 +1204,12 @@ function CardActionRow({
       {hasAny && <div className="gb-actions" data-needs={status.needs || undefined}>
         {showMainHere && (
           <Button
-            kind={status.needs ? "you" : "main"}
+            kind={status.needs ? "you" : act.what === "first" ? "quiet" : "main"}
             data-main-button=""
             tip={status.next}
             onClick={() => tell(act.what, act.text)}
           >
             {act.label}
-          </Button>
-        )}
-        {showAnyway && (
-          <Button kind="quiet" size="sm" onClick={() => tell("anyway")}>
-            Start anyway
           </Button>
         )}
         {showResume && (
@@ -1346,9 +1413,20 @@ export const QuestCardView = memo(function QuestCardView({
     rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
   }, [expanded])
 
+  const activeFirst = useMemo(
+    () => (canAct ? resolveActiveFirst(allQuests) : undefined),
+    [canAct, allQuests],
+  )
+  const isFirst = isFirstActive(q, canAct, activeFirst, allQuests)
+  const isMovedUp = isMovedUpActive(q, canAct, activeFirst, allQuests)
+  const effectiveQ = useMemo(
+    () => ((q.first && !isFirst) || (q.firstFor !== undefined && !isMovedUp) ? { ...q, first: undefined, firstFor: undefined } : q),
+    [q, isFirst, isMovedUp],
+  )
+
   const { glance, status, qSteps, parts } = useMemo(
     () =>
-      questToGlance(q, tasks, {
+      questToGlance(effectiveQ, tasks, {
         hero,
         project,
         allQuests,
@@ -1360,7 +1438,7 @@ export const QuestCardView = memo(function QuestCardView({
         locked,
         now: refNow,
       }),
-    [q, tasks, hero, project, allQuests, servers, modelProp, usualMap, titleOf, owner, locked, refNow],
+    [effectiveQ, tasks, hero, project, allQuests, servers, modelProp, usualMap, titleOf, owner, locked, refNow],
   )
 
   const questEta = useMemo(
@@ -1404,6 +1482,7 @@ export const QuestCardView = memo(function QuestCardView({
     <>
       <div className="gb-row-head">
         {q.n !== undefined && <span className="gb-qnum">#{q.n}</span>}
+        {isFirst && <FirstMark />}
         <span className="gb-row-title">{q.title}</span>
       </div>
 
@@ -1431,6 +1510,8 @@ export const QuestCardView = memo(function QuestCardView({
       data-group={status.group}
       data-row={rowKind}
       data-needs={showNeeds || undefined}
+      data-first={isFirst || undefined}
+      data-moved-up={isMovedUp || undefined}
       data-help={helpView}
       data-full={full || undefined}
       data-chosen={chosen || undefined}
@@ -1474,7 +1555,7 @@ export const QuestCardView = memo(function QuestCardView({
         <div className="gb-row-act">
           {showPrimaryOnRow ? (
             <Button
-              kind={showNeeds ? "you" : "main"}
+              kind={showNeeds ? "you" : primaryAct.what === "first" ? "quiet" : "main"}
               size="sm"
               data-main-button=""
               tip={isPushAsk ? pushMainTip : status.next}
@@ -1602,7 +1683,8 @@ export const QuestCardView = memo(function QuestCardView({
 
           {canAct && !isPushAsk && (
             <CardActionRow
-              q={q}
+              q={effectiveQ}
+              tasks={tasks}
               status={status}
               full={full}
               tell={tell}
@@ -1704,6 +1786,11 @@ export const QuestCard = memo(function QuestCard({
 
 const ChainPlate = memo(function ChainPlate({
   chain,
+  allQuests,
+  tasksByQuest,
+  statusById,
+  projectById,
+  activeFirst,
   owner,
   locked,
   chosen,
@@ -1713,6 +1800,11 @@ const ChainPlate = memo(function ChainPlate({
   onSelect,
 }: {
   chain: Extract<WaitChainGroup, { kind: "chain" }>
+  allQuests: readonly Quest[]
+  tasksByQuest: ReadonlyMap<string, Task[]>
+  statusById: ReadonlyMap<string, Status>
+  projectById?: ReadonlyMap<string, Project>
+  activeFirst?: Quest
   owner: boolean
   locked?: boolean
   chosen: string
@@ -1724,7 +1816,15 @@ const ChainPlate = memo(function ChainPlate({
   const containsFocus = chain.quests.some(q => q.id === chosen || q.id === selectedId)
   const [expanded, setExpanded] = useState(() => !!(forceExpand || containsFocus))
   const isOpen = expanded || forceExpand || containsFocus
-  const shown = isOpen ? chain.quests : chain.quests.slice(0, CHAIN_PREVIEW)
+  const priorityCount = owner
+    ? chain.quests.filter(q => {
+        const qLocked = !!(locked || projectById?.get(q.project)?.archived)
+        const canAct = owner && !qLocked
+        return isFirstActive(q, canAct, activeFirst, allQuests) || isMovedUpActive(q, canAct, activeFirst, allQuests)
+      }).length
+    : 0
+  const previewCount = Math.max(CHAIN_PREVIEW, priorityCount)
+  const shown = isOpen ? chain.quests : chain.quests.slice(0, previewCount)
   const hiddenCount = Math.max(0, chain.quests.length - shown.length)
   const bq = chain.blockerQuest
   const blockerHref = owner && bq ? `#${questPath(bq)}` : undefined
@@ -1768,7 +1868,7 @@ const ChainPlate = memo(function ChainPlate({
             </p>
           )}
         </div>
-        {chain.quests.length > CHAIN_PREVIEW && (
+        {chain.quests.length > previewCount && (
           <Button
             kind="quiet"
             size="sm"
@@ -1784,6 +1884,16 @@ const ChainPlate = memo(function ChainPlate({
         {shown.map(q => {
           const href = `#${questPath(q)}`
           const isSel = q.id === selectedId || q.id === chosen
+          const qLocked = !!(locked || projectById?.get(q.project)?.archived)
+          const qCanAct = owner && !qLocked
+          const isFirst = isFirstActive(q, qCanAct, activeFirst, allQuests)
+          const isMovedUp = isMovedUpActive(q, qCanAct, activeFirst, allQuests)
+          const qTasks = tasksByQuest.get(q.id) ?? []
+          const effectiveQ = (q.first && !isFirst) || (q.firstFor !== undefined && !isMovedUp)
+            ? { ...q, first: undefined, firstFor: undefined }
+            : q
+          const canFirst = qCanAct && canBeFirst(effectiveQ, qTasks, { guest: !owner, archived: qLocked })
+          const st = statusById.get(q.id)
           const extraForRow = (q.behind ?? []).filter(n => !chainSet.has(n))
           return (
             <div
@@ -1792,6 +1902,8 @@ const ChainPlate = memo(function ChainPlate({
               data-quest={q.id}
               data-state={q.state}
               data-group="wait"
+              data-first={isFirst || undefined}
+              data-moved-up={isMovedUp || undefined}
               data-selected={isSel || undefined}
               onClick={e => {
                 if ((e.target as Element)?.closest("button, a")) return
@@ -1801,23 +1913,26 @@ const ChainPlate = memo(function ChainPlate({
               <div className="gb-wait-row-body">
                 <div className="gb-wait-row-title">
                   <span className="gb-qnum">#{q.n}</span>
+                  {isFirst && <FirstMark />}
                   {owner ? <a href={href}>{q.title}</a> : <span>{q.title}</span>}
                 </div>
-                {extraForRow.length > 0 && (
+                {(isFirst || isMovedUp) && st ? (
+                  <span className="gb-wait-row-sub gb-wait-row-first">{angelWords(st.now)}</span>
+                ) : extraForRow.length > 0 ? (
                   <span className="gb-wait-row-sub">
                     Also waits for {extraForRow.map(n => `#${n}`).join(", ")}
                   </span>
-                )}
+                ) : null}
               </div>
-              {owner && !locked && isBehind(q) && (
+              {canFirst && (
                 <div className="gb-wait-row-acts">
                   <Button
                     kind="quiet"
                     size="sm"
-                    tip="Start building now without waiting for the blocker quest."
-                    onClick={() => tell(q.id, "anyway")}
+                    tip="Move this quest and what it waits for to the front of the line."
+                    onClick={() => tell(q.id, "first")}
                   >
-                    Start anyway
+                    This one first
                   </Button>
                 </div>
               )}
@@ -2092,7 +2207,7 @@ export const QuestsView = memo(function QuestsView({
       const qTasks = tasksByQuest.get(q.id) ?? []
       const doneT = qTasks.filter(t => t.state === "done").length
       const runT = qTasks.filter(t => t.state === "running").length
-      const fp = `${q.state}|${q.round}|${doneT}/${qTasks.length}|${runT}|${q.wants?.model ?? ""}|${q.anyway ? 1 : 0}`
+      const fp = `${q.state}|${q.round}|${doneT}/${qTasks.length}|${runT}|${q.wants?.model ?? ""}|${q.anyway ? 1 : 0}|${q.first?.at ?? 0}|${q.firstFor ?? 0}`
       next.set(q.id, { state: q.state, doneTasks: doneT, fp })
       const prev = prevStateRef.current.get(q.id)
       if (!prev) continue
@@ -2155,6 +2270,18 @@ export const QuestsView = memo(function QuestsView({
     [guest, isOwnerHere, suggestions],
   )
 
+  const archivedProjects = useMemo(() => {
+    const s = new Set<string>()
+    for (const p of projectById.values()) if (p.archived) s.add(p.id)
+    return s
+  }, [projectById])
+
+  const questPool = allQuests ?? quests
+  const activeFirst = useMemo(
+    () => (owner ? resolveActiveFirst(questPool, archivedProjects) : undefined),
+    [owner, questPool, archivedProjects],
+  )
+
   const allCounts = useMemo(() => {
     if (countsProp) return countsProp
     const projList = projects ?? (project ? [project] : [])
@@ -2205,7 +2332,13 @@ export const QuestsView = memo(function QuestsView({
     for (const q of quests) {
       const p = projectById.get(q.project)
       const tMap = titleByProject.get(q.project)
-      const st = say(q, tasksByQuest.get(q.id) ?? [], {
+      const canAct = owner && !p?.archived
+      const qFirst = isFirstActive(q, canAct, activeFirst, questPool)
+      const qMoved = isMovedUpActive(q, canAct, activeFirst, questPool)
+      const effQ = (q.first && !qFirst) || (q.firstFor !== undefined && !qMoved)
+        ? { ...q, first: undefined, firstFor: undefined }
+        : q
+      const st = say(effQ, tasksByQuest.get(q.id) ?? [], {
         guest: !!guest,
         ask: p ? p.push === "ask" : undefined,
         live: !!p?.live,
@@ -2220,10 +2353,10 @@ export const QuestsView = memo(function QuestsView({
     }
     buckets.you.sort(latest)
     buckets.run.sort(latest)
-    buckets.wait.sort(latest)
+    buckets.wait.sort((a, b) => compareWaiting(a, b, owner, activeFirst, questPool))
     buckets.done.sort(doneNewest)
     return { buckets, statusById, groupById }
-  }, [quests, projectById, titleByProject, tasksByQuest, guest, overrideNow, allCounts.questGroup])
+  }, [quests, projectById, titleByProject, tasksByQuest, guest, owner, activeFirst, questPool, overrideNow, allCounts.questGroup])
 
   const telemetry = useMemo(() => {
     if (guest) return undefined
@@ -2305,13 +2438,13 @@ export const QuestsView = memo(function QuestsView({
   useGlide(deckRef, groupOf)
 
   const waitGroups = useMemo(
-    () => buildChainGroups(filtered.wait, allQuests ?? quests),
-    [filtered.wait, allQuests, quests],
+    () => buildChainGroups(filtered.wait, questPool, { owner, archived: archivedProjects }),
+    [filtered.wait, questPool, owner, archivedProjects],
   )
 
   const allWaitGroups = useMemo(
-    () => buildChainGroups(allGrouped.buckets.wait, allQuests ?? quests),
-    [allGrouped.buckets.wait, allQuests, quests],
+    () => buildChainGroups(allGrouped.buckets.wait, questPool, { owner, archived: archivedProjects }),
+    [allGrouped.buckets.wait, questPool, owner, archivedProjects],
   )
 
   const { todayWins, olderDone } = useMemo(
@@ -2781,6 +2914,11 @@ export const QuestsView = memo(function QuestsView({
                         <ChainPlate
                           key={item.key}
                           chain={item}
+                          allQuests={questPool}
+                          tasksByQuest={tasksByQuest}
+                          statusById={allGrouped.statusById}
+                          projectById={projectById}
+                          activeFirst={activeFirst}
                           owner={owner}
                           locked={!!project?.archived}
                          
