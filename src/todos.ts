@@ -114,6 +114,38 @@ export function emitTodoLine(projectId: string, items: readonly TodoLine[], now 
 
 // --- Wake notes ---
 
+// Only an absent record gets the existing missing-target reminder. A foreign ID must stay inert.
+function localQuest(projectId: string, questId: string): Quest | null | undefined {
+  const q = get("quest", questId)
+  return q && q.project !== projectId ? null : q
+}
+
+function targetId(t: Todo) {
+  return t.when && ("with" in t.when ? t.when.with : "after" in t.when ? t.when.after : undefined)
+}
+
+function validSchedule(t: Todo): boolean {
+  const id = targetId(t)
+  if (id && localQuest(t.project, id) === null) return false
+  const d = t.due
+  if (!d) return true
+  if (d.why !== "live" && d.why !== "stopped") return !d.quest && !id
+  if (!d.quest || (t.when && id !== d.quest)) return false
+  const q = localQuest(t.project, d.quest)
+  if (d.why === "live") return q?.state === "delivered" && !(t.when && "with" in t.when)
+  return q?.state === "stopped" || (q === undefined && id === d.quest)
+}
+
+function localMessage(projectId: string, m: Message): boolean {
+  return m.project === projectId && (!m.quest || !!localQuest(projectId, m.quest))
+    && (!m.became?.quest || !!localQuest(projectId, m.became.quest))
+    && !m.became?.also?.some(a => !localQuest(projectId, a.quest))
+}
+
+function matchesWake(t: Todo, m: Message, why: TodoDueWhy): boolean {
+  return m.from === "you" && m.todo?.id === t.id && m.todo.why === why && localMessage(t.project, m)
+}
+
 function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
   const reason = why === "now" ? "due now"
     : why === "time" ? "time reached"
@@ -121,7 +153,7 @@ function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
     : why === "stopped" ? (quest ? `${questName(quest)} was stopped` : "the quest it depended on was stopped or is gone")
     : "open for 3 days without a date — do it, keep it, or drop it"
   const orig = t.from ? get("message", t.from) : undefined
-  const fromSnippet = orig?.text ? oneLine(orig.text).slice(0, 200) : ""
+  const fromSnippet = orig?.text && localMessage(t.project, orig) ? oneLine(orig.text).slice(0, 200) : ""
   const lines = [
     `To-do [${todoTag(t.id)}]: ${t.text}`,
     `Why now: ${reason}.`,
@@ -152,7 +184,7 @@ export function closeTodoWakeNotes(
   for (const id of noteIds) {
     if (id === keepNoteId) continue
     const m = get("message", id)
-    if (!m || m.note !== "open") continue
+    if (!t || !m || m.note !== "open" || m.todo?.id !== t.id || !localMessage(t.project, m)) continue
     save("message", { ...m, note: "done", state: undefined, became: { kind, why } })
   }
 }
@@ -170,17 +202,18 @@ export function settleClosedTodoWake(
   const cur = get("todo", t.id)
   if (!cur || cur.state !== "open") return undefined
   if (opts.explicit) return undefined
-  if (cur.due?.note !== wakeMsg.id) return undefined
+  if (cur.project !== p.id || cur.due?.note !== wakeMsg.id || wakeMsg.note !== "done"
+    || !validSchedule(cur) || !matchesWake(cur, wakeMsg, cur.due.why)) return undefined
   if (opts.turnStarted !== undefined && cur.touched !== undefined && cur.touched > opts.turnStarted) return undefined
 
   const became = wakeMsg.became
-  const why = wakeMsg.todo?.why ?? cur.due.why
+  const why = cur.due.why
+  const id = became?.quest ?? wakeMsg.quest
+  const q = id ? localQuest(cur.project, id) : undefined
 
   if (cur.pickup) {
-    const id = became?.quest ?? wakeMsg.quest
-    const q = id ? get("quest", id) : undefined
     const settled = { ...cur, pickup: undefined, due: undefined, changed: opts.now }
-    if (q && q.project === cur.project && q.state !== "stopped"
+    if (q && q.state !== "stopped"
       && (became?.kind === "quest" || became?.kind === "same" || became?.kind === "steer")) {
       save("todo", { ...settled, when: { with: q.id } })
       return { what: "changed", text: cur.text }
@@ -191,9 +224,8 @@ export function settleClosedTodoWake(
   }
 
   if (became?.kind === "quest") {
-    const qid = became.quest ?? wakeMsg.quest
-    if (qid && get("quest", qid)) {
-      save("todo", { ...cur, when: { with: qid }, due: undefined, changed: opts.now })
+    if (q) {
+      save("todo", { ...cur, when: { with: q.id }, due: undefined, changed: opts.now })
       return { what: "changed", text: cur.text }
     }
     save("todo", { ...cur, when: undefined, due: undefined, changed: opts.now })
@@ -201,15 +233,14 @@ export function settleClosedTodoWake(
   }
 
   if (became?.kind === "steer") {
-    const qid = became.quest ?? wakeMsg.quest
-    const q = qid ? get("quest", qid) : undefined
+    if (!q) return undefined
     save("todo", {
       ...cur,
       state: "done",
       due: undefined,
       ended: opts.now,
       changed: opts.now,
-      closed: q ? `Steered quest ${q.n}` : "Handled in chat",
+      closed: `Steered quest ${q.n}`,
     })
     return { what: "done", text: cur.text }
   }
@@ -229,8 +260,9 @@ export function settleClosedTodoWake(
   if (became?.kind === "answer") {
     let asks = opts.asks
     let doubtful = false
-    if (asks === undefined && opts.fromScan) {
-      const reply = all("message").find(r => r.project === p.id && r.from === "god" && r.id.startsWith(`reply-${wakeMsg.id}-`))
+    if (became.replyId || (asks === undefined && opts.fromScan)) {
+      const reply = all("message").find(r => r.from === "god" && r.id.startsWith(`reply-${wakeMsg.id}-`)
+        && (!became.replyId || r.id === became.replyId) && localMessage(p.id, r))
       if (!reply) doubtful = true
       else asks = reply.asks === true
     }
@@ -264,9 +296,10 @@ function makeDueAndWake(
   now: number,
   quest?: Quest,
   questId?: string,
-): { wake: Message; created: boolean } {
+): { wake: Message; created: boolean } | undefined {
   const msgId = todoWakeId(t.id, occasion)
-  const existed = !!get("message", msgId)
+  const existed = get("message", msgId)
+  if (existed && !matchesWake(t, existed, why)) return undefined
   const wakeText = buildWakeText(t, why, quest)
   const msg = wish(p, { id: msgId, text: wakeText, todo: { id: t.id, why }, at: now })
   const order = t.due || t.pickup ? t.order : lowestOpenOrder(p.id, t.id) - 1
@@ -308,9 +341,11 @@ export function todosDue(now = todoClock.now()): Message[] {
         continue
       }
 
+      const target = targetId(t)
+      const q = target ? localQuest(p.id, target) ?? undefined : undefined
+
       // 2. If `with` quest is delivered, close immediately (also closes any open wake note).
       if (t.when && "with" in t.when) {
-        const q = get("quest", t.when.with)
         if (q && q.state === "delivered") {
           const oldNote = t.due?.note
           save("todo", {
@@ -327,14 +362,18 @@ export function todosDue(now = todoClock.now()): Message[] {
         }
       }
 
+      if (!validSchedule(t)) continue
+
       // The note, its due pointer and the quest can reach storage separately.
       if (t.pickup && !t.when && t.by === "you") {
         const occasion = `pickup:${t.id}`
         const id = todoWakeId(t.id, occasion)
         let wake = get("message", id)
         const fresh = !wake
+        if (wake && !matchesWake(t, wake, "now")) continue
         if (!wake || t.due?.note !== id) {
-          wake = makeDueAndWake(p, t, "now", occasion, now).wake
+          wake = makeDueAndWake(p, t, "now", occasion, now)?.wake
+          if (!wake) continue
         }
         if (wake.note === "open") {
           const linked = all("quest").filter(q => q.project === p.id &&
@@ -360,6 +399,7 @@ export function todosDue(now = todoClock.now()): Message[] {
       if (t.due) {
         if (t.due.note) {
           const m = get("message", t.due.note)
+          if (m && !matchesWake(t, m, t.due.why)) continue
           if (m && m.note === "done") {
             const line = settleClosedTodoWake(p, t, m, { now, fromScan: true })
             if (line) lines.push(line)
@@ -368,60 +408,37 @@ export function todosDue(now = todoClock.now()): Message[] {
           if (m && m.note === "open") continue
         }
         // Wake note missing (crash between marking due and wish): recreate deterministically.
-        const q = t.due.quest ? get("quest", t.due.quest) : undefined
+        const q = t.due.quest ? localQuest(p.id, t.due.quest) ?? undefined : undefined
         const occasion = t.due.why === "now" ? `now:${t.changed}`
           : t.due.why === "time" && t.when && "at" in t.when ? `time:${t.when.at}`
           : t.due.why === "live" && t.due.quest ? `live:${t.due.quest}`
           : t.due.why === "stopped" && t.due.quest ? `stopped:${t.due.quest}:${q?.ended ?? 0}`
           : `old:${t.id}`
-        const { wake, created } = makeDueAndWake(p, t, t.due.why, occasion, now, q, t.due.quest)
-        if (created) wakes.push(wake)
+        const replay = makeDueAndWake(p, t, t.due.why, occasion, now, q, t.due.quest)
+        if (replay?.created) wakes.push(replay.wake)
         continue
       }
 
       // 4. Open and not yet due: check triggers from `when` or 3-day undated age, then close any orphaned wake note.
-      let wokeId: string | undefined
-      if (t.when && "with" in t.when) {
-        const q = get("quest", t.when.with)
+      let result: ReturnType<typeof makeDueAndWake>
+      if (target) {
         if (!q || q.state === "stopped") {
-          const { wake, created } = makeDueAndWake(p, t, "stopped", `stopped:${t.when.with}:${q?.ended ?? 0}`, now, q, t.when.with)
-          wokeId = wake.id
-          if (created) wakes.push(wake)
-          lines.push({ what: "due", text: t.text })
+          result = makeDueAndWake(p, t, "stopped", `stopped:${target}:${q?.ended ?? 0}`, now, q, target)
+        } else if (q.state === "delivered") {
+          result = makeDueAndWake(p, t, "live", `live:${q.id}`, now, q, q.id)
         }
-      } else if (t.when && "after" in t.when) {
-        const q = get("quest", t.when.after)
-        if (q && q.state === "delivered") {
-          const { wake, created } = makeDueAndWake(p, t, "live", `live:${q.id}`, now, q, q.id)
-          wokeId = wake.id
-          if (created) wakes.push(wake)
-          lines.push({ what: "due", text: t.text })
-        } else if (!q || q.state === "stopped") {
-          const { wake, created } = makeDueAndWake(p, t, "stopped", `stopped:${t.when.after}:${q?.ended ?? 0}`, now, q, t.when.after)
-          wokeId = wake.id
-          if (created) wakes.push(wake)
-          lines.push({ what: "due", text: t.text })
-        }
-      } else if (t.when && "at" in t.when) {
-        if (t.when.at <= now) {
-          const { wake, created } = makeDueAndWake(p, t, "time", `time:${t.when.at}`, now)
-          wokeId = wake.id
-          if (created) wakes.push(wake)
-          lines.push({ what: "due", text: t.text })
-        }
+      } else if (t.when && "at" in t.when && t.when.at <= now) {
+        result = makeDueAndWake(p, t, "time", `time:${t.when.at}`, now)
       } else if (t.when && "now" in t.when) {
-        const { wake, created } = makeDueAndWake(p, t, "now", `now:${t.changed}`, now)
-        wokeId = wake.id
-        if (created) wakes.push(wake)
-        lines.push({ what: "due", text: t.text })
+        result = makeDueAndWake(p, t, "now", `now:${t.changed}`, now)
       } else if (!t.when && t.asked === undefined && now - t.changed >= OLD_MS) {
-        // No date (`when` undefined): ask once after 3 days unchanged.
-        const { wake, created } = makeDueAndWake(p, t, "old", `old:${t.id}`, now)
-        wokeId = wake.id
-        if (created) wakes.push(wake)
+        result = makeDueAndWake(p, t, "old", `old:${t.id}`, now)
+      }
+      if (result?.created) {
+        wakes.push(result.wake)
         lines.push({ what: "due", text: t.text })
       }
-      closeTodoWakeNotes(t.id, "To-do is no longer due", "answer", undefined, wokeId)
+      closeTodoWakeNotes(t.id, "To-do is no longer due", "answer", undefined, result?.wake.id)
     }
 
     if (lines.length) emitTodoLine(p.id, lines, now)
@@ -432,9 +449,9 @@ export function todosDue(now = todoClock.now()): Message[] {
 // --- Prompt formatting & owner news ---
 
 export function formatTodoPromptLine(t: Todo, tz: string): string {
-  const quest = (id: string) => get("quest", id)
+  const quest = (id: string) => localQuest(t.project, id) ?? undefined
   const when = sayTodoWhen(t.when, { tz, quest })
-  const due = t.due ? sayTodoDue(t.due, { quest }) : ""
+  const due = t.due && validSchedule(t) ? sayTodoDue(t.due, { quest }) : ""
   const extra = [when, due ? `due: ${due}` : ""].filter(Boolean).join("; ")
   return `[${todoTag(t.id)}] ${t.text}${extra ? `, ${extra}` : ""}`
 }
@@ -624,6 +641,11 @@ export function applyGodTodos(
 
   const wakeParent = opts.wakeTodoId ? get("todo", opts.wakeTodoId) : undefined
 
+  if (opts.wakeTodoId && (!wakeParent || wakeParent.project !== p.id || !validSchedule(wakeParent)
+    || !opts.notes.some(m => m.id === wakeParent.due?.note && matchesWake(wakeParent, m, wakeParent.due.why)))) {
+    return { lines, explicitIds, doneTodos, applied }
+  }
+
   for (const { x, idx } of ordered) {
     if (!x || typeof x !== "object" || Array.isArray(x)) continue
     if (x.id !== undefined && typeof x.id !== "string") continue
@@ -708,10 +730,11 @@ export function applyGodTodos(
 
     // Case 2: No id -> add (or close by text if do is done/drop).
     if (!parsedText) continue
-    const fromNote = opts.noteOf(x.note)
-    const fromId = fromNote
-      ? (fromNote.todo ? (get("todo", fromNote.todo.id)?.from ?? fromNote.id) : fromNote.id)
-      : (opts.inWakeTurn ? (wakeParent?.from ?? opts.firstNote.id) : opts.firstNote.id)
+    const fromNote = opts.noteOf(x.note) ?? opts.firstNote
+    const parent = fromNote.todo ? get("todo", fromNote.todo.id) : undefined
+    const origin = parent?.project === p.id && parent.from ? get("message", parent.from) : undefined
+    const fromId = localMessage(p.id, fromNote)
+      ? (origin && localMessage(p.id, origin) ? origin.id : fromNote.id) : undefined
 
     const todosNow = projectTodos(p.id)
     const openMatch = openMatchFor(todosNow, parsedText)
@@ -841,29 +864,25 @@ function parseOwnerWhen(v: unknown, projectId: string, now: number): TodoWhen {
     return { at: Math.floor(x.at) }
   }
   if (typeof x.after !== "string" || !ID.test(x.after)) return no("Choose an open quest of this workspace.")
-  const q = get("quest", x.after)
-  if (!q || q.project !== projectId || q.state === "delivered" || q.state === "stopped") {
+  const q = localQuest(projectId, x.after)
+  if (!q || q.state === "delivered" || q.state === "stopped") {
     return no("Choose an open quest of this workspace.")
   }
   return { after: q.id }
 }
 
-function whenAlreadyFired(when: TodoWhen | undefined, now: number): boolean {
+function whenAlreadyFired(projectId: string, when: TodoWhen | undefined, now: number): boolean {
   if (!when) return false
   if ("now" in when) return true
   if ("at" in when) return when.at <= now
-  if ("after" in when) {
-    const q = get("quest", when.after)
-    return !q || q.state === "delivered" || q.state === "stopped"
-  }
-  const q = get("quest", when.with)
+  const q = localQuest(projectId, "after" in when ? when.after : when.with)
   return !q || q.state === "delivered" || q.state === "stopped"
 }
 
 /** Creates or changes a to-do from the owner's `"todo"` order. Sets `news` and `touched` and never starts a turn. */
 export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()): Todo {
   const tz = defaultZone()
-  const questLookup = (id: string) => get("quest", id)
+  const questLookup = (project: string) => (id: string) => localQuest(project, id) ?? undefined
 
   if (x.id !== undefined) {
     if (typeof x.id !== "string" || !ID.test(x.id)) return no("There is no such to-do.")
@@ -919,7 +938,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
       due = undefined
       ended = undefined
       closed = undefined
-      if (!whenChanged && whenAlreadyFired(nextWhen, now)) nextWhen = undefined
+      if (!whenChanged && whenAlreadyFired(old.project, nextWhen, now)) nextWhen = undefined
     } else if (whenChanged && !sameWhen(nextWhen, old.when)) {
       closeWake = { why: "Owner changed to-do schedule", kind: "answer", note: old.due?.note }
       due = undefined
@@ -933,7 +952,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
     } else {
       if (nextText !== old.text) parts.push(`Owner renamed "${old.text}" to "${nextText}"`)
       if (whenChanged && !sameWhen(nextWhen, old.when)) {
-        const w = sayTodoWhen(nextWhen, { tz, quest: questLookup })
+        const w = sayTodoWhen(nextWhen, { tz, quest: questLookup(old.project) })
         parts.push(w ? `Owner set when on "${nextText}" to ${w}` : `Owner cleared date on "${nextText}"`)
       }
       if (movedTop) parts.push(`Owner moved to top: "${nextText}"`)
@@ -975,7 +994,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
     const nextWhen = x.when !== undefined ? when : existing.when
     const resched = x.when !== undefined && !sameWhen(nextWhen, existing.when)
     const oldNote = existing.due?.note
-    const w = sayTodoWhen(nextWhen, { tz, quest: questLookup })
+    const w = sayTodoWhen(nextWhen, { tz, quest: questLookup(p.id) })
     const saved = save("todo", {
       ...existing,
       text,
@@ -993,7 +1012,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
   const openCount = todosNow.filter(t => t.state === "open").length
   if (openCount >= MAX_OPEN) return no(`This workspace already has ${MAX_OPEN} open to-dos. Finish or drop one first.`)
 
-  const w = sayTodoWhen(when, { tz, quest: questLookup })
+  const w = sayTodoWhen(when, { tz, quest: questLookup(p.id) })
   const saved = save("todo", {
     id: newId(),
     project: p.id,
