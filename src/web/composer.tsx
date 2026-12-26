@@ -293,7 +293,7 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
 }
 
 export function Composer({ chat, target, names, placeholder, speech, open, onTyping }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void }) {
-  const b = useSyncExternalStore(subscribe, () => box(chat))
+  const b = useSyncExternalStore(subscribe, () => box(chat), () => box(chat))
   const cites = useDraftCites(chat)
   const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
   const targetRef = useRef(target)

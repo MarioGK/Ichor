@@ -20,7 +20,7 @@ import {
 import { pickFirst } from "../../first.ts"
 import { buildTimeline, type TimelineItem } from "../../quest-timeline.ts"
 import { snippet } from "../../reply.ts"
-import { can } from "../../rights.ts"
+import { can, isOwner } from "../../rights.ts"
 import { eta, lookOnly, say, shownQuestions, steps, usual } from "../../status.ts"
 import type { Media, Message, Project, Tavern } from "../../types.ts"
 import { CiteGoneBanner, type CiteOpenRequest, type CiteTarget } from "../cite.tsx"
@@ -55,6 +55,7 @@ import { modelFromMove, questGlance } from "./glance.ts"
 export { GoLiveCard } from "./golive.tsx"
 import { Button, Empty, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
 import { questNotes } from "./notes.tsx"
+import { QuestChat, questChatHref } from "./quest-chat.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { RecentMilestones } from "./quest/journey.tsx"
 import { QuestActiveView } from "./quest/active.tsx"
@@ -144,6 +145,14 @@ export function QuestPageView({
   const [flashed, setFlashed] = useState<string>()
   const effectiveQuestId = q?.id ?? questId
   const canAct = !guest && !locked && !!q
+  const canQuestChat = !guest && !q?.may && isOwner(me)
+  const [chatOpen, setChatOpen] = useState<boolean>(() => canQuestChat && target === "chat")
+
+  useEffect(() => {
+    if (!canQuestChat) { setChatOpen(false); return }
+    if (target === "chat") setChatOpen(true)
+    else if (target) setChatOpen(false)
+  }, [canQuestChat, target, jumpSeq, q?.id])
 
   useEffect(() => { setPendingAdditions([]) }, [q?.id])
   useEffect(() => { if (!planTouched && q?.state === "asking") setPlanOpen(true) }, [q?.state, planTouched])
@@ -374,6 +383,24 @@ export function QuestPageView({
     ? <RecentMilestones items={timeline.items} start={q.at} />
     : null
 
+  if (canQuestChat && chatOpen) {
+    return (
+      <QuestChat
+        q={q}
+        project={project}
+        tasks={tasks}
+        glance={glance}
+        effectiveTone={effectiveTone}
+        questEta={questEta}
+        locked={locked}
+        narrow={narrow}
+        onBackToQuest={() => { setChatOpen(false); navigate(questHref(here, q.id)) }}
+      />
+    )
+  }
+
+  const openChat = canQuestChat ? () => { setChatOpen(true); navigate(questChatHref(here, q.id)) } : undefined
+
   if (isLive) {
     return (
       <QuestVictoryView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
@@ -387,7 +414,7 @@ export function QuestPageView({
         selectedTaskId={selectedTaskId} onSelectTask={selectTask} planSection={planSection} askedSection={askedSection}
         proofSection={proofSection} pastQuestions={pastQuestions} devChips={devChips} stepList={stepList} questEta={questEta}
         devDetailsSection={devDetailsSection} taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer}
-        onBack={goBack} onRestore={onRestore} onOpenDetails={openDetails} onTry={handleTry} />
+        onBack={goBack} onOpenChat={openChat} onRestore={onRestore} onOpenDetails={openDetails} onTry={handleTry} />
     )
   }
 
@@ -405,7 +432,7 @@ export function QuestPageView({
       additions={additions} onSentAddition={handleSentAddition} planSection={planSection} askedSection={askedSection}
       proofSection={proofSection} devDetailsSection={devDetailsSection} workDetailsOpen={workDetailsOpen}
       selectedTaskId={selectedTaskId} onSelectTask={selectTask} showDoneMap={showDoneMap} onToggleDoneMap={toggleDoneMap}
-      taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer} onBack={goBack} onRestore={onRestore}
+      taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer} onBack={goBack} onOpenChat={openChat} onRestore={onRestore}
       onMove={handleMove} onOpenDetails={openDetails}
       onNowSelect={d => {
         const m = /^(?:task|check)-(\d+)$/.exec(d.key)
