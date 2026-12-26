@@ -10,6 +10,9 @@
   --text: #f2f5fa;
   --text-2: #b4bece;
   --dim: #94a0b5;
+  --shadow: #0008;
+  --scrim: #000b;
+  --road: #525e74;
   --silver-mid: var(--dim);
   --silver: var(--text-2);
   --silver-bright: var(--text);
@@ -55,8 +58,8 @@
   --hist-judging: #d5d9e3;
   --hist-room: #a8b9ed;
   --hist-quest: #b89de4;
-  --hist-owner: var(--ask);
-  --hist-live: var(--done);
+  --hist-owner: var(--silver);
+  --hist-live: var(--text-2);
   --hist-other: #ab9e91;
   --hist-unknown: var(--seam-2);
 
@@ -90,5 +93,23 @@
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) {
     &, *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+  }
+}
+
+/* --- Forced colors (Windows High Contrast) --- */
+
+@media (forced-colors: active) {
+  :root {
+    --hist-planning: CanvasText;
+    --hist-preparing: CanvasText;
+    --hist-building: Highlight;
+    --hist-repairing: CanvasText;
+    --hist-judging: CanvasText;
+    --hist-room: CanvasText;
+    --hist-quest: CanvasText;
+    --hist-owner: Highlight;
+    --hist-live: CanvasText;
+    --hist-other: CanvasText;
+    --hist-unknown: GrayText;
   }
 }
