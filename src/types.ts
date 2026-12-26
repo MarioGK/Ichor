@@ -11,6 +11,8 @@ export type Server = {
   id: string
   ssh: string | null
   on: boolean
+  /** What alone may run there. "gods": the threads of all Gods and nothing else. Without it, all work. */
+  only?: "gods"
   load?: Load
   /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
   quiet?: string

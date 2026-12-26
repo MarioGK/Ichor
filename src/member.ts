@@ -123,7 +123,7 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
 /** A machine rented for another God never works for theirs, so it is not there for them. */
 export const seesServer = (s: Server, gods: ReadonlySet<string>) => !s.rented?.project || gods.has(s.rented.project)
 const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
-  id: s.id, ssh: null, on: s.on, other: otherWork(s.id, gods),
+  id: s.id, ssh: null, on: s.on, ...(s.only && { only: s.only }), other: otherWork(s.id, gods),
   ...(s.load && { load: { ...pick(s.load, "at", "online", "cores", "load1", "freeGb", "totalGb", "diskGb"), ...(s.load.error && { error: OTHER_AWAY }) } }),
   ...(s.rented && { rented: { instance: "", state: s.rented.state, made: s.rented.made } }),
 })
