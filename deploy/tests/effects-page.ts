@@ -7,9 +7,18 @@
  */
 import { MOMENT_FACTS, MOTION_FACTS } from "../../src/web/effects/catalogue.ts"
 import { MOMENTS, MOVE_FEELS } from "../../src/web/effects/types.ts"
-import { happenedToday } from "../../src/web/game/effects-page.tsx"
+import { existsSync } from "node:fs"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
 import { freePort } from "../side.ts"
+
+// Proof checkouts without a lockfile skip dependency setup. The browser bundle
+// needs local packages even when Bun can load the test itself from its cache.
+const root = `${import.meta.dir}/../..`
+if (process.env.ICHOR_PROOF && !existsSync(`${root}/node_modules`)) {
+  const setup = Bun.spawnSync([process.execPath, "install", "--no-save", "--ignore-scripts"], { cwd: root, stdout: "inherit", stderr: "inherit" })
+  if (!setup.success) throw new Error("Could not prepare the browser proof dependencies")
+}
+const { happenedToday } = await import("../../src/web/game/effects-page.tsx")
 
 let passed = 0
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
