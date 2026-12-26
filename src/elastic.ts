@@ -269,9 +269,10 @@ function laneStatus(id: string): { why?: string; owner: boolean } {
 // --- A new machine ---
 
 /** What Ichor itself needs, to lend it to the machines through the relay. */
-const NEEDS = { MODEL_URL: "the address of your model proxy", MODEL_KEY: "the key of your model proxy", GITHUB_TOKEN: "a token for GitHub" }
+const NEEDS = { MODEL_URL: "the address of your model proxy", MODEL_KEY: "the key of your model proxy" }
 const missing = () => {
-  const lacking = Object.entries(NEEDS).filter(([name]) => name === "GITHUB_TOKEN" ? !ready() : !secret(name)).map(([name, what]) => `${what} (${name})`)
+  const lacking = Object.entries(NEEDS).filter(([name]) => !secret(name)).map(([name, what]) => `${what} (${name})`)
+  if (!ready()) lacking.push("its app at GitHub (Settings, GitHub)")
   if (!origin) lacking.unshift("the address under which machines reach it (ICHOR_ORIGIN)")
   if (lacking.length) return `No machine can be made. Ichor still needs ${new Intl.ListFormat("en").format(lacking)}.`
 }
@@ -326,16 +327,23 @@ async function setup(instance: string) {
   if (!r.ok) throw new Error(`The machine could not be set up: ${r.err}`)
 }
 
-const SHELL = `ls -d ~/.cache/ms-playwright/chromium_headless_shell-*/chrome*/*headless?shell 2>/dev/null | tail -1`
+/** The same browser as on our servers, and the same fonts: pages are measured to the pixel. This version of Playwright brings build 1243. */
+const PLAYWRIGHT = "playwright@1.63.0", BUILD = "1243"
+const SHELL = `ls -d ~/.cache/ms-playwright/chromium_headless_shell-${BUILD}/chrome*/*headless?shell 2>/dev/null | tail -1`
+const FONTS = `mkdir -p ~/.config/fontconfig ~/.local/share/fonts && cp -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ~/.local/share/fonts/ || exit 1
+echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><selectfont><rejectfont><glob>/usr/share/fonts/*</glob></rejectfont></selectfont></fontconfig>' > ~/.config/fontconfig/fonts.conf
+fc-cache -f >/dev/null 2>&1; [ "$(fc-match -f '%{file}' monospace)" = "$HOME/.local/share/fonts/DejaVuSans.ttf" ]`
 /** What tests need beside bun: a browser. Without it the machine is no workshop, because tests would fail there for nothing. */
 async function tools(s: Machine) {
   const works = () => a37.exec(s.rented.instance, `b=$(${SHELL}); [ -n "$b" ] && "$b" --version`, {}, "", 60_000)
   if (!(await works()).ok) {
-    const got = await a37.exec(s.rented.instance, "cd ~ && npx -y playwright@latest install --only-shell chromium 2>&1 | tail -3", {}, "", 300_000)
-    const libs = await a37.asRoot(s.rented.key, s.rented.instance, "export DEBIAN_FRONTEND=noninteractive; cd /tmp && npx -y playwright@latest install-deps chromium 2>&1 | tail -3")
+    const got = await a37.exec(s.rented.instance, `cd ~ && rm -rf ~/.cache/ms-playwright && npx -y ${PLAYWRIGHT} install --only-shell chromium 2>&1 | tail -3`, {}, "", 300_000)
+    const libs = await a37.asRoot(s.rented.key, s.rented.instance, `export DEBIAN_FRONTEND=noninteractive; cd /tmp && npx -y ${PLAYWRIGHT} install-deps chromium 2>&1 | tail -3`)
     const r = await works()
     if (!r.ok) throw new Error(`The browser for tests could not be installed: ${[got.err || got.out, libs.stdout, r.err].map(x => x.trim()).filter(Boolean).join(" / ").slice(-300)}`)
   }
+  const fonts = await a37.exec(s.rented.instance, FONTS, {}, "", 60_000)
+  if (!fonts.ok) console.warn("Agent 37: the fonts of", s.id, "are not those of our servers.", fonts.err)
   if (get("server", s.id)?.rented?.state === "awake") change(s.id, {}, { shop: true })
 }
 const fitting = new Set<string>()

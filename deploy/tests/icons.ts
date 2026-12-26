@@ -24,6 +24,10 @@
  *     `icons.tsx`, `game/sigil/`, `sigils/`, `brand/`).
  *  9. Any CSS `@media (prefers-reduced-motion: reduce)` block that names `.icon`, `.state-icon`, or `.role-icon`
  *     begins with `:root:not([data-motion="anyway"])`.
+ * 10. No anti-aliasing seams in `chat`, `file`, `stop`, and `repair` at 14, 16, 18, 20, 22, and 24 px:
+ *     per-pixel coverage is averaged over 16x16 sub-pixels (`rasterize` at `n*16`), comparing union coverage of
+ *     all shapes together against `drawn = 1 - prod(1 - cov_i)`; max `union - drawn` must be <= 0.10.
+ * 11. `repair` and `stop` at 14x14 greyscale have cosine similarity < 0.85 so they cannot be confused.
  */
 import { Glob } from "bun"
 import { existsSync, readFileSync } from "node:fs"
@@ -56,6 +60,13 @@ const MIN_SURVIVAL_22 = 0.75
 // At 14x14 greyscale, two icons in the same group must have cosine similarity < 0.90
 // (two distinct silhouettes; pre-fix `posted=planned` vs `asking=you` reached 0.922).
 const MAX_PAIR_COSINE = 0.90
+// Seam check: max pixel alpha gap (union - over-composited shapes) across 14..24 px must be <= 0.10
+// (old touching paths gave 0.20..0.25; single-path / separated shapes give <= 0.05).
+const SEAM_ICONS = ["chat", "file", "stop", "repair"] as const
+const SEAM_SIZES = [14, 16, 18, 20, 22, 24] as const
+const MAX_SEAM_GAP = 0.10
+// At 14x14 greyscale, `repair` (wrench) and `stop` (halt square) must stay clearly distinct (< 0.85).
+const MAX_REPAIR_STOP_COSINE = 0.85
 
 /** Extracts shapes from an SVG string (fallback when a shape table is not exported, e.g. old commit b1be702e). */
 function shapesFromSvg(svg: string): Shape[] {
@@ -302,6 +313,41 @@ function cosineSim(a: Float32Array, b: Float32Array): number {
   return dot / (Math.sqrt(na * nb) || 1)
 }
 
+/** Largest per-pixel seam gap (`union - drawn`) at `n` px using 16x16 sub-pixel coverage. */
+function maxSeamGap(shapes: readonly Shape[], grid: number, n: number): number {
+  const solid = shapes.filter(s => s[0] !== "k")
+  if (solid.length <= 1) return 0
+  const sub = 16
+  const m = n * sub
+  const denom = sub * sub
+  const unionHi = rasterize(shapes, grid, m)
+  const partsHi = solid.map(s => rasterize([s], grid, m))
+  let worst = 0
+  for (let py = 0; py < n; py++) {
+    for (let px = 0; px < n; px++) {
+      let uSum = 0
+      for (let dy = 0; dy < sub; dy++) {
+        const row = (py * sub + dy) * m + px * sub
+        for (let dx = 0; dx < sub; dx++) uSum += unionHi[row + dx]!
+      }
+      const union = uSum / denom
+      let trans = 1
+      for (let p = 0; p < partsHi.length; p++) {
+        const part = partsHi[p]!
+        let pSum = 0
+        for (let dy = 0; dy < sub; dy++) {
+          const row = (py * sub + dy) * m + px * sub
+          for (let dx = 0; dx < sub; dx++) pSum += part[row + dx]!
+        }
+        trans *= 1 - pSum / denom
+      }
+      const gap = union - (1 - trans)
+      if (gap > worst) worst = gap
+    }
+  }
+  return worst
+}
+
 // --- Run checks ---
 
 const failures: string[] = []
@@ -361,6 +407,34 @@ for (const e of entries) {
   }
   if (s22 < MIN_SURVIVAL_22) {
     failures.push(`${e.id}: too thin under 2.2u opening (${(s22 * 100).toFixed(1)}% < ${(MIN_SURVIVAL_22 * 100).toFixed(0)}%)`)
+  }
+}
+
+// 3b. Seams check for chat, file, stop, and repair at 14..24 px, plus repair vs stop distinctness
+for (const name of SEAM_ICONS) {
+  const shapes = tables.ui[name]
+  if (!shapes) {
+    failures.push(`ui:${name}: missing from UI_SHAPES`)
+    continue
+  }
+  let worst = { size: 0, gap: 0 }
+  for (const size of SEAM_SIZES) {
+    const gap = maxSeamGap(shapes, 24, size)
+    if (gap > worst.gap) worst = { size, gap }
+  }
+  if (worst.gap > MAX_SEAM_GAP) {
+    failures.push(
+      `ui:${name}: seam gap ${worst.gap.toFixed(3)} > ${MAX_SEAM_GAP.toFixed(2)} at ${worst.size}px (touching shapes show a hairline)`,
+    )
+  }
+}
+
+if (tables.ui.repair && tables.ui.stop) {
+  const sim = cosineSim(raster14Grey(tables.ui.repair, 24), raster14Grey(tables.ui.stop, 24))
+  if (sim >= MAX_REPAIR_STOP_COSINE) {
+    failures.push(
+      `ui:repair and ui:stop are too similar at 14x14 greyscale (cos=${sim.toFixed(3)} >= ${MAX_REPAIR_STOP_COSINE})`,
+    )
   }
 }
 

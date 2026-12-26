@@ -24,7 +24,7 @@ import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { say, usual, usualWords } from "../../src/status.ts"
+import { eta, say, usual } from "../../src/status.ts"
 import type { Message, Project, Quest, Server, Task } from "../../src/types.ts"
 import {
   angelWords,
@@ -153,7 +153,8 @@ for (const q of quests) {
   need(!guestHtml.includes("quest-details"), `${gTag}: guest must see no Details`)
   need(!guestHtml.includes("data-being="), `${gTag}: guest must see no Leader being`)
   need(!guestHtml.includes("gb-step-time"), `${gTag}: guest must see no step times`)
-  need(!guestHtml.includes("gb-usual"), `${gTag}: guest must see no usual times`)
+  need(!guestHtml.includes("eta-line"), `${gTag}: guest must see no ETA line`)
+  need(!guestHtml.includes("Too early to say"), `${gTag}: guest must see no Too early to say`)
   need(!guestHtml.includes("gb-age"), `${gTag}: guest must see no age`)
   need(!guestHtml.includes("Thread"), `${gTag}: guest must see no thread links`)
   need(!guestHtml.includes("Taken for granted") && !guestHtml.includes("What the Angel saw"), `${gTag}: guest must see no owner review lists`)
@@ -188,7 +189,13 @@ for (const q of quests) {
   const askHtml = renderCard("asking")
   need(askHtml.includes(">Go<") && askHtml.includes(">Change something<") && askHtml.includes(">Stop<"), "asking: missing actions")
   need(askHtml.includes("Taken for granted") && askHtml.includes("What can go wrong"), "asking: missing review blocks")
-  need(askHtml.includes(usualWords(usualAll.plan)!), "asking: missing usual range")
+  const askEta = eta(byKey.asking!, tasks.filter(t => t.quest === byKey.asking!.id), usualAll, { now: NOW, live: !!project.live })!
+  need(askEta.known && hasText(askHtml, askEta.text), `asking: missing eta().text (${askEta.text})`)
+  need(askEta.stepText && hasText(askHtml, askEta.stepText), `asking: missing eta().stepText (${askEta.stepText})`)
+  const askNoUsual = renderCard("asking", { usualMap: {} })
+  const askNoUsualEta = askNoUsual.match(/<div class="eta-line"[\s\S]*?<\/div>/)?.[0] ?? ""
+  need(askNoUsualEta.includes("Too early to say"), "asking: empty usualMap must show Too early to say")
+  need(!askNoUsualEta.includes("%"), "asking: empty usualMap must not invent percentages")
 
   const pushLive = renderCard("push_ask")
   need(pushLive.includes(">Put it live<") && pushLive.includes('data-proof="true"') && pushLive.includes("What the Angel saw"),
@@ -312,6 +319,7 @@ for (const q of quests) {
   need(boardHtml.includes("Live today") && boardHtml.includes("Shipped today win"), "owner board missing Live today row")
   need(boardHtml.includes('data-group="done" aria-expanded="false"'), "Older done must stay folded by default")
   need(boardHtml.includes("Model of the Angel") && boardHtml.includes(">Do it<"), "owner board missing open suggestion")
+  need(boardHtml.includes('aria-label="Suggestions"') && boardHtml.includes(">Suggestions<"), "owner board must keep suggestions in their own Suggestions section, not in Needs you")
   need(boardHtml.includes("Check print layout on mobile."), "owner board missing open note")
   need(boardHtml.includes("board-history") && boardHtml.includes(">History<"), "owner board missing History")
   need(boardHtml.includes("data-being="), "running quests must render Leader being art")
@@ -698,9 +706,10 @@ need(built.success, `Failed to build browser harness: ${built.logs.map(l => l.me
 
 const distDir = join(tmp, "dist")
 const styleCss = readFileSync(join(REPO, "src/web/style.css"), "utf8")
+const nowCss = readFileSync(join(REPO, "src/web/now.css"), "utf8")
 const kitCss = readFileSync(join(REPO, "src/web/game/kit.css"), "utf8")
 const boardCss = readFileSync(join(REPO, "src/web/game/board.css"), "utf8")
-const htmlPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Board Test</title><style>${styleCss}\n${kitCss}\n${boardCss}</style></head><body><div id="app"></div><script type="module" src="/assets/harness.js"></script></body></html>`
+const htmlPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Board Test</title><style>${styleCss}\n${nowCss}\n${kitCss}\n${boardCss}</style></head><body><div id="app"></div><script type="module" src="/assets/harness.js"></script></body></html>`
 
 const port = await freePort()
 const srv = Bun.serve({
@@ -827,6 +836,7 @@ try {
         smallInputs: string[]
         smallTargets: string[]
         youVisible: number
+        suggestVisible: number
         runVisible: number
         beingsCount: number
         headHasNoGold: boolean
@@ -863,6 +873,7 @@ try {
           smallInputs,
           smallTargets,
           youVisible: inView('.gb-row[data-row="you"]'),
+          suggestVisible: inView('.suggest-card'),
           runVisible: inView('.gb-row[data-row="run"]'),
           beingsCount: document.querySelectorAll('.gb-row[data-row="run"] [data-being]').length,
           headHasNoGold: !head?.getAttribute("data-tone") && (!headStyle || headStyle.borderTopWidth === "0px"),
@@ -876,12 +887,12 @@ try {
       need(audit.beingsCount >= 5, `${w}x${h} ${theme}: expected Leader beings on all 5 running quests, got ${audit.beingsCount}`)
       need(audit.chainVisible, `${w}x${h} ${theme}: chain 'wait for Quest 11' missing`)
       if (w === 1440) {
-        need(audit.youVisible >= 3 && audit.runVisible >= 5,
-          `1440x900 ${theme}: expected ALL 3 needing (${audit.youVisible}) and ALL 5 running (${audit.runVisible}) visible without scrolling`)
+        need(audit.youVisible >= 2 && audit.suggestVisible >= 1 && audit.runVisible >= 5,
+          `1440x900 ${theme}: expected ALL 2 needing (${audit.youVisible}), 1 suggestion (${audit.suggestVisible}) and ALL 5 running (${audit.runVisible}) visible without scrolling`)
       }
       if (w === 390) {
-        need(audit.youVisible >= 3 && audit.runVisible >= 2,
-          `390x844 ${theme}: expected ALL 3 needing (${audit.youVisible}) and >= 2 running (${audit.runVisible}) visible without scrolling`)
+        need(audit.youVisible >= 2 && audit.suggestVisible >= 1 && audit.runVisible >= 2,
+          `390x844 ${theme}: expected ALL 2 needing (${audit.youVisible}), 1 suggestion (${audit.suggestVisible}) and >= 2 running (${audit.runVisible}) visible without scrolling`)
       }
 
       if (w === 390 || w === 1440) {

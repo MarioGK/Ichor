@@ -1,6 +1,7 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import type { Server as Listener } from "bun"
 import * as access from "./access.ts"
+import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
@@ -16,6 +17,7 @@ import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import * as githubApp from "./github-app.ts"
+import { hearMain } from "./moved.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
 import * as homeFolder from "./home.ts"
@@ -23,7 +25,7 @@ import { speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
 import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { moveRooms } from "./move.ts"
-import { MOST, read, serve, speech, TooBig, transcribe, upload } from "./media.ts"
+import { MOST, read, serve, TooBig, upload } from "./media.ts"
 import { MODEL_KEY_RE } from "./model-list.ts"
 import { BALANCED } from "./model-sets.ts"
 import { modelsFor } from "./model-view.ts"
@@ -44,7 +46,9 @@ import { hide } from "./secret.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
 import { running, watchServers } from "./servers.ts"
-import { say } from "./status.ts"
+import { speech } from "./speech.ts"
+import { eta, say, usual, type Usual } from "./status.ts"
+import * as voice from "./voice.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
 import { answer as answerSuggestion } from "./suggest.ts"
 import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
@@ -62,6 +66,7 @@ let ready = false, stopping = false
 const files = new Map<string, { body: Blob; cache: string }>()
 const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
+files.set("/voice-worklet.js", { body: Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), cache: "no-cache" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 // The @pierre/diffs syntax worker is bundled through src/bundle.ts in both production and development.
@@ -172,7 +177,7 @@ function citeTargets(v: unknown): shared.CiteInput[] {
     }
   })
 }
-const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join"] as const
+const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join", "back"] as const
 
 function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)
@@ -187,6 +192,7 @@ function setProject(x: Record<string, unknown>) {
   // Only the named ones change, so that two people who each change another one keep both.
   if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
+  if (x.care !== undefined) change.care = flag(x.care)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
@@ -240,7 +246,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     // Every word to a God starts agents, so a guest has a limit.
     if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
     // The same words for a God that is not theirs and for one that is not there.
-    shared.say(me, { id: mid, project: id(x.project), text: words, media, re, cites: rawCites })
+    shared.say(me, { id: mid, project: id(x.project), text: voice.withText(words, media, me), media, re, cites: rawCites })
     return mid ? { got: mid } : undefined
   },
   older: (x, me) => ({ older: shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER))) }),
@@ -399,6 +405,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "rent.key.gone": x => dropRentKey(x),
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  words: voice.setWords, "word.add": voice.addWord, word: voice.setWord, "word.gone": voice.removeWord,
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
   home: setHome,
   "home.list": async x => {
@@ -446,14 +453,18 @@ function find(ref: string, p?: Project): Quest | undefined {
   return get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 }
 const withTasks = (q: Quest) => {
-  const tasks = all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+  const allTasks = all("task")
+  const tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project)
   const peers = all("quest").filter(o => o.project === q.project)
   const title = (n: number) => peers.find(o => o.n === n)?.title
+  const u = usual(peers, allTasks, q.project, { live: !!proj?.live })
+  const est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
   return {
     ...q,
     tasks,
     say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title }),
+    ...(est && { eta: est }),
   }
 }
 
@@ -468,29 +479,42 @@ const stateOf = (p?: Project) => {
   const projects = p ? [p] : all("project")
   const projById = new Map(projects.map(x => [x.id, x]))
   const rawQuests = all("quest").filter(q => !p || q.project === p.id)
+  const allTasks = all("task")
   const tasksByQuest = new Map<string, Task[]>()
-  for (const t of all("task")) {
+  for (const t of allTasks) {
     const list = tasksByQuest.get(t.quest)
     if (list) list.push(t)
     else tasksByQuest.set(t.quest, [t])
   }
   const titlesByProj = new Map<string, Map<number, string>>()
+  const questsByProj = new Map<string, Quest[]>()
   for (const q of rawQuests) {
     let m = titlesByProj.get(q.project)
     if (!m) { m = new Map(); titlesByProj.set(q.project, m) }
     m.set(q.n, q.title)
+    let pq = questsByProj.get(q.project)
+    if (!pq) { pq = []; questsByProj.set(q.project, pq) }
+    pq.push(q)
+  }
+  const usualByProj = new Map<string, Usual>()
+  for (const [pid, pq] of questsByProj) {
+    const proj = projById.get(pid) ?? get("project", pid)
+    usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!proj?.live }))
   }
   const quests = rawQuests.map(q => {
     const proj = projById.get(q.project) ?? get("project", q.project)
     const titles = titlesByProj.get(q.project)
+    const qTasks = tasksByQuest.get(q.id) ?? []
+    const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })
     return {
       ...q,
-      say: say(q, tasksByQuest.get(q.id) ?? [], {
+      say: say(q, qTasks, {
         ask: proj?.push === "ask",
         live: !!proj?.live,
         archived: !!proj?.archived,
         title: n => titles?.get(n),
       }),
+      ...(est && { eta: est }),
     }
   })
   return {
@@ -591,6 +615,8 @@ type Socket = { me: Me; since?: string | null; mark?: () => string; off?: () => 
 
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
+  // The session with which Ichor tries its own page can only look, whatever is asked for.
+  if (!reads && session(r)?.trying) return wrong(403, "This session can only look.")
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
@@ -644,7 +670,9 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
+  if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
   if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
+  if (first === "voice" && more === undefined) return await voice.route(r, url, ours(r), seconds => s.timeout(r, seconds)) ?? missing()
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
     const me = session(r)
@@ -657,9 +685,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     s.timeout(r, 255)
     const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project })
     if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
-    // The recording is kept, whether or not the speech service can read it.
-    const heard = await transcribe(file.id).catch((e: unknown) => { console.error("Voice:", e instanceof Error ? e.message : e); return undefined })
-    return Response.json({ ...file, text: heard })
+    return voice.recorded(file, me, project, q.get("voice"))
   }
   if (first === "media" && rest && more === undefined && reads) {
     const me = session(r)
@@ -745,6 +771,8 @@ const server = Bun.serve<Socket>({
       return answer && guard(answer)
     } catch (e) {
       if (e instanceof TooBig || e instanceof LogoTooBig) return guard(wrong(413, e.message))
+      const spoken = voice.failed(e)
+      if (spoken) return guard(spoken)
       // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
       const ours = e instanceof Error && e.constructor === Error
       if (!ours) console.error(e)
@@ -789,6 +817,8 @@ const server = Bun.serve<Socket>({
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
+        // The session with which Ichor tries its own page can only look.
+        if (me.trying && order !== "older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
         // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
@@ -862,8 +892,11 @@ if (!all("server").length) {
   }
 }
 ready = true
+void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 listenToGods()
+hearMain()
+voice.start(() => stopping)
 // Tests hear a made-up T3 Code, without an engine that would work with it.
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {

@@ -1,5 +1,5 @@
 /** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
@@ -14,6 +14,7 @@ import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
+import { usePageGlide } from "./game/pages.ts"
 import { openSearch, SearchPanel } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLeader, useLive, useTasks, type State } from "./live.ts"
@@ -22,6 +23,7 @@ import { shownProject } from "./order.ts"
 import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } from "./places.ts"
 import { oldLink, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
+import { device, godAt } from "./device.ts"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace.
@@ -162,12 +164,11 @@ function App() {
     && !live.project.some(p => p.id === route.id)
     && isWaitingProject(route.id)
   const { project } = chosen(live, route)
-  const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
   const rawHash = route.raw ?? ""
   const place = !guest ? parsePlace(rawHash) : undefined
   const asks = useOpenNeeds(live).length
   // An address that names a God that is not there says so, instead of showing another one.
-  const missing = live.seen && route.at === "w" && !!route.id && !project
+  const missing = live.seen && route.at === "w" && !!route.id && !project && !guest
   const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
     route, seen: live.seen, guest, member, project, lastViews,
     world: live.project.filter(p => !p.archived).length > 1,
@@ -202,6 +203,7 @@ function App() {
     ? live.message.reduce((max, m) => (m.project === project.id && m.from === "god" && !m.quest && m.at > max ? m.at : max), 0)
     : 0
 
+  usePageGlide({ page: live.seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
   useNotify({ live, route, page, view, project, asks })
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {
@@ -232,7 +234,7 @@ function App() {
       // Alt and a number opens the God that shows this number, Escape goes one step back.
       if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
         const p = shownProject(Number(e.code.slice(5)) - 1, live)
-        if (p) { e.preventDefault(); go(`w/${p.id}`) }
+        if (p) { e.preventDefault(); go(godAt(p.id)) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         if (agentOpen) go(agentBackTo)
         else if (godRouteOpen) go(godBackTo)
@@ -262,6 +264,7 @@ function App() {
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={route.view} quest={route.quest} /></aside>}
     <PhoneBar route={route} view={view} project={project} />
     <Notices live={live} />
+    <WaitingVoice route={route} project={project} view={view} speech={!!live.speech} />
     <Share live={live} />
     <Files />
     <SearchPanel project={project} />
@@ -421,6 +424,24 @@ function HistoryRoute({ project }: { project: Project }) {
     onBack={() => go(`w/${project.id}`)}
     questHref={q => `#${questPath(q as Parameters<typeof questPath>[0])}`}
   />
+}
+
+// Who wants to begin in the chat comes to the one they were in last.
+if (!location.hash && device().start === "chat") {
+  let last = ""
+  try { last = localStorage.getItem("last") ?? "" } catch {}
+  if (/^w\/[\w.-]+$/.test(last)) location.replace(`#${last}/chat`)
+}
+
+function WaitingVoice({ speech, ...props }: { route: Route; project?: Project; view: string; speech: boolean }) {
+  const [Banner, setBanner] = useState<ComponentType<{ route: Route; project?: Project; view: string }>>()
+  useEffect(() => {
+    if (!speech || Banner) return
+    let here = true
+    void import("./dictation.tsx").then(m => { if (here) setBanner(() => m.WaitingVoiceBanner) }).catch(() => {})
+    return () => { here = false }
+  }, [speech, Banner])
+  return Banner ? <Banner {...props} /> : null
 }
 
 createRoot(document.getElementById("app")!).render(<App />)

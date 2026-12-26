@@ -1,11 +1,15 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { sends } from "./device.ts"
 import { can } from "../rights.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import { snippet } from "../reply.ts"
 import type { AgentRun, Leader, Project, Quest, Role, Run, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
+import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
+import { useKeptText } from "./kept-text.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
+import { useVoice } from "./voice/take.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
@@ -143,7 +147,7 @@ export const QuestCardView = memo(function QuestCardView({
 
     <NowNext status={status} />
 
-    <StepLine q={q} tasks={tasks} usualMap={usualMap} guest={!owner} now={now} />
+    <StepLine q={q} tasks={tasks} usualMap={usualMap} live={!!project?.live} archived={!!locked} guest={!owner} now={now} />
 
     {q.state === "asking" && q.plan?.summary && (
       <Clamp text={q.plan.summary} className="quest-summary" limit={full ? 360 : 180} />
@@ -244,8 +248,8 @@ export const QuestCard = memo(function QuestCard({
   const allTasks = useAllTasks()
   const project = projectProp ?? live.project.find(p => p.id === q.project)
   const usualMap = useMemo(
-    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project) : undefined),
-    [usualProp, owner, live.quest, allTasks, q.project],
+    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, live.quest, allTasks, q.project, project?.live],
   )
   const titleOf = useMemo(() => {
     if (titleProp) return titleProp
@@ -310,8 +314,15 @@ export function Orders({
   quiet?: boolean
 }) {
   const [write, setWrite] = useState<"change" | "add">()
-  const [draft, setDraft] = useState("")
-  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
+  const [draft, setDraft] = useKeptText(`quest ${q.id}`)
+  const draftRef = useRef("")
+  draftRef.current = draft
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const changeField = `quest ${q.id} change`
+  const addField = `quest ${q.id} add`
+  const changeVoice = useVoice(changeField)
+  const addVoice = useVoice(addField)
+  const target = useMemo(() => ({ project: q.project }), [q.project])
   const showAnyway = can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = can(q, "resume") && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
   const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
@@ -319,8 +330,28 @@ export function Orders({
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
+
+  useEffect(() => {
+    if (write) return
+    if (changes && changeVoice && changeVoice.state !== "failed") setWrite("change")
+    else if (adds && addVoice && addVoice.state !== "failed") setWrite("add")
+  }, [write, changes, adds, changeVoice, addVoice])
+
+  if (q.state === "delivered" || (!full && !canOrderSmall(q))) return null
   const hasRow = showAnyway || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasRow && !write) return null
+
+  const activeField = write === "change" ? changeField : addField
+  const submit = () => {
+    const text = draftRef.current.trim()
+    // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
+    if (write && text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+      notifySent(activeField, text)
+      draftRef.current = ""
+      setDraft("")
+      setWrite(undefined)
+    }
+  }
 
   return <>
     <div className="orders">
@@ -332,31 +363,27 @@ export function Orders({
       {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}
       {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
     </div>
-    {write && <form className="stack" onSubmit={e => {
-      e.preventDefault()
-      const text = draft.trim()
-      // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
-      if (text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
-        setDraft("")
-        setWrite(undefined)
-      }
-    }}>
+    {write && <form className="stack" onSubmit={e => { e.preventDefault(); submit() }}>
       <textarea
+        ref={areaRef}
         name="text"
         rows={3}
         autoFocus
         maxLength={8000}
         value={draft}
-        onChange={e => setDraft(e.target.value)}
+        onChange={e => { draftRef.current = e.target.value; setDraft(e.target.value) }}
         aria-label={write === "change" ? "What to change" : "What to add"}
         placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
         onKeyDown={e => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form!.requestSubmit() }
+          if (sends(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() }
           if (e.key === "Escape") { e.stopPropagation(); setWrite(undefined) }
         }}
       />
+      <Dictation field={activeField} target={target} value={draft} onChange={t => { draftRef.current = t; setDraft(t) }} textarea={areaRef} onSend={submit} hideOffer />
       <div className="orders"><button className="go" disabled={!draft.trim()}>Send</button><button type="button" onClick={() => setWrite(undefined)}>Cancel</button></div>
     </form>}
+    <VoiceOffer field={changeField} />
+    <VoiceOffer field={addField} />
   </>
 }
 

@@ -4,8 +4,9 @@
  * Every user-facing string uses "Angel" (never "Judge") and `data-place`.
  */
 import { memo, useMemo, useState, type RefObject } from "react"
-import type { Status, StatusAction } from "../../status.ts"
+import type { QuestEta, Status, StatusAction } from "../../status.ts"
 import type { Project, Quest } from "../../types.ts"
+import { agentsLabel } from "../counts.ts"
 import { SvgArt, useSubject } from "../game/art.tsx"
 import {
   Button,
@@ -20,11 +21,11 @@ import {
 } from "../game/kit.tsx"
 import { questSigil, type QuestState as SigilQuestState } from "../game/sigil/quest.ts"
 import type { Doing, QuestGlance, Stat, Tone } from "../game/types.ts"
-import { MainButton, NowNext } from "../now.tsx"
+import { EtaLine, MainButton, NowNext } from "../now.tsx"
 import { Orders, questPath } from "../quest.tsx"
 import { clock } from "../ui.tsx"
 import type { AtlasState } from "./layout.ts"
-import { angelCopy, compactEta } from "./model.ts"
+import { angelCopy } from "./model.ts"
 import type { NeedEntry } from "./needs.tsx"
 
 export type WishStatusKind =
@@ -59,12 +60,13 @@ export type ServerSummaryItem = {
   name: string
   up: boolean
   active: number
-  busy: number
+  busy?: number
 }
 
 export type CitadelOverview = {
   now: Doing[]
   nowQuestByKey: Record<string, string>
+  nowHrefByKey?: Record<string, string>
   nextLive: NextLiveItem[]
   liveToday: LiveTodayItem[]
   servers: ServerSummaryItem[]
@@ -78,6 +80,7 @@ export type SheetData =
       quest: Quest
       status: Status
       glance?: QuestGlance
+      eta?: QuestEta
       archived: boolean
       campaignName?: string
     }
@@ -120,6 +123,7 @@ export type AtlasSheetViewProps = {
   onTell: (questId: string, what: string, text?: string) => boolean
   onAct: (questId: string, act: StatusAction) => void
   onSelectQuest: (questId: string) => void
+  onOpenHref?: (href: string) => void
   sheetRef?: RefObject<HTMLElement | null>
   headingRef?: RefObject<HTMLHeadingElement | null>
 }
@@ -236,6 +240,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
   onTell,
   onAct,
   onSelectQuest,
+  onOpenHref,
   sheetRef,
   headingRef,
 }: AtlasSheetViewProps) {
@@ -249,7 +254,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     || data.kind === "needs"
 
   const questBadge = data.kind === "quest" ? questStateBadge(data.quest, data.status, data.glance) : null
-  const questEta = data.kind === "quest" ? compactEta(data.glance?.eta) : undefined
+  const questEtaShort = data.kind === "quest" ? data.eta?.short : undefined
 
   return <aside
     ref={sheetRef}
@@ -275,10 +280,10 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           >
             {questBadge.text}
           </Tag>
-          {questEta && (
+          {questEtaShort && (
             <span className="atlas-sheet-eta gk-num">
               <Glyph name="clock" size={12} />
-              <span>{questEta}</span>
+              <span>{questEtaShort}</span>
             </span>
           )}
         </>}
@@ -338,6 +343,8 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         </div>
 
         <NowNext status={data.status} />
+
+        {data.eta && <EtaLine eta={data.eta} />}
 
         {data.glance && data.glance.now.length > 0 && (
           <Now items={data.glance.now} label="At work" />
@@ -452,8 +459,8 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                     <span className="atlas-srv-name">{s.name}</span>
                     <span className="atlas-srv-meta gk-num">
                       {s.up
-                        ? (s.active > 0 ? `${s.active} active` : s.busy > 0 ? `${s.busy} busy` : "idle")
-                        : "offline"}
+                        ? (s.active > 0 ? agentsLabel(s.active) : "idle")
+                        : (s.active > 0 ? `${agentsLabel(s.active)} · offline` : "offline")}
                     </span>
                   </li>
                 ))}
@@ -465,11 +472,17 @@ export const AtlasSheetView = memo(function AtlasSheetView({
             <div className="atlas-dev-now-wrap">
               <Now
                 items={showAllNow ? data.overview.now : data.overview.now.slice(0, 3)}
+                count={data.overview.now.length}
                 label="Now"
                 now={data.overview.clockNow}
                 onSelect={d => {
                   const qid = data.overview?.nowQuestByKey[d.key]
-                  if (qid) onSelectQuest(qid)
+                  if (qid) {
+                    onSelectQuest(qid)
+                    return
+                  }
+                  const href = data.overview?.nowHrefByKey?.[d.key]
+                  if (href && onOpenHref) onOpenHref(href)
                 }}
               />
               {data.overview.now.length > 3 && (
@@ -480,7 +493,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                   aria-expanded={showAllNow}
                   onClick={() => setShowAllNow(v => !v)}
                 >
-                  {showAllNow ? "Show fewer" : `+${data.overview.now.length - 3} more active`}
+                  {showAllNow ? "Show fewer" : `+${data.overview.now.length - 3} more`}
                 </Button>
               )}
             </div>
@@ -547,11 +560,15 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         <ul className="atlas-needs-sheet-list">
           {data.entries.map(entry => (
             <li key={entry.id} className="atlas-need" data-place={entry.id} data-needs="">
-              <button type="button" className="atlas-need-open" onClick={() => onSelectQuest(entry.id)}>
+              <button
+                type="button"
+                className="atlas-need-open"
+                onClick={() => (entry.href && onOpenHref ? onOpenHref(entry.href) : onSelectQuest(entry.id))}
+              >
                 <span className="atlas-need-title">{entry.title}</span>
                 <span className="atlas-need-you">{angelCopy(entry.you)}</span>
               </button>
-              {entry.act && (
+              {entry.act ? (
                 <Button
                   kind="you"
                   size="sm"
@@ -560,7 +577,16 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                 >
                   {angelCopy(entry.act.label)}
                 </Button>
-              )}
+              ) : entry.href && onOpenHref ? (
+                <Button
+                  kind="you"
+                  size="sm"
+                  className="atlas-need-act"
+                  onClick={() => onOpenHref(entry.href!)}
+                >
+                  {entry.kind === "question" ? "Answer" : "Open"}
+                </Button>
+              ) : null}
             </li>
           ))}
         </ul>

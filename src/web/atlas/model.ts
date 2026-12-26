@@ -4,8 +4,9 @@
  * citadel counts, screen-reader reading list, and a cheap change key.
  * Zero DOM, React, or browser globals.
  */
-import { needsYou, say, type Status } from "../../status.ts"
+import { eta, say, usual, type QuestEta, type Status } from "../../status.ts"
 import type { Leader, Message, Project, Quest, Server, Task } from "../../types.ts"
+import { counts } from "../counts.ts"
 import { etaModel, questGlance } from "../game/glance.ts"
 import type { QuestGlance } from "../game/types.ts"
 import type { OutboxItem } from "../outbox.ts"
@@ -35,6 +36,7 @@ export type AtlasQuestPlace = {
   needs: boolean
   status: Status
   glance: QuestGlance
+  eta?: QuestEta
   hero?: string
   campaign?: { id: string; name: string; order: number }
 }
@@ -67,6 +69,7 @@ export type AtlasListEntry = {
   needs: boolean
   questId?: string
   messageId?: string
+  eta?: QuestEta
   summary: string
   campaign?: string
 }
@@ -112,59 +115,32 @@ export function angelCopy(text: string): string {
     .replace(/\bjudge\b/g, "Angel")
 }
 
-/** Single compact ETA string ("~25 min" or "~1 h 10 m") for a map label subline. */
-export function compactEta(eta: QuestGlance["eta"], short = false): string | undefined {
-  if (!eta) return undefined
-  const unit = short ? "m" : " min"
-  if (eta.mid !== undefined && Number.isFinite(eta.mid) && eta.mid > 0) {
-    const m = Math.max(1, Math.round(eta.mid))
-    if (m < 60) return `~${m}${unit}`
-    const h = Math.floor(m / 60)
-    const rem = m % 60
-    return rem > 0 ? `~${h}h ${rem}m` : `~${h}h`
-  }
-  if (Number.isFinite(eta.high) && eta.high > 0) {
-    const hi = Math.max(1, Math.round(eta.high))
-    if (hi < 60) return `<${hi}${unit}`
-    const h = Math.floor(hi / 60)
-    const rem = hi % 60
-    return rem > 0 ? `<${h}h ${rem}m` : `<${h}h`
-  }
-  return undefined
-}
-
-/** Crisp 1-line label subline: shows what it does now or time left ("~25 min", "Angel · <21m"), never "Judge". */
-function placeSubFromGlance(q: Quest, state: AtlasState, glance: QuestGlance): string {
-  const etaStr = compactEta(glance.eta)
-  const etaShort = compactEta(glance.eta, true)
+/** Crisp 1-line label subline: state word plus short ETA from status.ts eta() ("Building · about 40 min"), never "Judge". */
+function placeSubFromEta(q: Quest, state: AtlasState, glance: QuestGlance, questEta?: QuestEta): string {
+  const short = questEta?.short
+  const withEta = (label: string) => (short ? `${label} · ${short}` : label)
   const st = angelCopy(glance.state)
 
-  if (state === "needs-plan") return "Plan ready"
-  if (state === "needs-live") return "Ready for live"
-  if (state === "needs-model") return "Pick a model"
+  if (state === "needs-plan") return withEta("Plan ready")
+  if (state === "needs-live") return withEta("Ready for live")
+  if (state === "needs-model") return withEta("Pick a model")
   if (state === "stuck") return "Stuck"
   if (state === "live") return q.report ? "Answered" : "Live"
-  if (state === "planned") return "Planned"
-  if (state === "waiting") return q.state === "paused" ? "Paused" : "Waiting"
+  if (state === "planned") return withEta("Planned")
+  if (state === "waiting") return q.state === "paused" ? "Paused" : withEta("Waiting")
 
   if (state === "judging") {
     const roundTag = q.round > 1 ? `Angel R${q.round}` : "Angel"
-    return etaShort ? `${roundTag} · ${etaShort}` : (q.round > 1 ? `Angel, round ${q.round}` : "With the Angel")
+    return short ? `${roundTag} · ${short}` : (q.round > 1 ? `Angel, round ${q.round}` : "With the Angel")
   }
 
   // Building / Planning / Pushing / Going live
-  if (q.state === "planning") return etaShort ? `Plan · ${etaShort}` : "Planning"
-  if (q.state === "pushing" || q.state === "going") return "Going live"
-  if (st === "Joining") return etaShort ? `Joining · ${etaShort}` : "Joining"
-  if (st === "Repairing") return etaShort ? `Repair · ${etaShort}` : "Repairing"
-  if (etaStr) return etaStr
-  if (st === "Quick check") return st
-  const firstDoing = glance.now[0]?.does
-  if (firstDoing) {
-    const short = angelCopy(firstDoing).replace(/\.$/, "")
-    if (short.length <= 22) return short
-  }
-  return st || "Building"
+  if (q.state === "planning") return withEta("Planning")
+  if (q.state === "pushing" || q.state === "going") return withEta("Going live")
+  if (st === "Joining") return withEta("Joining")
+  if (st === "Repairing") return withEta("Repairing")
+  if (st === "Quick check") return withEta(st)
+  return withEta("Building")
 }
 
 function atlasStateOf(q: Quest): AtlasState {
@@ -238,8 +214,8 @@ export function modelKey(m: Pick<AtlasModel, "campaigns" | "places" | "links" | 
     parts.push(`G:${c.id}=${c.name}`)
   }
   for (const p of m.places) {
-    // Exclude time-only ETA drift from layout fingerprint so live ticks never trigger layout churn!
-    parts.push(`P:${p.id}|${p.state}|${p.needs ? 1 : 0}|${p.campaign ?? ""}|${p.hero ?? ""}|${p.title}`)
+    // Include shown label words (`sub`) so the map redraws only when shown words change, never every second.
+    parts.push(`P:${p.id}|${p.state}|${p.needs ? 1 : 0}|${p.campaign ?? ""}|${p.hero ?? ""}|${p.title}|${p.sub}`)
   }
   for (const l of m.links) {
     parts.push(`L:${l.from}>${l.to}`)
@@ -251,6 +227,8 @@ export function modelKey(m: Pick<AtlasModel, "campaigns" | "places" | "links" | 
 export function atlasModel(input: AtlasModelInput): AtlasModel {
   const { project, quests, tasks, messages, sending, leaders, servers, now } = input
   const archived = !!project.archived
+  const allCounts = counts({ projects: [project], quests, tasks, guest: false, now })
+  const scope = allCounts.forProject(project.id)
 
   const projectQuests = quests.filter(q => q.project === project.id)
   const titleByN = new Map<number, string>()
@@ -293,18 +271,18 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
   const loneQuests: Quest[] = []
 
   let delivered = 0
-  let active = 0
   const stuckIds: string[] = []
   const needsList: AtlasQuestPlace[] = []
 
   const questPlaceIn = new Map<string, PlaceIn>()
 
-  // Build ETA model ONCE across all delivered quests & tasks of this workspace so every active quest gets real ETAs ("~25 min")!
+  // Build usual() forecast ONCE per workspace for status.ts eta(), plus questGlance model for Now/Left.
+  const projectUsual = usual(projectQuests, tasks, project.id, { live: !!project.live })
   const projectEtaModel = etaModel(projectQuests, tasks, project.id, tasksByQuest, { now })
 
   for (const q of mapQuests) {
     const state = atlasStateOf(q)
-    const needs = archived ? false : needsYou(q)
+    const needs = allCounts.questGroup.get(q.id) === "you"
     const qTasks = tasksByQuest.get(q.id) ?? []
     const rawStatus = say(q, qTasks, {
       ask: project.push === "ask",
@@ -331,7 +309,13 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
       guest: false,
     })
 
-    const sub = placeSubFromGlance(q, state, glance)
+    const questEta = eta(q, qTasks, projectUsual, {
+      now,
+      live: !!project.live,
+      archived,
+    })
+
+    const sub = placeSubFromEta(q, state, glance, questEta)
 
     // Hero is the id of the Leader of q.hero, only while the quest is at work.
     const atWork = !archived && (state === "building" || state === "judging")
@@ -339,7 +323,6 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
 
     if (q.state === "delivered") delivered++
     if (q.state === "stuck") stuckIds.push(q.id)
-    if (atWork) active++
 
     const detail: AtlasQuestPlace = {
       kind: "quest",
@@ -352,6 +335,7 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
       needs,
       status,
       glance,
+      ...(questEta ? { eta: questEta } : {}),
       ...(hero ? { hero } : {}),
       ...(q.campaign ? { campaign: q.campaign } : {}),
     }
@@ -486,6 +470,9 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
     const detail = byId[p.id]!
     const group = listGroupOf(detail)
     if (detail.kind === "quest") {
+      const baseSummary = `${detail.status.now} ${detail.status.needs ? detail.status.you : detail.status.next}`.trim()
+      const etaBits = detail.eta ? [detail.eta.text, detail.eta.longer].filter(Boolean).join(". ") : ""
+      const summary = etaBits ? `${baseSummary} ${etaBits}.`.replace(/\.\.$/, ".") : baseSummary
       return {
         id: detail.id,
         group,
@@ -495,7 +482,8 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
         state: detail.state,
         needs: detail.needs,
         questId: detail.questId,
-        summary: `${detail.status.now} ${detail.status.needs ? detail.status.you : detail.status.next}`.trim(),
+        ...(detail.eta ? { eta: detail.eta } : {}),
+        summary,
         ...(detail.campaign ? { campaign: detail.campaign.name } : {}),
       }
     }
@@ -529,7 +517,7 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
     return da.kind === "quest" ? -1 : 1
   })
 
-  const citadel: AtlasCitadelInfo = { delivered, stuck: stuckIds.length, active, stuckIds }
+  const citadel: AtlasCitadelInfo = { delivered, stuck: stuckIds.length, active: scope.running, stuckIds }
   const key = modelKey({ campaigns, places, links, citadel })
 
   return {

@@ -1074,11 +1074,7 @@ export function placeFloatButton(
   return { left: Math.round(clampX(endRect.right - btnW)), top: Math.round(top) }
 }
 
-export const CiteIcon = ({ size = 14 }: { size?: number }) => (
-  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M5 7h5v5H7.5c0 2 1 3.5 2.5 4.5 M14 7h5v5h-2.5c0 2 1 3.5 2.5 4.5" />
-  </svg>
-)
+export const CiteIcon = ({ size = 14 }: { size?: number }) => <Icon name="quote" size={size} />
 
 /**
  * Mounted once in `app.tsx`. Installs the single `selectionchange` listener for the whole page,

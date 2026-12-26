@@ -20,10 +20,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react"
+import { sends } from "../device.ts"
 import { LimitModels, QuestModels } from "../model-places.tsx"
 import { can } from "../../rights.ts"
-import { badge, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, usualWords, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { badge, eta, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
 import { snippet } from "../../reply.ts"
 import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, User } from "../../types.ts"
 import { AgentList } from "../agent.tsx"
@@ -38,12 +40,16 @@ import {
   type CiteTarget,
 } from "../cite.tsx"
 import { ChangeCount, LazyChangesView } from "../diff-lazy.tsx"
+import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
+import { useKeptText } from "../kept-text.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
+import { agentsLabel, counts } from "../counts.ts"
 import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
+import { EtaLine } from "../now.tsx"
 import {
   agentHref,
   agentsHref,
@@ -82,7 +88,6 @@ import {
   Button,
   Done,
   Empty,
-  formatEtaParts,
   formatMs,
   formatSince,
   Glyph,
@@ -95,6 +100,7 @@ import {
   ToastStack,
   useClock,
   useKeys,
+  useSlowClock,
   useThemeMode,
   You,
 } from "./kit.tsx"
@@ -120,12 +126,6 @@ const ONE_MIN = 60_000
 /** Normalize prose for exact/near-exact deduplication (title vs gets, why vs you). */
 function normProse(s?: string): string {
   return (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
-}
-
-/** Format ETA as ONE clean number (`~20 min`, using `mid` if present), keeping the range for its tooltip. */
-function formatSingleEta(eta: Eta): { short: string; tip: string } {
-  const { main, max } = formatEtaParts(eta)
-  return { short: main, tip: `${main}${max ? `, ${max},` : ""} until live. ${eta.why ?? ""}`.trim() }
 }
 
 /** Human-friendly duration without letter soup ("4 h 58", "30 min", "12 s"). */
@@ -231,7 +231,7 @@ const QuestNow = memo(function QuestNow({
     <section className="gq-now" aria-label="Now">
       <div className="gq-sec-mini">
         <span>Now</span>
-        {items.length > 1 && <span className="gk-num">{items.length} active</span>}
+        {items.length > 1 && <span className="gk-num">{agentsLabel(items.length)}</span>}
       </div>
       <div className="gq-now-list">
         {items.map(d => {
@@ -374,6 +374,8 @@ function buildDevChips(
   tasks: Task[],
   stepList: QuestStep[],
   glance: QuestGlance,
+  project?: Project,
+  now?: number,
 ): DevChip[] {
   const chips: DevChip[] = []
 
@@ -398,8 +400,14 @@ function buildDevChips(
     })
   }
 
-  // Agents + Server combined naturally ("1 agent on north" or "2 agents on north, south")
-  const liveAgents = glance.now
+  // Agents + Server combined naturally ("1 agent on north" or "2 agents on north, south") from src/web/counts.ts
+  const liveAgents = counts({
+    projects: project ? [project] : [],
+    quests: [q],
+    tasks,
+    guest: false,
+    now,
+  }).all.agents.filter(a => a.questId === q.id)
   const activeServers = [...new Set(liveAgents.map(d => d.server).filter(Boolean) as string[])]
   const anyServers = activeServers.length
     ? activeServers
@@ -409,7 +417,7 @@ function buildDevChips(
     const srv = activeServers.length ? ` on ${activeServers.slice(0, 2).join(", ")}` : ""
     chips.push({
       key: "agents",
-      label: `${liveAgents.length} ${liveAgents.length === 1 ? "agent" : "agents"}${srv}`,
+      label: `${agentsLabel(liveAgents.length)}${srv}`,
       tip: liveAgents.map(d => `${d.who}${d.model ? ` (${d.model})` : ""}${d.server ? ` on ${d.server}` : ""}`).join(" · "),
     })
   } else if (anyServers.length > 0) {
@@ -1290,28 +1298,23 @@ const PartsMap = memo(function PartsMap({
 
 const StepBreakdown = memo(function StepBreakdown({
   stepList,
-  usualMap,
+  questEta,
   guest,
 }: {
   stepList: QuestStep[]
-  usualMap?: Usual
+  questEta?: QuestEta
   guest?: boolean
 }) {
-  const current = stepList.find(s => s.state === "now" || s.state === "stuck")
-  const usualText = !guest && current ? usualWords(usualMap?.[current.step]) : undefined
-
   return (
     <Plate as="section" tone="calm" cut="md" className="gq-steps-card" aria-label="Quest steps">
       <div className="gq-sec-head">
         <h2>Steps & minutes</h2>
-        {usualText && current && <span className="gq-sec-sub">{angelWords(current.label)}: {usualText}</span>}
       </div>
       <ol className="gq-steps" data-way="">
         {stepList.map(s => {
           const isCur = s.state === "now" || s.state === "stuck"
           const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCur)
-          const u = !guest ? usualMap?.[s.step] : undefined
-          const overRange = !!(showMs && u && u.high > 0 && s.ms! > u.high * ONE_MIN * 1.15)
+          const overRange = !!(isCur && questEta?.longer)
           return (
             <li
               key={s.step}
@@ -1353,6 +1356,9 @@ function QuestOrders({
   canAct,
   composerMode,
   onComposerMode,
+  draft,
+  onDraft,
+  shown,
 }: {
   q: Quest
   status: Status
@@ -1361,8 +1367,14 @@ function QuestOrders({
   canAct: boolean
   composerMode: "change" | "add" | null
   onComposerMode: (m: "change" | "add" | null) => void
+  draft: string
+  onDraft: (t: string) => void
+  /** The page holds this row twice, for wide and narrow. Only the one that is seen has the form and its microphone. */
+  shown: boolean
 }) {
-  const [draft, setDraft] = useState("")
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const setDraft = (t: string) => { draftRef.current = t; onDraft(t) }
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -1371,6 +1383,10 @@ function QuestOrders({
     }
   }, [composerMode])
 
+  const changeable = q.state === "asking" || q.state === "push?" || q.state === "stuck"
+  const addable = busy(q) || q.state === "posted" || q.state === "paused"
+  const voice = useQuestVoice(q, composerMode, onComposerMode, shown && canAct && changeable, shown && canAct && addable)
+
   if (!canAct) return null
 
   const youIds = new Set((youMoves ?? []).map(m => m.id))
@@ -1378,8 +1394,8 @@ function QuestOrders({
   const showAnyway = can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = can(q, "resume") && q.state === "paused" && mainAction !== "resume"
   const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped")
-  const showChanges = (q.state === "asking" || q.state === "push?" || q.state === "stuck") && !youIds.has("change")
-  const showAdds = busy(q) || q.state === "posted" || q.state === "paused"
+  const showChanges = changeable && !youIds.has("change")
+  const showAdds = addable
   const showPause = can(q, "pause") && ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
   const showStop = can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
   const showModels = can(q, "model") && !!(q.wants && !over(q))
@@ -1387,7 +1403,18 @@ function QuestOrders({
   const showQuickAct = !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
 
   const hasRow = showQuickAct || showAnyway || showResume || showAgain || showChanges || showAdds || showPause || showStop
-  if (!hasRow && !composerMode && !showModels) return null
+  if (!hasRow && !composerMode && !showModels) return shown ? voice.offers : null
+
+  const send = () => {
+    const text = draftRef.current.trim()
+    if (!text || !composerMode) return
+    if (!tell(composerMode === "change" && q.state === "asking" ? "change" : "say", text)) return
+    notifySent(voice.field, text)
+    feel("send")
+    pushToast(composerMode === "change" ? "Change sent to the Leader." : "Note added to the quest.", { tone: "run" })
+    setDraft("")
+    onComposerMode(null)
+  }
 
   return (
     <div className="gq-orders-wrap">
@@ -1477,22 +1504,8 @@ function QuestOrders({
 
       <LimitModels q={q} hasMain={!!status.act} />
 
-      {composerMode && (
-        <form
-          className="gq-composer"
-          onSubmit={e => {
-            e.preventDefault()
-            const text = draft.trim()
-            if (!text) return
-            const what = composerMode === "change" && q.state === "asking" ? "change" : "say"
-            if (tell(what, text)) {
-              feel("send")
-              pushToast(composerMode === "change" ? "Change sent to the Leader." : "Note added to the quest.", { tone: "run" })
-              setDraft("")
-              onComposerMode(null)
-            }
-          }}
-        >
+      {composerMode && shown && (
+        <form className="gq-composer" onSubmit={e => { e.preventDefault(); send() }}>
           <textarea
             ref={inputRef}
             className="gq-textarea"
@@ -1504,7 +1517,7 @@ function QuestOrders({
             aria-label={composerMode === "change" ? "What to change" : "What to add"}
             placeholder={composerMode === "change" ? "What should be different?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (sends(e)) {
                 e.preventDefault()
                 e.currentTarget.form?.requestSubmit()
               } else if (e.key === "Escape") {
@@ -1514,6 +1527,7 @@ function QuestOrders({
               }
             }}
           />
+          <Dictation field={voice.field} target={voice.target} value={draft} onChange={setDraft} textarea={inputRef} onSend={send} hideOffer />
           <div className="gq-composer-foot">
             <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>
               Send
@@ -1524,6 +1538,7 @@ function QuestOrders({
           </div>
         </form>
       )}
+      {shown && voice.offers}
     </div>
   )
 }
@@ -1542,6 +1557,13 @@ const QUEST_TABS: readonly { id: QuestTab; label: string }[] = [
 ]
 
 type TaskWithChecks = Task & { checks?: { what: string; saw: string; passed?: boolean }[] }
+/** The same width at which quest.css swaps the two columns of controls. */
+const NARROW = "(max-width: 1180px)"
+const useNarrow = () => useSyncExternalStore(
+  fn => { const m = matchMedia(NARROW); m.addEventListener("change", fn); return () => m.removeEventListener("change", fn) },
+  () => matchMedia(NARROW).matches,
+  () => false,
+)
 
 const DETAIL_TARGETS = new Set([
   "details", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline",
@@ -1728,6 +1750,7 @@ export function QuestPageView({
   changesInitial,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
+  const etaNow = useSlowClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const tabRefs = useRef<Partial<Record<QuestTab, HTMLButtonElement | null>>>({})
@@ -1768,6 +1791,8 @@ export function QuestPageView({
   const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
   const [activeCiteJump, setActiveCiteJump] = useState<{ seq: number; req: CiteOpenRequest } | undefined>()
   const [composerMode, setComposerMode] = useState<"change" | "add" | null>(null)
+  const [draft, setDraft] = useKeptText(`quest ${q?.id ?? ""}`)
+  const narrow = useNarrow()
   const [flashed, setFlashed] = useState<string>()
   const qRef = useRef(q)
   qRef.current = q
@@ -2228,13 +2253,17 @@ export function QuestPageView({
     canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline
   )
 
-  const devChips = !guest ? buildDevChips(q, tasks, stepList, glance) : []
-  const etaInfo = glance.eta ? formatSingleEta(glance.eta) : undefined
+  const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
+  const questEta = eta(q, tasks, usualMap, { now: etaNow, live: !!project?.live, guest, archived: locked })
 
   const handleMove = (m: Move) => {
     if (!canAct) return
     if (m.id === "change") {
       setComposerMode(cur => (cur === "change" ? null : "change"))
+      return
+    }
+    if (m.id === "say") {
+      setComposerMode(cur => (cur === "add" ? null : "add"))
       return
     }
     if (m.id.startsWith("model:")) {
@@ -3032,7 +3061,7 @@ export function QuestPageView({
                   )}
                   {planSection}
                   {askedSection}
-                  <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+                  <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                   {devDetailsSection}
                 </div>
               )}
@@ -3105,14 +3134,6 @@ export function QuestPageView({
                     >
                       {angelWords(glance.state)}
                     </Tag>
-                    {etaInfo && (
-                      <Tip text={etaInfo.tip} title="Estimated time">
-                        <span className="gq-eta-single gk-num">
-                          <Glyph name="clock" size={12} />
-                          <span>{etaInfo.short}</span>
-                        </span>
-                      </Tip>
-                    )}
                   </div>
                 </div>
 
@@ -3148,7 +3169,8 @@ export function QuestPageView({
 
                 {(() => {
                   if (!glance.why) return null
-                  const whyText = angelWords(glance.why)
+                  const rawWhy = angelWords(glance.why)
+                  const whyText = questEta ? rawWhy.replace(/,\s*which is live in [^.]+\.?$/i, ".") : rawWhy
                   if (canAct && glance.you) {
                     if (q.state === "asking") return null
                     const youNorm = normProse(angelWords(glance.you.text))
@@ -3165,6 +3187,8 @@ export function QuestPageView({
                     </p>
                   )
                 })()}
+
+                {questEta && <EtaLine eta={questEta} large />}
 
                 {/* Single clean progress vein (no duplicate ring, no duplicate numbers or state sentence!) */}
                 <div
@@ -3205,6 +3229,9 @@ export function QuestPageView({
                     canAct={canAct}
                     composerMode={composerMode}
                     onComposerMode={setComposerMode}
+                    draft={draft}
+                    onDraft={setDraft}
+                    shown={!narrow}
                   />
                 )}
                 {q.state !== "asking" && planSection}
@@ -3261,13 +3288,16 @@ export function QuestPageView({
                     canAct={canAct}
                     composerMode={composerMode}
                     onComposerMode={setComposerMode}
+                    draft={draft}
+                    onDraft={setDraft}
+                    shown={narrow}
                   />
                 </div>
               )}
 
               {/* Desktop edge telemetry: Steps & Developer Details sit cleanly right in Column 2 */}
               <div className="gq-desktop-only gq-col-stack">
-                <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+                <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                 {showStandaloneShots && (
                   <Plate tone="calm" cut="md" className="gq-side-card">
                     <ProofShots shots={looseShots} label="Pictures" />
@@ -3328,7 +3358,7 @@ export function QuestPageView({
             <div className="gq-mobile-only gq-col-stack">
               {q.state !== "asking" && planSection}
               {askedSection}
-              <StepBreakdown stepList={stepList} usualMap={usualMap} guest={guest} />
+              <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
               {showStandaloneShots && (
                 <Plate tone="calm" cut="md" className="gq-side-card">
                   <ProofShots shots={looseShots} label="Pictures" />
@@ -3371,8 +3401,8 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const questProject = project ?? (q ? live.project.find(p => p.id === q.project) : undefined)
 
   const usualMap = useMemo(
-    () => q && !guest ? usual(live.quest, allTasks, q.project) : undefined,
-    [q?.project, guest, live.quest, allTasks],
+    () => q && !guest ? usual(live.quest, allTasks, q.project, { live: !!questProject?.live }) : undefined,
+    [q?.project, guest, live.quest, allTasks, questProject?.live],
   )
 
   const titleOf = useMemo(() => {
