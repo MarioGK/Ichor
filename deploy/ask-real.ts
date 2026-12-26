@@ -8,6 +8,7 @@
  * Usage:
  *   bun deploy/ask-real.ts [--model claudeAgent/claude-haiku-5-5:low] [--providers] [--cases 1,2,3,4]
  */
+import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -42,12 +43,14 @@ if (!process.env.ICHOR_ASK_REAL_CHILD) {
   process.exit(code)
 }
 
-const { formatAnswerForAgent, parseAsk } = await import("../src/ask.ts")
-const prompts = await import("../src/prompts.ts")
+const { answerQuestion, hasUnreadAsk, openQuestionForThread } = await import("../src/ask.ts")
+const { createAskRunner } = await import("../src/ask-run.ts")
 const servers = await import("../src/servers.ts")
 const store = await import("../src/store.ts")
 const t3 = await import("../src/t3.ts")
-import type { Project, Run, Server } from "../src/types.ts"
+import type { KeptRun, TellOpts } from "../src/ask-run.ts"
+import type { Asking as T3Asking, Look as T3Look } from "../src/t3.ts"
+import type { Project, Quest, Run, Server, Task } from "../src/types.ts"
 
 const ROOT = process.env.ICHOR_ASK_REAL_ROOT!
 const FAKE_HOME = process.env.HOME!
@@ -116,11 +119,11 @@ async function rawShow(server: Server, threadId: string, messages = 5): Promise<
 
 async function waitForState(
   run: Run,
-  want: Set<t3.Look["state"]>,
+  want: Set<T3Look["state"]>,
   opts?: { requireAdvance?: { runCount?: number; text?: string }; timeoutMs?: number },
-): Promise<t3.Look> {
+): Promise<T3Look> {
   const end = Date.now() + (opts?.timeoutMs ?? WAIT_MS)
-  let last: t3.Look = { state: "unknown", text: "", link: run.link }
+  let last: T3Look = { state: "unknown", text: "", link: run.link }
   while (Date.now() < end) {
     last = await t3.look(run)
     const req = opts?.requireAdvance
@@ -185,6 +188,57 @@ function makeProject(bareRepo: string, modelId: string, tag: string): Project {
   }
 }
 
+const hashText = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16)
+const errMsg = (e: unknown) => e instanceof Error ? e.message : String(e)
+
+function makeProductionRunner() {
+  return createAskRunner<Quest, Task>({
+    patient: async r => {
+      const l = await t3.look(r, true)
+      const sameTurn = r.seenCount === undefined || l.runCount === undefined || l.runCount <= r.seenCount
+      if (l.state === "done" && sameTurn && !!r.seen && hashText(l.text) === r.seen) {
+        return { ...l, state: "busy" }
+      }
+      return l
+    },
+    tellRun: async (r, textFn, keep, opts?: TellOpts) => {
+      const before = await t3.look(r, true)
+      if (opts?.guardAsk) {
+        if (before.state === "asks" || before.state === "unknown" || before.state === "failed") return false
+        if (before.state === "done" && hasUnreadAsk(opts.guardAsk, t3.answer(before.text))) return false
+      }
+      const body = await textFn()
+      if (!body) return false
+      await t3.send(r, body, opts)
+      keep({
+        ...r,
+        started: Date.now(),
+        ended: undefined,
+        seen: before.state === "asks" ? undefined : (before.text ? hashText(before.text) : undefined),
+        seenCount: before.runCount,
+      } as KeptRun)
+      return true
+    },
+    bring: async () => "",
+    halt: async r => { await t3.stop(r).catch(() => {}) },
+    settle: async () => {},
+    over: (r, link = r.link) => ({ ...r, link, ended: Date.now() }),
+    fresh: q => store.get("quest", q.id),
+    tasksOf: q => store.all("task").filter(x => x.quest === q.id),
+    serverOf: r => store.get("server", r.server),
+    wakeQuest: () => {},
+    wakeTask: () => {},
+    clearLook: () => {},
+    clearTaskWait: () => {},
+    branchOf: q => `ichor/q${q.n}`,
+    hash: hashText,
+    message: errMsg,
+    quietMs: 60_000,
+  })
+}
+
+let probeQuestN = 1
+
 async function runCase1And2(
   server: Server,
   project: Project,
@@ -196,6 +250,7 @@ async function runCase1And2(
   console.log(`\n=== ${label} (model: ${modelId}) ===`)
   let case1Ok = false
   let case2Ok = false
+  const runner = makeProductionRunner()
 
   for (let attempt = 1; attempt <= MAX_TRIES; attempt++) {
     const branch = `probe-c1-${attempt}-${Date.now().toString(36)}`
@@ -222,6 +277,7 @@ async function runCase1And2(
       runCount: wait1.runCount,
       pendingRequestCount: wait1.pendingRequestCount,
       pendingQuestionRequestIds: wait1.pendingQuestionRequestIds,
+      approval: wait1.approval,
       why: wait1.why,
       text: wait1.text.slice(0, 300),
     }, null, 2))
@@ -239,72 +295,113 @@ async function runCase1And2(
       continue
     }
 
-    console.log("\nSending prompts.ASK_TOOL with { answers: true }...")
-    await t3.send(run, prompts.ASK_TOOL, { answers: true })
-    const afterAskTool = await waitForState(run, new Set(["done", "asks", "failed"]))
-    console.log("t3.look() after ASK_TOOL:", JSON.stringify({
-      state: afterAskTool.state,
-      runCount: afterAskTool.runCount,
-      pendingRequestCount: afterAskTool.pendingRequestCount,
-      pendingQuestionRequestIds: afterAskTool.pendingQuestionRequestIds,
-      why: afterAskTool.why,
-      text: afterAskTool.text,
-    }, null, 2))
+    // Exercise the production routing path: createAskRunner().attend() -> handleToolAsk() -> parseAsk/recordQuestion -> answerQuestion() -> deliverAnswer().
+    const qn = probeQuestN++
+    const quest = store.save("quest", {
+      id: `probe-q-${qn}-${Date.now().toString(36)}`,
+      n: qn,
+      project: project.id,
+      title: `Probe ${label} #${attempt}`,
+      goal: "Ask a greeting word and reply using the owner's choice.",
+      state: "working",
+      round: 1,
+      at: Date.now(),
+    })
+    const task = store.save("task", {
+      id: `${quest.id}-1`,
+      quest: quest.id,
+      n: 1,
+      title: "Probe task",
+      brief: "Ask greeting word",
+      role: "builder",
+      done_means: "Replied with chosen greeting",
+      after: [],
+      state: "running",
+      tries: 1,
+      run,
+    })
+    const target = { who: "task" as const, questId: quest.id, taskId: task.id }
 
-    if (afterAskTool.state !== "done") {
-      console.log(`[${label} attempt ${attempt}] After ASK_TOOL, agent did not finish in state="done" (got "${afterAskTool.state}").`)
-      continue
+    console.log("\nRouting waiting agent through production createAskRunner().attend()...")
+    let openQ = openQuestionForThread(quest, run.thread)
+    let endedWithoutQuestion: T3Look | undefined
+    const askDeadline = Date.now() + WAIT_MS
+    while (!openQ && Date.now() < askDeadline) {
+      const att = await runner.attend(project, target)
+      const curQ = store.get("quest", quest.id)!
+      openQ = openQuestionForThread(curQ, run.thread)
+      if (openQ) break
+      if (!att.handled && att.look.state !== "busy") {
+        endedWithoutQuestion = att.look
+        break
+      }
+      await Bun.sleep(POLL_MS)
     }
 
-    const extracted = t3.answer<Record<string, unknown>>(afterAskTool.text)
-    const parsed = parseAsk(extracted)
-    console.log("t3.answer() extracted:", JSON.stringify(extracted, null, 2))
-    console.log("parseAsk() result:", JSON.stringify(parsed, null, 2))
+    if (!openQ) {
+      console.log(`[${label} attempt ${attempt}] Production attend() recorded no open question (ended=${JSON.stringify(endedWithoutQuestion)}).`)
+      continue
+    }
+    const qId = openQ.id
+    console.log("Production routed question:", JSON.stringify({
+      id: qId,
+      kind: openQ.kind,
+      about: openQ.about,
+      parts: openQ.parts,
+      chatMessage: store.get("message", `ask-${qId}`)?.text,
+    }, null, 2))
 
-    if (!parsed || parsed.parts.length === 0) {
-      console.log(`[${label} attempt ${attempt}] parseAsk() did not parse a question from the reply.`)
+    if (openQ.kind !== "asked" || openQ.parts.length === 0) {
+      console.log(`[${label} attempt ${attempt}] Production routing produced kind="${openQ.kind}" instead of "asked".`)
       continue
     }
 
     case1Ok = true
-    console.log(`${label}: PROVEN.`)
+    console.log(`${label}: PROVEN (via production attend/handleToolAsk).`)
 
     if (!runCase2) return { case1Ok, case2Ok: true }
 
-    console.log(`\n=== Case 2 (same agent, model: ${modelId}) ===`)
-    const chosen = parsed.parts[0]!.choices.find(c => /aloha/i.test(c)) ?? parsed.parts[0]!.choices[0] ?? "Aloha"
-    const answerText = formatAnswerForAgent({
-      id: "probe-q1",
-      n: 1,
-      who: "task",
-      thread: run.thread,
-      server: run.server,
-      at: Date.now(),
-      parts: parsed.parts,
-      about: parsed.about,
-      kind: "asked",
-      state: "answered",
-      answer: `${chosen}. Now reply with a short sentence containing the exact chosen greeting word and nothing else.`,
-      by: "owner",
-    })
-    console.log("Sending parsed answer to the same agent:", JSON.stringify(answerText))
-    const prevCount = afterAskTool.runCount
-    const prevText = afterAskTool.text
-    await t3.send(run, answerText, { answers: true })
-    const afterAnswer = await waitForState(run, new Set(["done", "asks", "failed"]), {
-      requireAdvance: { runCount: prevCount, text: prevText },
-    })
-    console.log("t3.look() after sending answer:", JSON.stringify({
-      state: afterAnswer.state,
-      runCount: afterAnswer.runCount,
-      text: afterAnswer.text,
+    console.log(`\n=== Case 2 (same agent, production answerQuestion/deliverAnswer, model: ${modelId}) ===`)
+    const chosen = openQ.parts[0]!.choices.find(c => /aloha/i.test(c)) ?? openQ.parts[0]!.choices[0] ?? "Aloha"
+    const ownerReply = `${chosen}. Now reply with a short sentence containing the exact chosen greeting word and nothing else.`
+    console.log("Answering through production answerQuestion():", JSON.stringify(ownerReply))
+    const ansRes = answerQuestion(quest.id, qId, ownerReply, "owner")
+    if (!ansRes.ok) {
+      console.log(`Case 2: NOT PROVEN (answerQuestion failed: ${ansRes.why}).`)
+      return { case1Ok, case2Ok }
+    }
+
+    let finalLook: T3Look | undefined
+    const ansDeadline = Date.now() + WAIT_MS
+    while (Date.now() < ansDeadline) {
+      const att = await runner.attend(project, target)
+      if (!att.handled && att.look.state !== "busy") {
+        finalLook = att.look
+        break
+      }
+      await Bun.sleep(POLL_MS)
+    }
+    const qAfter = store.get("quest", quest.id)!
+    const tAfter = store.get("task", task.id)!
+    const qRec = qAfter.questions?.find(x => x.id === qId)
+    console.log("Production delivery result:", JSON.stringify({
+      sent: qRec?.sent,
+      sameThread: tAfter.run?.thread === run.thread,
+      state: finalLook?.state,
+      runCount: finalLook?.runCount,
+      text: finalLook?.text,
     }, null, 2))
 
-    if (afterAnswer.state === "done" && afterAnswer.text.toLowerCase().includes(chosen.toLowerCase())) {
+    if (
+      qRec?.sent === true
+      && tAfter.run?.thread === run.thread
+      && finalLook?.state === "done"
+      && finalLook.text.toLowerCase().includes(chosen.toLowerCase())
+    ) {
       case2Ok = true
-      console.log("Case 2: PROVEN.")
+      console.log("Case 2: PROVEN (via production answerQuestion/deliverAnswer).")
     } else {
-      console.log(`Case 2: NOT PROVEN (state=${afterAnswer.state}, expected "${chosen}" in reply).`)
+      console.log(`Case 2: NOT PROVEN (sent=${qRec?.sent}, sameThread=${tAfter.run?.thread === run.thread}, state=${finalLook?.state}, expected "${chosen}" in reply).`)
     }
     return { case1Ok, case2Ok }
   }
@@ -423,10 +520,10 @@ async function runCase4(server: Server, project: Project, modelId: string, start
     const afterThread = (after.json?.thread ?? {}) as Record<string, unknown>
     console.log("Caught error:", threwAsking
       ? JSON.stringify({
-          name: (caught as t3.Asking).name,
-          message: (caught as t3.Asking).message,
-          pendingRequestCount: (caught as t3.Asking).pendingRequestCount,
-          pendingQuestionRequestIds: (caught as t3.Asking).pendingQuestionRequestIds,
+          name: (caught as T3Asking).name,
+          message: (caught as T3Asking).message,
+          pendingRequestCount: (caught as T3Asking).pendingRequestCount,
+          pendingQuestionRequestIds: (caught as T3Asking).pendingQuestionRequestIds,
         }, null, 2)
       : String(caught ?? "NO ERROR THROWN"))
     console.log("After t3.send (without answers:true):", JSON.stringify({
@@ -455,7 +552,8 @@ async function runCase4(server: Server, project: Project, modelId: string, start
 const args = parseArgs(process.argv.slice(2))
 const bareRepo = makeTempRepo(ROOT)
 const server: Server = store.save("server", { id: "local", ssh: null, on: true })
-const project = makeProject(bareRepo, args.model, "main")
+store.show("server", { id: "local", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 } })
+const project = store.save("project", makeProject(bareRepo, args.model, "main"))
 const projectDir = join(FAKE_HOME, "ichor", "projects", project.id)
 const started: Run[] = []
 

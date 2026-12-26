@@ -345,21 +345,22 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
 
   /**
    * Handles `l.state === "asks"`:
-   * - permission approval -> kind "approval";
+   * - confirmed permission approval -> kind "approval" without calling t3 thread send;
    * - complete structured `pendingRequests` exposed by the provider -> record kind "asked" with all parts & choices;
-   * - first opaque tool question (or same ids after restart) -> redirect once with ASK_TOOL;
-   * - other ids, incomplete/unreadable requests, or CLI refusal -> explicitly surface kind "unread".
+   * - first opaque tool question (including providers that omit question IDs, or same ids after restart) -> redirect once with ASK_TOOL;
+   * - permission refusal from CLI -> kind "approval";
+   * - other ids, incomplete/unreadable requests, or other CLI refusal -> explicitly surface kind "unread".
    */
   async function handleToolAsk(
     p: Project,
     q: Q,
     target: AttendTarget,
     r: KeptRun,
-    l: Pick<t3.Look, "pendingRequestCount" | "pendingQuestionRequestIds" | "pendingRequests" | "runCount">,
+    l: Pick<t3.Look, "pendingRequestCount" | "pendingQuestionRequestIds" | "pendingApprovalCount" | "pendingApprovalRequestIds" | "pendingRequests" | "approval" | "runCount">,
   ) {
     const task = target.who === "task" || target.who === "check" ? (get("task", target.taskId) as T | undefined)?.n : undefined
     const qIds = normalizeRequestIds(l.pendingQuestionRequestIds)
-    const isApproval = (l.pendingRequestCount ?? 0) > qIds.length
+    const isApproval = t3.isConfirmedApproval(l)
     if (isApproval) {
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
       const rec = recordQuestion(d.fresh(q) ?? q, {
@@ -368,7 +369,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       watchedQuestions.set(rec.question.id, Date.now())
       return
     }
-    const recovered = parsePendingRequests(l.pendingRequests, Math.max(1, qIds.length))
+    const pendingCount = Math.max(qIds.length, l.pendingRequestCount ?? 0)
+    const recovered = parsePendingRequests(l.pendingRequests, Math.max(1, pendingCount))
     if (recovered) {
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
       const rec = recordQuestion(d.fresh(q) ?? q, {
@@ -382,10 +384,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       watchedQuestions.set(rec.question.id, Date.now())
       return
     }
-    const multiCount = qIds.length > 1 ? qIds.length : undefined
-    const procKey = `${r.thread}:${qIds.join(",")}`
+    const reqKeys = qIds.length ? qIds : [`opaque:${l.runCount ?? 0}:${l.pendingRequestCount ?? 1}`]
+    const multiCount = pendingCount > 1 ? pendingCount : undefined
+    const procKey = `${r.thread}:${reqKeys.join(",")}`
     const prior = r.toolAsked
-    const sameAsPrior = sameRequestIds(prior, qIds)
+    const sameAsPrior = sameRequestIds(prior, reqKeys)
     if (prior !== undefined && !sameAsPrior) {
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
       const rec = recordQuestion(d.fresh(q) ?? q, {
@@ -403,8 +406,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       watchedQuestions.set(rec.question.id, Date.now())
       return
     }
-    // Store request ids BEFORE sending ASK_TOOL so a crash knows which request was redirected.
-    stampSlot(target, r.thread, { toolAsked: qIds, toolAsking: true })
+    // Store request ids (or opaque turn key when IDs are omitted) BEFORE sending ASK_TOOL so a crash knows which request was redirected.
+    stampSlot(target, r.thread, { toolAsked: reqKeys, toolAsking: true })
     toolAskedInProcess.add(procKey)
     try {
       await d.tellRun(
@@ -416,7 +419,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             ended: undefined,
             seen: stamp.seen,
             seenCount: stamp.seenCount,
-            toolAsked: qIds,
+            toolAsked: reqKeys,
             toolAsking: true,
           })
         },
@@ -431,7 +434,14 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         return
       }
       stampSlot(target, r.thread, { toolAsking: undefined })
-      const count = refusedQuestionCount(err, qIds.length)
+      if (t3.isApprovalRefusal(err)) {
+        const rec = recordQuestion(d.fresh(q) ?? q, {
+          who: target.who, task, run: r, parts: approvalParts(target.who, task), about: "unknown", kind: "approval", atRunCount: l.runCount,
+        })
+        watchedQuestions.set(rec.question.id, Date.now())
+        return
+      }
+      const count = refusedQuestionCount(err, pendingCount)
       const rec = recordQuestion(d.fresh(q) ?? q, {
         who: target.who, task, run: r, parts: unreadParts(target.who, task, count), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })
@@ -452,7 +462,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       nq,
       { who: "task", questId: nq.id, taskId: cur.id },
       liveRun,
-      { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds, pendingRequests: e.pendingRequests },
+      { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds, pendingRequests: e.pendingRequests, approval: e.approval },
     )
   }
 
@@ -467,7 +477,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       saved,
       { who: "leader", questId: saved.id },
       saved.leader!,
-      { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds, pendingRequests: e.pendingRequests },
+      { pendingRequestCount: e.pendingRequestCount, pendingQuestionRequestIds: e.pendingQuestionRequestIds, pendingRequests: e.pendingRequests, approval: e.approval },
     )
   }
 
