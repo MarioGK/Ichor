@@ -43,19 +43,6 @@ export default async ({ scenario, need: must, gitCmd }: Trial) => {
       need(await look(tulip, rose) === "clash", "The rider must not come out: the lead needs the same change.")
       need(await look(tulip, commit) === "clash", "Also when the lead's own version is not known.")
 
-      // Files of their own still come out alone, also when the lead's own version is not known.
-      git("push", "-q", "-f", "origin", `${base}:refs/heads/main`)
-      const lily = branch("lily", base, { "lily.txt": "lily\n" })
-      const iris = branch("iris", base, { "iris.txt": "iris\n" })
-      commit = together("lily", "iris")
-      need(await look(lily, iris) === "yes", "The lead with its own file comes out.")
-      need(await look(iris, commit) === "yes", "The rider with its own file comes out beside an unknown lead.")
-
-      // The very same change, seen from the whole engine: no yes, and the other is named.
-      git("push", "-q", "-f", "origin", `${base}:refs/heads/main`)
-      git("checkout", "-q", "rose-joined")
-      commit = git("rev-parse", "HEAD")
-      git("push", "-q", "-f", "origin", `${commit}:refs/heads/main`)
       const quest = (n: number, tip: string, mate: number) => {
         const q = {
           id: `q-same-${n}`, n, project: p.id, title: `Same ${n}`, goal: "The setting is enabled.", state: "delivered" as const,
@@ -70,6 +57,28 @@ export default async ({ scenario, need: must, gitCmd }: Trial) => {
       const asks = await c.waitFor(first.id, x => x.undo?.state === "asks")
       const found = asks.undo!.found
       need(found?.can === "clash" && found.with?.map(x => x.n).join() === "902", `No yes, and the other is named: ${JSON.stringify(asks.undo)}`)
+
+      // Files of their own still come out alone, also when the lead's own version is not known.
+      git("push", "-q", "-f", "origin", `${base}:refs/heads/main`)
+      const lily = branch("lily", base, { "lily.txt": "lily\n" })
+      const iris = branch("iris", base, { "iris.txt": "iris\n" })
+      commit = together("lily", "iris")
+      need(await look(lily, iris) === "yes", "The lead with its own file comes out.")
+      need(await look(iris, commit) === "yes", "The rider with its own file comes out beside an unknown lead.")
+
+      // Start from the same landing each time. Main must end up exactly as the other quest left it.
+      for (const [take, keep] of [[lily, iris], [iris, lily]] as const) {
+        git("push", "-q", "-f", "origin", `${commit}:refs/heads/main`)
+        const target = quest(903, take, 904)
+        quest(904, keep, 903)
+        c.act(target, "back")
+        const asked = await c.waitFor(target.id, x => x.undo?.state === "asks")
+        need(asked.undo?.found?.can === "yes", `Separate files must come out alone: ${JSON.stringify(asked.undo)}`)
+        c.act(asked, "back", "yes")
+        await c.waitFor(target.id, x => x.undo?.state === "taken" && !!x.cleaned)
+        const tree = git("--git-dir", p.url, "rev-parse", "main^{tree}")
+        need(tree === git("rev-parse", `${keep}^{tree}`), `Taking out ${take} must leave exactly ${keep} on main.`)
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

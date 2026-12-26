@@ -90,7 +90,6 @@ while IFS= read -r -d '' f; do mine["$f"]=1; done < "$tmp/mine"
 # Two that went together may have made the very same change, and taking one out would take it from the other too.
 # So the change of each that stays is put on what would be left: it must add nothing to the files that both changed.
 if [ "$can" = yes ] && [ -n "$KEEP" ]; then
-  left=$(GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost git commit-tree "$left" -p "$main_sha" -m left)
   known=" $tip_sha "
   while read -r base tip; do
     t=$(resolve "$tip")
@@ -104,9 +103,11 @@ if [ "$can" = yes ] && [ -n "$KEEP" ]; then
     while p=$(git rev-parse -q --verify "$t^2") && [[ $known == *" $p "* ]]; do t=$(git rev-parse "$t^1"); done
     f0=$(git merge-base "$b" "$t" 2>/dev/null || true)
     if [ -z "$f0" ]; then can=clash; continue; fi
+    # Git 2.39 infers the merge base from the parents. Use only the companion's base, never main (which includes its tip).
+    candidate=$(git commit-tree "$left" -p "$f0" -m left)
     # The first is the tree that comes out, the others are the files that did not fit.
     merged=()
-    while IFS= read -r -d '' x; do merged+=("$x"); done < <(git merge-tree --write-tree --no-messages --name-only -z --merge-base="$f0" "$left" "$t" 2>/dev/null)
+    while IFS= read -r -d '' x; do merged+=("$x"); done < <(git merge-tree --write-tree --no-messages --name-only -z "$candidate" "$t")
     if [ -z "\${merged[0]:-}" ]; then can=clash; continue; fi
     while IFS= read -r -d '' f; do
       [ -n "\${mine["$f"]:-}" ] || continue
