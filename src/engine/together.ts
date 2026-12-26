@@ -5,6 +5,7 @@ import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
 import type { Wait } from "../models.ts"
 import { checksAll, collectQuestProofs, lightShop, mergeQuestProofs, OLD_MAIN, proofText, prove, proveKey, startFirst } from "../proving.ts"
+import { required } from "../proof-scope.ts"
 import { shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { all, get, save } from "../store.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "../together.ts"
@@ -117,7 +118,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const covered = merged ? coveredChecks(j.tree, group.flatMap(q => (fresh(q) ?? q).proofs ?? []), j) : undefined
   const plans = group.map(q => {
     const now = fresh(q) ?? q
-    const collected = collectQuestProofs(tasksOf(now), now.proofs)
+    const collected = collectQuestProofs(tasksOf(now), now.proofs, now.scope)
     const plan = merged ? mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript) : startFirst(collected, j.starts, landing, j.older)
     const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
@@ -160,7 +161,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
 export function tellParts(q: Kept, proofs: Proof[]) {
   for (const t of tasksOf(q)) if (t.proofs?.some(pr => pr.what.run)) {
     const next = t.proofs.map(pr => {
-      const got = pr.what.run ? proofs.find(o => o.what.run && proveKey(o.what) === proveKey(pr.what)) : undefined
+      const got = pr.what.run && required(q.scope, t.n, [pr.what]).length ? proofs.find(o => o.what.run && proveKey(o.what) === proveKey(pr.what)) : undefined
       return got ? { ...got, id: pr.id, n: t.n, what: pr.what } : pr
     })
     save("task", { ...t, proofs: next })
@@ -257,7 +258,7 @@ export function testTick(p: Project) {
   const now = Date.now()
   const ready = (all("quest") as Kept[]).filter(q =>
     q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.small || q.smallChecked === q.commit) && (!q.moved || !!q.trying || !!q.clash) && !(q.clash && q.passed) && q.provedCommit !== q.commit
-    && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && collectQuestProofs(tasksOf(q), q.proofs).runWants.length > 0)
+    && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length > 0)
     // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
     .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return

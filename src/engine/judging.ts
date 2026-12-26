@@ -156,7 +156,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       cur = checked
     }
     if (cur.provedCommit !== cur.commit) {
-      const plan = collectQuestProofs(tasksOf(cur), cur.proofs)
+      const plan = collectQuestProofs(tasksOf(cur), cur.proofs, cur.scope)
       // The next free workshop takes it, together with other quests that are ready.
       if (plan.runWants.length) return
       const proven = move(cur, { ...(plan.entries.length && { proofs: mergeQuestProofs(plan) }), provedCommit: cur.commit, tested: undefined })
