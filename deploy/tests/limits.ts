@@ -101,6 +101,20 @@ for (const why of [
     && limitHit({ ...failed, why }), `Missed provider limit: ${why}`)
 }
 
+const astra = "codex/gpt-6.3-astra:medium"
+for (const why of [
+  "Claude API rate limit reached.",
+  JSON.stringify({ provider: "anthropic", type: "rate_limit_error" }),
+  JSON.stringify({ providerInstanceId: "codex", provider: "anthropic", code: 429 }),
+  "You have reached your Antigravity quota for this period.",
+]) {
+  need(!LIMIT.test(`The server alpha started nothing: ${why}`, astra), `Wrong launch provider: ${why}`)
+  need(!LIMIT.test(`The server alpha did not take the message: ${why}`, astra), `Wrong retry provider: ${why}`)
+  need(!limitHit({ ...failed, why }, astra), `Wrong turn provider: ${why}`)
+}
+need(LIMIT.test("OpenAI: HTTP 429 Too Many Requests", astra), "Codex runs may report OpenAI limits")
+need(LIMIT.test("Claude API rate limit reached.", "claudeAgent/claude-opus-5-6"), "Claude Agent may report Claude limits")
+
 // 5. Pictures: a task that needs one as proof can always give it, however many the quest has already.
 const { angelRoom, MOST_SHOTS, taskRoom } = await import("../../src/proof.ts")
 const shots: { by: string; n?: number }[] = []

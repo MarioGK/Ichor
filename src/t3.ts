@@ -35,6 +35,20 @@ const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connecti
 const said = (r: Ran) => `${r.err}\n${r.out}`.trim()
 const short = (r: Ran) => (r.err || r.out).trim().slice(0, 300) || "no word from it"
 
+function serverModel(s: Server, model: string) {
+  return (s.rented || s.proxied ? rentedName(model)?.model : undefined) ?? model
+}
+
+// Keep the CLI verdict when truncation or a server alias would change it.
+function cliError(r: Ran, actual: string, selected: string) {
+  const raw = (r.err || r.out).trim()
+  const display = short(r)
+  if (actual === selected && raw.length <= 300) return display
+  const limited = LIMIT.test(raw, actual)
+  if (limited === LIMIT.test(display, selected)) return display
+  return limited ? `${splitModel(selected).provider} usage limit reached` : `CLI error: ${display.slice(0, 289)}`
+}
+
 /** `claudeAgent/claude-opus-5-6:high` */
 export function model(text: string) {
   const [path = "", effort] = text.split(":")
@@ -859,7 +873,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
-      return { err: short(r), retryable: passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
+      return { err: cliError(r, there, x.model), retryable: passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
     }
 
     const hasSound = !!x.sound?.attachments.length
@@ -973,7 +987,7 @@ async function sendCli(r: Run, text: string, s: Server, initialBefore?: number) 
       before ??= d.thread.runCount ?? 0
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
       if (x.ok) return hear.unsure(r)
-      why = short(x)
+      why = cliError(x, serverModel(s, r.model), r.model)
       if (!passing.test(said(x))) break
     } else {
       why = short(d)
@@ -1040,7 +1054,8 @@ export async function look(r: Run, fresh = false): Promise<Look> {
 }
 
 async function reallyLook(r: Run): Promise<Look> {
-  const d = await show(at(r), r.thread, 1)
+  const s = at(r)
+  const d = await show(s, r.thread, 1)
   if (!("thread" in d)) {
     const gone = GONE.test(said(d))
     return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d) }
@@ -1054,7 +1069,7 @@ async function reallyLook(r: Run): Promise<Look> {
   if (status !== "completed" && status !== "idle") {
     // A shortened JSON object cannot be parsed. Keep only the verdict and a bounded explanation.
     const error = d.error ? JSON.stringify(d.error) : ""
-    return { state: "failed", text, link, runCount, updatedAt, providerLimited: LIMIT.test(error),
+    return { state: "failed", text, link, runCount, updatedAt, providerLimited: LIMIT.test(error, serverModel(s, r.model)),
       why: error ? error.slice(0, 300) : `The agent ended with "${status}".` }
   }
   // A message that was just sent has not begun its turn yet.

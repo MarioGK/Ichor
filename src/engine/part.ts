@@ -136,7 +136,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       }
       if (get("project", p.id)?.archived) return false
     } catch (e) {
-      if (LIMIT.test(message(e))) spent(model, message(e))
+      if (LIMIT.test(message(e), r.model)) spent(model, message(e))
       await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
       console.warn(`Task ${t.n} could not return to its thread:`, message(e))
     }
@@ -328,7 +328,7 @@ export async function taskStep(questId: string, id: string) {
     return
   }
   const done = over(r, l.link)
-  if (limitHit(l)) {
+  if (limitHit(l, r.model)) {
     const lm = limitModelOf(r)
     spent(lm, l.why)
     const s = serverOf(r)

@@ -486,7 +486,7 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
         })
       }
 
-      if (limitHit(lastLook)) {
+      if (limitHit(lastLook, key)) {
         spent(key, lastLook.why)
         return saveResult({
           real: "unknown",
@@ -526,7 +526,7 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      if (LIMIT.test(msg)) {
+      if (LIMIT.test(msg, key)) {
         spent(key, msg)
         return saveResult({
           real: "unknown",

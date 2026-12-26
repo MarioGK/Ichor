@@ -302,7 +302,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       return run
     } catch (e) {
       if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
-      if (!LIMIT.test(message(e))) throw e
+      if (!LIMIT.test(message(e), runModel)) throw e
       spent(pickedModel, message(e))
       const next = decide()
       return "wait" in next ? next : { wait: `The model ${pickedModel} has reached its limit.`, cause: "limit" }
@@ -370,7 +370,7 @@ export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" |
 export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
   void settle(r)
   const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined } : {}
-  if (limitHit(l)) {
+  if (limitHit(l, r.model)) {
     const lm = limitModelOf(r)
     spent(lm, l.why)
     const why = `The model ${lm} has reached its limit.`
