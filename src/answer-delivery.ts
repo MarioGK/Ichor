@@ -13,6 +13,7 @@ import {
 import { ensureRepeatMessages, reconcileRepeatWith } from "./answer-repeat.ts"
 import { ensureQuestionMessage, formatAnswerForAgent, markQuestionSent, type KeptQuestion } from "./ask.ts"
 import { ownerAnswerSourceId, validOwnerAnswer } from "./owner-action.ts"
+import { currentQuestion, uniqueQuestion } from "./question-target.ts"
 import { get, save } from "./store.ts"
 import type { Project, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, Run } from "./types.ts"
 
@@ -77,7 +78,8 @@ export function formatCorrectionForAgent(question: Question): string {
 
 /** Verifies a correction follow-up's receipt and source ID without prefix heuristics. */
 export function validCorrectionAuthority(questId: string, question: Question): boolean {
-  if (!question.correction) return false
+  const q = get("quest", questId)
+  if (!q || !question.correction || !currentQuestion(q, question) || get("project", q.project)?.archived) return false
   const sourceId = ownerAnswerSourceId(questId, question.id)
   if (sourceId === undefined) return false
   if (sourceId) return question.correction.note === sourceId
@@ -92,6 +94,7 @@ export function guardDelivery(x: {
   questId: string
   questionId: string
   expectedRevision: number | undefined
+  expectedProject?: string
   expectedThread: string
   expectedStarted: number
   isLiveSlot: () => { q: Quest; run: Run } | undefined
@@ -99,12 +102,15 @@ export function guardDelivery(x: {
 }): boolean {
   const slot = x.isLiveSlot()
   if (!slot) return false
-  const { q, run } = slot
+  const { run } = slot
+  const q = get("quest", x.questId)
+  if (!q || slot.q.id !== q.id || slot.q.project !== q.project
+    || (x.expectedProject !== undefined && q.project !== x.expectedProject)) return false
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return false
   if (get("project", q.project)?.archived) return false
   if (run.thread !== x.expectedThread || run.started !== x.expectedStarted) return false
-  const question = q.questions?.find(item => item.id === x.questionId)
-  if (!question || question.thread !== x.expectedThread) return false
+  const question = uniqueQuestion(q, x.questionId)
+  if (!question || question.thread !== x.expectedThread || question.server !== run.server) return false
   if ((question.answerRevision ?? 0) !== (x.expectedRevision ?? 0)) return false
 
   if (x.isCorrection) {
@@ -142,7 +148,7 @@ export function stampCorrectionRunCount(questId: string, questionId: string, rev
   let updated = false
   const next = cur.questions.map(item => {
     if (item.id !== questionId || !item.correction || item.correction.sent) return item
-    if (item.correction.revision !== revision) return item
+    if (item.correction.revision !== revision || !validCorrectionAuthority(questId, item)) return item
     if (item.correction.atRunCount === runCount) return item
     updated = true
     return { ...item, correction: { ...item.correction, atRunCount: runCount } }
@@ -158,7 +164,7 @@ export function markCorrectionSent(questId: string, questionId: string, revision
   let updated = false
   const next = cur.questions.map(item => {
     if (item.id !== questionId || !item.correction || item.correction.sent) return item
-    if (item.correction.revision !== revision) return item
+    if (item.correction.revision !== revision || !validCorrectionAuthority(questId, item)) return item
     updated = true
     return { ...item, correction: { ...item.correction, sent: true } }
   })
@@ -181,17 +187,17 @@ export function finishOrQueueCorrectionAfterSend(
   const cur = get("quest", questId)
   if (!cur?.questions?.length) return "unchanged"
   const idx = cur.questions.findIndex(x => x.id === questionId)
-  if (idx < 0) return "unchanged"
+  if (!uniqueQuestion(cur, questionId) || get("project", cur.project)?.archived) return "unchanged"
   const item = cur.questions[idx]!
   const curRev = item.answerRevision ?? 0
 
+  if (item.sent || item.state !== "answered") return "unchanged"
   if (curRev === (sentRevision ?? 0)) {
-    markQuestionSent(questId, questionId)
-    return "sent"
+    return markQuestionSent(questId, questionId) ? "sent" : "unchanged"
   }
 
   // An authenticated owner override arrived while an automatic repeat was in flight.
-  if (sentByGodRepeat && item.by === "owner" && item.repeat && !item.correction && typeof item.answer === "string") {
+  if (sentByGodRepeat && curRev === (sentRevision ?? 0) + 1 && item.by === "owner" && item.repeat && !item.correction && typeof item.answer === "string") {
     const sourceId = ownerAnswerSourceId(questId, questionId)
     if (sourceId === undefined) return "unchanged"
     const nextItem: Question = {

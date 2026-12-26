@@ -1,6 +1,8 @@
+import { command, confirmation, confirmedNumber, contextual, instruction } from "../delete-request.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { settlesAsk } from "../needs.ts"
-import { deletionAuthor } from "../owner-action.ts"
+import { currentQuestion, questionCard, uniqueQuestion } from "../question-target.ts"
+import { deletionAuthor, directAnswerActor } from "../owner-action.ts"
 import { deleteQuest, tellChat } from "../quests.ts"
 import { all, get } from "../store.ts"
 import type { Message, Project, Quest, Question } from "../types.ts"
@@ -8,34 +10,19 @@ import { close, freshAt } from "./shared.ts"
 
 export const DELETE_RULE = 'Owner explicitly deletes one quest: "steer":[{"quest":N,"do":"delete","note":"id"}] only. If ambiguous ask which quest.'
 
-// Match the entire request. Never search quotes, agent output, cited text or the model's summary.
-const command = /^delete (?:quest\s*#?\s*|q|#)([1-9]\d*)[.!]*$/i
-const contextual = /^delete (?:this|the) quest[.!]*$/i
-
-function instruction(text: string) {
-  return text.trim().replace(/^(?:can|could|would) you (?:please )?(.+)\?$/i, "$1")
-    .replace(/^please\s+/i, "")
-    .replace(/^(?:no[, ]+)?(?:keep (?:it as is|the way it is) and )?reject and /i, "")
-}
-
-const confirmation = /^(?:yes[, ]+)?delete it[.!]*$/i
-const question = /^(?:should I |do you want (?:me )?to )?delete (?:quest\s*#?\s*|q|#)([1-9]\d*)(?:,? or keep it(?: as a cancel[l]?ed record)?)?\?$/i
-
-function confirmedNumber(text: string) {
-  return Number(question.exec(text.trim())?.[1])
-}
-
 function matchesQuestion(q: Quest, ask: Question) {
   return ask.state === "open" && ask.kind === "asked" && ask.about === "delete" && ask.parts.length === 1
     && confirmedNumber(ask.parts[0]!.text) === q.n
 }
 
 /** Only a direct, authenticated question submission has a target independent of a chat reply. */
-export function deleteFromAnswer(q: Quest, ask: Question, text: string, actor: string) {
+export function deleteFromAnswer(q: Quest, ask: Question, text: string, actionId: string) {
   if (ask.state !== "open" || ask.kind !== "asked") return
   const words = instruction(text)
   if (!contextual.test(words) && Number(command.exec(words)?.[1]) !== q.n
     && !(confirmation.test(text) && matchesQuestion(q, ask))) return
+  const actor = directAnswerActor(actionId, q, ask, text)
+  if (!actor || !currentQuestion(q, ask)) return { ok: false, why: "This confirmation is no longer current." }
   const result = deleteQuest(q.project, q.id, actor)
   if (result.ok) tellChat(`deleted-answer-${ask.id}`, q.project, `Deleted quest ${q.n}.`)
   return result
@@ -55,10 +42,11 @@ function replyTarget(p: Project, m: Message, confirm: boolean) {
   const ask = get("message", m.re.message)
   if (!ask || ask.project !== p.id || ask.from !== "god" || !ask.asks || ask.other || ask.to || ask.about
     || ask.at < freshAt(p) || ask.at > m.at) return
-  if (ask.question && ask.quest) {
+  if (ask.question) {
+    if (!ask.quest) return
     const q = get("quest", ask.quest)
-    const item = q?.questions?.find(x => x.id === ask.question)
-    if (q && item?.state === "open" && ask.id === "ask-" + item.id && (!confirm || matchesQuestion(q, item))) return q
+    const item = q && uniqueQuestion(q, ask.question)
+    if (q?.project === p.id && item?.state === "open" && questionCard(ask, q, item) && (!confirm || matchesQuestion(q, item))) return q
     return
   }
   const n = confirmedNumber(ask.text)
@@ -73,8 +61,9 @@ function replyTarget(p: Project, m: Message, confirm: boolean) {
 
 /** A model may classify the request, but cannot supply its target or grant permission. */
 export function consumeDeletion(p: Project, note: Message, proposed: unknown[] = []): boolean {
+  p = get("project", p.id) ?? p
   const m = get("message", note.id)
-  if (!m || m.project !== p.id || m.from !== "you") return false
+  if (!m || note.project !== p.id || m.project !== p.id || m.from !== "you") return false
   if (m.note !== "open") return !!get("message", "delete-" + m.id)
   const text = instruction(m.text)
   const n = Number(command.exec(text)?.[1])
@@ -93,8 +82,9 @@ export function consumeDeletion(p: Project, note: Message, proposed: unknown[] =
   if (!n && !confirm && !context && !proposed.length && !/^(?:please )?delete (?:quests?(?:$|\s+#?\d)|q\d|#\d)/i.test(text)) return false
 
   const ref = m.re?.message ? get("message", m.re.message) : undefined
-  const stale = m.re?.message && (!ref || ref.project !== p.id || ref.at < freshAt(p)
-    || (ref.question && !target?.questions?.some(x => x.id === ref.question && x.state === "open")))
+  const stale = m.at < freshAt(p) || (m.re?.message && (!ref || ref.project !== p.id
+    || ref.at < freshAt(p) || ref.at > m.at || (ref.quest && ref.quest !== target?.id)
+    || ((ref.question || ref.asks) && replyTarget(p, m, confirm)?.id !== target?.id)))
   const actor = deletionAuthor(m)
   let line = "Nothing deleted. Only an authenticated owner can delete a quest."
   let ok = false
