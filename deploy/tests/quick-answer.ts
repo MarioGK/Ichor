@@ -41,6 +41,7 @@ try {
   check("Open?", ["Y\u200bes", "Details"], [])
   check("Open it?", [" Yes! ", "No"], [])
   check("Keep this?", ["YES"], [])
+  check("Which account?", ["Use ghp_" + "x".repeat(12), "Use the backup"], ["Use the backup"])
   const named = ["Keep the old database", "Use  the new database"]
   check("Which database?", named, named)
   for (const bare of [" Yes ", "NO", "ok", "Sim", "Não"]) {

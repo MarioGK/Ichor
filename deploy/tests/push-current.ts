@@ -246,6 +246,19 @@ try {
   store.remove("message", other.id)
   await close(member, visible.tag)
 
+  now += 24 * hour
+  const masked = "Use ghp_" + "x".repeat(12)
+  const account = ask("account", undefined, "Which account?", [masked, "Use the backup"])
+  await silent()
+  const options = await alert(owner, now + 120_000)
+  assert.deepEqual(options.actions?.map(a => a.title), ["Use the backup"])
+  assert.ok(!JSON.stringify(options).includes(masked))
+  const previous = auth.sha(JSON.stringify(["ask:account", masked])).slice(0, 20)
+  assert.equal(await tap(owner, options, previous), false)
+  assert.deepEqual(replies(), [])
+  store.remove("message", account.id)
+  await close(owner, options.tag)
+
   const keep = "Keep the old database"
   const use = "Use  the new database"
   for (const [index, answers] of [
