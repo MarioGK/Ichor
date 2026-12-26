@@ -265,6 +265,29 @@
 .atlas-party-name { color: var(--text-2); font-weight: 500; }
 .atlas-city-body, .atlas-citadel-body { text-shadow: 0 1px 3px var(--ground); }
 .atlas-empty-note { background: var(--scrim); color: var(--text); padding: var(--space-2); }
+.atlas-flow-note {
+  position: absolute;
+  left: var(--space-2);
+  margin: 0;
+  max-width: calc(100% - var(--space-4));
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-left: 2px solid var(--blood-bright);
+  background: color-mix(in srgb, var(--plate-2) 92%, transparent);
+  box-shadow: 0 2px 6px var(--shadow);
+  color: var(--text-2);
+  font-size: var(--size-1);
+  line-height: 1.25;
+  pointer-events: none;
+  z-index: 5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-flow-note[data-tone="you"] {
+  border-left-color: var(--gold);
+  color: var(--text);
+}
 
 .atlas-city-line,
 .atlas-citadel-line,

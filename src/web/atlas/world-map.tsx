@@ -302,6 +302,24 @@ export const WorldView = memo(function WorldView({
           </p>
         )}
 
+        {!emptyNote && !noCities && (world.cities.some(c => c.running > 0 || c.needs > 0)) && (() => {
+          const runCities = world.cities.filter(c => c.running > 0).length
+          const needCities = world.cities.filter(c => c.needs > 0).length
+          const parts: string[] = []
+          if (runCities > 0) parts.push(`${runCities} ${runCities === 1 ? "city" : "cities"} working`)
+          if (needCities > 0) parts.push(`${needCities} ${needCities === 1 ? "needs" : "need"} you`)
+          return (
+            <p
+              className="atlas-flow-note"
+              data-motion-caption="vein"
+              data-tone={needCities > 0 ? "you" : "run"}
+              style={{ bottom: `${CONTROLS_H + 10}px` }}
+            >
+              Flowing to Citadel: {parts.join(" · ")}
+            </p>
+          )
+        })()}
+
         {toggleSize && <Button kind="quiet" className="atlas-size" onClick={toggleSize}
           aria-label={expanded ? "Exit full map" : "Expand map"} title={expanded ? "Exit full map" : "Expand map"}
           icon={<Icon name={expanded ? "collapse" : "expand"} size={17} />}>{null}</Button>}

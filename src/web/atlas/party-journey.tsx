@@ -99,6 +99,16 @@ function Journey({ party, road, west, open, inspect }: {
       return <Traveler key={member.key} avatar={role === "builder" ? builder++ : avatar} role={role} seed={outfit(member.key)} />
     })}
     {party.workers.length > 6 && <b aria-hidden="true">{party.workers.length}</b>}
+    <span
+      className="atlas-journey-label"
+      data-motion-caption="party"
+      data-quest={id}
+      data-tone={needs ? "you" : held ? "wait" : moving ? "run" : "calm"}
+      aria-hidden="true"
+    >
+      <span className="atlas-journey-title">#{party.n} {party.title}</span>
+      <span className="atlas-journey-meta">{party.hero} · {party.status} · {Math.round(progress * 100)}%</span>
+    </span>
     {open && <PartyDetail target={open.target} party={party} />}
   </button>
 }

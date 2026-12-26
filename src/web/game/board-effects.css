@@ -28,3 +28,17 @@
     transition: none !important;
   }
 }
+
+.gb-row-state-note {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: var(--space-1);
+  padding: var(--space-hair) var(--space-2);
+  border: 1px solid var(--blood-border);
+  background: var(--plate-2);
+  color: var(--text);
+  font-size: var(--size-1);
+  font-weight: 600;
+  line-height: 1.2;
+  pointer-events: none;
+}
