@@ -229,11 +229,12 @@ export function attachMarked(chat: string, target: Target, file: File, opts?: { 
   if (opts?.prefix) {
     const old = cur.text
     const trimmedPrefix = opts.prefix.trimEnd()
-    const nextText = !old.trim()
+    const nextText = !old
       ? opts.prefix
       : old.startsWith(trimmedPrefix)
         ? old
-        : `${opts.prefix}\n${old}`.slice(0, 20_000)
+        : `${opts.prefix}\n${old}`
+    if (nextText.length > 20_000) return "Adding the quest title would exceed the 20,000-character limit. Shorten your draft and try again."
     if (nextText !== old) change(chat, { text: nextText, queued: false })
   }
   upload(chat, target, file, file.name, undefined, { rawName: file.name, skipPrepare: true })
@@ -294,7 +295,7 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
     const old = box(chat).text
     const text = (old.trim() ? `${old.trimEnd()}\n\n${added}` : added).slice(0, 20_000)
     change(chat, { text, queued: false })
-  }
+  } else if (x.files?.length) change(chat, { queued: false })
   if (x.files?.length) take(chat, target, x.files, "shared")
 }
 

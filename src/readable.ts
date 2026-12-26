@@ -7,7 +7,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, parse, posix, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { kindOf, type Kind, type Readable } from "./kinds.ts"
+import { MOST } from "./limits.ts"
+import { kindOf, scriptSource, type Kind, type Readable } from "./kinds.ts"
 import { inspect as inspectZip, unpack as unpackZip } from "./zip.ts"
 
 export type ReadableOptions = {
@@ -173,7 +174,7 @@ function transientFallback(kind: Kind, reason: string): Readable {
 }
 
 function finalize(res: Readable): Readable {
-  if (!res.text.trim() && res.missing.length === 0) {
+  if (res.kind !== "program" && !res.text.trim() && res.missing.length === 0) {
     res.missing.push("No readable text was found in this file.")
   }
   return res
@@ -2183,13 +2184,6 @@ async function parseInWorker(file: string, kind: Kind, name: string): Promise<Re
       missing: ["This archive format is not opened automatically."],
     }
   }
-  if (kind === "program") {
-    return {
-      kind,
-      text: "",
-      missing: ["Programs are kept as files and are never opened or run."],
-    }
-  }
   if (kind === "picture") {
     return { kind, text: "", missing: ["Pictures are handled as images rather than extracted as text."] }
   }
@@ -2212,7 +2206,7 @@ async function parseInWorker(file: string, kind: Kind, name: string): Promise<Re
   if (!st.isFile()) {
     return { kind, text: "", missing: ["This path is not a regular file."] }
   }
-  if (st.size > MAX_FILE_BYTES) {
+  if (st.size > (kind === "program" ? MOST : MAX_FILE_BYTES)) {
     return { kind, text: "", missing: ["This file is too large to read (limit is 50 MB)."] }
   }
 
@@ -2224,6 +2218,12 @@ async function parseInWorker(file: string, kind: Kind, name: string): Promise<Re
   }
 
   switch (kind) {
+    case "program": {
+      const source = scriptSource(bytes, name)
+      if (source === undefined) return fallback(kind, "This program has no readable script source. It was not run.")
+      const missing: string[] = []
+      return { kind, text: capText(source, missing), missing }
+    }
     case "word": return readWord(bytes)
     case "excel": return readExcel(bytes)
     case "powerpoint": return readPowerPoint(bytes)

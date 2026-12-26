@@ -900,10 +900,6 @@ function QuestionPanel({
 
 // --- AgentView: pure presentational component ---
 
-function hhmmUtc(at: number): string {
-  return `${new Date(at).toISOString().slice(11, 16)} UTC`
-}
-
 export type AgentViewProps = {
   /** Transcript page data; omit while initially loading. */
   data?: AgentTranscriptPage
@@ -1177,7 +1173,7 @@ export function AgentView({
     : providedCiteSource ?? (
       project?.id
         ? isGod
-          ? { project: project.id, turn: agent.started, from: "god", where: `God's turn, ${hhmmUtc(agent.started)}` }
+          ? { project: project.id, turn: agent.started, from: "god", where: "God's turn" }
           : questId
             ? {
                 quest: questId,

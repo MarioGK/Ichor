@@ -131,6 +131,7 @@ ichor say WORKSPACE TEXT|-       write to the God, and wait for what became of i
 ichor watch Q [--details]        follow a quest until it is delivered (exit 0) or needs somebody (exit 3); --details adds raw reasons
 ichor quest Q                    everything about a quest, as JSON
 ichor go|push|stop|pause|resume|again Q
+ichor first Q                    put a waiting quest (and what it waits for) first in line
 ichor anyway Q                   start a quest now without waiting for overlapping quests
 ichor change Q TEXT              ask for another plan
 ichor add Q TEXT                 add something to a running quest
@@ -200,7 +201,7 @@ async function main(argv: string[]) {
       }
       await Bun.sleep(3_000)
     }
-  } else if (["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "add", "model", "join"].includes(what)) {
+  } else if (["go", "push", "stop", "pause", "resume", "again", "anyway", "first", "change", "add", "model", "join"].includes(what)) {
     const [id, ...words] = rest
     console.log(questLine(await api<QuestWithSay>(`/api/quest/${id?.replace(/^q/i, "")}`, { what: what === "add" ? "say" : what, text: words.join(" ") })))
   } else if (what === "landed") {
