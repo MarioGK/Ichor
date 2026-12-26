@@ -88,7 +88,7 @@
   min-height: var(--tap);
   padding: 0 var(--space-2);
   border-radius: var(--round);
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
   color: var(--silver);
   font: 600 var(--size-2)/1 var(--font-body);
@@ -99,8 +99,6 @@
 }
 
 .gchat-icon-btn:hover {
-  border-color: var(--seam-2);
-  background: var(--raise);
   color: var(--text);
 }
 

@@ -117,24 +117,6 @@
   outline: none;
 }
 
-.sr-clear {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: var(--round);
-  background: transparent;
-  color: var(--dim);
-  cursor: pointer;
-}
-
-.sr-clear:hover {
-  color: var(--text);
-  border-color: var(--seam);
-}
-
 .sr-bar {
   flex: none;
   display: flex;
@@ -401,11 +383,6 @@
 
   .sr-input {
     font-size: var(--size-4);
-  }
-
-  .sr-clear {
-    width: 44px;
-    height: 44px;
   }
 
   .sr-scope-btn {

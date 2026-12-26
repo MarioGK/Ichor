@@ -147,7 +147,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 .gk-btn[data-size="sm"] { padding-inline: var(--space-2); font-size: var(--size-2) }
 .gk-btn[data-size="lg"] { padding: var(--space-3) var(--space-4); font-size: var(--size-4) }
 .gk-btn[data-full="true"] { width: 100% }
-.gk-btn[data-kind="quiet"]:hover:not(:disabled), .gk-sheet-close:hover { background: var(--raise); border-color: var(--silver) }
+.gk-btn[data-kind="quiet"]:not([data-icon-only]):hover:not(:disabled) { background: var(--raise); border-color: var(--silver) }
 .gk-btn[data-kind="main"], .gk-btn[data-armed="true"] {
   background: var(--blood);
   border-color: var(--live);
@@ -167,7 +167,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   border-color: var(--bad-border);
   color: var(--bad-bright);
 }
-.gk-btn:hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor }
+.gk-btn:not([data-icon-only]):hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor }
 .gk-btn[data-kind]:disabled, .gk-tab:disabled {
   background: var(--plate-2);
   border: 1px dashed var(--seam-2);
@@ -359,10 +359,16 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   width: var(--tap);
   height: var(--tap);
   padding: 0;
-  border: 1px solid var(--seam-2);
-  background: var(--plate);
-  color: var(--text);
 }
+.gk-sheet-close, .gk-toast-close, .gk-btn[data-icon-only][data-kind] {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+.gk-btn[data-icon-only] .gk-btn-label { display: none }
+.gk-btn[data-icon-only]:disabled { color: var(--dim) }
+.gk-sheet-close:hover, .gk-btn[data-icon-only]:hover:not(:disabled) { color: var(--text) }
 .gk-sheet-body {
   flex: 1 1 auto;
   min-height: 0;

@@ -63,9 +63,9 @@ async function check(manual){
     if(typeof AbortSignal!=="undefined"&&AbortSignal.timeout)opts.signal=AbortSignal.timeout(2500);
     const r=await fetch("/health",opts);
     if(r.ok){said.textContent="Ichor answered. Opening...";location.reload();return}
-    if(manual)said.textContent="Ichor is not ready yet ("+r.status+").";
+    said.textContent="Ichor unavailable (HTTP "+r.status+"). Retrying…";
   }catch{
-    if(manual)said.textContent=navigator.onLine?"Still no answer from Ichor.":"Still offline.";
+    said.textContent=navigator.onLine?"Still no answer from Ichor.":"This device is offline.";
   }finally{busy=false}
 }
 document.getElementById("try").addEventListener("click",()=>check(true));

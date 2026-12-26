@@ -328,24 +328,6 @@
   gap: var(--space-1);
 }
 
-.gt-notice-dismiss {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid transparent;
-  border-radius: var(--round);
-  background: transparent;
-  color: var(--dim);
-  cursor: pointer;
-}
-
-.gt-notice-dismiss:hover {
-  color: var(--text);
-  border-color: var(--seam);
-}
-
 /* ==========================================================================
    SHARE DIALOG
    ========================================================================== */
@@ -560,10 +542,6 @@
     right: 12px;
     width: auto;
   }
-  .gt-notice-dismiss {
-    width: 44px;
-    height: 44px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -577,4 +555,30 @@
 }
 
 /* A short message comes below one that stays. */
-.app:has(.gt-notice) .gk-toast-stack { top: calc(146px + env(safe-area-inset-top)) }
+#app:has(.gt-notice) .gk-toast-stack { top: calc(146px + env(safe-area-inset-top)) }
+
+/* A persistent warning takes its own space, leaving the map and its decisions reachable. */
+#app:has(> .gt-connection) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  height: var(--vv-height, 100dvh);
+}
+#app > .gt-connection ~ .app { min-height: 0; height: 100%; }
+.gt-connection {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-3) var(--space-2);
+  background: var(--bad-soft);
+  border-bottom: 1px solid var(--bad-border);
+  font-size: var(--size-2);
+}
+.gt-connection .gt-notice-body { flex: 0 1 auto; }
+.gt-connection strong { color: var(--bad-bright); }
+.gt-connection .gk-btn { flex: none; min-height: var(--tap); }
+
+@media (max-width: 759px) {
+  .gt-connection .gt-notice-sub { display: none; }
+}

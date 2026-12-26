@@ -187,16 +187,18 @@ function CityVisit(props: CityProps & { path: string }) {
     }
   }, [path])
 
-  return <CityContent {...props} scrollRef={scroll} onVisitQuest={save}
-    onDependency={source => rememberDependency({ ...position(source), projectId: props.projectId, source })}
-    openId={openId} onToggleWaits={id => setSelected(toggleWaits(openId, id))}
-    deliveredOpen={open} onToggleDelivered={() => setOpen(!open)} />
+  return <>
+    {/* Keep the styles among City's children so they still apply when its
+        layout cleanup takes a scroll snapshot on the way to a quest. */}
+    <style>{css + waitCss}</style>
+    <CityContent {...props} scrollRef={scroll} onVisitQuest={save}
+      onDependency={source => rememberDependency({ ...position(source), projectId: props.projectId, source })}
+      openId={openId} onToggleWaits={id => setSelected(toggleWaits(openId, id))}
+      deliveredOpen={open} onToggleDelivered={() => setOpen(!open)} />
+  </>
 }
 
 export function CityView(props: CityProps) {
   const path = cityPath(props.projectId, props.city?.key ?? "", props.marked)
-  return <>
-    <style>{css + waitCss}</style>
-    <CityVisit key={path} {...props} path={path} />
-  </>
+  return <CityVisit key={path} {...props} path={path} />
 }

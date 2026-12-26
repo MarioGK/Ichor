@@ -183,7 +183,7 @@ function GateHost() {
 }
 
 function NoticesHost() {
-  const slice = useLiveSlice(s => ({ state: s.state, store: s.store, update: s.update, note: s.note, wrong: s.wrong }))
+  const slice = useLiveSlice(s => ({ state: s.state, outage: s.outage, store: s.store, update: s.update, note: s.note, wrong: s.wrong }))
   return <Notices live={slice as State} />
 }
 
@@ -337,7 +337,9 @@ function App() {
     : redirectingNoteToQuest ? null
     : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, project, id, page, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
-  return <div className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
+  return <>
+  <NoticesHost />
+  <div className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={viewRoute.view} quest={viewRoute.quest} /></aside>}
@@ -345,7 +347,6 @@ function App() {
       onOpenInbox={owner ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
     <ChatSeenTracker projectId={project?.id} active={chatShown} />
     <NotifyHost route={route} page={page} view={view} project={project} />
-    <NoticesHost />
     <Pictures />
     {speech && <WaitingVoice route={route} project={project} view={view} />}
     <ShareHost />
@@ -357,6 +358,7 @@ function App() {
     <Feast />
     <ToastStack />
   </div>
+  </>
 }
 
 function MissingPlace({ title, text, backTo, backLabel, project, scopeName, citeMatch }: {

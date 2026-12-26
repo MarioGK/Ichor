@@ -304,43 +304,45 @@
 
 .atlas-controls {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
   bottom: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
+  gap: 0;
+  padding: var(--space-1);
+  background: color-mix(in srgb, var(--ground) 88%, transparent);
+  border-radius: var(--round);
   pointer-events: none;
   z-index: 10;
 }
 
-.atlas-ctrl {
+.atlas-controls .atlas-ctrl {
   pointer-events: auto;
   min-width: 44px;
   min-height: 44px;
   height: 44px;
   padding: 0 var(--space-3);
-  background: var(--plate);
-  border: 1px solid var(--seam-2);
-  border-radius: var(--round);
+  background: transparent;
+  border: 0;
   color: var(--text);
   font-size: var(--size-2);
   font-weight: 640;
   line-height: 1;
 }
 
-.atlas-ctrl-zoom {
+.atlas-controls .atlas-ctrl-zoom {
   width: 44px;
   padding: 0;
   font-size: var(--size-5);
   font-weight: 700;
 }
 
-.atlas-ctrl:disabled {
-  background: var(--plate);
-  border-color: var(--seam);
+.atlas-controls .atlas-ctrl[data-kind]:disabled {
+  background: transparent;
+  border: 0;
   color: var(--dim);
   cursor: default;
 }

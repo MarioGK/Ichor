@@ -126,24 +126,6 @@
   color: var(--dim);
 }
 
-.mn-icon-btn {
-  width: 36px;
-  height: 36px;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: var(--round);
-  background: transparent;
-  color: var(--dim);
-  cursor: pointer;
-}
-
-.mn-icon-btn:hover {
-  color: var(--text);
-  border-color: var(--seam);
-  background: var(--plate);
-}
-
 /* Rows of Gods — always calm on ground; gold is ONLY the waiting count badge */
 .mn-list {
   display: grid;
@@ -376,7 +358,6 @@
   font-size: var(--size-1);
   line-height: 1.2;
   color: var(--dim);
-  opacity: 0.65;
   letter-spacing: 0.04em;
   user-select: all;
 }
@@ -499,11 +480,6 @@
 
   .mn-head {
     min-height: 52px;
-  }
-
-  .mn-icon-btn {
-    width: 44px;
-    height: 44px;
   }
 
   .mn-phonebar {

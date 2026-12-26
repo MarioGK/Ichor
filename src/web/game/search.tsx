@@ -868,7 +868,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
           {query && (
             <button
               type="button"
-              className="sr-clear"
+              className="icon-button sr-clear"
               aria-label="Clear search"
               onClick={() => { setQuery(""); inputRef.current?.focus() }}
             >

@@ -7,7 +7,7 @@ import type { Project } from "../../types.ts"
 import { openAdd } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileName } from "../filename.tsx"
-import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
+import { clearNotice, clearWrong, holds, order, retryConnection, type State } from "../live.ts"
 import { shareReader, type Pending } from "../share-pending.ts"
 import { go, Icon, mark, short, size, Tile } from "../ui.tsx"
 import { signInHref } from "../where.ts"
@@ -15,6 +15,7 @@ import { SvgArt } from "./art.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
 import { citadel, emptyScene, mapGround, type EmptySceneName } from "./sigil/world.ts"
+import { ConnectionBar, connectionReason } from "./connection.tsx"
 import "./gate.css"
 
 const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and live."
@@ -41,7 +42,7 @@ export function Gate({
   const retry = () => {
     feel("press")
     if (onRetry) onRetry()
-    else if (typeof location !== "undefined") location.reload()
+    else retryConnection()
   }
 
   return (
@@ -76,7 +77,7 @@ export function Gate({
           </>
         ) : live.state === "closed" ? (
           <>
-            <p className="gt-lead">No connection right now. Trying again.</p>
+            <p className="gt-lead">{connectionReason(live.outage)} Trying again.</p>
             <div className="gt-actions">
               <Button kind="quiet" onClick={retry}>Try now</Button>
             </div>
@@ -257,6 +258,8 @@ export function Notices({
   if (!hasAny) return null
 
   return (
+    <>
+    {live.state === "closed" && <ConnectionBar outage={live.outage} />}
     <div className="gt-notices" aria-label="Status notices">
       {live.state === "locked" && (
         <div className="gt-notice" data-tone="you" role="alert">
@@ -277,15 +280,6 @@ export function Notices({
           <div className="gt-notice-body">
             <strong>You no longer belong to any God here.</strong>
             <span className="gt-notice-sub">Showing what was loaded last.</span>
-          </div>
-        </div>
-      )}
-
-      {live.state === "closed" && (
-        <div className="gt-notice" data-tone="calm" role="status">
-          <div className="gt-notice-body">
-            <strong>No connection — trying again.</strong>
-            <span className="gt-notice-sub">Reading, local search and draft messages still work.</span>
           </div>
         </div>
       )}
@@ -316,7 +310,7 @@ export function Notices({
           <div className="gt-notice-body">{live.note}</div>
           <button
             type="button"
-            className="gt-notice-dismiss"
+            className="icon-button gt-notice-dismiss"
             aria-label="Dismiss notice"
             onClick={() => {
               feel("close")
@@ -333,7 +327,7 @@ export function Notices({
           <div className="gt-notice-body">{live.wrong}</div>
           <button
             type="button"
-            className="gt-notice-dismiss"
+            className="icon-button gt-notice-dismiss"
             aria-label="Dismiss error"
             onClick={() => {
               feel("close")
@@ -345,6 +339,7 @@ export function Notices({
         </div>
       )}
     </div>
+    </>
   )
 }
 

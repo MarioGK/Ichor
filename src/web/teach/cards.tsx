@@ -248,7 +248,7 @@ function Cards({ p }: { p?: Project }) {
               <ExampleEditor {...words(`ex-${row}`)} kind="example" row={row} label={`Example ${row + 1} for ${r.name}`} placeholder="Make the start page nicer" max={160} value={e}
                 onChange={v => example(row, v)} onEnter={() => { if (e.trim()) { leave(); another(r.id, row + 1) } }}
                 onBlur={el => { if (el.value.trim()) leave(); else dropEmpty(el) }} />
-              <button type="button" className="tc-icon" aria-label={`Remove example ${row + 1} of ${r.name}`}
+              <button type="button" className="icon-button tc-icon" aria-label={`Remove example ${row + 1} of ${r.name}`}
                 onClick={() => {
                   if (row === empty) return setBlank(undefined)
                   const j = empty !== undefined && row > empty ? row - 1 : row

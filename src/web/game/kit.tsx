@@ -372,6 +372,7 @@ export function Button({
       data-kind={kind}
       data-size={size}
       data-full={full || undefined}
+      data-icon-only={(kind === "quiet" && !!icon && (children == null || children === "") && !shortcut && !armed) || undefined}
       data-armed={armed || undefined}
       aria-live={needsConfirm ? "polite" : undefined}
       onClick={handleClick}
