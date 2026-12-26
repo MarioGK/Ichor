@@ -10,6 +10,7 @@ import { no, again, text, id, msgId, list, num, opt, replyTarget, citeTargets } 
 export const orders = {
   async say(x, me) {
     const mid = opt(x.id, msgId)
+    const questChat = opt(x.questChat, id)
     const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
     const media = opt(x.media, v => list(v, 10, id)) ?? []
     const re = opt(x.re, replyTarget)
@@ -21,8 +22,10 @@ export const orders = {
     // Every word to a God starts agents, so a guest has a limit.
     if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
     // Deferred voice text is not verbatim owner-typed input, so never mint an owner receipt when voice appends text.
+    const project = id(x.project)
+    shared.checkQuestChat(me, project, questChat)
     const spoken = voice.withText(words, media, me)
-    const send = () => shared.say(me, { id: mid, project: id(x.project), text: spoken, media, re, cites: rawCites })
+    const send = () => shared.say(me, { id: mid, questChat, project, text: spoken, media, re, cites: rawCites })
     // The same words for a God that is not theirs and for one that is not there.
     await (spoken !== words ? withoutOwnerAction(send) : send())
     return mid ? { got: mid } : undefined
