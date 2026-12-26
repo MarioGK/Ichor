@@ -1951,7 +1951,7 @@ function selectLinkedTitle(e: React.PointerEvent<HTMLAnchorElement>) {
   if (e.pointerType !== "mouse" || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   const title = (e.target as Element).closest(".gchat-qtitle-text")
   if (!title) return
-  const link = e.currentTarget
+  const link: HTMLAnchorElement = e.currentTarget
   const start = document.caretRangeFromPoint?.(e.clientX, e.clientY)
   const gesture = new AbortController()
   const options = { capture: true, signal: gesture.signal }
@@ -2283,7 +2283,14 @@ export const QuestLineView = memo(function QuestLineView({
           )}
           {chevronBtn}
         </div>
-        {q.report && <ReportView report={q.report} canAct={canAct} tell={tell} linkOf={linkOf} />}
+        {q.report && <ReportView
+          quest={q.id}
+          report={q.report}
+          cite={locked ? undefined : citeAttr({ quest: q.id, project: q.project, part: "report", where: `${questLabel}, report`, from: "quest" })}
+          canAct={canAct}
+          tell={tell}
+          linkOf={linkOf}
+        />}
         {voice.offers}
         {foldDrawer}
       </article>

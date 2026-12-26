@@ -7,6 +7,7 @@ import { ChangeCount } from "./diff-lazy.tsx"
 import { Markdown } from "./markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { taskModel } from "./promises.tsx"
+import { ScoutNote } from "./report-body.tsx"
 import { TaskProofLine } from "./proof.tsx"
 import { TaskRule } from "./teach/why.tsx"
 import { Icon, span, useNow } from "./ui.tsx"
@@ -196,6 +197,8 @@ function TaskRow({
   }, [cacheKey, preloadedCount, hasChangesLink, loadTaskCount, q.id, t.n])
 
   const count = preloadedCount ?? loadedCount
+  const [localOpen, setLocalOpen] = useState(false)
+  const detailsOpen = onToggleDetails ? isOpen : isOpen || localOpen
   const taskCite = questCiteAttr(q, { task: t, disabled: citeDisabled })
 
   return <li
@@ -264,10 +267,11 @@ function TaskRow({
 
       <details
         className="task-details"
-        open={isOpen || undefined}
+        open={detailsOpen || undefined}
         onToggle={e => {
           const next = e.currentTarget.open
-          if (next !== isOpen) onToggleDetails?.(t.id, next)
+          if (!onToggleDetails) setLocalOpen(next)
+          else if (next !== isOpen) onToggleDetails(t.id, next)
         }}
       >
         <summary><Icon name="down" size={14} />Details</summary>
@@ -331,9 +335,9 @@ function TaskRow({
             </ol>
           </div>}
 
-          {t.summary && <div className="task-raw-block qp-task-result">
+          {(t.summary || (detailsOpen && t.summaryRef)) && <div className="task-raw-block qp-task-result">
             <span className="qp-kicker">Note for the next one</span>
-            <Markdown text={t.summary} place={place} />
+            <ScoutNote task={t} place={place} />
           </div>}
         </div>
       </details>

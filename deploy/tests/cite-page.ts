@@ -27,6 +27,7 @@ import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Message, Project, Quest, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
 import { parseDraftCite, parseDraftCites, toWireCite } from "../../src/web/outbox.ts"
+import { coldCitations } from "../cite-cold.ts"
 import { contrastScript, eq, need, parseShotsDir, selectSubstring, seen } from "../cite-helpers.ts"
 import { tapVisible, touchPoint } from "../cite-touch.ts"
 import { byKey, project as sampleProject } from "../made-up.ts"
@@ -309,6 +310,8 @@ const browser = await startBrowser({ chromeBin })
 const started = Date.now()
 
 try {
+  await coldCitations(browser, ichorMain)
+
   // Run independent scenes side by side!
   await Promise.all([
     // =========================================================================

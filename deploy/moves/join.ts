@@ -71,6 +71,17 @@ export async function reshape(commit: string, moves: { name: string; move: Move 
   return made
 }
 
+/**
+ * Joins two versions that came from `from`. Git before 2.40, as on rented machines, cannot be told what they came from, but it finds it
+ * by itself when both are its children. So that is what it gets, everywhere the same.
+ */
+function mergeTree(from: string | undefined, a: string, b: string): Said {
+  const child = (c: string) => from ? line(["commit-tree", `${c}^{tree}`, "-p", from, "-m", "One side"], { env: WHO }) : c
+  const [x, y] = [child(a), child(b)]
+  // Two sides that are the same are one commit, and Git may call that no join at all.
+  return git(["merge-tree", "--write-tree", "--no-messages", x, y], { ok: [0, 1] })
+}
+
 /** What both came from. Two that joined each other more than once have several; Git makes one of them, and so do we, in the new shape already. */
 async function origin(a: string, b: string, shaped: (commit: string) => Promise<string>): Promise<string | undefined> {
   let one: string | undefined, before = ""
@@ -78,7 +89,7 @@ async function origin(a: string, b: string, shaped: (commit: string) => Promise<
     const next = await shaped(c)
     if (one) {
       const below = await shaped(line(["merge-base", before, c]))
-      const tree = git(["merge-tree", "--write-tree", "--no-messages", `--merge-base=${below}`, one, next], { ok: [0, 1] }).out.split("\n")[0]!
+      const tree = mergeTree(below, one, next).out.split("\n")[0]!
       one = line(["commit-tree", tree, "-m", "What both came from"], { env: WHO })
     } else one = next
     before = c
@@ -103,7 +114,7 @@ export async function look(ours: string, theirs: string, load: (name: string) =>
     // Where main puts things now, and where the old side's things went.
     for (const [c, now] of known) if (c !== now) split.push(...git(["diff", "--name-only", c, now]).out.split("\n").filter(Boolean))
   }
-  const r = git(["merge-tree", "--write-tree", "--no-messages", ...(from ? [`--merge-base=${from}`] : []), sides[0]!, sides[1]!], { ok: [0, 1] })
+  const r = mergeTree(from, sides[0]!, sides[1]!)
   const [tree, ...rest] = r.out.trim().split("\n"), stages = rest.filter(Boolean)
   if (from) return settle(tree!, stages, [from, ...sides] as [string, string, string], split)
   return { clean: r.code === 0, tree: tree!, stages, files: [...new Set(stages.map(pathOf))] }
