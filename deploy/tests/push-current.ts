@@ -217,6 +217,8 @@ try {
   const backup = await alert(member, now + 120_000)
   assert.deepEqual(backup.actions?.map(a => a.title), ["Use the backup"])
   // Change the original without invalidating the member view. The route must check the saved choices too.
+  store.saveQuiet("message", { ...mixed, answers: ["Use the backup", "Yes"] })
+  assert.equal(await tap(member, backup, backup.actions![0]!.action), false)
   store.saveQuiet("message", { ...mixed, answers: addresses })
   assert.equal(await tap(member, backup, backup.actions![0]!.action), false)
   assert.deepEqual(replies(), [])

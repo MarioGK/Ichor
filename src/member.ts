@@ -201,7 +201,9 @@ export function ownerOnlyMessage(m: Message): boolean {
 
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 const messageOf = (m: Message): Message => ({
-  ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
+  ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "about", "habit", "wishes")),
+  // Redaction is for display only. A changed label would send words the God never offered.
+  ...(Array.isArray(m.answers) && { answers: m.answers.filter(a => typeof a === "string" && clean(a) === a) }),
   ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
   ...(m.went && { went: wentOf(m.went) }),
   ...(m.cites && { cites: m.cites.map(citeOf) }),
