@@ -268,7 +268,11 @@ export function testTick(p: Project) {
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
   const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
   if (!shop) { for (const q of ready) { shopWaits(p, `Test of quest ${q.n}`); wait(q, shopWait(p)) } return }
-  for (const q of group) testing.add(q.id)
+  for (const q of group) {
+    testing.add(q.id)
+    const cur = fresh(q)
+    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  }
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
   const lead = group[0]!
   once(`test ${lead.id}`, async () => {

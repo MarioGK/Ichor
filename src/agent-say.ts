@@ -1,4 +1,5 @@
 /** What the owner writes to one agent at work: it goes to that thread and no other, and stands with the words of the quest. */
+import { openQuestionForThread, secretQuestion, SECRET_NOTICE } from "./ask.ts"
 import { beginOwnerSayId, cancelOwnerSayId, hasOwnerSayId, invalidateLive, recordOwnerSay } from "./agents.ts"
 import { keepWords, tellRun } from "./quests.ts"
 import { hide } from "./secret.ts"
@@ -25,6 +26,8 @@ export async function sayToAgent(quest: Quest, thread: string, raw: string, id?:
   if (!q || !p) throw new Error("There is no such quest.")
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (id && hasOwnerSayId(q.id, thread, id)) return
+  const question = openQuestionForThread(q, thread)
+  if (question && secretQuestion(question)) throw new Error(SECRET_NOTICE)
   const text = hide(raw).trim().slice(0, 20_000)
   if (!text) throw new Error("Say something.")
   const to = q.state === "delivered" || q.state === "stopped" ? undefined : at(q, thread)

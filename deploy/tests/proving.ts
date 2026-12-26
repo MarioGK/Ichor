@@ -616,7 +616,7 @@ console.log("final tail marker");
   })
   need("wait" in rRented, "rented server must not be used for proofs")
   eq(rRented.wait, "This project allows no server that is on.", "matches place() wait wording")
-  eq(rRented.cause, "room", "matches place() cause")
+  eq(rRented.cause, "owner", "matches place() cause")
   remove("server", rented.id)
 
   // Offline own server -> "No server answers."

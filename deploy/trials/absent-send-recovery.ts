@@ -39,7 +39,7 @@ await scenario("absent send recovery", async c => {
     await c.waitUntil("a rejected send", () => attempts() > 0)
     const old = readFakeThread(thread)!
     need(old.runCount === 1 && old.status === "completed" && Array.isArray(old.messages) &&
-      old.messages.length === 2 && old.messages[1].text.includes("Stale task"), "Rejection changed the original turn")
+      old.messages.length === 2 && old.messages[1]!.text.includes("Stale task"), "Rejection changed the original turn")
     console.log("Rejected send, original turn still readable:", thread, old.runCount)
     await c.waitUntil("another attempt after reading the old plan", () => {
       stillPlanning()

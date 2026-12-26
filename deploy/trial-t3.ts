@@ -19,9 +19,32 @@ export type Turn = {
   git: (...args: string[]) => string
 }
 
-export type Reply = string | { text: string; status?: "completed" | "failed" | "running"; error?: unknown; pendingRequestCount?: number }
+export type Reply =
+  | string
+  | {
+      text?: string
+      status?: "completed" | "failed" | "running"
+      error?: unknown
+      pendingRequestCount?: number
+      pendingQuestionRequestIds?: string[] | null
+      pendingRequests?: unknown[]
+      pendingQuestionCount?: number
+    }
 export type Agent = (t: Turn) => Reply | Promise<Reply>
 export type Step = Agent | Reply
+
+/** Check a saved question through the status API shared with versions before the answer API existed. */
+export async function agentQuestion() {
+  const { needsYou } = await import("../src/status.ts")
+  const question = {
+    id: "saved", n: 1, who: "leader", thread: "saved", server: "alpha", at: Date.now(),
+    parts: [{ text: "Which format?", choices: ["JSON", "Text"] }], kind: "asked", about: "other", state: "open",
+  } satisfies import("../src/types.ts").Question
+  if (!needsYou({ state: "working", questions: [question] })) {
+    throw new Error("An open agent question on a working quest must appear in Needs you")
+  }
+  return import("../src/ask.ts")
+}
 
 /** Formats a value inside a ```json fence, as agents answer Ichor. */
 export const json = (v: unknown) => `\`\`\`json\n${JSON.stringify(v)}\n\`\`\``
@@ -74,7 +97,7 @@ export const FAKE_T3 = `import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
 const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`, sessionsDir = \`\${home}/sessions\`
-const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`, refuseCfgFile = \`\${home}/refuse-configure.json\`, limitsFile = \`\${home}/limits.json\`
+const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`, refuseCfgFile = \`\${home}/refuse-configure.json\`, limitsFile = \`\${home}/limits.json\`, dropSendFile = \`\${home}/drop-after-send.json\`, askSendFile = \`\${home}/ask-on-send.json\`
 const stateDbFile = \`\${home}/userdata/statev2.sqlite\`
 mkdirSync(threadsDir, { recursive: true })
 mkdirSync(worktreesDir, { recursive: true })
@@ -111,7 +134,7 @@ async function askAgent(payload: Record<string, unknown>, onFail?: () => void) {
   const endpoint = readFileSync(urlFile, "utf8").trim()
   const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })
   if (!r.ok) { onFail?.(); console.error(await r.text()); process.exit(1) }
-  return await r.json() as { text?: string; status?: string; error?: unknown; pendingRequestCount?: number }
+  return await r.json() as { text?: string; status?: string; error?: unknown; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null; pendingRequests?: unknown[]; pendingQuestionCount?: number }
 }
 
 const [cmd, sub] = args
@@ -172,9 +195,21 @@ if (cmd === "thread" && sub === "show") {
   const id = args[2]!, d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
   const n = Number(flag("--messages") ?? 0)
+  if (n === 0 && existsSync(askSendFile)) {
+    const map: Record<string, string> = JSON.parse(readFileSync(askSendFile, "utf8"))
+    const reqId = map[id]
+    if (reqId) {
+      delete map[id]
+      atomicWrite(askSendFile, map)
+      d.status = "running"
+      d.pendingRequestCount = 1
+      d.pendingQuestionRequestIds = [reqId]
+      atomicWrite(threadPath(id), d)
+    }
+  }
   const messages = n > 0 ? (d.messages ?? []).slice(-n) : []
   console.log(JSON.stringify({
-    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks) },
+    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks), pendingQuestionRequestIds: d.pendingQuestionRequestIds ?? null, ...(Array.isArray(d.pendingRequests) ? { pendingRequests: d.pendingRequests } : {}) },
     messages,
     ...(d.error !== undefined ? { error: d.error } : {}),
   }))
@@ -290,16 +325,21 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   const nowIso = new Date().toISOString()
   const doc: any = {
     threadId, projectId: proj?.id ?? "", projectDir, title, provider, model, options: opts, effort, fullModel, branch, worktree,
-    link: \`t3://trial/\${threadId}\`, status: "running", createdAt: nowIso, updatedAt: nowIso, runCount: 1, pendingRequestCount: 0,
+    link: \`t3://trial/\${threadId}\`, status: "running", createdAt: nowIso, updatedAt: nowIso, runCount: 1, calls: 1, pendingRequestCount: 0, pendingQuestionRequestIds: null,
     pendingBackgroundTasks: [],
     waitingForInput: false, blockedOnThreadWait: false, pinned: false, snoozed: false, parentThreadId: null,
     messages: [{ role: "user", runId: \`run-\${threadId}:ordinal:1\`, text: message }],
   }
   atomicWrite(threadPath(threadId), doc)
   const reply = await askAgent({ thread: threadId, title, model: fullModel, message, branch, worktree, turn: 1 }, () => { rmSync(threadPath(threadId), { force: true }) })
-  doc.status = reply.status ?? "completed"
+  const qIds = Array.isArray(reply.pendingQuestionRequestIds) ? reply.pendingQuestionRequestIds : null
+  const pendingCount = reply.pendingRequestCount ?? (qIds ? qIds.length : 0)
+  doc.pendingRequestCount = pendingCount
+  doc.pendingQuestionRequestIds = pendingCount > 0 ? qIds : null
+  doc.pendingRequests = pendingCount > 0 && Array.isArray(reply.pendingRequests) ? reply.pendingRequests : undefined
+  doc.pendingQuestionCount = pendingCount > 0 && typeof reply.pendingQuestionCount === "number" ? reply.pendingQuestionCount : undefined
+  doc.status = reply.status ?? (pendingCount > 0 ? "running" : "completed")
   doc.error = reply.error
-  doc.pendingRequestCount = reply.pendingRequestCount ?? 0
   doc.waitingForInput = doc.pendingRequestCount > 0
   if (doc.status !== "running" ? reply.text !== undefined : reply.text) doc.messages.push({ role: "assistant", runId: \`run-\${threadId}:ordinal:1\`, text: reply.text })
   doc.updatedAt = new Date().toISOString()
@@ -311,6 +351,26 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
 if (cmd === "thread" && sub === "send") {
   const id = args[2]!, message = await readInput(args[3]), d = readThread(id)
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
+  const curPending = d.pendingRequestCount ?? 0
+  const curQIds: string[] = Array.isArray(d.pendingQuestionRequestIds) ? d.pendingQuestionRequestIds : []
+  // A provider can accept a question reply while omitting its ID from thread show.
+  const curQuestionCount = Math.max(curQIds.length, typeof d.pendingQuestionCount === "number" ? d.pendingQuestionCount : 0)
+  if (curPending > curQuestionCount) {
+    console.error(\`Thread \${id} is waiting on a permission approval. Answer it in T3 Code.\`)
+    process.exit(1)
+  }
+  if (curQuestionCount > 1) {
+    console.error(\`Thread \${id} is waiting on \${curQuestionCount} questions. Answer them in T3 Code.\`)
+    process.exit(1)
+  }
+  const answeringTool = curPending === 1 && curQuestionCount === 1
+  // Answering one pending tool question keeps runCount the same and continues the turn; otherwise a new turn starts.
+  if (!answeringTool) d.runCount = (d.runCount ?? 1) + 1
+  d.calls = (d.calls ?? d.runCount ?? 1) + 1
+  d.pendingRequestCount = 0
+  d.pendingQuestionRequestIds = null
+  d.pendingRequests = undefined
+  d.pendingQuestionCount = undefined
   const refusal = threadPath(id) + ".refuse-send"
   if (existsSync(refusal)) {
     const attempts = Number(readFileSync(refusal, "utf8"))
@@ -318,18 +378,32 @@ if (cmd === "thread" && sub === "send") {
     console.error("Trial rejected the Leader message.")
     process.exit(1)
   }
-  d.runCount = (d.runCount ?? 1) + 1
   d.messages.push({ role: "user", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: message })
   d.status = "running"
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
-  const reply = await askAgent({ thread: id, title: d.title, model: d.fullModel, message, branch: d.branch, worktree: d.worktree, turn: d.runCount })
-  d.status = reply.status ?? "completed"
+  const reply = await askAgent({ thread: id, title: d.title, model: d.fullModel, message, branch: d.branch, worktree: d.worktree, turn: d.calls })
+  const nextQIds = Array.isArray(reply.pendingQuestionRequestIds) ? reply.pendingQuestionRequestIds : null
+  const nextPending = reply.pendingRequestCount ?? (nextQIds ? nextQIds.length : 0)
+  d.pendingRequestCount = nextPending
+  d.pendingQuestionRequestIds = nextPending > 0 ? nextQIds : null
+  d.pendingRequests = nextPending > 0 && Array.isArray(reply.pendingRequests) ? reply.pendingRequests : undefined
+  d.pendingQuestionCount = nextPending > 0 && typeof reply.pendingQuestionCount === "number" ? reply.pendingQuestionCount : undefined
+  d.status = reply.status ?? (nextPending > 0 ? "running" : "completed")
   d.error = reply.error
-  d.pendingRequestCount = reply.pendingRequestCount ?? 0
   if (d.status !== "running" && reply.text !== undefined) d.messages.push({ role: "assistant", runId: \`run-\${id}:ordinal:\${d.runCount}\`, text: reply.text })
   d.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(id), d)
+  if (existsSync(dropSendFile)) {
+    const drops: Record<string, number> = JSON.parse(readFileSync(dropSendFile, "utf8"))
+    if ((drops[id] ?? 0) > 0) {
+      drops[id] = drops[id]! - 1
+      if (drops[id] === 0) delete drops[id]
+      atomicWrite(dropSendFile, drops)
+      console.error("connection reset by peer")
+      process.exit(1)
+    }
+  }
   console.log(JSON.stringify({ ok: true }))
   process.exit(0)
 }

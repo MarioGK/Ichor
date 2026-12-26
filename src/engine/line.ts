@@ -1,11 +1,13 @@
 /** The order in which quests begin. */
-import { isLeftover } from "../leftovers.ts"
+import { onlyQuestions } from "../ask.ts"
 import { decideLine, type LineQuest } from "../line.ts"
 import { rentWait } from "../rent-money.ts"
 import { agentsFit, clearFirstClaim } from "../servers.ts"
 import { openWait, WAIT_PLACE } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import type { Task } from "../types.ts"
+import { classifyWait, nextQuestWait } from "../waits.ts"
+import { isLeftover } from "../leftovers.ts"
 import { buildsOnNumbers, orderGroup, syncFirstPlan } from "../first.ts"
 import { reviewDecision } from "../review-only.ts"
 import { type Kept, fresh, hasBegun, hasLiveAgent } from "./kept.ts"
@@ -56,6 +58,7 @@ export function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId:
       first: q.first,
       firstFor: q.firstFor,
       archived: archived.has(q.project),
+      onlyQuestions: onlyQuestions(q, tasks),
       small: !!q.small,
     })
   }
@@ -67,24 +70,32 @@ export function holdRoom(q: Kept, now: number) {
   const waitEv: Event[] = !curWait.open || curWait.cause !== "room"
     ? [{ what: "waits", cause: "room", why: place }]
     : []
+  const info = classifyWait(q, { wait: place, cause: "room" }, get("settings", "main"))
+  const wState = nextQuestWait(q, info, now)
   const keepReset = !!(q.behind?.length || q.resetBranch)
   if (
     q.ready === undefined
     || !!q.behind?.length
     || !!q.behindStuck?.length
+    || !!q.behindOwner?.length
     || !!q.behindStopped?.length
     || (keepReset && !q.resetBranch)
     || q.why !== place
     || q.wants
     || waitEv.length
+    || wState.changed
+    || !q.wait
   ) {
     move(q, {
       ...(q.ready === undefined && { ready: now }),
       ...(keepReset && { resetBranch: true }),
       behind: undefined,
       behindStuck: undefined,
+      behindOwner: undefined,
       behindStopped: undefined,
       why: place,
+      wait: wState.wait,
+      waitSeq: wState.waitSeq,
     }, ...waitEv)
   }
 }
@@ -128,6 +139,7 @@ export function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> 
         ...(q.firstFor !== undefined && { firstFor: undefined }),
         behind: undefined,
         behindStuck: undefined,
+        behindOwner: undefined,
         behindStopped: undefined,
         why: undefined,
       }, ...closeWait(q))

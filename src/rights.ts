@@ -26,6 +26,7 @@ export const ORDERS = {
   leader: member("leader", "id", "name", "field", "avatar"),
   tavern: member("project", "project", "text"),
   // Servers and money.
+  answer: owner,
   "agent.say": owner,
   "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, "server.quiet": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner, "rent.end": owner,
   // Models: quest overrides, favourite stars and hearing checks stay owner-only.

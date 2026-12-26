@@ -1,6 +1,7 @@
 /** Step 5: onto main, and told to the chat. */
 import { checkKey } from "../merged-checks.ts"
 import { finishAfter } from "../after.ts"
+import { closeQuestions } from "../ask.ts"
 import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
 import { recordPlan } from "../home.ts"
@@ -16,10 +17,11 @@ import { halves, type Joined } from "../together.ts"
 import { readTouched } from "../touched.ts"
 import { trainsOf } from "../undo-train.ts"
 import type { Project, Proof, Quest, Run } from "../types.ts"
+import { tellChat } from "../waits.ts"
 import { reviewDecision, reviewProblem, scoutsOnly } from "../review-only.ts"
 import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, testFailed, suspectsOf } from "./together.ts"
 import { RELEASE, type Kept, type KeptTask, message, clean, tasksOf, branchOf, fresh } from "./kept.ts"
-import { builtFrom, reportOf, deliveryMessage, tellChat, about, stuck, numbers } from "./say.ts"
+import { builtFrom, reportOf, deliveryMessage, about, stuck, numbers } from "./say.ts"
 import { writeQuest, move, stepEvent, closeWait, times } from "./record.ts"
 import { halt, over } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
@@ -47,7 +49,8 @@ export function deliver(p: Project, q: Quest): Kept | undefined {
   const proofs = !p.live && now.proofs?.some(pr => pr.what.page && pr.state === "none" && !pr.why)
     ? now.proofs.map(pr => pr.what.page && pr.state === "none" && !pr.why ? { ...pr, why: "The workspace has no live address." } : pr)
     : undefined
-  const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
+  const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
+  closeQuestions(done, "The quest is delivered.")
   const pic = (done.shots?.find(s => s.by === "judge" && s.pair !== "before") ?? done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
   // What the Angel found and what stops nobody stands on its page and is collected with that of other quests, see leftTick().
   about(done, "done", deliveryMessage(done, tasks, { live: p.live }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
@@ -71,7 +74,7 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -106,6 +109,10 @@ export async function land(p: Project) {
   if (!inside.every(q => q.tested?.tree === j.tree) && !(await testLanding(p, inside, j, same))) return
   // Somebody stopped or paused one of them meanwhile: the others go without it, the next time.
   if (!inside.every(same)) return
+  for (const q of inside) {
+    const cur = fresh(q)
+    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  }
   const cars = inside.flatMap(riding)
   // One that rode with them was stopped or got new words: turnTick() takes it out first.
   if (cars.length !== inside.reduce((n, q) => n + ((fresh(q) ?? q).turn?.with?.length ?? 0), 0)) return
@@ -243,21 +250,23 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
   if (!q) throw new Error("This quest is over or goes live already.")
   if (reviewDecision(q, tasksOf(q))) throw new Error(scoutsOnly)
   clearQuestHelp(q.id)
+  closeQuestions(q, "Finished by hand.")
   goingState.delete(q.id)
+  const qNow = fresh(q) ?? q
   const done = (r: Run | undefined) => { if (r && !r.ended) void halt(r); return r && (r.ended ? r : over(r)) }
-  for (const t of tasksOf(q)) if (t.state !== "done") {
+  for (const t of tasksOf(qNow)) if (t.state !== "done") {
     taskWaits.delete(t.id)
     save("task", { ...t, state: "done", why: undefined, commit: full, summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
   }
   // What was still being tried is tried no more. It is not said to run for ever.
   const quiet = (list: Proof[] | undefined) => list?.map(pr => pr.state === "runs" || pr.state === "waits" ? { ...pr, state: "none" as const, why: "Not tried by Ichor: it was put live by hand." } : pr)
   for (const t of tasksOf(q)) if (t.proofs?.some(pr => pr.state === "runs" || pr.state === "waits")) save("task", { ...t, proofs: quiet(t.proofs) })
-  writeQuest(q, {
-    ...(q.proofs && { proofs: quiet(q.proofs) }),
-    state: "going", commit: full, pushed: Date.now(), leader: done(q.leader), judge: done(q.judge), short: undefined, moved: undefined, left: undefined,
-    before: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined, train: undefined,
+  writeQuest(qNow, {
+    ...(qNow.proofs && { proofs: quiet(qNow.proofs) }),
+    state: "going", commit: full, pushed: Date.now(), leader: done(qNow.leader), judge: done(qNow.judge), short: undefined, moved: undefined, left: undefined,
+    before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined, train: undefined,
     ...(clean(gets, 600) && { built: clean(gets, 600) }),
-  }, ...closeWait(q), { what: "pushing" })
+  }, ...closeWait(qNow), { what: "pushing" })
 }
 
 /** After a quest ended: the Leader is free, threads and safe worktrees are cleared away, and then the branches are handled. */

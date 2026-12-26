@@ -43,6 +43,8 @@ export type LineQuest = {
   firstFor?: number
   /** True when the quest's workspace is archived. */
   archived?: boolean
+  /** True when the quest only waits on open agent questions (holds back no overlapping quests). */
+  onlyQuestions?: boolean
   /** True when the quest is in the fast lane (never waits behind others and never holds others). */
   small?: boolean
   /** Made by Ichor out of leftovers. Every wish of a person goes first. */
@@ -66,11 +68,11 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
 
 /** Paused, stopped and stuck quests work as long as an agent of theirs still does. */
 export function reallyWorking(
-  q: Pick<LineQuest, "state" | "replanned" | "begun" | "liveAgent" | "resuming" | "anyway" | "behind" | "archived" | "small">,
+  q: Pick<LineQuest, "state" | "replanned" | "begun" | "onlyQuestions" | "liveAgent" | "resuming" | "anyway" | "behind" | "archived" | "small">,
 ): boolean {
   if (q.archived || q.small || q.state === "delivered") return false
   if (q.state === "paused" || q.state === "stopped" || q.state === "stuck") return !!q.liveAgent
-  return q.begun && isActiveState(q) && (!!q.liveAgent || (!q.resuming && !isHeld(q)))
+  return !q.onlyQuestions && q.begun && isActiveState(q) && (!!q.liveAgent || (!q.resuming && !isHeld(q)))
 }
 
 /** Whether another quest may begin. Only memory counts: `agentsFit` more agents fit, and quests that have just begun take one each. */

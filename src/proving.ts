@@ -83,6 +83,8 @@ function repoId(projectId: string): string {
   return projectId.replace(/[^A-Za-z0-9._-]/g, "_") || "project"
 }
 
+const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
+
 // The commands running side by side on a server, bounded by perServer(id).
 type ServerSlot = { active: number; queue: (() => void)[] }
 const serverSlots = new Map<string, ServerSlot>()
@@ -663,7 +665,7 @@ async function prepRepo(
   bases: string[],
   filesToCheck: string[],
   scanTrials = false,
-): Promise<PrepInfo | { wait: string; cause?: WaitCause }> {
+): Promise<PrepInfo | { wait: string; cause?: WaitCause; owner?: boolean }> {
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
   const env: Record<string, string> = {
     ID: repoId(p.id),
@@ -677,8 +679,13 @@ async function prepRepo(
   const r = await run(server, PREP_SCRIPT, env, "", 180_000).catch(e => ({ ok: false, out: "", err: String(e) }))
   if (!r.ok || !/^@prep-ok$/m.test(r.out)) {
     const detail = r.err || "The server did not finish preparing the repository."
-    const isGit = /\b(git|fatal:|repository|ref|object|fetch|clone)\b/i.test(detail)
-    return { wait: isGit ? `Git waits: ${detail}` : `Server ${server.id} failed: ${detail}`, cause: isGit ? "git" : "room" }
+    const isAuth = GIT_AUTH.test(detail)
+    const isGit = isAuth || /\b(git|fatal:|repository|ref|object|fetch|clone)\b/i.test(detail)
+    return {
+      wait: isGit ? `Git waits: ${detail}` : `Server ${server.id} failed: ${detail}`,
+      cause: isAuth ? "owner" : isGit ? "git" : "room",
+      ...(isAuth && { owner: true }),
+    }
   }
   const commitSha = /^@commit-sha ([0-9a-f]+)$/m.exec(r.out)?.[1] ?? commit
   const commitTree = /^@commit-tree ([0-9a-f]+)$/m.exec(r.out)?.[1]
@@ -958,7 +965,7 @@ function nowFailed(what: Prove, now: ProofRun): boolean {
   return !!now.error || !!now.late || now.code === null || now.code !== expected
 }
 
-export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
+export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause; owner?: boolean } => {
   // It takes seconds and somebody waits for it, so it goes where the least is going on, rented or not.
   const part = (s: Server) => (s.load?.load1 ?? 0) / Math.max(1, s.load?.cores ?? 1)
   const server = shopServers(p).sort((a, b) => part(a) - part(b))[0]
@@ -990,7 +997,7 @@ async function slowly(run: ProofRun): Promise<boolean> {
 }
 
 /** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
-async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
+async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause; owner?: boolean }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
     const shop = own ? takeAgain(p) : takeShop(p, what)
     if (shop) return shop
@@ -1008,7 +1015,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
 export async function prove(
   p: Project,
   x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
-): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
+): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
 

@@ -32,9 +32,17 @@ export function happened(q: Quest | undefined, ...added: Event[]): Happened[] {
   return [...(q?.events ?? []), ...next].slice(-EVENTS)
 }
 
-/** Whatever clears or replaces `why` clears `wants` too, unless the new wait sets it. Delivery or stop clears `first` and `firstFor`. */
+/** Whatever clears or replaces `why` clears `wants` too, unless the new wait sets it; ending a wait clears `wait`. */
 export function writeQuest(now: Kept, change: Partial<Kept>, ...events: Event[]): Kept {
-  const next = "why" in change && !("wants" in change) ? { wants: undefined, ...change } : change
+  let next: Partial<Kept> = "why" in change && !("wants" in change) ? { wants: undefined, ...change } : change
+  const endsWait = ("why" in change && !change.why)
+    || change.anyway === true
+    || (change.state !== undefined && ["asking", "push?", "going", "delivered", "stopped", "stuck", "paused"].includes(change.state))
+    || events.some(e =>
+      e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck"
+      || e.what === "paused" || e.what === "resumed" || e.what === "go" || e.what === "pushing",
+    )
+  if (endsWait && !("wait" in change)) next = { wait: undefined, ...next }
   const ending = next.state === "delivered" || next.state === "stopped"
   const merged: Partial<Kept> = ending && (now.first !== undefined || now.firstFor !== undefined || next.first !== undefined || next.firstFor !== undefined)
     ? { ...next, first: undefined, firstFor: undefined }
@@ -75,8 +83,15 @@ export function record(q: Quest, ...events: Event[]) {
 export function keepWords(id: string, text: string) {
   const q = get("quest", id) as Kept | undefined, last = q?.events?.at(-1), why = clean(text, 300)
   if (!q) return
-  const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
-  if (words !== q.words || last?.what !== "added" || last.why !== why) writeQuest(q, { words }, { what: "added", why })
+  let words = q.words
+  let wordsCut = q.wordsCut
+  if (!q.words?.includes(text)) {
+    const allWords = [...(q.words ?? []), text]
+    const cut = Math.max(0, allWords.length - 30)
+    words = cut > 0 ? allWords.slice(cut) : allWords
+    if (cut > 0) wordsCut = (q.wordsCut ?? 0) + cut
+  }
+  if (words !== q.words || last?.what !== "added" || last.why !== why) writeQuest(q, { words, ...(wordsCut !== undefined && { wordsCut }) }, { what: "added", why })
 }
 
 /** Records a preparing step before git or agent startup, avoiding duplicates and leaving open waits untouched. */

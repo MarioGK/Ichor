@@ -169,7 +169,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
       const borrowed = (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).find(m => m && !list.includes(m) && free(m))
       if (borrowed) return { model: borrowed }
     }
-    return { owner: true, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
+    return { owner: false, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   }
   const alt = chosen
   if (alt && free(alt)) return { model: alt }
@@ -179,6 +179,7 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
     const u = until(m)
     return u ? { model: m, until: u } : { model: m }
   })
-  if (!models.length) return { owner: true, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
-  return { owner: true, cause: "owner", wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I go on as soon as it is back.`, wants: { tier, model: hit, models } }
+  if (!models.length) return { owner: false, cause: "limit", wait: `The model ${hit} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
+  const hasFree = models.some(m => m.until === undefined)
+  return { owner: hasFree, cause: hasFree ? "owner" : "limit", wait: `The model ${hit} has reached its limit. Choose another model, switch to Automatic, or wait: I go on as soon as it is back.`, wants: { tier, model: hit, models } }
 }

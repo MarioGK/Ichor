@@ -375,6 +375,8 @@ function hasTwiceStepMovedOn(q: Quest, c: QuestHelpCase): boolean {
 export function isCaseStillActive(q: Quest, c: QuestHelpCase): boolean {
   if (!OPEN_CASE_STATES.has(q.state)) return false
   if (get("project", q.project)?.archived) return false
+  // An agent that waits for its own answer is neither slow nor gone.
+  if (c.thread && q.questions?.some(x => x.thread === c.thread && x.state === "open")) return false
   if (c.what === "twice") {
     if (!hasTwiceStepMovedOn(q, c)) return true
     // Non-held cases (lost server or helper check) still wake the God once even if the engine moved on;

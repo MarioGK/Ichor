@@ -6,6 +6,7 @@ import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import { answerQuestion } from "./ask.ts"
 import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
@@ -54,7 +55,7 @@ import * as voice from "./voice.ts"
 import { all, get, listen, openStore, save, settled, state } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
-import { Retry, no, again, text, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
+import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
 import { setProject } from "./orders/project.ts"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
@@ -273,6 +274,11 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const q = find(ref, p)
       if (!q) return missing()
       const x = await body(r)
+      if (x.what === "answer") {
+        const res = answerQuestion(q.id, id(x.question), text(x.text, 20_000), "owner")
+        if (!res.ok) no(res.why ?? "That could not be answered.")
+        return Response.json(withTasks(get("quest", q.id)!))
+      }
       // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
       if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
       const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")

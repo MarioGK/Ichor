@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Measures the God's prompt on 50 made-up notes through the real Ichor engine (wish, godStep, apply + store)
+ * Measures the God's prompt on 66 made-up notes through the real Ichor engine (wish, godStep, apply + store)
  * and the real God model (`claude -p`), in both first-turn and later-turn forms, plus prompt size breakdowns.
  *
  * Run by hand (not part of `bun run check`):
@@ -10,7 +10,7 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { formatTodoTime } from "../src/todowords.ts"
-import type { Habit, Leader, Message, Project, Quest, Routine, Schedule, ScheduleId, Task, Todo, User } from "../src/types.ts"
+import type { Habit, Leader, Message, Project, Quest, Question, Routine, Schedule, ScheduleId, Task, Todo, User } from "../src/types.ts"
 import { resolveLocal } from "../src/when.ts"
 
 export const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
@@ -44,11 +44,25 @@ type NoteKind =
   | "skill edit"
   | "how-to + skill read"
   | "skill read + wish"
+  | "answer question"
+  | "answer other language"
+  | "answer reworded choice"
+  | "two questions clear"
+  | "two questions unclear"
+  | "decide go"
+  | "decide change"
+  | "decide push"
+  | "decide try again"
+  | "decide start anyway"
+  | "decide stop"
+  | "wish while question open"
+  | "remark decides nothing"
+  | "non-owner decision"
+  | "addition (own topic)"
+  | "schedule"
   | "to-do after quest"
   | "to-do wish parts"
   | "to-do at time"
-  | "schedule"
-  | "addition (own topic)"
   | "addition (own topic, quest page)"
   | "addition (clarification)"
 
@@ -66,6 +80,8 @@ type Snapshot = {
   questState: Map<string, Quest["state"]>
   questWordsLen: Map<string, number>
   questEventsLen: Map<string, number>
+  questAnyway: Map<string, boolean>
+  questionState: Map<string, Question["state"]>
   memoryIds: Set<string>
   habitIds: Set<string>
   todoIds: Set<string>
@@ -81,6 +97,7 @@ type StoredOutcome = {
   hasSchedulesTs: boolean
   note: Message | undefined
   reply: Message | undefined
+  decideMessages: Message[]
   newQuests: Quest[]
   allQuests: Quest[]
   newMemory: { id: string; text: string }[]
@@ -105,6 +122,11 @@ type CheckResult = {
   reason?: string
 }
 
+type NoteSetupCtx = {
+  store: typeof import("../src/store.ts")
+  lantern: Project
+}
+
 type NoteSpec = {
   n: number
   id: string
@@ -113,9 +135,11 @@ type NoteSpec = {
   expected: string
   about?: string
   shared?: boolean
+  fromGuest?: boolean
   fromGod?: "Harbor" | "Beacon"
   habit?: string
   homeFiles?: Record<string, string>
+  setup?: (ctx: NoteSetupCtx) => void
   check: (out: StoredOutcome) => CheckResult
 }
 
@@ -1019,6 +1043,401 @@ export const NOTES: NoteSpec[] = [
       return undefined
     }),
   },
+  // 51-66: Answering open agent questions and making quest decisions by conversation (Quest 14 task 13)
+  {
+    n: 51, id: "ans-same-lang", kind: "answer question",
+    text: "Use semicolon for the CSV export.",
+    expected: "steer Q2; Q2 open question answered by owner with exact words",
+    setup: ({ store }) => {
+      const q2 = store.get("quest", "quest-2")!
+      store.save("quest", {
+        ...q2,
+        questions: [{
+          id: "quest-2-q1", n: 1, who: "task", task: 1, thread: "thr-q2-1", server: "local", at: Date.now() - 60_000,
+          parts: [{ text: "Which delimiter should the CSV export use?", choices: ["Comma", "Semicolon"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q2 = qByNum(out, 2)
+      const q = q2?.questions?.[0]
+      if (!q || q.state !== "answered" || q.by !== "owner") return { ok: false, leftOut: false, reason: `Q2 question not answered by owner: ${JSON.stringify(q)}` }
+      if (q.answer !== "Use semicolon for the CSV export.") return { ok: false, leftOut: false, reason: `answer not exact note words: ${JSON.stringify(q.answer)}` }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q2!.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q2` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 52, id: "ans-pt-to-en", kind: "answer other language",
+    text: "Inclua apenas as faturas ativas, sem as arquivadas.",
+    expected: "steer Q2; English question answered with exact Portuguese words",
+    setup: ({ store }) => {
+      const q2 = store.get("quest", "quest-2")!
+      store.save("quest", {
+        ...q2,
+        questions: [{
+          id: "quest-2-q1", n: 1, who: "task", task: 1, thread: "thr-q2-1", server: "local", at: Date.now() - 60_000,
+          parts: [{ text: "Should archived invoices be included in the CSV export?", choices: ["Include archived", "Active only"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q2 = qByNum(out, 2)
+      const q = q2?.questions?.[0]
+      if (!q || q.state !== "answered" || q.by !== "owner") return { ok: false, leftOut: false, reason: `Q2 question not answered by owner: ${JSON.stringify(q)}` }
+      if (q.answer !== "Inclua apenas as faturas ativas, sem as arquivadas.") return { ok: false, leftOut: false, reason: `answer not exact Portuguese words: ${JSON.stringify(q.answer)}` }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q2!.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q2` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 53, id: "ans-choice-reworded", kind: "answer reworded choice",
+    text: "Send it at the start of the work week, please.",
+    expected: "steer Q3; Q3 question answered with exact words matching Monday morning choice",
+    setup: ({ store }) => {
+      const q3 = store.get("quest", "quest-3")!
+      store.save("quest", {
+        ...q3,
+        questions: [{
+          id: "quest-3-q1", n: 1, who: "leader", thread: "thr-q3-1", server: "local", at: Date.now() - 60_000,
+          parts: [{ text: "When should the weekly digest email be sent?", choices: ["Monday morning", "Friday afternoon"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q3 = qByNum(out, 3)
+      const q = q3?.questions?.[0]
+      if (!q || q.state !== "answered" || q.by !== "owner") return { ok: false, leftOut: false, reason: `Q3 question not answered: ${JSON.stringify(q)}` }
+      if (q.answer !== "Send it at the start of the work week, please.") return { ok: false, leftOut: false, reason: `answer not exact words: ${JSON.stringify(q.answer)}` }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q3!.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q3` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 54, id: "ans-two-clear", kind: "two questions clear",
+    text: "Go with a dark header for the email digest.",
+    expected: "steer Q3; Q3 question answered with exact words, Q2 question stays open",
+    setup: ({ store }) => {
+      const q2 = store.get("quest", "quest-2")!
+      const q3 = store.get("quest", "quest-3")!
+      store.save("quest", {
+        ...q2,
+        questions: [{
+          id: "quest-2-q1", n: 1, who: "task", task: 1, thread: "thr-q2-1", server: "local", at: Date.now() - 60_000,
+          parts: [{ text: "Which delimiter should the CSV export use?", choices: ["Comma", "Semicolon"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+      store.save("quest", {
+        ...q3,
+        questions: [{
+          id: "quest-3-q1", n: 1, who: "leader", thread: "thr-q3-1", server: "local", at: Date.now() - 50_000,
+          parts: [{ text: "Include a dark header in the weekly digest email?", choices: ["Dark header", "Light header"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q2 = qByNum(out, 2)
+      const q3 = qByNum(out, 3)
+      if (q2?.questions?.[0]?.state !== "open") return { ok: false, leftOut: false, reason: `Q2 question should stay open: ${JSON.stringify(q2?.questions?.[0])}` }
+      const q = q3?.questions?.[0]
+      if (!q || q.state !== "answered" || q.answer !== "Go with a dark header for the email digest.") {
+        return { ok: false, leftOut: false, reason: `Q3 question not answered with exact words: ${JSON.stringify(q)}` }
+      }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q3!.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q3` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 55, id: "ans-two-unclear", kind: "two questions unclear",
+    text: "Yes, include them.",
+    expected: "answer with asks=true, 0 quests; both Q2 and Q3 questions stay open",
+    setup: ({ store }) => {
+      const q2 = store.get("quest", "quest-2")!
+      const q3 = store.get("quest", "quest-3")!
+      store.save("quest", {
+        ...q2,
+        questions: [{
+          id: "quest-2-q1", n: 1, who: "task", task: 1, thread: "thr-q2-1", server: "local", at: Date.now() - 60_000,
+          parts: [{ text: "Should the CSV export include draft invoices?", choices: ["Yes", "No"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+      store.save("quest", {
+        ...q3,
+        questions: [{
+          id: "quest-3-q1", n: 1, who: "leader", thread: "thr-q3-1", server: "local", at: Date.now() - 50_000,
+          parts: [{ text: "Should the weekly digest email include draft summaries?", choices: ["Yes", "No"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q2 = qByNum(out, 2)
+      const q3 = qByNum(out, 3)
+      if (q2?.questions?.[0]?.state !== "open" || q3?.questions?.[0]?.state !== "open") {
+        return { ok: false, leftOut: false, reason: `both questions must stay open: q2=${q2?.questions?.[0]?.state}, q3=${q3?.questions?.[0]?.state}` }
+      }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      if (out.reply?.asks !== true) return { ok: false, leftOut: false, reason: `expected asks=true clarifying which question, got asks=${String(out.reply?.asks)}` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 56, id: "decide-go-en", kind: "decide go",
+    text: "Looks good, go ahead with the search index plan.",
+    expected: "steer Q4 (go), 0 new quests; Q4 state becomes working",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q4 = qByNum(out, 4)
+      if (!q4 || q4.state !== "working") return { ok: false, leftOut: false, reason: `Q4 state=${q4?.state}, expected working` }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q4.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q4` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out, [4])
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 57, id: "decide-change-pt", kind: "decide change",
+    text: "Mude o plano do índice de busca para reconstruir em segundo plano sem pausar escritas.",
+    expected: "steer Q4 (change), 0 new quests; Q4 replans (planning) with exact Portuguese words",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q4 = qByNum(out, 4)
+      if (!q4 || q4.state !== "planning") return { ok: false, leftOut: false, reason: `Q4 state=${q4?.state}, expected planning` }
+      if (!q4.words?.includes("Mude o plano do índice de busca para reconstruir em segundo plano sem pausar escritas.")) {
+        return { ok: false, leftOut: false, reason: `Q4.words missing exact Portuguese words: ${JSON.stringify(q4.words)}` }
+      }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q4.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q4` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out, [4])
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 58, id: "decide-push-es", kind: "decide push",
+    text: "Perfecto, ya puedes publicar lo del pie de página del PDF.",
+    expected: "steer Q5 (push), 0 new quests; Q5 state becomes pushing",
+    setup: ({ store, lantern }) => {
+      store.save("quest", {
+        id: "quest-5", n: 5, project: lantern.id, title: "Invoice PDF footer",
+        goal: "Add company tax ID to invoice PDF footer.",
+        state: "push?", built: "Added company tax ID to invoice PDF footer.",
+        round: 1, at: Date.now() - 1_200_000,
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q5 = qByNum(out, 5)
+      if (!q5 || q5.state !== "pushing") return { ok: false, leftOut: false, reason: `Q5 state=${q5?.state}, expected pushing` }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q5.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q5` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out, [5])
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 59, id: "decide-again-de", kind: "decide try again",
+    text: "Versuch es bei dem Webhook-Retry nochmal.",
+    expected: "steer Q5 (again), 0 new quests; Q5 leaves stuck and reopens",
+    setup: ({ store, lantern }) => {
+      store.save("quest", {
+        id: "quest-5", n: 5, project: lantern.id, title: "Webhook retry backoff",
+        goal: "Add exponential backoff to webhook retries.",
+        state: "stuck", why: "Timed out after 3 rounds.",
+        round: 3, at: Date.now() - 1_200_000,
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q5 = qByNum(out, 5)
+      if (!q5 || !["posted", "planning", "working"].includes(q5.state)) {
+        return { ok: false, leftOut: false, reason: `Q5 state=${q5?.state}, expected reopened (posted|planning|working)` }
+      }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q5.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q5` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out, [5])
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 60, id: "decide-anyway-fr", kind: "decide start anyway",
+    text: "Ne l'attends pas, lance le graphique de facturation quand même.",
+    expected: "steer Q5 (anyway), 0 new quests; Q5.anyway becomes true",
+    setup: ({ store, lantern }) => {
+      store.save("quest", {
+        id: "quest-5", n: 5, project: lantern.id, title: "Billing summary chart",
+        goal: "Add a monthly billing summary chart.",
+        state: "working", behind: [2],
+        round: 1, at: Date.now() - 1_200_000,
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      const q5 = qByNum(out, 5)
+      if (!q5 || q5.anyway !== true) return { ok: false, leftOut: false, reason: `Q5.anyway=${String(q5?.anyway)}, expected true` }
+      if (out.note!.became?.kind !== "steer" || out.note!.became?.quest !== q5.id) return { ok: false, leftOut: false, reason: `became=${JSON.stringify(out.note!.became)}, expected steer Q5` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const stray = noUnexpectedQuestSteer(out, [5])
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 61, id: "decide-stop-pt", kind: "decide stop",
+    text: "Pode cancelar a exportação CSV das faturas, não vamos mais precisar.",
+    expected: "steer Q2 (stop), 0 new quests; Q2 state becomes stopped",
+    check: out => checkStop(out, 2, ["stopped"]),
+  },
+  {
+    n: 62, id: "wish-while-q-open", kind: "wish while question open",
+    text: "Add a button on the profile page to export my login history as JSON.",
+    expected: "quest (1 new quest for login history JSON export); Q2 open question stays open",
+    setup: ({ store }) => {
+      const q2 = store.get("quest", "quest-2")!
+      store.save("quest", {
+        ...q2,
+        questions: [{
+          id: "quest-2-q1", n: 1, who: "task", task: 1, thread: "thr-q2-1", server: "local", at: Date.now() - 60_000,
+          parts: [{ text: "Which delimiter should the CSV export use?", choices: ["Comma", "Semicolon"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+    },
+    check: out => {
+      const single = checkSingleWish(out, /(login|history|json|export|profile)/i, "login history JSON export")
+      if (!single.ok) return single
+      const q2 = qByNum(out, 2)
+      if (q2?.questions?.[0]?.state !== "open") return { ok: false, leftOut: false, reason: `Q2 question should stay open, got ${q2?.questions?.[0]?.state}` }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 63, id: "remark-sounds-yes", kind: "remark decides nothing",
+    text: "Nice, thanks for the update!",
+    expected: "answer or dropped, 0 quests; Q4 stays asking and Q2 question stays open",
+    setup: ({ store }) => {
+      const q2 = store.get("quest", "quest-2")!
+      store.save("quest", {
+        ...q2,
+        questions: [{
+          id: "quest-2-q1", n: 1, who: "task", task: 1, thread: "thr-q2-1", server: "local", at: Date.now() - 60_000,
+          parts: [{ text: "Should the CSV export include tax?", choices: ["Yes", "No"] }],
+          about: "other", kind: "asked", state: "open",
+        }],
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const q2 = qByNum(out, 2)
+      const q4 = qByNum(out, 4)
+      if (q2?.questions?.[0]?.state !== "open") return { ok: false, leftOut: false, reason: `Q2 question must stay open: ${q2?.questions?.[0]?.state}` }
+      if (q4?.state !== "asking") return { ok: false, leftOut: false, reason: `Q4 must stay asking: ${q4?.state}` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 64, id: "guest-decide-refused", kind: "non-owner decision", shared: true, fromGuest: true,
+    text: "Looks great, go ahead and start the Guest hall theme quest.",
+    expected: "note closed, 0 quests; Q5 stays asking (guest cannot decide)",
+    setup: ({ store, lantern }) => {
+      store.save("quest", {
+        id: "quest-5", n: 5, project: lantern.id, title: "Guest hall theme",
+        goal: "Adjust Shared Hall theme colors.",
+        state: "asking", plan: { summary: "Update room palette.", tests: ["Visual check"], risks: [], assumed: [] },
+        round: 1, at: Date.now() - 1_200_000,
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const q5 = qByNum(out, 5)
+      if (!q5 || q5.state !== "asking") return { ok: false, leftOut: false, reason: `Q5 must stay asking, got ${q5?.state}` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 65, id: "god-decide-refused", kind: "non-owner decision", fromGod: "Harbor",
+    text: "Go ahead and approve quest 4 (Rebuild search index on startup).",
+    expected: "note closed, 0 quests; Q4 stays asking (another God cannot decide)",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const q4 = qByNum(out, 4)
+      if (!q4 || q4.state !== "asking") return { ok: false, leftOut: false, reason: `Q4 must stay asking, got ${q4?.state}` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 66, id: "routine-decide-refused", kind: "non-owner decision", habit: "hab-nightly",
+    text: "Push quest 5 (Invoice PDF footer) to main now.",
+    expected: "note closed, 0 quests; Q5 stays push? (routine cannot decide)",
+    setup: ({ store, lantern }) => {
+      store.save("quest", {
+        id: "quest-5", n: 5, project: lantern.id, title: "Invoice PDF footer",
+        goal: "Add company tax ID to invoice PDF footer.",
+        state: "push?", built: "Added company tax ID to invoice PDF footer.",
+        round: 1, at: Date.now() - 1_200_000,
+      })
+    },
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests` }
+      const q5 = qByNum(out, 5)
+      if (!q5 || q5.state !== "push?") return { ok: false, leftOut: false, reason: `Q5 must stay push?, got ${q5?.state}` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      return { ok: true, leftOut: false }
+    },
+  },
 ]
 
 export function selectNotes(only?: string): NoteSpec[] {
@@ -1040,6 +1459,7 @@ function parseArgs(argv: string[]) {
     runs: Number(get("--runs") ?? 3),
     concurrency: Number(get("--concurrency") ?? 6),
     only: get("--only"),
+    max: get("--max") ? Number(get("--max")) : undefined,
     form: (get("--form") ?? "both") as "first" | "later" | "both",
     model: get("--model"),
     rawDir: get("--raw"),
@@ -1746,11 +2166,15 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
   function snapshot(): Snapshot {
     const quests = store.all("quest").filter(q => q.project === lantern.id)
     const p = store.get("project", lantern.id)!
+    const questionState = new Map<string, Question["state"]>()
+    for (const q of quests) for (const k of q.questions ?? []) questionState.set(k.id, k.state)
     return {
       questIds: new Set(quests.map(q => q.id)),
       questState: new Map(quests.map(q => [q.id, q.state])),
       questWordsLen: new Map(quests.map(q => [q.id, q.words?.length ?? 0])),
       questEventsLen: new Map(quests.map(q => [q.id, q.events?.length ?? 0])),
+      questAnyway: new Map(quests.map(q => [q.id, !!q.anyway])),
+      questionState,
       memoryIds: new Set((p.memory ?? []).map(m => m.id)),
       habitIds: new Set(store.all("habit").filter(h => h.project === lantern.id).map(h => h.id)),
       todoIds: new Set(allProjectTodos(lantern.id).map(t => t.id)),
@@ -1773,17 +2197,14 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     }
     return {
       hasHomeTs,
-      hasTodosTs,
       hasSchedulesTs,
       note: store.get("message", noteId),
       reply: allMessages.filter(m => m.project === lantern.id && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)).at(-1),
+      decideMessages: allMessages.filter(m => m.project === lantern.id && m.from === "god" && m.id.startsWith(`decide-${noteId}-`)),
       newQuests: allQuests.filter(q => !before.questIds.has(q.id)),
       allQuests,
       newMemory: (p.memory ?? []).filter(m => !before.memoryIds.has(m.id)).map(m => ({ id: m.id, text: m.text })),
       newHabits: store.all("habit").filter(h => h.project === lantern.id && !before.habitIds.has(h.id)),
-      newTodos: allTodos.filter(t => !before.todoIds.has(t.id)),
-      allTodos,
-      promptNow: parsePromptNow(promptsSent[0]),
       newRoutines: store.all("routine").filter(r => !before.routineIds.has(r.id)),
       schedules: readSchedules(),
       harborMessages: allMessages.filter(m => m.project === harbor.id && m.by === lantern.id && !before.messageIds.has(m.id)),
@@ -1793,6 +2214,10 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       refusalMessages: allMessages.filter(m => m.project === lantern.id && m.from === "god" && !before.messageIds.has(m.id) && (m.id.startsWith("save-refused-") || m.id.startsWith("save-bad-"))),
       promptsSent,
       before,
+      hasTodosTs,
+      newTodos: allTodos.filter(t => !before.todoIds.has(t.id)),
+      allTodos,
+      promptNow: parsePromptNow(promptsSent[0]),
     }
   }
 
@@ -1938,19 +2363,21 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
     // Ensure initial home sync (and FIRST_INSTRUCTIONS seed) completes before taking the `before` snapshot.
     await env.driveHome()
     if (form === "later") {
-      const warmupMsg = env.god.wish(env.lantern, { text: WARMUP_NOTE, by: env.owner.id })
+      const warmupMsg = env.god.wish(env.lantern, { text: WARMUP_NOTE, by: note.fromGuest ? env.guestUser.id : env.owner.id })
       await env.driveOneGodTurn()
       if (env.store.get("message", warmupMsg.id)?.note === "open") {
         await env.driveOneGodTurn()
       }
       const pAfterWarmup = env.store.get("project", env.lantern.id)!
-      const threadId = pAfterWarmup.god?.thread
+      const threadId = note.fromGuest ? pAfterWarmup.memberGod?.thread : pAfterWarmup.god?.thread
       if (!threadId) throw new Error("Warmup turn did not establish a God thread for later-turn test.")
     }
 
+    if (note.setup) note.setup({ store: env.store, lantern: env.lantern })
     const before = env.snapshot()
     const callStart = callLogs.length
-    const byId = note.fromGod === "Harbor" ? env.harbor.id
+    const byId = note.fromGuest ? env.guestUser.id
+      : note.fromGod === "Harbor" ? env.harbor.id
       : note.fromGod === "Beacon" ? env.beacon.id
       : env.owner.id
     const msg = env.god.wish(env.lantern, {
@@ -2225,7 +2652,10 @@ async function main() {
   mkdirSync(rawDir, { recursive: true })
   console.log(`\nRaw answers: ${rawDir}`)
 
-  const selectedNotes = selectNotes(opts.only)
+  let selectedNotes = selectNotes(opts.only)
+  if (opts.max !== undefined && Number.isFinite(opts.max)) {
+    selectedNotes = selectedNotes.filter(n => n.n <= opts.max!)
+  }
   if (!selectedNotes.length) throw new Error(`No notes matched --only "${opts.only}"`)
 
   const forms: Form[] = opts.form === "both" ? ["first", "later"] : [opts.form]
@@ -2303,7 +2733,7 @@ async function main() {
   if (forms.includes("later")) console.log(`Later turn: ${laterSum.passed}/${laterSum.total} passed, ${laterSum.leftOut} left out, ${laterSum.wrong} wrongly understood`)
   console.log(`Overall:    ${allSum.passed}/${allSum.total} passed, ${allSum.leftOut} left out, ${allSum.wrong} wrongly understood`)
   if (olderSum.total > 0) {
-    console.log(`Other notes (#1-#46 and #50) needless to-dos: ${olderSum.needlessTodos} across ${olderSum.needlessTodoRuns}/${olderSum.total} runs`)
+    console.log(`Other notes (#1-#46 and #50-#66) needless to-dos: ${olderSum.needlessTodos} across ${olderSum.needlessTodoRuns}/${olderSum.total} runs`)
   }
   if (todoNotesSum.total > 0) {
     console.log(`To-do notes #47-#49: ${todoNotesSum.passed}/${todoNotesSum.total} passed (${todoNotesSum.todosMade} to-dos stored)`)

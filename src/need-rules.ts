@@ -61,6 +61,8 @@ export const RULE = {
     waits: { yes: false, why: "Wait recorded; only waitCause owner needs the owner." },
     on: { yes: false, why: "A wait ended and work continued." },
     step: progress,
+    asks: progress,
+    answered: progress,
     large: progress,
   } satisfies Record<Happened["what"], RuleEntry>,
 
@@ -113,5 +115,8 @@ export const RULE = {
     "read-failed": notice,
     "may-not": notice,
     unanswered: notice,
+    ask: notice,
+    decide: notice,
+    settled: notice,
   } satisfies Record<string, RuleEntry>,
 } as const

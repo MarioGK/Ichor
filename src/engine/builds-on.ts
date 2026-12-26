@@ -1,8 +1,9 @@
 /** Which earlier quests a wish names, and waiting behind them. */
 import { isOpenQuest } from "../absent.ts"
-import { openWait } from "../status.ts"
+import { needsYou, openWait } from "../status.ts"
 import { all } from "../store.ts"
 import type { Quest } from "../types.ts"
+import { classifyWait, nextQuestWait } from "../waits.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { type Kept, sameNums } from "./kept.ts"
 import { type Event, move } from "./record.ts"
@@ -37,8 +38,10 @@ export function holdBehind(
   opts: { why: string; ready?: number; recordWaited?: boolean },
 ) {
   const behind = blockers.map(o => o.n)
-  const stuckNums = blockers.filter(o => o.state === "stuck").map(o => o.n)
+  const stuckNums = blockers.filter(o => o.state === "stuck" && (!o.help || o.help.state === "asked")).map(o => o.n)
+  const ownerNums = blockers.filter(o => o.state !== "stuck" && needsYou(o)).map(o => o.n)
   const behindStuck = stuckNums.length ? stuckNums : undefined
+  const behindOwner = ownerNums.length ? ownerNums : undefined
   const stoppedNums = blockers.filter(o => o.state === "stopped").map(o => o.n)
   const behindStopped = stoppedNums.length ? stoppedNums : undefined
   const waited = opts.recordWaited ? [...new Set([...(q.waited ?? []), ...behind])].sort((a, b) => a - b) : q.waited
@@ -46,24 +49,32 @@ export function holdBehind(
   const waitEv: Event[] = !curWait.open || curWait.cause !== "quest"
     ? [{ what: "waits", cause: "quest", why: opts.why }]
     : []
+  const info = classifyWait({ ...q, behind, behindStuck, behindOwner }, { wait: opts.why, cause: "quest" })
+  const wState = nextQuestWait(q, info)
   const readyChanged = opts.ready !== undefined && q.ready !== opts.ready
   if (
     readyChanged
     || !sameNums(q.behind, behind)
     || !sameNums(q.behindStuck, behindStuck)
+    || !sameNums(q.behindOwner, behindOwner)
     || !sameNums(q.behindStopped, behindStopped)
     || (opts.recordWaited && !sameNums(q.waited, waited))
     || q.why !== opts.why
     || q.wants
     || waitEv.length
+    || wState.changed
+    || !q.wait
   ) {
     move(q, {
       ...(opts.ready !== undefined && { ready: opts.ready }),
       behind,
       behindStuck,
+      behindOwner,
       behindStopped,
       ...(opts.recordWaited && { waited }),
       why: opts.why,
+      wait: wState.wait,
+      waitSeq: wState.waitSeq,
     }, ...waitEv)
   }
 }

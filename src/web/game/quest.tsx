@@ -31,7 +31,7 @@ import { sends } from "../device.ts"
 import { LimitModels, QuestModels, useLimitNames } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { hide } from "../../secret.ts"
-import { eta, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { shownQuestions, eta, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
 import { buildTimeline, type TimelineItem } from "../../quest-timeline.ts"
 import { snippet } from "../../reply.ts"
 import type { AgentRun, Leader, LeftOver as LeftOverItem, Media, Message, Project, Quest, Role, Run, Server, Task, Tavern, User } from "../../types.ts"
@@ -97,6 +97,7 @@ import {
   type TryTarget,
 } from "./fight.tsx"
 import { modelFromMove, questGlance } from "./glance.ts"
+import { QuestionCard } from "./question.tsx"
 import { GoLiveCard } from "./golive.tsx"
 import { NotesList, questNotes } from "./notes.tsx"
 import { TakeBack } from "./takeback.tsx"
@@ -1629,7 +1630,10 @@ export type QuestPageViewProps = {
   target?: string
   jumpSeq?: number
   now?: number
+  connected?: boolean
+  wrong?: string
   tell: (what: string, text?: string) => boolean
+  onAnswer?: (questionId: string, text: string) => boolean
   onBack?: () => void
   onRestore?: () => void
   onGo?: (hash: string) => void
@@ -1677,7 +1681,10 @@ export function QuestPageView({
   target,
   jumpSeq = 0,
   now: overrideNow,
+  connected = true,
+  wrong,
   tell,
+  onAnswer,
   onBack,
   onRestore,
   onGo,
@@ -2335,6 +2342,17 @@ export function QuestPageView({
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
   const questEta = eta(q, tasks, usualMap, { now: etaNow, live: !!project?.live, guest, archived: locked })
+  const openQuestions = q.state !== "delivered" && q.state !== "stopped" ? shownQuestions(q, clockNow) : []
+  const pastQuestions = (q.questions ?? []).filter(x => x.state === "answered" || x.state === "closed")
+  const questSelfHref = !guest ? `#${questPath(q)}` : undefined
+  const questIdValue = q.id
+  const handleAnswer = (questionId: string, text: string) =>
+    !canAct
+      ? false
+      : onAnswer
+        ? onAnswer(questionId, text)
+        : order("answer", { quest: questIdValue, question: questionId, text })
+  const showGenericYou = canAct && !!glance.you && !(openQuestions.length > 0 && !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck")
 
   const handleMove = (m: Move) => {
     if (!canAct) return
@@ -3227,6 +3245,24 @@ export function QuestPageView({
                   )}
                   {planSection}
                   {askedSection}
+                  {pastQuestions.length > 0 && (
+                    <div style={{ display: "grid", gap: 8 }}>
+                      {pastQuestions.map(item => (
+                        <QuestionCard
+                          key={item.id}
+                          question={item}
+                          quest={q}
+                          projectName={undefined}
+                          questHref={questSelfHref}
+                          owner={!guest}
+                          connected={connected}
+                          archived={!!locked}
+                          error={wrong}
+                          onAnswer={handleAnswer}
+                        />
+                      ))}
+                    </div>
+                  )}
                   <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                   {devDetailsSection}
                 </div>
@@ -3377,6 +3413,22 @@ export function QuestPageView({
                 </div>
               </Plate>
 
+              {/* Open agent questions at the top as the You part (owner answers, guest reads) */}
+              {openQuestions.map(item => (
+                <QuestionCard
+                  key={item.id}
+                  question={item}
+                  quest={q}
+                  projectName={undefined}
+                  questHref={questSelfHref}
+                  owner={!guest}
+                  connected={connected}
+                  archived={!!locked}
+                  error={wrong}
+                  onAnswer={handleAnswer}
+                />
+              ))}
+
               {q.undo && <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />}
 
               {/* Gold You Plate — or GoLiveCard in state push? — above everything else when owner must act */}
@@ -3435,7 +3487,7 @@ export function QuestPageView({
                     </form>
                   ) : undefined}
                 />
-              ) : canAct && glance.you ? (
+              ) : showGenericYou && glance.you ? (
                 <You
                   text={angelWords(glance.you.text)}
                   moves={glance.you.moves.map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) }))}
@@ -3443,6 +3495,21 @@ export function QuestPageView({
                 />
               ) : null}
 
+              {/* Answered / closed questions remain visible with their answer and no buttons */}
+              {pastQuestions.map(item => (
+                <QuestionCard
+                  key={item.id}
+                  question={item}
+                  quest={q}
+                  projectName={undefined}
+                  questHref={questSelfHref}
+                  owner={!guest}
+                  connected={connected}
+                  archived={!!locked}
+                  error={wrong}
+                  onAnswer={handleAnswer}
+                />
+              ))}
               {narrow && isGoLive && questEta && <EtaLine eta={questEta} large />}
 
               {/* When asking, open Plan sits immediately under You */}
@@ -3663,6 +3730,10 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     (what: string, text?: string) => (q && !guest ? order("quest", { id: q.id, what, text }) : false),
     [q?.id, guest],
   )
+  const handleAnswer = useCallback(
+    (questionId: string, text: string) => (q && !guest ? order("answer", { quest: q.id, question: questionId, text }) : false),
+    [q?.id, guest],
+  )
 
   const summaryKey = q && !guest && !q.may ? `${q.id}:${q.state}:${q.commit ?? ""}:${tasks.map(t => t.commit ?? "").join(",")}` : ""
   const [summaryInfo, setSummaryInfo] = useState<{ files: string[]; count: TaskChangeCount } | undefined>(() =>
@@ -3739,7 +3810,10 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       backShort={backShort}
       target={target}
       jumpSeq={jumpSeq}
+      connected={live.state === "open"}
+      wrong={live.wrong}
       tell={tell}
+      onAnswer={handleAnswer}
       onGo={go}
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined}
       questChanges={summaryInfo?.count}

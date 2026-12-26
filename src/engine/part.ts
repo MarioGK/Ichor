@@ -1,21 +1,23 @@
 /** One part of a quest, from its first agent until it is on the branch of the quest. */
+import { hear, unheard, wordsTotal } from "../ask.ts"
+import { effectiveHeard } from "../ask-run.ts"
 import { replacedWhy, writeTime } from "../clock.ts"
 import { readCommandFixes, withCommands } from "../command-fix.ts"
 import { git } from "../git.ts"
 import { known } from "../leaders.ts"
 import { canRun, modelList } from "../catalog.ts"
-import { atLimit, limitHit, spent } from "../models.ts"
+import { limitHit, spent, atLimit } from "../models.ts"
 import { pictures, taskRoom } from "../proof.ts"
 import * as prompts from "../prompts.ts"
 import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../proving.ts"
 import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
 import { takes } from "../servers.ts"
-import { limitModelOf } from "../small.ts"
 import { all, get, save } from "../store.ts"
 import { clockMayReplace, maybeOpenTwiceCase, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { FailCause, Project, Proof, Quest, Run, Task } from "../types.ts"
+import { limitModelOf } from "../small.ts"
 import { splitModel } from "../model-list.ts"
 import { label } from "../model-words.ts"
 import { reviewProblem } from "../review-only.ts"
@@ -23,12 +25,14 @@ import { type Kept, type KeptRun, type KeptTask, message, hash, clean, list, tas
 import { type Event, record, stepEvent, taskOpen, rememberThread } from "./record.ts"
 import { cutText, stuck, questLine } from "./say.ts"
 import { suggestions } from "./plan.ts"
-import { sending, patientAnswer, runSince, tellRun, settle, halt, over, serverOf, bringWithSound, pickFor, fitFor, bringHistory, agent, keepTask, late } from "./threads.ts"
+import { sending, runSince, tellRun, settle, halt, over, serverOf, bringWithSound, pickFor, fitFor, bringHistory, agent } from "./threads.ts"
 import { taskWaits, wait, gitWait, updateQuestWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
+import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
 import { campaignSiblings } from "./cut.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
+import { wakeTask } from "../quests.ts"
 
 export const TASK_TRIES = 2
 export const REPORT_MAX = 20_000
@@ -85,44 +89,44 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string)
   if (r && stays && !away) {
     try {
       let sent: Run | undefined
-      const addedWords = q.words?.slice(t.wordsHad ?? q.words.length)
-      const had = q.words?.length ?? 0
+      let had = wordsTotal(q)
       const merge = t.retryMerge
       const byIchor = !!t.retryProof
       stepEvent(q, "start", t.n)
       await tellRun(r, async () => {
+        const curQ = fresh(q) ?? q
+        const curT = (get("task", t.id) as KeptTask | undefined) ?? t
+        had = wordsTotal(curQ)
+        const addedWords = unheard(curQ, effectiveHeard(curT, curT.run ?? r))
         const formatRedo = (media: string) => merge
           ? merge.need
-            ? prompts.tookMain(merge.questBranch, merge.need, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
-            : prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
+            ? prompts.tookMain(merge.questBranch, merge.need, r.branch ?? branch, addedWords.length ? addedWords : undefined, media)
+            : prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords.length ? addedWords : undefined, media)
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
-        if (!addedWords?.length || !q.media?.length) return formatRedo("")
-        const brought = await bringWithSound(s, q.media, { model: r.model, noteText: formatRedo(""), forceWords: !!t.soundFailed })
+        if (!addedWords?.length || !curQ.media?.length) return formatRedo("")
+        const brought = await bringWithSound(s, curQ.media, { model: r.model, noteText: formatRedo(""), forceWords: !!t.soundFailed })
         return {
           text: formatRedo(brought.text),
           went: brought.went,
           ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => formatRedo(await brought.buildFallbackText()) } } : {}),
         }
-      }, nextRun => {
-        sent = nextRun
-        const cur = get("task", t.id) as KeptTask | undefined
-        const nq = fresh(q)
-        if (!get("project", p.id)?.archived && cur && cur.state === "waiting" && cur.retryRun && (nq?.state === "working" || nq?.state === "paused"))
-          save("task", { ...cur, state: "running", run: nextRun, retryRun: undefined, retryProof: undefined, retryMerge: undefined, wordsHad: had, tries: cur.retryMerge ? cur.tries : cur.tries + 1 } as KeptTask)
-        else void halt(nextRun)
-      })
+      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }))
       if (sent && !get("project", p.id)?.archived) {
         taskWaits.delete(t.id)
         const nq = fresh(q)
         const ev: Event[] = nq && !taskOpen(nq, t.n) ? [{ what: "begun", n: t.n, server: sent.server, model: sent.model }] : []
         updateQuestWait(p, q, ...ev)
-        late(q, had, sent, keepTask(t.id))
+        if (nq && unheard(nq, sent).length > 0) wakeTask(q.id, t.id)
         return true
       }
       if (get("project", p.id)?.archived) return false
     } catch (e) {
+      if (e instanceof t3.Asking) {
+        await handleSendBackAsking(p, q, t, r, e)
+        return true
+      }
       console.warn(`Task ${t.n} could not return to its thread:`, message(e))
     }
   }
@@ -249,9 +253,9 @@ export async function taskStep(questId: string, id: string) {
       const o = all("quest").find(x => x.project === q.project && x.n === n)
       return o && (o.state === "delivered" || !!o.pushed)
     })
-    const had = q.words?.length ?? 0
+    const had = wordsTotal(q)
     const isRepair = cur.role === "repair"
-    const addedWords = isRepair ? q.words?.slice(cur.wordsAt ?? q.words.length) : undefined
+    const addedWords = isRepair ? unheard(q, { heard: cur.wordsAt }) : undefined
     const r = await agent(p, cur.merge ? "judge" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, model: cur.model, instead: q.instead, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed, ...(!cur.merge && { fit: fitFor(p, cur) }),
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
@@ -261,40 +265,35 @@ export async function taskStep(questId: string, id: string) {
           : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof, siblings: campaignSiblings(q), history })) })
     const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
     if ("wait" in r) return nq?.state === "working" ? wait(nq, r, id) : undefined
-    if (get("project", p.id)?.archived || !now || now.state !== "waiting" || nq?.resuming || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
-    save("task", { ...now, stands: standsAfter(p, q, now, r.model), state: "running", run: r, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, wordsHad: had, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
-    if (cur.parked?.from && cur.parked.from !== r.server) r.from = cur.parked.from
-    if (r.from && cur.parked?.why) r.here = `${cur.parked.why} ${r.here ?? ""}`.trim()
+    if (get("project", p.id)?.archived || !now || nq?.resuming || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
+    let taskRun = hear(r, had)
+    if (cur.parked?.from && cur.parked.from !== taskRun.server) taskRun = { ...taskRun, from: cur.parked.from }
+    if (taskRun.from && cur.parked?.why) taskRun = { ...taskRun, here: `${cur.parked.why} ${taskRun.here ?? ""}`.trim() }
+    save("task", { ...now, stands: standsAfter(p, q, now, taskRun.model), state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
     rememberThread(q.id, r.thread)
     taskWaits.delete(id)
     const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model }]
     updateQuestWait(p, nq, ...ev)
-    return late(q, had, r, keepTask(id))
+    if (unheard(fresh(q) ?? nq, taskRun).length > 0) wakeTask(q.id, id)
+    return
   }
   if (t.state !== "running") return
   // Written and pushed: it goes on the quest's branch.
   if (t.run?.ended && (t.commit || t.proofTarget)) return joinPart(p, q, t, B)
   // Phase 2: builder/party is running.
-  const r = t.run
-  if (!r || r.ended) return void save("task", { ...t, state: "waiting" })
-  const current = (allowSending = false) => {
-    const now = get("task", id) as KeptTask | undefined, s = fresh(q)?.state
-    return !get("project", q.project)?.archived && now?.state === "running" && unchanged(now.run, r) && (allowSending || !sending.has(r.thread)) && (s === "working" || s === "paused") ? now : undefined
+  if (!t.run || t.run.ended) return void save("task", { ...t, state: "waiting" })
+  const att = await attend(p, { who: "task", questId: q.id, taskId: id })
+  if (att.handled) return
+  const { run: r, look: l } = att
+  const current = () => {
+    const now = get("task", id) as KeptTask | undefined, nq = fresh(q), s = nq?.state
+    if (get("project", q.project)?.archived || !now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (s !== "working" && s !== "paused")) return undefined
+    if (nq && unheard(nq, effectiveHeard(now, now.run!)).length > 0) return undefined
+    return now
   }
-  const l = await patientAnswer(r, {
-    answer: text => typeof t3.answer<{ done?: unknown }>(text)?.done === "boolean",
-    paused: () => fresh(q)?.state === "paused",
-    keep: next => {
-      const cur = current(true)
-      if (!cur) return false
-      save("task", { ...cur, run: next } as KeptTask)
-      return true
-    },
-  })
   const now = current()
   if (!now) return
   if (l.state === "busy") {
-    if (l.link && l.link !== r.link) save("task", { ...now, run: { ...now.run!, link: l.link } })
     const nq = fresh(q), overMs = Date.now() - runSince(r) - writeTime(now.merge ? nq?.turn?.with?.length : 0)
     if (nq?.state === "working" && now.role !== "scout" && !now.slow && overMs > 0 && clockMayReplace(nq, now.role === "repair" ? "repair" : "build", r, overMs)) await tooSlow(nq, now, r)
     return

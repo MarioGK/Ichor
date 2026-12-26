@@ -1,8 +1,9 @@
 /** What people and the God may do with a quest: post, add, go, push, stop, pause, resume, choose a model. */
+import { closeQuestions, hear, openQuestionForThread, unheard, unsentAnswerForThread, wordsTotal } from "../ask.ts"
+import { effectiveHeard } from "../ask-run.ts"
 import { sortsThroughGod } from "../additions.ts"
 import { nextOrder } from "../campaign.ts"
 import { nextHour } from "../clock.ts"
-import { allOf } from "../leftovers.ts"
 import { wish } from "../god.ts"
 import { heroFor } from "../leaders.ts"
 import { isActiveState } from "../line.ts"
@@ -20,14 +21,16 @@ import { reviewDecision, scoutsOnly } from "../review-only.ts"
 import { type Kept, type KeptTask, message, clean, tasksOf, fresh, highestTask, hasBegun, hasLiveAgent } from "./kept.ts"
 import { type Event, happened, writeQuest, move, alreadyTaken, closeWait } from "./record.ts"
 import { oneLine, stuck } from "./say.ts"
-import { halt, over, intoThread, keepTask, keepLeader, keepJudge, withWord } from "./threads.ts"
+import { halt, over, intoThread, keepJudge, withWord } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
+import { tickQuest } from "./turn.ts"
 import { resetTaskForRetry, reopenQuest } from "./again.ts"
 import { restOf, makeLeft } from "./cut.ts"
 import { lineSnapshot } from "./line.ts"
 import { goingState } from "./live.ts"
 import { takeItBack } from "./undo.ts"
-import { fails } from "../quests.ts"
+import { fails, wakeQuest, wakeTask } from "../quests.ts"
+import { allOf } from "../leftovers.ts"
 
 // --- Posting and steering ---
 
@@ -103,13 +106,14 @@ export function addRepairTask(q: Kept, problems: string[], x: { title?: string; 
     files: x.files?.length ? x.files.slice(0, 40) : undefined,
     after: [],
     ...(x.merge && { merge: { other: x.other } }),
-    wordsAt: q.words?.length ?? 0,
+    wordsAt: wordsTotal(q),
     ...(x.tested && { tested: true }),
   })
   const run = x.owner?.run
   if (!run) return t
   // The one who wrote it knows it best, and goes on in the same thread.
-  return save("task", { ...t, run: over(run), model: x.owner!.model, rule: x.owner!.rule, retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
+  const effRun = effectiveHeard(x.owner, over(run))
+  return save("task", { ...t, run: effRun, model: x.owner!.model, rule: x.owner!.rule, retryRun: true, together: true, why: problems.join("\n\n") } as KeptTask) as KeptTask
 }
 
 export function leftProblems(q: Kept): string[] {
@@ -134,12 +138,14 @@ export function archiveProject(project: Project) {
   for (const q of all("quest") as Kept[]) {
     if (q.project !== p.id) continue
     goingState.delete(q.id)
+    closeQuestions(q, "The workspace was archived.")
     clearQuestHelp(q.id)
-    let leader = q.leader, judge = q.judge
+    const curQ = fresh(q) ?? q
+    let leader = curQ.leader, judge = curQ.judge
     if (leader && !leader.ended) { toStop.push(leader); leader = undefined }
     if (judge && !judge.ended) { toStop.push(judge); judge = undefined }
-    const nextHelp = q.state !== "stuck" && q.help?.case ? clearedCaseHelp(q.help) : q.help
-    if (leader !== q.leader || judge !== q.judge || nextHelp !== q.help) save("quest", { ...q, leader, judge, help: nextHelp } as Kept)
+    const nextHelp = curQ.state !== "stuck" && curQ.help?.case ? clearedCaseHelp(curQ.help) : curQ.help
+    if (leader !== curQ.leader || judge !== curQ.judge || nextHelp !== curQ.help) save("quest", { ...curQ, leader, judge, help: nextHelp } as Kept)
     for (const t of tasksOf(q) as KeptTask[]) {
       taskWaits.delete(t.id)
       if (t.state === "running") {
@@ -208,10 +214,11 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       ? q.events
       : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }) })
     const next = save("quest", { ...q, ...withWord(q, word), media: allMedia, events, passed: undefined } as Kept) as Kept
-    if (next.leader && !next.leader.ended) intoThread(next, next.leader, word, keepLeader(next))
-    const running = tasksOf(next).filter(t => t.state === "running" && t.run && !t.run.ended)
-    for (const t of touched(running, `${text}\n${x.change ?? ""}`)) intoThread(next, t.run!, word, keepTask(t.id))
-    if (next.judge && !next.judge.ended) intoThread(next, next.judge, word, keepJudge(next))
+    if (next.state !== "paused") {
+      if (next.leader && !next.leader.ended) wakeQuest(next.id)
+      for (const t of onlyTouched(q, next, `${text}\n${x.change ?? ""}`)) wakeTask(next.id, t.id)
+      if (next.judge && !next.judge.ended && !openQuestionForThread(next, next.judge.thread) && !unsentAnswerForThread(next, next.judge.thread)) intoThread(next, next.judge, word, keepJudge(next))
+    }
     return next
   }
   if ((q.state === "stuck" || askedCase) && q.help?.question) text = formatOwnerAnswer(q.help.question, text)
@@ -264,13 +271,14 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   const to = (state: QuestState) => q.state === "paused" ? { before: state } : { state }
   if (at === "planning") {
     const next = save("quest", base) as Kept
-    if (next.leader && !next.leader.ended && (!askedCase || askedCase.thread !== next.leader.thread)) intoThread(next, next.leader, text, keepLeader(next))
+    if (next.state !== "paused" && next.leader && !next.leader.ended && (!askedCase || askedCase.thread !== next.leader.thread)) wakeQuest(next.id)
     return next
   }
   if (at === "asking") {
     const next = writeQuest(base, { ...to("planning"), leader: undefined, absentAsked: undefined, cutAsked: undefined, why: undefined })
     for (const t of tasksOf(q)) if (t.state !== "done") remove("task", t.id)
-    return next
+    closeQuestions(next, "The plan is being changed.")
+    return fresh(next) ?? next
   }
   if (at === "stuck") {
     const tasks = tasksOf(q)
@@ -278,29 +286,48 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
     const leftTexts = base.reviewOnly ? [] : leftProblems(q)
     if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
     if (tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text, base))
-    return writeQuest(base, { state: "posted", resuming: undefined, leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, godNote: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, why: undefined, clock: nextHour(q.clock) })
+    const next = writeQuest(base, { state: "posted", resuming: undefined, leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, godNote: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, stepFails: undefined, finishFails: undefined, why: undefined, clock: nextHour(q.clock) })
+    closeQuestions(next, "Trying the quest again.")
+    return fresh(next) ?? next
   }
   if (at !== "posted") {
     const tasks = tasksOf(q), running = tasks.filter(t => t.state === "running" && t.run && !t.run.ended)
     // Tasks that wait get the words in their prompt. With nothing left to do, it becomes a task of its own.
     if (!running.length && !tasks.some(t => t.state === "waiting")) {
       if (askedCase && askedCase.step === "judge") return save("quest", base)
-      addTask(q, added(text, base))
-      if (q.judge && !q.judge.ended) void halt(q.judge)
       const resuming = q.state !== "paused"
         && !isActiveState({ state: q.state, replanned: !!q.replanned })
         && (q.began !== undefined || hasBegun(q, tasks))
-      return writeQuest(base, { ...to("working"), ...(resuming && { resuming: true }), judge: undefined, short: undefined, why: undefined })
+      addTask(q, added(text, base))
+      const oldJudge = q.judge
+      if (oldJudge && !oldJudge.ended) void halt(oldJudge)
+      const next = writeQuest(base, { ...to("working"), ...(resuming && { resuming: true }), judge: undefined, short: undefined, why: undefined })
+      if (oldJudge) closeQuestions(next, "New words were added to the quest.", x => x.thread === oldJudge.thread)
+      return fresh(next) ?? next
     }
     const next = save("quest", base) as Kept
-    for (const t of touched(running, `${text}\n${x.change ?? ""}`)) {
-      if (askedCase && askedCase.thread && t.run!.thread === askedCase.thread) continue
-      intoThread(next, t.run!, text, keepTask(t.id))
+    if (next.state !== "paused") {
+      const reached = new Set(onlyTouched(q, next, `${text}\n${x.change ?? ""}`).map(t => t.id))
+      for (const t of tasks as KeptTask[]) {
+        if (askedCase && askedCase.thread && t.run?.thread === askedCase.thread) continue
+        if (reached.has(t.id) || (t.state === "waiting" && t.retryRun)) wakeTask(next.id, t.id)
+      }
     }
     return next
   }
   return save("quest", base)
 }
+/** The running tasks that added words are about. The others count as told, so their step does not send them. */
+export function onlyTouched(before: Quest, after: Quest, about: string): KeptTask[] {
+  const running = (tasksOf(after) as KeptTask[]).filter(t => t.state === "running" && t.run && !t.run.ended)
+  const reached = touched(running, about)
+  for (const t of running) {
+    const run = effectiveHeard(t, t.run!)
+    if (!reached.some(x => x.id === t.id) && !unheard(before, run).length) save("task", { ...t, run: hear(run, wordsTotal(after)) } as KeptTask)
+  }
+  return reached
+}
+
 export function added(text: string, { reviewOnly, small }: Quest) {
   const x = { title: "Add what was asked for", brief: `This was added to the quest after the other tasks:\n${text}` }
   return reviewOnly
@@ -326,7 +353,8 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     dropWaits()
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
-    set({ state: "stopped", before: undefined, resuming: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
+    const stopped = set({ state: "stopped", resuming: undefined, before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, stepFails: undefined, finishFails: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
+    closeQuestions(stopped, "The quest was stopped.")
   } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) {
     if (q.help?.case) clearQuestHelp(q.id)
     set({ state: "paused", before: q.state, ...(q.help?.case && { help: clearedCaseHelp(q.help) }) }, { what: "paused" })
@@ -341,7 +369,12 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const tasks = tasksOf(q)
     const resuming = isActiveState({ state: target, replanned: !!q.replanned })
       && (q.began !== undefined || hasBegun(q, tasks)) && !hasLiveAgent(q, tasks)
-    set({ state: target, resuming: resuming || undefined, before: undefined, why: undefined }, ...closeWait(q), { what: "resumed" }, ...nextStep)
+    const resumed = set({ state: target, resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed" }, ...nextStep)
+    tickQuest(resumed)
+    wakeQuest(resumed.id)
+    if (resumed.state === "working") {
+      for (const t of tasksOf(resumed)) if (t.state === "running") wakeTask(resumed.id, t.id)
+    }
   }
   // What was taken back comes back only with words about what to repair, never the usual way.
   else if (what === "again" && q.undo) throw new Error("Say what has to be repaired.")
@@ -389,7 +422,8 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     if (!chosen) return
     dropWaits()
     for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
-    set({ instead: { ...q.instead, [q.wants.tier]: chosen }, why: undefined }, ...closeWait(q))
+    for (const t of tasksOf(q)) if (t.stepFails) save("task", { ...t, stepFails: undefined })
+    set({ instead: { ...q.instead, [q.wants.tier]: chosen }, stepFails: undefined, why: undefined }, ...closeWait(q))
   } else if (what === "change" && q.state === "asking" && text) add(q, text, undefined, { by })
   else if (what === "say" && text) {
     if (sortsThroughGod(q) && !q.help?.question) {

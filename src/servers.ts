@@ -1,6 +1,4 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
-import { illWait, isIll, shuns } from "./ill.ts"
 import { answers, rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
@@ -10,9 +8,11 @@ import { COMING } from "./rent-words.ts"
 import { best as bestOf } from "./spread.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
+import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
+import { illWait, isIll, shuns } from "./ill.ts"
 
 const MEASURE_MS = 5_000
-const LEAST_DISK_GB = 8
+export const LEAST_DISK_GB = 8
 /** Work that has just begun is not in the numbers yet. */
 const WARMING_MS = 60_000
 /** So many threads are being started at the same moment on one server, so that git, ssh and T3 Code keep up. The others follow in seconds. */
@@ -191,16 +191,21 @@ export const allowed = (p: Project, s: Server) => !forGods(s) && (!s.rented || s
 export const takes = (p: Project, s: Server) => allowed(p, s) && (!s.rented || s.rented.key === keyNow(p.id).id)
 
 type Work = { quest?: string; run: Run }
-/** Everything that works now, with the quest it belongs to. */
+/** Everything that works now, with the quest it belongs to. Runs waiting on an open question take no room. */
 function work(): Work[] {
   const over = (id: string) => ["delivered", "stopped", "stuck", "paused", "going"].includes(get("quest", id)?.state ?? "")
+  const openQuestions = new Set(
+    all("quest")
+      .filter(q => q.state !== "delivered" && q.state !== "stopped")
+      .flatMap(q => (q.questions ?? []).filter(x => x.state === "open").map(x => x.thread)),
+  )
   const list: { quest?: string; run?: Run }[] = [
     ...all("project").flatMap(p => [p.god, p.memberGod].map(run => ({ run }))),
     ...all("quest").filter(q => !over(q.id)).flatMap(q => [{ quest: q.id, run: q.leader }, { quest: q.id, run: q.judge }]),
     ...all("task").filter(t => t.state === "running" && !over(t.quest)).flatMap(t => [{ quest: t.quest, run: t.run }, { quest: t.quest, run: t.check }]),
     ...all("routine").filter(r => r.state === "running").map(r => ({ run: r.run })),
   ]
-  return list.filter((x): x is Work => !!x.run && !x.run.ended)
+  return list.filter((x): x is Work => !!x.run && !x.run.ended && !openQuestions.has(x.run.thread))
 }
 export const running = (server?: string): Run[] => work().map(x => x.run).filter(r => !server || r.server === server)
 

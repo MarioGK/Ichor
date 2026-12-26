@@ -1359,6 +1359,257 @@ put("proof_long", mkQuest({
   }),
 ])
 
+// 67-71. Agent questions: open choices, multi-part, answered (owner & God), secret, and unread.
+put("question_choices", mkQuest({
+  id: "q-question-choices",
+  n: 67,
+  title: "Add gentle reminders when a reading session ends",
+  state: "working",
+  hero: "lead-sable",
+  at: ago(22),
+  events: [
+    { at: ago(22), what: "posted" },
+    { at: ago(21), what: "leader", who: "lead-sable", server: "north", model: "atelier/quill:high" },
+    { at: ago(18), what: "planned" },
+    { at: ago(17), what: "go" },
+    { at: ago(16), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    { at: ago(6), what: "asks", who: "task", n: 1, why: "How should reading reminders appear when a study session finishes?" },
+  ],
+  questions: [
+    {
+      id: "q-question-choices-q1",
+      n: 1,
+      who: "task",
+      task: 1,
+      thread: "th-qc-1",
+      server: "north",
+      at: ago(6),
+      parts: [
+        {
+          text: "How should reading reminders appear when a study session finishes?",
+          choices: [
+            "Banner at the top of the page",
+            "Quiet note in the God's conversation",
+            "Both the banner and a short tone when sound is on",
+          ],
+        },
+      ],
+      about: "other",
+      kind: "asked",
+      state: "open",
+    },
+  ],
+}), [
+  mkTask({
+    id: "q-question-choices-1",
+    quest: "q-question-choices",
+    n: 1,
+    title: "Build study session reminder",
+    plain: "Show a reminder when a study session reaches zero.",
+    state: "running",
+    run: { server: "north", thread: "th-qc-1", link: "", model: "atelier/spark:medium", started: ago(16) },
+  }),
+])
+
+put("question_multi", mkQuest({
+  id: "q-question-multi",
+  n: 68,
+  title: "Export reading notes with format and field choices",
+  state: "planning",
+  hero: "lead-kestrel",
+  at: ago(14),
+  leader: { server: "south", thread: "th-qm-l", link: "", model: "atelier/quill:high", started: ago(12) },
+  events: [
+    { at: ago(14), what: "posted" },
+    { at: ago(12), what: "leader", who: "lead-kestrel", server: "south", model: "atelier/quill:high" },
+    { at: ago(5), what: "asks", who: "leader", why: "Which export format should come first?" },
+  ],
+  questions: [
+    {
+      id: "q-question-multi-q1",
+      n: 1,
+      who: "leader",
+      thread: "th-qm-l",
+      server: "south",
+      at: ago(5),
+      parts: [
+        { text: "Which export format should come first?", choices: ["Plain text", "Markdown", "PDF"] },
+        { text: "Which fields should be included?", choices: ["Title", "Notes", "Dates"], multi: true },
+      ],
+      about: "other",
+      kind: "asked",
+      state: "open",
+    },
+  ],
+}))
+
+put("question_answered", mkQuest({
+  id: "q-question-answered",
+  n: 69,
+  title: "Remember preferred reading sort order",
+  state: "working",
+  hero: "lead-bramble",
+  at: ago(28),
+  events: [
+    { at: ago(28), what: "posted" },
+    { at: ago(26), what: "leader", who: "lead-bramble", server: "north", model: "atelier/quill:high" },
+    { at: ago(22), what: "planned" },
+    { at: ago(21), what: "go" },
+    { at: ago(20), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    { at: ago(10), what: "asks", who: "task", n: 1, why: "How should reading reminders appear when a study session finishes?" },
+    { at: ago(4), what: "answered", who: "task", n: 1, why: "Banner at the top of the page" },
+  ],
+  questions: [
+    {
+      id: "q-question-answered-q1",
+      n: 1,
+      who: "task",
+      task: 1,
+      thread: "th-qa-1",
+      server: "north",
+      at: ago(10),
+      parts: [
+        {
+          text: "How should reading reminders appear when a study session finishes?",
+          choices: ["Banner at the top of the page", "Quiet note in the God's conversation"],
+        },
+      ],
+      about: "other",
+      kind: "asked",
+      state: "answered",
+      answer: "Banner at the top of the page",
+      by: "owner",
+      sent: true,
+      ended: ago(4),
+    },
+    {
+      id: "q-question-answered-q2",
+      n: 2,
+      who: "leader",
+      thread: "th-qa-l",
+      server: "north",
+      at: ago(8),
+      parts: [{ text: "Which default order should new lists use?", choices: ["Recent first", "Earliest first"] }],
+      about: "other",
+      kind: "asked",
+      state: "answered",
+      answer: "Recent first",
+      by: "god",
+      why: "Matches the workspace preference for recent-first lists.",
+      sent: true,
+      ended: ago(2),
+    },
+  ],
+}), [
+  mkTask({
+    id: "q-question-answered-1",
+    quest: "q-question-answered",
+    n: 1,
+    title: "Save reading list sort order",
+    plain: "Persist the chosen list sort order across visits.",
+    state: "running",
+    run: { server: "north", thread: "th-qa-1", link: "", model: "atelier/spark:medium", started: ago(20) },
+  }),
+])
+
+put("question_secret", mkQuest({
+  id: "q-question-secret",
+  n: 70,
+  title: "Sync reading calendar with an external feed",
+  state: "working",
+  hero: "lead-vesper",
+  at: ago(19),
+  events: [
+    { at: ago(19), what: "posted" },
+    { at: ago(17), what: "leader", who: "lead-vesper", server: "north", model: "atelier/quill:high" },
+    { at: ago(14), what: "planned" },
+    { at: ago(13), what: "go" },
+    { at: ago(12), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    { at: ago(4), what: "asks", who: "task", n: 1, why: "What is the webhook key for the calendar sync?" },
+  ],
+  questions: [
+    {
+      id: "q-question-secret-q1",
+      n: 1,
+      who: "task",
+      task: 1,
+      thread: "th-qs-1",
+      server: "north",
+      at: ago(4),
+      parts: [
+        {
+          text: "What is the webhook key for the calendar sync?",
+          choices: ["It is in the settings now", "Go on without it"],
+        },
+      ],
+      about: "keys",
+      kind: "asked",
+      secret: true,
+      state: "open",
+    },
+  ],
+}), [
+  mkTask({
+    id: "q-question-secret-1",
+    quest: "q-question-secret",
+    n: 1,
+    title: "Connect calendar feed",
+    plain: "Read the calendar feed using the configured settings value.",
+    state: "running",
+    run: { server: "north", thread: "th-qs-1", link: "", model: "atelier/spark:medium", started: ago(12) },
+  }),
+])
+
+put("question_unread", mkQuest({
+  id: "q-question-unread",
+  n: 71,
+  title: "Verify keyboard focus across study card drawers",
+  state: "judging",
+  hero: "lead-sable",
+  at: ago(25),
+  judge: { server: "south", thread: "th-qu-j", link: "", model: "atelier/quill:high", started: ago(8) },
+  events: [
+    { at: ago(25), what: "posted" },
+    { at: ago(23), what: "leader", who: "lead-sable", server: "north", model: "atelier/quill:high" },
+    { at: ago(20), what: "planned" },
+    { at: ago(19), what: "go" },
+    { at: ago(18), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    { at: ago(9), what: "done", n: 1, server: "north" },
+    { at: ago(8), what: "judge", n: 1, server: "south", model: "atelier/quill:high" },
+    { at: ago(3), what: "asks", who: "judge", why: "The Angel waits for an answer that Ichor cannot read. You can try again." },
+  ],
+  questions: [
+    {
+      id: "q-question-unread-q1",
+      n: 1,
+      who: "judge",
+      thread: "th-qu-j",
+      server: "south",
+      at: ago(3),
+      parts: [
+        {
+          text: "The Angel waits for an answer that Ichor cannot read. You can try again.",
+          choices: ["Try again"],
+        },
+      ],
+      about: "unknown",
+      kind: "unread",
+      state: "open",
+    },
+  ],
+}), [
+  mkTask({
+    id: "q-question-unread-1",
+    quest: "q-question-unread",
+    n: 1,
+    title: "Keep focus inside drawer",
+    plain: "Return focus to the drawer trigger on Escape.",
+    result: "Focus returns to the drawer trigger cleanly.",
+    state: "done",
+    run: { server: "north", thread: "th-qu-1", link: "", model: "atelier/spark:medium", started: ago(18), ended: ago(9) },
+  }),
+])
+
 export const byKey: Readonly<Record<string, Quest>> = map
 export const quests: Quest[] = Object.values(map)
 export const tasks: Task[] = allTasks

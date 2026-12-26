@@ -1,20 +1,24 @@
 /** Who may join with main now, and who hears that main moved on. */
-import { isLeftover } from "../leftovers.ts"
+import { hasUnreadAsk, hear } from "../ask.ts"
+import { createAskRunner, type AttendTarget } from "../ask-run.ts"
+import { hasSplit } from "../campaign.ts"
 import { cleanPath, touches } from "../leaders.ts"
 import { all, get, remove, save } from "../store.ts"
+import * as t3 from "../t3.ts"
 import { joinAllWhy, pickRiders, rideWhy, type Car } from "../train.ts"
 import { turns, turnWhy, type Clash } from "../turn.ts"
 import type { Joined } from "../together.ts"
 import type { Project, Quest } from "../types.ts"
-import { type Kept, type KeptTask, clean, tasksOf, branchOf, fresh } from "./kept.ts"
+import { isLeftover } from "../leftovers.ts"
+import { QUIET_MS, looks, type Seen, patientAnswer, tellRun, settle, halt, over, serverOf, bring } from "./threads.ts"
+import { type Kept, type KeptRun, type KeptTask, message, hash, clean, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
 import { mainFrom, questLine, numbers } from "./say.ts"
-import { halt } from "./threads.ts"
 import { taskWaits, wait } from "./waits.ts"
 import { questFilesOf } from "./lane.ts"
 import { testing } from "./together.ts"
 import { repair } from "./repair.ts"
-import { busy } from "../quests.ts"
+import { busy, wakeQuest, wakeTask } from "../quests.ts"
 
 export function markMainMoved(p: Project, by?: Quest, label = by && questLine(by)) {
   const at = Date.now()
@@ -57,6 +61,51 @@ export function noteAhead(q: Quest, subject: string) {
   const subj = clean(subject, 180)
   save("quest", { ...now, moved: { at: Date.now(), by: now.moved?.by ?? (subj ? `main: ${subj}` : undefined) } } as Kept)
 }
+
+/** Looks at the agent of a step. An end without the asked answer, or a question, waits a quiet time and is asked once. */
+export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
+  const quest = () => {
+    const q = get("quest", target.questId) as Kept | undefined
+    return q && !get("project", q.project)?.archived ? q : undefined
+  }
+  return patientAnswer(r, {
+    requireFresh: target.who === "leader" && quest()?.absentAsked,
+    answer: text => {
+      const a = t3.answer<Record<string, unknown>>(text)
+      if (!a) return false
+      if (hasUnreadAsk(target.who, a)) return true
+      if (target.who === "leader") return "tasks" in a || "waits" in a || !!hasSplit(a)
+      return typeof a[target.who === "judge" ? "passed" : "done"] === "boolean"
+    },
+    paused: () => quest()?.state === "paused",
+    keep: next => {
+      const q = quest()
+      if (!q) return false
+      const at = q.state === "paused" ? q.before : q.state
+      if (target.who === "leader" || target.who === "judge") {
+        const cur = q[target.who]
+        if (at !== (target.who === "leader" ? "planning" : "judging") || !cur || !unchanged(cur, r)) return false
+        save("quest", { ...q, [target.who]: cur.heard === undefined ? next : hear(next, cur.heard) } as Kept)
+        return true
+      }
+      const t = get("task", target.taskId) as KeptTask | undefined, key = target.who === "task" ? "run" : "check"
+      const cur = t?.[key]
+      if (at !== "working" || t?.state !== "running" || !cur || !unchanged(cur, r)) return false
+      save("task", { ...t, [key]: cur.heard === undefined ? next : hear(next, cur.heard) } as KeptTask)
+      return true
+    },
+  })
+}
+
+export const askRun = createAskRunner<Kept, KeptTask>({
+  patient: attendLook, tellRun, bring, halt, settle, over, fresh, tasksOf, serverOf,
+  wakeQuest: id => wakeQuest(id),
+  wakeTask: (questId, taskId) => wakeTask(questId, taskId),
+  clearLook: thread => { looks.delete(thread) },
+  clearTaskWait: id => { taskWaits.delete(id) },
+  branchOf, hash, message, quietMs: QUIET_MS,
+})
+export const { attend, keepSlot, keepSendBack, handleToolAsk, handleSendBackAsking, handleShorterAsking, tickQuest } = askRun
 
 export const clashWhy = (p: Project, B: string) => `The branch origin/${B} no longer merges with origin/${p.branch}. Merge origin/${p.branch} into your branch and solve the conflicts without losing either side.`
 export function clashed(p: Project, q: Kept, j: Joined) {
