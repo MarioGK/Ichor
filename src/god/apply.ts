@@ -560,7 +560,8 @@ export function applyStep(
   const question = unresolved && a.asks === true && reply
     ? reply
     : `I couldn't start “${item?.text}”. Reply here with the quest to use or clarify what to start.`
-  const asks = unresolved || fromPerson && !replacedByFirst && a.asks === true
+  const clarify = qs.clarify.length > 0
+  const asks = clarify || unresolved || fromPerson && !replacedByFirst && a.asks === true
   const withFirstReply = firstRefusal
     ? firstRefusal.text
     : firstOk
@@ -570,7 +571,7 @@ export function applyStep(
       : replyText
 
   // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
-  const finalReply = unresolved ? question : readFailedWhy
+  const finalReply = clarify ? "Which quest should I update? Please give one quest number and the change." : unresolved ? question : readFailedWhy
     ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
     : decideStrippedReply || newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
@@ -610,6 +611,7 @@ export function applyStep(
       }
     }
   }
+  for (const m of qs.clarify) doneNote(m, "answer", undefined, finalReply)
   // Scan recovery must see the private question before it sees a closed wake.
   if (unresolved) {
     close(first, "answer", undefined, question)
