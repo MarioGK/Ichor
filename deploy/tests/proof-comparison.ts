@@ -19,7 +19,7 @@ function need(ok: unknown, what: string): asserts ok {
 }
 
 function eq(actual: unknown, expected: unknown, what: string) {
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+  if (!Bun.deepEquals(actual, expected, true)) {
     throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
   }
 }
