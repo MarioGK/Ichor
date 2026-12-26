@@ -2,19 +2,20 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import * as store from "../../src/store.ts"
-import * as askMod from "../../src/ask.ts"
 import * as quests from "../../src/quests.ts"
 import type { KeptTask } from "../../src/quests.ts"
 import type { Run } from "../../src/types.ts"
+import { agentQuestion } from "../trial-t3.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
   const rig = t.rig
   const { scenario, json, byRole, passCheck } = t
-  const { root, t3Home, syncServerLoads, readFakeThread } = t.rig
 
   await scenario("agent question: restart with words in outbox, short outage after answer, and crash after ASK_TOOL", async c => {
+    const askMod = await agentQuestion()
+    const { root, syncServerLoads, readFakeThread } = t.rig
     // Part A: restart with unheard words -> nothing lost, arrives with answer after restart.
     {
       const p = c.project({ push: "alone" })
@@ -213,6 +214,8 @@ throw new Error("Quest did not deliver after ASK_TOOL crash: " + JSON.stringify(
   })
 
   await scenario("agent question: sendBack Asking records question with findings, and sendBack clears Run.later", async c => {
+    const askMod = await agentQuestion()
+    const { t3Home } = t.rig
     // Part A: sendBack hits t3.Asking -> question is NOT lost, owner answers, builder gets BOTH answer and check findings in same thread.
     {
       const p = c.project({ push: "alone" })
@@ -339,6 +342,7 @@ throw new Error("Quest did not deliver after ASK_TOOL crash: " + JSON.stringify(
   })
 
   await scenario("agent question: words added while ASK_TOOL, answer, and sendBack are sending arrive once in order", async c => {
+    const askMod = await agentQuestion()
     const p = c.project({ push: "alone" })
     const expectedOrder = ["W_ASK_1", "W_ASK_2", "W_ANS_1", "W_ANS_2", "W_SB_1", "W_SB_2"]
     const seenOrder: string[] = []

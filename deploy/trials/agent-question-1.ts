@@ -2,21 +2,22 @@
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import * as store from "../../src/store.ts"
-import * as askMod from "../../src/ask.ts"
 import * as god from "../../src/god.ts"
 import * as prompts from "../../src/prompts.ts"
 import * as quests from "../../src/quests.ts"
 import * as t3 from "../../src/t3.ts"
 import * as statusMod from "../../src/status.ts"
 import type { Quest, Task } from "../../src/types.ts"
+import { agentQuestion } from "../trial-t3.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
   const { scenario, json, byRole, passCheck } = t
-  const { root, readFakeThread, assertPartsAddUp } = t.rig
 
   await scenario("agent questions of Leader, builder and Judge leave tries unchanged and deliver", async c => {
+    const askMod = await agentQuestion()
+    const { assertPartsAddUp } = t.rig
     const p = c.project({ push: "alone" })
     const serversMod = await import("../../src/servers.ts")
     let leaderThread = "", leaderAnswerMsg = ""
@@ -173,6 +174,8 @@ export default async (t: Trial) => {
   })
 
   await scenario("agent question: restart while open and crash between saves", async c => {
+    await agentQuestion()
+    const { root, readFakeThread } = t.rig
     const p = c.project({ push: "alone" })
     let bThread = "", answerReceived = "", answerCount = 0
     c.agent(byRole({
@@ -236,6 +239,8 @@ throw new Error("Quest did not deliver after restart: " + JSON.stringify(store.g
   })
 
   await scenario("agent question: restart between storing and sending, and paused quest", async c => {
+    const askMod = await agentQuestion()
+    const { root, readFakeThread } = t.rig
     // Part A: restart between storing the answer and sending it (sent is still unset).
     {
       const p = c.project({ push: "alone" })
@@ -343,6 +348,7 @@ throw new Error("Quest did not deliver after restart between store and send: " +
   })
 
   await scenario("agent question: double answer, late answer, secret question, and words added while open", async c => {
+    const askMod = await agentQuestion()
     const p = c.project({ push: "alone" })
     let builderTurns = 0, builderMsg2 = ""
     c.agent(byRole({
@@ -415,6 +421,8 @@ throw new Error("Quest did not deliver after restart between store and send: " +
   })
 
   await scenario("agent question: tool question redirected to text, asked twice, and two questions at once", async c => {
+    const askMod = await agentQuestion()
+    const { readFakeThread } = t.rig
     // Part A: tool question redirected once -> agent replies with JSON ask -> answered in same thread.
     {
       const p = c.project({ push: "alone" })

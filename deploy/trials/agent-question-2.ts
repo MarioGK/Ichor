@@ -1,22 +1,23 @@
 /** Agents that ask, and what becomes of their question. */
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import * as askMod from "../../src/ask.ts"
 import * as god from "../../src/god.ts"
 import * as prompts from "../../src/prompts.ts"
 import * as quests from "../../src/quests.ts"
 import * as t3 from "../../src/t3.ts"
 import * as careMod from "../../src/care.ts"
 import type { KeptTask } from "../../src/quests.ts"
+import { agentQuestion } from "../trial-t3.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
   const need: Trial["need"] = t.need
   const rig = t.rig
   const { scenario, json, byRole, passCheck, gitCmd, finishFakeThread } = t
-  const { syncServerLoads, defaultModels, dropAfterSend, readFakeThread, deleteFakeThread } = t.rig
 
   await scenario("agent question: approval, Try again, and t3.send no-repeat", async c => {
+    const askMod = await agentQuestion()
+    const { defaultModels, dropAfterSend, readFakeThread } = t.rig
     // Part A: permission approval -> kind "approval" without calling t3 send -> Try again delivers.
     {
       const p = c.project({ push: "alone" })
@@ -97,6 +98,8 @@ export default async (t: Trial) => {
   })
 
   await scenario("agent question: thread gone, went on by itself, and unreachable after answer", async c => {
+    const askMod = await agentQuestion()
+    const { syncServerLoads, readFakeThread, deleteFakeThread } = t.rig
     askMod.askTiming.watchMs = 50
 
     // Part A: thread gone while open -> offline server closes nothing; awake server closes and restarts without counting a try.
@@ -220,6 +223,7 @@ export default async (t: Trial) => {
   })
 
   await scenario("agent question: stop, archive, care and God tool stop", async c => {
+    const askMod = await agentQuestion()
     // Part A: stop closes open questions and refuses late answers.
     {
       const p = c.project({ push: "alone" })
@@ -288,6 +292,8 @@ export default async (t: Trial) => {
   })
 
   await scenario("agent question: words added before tool question is read arrive with answer (builder and Leader)", async c => {
+    const askMod = await agentQuestion()
+    const { readFakeThread } = t.rig
     // Part A: builder uses question tool; owner adds words BEFORE next tick reads it.
     {
       const p = c.project({ push: "alone" })
@@ -401,6 +407,8 @@ export default async (t: Trial) => {
   })
 
   await scenario("agent question: words added before JSON question is read arrive with answer (builder and Leader)", async c => {
+    const askMod = await agentQuestion()
+    const { readFakeThread } = t.rig
     // Part A: builder ends turn 1 with JSON ask; owner adds words BEFORE next tick reads it.
     {
       const p = c.project({ push: "alone" })
