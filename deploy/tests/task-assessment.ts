@@ -49,17 +49,20 @@ try {
 
   const store = await import("../../src/store.ts")
   const prompts = await import("../../src/prompts.ts")
+  // Exercise existing modules before loading new quest-118 routing helpers so before-code runs fail on assertions, not missing imports.
   const { clearLimits, limitHit, spent } = await import("../../src/models.ts")
   const { extractBlock, forbiddenSmall, parseNameStatusZ } = await import("../../src/small.ts")
-  const { supportsTask } = await import("../../src/task-dispatch.ts")
-  const { routeAngel, routeTask } = await import("../../src/task-routing.ts")
+
+  assert.equal(limitHit({ state: "done", text: "The API returned 429.", link: "" }), false, "Mentioning 429 in a completed answer must keep the selected model")
+  assert.equal(limitHit({ state: "failed", why: "Server overloaded", text: "", link: "" }), false)
+
+  const diff = "M\0docs/@diff-end.txt\0D\0notes.txt\0"
+  const block = extractBlock(`@diff-start\0${diff}@diff-end\n`, "@diff-start", "@diff-end")
+  assert.equal(block, diff)
+  assert(forbiddenSmall(parseNameStatusZ(block!))?.includes("notes.txt"), "Deletions must be caught by fast-lane diff check")
 
   // 1. Word-list sentence classifier is gone and planning prompts do not request word-list/risk assessment fields.
   assert.equal(existsSync(join(import.meta.dir, "../../src/task-assessment.ts")), false, "word-list task-assessment module must stay removed")
-
-  const server = store.save("server", { id: "listed", on: true, ssh: null })
-  store.show("server", { ...server, load: { online: true, at: now, cores: 8, freeGb: 12, totalGb: 16, diskGb: 100, load1: 0 } })
-  assert.equal(supportsTask(server, cheap), true)
 
   const card = { id: "everyday", model: cheap, name: "DeepSeek", for: "Small work", examples: [] }
   const base: Project = {
@@ -97,6 +100,13 @@ try {
     assert(text.includes("Only a quest marked small by the God can use the owner's everyday DeepSeek choice."), "prompts must state DeepSeek is only for God-marked small quests")
   }
 
+  const { supportsTask } = await import("../../src/task-dispatch.ts")
+  const { routeAngel, routeTask } = await import("../../src/task-routing.ts")
+
+  const server = store.save("server", { id: "listed", on: true, ssh: null })
+  store.show("server", { ...server, load: { online: true, at: now, cores: 8, freeGb: 12, totalGb: 16, diskGb: 100, load1: 0 } })
+  assert.equal(supportsTask(server, cheap), true)
+
   // 2. Fixed sentences never trigger word-list classification: routing depends only on selected role & God-marked small opt-in.
   for (const sentence of ["Fix a typo", "Review saved data", "Change the engine", "Editar o texto"]) {
     const t = { title: sentence, brief: sentence }
@@ -110,8 +120,6 @@ try {
 
   // 3. Selected role model stays until a real provider limit, including same builder and Angel.
   assert.deepEqual(routeAngel(selected, quest, [strong]), { model: strong })
-  assert.equal(limitHit({ state: "done", text: "The API returned 429.", link: "" }), false)
-  assert.equal(limitHit({ state: "failed", why: "Server overloaded", text: "", link: "" }), false)
 
   spent(strong, "429")
   const partyFallback = routeTask(selected, { title: "Work", brief: "Work" }, quest)
@@ -127,10 +135,6 @@ try {
     assert("model" in byQuest && byQuest.model === strong, `Protected quest path must leave small DeepSeek (${path})`)
     assert("model" in byTask && byTask.model === strong, `Protected task path must leave small DeepSeek (${path})`)
   }
-  const diff = "M\0docs/@diff-end.txt\0D\0notes.txt\0"
-  const block = extractBlock(`@diff-start\0${diff}@diff-end\n`, "@diff-start", "@diff-end")
-  assert.equal(block, diff)
-  assert(forbiddenSmall(parseNameStatusZ(block!))?.includes("notes.txt"), "Deletions must be caught by fast-lane diff check")
 
   console.log("ok task-assessment: no word-list classifier, selected roles stay until real limits, DeepSeek only on opted-in small quests, sensitive files and deletions guarded")
 } finally {
