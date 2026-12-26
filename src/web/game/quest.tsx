@@ -26,7 +26,7 @@ import {
 import { pickFirst } from "../../first.ts"
 import { sortsThroughGod } from "../../additions.ts"
 import { sends } from "../device.ts"
-import { LimitModels, QuestModels } from "../model-places.tsx"
+import { LimitModels, QuestModels, useLimitNames } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { hide } from "../../secret.ts"
 import { badge, eta, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
@@ -48,7 +48,7 @@ import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { questAdditions, type QuestAddition } from "../quest.tsx"
-import { attachMarked } from "../composer.tsx"
+import { markQuest } from "../mark-quest.ts"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { agentsLabel, counts } from "../counts.ts"
@@ -90,7 +90,7 @@ import {
   type FightCiteOpen,
   type TryTarget,
 } from "./fight.tsx"
-import { questGlance } from "./glance.ts"
+import { modelFromMove, questGlance } from "./glance.ts"
 import { GoLiveCard } from "./golive.tsx"
 import { NotesList, questNotes } from "./notes.tsx"
 import { TakeBack } from "./takeback.tsx"
@@ -2281,6 +2281,7 @@ export function QuestPageView({
     !!q,
   )
 
+  const modelNames = useLimitNames(q, !guest && !locked)
   const computed = useMemo(() => {
     if (!effectiveQ) return undefined
     const effectiveProject = locked && project ? { ...project, archived: project.archived ?? 1 } : project
@@ -2291,6 +2292,7 @@ export function QuestPageView({
         })()
       : tasks
     const glance = providedGlance ?? questGlance(effectiveQ, {
+      modelNames,
       tasks: glanceTasks,
       project: effectiveProject,
       quests: allQuests,
@@ -2300,6 +2302,7 @@ export function QuestPageView({
       guest: !!guest,
     })
     const status = say(effectiveQ, tasks, {
+      modelNames,
       guest: !!guest,
       ask: project ? project.push === "ask" : undefined,
       live: !!project?.live,
@@ -2309,7 +2312,7 @@ export function QuestPageView({
     })
     const stepList = steps(effectiveQ, tasks, clockNow)
     return { glance, status, stepList }
-  }, [effectiveQ, tasks, allTasks, allQuests, leaders, servers, project, locked, guest, titleOf, clockNow, providedGlance])
+  }, [effectiveQ, tasks, allTasks, allQuests, leaders, servers, project, locked, guest, titleOf, clockNow, providedGlance, modelNames])
 
   const timeline = useMemo(
     () => q ? buildTimeline(q, tasks, leaders, users, hero) : { items: [], legacy: false, partial: false, undatedFound: [] },
@@ -2435,8 +2438,8 @@ export function QuestPageView({
       setComposerMode(cur => (cur === "add" ? null : "add"))
       return
     }
-    if (m.id.startsWith("model:")) {
-      const modelId = m.id.slice(6)
+    const modelId = modelFromMove(m.id)
+    if (modelId !== undefined) {
       if (tell("model", modelId)) pushToast(`Switched to ${m.say}.`, { tone: "run" })
       return
     }
@@ -2470,10 +2473,7 @@ export function QuestPageView({
 
   const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
   const beforeWork = [q.state, q.state === "paused" ? q.before : undefined].some(x => x === "posted" || x === "planning" || x === "asking")
-  const markProof = locked ? undefined : (file: File) => attachMarked(q.project, { project: q.project }, file, {
-    prefix: q.n !== undefined ? `About quest ${q.n}, "${q.title}": ` : `About "${q.title}": `,
-    open: `w/${q.project}/chat`,
-  })
+  const markProof = locked ? undefined : markQuest(q)
   const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
     <ProofList
       q={q}
@@ -3138,7 +3138,7 @@ export function QuestPageView({
                     data-target="shots"
                     data-flash={flashed === "shots" || undefined}
                   >
-                    <ProofShots shots={allShots} label="Pictures" />
+                    <ProofShots shots={allShots} label="Pictures" onMark={markProof} />
                   </Plate>
                 )}
               </div>
