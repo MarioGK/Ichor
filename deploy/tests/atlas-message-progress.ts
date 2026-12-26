@@ -254,7 +254,7 @@ try {
   await withPage({ chromeBin, viewport: "desktop" }, async page => {
     await app.signIn(page, root)
     await ready(page)
-    await page.waitFor(`!!${query(".atlas-mp")}`, { label: "message progress list" })
+    assert.ok(await page.eval<boolean>(`!!${query(".atlas-mp")}`), "Populated map must show message progress")
 
     // Seed refused outbox item for owner + another person's outgoing item (privacy check).
     const refusedId = "000000000001aabbccddeeff"
