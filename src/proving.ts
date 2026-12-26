@@ -449,6 +449,8 @@ cleaned_procs=1
 ms=$((t1 - t0))
 [ "$ms" -lt 0 ] && ms=0
 got=$(cat "$rcf" 2>/dev/null || true)
+# Killed long before its time was over: somebody ended it, so there is no answer.
+if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 1000)) ]; then exit 1; fi
 late=0
 code="$got"
 if [ -z "$got" ] && { [ "$trc" -eq 124 ] || [ "$trc" -eq 137 ]; }; then
