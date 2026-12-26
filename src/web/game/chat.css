@@ -27,11 +27,11 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 54px;
-  padding: calc(5px + env(safe-area-inset-top)) 10px 5px;
-  background: var(--plate);
-  border-bottom: 1px solid var(--seam);
+  padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-2) var(--space-1);
+  background: var(--plate-2);
+  border-bottom: 1px solid var(--seam-2);
   position: relative;
   z-index: 4;
   min-width: 0;
@@ -53,22 +53,22 @@
 .mp-head-god {
   display: grid;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
+  gap: var(--space-1);
+  font-size: var(--size-1);
   overflow-wrap: anywhere;
 }
 
 @container gchat-head (min-width: 560px) {
   .mp-head-god {
     grid-template-columns: fit-content(35%) minmax(0, 1fr);
-    gap: 8px;
+    gap: var(--space-2);
   }
 }
 
 .mp-head-god .mp-head-btn.mp-trigger {
   height: auto;
   width: 100%;
-  padding-block: 4px;
+  padding-block: var(--space-1);
 }
 
 .mp-head-god .mp-head-btn .mp-trigger-val,
@@ -79,31 +79,23 @@
   -webkit-line-clamp: unset;
 }
 
-.gchat-head[data-tone="run"] {
-  border-bottom-color: color-mix(in srgb, var(--blood) 50%, var(--seam));
-}
-
-.gchat-head[data-tone="you"] {
-  border-bottom-color: color-mix(in srgb, var(--gold) 60%, var(--seam));
-}
-
 .gchat-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 9px;
-  border-radius: 3px;
+  gap: var(--space-1);
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 var(--space-2);
+  border-radius: var(--round);
   border: 1px solid transparent;
   background: transparent;
   color: var(--silver);
-  font: 600 13px/1 inherit;
+  font: 600 var(--size-2)/1 var(--font-body);
   cursor: pointer;
   white-space: nowrap;
   flex: none;
-  transition: transform 80ms ease-out, border-color 110ms ease, color 110ms ease;
+  transition: transform var(--move-fast);
 }
 
 .gchat-icon-btn:hover {
@@ -129,27 +121,26 @@
   display: none;
 }
 
-.gchat-icon-btn[data-you="true"] {
-  border-color: var(--gold-border);
-  background: var(--gold-soft);
-  color: var(--gold);
+.gchat-board .count {
+  background: var(--gold);
+  color: var(--gold-ink);
 }
 
 /* Identity button: tapping name/status opens developer Sheet on phone */
 .gchat-head-id {
   flex: 1;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--tap);
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 2px 4px 2px 0;
+  gap: var(--space-2);
+  padding: 2px var(--space-1) 2px 0;
   border: 0;
   background: transparent;
   color: inherit;
   text-align: left;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: var(--round);
 }
 
 .gchat-head-id:disabled {
@@ -182,12 +173,13 @@
 .gchat-head-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .gchat-head-title {
-  font-size: 15.5px;
+  font-family: var(--font-head);
+  font-size: var(--size-4);
   font-weight: 700;
   letter-spacing: -0.012em;
   line-height: 1.2;
@@ -198,13 +190,13 @@
 }
 
 /* Who else is here: the first name on a wide page, its first letter on a phone. */
-.gchat-here { display: flex; flex: none; align-items: center; gap: 4px; font-size: 11.5px; color: var(--soft, var(--dim)) }
-.gchat-here-one { display: flex; align-items: center; gap: 5px; max-width: 110px; overflow: hidden; white-space: nowrap }
+.gchat-here { display: flex; flex: none; align-items: center; gap: var(--space-1); font-size: var(--size-1); color: var(--dim) }
+.gchat-here-one { display: flex; align-items: center; gap: var(--space-1); max-width: 110px; overflow: hidden; white-space: nowrap }
 .gchat-here-one::before { content: ""; flex: none; width: 6px; height: 6px; background: var(--blood-bright) }
 .gchat-here-one > b { display: none }
 @media (max-width: 820px) {
-  .gchat-here-one { gap: 3px }
-  .gchat-here-one > b { display: inline; font-size: 11.5px }
+  .gchat-here-one { gap: var(--space-1) }
+  .gchat-here-one > b { display: inline; font-size: var(--size-1) }
   .gchat-here-one > span { display: none }
 }
 
@@ -215,7 +207,7 @@
 }
 
 .gchat-head-line {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.25;
   color: var(--dim);
   overflow: hidden;
@@ -223,12 +215,14 @@
   white-space: nowrap;
 }
 
-.gchat-head-line[data-tone="run"] {
+.gchat-head-line[data-tone="run"],
+.gchat-head-line [data-tone="run"] {
   color: var(--blood-bright);
   font-weight: 560;
 }
 
-.gchat-head-line[data-tone="you"] {
+.gchat-head-line[data-tone="you"],
+.gchat-head-line [data-tone="you"] {
   color: var(--gold);
   font-weight: 600;
 }
@@ -237,7 +231,7 @@
 .gchat-devbar {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   flex: none;
   min-width: 0;
 }
@@ -251,23 +245,23 @@
 .gchat-hud-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 2px 8px;
-  border-radius: 2px;
+  gap: var(--space-1);
+  min-height: var(--tap);
+  padding: 2px var(--space-2);
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate-2);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: var(--size-1);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
-  transition: transform 80ms ease-out, border-color 110ms ease;
+  transition: transform var(--move-fast);
 }
 
 .gchat-hud-chip:hover {
-  border-color: var(--silver-mid);
+  border-color: var(--silver);
 }
 
 .gchat-hud-chip:focus-visible {
@@ -276,7 +270,7 @@
 }
 
 .gchat-hud-chip-k {
-  font-size: 10px;
+  font-size: var(--size-1);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -289,7 +283,7 @@
 
 .gchat-hud-chip[data-mono="true"] .gchat-hud-chip-v {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--size-1);
 }
 
 .gchat-hud-chip[data-tone="run"] {
@@ -301,13 +295,11 @@
   color: var(--blood-bright);
 }
 
-.gchat-hud-chip[data-tone="you"] {
-  border-color: var(--gold-border);
-  background: var(--gold-soft);
+.gchat-hud-chip[data-tone="wait"] .gchat-hud-chip-v {
+  color: var(--dim);
 }
 
-.gchat-hud-chip[data-tone="you"] .gchat-hud-chip-v,
-.gchat-hud-chip[data-tone="you"] .gchat-hud-chip-k {
+.gchat-hud-chip[data-tone="you"] .gchat-hud-chip-v {
   color: var(--gold);
 }
 
@@ -315,22 +307,22 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 /* Sheet contents when phone user taps the God name */
 .gchat-sheet-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .gchat-members {
   display: flex;
   align-items: center;
-  gap: 6px 10px;
+  gap: var(--space-1) var(--space-2);
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   min-width: 0;
 }
@@ -338,7 +330,7 @@
 .gchat-member {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   white-space: nowrap;
 }
 
@@ -347,7 +339,7 @@
   height: 6px;
   flex: none;
   border-radius: 50%;
-  border: 1.5px solid var(--silver-mid);
+  border: 1.5px solid var(--silver);
 }
 
 .gchat-member[data-here="true"] .gchat-member-dot {
@@ -370,8 +362,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
   background: var(--gold-soft);
   border-bottom: 1px solid var(--gold-border);
   color: var(--text);
@@ -384,12 +376,12 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 2px;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
   background: var(--gold);
   color: var(--gold-ink);
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -400,6 +392,11 @@
   display: none;
 }
 
+@media (max-width: 319px) {
+  .gchat-needs-badge:has(.gchat-needs-badge-short) .gchat-needs-badge-full { display: none }
+  .gchat-needs-badge-short { display: inline }
+}
+
 .gchat-needs-copy {
   flex: 1;
   min-width: 0;
@@ -408,7 +405,7 @@
 }
 
 .gchat-needs-label {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 660;
   color: var(--text);
   overflow: hidden;
@@ -420,22 +417,22 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .gchat-needs-btn {
-  min-height: 36px;
-  padding: 0 11px;
-  border-radius: 3px;
+  min-height: var(--tap);
+  padding: 0 var(--space-3);
+  border-radius: var(--round);
   border: 1px solid var(--gold);
   background: var(--gold);
   color: var(--gold-ink);
-  font: 720 12.5px/1 inherit;
+  font: 720 var(--size-2)/1 var(--font-body);
   cursor: pointer;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .gchat-needs-btn:focus-visible {
@@ -444,14 +441,16 @@
 }
 
 .gchat-needs-step {
-  min-width: 36px;
-  min-height: 36px;
-  padding: 0 8px;
-  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 var(--space-2);
+  border-radius: var(--round);
   border: 1px solid var(--gold-border);
   background: var(--plate);
   color: var(--gold);
-  font: 680 12px/1 inherit;
+  font: 680 var(--size-1)/1 var(--font-body);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
@@ -476,31 +475,27 @@
   width: 100%;
   min-height: 100%;
   margin: 0 auto;
-  padding: 12px 18px 14px;
+  padding: var(--space-3) var(--space-4) var(--space-3);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
 }
 
 .gchat-item {
-  margin-top: 0;
-}
-
-.gchat-item {
   display: flex;
   flex-direction: column;
-  margin-top: 8px;
+  margin-top: var(--space-2);
   min-width: 0;
   /* Not content-visibility: drawing rows while one scrolls was much slower than having them ready (156 rows, 4x slower CPU). */
   contain: layout style;
 }
 
 .gchat-item-msg {
-  margin-top: 11px;
+  margin-top: var(--space-3);
 }
 
 .gchat-item-follows {
-  margin-top: 3px;
+  margin-top: var(--space-1);
 }
 
 .gchat-item[data-flash="true"] {
@@ -520,11 +515,11 @@
 .gchat-day {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 12px 0 4px;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-1);
   align-self: stretch;
   color: var(--dim);
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -542,15 +537,15 @@
 .gchat-day-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 1px 8px;
+  gap: var(--space-1);
+  padding: 1px var(--space-2);
   white-space: nowrap;
 }
 
 .gchat-day-diamond {
   width: 5px;
   height: 5px;
-  background: var(--silver-mid);
+  background: var(--silver);
   transform: rotate(45deg);
   flex: none;
 }
@@ -560,35 +555,46 @@
    ========================================================================== */
 
 .gchat-msg {
-  max-width: min(100%, 700px);
+  width: min(100%, 740px);
   min-width: 0;
   align-self: flex-start;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--plate);
+  border-bottom: 1px solid var(--seam);
+  border-left: 3px solid var(--seam-2);
+  overflow-wrap: anywhere;
 }
 
 .gchat-msg[data-from="me"] {
   align-self: flex-end;
-  justify-items: end;
-  max-width: min(90%, 620px);
+  background: var(--plate-2);
+  border-left-color: var(--text);
 }
 
-.gchat-msg[data-asks="true"] {
-  max-width: min(100%, 740px);
-  width: min(100%, 740px);
+.gchat-msg[data-from="god"] {
+  border-left-color: var(--live);
+}
+
+.gchat-msg[data-needs-answer="true"] {
+  background: var(--gold-soft);
+  border-left-color: var(--gold);
 }
 
 .gchat-msg-author {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
+  gap: var(--space-2);
+  font-size: var(--size-2);
   min-width: 0;
 }
 
 .gchat-msg-author b {
-  font-weight: 660;
+  font: 800 var(--size-3)/1.2 var(--font-head);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -596,7 +602,9 @@
 }
 
 .gchat-msg-time {
-  font-size: 11.5px;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   flex: none;
@@ -605,59 +613,36 @@
 .gchat-msg-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
+  gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
   justify-items: start;
-  border-radius: 3px;
-  padding: 9px 13px;
 }
 
-.gchat-msg[data-from="me"] .gchat-msg-body {
-  background: var(--mine);
-  border: 1px solid var(--mine-seam);
-  border-right: 2px solid var(--blood);
+.gchat-msg-text {
+  min-width: 0;
+  max-width: 100%;
+  font: var(--size-4)/1.48 var(--font-body);
 }
 
-.gchat-msg[data-from="them"] .gchat-msg-body {
-  background: var(--raise);
-  border: 1px solid var(--seam-2);
-  border-left: 2px solid var(--silver-mid);
-}
-
-.gchat-msg[data-from="god"] .gchat-msg-body {
-  background: transparent;
-  border: 0;
-  border-left: 2px solid var(--seam-2);
-  padding: 2px 0 2px 12px;
-  margin-left: 11px;
-}
-
-/* Gold emphasis for God messages asking for an answer */
-.gchat-msg[data-asks="true"] .gchat-msg-body {
-  background: var(--gold-soft);
-  border: 1px solid var(--gold-border);
-  border-left: 3px solid var(--gold);
-  padding: 10px 13px;
-  margin-left: 0;
-  width: 100%;
-}
+.gchat-msg:not([data-needs-answer]) .gchat-ask-label { color: var(--dim) }
+.gchat-msg:not([data-needs-answer]) .gchat-ask-banner { border-color: var(--seam) }
 
 .gchat-ask-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
-  padding-bottom: 5px;
-  border-bottom: 1px solid color-mix(in srgb, var(--gold-border) 45%, transparent);
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--gold-border);
 }
 
 .gchat-ask-label {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
+  gap: var(--space-1);
+  font-size: var(--size-1);
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -665,13 +650,13 @@
 }
 
 .gchat-ask-reply {
-  min-height: 36px;
-  padding: 0 11px;
-  border-radius: 3px;
+  min-height: var(--tap);
+  padding: 0 var(--space-3);
+  border-radius: var(--round);
   border: 1px solid var(--gold);
   background: var(--gold);
   color: var(--gold-ink);
-  font: 700 12.5px/1 inherit;
+  font: 700 var(--size-2)/1 var(--font-body);
   cursor: pointer;
 }
 
@@ -683,7 +668,7 @@
 /* Folded long message preview */
 .gchat-fold-preview {
   margin: 0;
-  font-size: 14.5px;
+  font-size: var(--size-4);
   line-height: 1.44;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -692,15 +677,15 @@
 .gchat-fold-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  margin: -6px 0 -8px -6px;
-  padding: 0 8px;
+  gap: var(--space-1);
+  min-height: var(--tap);
+  margin: 0;
+  padding: 0 var(--space-2);
   border: 0;
   background: transparent;
   color: var(--silver);
-  font: 600 12.5px/1 inherit;
-  border-radius: 3px;
+  font: 600 var(--size-2)/1 var(--font-body);
+  border-radius: var(--round);
   cursor: pointer;
 }
 
@@ -724,8 +709,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 7px;
-  font-size: 11.5px;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
@@ -733,33 +718,24 @@
   justify-content: flex-end;
 }
 
-.gchat-msg[data-from="god"] .gchat-msg-meta {
-  justify-content: flex-start;
-  padding-left: 24px;
-}
-
-.gchat-msg[data-asks="true"] .gchat-msg-meta {
-  padding-left: 0;
-}
-
 .gchat-signs {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .gchat-sign {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-height: 20px;
-  padding: 0 6px;
-  border-radius: 2px;
+  padding: 0 var(--space-1);
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
   color: var(--dim);
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 600;
   line-height: 1.2;
   text-decoration: none;
@@ -767,7 +743,7 @@
 }
 
 a.gchat-sign:hover {
-  border-color: var(--silver-mid);
+  border-color: var(--silver);
   color: var(--text);
 }
 
@@ -805,9 +781,9 @@ a.gchat-sign:hover {
 }
 
 .gchat-sign[data-tone="wait"] {
-  border-color: var(--wait-border);
-  background: var(--wait-soft);
-  color: var(--wait);
+  border-color: var(--seam-2);
+  background: var(--plate-2);
+  color: var(--dim);
 }
 
 .gchat-sign-pulse {
@@ -821,13 +797,13 @@ a.gchat-sign:hover {
 .gchat-sline {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border-radius: 2px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
   border: 1px solid var(--seam);
-  border-left: 2px solid var(--silver-mid);
+  border-left: 2px solid var(--silver);
   background: var(--plate);
-  font-size: 13px;
+  font-size: var(--size-2);
   color: var(--dim);
   max-width: min(100%, 620px);
   min-width: 0;
@@ -836,7 +812,7 @@ a.gchat-sign:hover {
 
 .gchat-sline[data-two="true"] {
   align-items: flex-start;
-  padding: 7px 11px;
+  padding: var(--space-2) var(--space-3);
 }
 
 .gchat-sline[data-kind="asking"],
@@ -893,7 +869,7 @@ a.gchat-sline-text {
 }
 
 .gchat-sline-look {
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -901,7 +877,7 @@ a.gchat-sline-text {
 
 .gchat-sline-time {
   flex: none;
-  font-size: 11.5px;
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -919,7 +895,7 @@ a.gchat-sline-text {
   width: min(100%, 740px);
   max-width: 100%;
   align-self: flex-start;
-  border-radius: 3px;
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
   display: grid;
@@ -930,7 +906,7 @@ a.gchat-sline-text {
 
 /* Live glows arterial red */
 .gchat-qrow[data-tier="live"] {
-  border-color: color-mix(in srgb, var(--blood) 42%, var(--seam));
+  border-color: var(--blood-border);
   border-left: 2px solid var(--blood);
 }
 
@@ -940,47 +916,54 @@ a.gchat-sline-text {
 }
 
 .gchat-qrow[data-tier="wait"] {
-  border-left: 2px solid var(--wait);
+  border-left: 2px solid var(--dim);
 }
 
 .gchat-qrow[data-first="true"] {
-  border-color: var(--silver-mid);
+  border-color: var(--silver);
   border-left: 2px solid var(--silver-bright);
 }
 
 .gchat-first-mark {
-  margin-right: 5px;
+  margin-right: var(--space-1);
   vertical-align: middle;
+}
+
+.gchat-qrow[data-expanded="false"] > :is(.gchat-qrow-acts, .report) {
+  display: none;
 }
 
 .gchat-qrow-acts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 0 9px 8px;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-2);
 }
 
 .gchat-qrow-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
-  min-height: 46px;
+  min-height: var(--tap);
 }
 
-.gchat-qrow[data-tier="live"] .gchat-qrow-bar {
-  max-height: 56px;
+.gchat-qrow[data-tier="live"][data-expanded="true"] .gchat-qrow-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .gchat-qrow-hit {
   flex: 1;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--tap);
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 5px 4px 5px 9px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
   color: inherit;
   text-decoration: none;
   cursor: pointer;
@@ -1016,50 +999,40 @@ a .gchat-qtitle-text {
 }
 
 .gchat-qrow-title {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 640;
   line-height: 1.24;
   color: var(--text);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+.gchat-qrow[data-expanded="false"] .gchat-qrow-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .gchat-qrow-num {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 700;
-  color: var(--silver-mid);
-  margin-right: 5px;
+  color: var(--silver);
+  margin-right: var(--space-1);
   font-variant-numeric: tabular-nums;
 }
 
 .gchat-qrow-now {
-  font-size: 12px;
-  line-height: 1.25;
-  color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gchat-qrow[data-first="true"] .gchat-qrow-now,
-.gchat-qrow[data-moved-up="true"] .gchat-qrow-now {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
+  color: var(--text-2);
+  line-height: 1.4;
   overflow-wrap: anywhere;
-  color: var(--silver);
-  line-height: 1.32;
 }
 
 .gchat-qrow-end {
+  max-width: 45%;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   padding-right: 2px;
 }
 
@@ -1067,8 +1040,8 @@ a .gchat-qtitle-text {
 .gchat-live-mark {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: var(--space-1);
+  font-size: var(--size-1);
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--blood-bright);
@@ -1083,9 +1056,15 @@ a .gchat-qtitle-text {
   flex: none;
 }
 
+.gchat-qrow-age,
+.gchat-qrow-eta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .gchat-qrow-eta {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 650;
   color: var(--blood-bright);
   font-variant-numeric: tabular-nums;
@@ -1093,7 +1072,7 @@ a .gchat-qtitle-text {
 }
 
 .gchat-qrow-age {
-  font-size: 11.5px;
+  font-size: var(--size-1);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1102,8 +1081,8 @@ a .gchat-qtitle-text {
 /* Small unfold arrow button (44x44 tap target, no verbose "Details" label) */
 .gchat-chev-btn {
   flex: none;
-  width: 44px;
-  min-height: 44px;
+  width: var(--tap);
+  min-height: var(--tap);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1124,7 +1103,7 @@ a .gchat-qtitle-text {
 }
 
 .gchat-chev-icon {
-  transition: transform 130ms ease;
+  transition: transform var(--move);
 }
 
 .gchat-chev-btn[aria-expanded="true"] .gchat-chev-icon {
@@ -1144,11 +1123,7 @@ a .gchat-qtitle-text {
   position: absolute;
   inset: 0;
   transform-origin: left center;
-  background: var(--blood);
-}
-
-.gchat-qrow[data-tier="wait"] .gchat-thin-fill {
-  background: var(--wait);
+  background: var(--live);
 }
 
 /* --- Tier 3: Needs-You Gold Card (only quests needing owner action) --- */
@@ -1162,30 +1137,30 @@ a .gchat-qtitle-text {
 .gchat-qcard-inner {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .gchat-qcard-top {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .gchat-qcard-hit {
   flex: 1;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--tap);
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-2);
   color: inherit;
   text-decoration: none;
 }
 
 .gchat-qcard-title {
-  font-size: 14.5px;
+  font-size: var(--size-4);
   font-weight: 680;
   line-height: 1.28;
   color: var(--text);
@@ -1193,7 +1168,7 @@ a .gchat-qtitle-text {
 }
 
 .gchat-qcard-you {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 620;
   line-height: 1.36;
   color: var(--gold);
@@ -1201,28 +1176,28 @@ a .gchat-qtitle-text {
 }
 
 .gchat-qcard-context {
-  padding: 7px 10px;
-  border-radius: 2px;
-  border: 1px solid color-mix(in srgb, var(--gold-border) 55%, var(--seam));
+  padding: var(--space-2);
+  border-radius: var(--round);
+  border: 1px solid var(--gold-border);
   background: var(--plate);
-  font-size: 12.5px;
+  font-size: var(--size-2);
   line-height: 1.4;
   color: var(--text);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .gchat-qcard-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .gchat-qcard-actions .gk-btn {
-  min-height: 44px;
+  min-height: var(--tap);
   max-width: 100%;
   white-space: normal;
   text-align: center;
@@ -1231,29 +1206,29 @@ a .gchat-qtitle-text {
 .gchat-qcard-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
+  gap: var(--space-2);
 }
 
 .gchat-qcard-form textarea {
   min-height: 74px;
-  font-size: 16px;
-  border-radius: 3px;
+  font-size: var(--size-4);
+  border-radius: var(--round);
 }
 
 /* Unfolded details drawer (shared by all 3 tiers, shown only on chevron tap) */
 .gchat-qfold {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 8px 10px 10px;
+  gap: var(--space-2);
+  padding: var(--space-2);
   border-top: 1px solid var(--seam);
   background: var(--plate-2);
-  font-size: 12.5px;
+  font-size: var(--size-2);
 }
 
 .gchat-qcard .gchat-qfold {
   margin: 0 -2px -2px;
-  border-radius: 2px;
+  border-radius: var(--round);
 }
 
 .gchat-qfold-built {
@@ -1272,19 +1247,19 @@ a .gchat-qtitle-text {
 .gchat-proof-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .gchat-proof-item {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  padding: 5px 8px;
-  border-radius: 2px;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--size-1);
   line-height: 1.35;
 }
 
@@ -1298,19 +1273,19 @@ a .gchat-qtitle-text {
 .gchat-qfold-history {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .gchat-qfold-hitem {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 7px;
-  border-radius: 2px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam);
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
@@ -1328,14 +1303,15 @@ a .gchat-qtitle-text {
 .gchat-qfold-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: var(--space-1) var(--space-2);
 }
 
 .gchat-agent-link {
+  min-height: var(--tap);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
+  gap: var(--space-1);
+  font-size: var(--size-1);
   font-weight: 600;
   color: var(--silver);
   text-decoration: underline;
@@ -1348,19 +1324,20 @@ a .gchat-qtitle-text {
    ========================================================================== */
 
 .gchat-working-list {
+  overflow-wrap: anywhere;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  margin-top: 10px;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
   max-width: min(100%, 700px);
 }
 
 .gchat-working {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 3px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
   border-left: 2px solid var(--blood);
   background: var(--plate);
   min-width: 0;
@@ -1369,7 +1346,7 @@ a .gchat-qtitle-text {
 .gchat-working-dots {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--space-1);
   flex: none;
 }
 
@@ -1387,7 +1364,7 @@ a .gchat-qtitle-text {
 .gchat-working-text {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--silver);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1397,24 +1374,24 @@ a .gchat-qtitle-text {
 .gchat-working-meta {
   color: var(--dim);
   font-family: var(--mono);
-  font-size: 11px;
-  margin-left: 6px;
+  font-size: var(--size-1);
+  margin-left: var(--space-1);
 }
 
 .gchat-working-time {
   flex: none;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--size-1);
   font-weight: 700;
   color: var(--blood-bright);
   font-variant-numeric: tabular-nums;
 }
 
 .gchat-typing {
-  font-size: 12px;
+  font-size: var(--size-1);
   color: var(--dim);
   font-style: italic;
-  padding: 2px 4px;
+  padding: 2px var(--space-1);
 }
 
 @keyframes gchat-pulse {
@@ -1429,20 +1406,20 @@ a .gchat-qtitle-text {
 .gchat-hello {
   margin: auto;
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   justify-items: center;
   text-align: center;
-  padding: 24px 18px;
+  padding: var(--space-5) var(--space-4);
   max-width: 420px;
 }
 
 .gchat-hello h2 {
-  font-size: 18px;
+  font-size: var(--size-5);
   font-weight: 700;
 }
 
 .gchat-hello p {
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--dim);
   line-height: 1.48;
 }
@@ -1454,14 +1431,14 @@ a .gchat-qtitle-text {
 @media (max-width: 820px) {
   .gchat-head {
     min-height: 52px;
-    padding: calc(4px + env(safe-area-inset-top)) 8px 4px;
-    gap: 4px;
+    padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-2) var(--space-1);
+    gap: var(--space-1);
   }
 
   /* A long count line stands under the name row, from the sign to the edge, so that all of it is read.
      It stays inside the name button: a tap on it opens the sheet. */
   .gchat-head[data-wide]:not(:has(.mp-head-models[data-multiple])) {
-    padding-bottom: 20px;
+    padding-bottom: calc(var(--space-4) + var(--space-1));
   }
 
   .gchat-head[data-wide]:not(:has(.mp-head-models[data-multiple])) .gchat-head-line {
@@ -1470,6 +1447,8 @@ a .gchat-qtitle-text {
     right: 10px;
     bottom: 4px;
   }
+
+  .gchat-head-line { font-size: var(--size-1) }
 
   .gchat-head:has(.mp-head-models[data-multiple]) .gchat-head-line {
     white-space: normal;
@@ -1484,38 +1463,19 @@ a .gchat-qtitle-text {
     display: none;
   }
 
+  .gchat-needs-badge {
+    padding-inline: var(--space-1);
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
   .gchat-needs-bar {
-    padding: 4px 10px;
-    gap: 6px;
-  }
-
-  .gchat-needs-badge-full {
-    display: none;
-  }
-
-  .gchat-needs-badge-short {
-    display: inline;
-  }
-
-  .gchat-needs-btn,
-  .gchat-needs-step {
-    min-height: 44px;
+    padding: var(--space-1) var(--space-2);
+    gap: var(--space-1);
   }
 
   .gchat-stream {
-    padding: 8px 10px 12px;
-  }
-
-  .gchat-msg[data-from="god"] .gchat-msg-body {
-    margin-left: 0;
-  }
-
-  .gchat-msg[data-from="god"] .gchat-msg-meta {
-    padding-left: 0;
-  }
-
-  .gchat-msg[data-from="me"] {
-    max-width: 94%;
+    padding: var(--space-2) var(--space-2) var(--space-3);
   }
 
   /* Metadata is a grid item, then two nested wrapping flex rows. Let
@@ -1529,7 +1489,7 @@ a .gchat-qtitle-text {
   }
 
   .gchat-sign > span:not(.gchat-sign-dot) { min-width: 0 }
-  a.gchat-sign { min-width: 44px; min-height: 44px }
+  a.gchat-sign { min-width: var(--tap); min-height: var(--tap) }
 
   .gchat-msg:has(.md-table-wrap, .md-chart) { width: 100% }
   .gchat-msg-body:has(.md-table-wrap, .md-chart) { width: 100% }
@@ -1542,7 +1502,7 @@ a .gchat-qtitle-text {
   }
 
   .gchat-msg .md-table :is(th, td) {
-    padding-inline: 5px;
+    padding-inline: var(--space-1);
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -1558,9 +1518,9 @@ a .gchat-qtitle-text {
     td {
       display: grid;
       grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-      gap: 8px;
+      gap: var(--space-2);
       max-width: none;
-      padding-inline: 10px;
+      padding-inline: var(--space-2);
       text-align: left;
     }
     .md-cell-heading {
@@ -1577,28 +1537,17 @@ a .gchat-qtitle-text {
 
   .gchat-qcard-form textarea,
   .say textarea {
-    font-size: 16px;
+    font-size: var(--size-4);
   }
 }
 
 @media (min-width: 821px) {
   .gchat-head {
-    padding: 8px 16px;
-    gap: 12px;
+    padding: var(--space-2) var(--space-4);
+    gap: var(--space-3);
   }
 
-  /* Who else is here: the first name on a wide page, its first letter on a phone. */
-.gchat-here { display: flex; flex: none; align-items: center; gap: 4px; font-size: 11.5px; color: var(--soft, var(--dim)) }
-.gchat-here-one { display: flex; align-items: center; gap: 5px; max-width: 110px; overflow: hidden; white-space: nowrap }
-.gchat-here-one::before { content: ""; flex: none; width: 6px; height: 6px; background: var(--blood-bright) }
-.gchat-here-one > b { display: none }
-@media (max-width: 820px) {
-  .gchat-here-one { gap: 3px }
-  .gchat-here-one > b { display: inline; font-size: 11.5px }
-  .gchat-here-one > span { display: none }
-}
-
-.gchat-head-chev {
+  .gchat-head-chev {
     display: none;
   }
 }
@@ -1636,12 +1585,12 @@ a .gchat-qtitle-text {
   .gchat-map { display: none }
 
   /* WebKit can keep 100dvh at the pre-keyboard height while typing. */
-  .app:has(.gchat .say textarea:focus) { max-height: var(--vv-height, 100dvh) }
+  .app:has(.gchat textarea:focus) { max-height: var(--vv-height, 100dvh) }
 }
 
 /* A quest that waits is calm, not red. */
 .gchat-qrow-eta[data-wait] { color: var(--dim) }
 
 @media (max-width: 759px), (pointer: coarse) {
-  a.gchat-sign { min-height: 44px }
+  a.gchat-sign { min-height: var(--tap) }
 }

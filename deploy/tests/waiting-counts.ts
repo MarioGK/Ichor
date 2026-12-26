@@ -92,7 +92,7 @@ function checkChat(messages: Message[], expected: number) {
     deepStrictEqual(items.map(item => [item.targetType, item.targetId]), targets)
     const bar = renderToStaticMarkup(createElement(NeedsBar, { items, total: scope.needsYou, onJump: noop }))
     equal(bar.match(/class="gchat-needs-badge-short"[^>]*>(\d+)</)?.[1], String(expected))
-    equal(bar.match(/class="gchat-needs-badge-full">([^<]*)</)?.[1], expected === 1 ? "Needs you" : label)
+    equal(bar.match(/class="gchat-needs-badge-full">([^<]*)</)?.[1], label)
   }
 
   const live = {
