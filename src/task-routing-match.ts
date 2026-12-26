@@ -175,7 +175,8 @@ const isSpecificToken = (tok: string) => !BROAD_STEMS.has(tok)
 
 export function isEverydayRule(rule: TeachRule): boolean {
   if (rule.id === "everyday") return true
-  const onlyDeepSeek = !!rule.families?.length && rule.families.every(isDeepSeekFamily)
+  const families = rule.model ? [familyOf(rule.model)] : rule.families
+  const onlyDeepSeek = !!families?.length && families.every(isDeepSeekFamily)
   return onlyDeepSeek && /\beveryday\b/i.test(rule.for)
 }
 

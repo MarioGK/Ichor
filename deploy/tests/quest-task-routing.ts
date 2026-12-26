@@ -65,6 +65,17 @@ try {
     ["Make all projects public", "high"],
     ["Make every new user an admin", "high"],
     ["Anyone can now edit all projects", "high"],
+    ["Let every user edit every project", "high"],
+    ["Let visitors download all files", "high"],
+    ["Give all users full access", "high"],
+    ["Disable 2FA", "high"],
+    ["Remove all unused imports", "low"],
+    ["Remove all trailing spaces", "low"],
+    ["Remove all trailing spaces from all files", "low"],
+    ["Fix the typo in the Delete all projects button", "low"],
+    ["Fix the typo in the Delete all projects button and delete all projects", "high"],
+    ["Remove all unused imports and erase all customer data", "high"],
+    ["Remove all projects", "high"],
     ["Delete all projects", "high"],
     ["Erase all customer data", "high"],
     ["Fix a typo in the password verification message", "low"],
@@ -86,6 +97,25 @@ try {
     assert.equal(task.risk, risk, goal)
     const routed = dispatchTask(starter, task, posted)
     assert("model" in routed && routed.model === (risk === "low" ? cheap : astra), goal)
+  }
+
+  const riskyTitle = "Fix spelling and disable password verification"
+  for (const target of [{ model: cheap }, { families: ["deepseek-flash" as const] }]) {
+    const project: Project = { ...laneProject, teach: [
+      { id: "card123", name: "Flash", for: "Everyday spelling and wording", examples: [], ...target },
+    ] }
+    for (const rule of ["R1", "R99", ""]) {
+      // Only a model named without a card is an explicit owner choice.
+      const expected = rule ? astra : cheap
+      const input = { ...raw, title: riskyTitle, brief: riskyTitle, hard: 5, risk: "high",
+        riskWhy: "Changes password verification.", model: cheap, rule }
+      const [planned] = readTasks([input], project)
+      assert(planned && planned.model === expected && !planned.rule, JSON.stringify(planned))
+      const routed = dispatchTask(project, planned, q)
+      assert("model" in routed && routed.model === expected && !routed.rule, JSON.stringify(routed))
+      const preview = readTryOutcome(project, riskyTitle, JSON.stringify({ parts: [{ ...input, what: riskyTitle }] }))
+      assert(preview.kind === "done" && preview.parts[0]?.model === expected && !preview.parts[0].rule, JSON.stringify(preview))
+    }
   }
 
   for (const model of ["opencode/deepseek/deepseek-v4.1-pro", stalePro]) {

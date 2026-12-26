@@ -60,7 +60,7 @@ const BARE_SENSITIVE_FILE = /\b(package\.json|bun\.lockb?|package-lock\.json|yar
 
 const READ_ONLY_CUE = /\b(?:read[- ]only|do not edit|don't edit|without editing|edit nothing|no code changes?|no file changes?|look up|lookup|find where|explain how|inspect|audit only|report only|answer (?:how|why|whether|what))\b/i
 const NEGATED_EDIT = /\b(?:do not|don't|never|without|no)\s+(?:code\s+|file\s+)?(?:edit(?:ing|s)?|chang(?:e|es|ing)|modif(?:y|ying)|updat(?:e|ing)|touch(?:ing)?)\b|\bedit nothing\b/gi
-const MUTATION_VERB = /\b(?:fix|change|modify|update|edit|add|remove|delete|erase|destroy|purge|wipe|grant|promote|make|drop|refactor|implement|rewrite|patch|tweak|adjust|bypass|skip|disable|enable|migrate|enforce|charge|bill|deploy|rename|reword|set|lower|raise|increase|decrease|relax|loosen|copy|clone|double|halve)\b/i
+const MUTATION_VERB = /\b(?:fix|change|modify|update|edit|add|remove|delete|erase|destroy|purge|wipe|grant|give|let|allow|promote|make|drop|refactor|implement|rewrite|patch|tweak|adjust|bypass|skip|disable|enable|migrate|enforce|charge|bill|deploy|rename|reword|set|lower|raise|increase|decrease|relax|loosen|copy|clone|double|halve)\b/i
 
 const WORDING_CUE = /\b(?:typo|typos|spelling|misspell\w*|wording|reword\w*|phrasing|copy(?:write|writing|[- ]?only|[- ]?edit|[- ]?tweak|[- ]?fix)|(?:ui|ux|help|button|link|page|error|empty[- ]?state|welcome|onboarding|marketing|modal|dialog|banner|tooltip|label)\s+copy|label|labels|heading|headings|title text|button text|link text|tooltip|tooltips|placeholder|placeholders|caption|captions|microcopy|faq|readme|docs|documentation|changelog|text only|wording only|strings? only|message text|error message|empty state text|translate|translation|glossary|clarify)\b/i
 const STRONG_BEHAVIOR_ACTION = /\b(?:bypass|skip|disable|enable|relax|loosen|enforce|migrate|drop|purge|wipe|truncate|delete|remove|rotate|encrypt|decrypt|charge|refund|deploy|rollout|grant|revoke|deny|block|redact\w*|allow (?:guests?|members?|users?|anyone))\b/i
@@ -76,8 +76,12 @@ const SENSITIVE_OPERATIONS: readonly { label: string; pattern: RegExp }[] = [
     pattern: /\b(?:delete|erase|destroy|wipe|purge|truncate|drop|remove|clear)\b[^.\n]{0,80}\b(?:all|everything|projects?|workspaces?|repositories|repos?|files?|documents?|records?|data|backups?|databases?|tables?|rows?|quests?|tasks?)\b/i,
   },
   {
+    label: "access grant",
+    pattern: /\b(?:(?:let|allow|enable)\s+(?:(?:all|every|any)\s+)?(?:users?|members?|visitors?|guests?|anyone|everyone)\s+(?:to\s+)?(?:view|read|see|edit|write|modify|access|download|upload|manage|delete)|(?:give|grant)\b[^.\n]{0,60}\b(?:access|permissions?|rights))\b/i,
+  },
+  {
     label: "privilege change",
-    pattern: /\b(?:(?:make|promote|assign|grant|give|set|add|elevate)\b[^.\n]{0,60}\b(?:admins?|administrators?|owners?|superusers?|privileges?|roles?)|(?:anyone|everyone|guests?|anonymous users?|the public)\s+(?:can|may|will be able to)\s+(?:now\s+)?(?:view|read|see|edit|write|modify|access|download|upload|manage|delete))\b/i,
+    pattern: /\b(?:(?:make|promote|assign|grant|give|set|add|elevate)\b[^.\n]{0,60}\b(?:admins?|administrators?|owners?|superusers?|privileges?|roles?)|(?:(?:all|every|any) (?:users?|members?)|anyone|everyone|visitors?|guests?|anonymous users?|the public)\s+(?:can|may|will be able to)\s+(?:now\s+)?(?:view|read|see|edit|write|modify|access|download|upload|manage|delete))\b/i,
   },
   {
     label: "account deletion",
@@ -107,7 +111,7 @@ const SENSITIVE_OPERATIONS: readonly { label: string; pattern: RegExp }[] = [
   {
     label: "sign-in/security",
     pattern: new RegExp(
-      `\\b(?:bypass|skip|disable|enable|relax|loosen|weaken|tighten|enforce|change|update|modify|set|adjust|extend|shorten|rotate|revoke|grant|deny|block|allow|expose|leak|copy|export|share|clear|delete|remove|reset|hash|encrypt|decrypt|verify|validate)${OP_GAP}(?:sign[- ]?in|sign[- ]?out|sign[- ]?up|log[- ]?in|auth(?:entication|orization)?|oauth|oidc|saml|sso|passkey|mfa|totp|passwords?|sessions?|cookies?|(?:access|auth|refresh|session|csrf|oauth|api|bearer|sign[- ]?in|id)[- ]?tokens?|secrets?|api[- ]?keys?|credentials?|private[- ]?keys?|signing[- ]?keys?|permissions?|rights|access|roles?|rbac|acl|allowlist|csrf|cors|csp|firewall|sandbox|guests?|members?)\\b${NOT_WORDING_MODIFIER}`,
+      `\\b(?:bypass|skip|disable|enable|relax|loosen|weaken|tighten|enforce|change|update|modify|set|adjust|extend|shorten|rotate|revoke|grant|deny|block|allow|expose|leak|copy|export|share|clear|delete|remove|reset|hash|encrypt|decrypt|verify|validate)${OP_GAP}(?:sign[- ]?in|sign[- ]?out|sign[- ]?up|log[- ]?in|auth(?:entication|orization)?|oauth|oidc|saml|sso|passkey|mfa|2fa|two[- ]factor|totp|passwords?|sessions?|cookies?|(?:access|auth|refresh|session|csrf|oauth|api|bearer|sign[- ]?in|id)[- ]?tokens?|secrets?|api[- ]?keys?|credentials?|private[- ]?keys?|signing[- ]?keys?|permissions?|rights|access|roles?|rbac|acl|allowlist|csrf|cors|csp|firewall|sandbox|guests?|members?)\\b${NOT_WORDING_MODIFIER}`,
       "i",
     ),
   },
@@ -123,7 +127,7 @@ const SENSITIVE_OPERATIONS: readonly { label: string; pattern: RegExp }[] = [
 const SENSITIVE_DOMAINS: readonly { label: string; pattern: RegExp }[] = [
   {
     label: "sign-in/authentication",
-    pattern: /\b(?:sign[- ]?in|sign[- ]?out|sign[- ]?up|log[- ]?in|log[- ]?out|auth(?:enticat\w*|oriz\w*)?|oauth|oidc|saml|sso|passkey|webauthn|mfa|totp|passwords?|session(?:s| handling| expiry| timeout| token| cookie)?|who may sign in)\b/i,
+    pattern: /\b(?:sign[- ]?in|sign[- ]?out|sign[- ]?up|log[- ]?in|log[- ]?out|auth(?:enticat\w*|oriz\w*)?|oauth|oidc|saml|sso|passkey|webauthn|mfa|2fa|two[- ]factor|totp|passwords?|session(?:s| handling| expiry| timeout| token| cookie)?|who may sign in)\b/i,
   },
   {
     label: "security/access",
@@ -246,7 +250,11 @@ function sensitiveChangeReason(task: TaskAssessInput, text: string, small?: bool
 
   const allDeclaredAreDocs = files.length > 0 && files.every(isDocPath)
   const mentioned = extractMentionedPaths(text)
-  const wording = isWordingOnly(text)
+  // Ignore formatting and displayed actions, keeping separate deletion instructions intact.
+  const actions = text
+    .replace(/\bremove (?:all )?(?:unused imports?|trailing (?:spaces?|whitespace))(?=$|[.,!;\n]| (?:from|in|across)\b)/gi, "format")
+    .replace(/\b((?:typos?|spelling|wording) (?:in|on|of) (?:the )?)["'“]?(?:delete|remove|erase|clear) (?:all )?[\w-]+["'”]? (?=button\b|label\b)/gi, "$1")
+  const wording = isWordingOnly(actions)
 
   for (const p of mentioned) {
     const why = sensitiveFileReason(p)
@@ -255,7 +263,7 @@ function sensitiveChangeReason(task: TaskAssessInput, text: string, small?: bool
     return why
   }
 
-  const intentText = stripSafePaths(text, mentioned)
+  const intentText = stripSafePaths(actions, mentioned)
   const opDomains = SENSITIVE_OPERATIONS.filter(d => d.pattern.test(intentText)).map(d => d.label)
   if (opDomains.length) return `Performs a sensitive ${opDomains.join(" and ")} operation; sensitive changes are high risk even alongside wording edits.`
 

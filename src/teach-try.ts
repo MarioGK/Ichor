@@ -3,7 +3,7 @@
  * The answer is read the way the tasks of a real plan are, and kept as the last try in the settings.
  */
 import { canRun, modelList } from "./catalog.ts"
-import { allow, allowedFor, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
+import { allowedFor, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { modelGuide } from "./prompts.ts"
 import { settings } from "./rent-money.ts"
 import { hide } from "./secret.ts"
@@ -11,6 +11,7 @@ import { allowed, place, room, run as onServer } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import { ASSESSMENT_GUIDE, assessTask } from "./task-assessment.ts"
+import { namedOwnerModel } from "./task-dispatch.ts"
 import { routeTask } from "./task-routing.ts"
 import { rulesOf } from "./taught.ts"
 import { stateOf } from "./teach.ts"
@@ -60,11 +61,10 @@ function partTask(
   rules: readonly TeachRule[],
   list: ReturnType<typeof modelList>["models"],
   may: readonly string[],
-): Partial<Task> {
+): Partial<Task> & Pick<Task, "title" | "brief"> {
   const assessment = assessTask(x, { title: what, brief })
-  const namedModel = allow(p, "party", x.model)
+  const namedModel = namedOwnerModel(p, x)
   const matched = namedRule(rules, x.rule)
-  const hasRule = (typeof x.rule === "number" && Number.isFinite(x.rule)) || (typeof x.rule === "string" && x.rule.trim().length > 0)
 
   if (matched) {
     const { model, state } = stateOf(matched, list, may)
@@ -73,7 +73,7 @@ function partTask(
     const stands: Stands = { for: matched.name, why: state === "allow" ? "allow" : "server" }
     return { title: what, brief, ...assessment, rule, stands, modelSource: "rule" }
   }
-  if (!hasRule && namedModel) {
+  if (namedModel) {
     return { title: what, brief, ...assessment, model: namedModel, modelSource: "owner" }
   }
   return { title: what, brief, ...assessment, modelSource: "automatic" }

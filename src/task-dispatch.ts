@@ -17,13 +17,19 @@ export function ownerModel(model: string): Choice & Preference {
   return { model, modelSource: "owner", modelWhy: "The owner chose this model.", plannedChoice: undefined, rule: undefined, stands: undefined }
 }
 
+// A model accompanying an unknown card is still a Leader suggestion.
+export function namedOwnerModel(p: Project, raw: { model?: unknown; rule?: unknown }) {
+  if (typeof raw.rule === "number" || (typeof raw.rule === "string" && raw.rule.trim())) return undefined
+  return allow(p, "party", raw.model)
+}
+
 // A rule may already have a stand-in at plan time. Only a separately named
 // model is an owner preference that should survive later catalog changes.
 export function planTask(p: Project | undefined, raw: { model?: unknown; rule?: unknown; hard?: unknown; risk?: unknown; riskWhy?: unknown }, task: Work, small?: boolean) {
   const assessment = assessTask(raw, task, small)
   let choice: Choice & Preference = { modelSource: "automatic" }
   if (p) {
-    const named = allow(p, "party", raw.model)
+    const named = namedOwnerModel(p, raw)
     const rule = choose(rulesOf(p), { rule: raw.rule }, `${task.title} ${task.brief}`, modelList().models, allowedFor(p, "party"))
     if (rule.rule) choice = { ...rule, modelSource: "rule" }
     else if (named) choice = ownerModel(named)
