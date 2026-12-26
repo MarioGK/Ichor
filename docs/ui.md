@@ -46,6 +46,8 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 
 People who share a God are in `src/web/people.tsx`; the head of the chat says who else is here.
 
+"Teach" lives in the settings (`#settings/teach` for all Gods and `#w/ID/setup/teach` for one God), reached from the settings list, the Models tab and the model picker. Rules about which model does which work are cards with examples in `src/web/teach/`, not a text field (any earlier text stays under "Your earlier words" for that God).
+
 Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
