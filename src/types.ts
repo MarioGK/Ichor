@@ -404,6 +404,8 @@ export type Message = {
   about?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
+  /** The owner explicitly started this routine with Run now. */
+  manualHabit?: true
   /** A suggestion from nightly care. Only for the owner. */
   suggest?: Suggest
   /** Files saved to the God's folder in this reply. Only for the owner. */

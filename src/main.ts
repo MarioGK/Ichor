@@ -661,7 +661,7 @@ if (automationPaused) {
   if (!process.env.ICHOR_EMPTY) {
     care()
     // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-    const automaticJobs = manualOnly ? [] : [elastic, habits, schedules]
-    for (const loop of [watchServers, hearing, quotas, engine, behind, logos, watchCatalog, agentsLoop, () => skills.skillsLoop(), ...automaticJobs]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+    const automaticJobs = manualOnly ? [] : [habits, schedules]
+    for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, logos, watchCatalog, agentsLoop, () => skills.skillsLoop(), ...automaticJobs]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
   }
 }

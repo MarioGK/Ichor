@@ -34,6 +34,16 @@ try {
   assert.equal(slowHelp.on, false)
   assert.equal(stuckHelp.on, false)
   const p = save("project", project)
+  const { openNotes } = await import("../../src/god/shared.ts")
+  const { runNow } = await import("../../src/schedules.ts")
+  save("habit", { id: "manual", project: p.id, by: "owner", text: "Make a report", on: false,
+    when: { every: 60, days: [1] }, tz: "UTC", at: 1 })
+  save("message", { id: "pending", project: p.id, from: "you", by: "owner", text: "Old report",
+    habit: "automatic", note: "open", at: 1 })
+  assert.equal(openNotes(p).length, 0)
+  runNow("habit:manual")
+  assert.deepEqual(openNotes(p).map(m => m.text), ["Make a report"])
+  assert.equal(get("message", "pending")?.note, "open")
   const q = save("quest", { id: "q1", n: 1, project: p.id, title: "Manual", goal: "CSV", state: "pushing", round: 1, at: 1,
     proofs: [{ id: "P1", what: { run: "bun run check" }, state: "waits" }] })
   landed(p, [q], "abc")

@@ -25,7 +25,8 @@ try {
   const times = []
   for (let n = 0; n < 3; n++) {
     const start = performance.now()
-    const r = await exec("one", "python3 -c 'print(\"€😀\" * 420000, end=\"\")'")
+    // The fixture runs a login shell in a fresh home with no configured Python shim.
+    const r = await exec("one", `'${process.execPath.replaceAll("'", "'\\''")}' -e 'process.stdout.write("€😀".repeat(420000))'`)
     times.push(Math.round(performance.now() - start))
     if (!r.ok || r.out !== "€😀".repeat(420000)) throw Error("Output changed: " + r.err)
   }

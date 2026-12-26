@@ -17,4 +17,6 @@ The owner can use **Teach models** globally or per workspace to express which wo
 3. Check the quota page. Owners can inspect account details. Members receive a filtered summary. A real usage limit can allow a permitted fallback when enabled. If no allowed choice remains, wait for reset or change the selection. The server rule still applies.
 4. For a model that appears unavailable, the owner can run a hearing check. Probes are worker jobs. Verify the actual role’s next attempt as well.
 
+Open **Details** in the model picker. **Hears sound** requires current evidence from every eligible server shown. Opening the list reads saved evidence. Only the owner can press **Try again** to request a fresh check, which can use provider quota. A refusal shows the reason and leaves the button available. See [hearing checks](../../src/hearing.ts) and [server evidence tests](../../deploy/tests/model-hearing.ts).
+
 See [selection and limits](../../src/models.ts), [quota privacy](../quota.md), [fallback tests](../../deploy/tests/model-fallback.ts) and [Angel provider tests](../../deploy/tests/angel-project-dispatch.ts).

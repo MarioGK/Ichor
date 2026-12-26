@@ -15,6 +15,8 @@ The workspace’s **Going live** settings determine approval and live verificati
 
 For a repository with `deploy/starts.ts` or `scripts/starts.sh`, the start check and relevant tests run before review. The exact release commit must start. The [full check](../../src/after.ts) follows delivery and failures go privately to the owner. A failed background check does not automatically create a repair quest. Without a start check the full check stays before release.
 
+In [manual-only mode](operations.md), run the full check explicitly. [Delivery](../../src/engine/land.ts) skips new and queued background checks while this mode is active. Pre-release proof still runs. See [manual delivery tests](../../deploy/tests/manual-only.ts).
+
 Without a configured live address, the successful branch update can complete delivery. With one, [live verification](../../src/engine/live.ts) polls every ten seconds for the pushed commit or a later main commit containing it. After 30 minutes without confirmation the quest becomes stuck. A successful push alone cannot prove the new page works.
 
 ## Take it back

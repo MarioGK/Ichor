@@ -27,7 +27,7 @@ import { running, takes, wanting } from "./servers.ts"
 import * as use from "./rent-use.ts"
 import { shopServers, hot, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.ts"
 import * as skills from "./skills.ts"
-import { all, get, remove, save, secret } from "./store.ts"
+import { all, get, manualOnly, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
 import type { Project, Server, Settings } from "./types.ts"
 
@@ -927,6 +927,16 @@ function tick(opts: Timing) {
     }
   }
   for (const s of machines()) { const job = shopJobs().filter(j => j.server === s.id).map(j => j.what).join(", ") || undefined; if (job !== s.rented.job) change(s.id, {}, { job }) }
+  if (manualOnly) {
+    // Honor a pending sleep even across a deployment. Keep active work and its
+    // relay alive, but never provision, wake or delete a machine on a timer.
+    for (const s of awakeOnes) {
+      if (s.rented.state !== "awake" || inUse(s.id)) continue
+      const l = lane(s.rented.project)
+      if (!l.busy && now - l.failed > 30_000) step(l, () => rest(s.id, "idle"))
+    }
+    return
+  }
   // A new version of Ichor in the middle of a wake-up left it awake and no workshop: nobody gave it work.
   for (const s of machines()) if (s.on && s.rented.state === "awake" && !s.rented.shop && now - (fitted.get(s.id) ?? 0) > RETRY_MS) fitOut(s.id)
   // How full they are, for the page and to know when one is hardly used.

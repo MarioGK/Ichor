@@ -208,7 +208,7 @@ export function tick() {
         }
       }
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
-      else if (needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
+      else if (!manualOnly && needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
     } else {
       tickQuest(q)
       if (q.state === "stuck") {
@@ -239,6 +239,7 @@ export function tick() {
   for (const p of open) turnTick(p)
   for (const p of open) landTick(p)
   for (const p of open) testTick(p)
+  if (manualOnly) return
   for (const p of open) {
     afterTick(p)
     if (p.backCheck) once(`back ${p.id}`, () => backTick(p), () => {})

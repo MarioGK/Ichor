@@ -5,7 +5,10 @@ import { join } from "node:path"
 import { startIchor } from "../page-kit.ts"
 
 const app = await startIchor({
-  beforeStart(home) { writeFileSync(join(home, "automation-paused"), "") },
+  beforeStart(home) {
+    writeFileSync(join(home, "manual-only"), "")
+    writeFileSync(join(home, "automation-paused"), "")
+  },
   docs: [{ kind: "project", id: "sample", doc: {
     id: "sample", name: "Sample", url: "https://example.invalid/sample", branch: "main",
     rule: "any", servers: [], push: "alone", models: {},

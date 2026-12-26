@@ -469,7 +469,7 @@ export function runNow(id: string, project?: string): Routine | Routine[] | Mess
     const prevOpen = (h.last !== undefined && get("message", habitMessageId(h.id, h.last))?.note === "open")
       || all("message").some(m => m.habit === h.id && m.note === "open")
     if (prevOpen) return no("The last run of this routine is still open on the God's board.")
-    const msg = wish(p, { id: newId(), text: h.text, by: h.by, habit: h.id })
+    const msg = wish(p, { id: newId(), text: h.text, by: h.by, habit: h.id, manualHabit: true })
     save("habit", { ...h, last: now, skipped: undefined })
     return msg
   }

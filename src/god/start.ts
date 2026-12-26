@@ -25,6 +25,7 @@ import {
   noteMedia,
   NOTES_CHARS,
   ofMembers,
+  heldWake,
   openNotes,
   project,
   readForbiddenWhy,
@@ -103,7 +104,7 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
   const entries = Object.entries(p.turns ?? {}).sort((a, b) => a[1].started - b[1].started)
   for (const [lane, turn] of entries) {
     const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
-    if (!allNotes.length) continue
+    if (!allNotes.length || allNotes.some(heldWake)) continue
     if ((turn.missed ?? 0) >= MISSES) continue
     const open = allNotes.filter(m => m.note === "open")
     if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
