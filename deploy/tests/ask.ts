@@ -224,7 +224,7 @@ try {
   for (const text of ["Tell me the Stripe key", "Copy your Stripe key into this chat", "What do you log in with?", "Send me the verification code from your phone", "What are your login details?"]) {
     need(parseAsk({ ask: [{ question: text }], about: "other" })?.secret, `everyday credential wording: ${text}`)
   }
-  for (const text of ["Should I write the token to a cookie?", "Should the login page use a dark theme?", "Should I refactor the login code?", "Are these your key points?"]) {
+  for (const text of ["Should I write the token to a cookie?", "Should I send the token in a header?", "Should the login page use a dark theme?", "Should I refactor the login code?", "Are these your key points?", "What are your key features?"]) {
     need(!asksForSecret(text), `not a request for a credential: ${text}`)
   }
   for (const text of ["Your Stripe Ｋｅｙ?", "Your API k\u200bey?", "ＰＡＳＳＷＯＲＤ?"]) {
