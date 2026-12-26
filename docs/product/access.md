@@ -4,7 +4,7 @@
 
 ## Sharing a workspace
 
-The global owner or a project Owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. Either can cancel a pending invite or remove a Member. Project Owners cannot remove themselves, another Owner or the global owner. Removal also cuts access on open pages.
+The global owner or a project Owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. Choose **Take back** to cancel a pending invite or **Take out** to remove a Member. Owner rows are protected. Project Owners cannot remove themselves, another Owner or the global owner. Removal also cuts access on open pages.
 
 | Audience | What to expect |
 | --- | --- |
@@ -29,7 +29,7 @@ Choosing `member` removes ownership and keeps membership. Only the global owner 
 
 ## When a control is missing
 
-Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Project Owners can approve a push for their project. Joining, moving a quest first and taking it back require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
+Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Project Owners can approve a release even for another person’s wish in their project. Joining, choosing **This one first** and taking it back require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
 
 ## Adding a capability
 

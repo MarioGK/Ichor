@@ -169,6 +169,8 @@ assert.match(access, /Demotion.*Member access.*Removal.*reconnect or server rest
 assert.match(access, /deploy\/tests\/project-owner-controls\.ts/)
 assert.match(recovery, /pending and new questions.*sensitive approvals/)
 assert.match(recovery, /first valid answer wins.*stale reply/)
+assert.match(recovery, /After reconnecting.*demotion or removal/)
+assert.match(access, /server refuses replies and release approvals sent with revoked permissions/)
 assert.match(delivery, /Only the global owner sets the policy.*project Owner.*Update repository/)
 for (const row of [
   "| `inbox` | `#inbox` | Owner, project Owner |",

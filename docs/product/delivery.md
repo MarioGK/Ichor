@@ -15,7 +15,7 @@ Previously failing checks run first. If more commands remain than the worker can
 
 ## Release
 
-Only the global owner sets the policy in [Going live](../../src/web/settings/tabs/live.tsx). With **Ask me first**, the global owner or a [project Owner](access.md#project-ownership) for that quest’s workspace can approve **Go live** or **Update repository** from the quest or [Inbox](recovery.md#work-needs-a-person). Members cannot approve a release. See the [quest permissions](../../src/rights.ts) and [Inbox approval checks](../../deploy/tests/inbox-golive.ts).
+Only the global owner sets the policy in [Going live](../../src/web/settings/tabs/live.tsx). With **Ask me first**, the global owner or a [project Owner](access.md#project-ownership) for that quest’s workspace can approve **Go live** or **Update repository** from the quest or [Inbox](recovery.md#work-needs-a-person). Members cannot approve a release, even for their own wishes. See the [quest permissions](../../src/rights.ts) and [Inbox approval checks](../../deploy/tests/inbox-golive.ts).
 
 **Go live automatically** publishes after the Angel passes the quest. Set **Live version address** to verify deployment. The [Citadel](../../src/web/atlas/sheet.tsx) distinguishes automatic branch updates from verified deployments. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
 
