@@ -317,6 +317,12 @@ const activeProject: Project = {
   need(needsHtml.includes("Needs you") && needsHtml.includes("Pause exports?"), "NeedsBar must render gold bar")
 }
 
+// A notification opens the chat at the question of the God, also when that is answered already.
+{
+  const asked = { id: "f1", project: project.id, from: "god", asks: true, text: "Blue or red?", at: NOW - 2_000 } as const, answered = { id: "f2", project: project.id, from: "you", by: "owner", text: "Blue", at: NOW - 1_000 } as const
+  const at = (x: object) => JSON.stringify(buildChatStream({ messages: [asked, answered], quests: [], projects: [project], focus: "f1", ...x }).stream.find(e => e.key === "f1"))
+  need(at({}) && at({ guest: true, meId: "mem" }), "The chat does not open at a question.")
+}
 console.log("Pure unit & SSR checks passed (including 10 real wish folding patterns).")
 
 // ==========================================================================

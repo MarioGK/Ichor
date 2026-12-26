@@ -619,7 +619,7 @@ export function buildChatStream(opts: {
       prevBubble = undefined
     } else {
       const m = b.message
-      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
+      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!opts.mine?.has(m.to) : !guest))
       const follows =
         !needsAnswer &&
         !m.asks &&
@@ -889,6 +889,10 @@ export const GodHead = memo(function GodHead({
         ? "run"
         : "calm"
 
+  // Who else has this chat open. It stands beside the name, since the line below speaks of the work as soon as there is some.
+  const others = members.filter(m => m.here && !m.isMe)
+  const hereText = others.length ? `${others.map(m => m.name).join(", ")} ${others.length === 1 ? "is" : "are"} here too` : ""
+
   // Single short human status line — never repeated by a second badge right next to it.
   const summaryLine = useMemo(() => {
     if (archived) return "Archived"
@@ -908,7 +912,6 @@ export const GodHead = memo(function GodHead({
       }
       return countLine
     }
-    const others = members.filter(m => m.here && !m.isMe)
     if (others.length) return others.length === 1 ? `${others[0]!.name} is here too` : `${others.length} others are here`
     return "Ready"
   }, [archived, thinking, shared, guest, needsCount, scope.forOwner, runningCount, waitingCount, resolvedGlance, members])
@@ -1022,7 +1025,7 @@ export const GodHead = memo(function GodHead({
           disabled={!canOpenSheet}
           aria-haspopup={canOpenSheet ? "dialog" : undefined}
           aria-expanded={canOpenSheet ? infoOpen : undefined}
-          aria-label={canOpenSheet ? `${title}, ${summaryLine}. Tap for details` : `${title}, ${summaryLine}`}
+          aria-label={`${title}, ${summaryLine}${hereText && !summaryLine.includes(" here") ? `, ${hereText}` : ""}${canOpenSheet ? ". Tap for details" : ""}`}
           onClick={e => {
             if (!canOpenSheet) return
             feel("open", { el: e.currentTarget })
@@ -1049,6 +1052,10 @@ export const GodHead = memo(function GodHead({
             <span className="gchat-head-title-row">
               <h1 className="gchat-head-title">{title}</h1>
               {canOpenSheet && <Glyph name="down" size={12} className="gchat-head-chev" />}
+              {hereText && <span className="gchat-here" title={hereText}>
+                {others.slice(0, 2).map(m => <span key={m.id} className="gchat-here-one"><b aria-hidden="true">{[...m.name][0]?.toUpperCase()}</b><span>{m.name.split(/\s+/)[0]}</span></span>)}
+                {others.length > 2 && <span className="gchat-here-more">+{others.length - 2}</span>}
+              </span>}
             </span>
             <span className="gchat-head-line" data-tone={lineTone}>
               {summaryLine}
