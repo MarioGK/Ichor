@@ -103,7 +103,7 @@ async function tryIt(name: string, page: PageHandle, width: number) {
   await at("/harbor/board", `document.querySelector("aside")`)
   const link = await page.eval<string>(`(() => {
     window.stays = true
-    const a = document.createElement("a"); a.id = "try"; a.href = "#w/${HARBOR}/quest/q-83"; a.textContent = "x"; document.querySelector("main").append(a)
+    const a = document.createElement("a"); a.id = "try"; a.href = "#w/${HARBOR}/quest/q-83"; a.textContent = "x"; document.body.append(a)
     a.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
     return a.href })()`)
   need(link === `${url}/harbor/83-paint-the-long-pier`, said(`a link says ${link}`))
