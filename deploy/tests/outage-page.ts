@@ -46,8 +46,15 @@ try {
           return { x, y }
         })()`)
         if (process.env.ICHOR_OUTAGE_SHOTS) await page.screenshot(process.env.ICHOR_OUTAGE_SHOTS + "/outage-" + width + ".png")
+        if (mobile) {
+          // Verify touch hit-testing while the bar is guaranteed up; after restart, auto-reconnect
+          // can dismiss the bar mid-tap and shift .atlas-progress under these coordinates.
+          await page.eval('(() => { window.__retryTapped = false; document.querySelector(".gt-connection button")?.addEventListener("click", () => { window.__retryTapped = true }, { once: true }) })()')
+          await page.touchTap(box.x, box.y)
+          assert.equal(await page.eval('window.__retryTapped'), true)
+        }
         await app.restart()
-        if (mobile) await page.touchTap(box.x, box.y)
+        await page.eval('document.querySelector(".gt-connection button")?.click()')
         await page.waitFor('!document.querySelector(".gt-connection") && document.querySelector(".atlas-sheet [data-main-button]")', "reconnected to fresh approvals", 20_000)
         assert.equal(await page.eval('document.querySelector(".atlas textarea").value'), "Please keep this draft")
         console.log(`${width}px: 2 approvals, stopped server, reachable retry, restored approvals and draft.`)

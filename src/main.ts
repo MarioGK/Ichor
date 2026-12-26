@@ -633,6 +633,10 @@ if (!automationPaused) {
   if (!process.env.ICHOR_EMPTY) pinAngelModels()
   moveRooms()
   moveProofs()
+  // The previous process owned this assignment. A held check has no worker.
+  if (manualOnly) for (const p of all("project")) {
+    if (p.after?.state === "waits" && p.after.on) save("project", { ...p, after: { ...p.after, on: undefined } })
+  }
   await push.start()
   startAgents()
   const curSettings = get("settings", "main")

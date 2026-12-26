@@ -2,13 +2,16 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import type { Project } from "../../src/types.ts"
 import { startIchor } from "../page-kit.ts"
 
 const project = { id: "sample", name: "Sample", url: "https://example.invalid/sample", branch: "main",
   rule: "any" as const, servers: [], push: "alone" as const, models: { god: "m", leader: "m", party: "m", helper: "m", judge: "m" } }
 const app = await startIchor({
   beforeStart(home) { writeFileSync(join(home, "manual-only"), "") },
-  docs: [{ kind: "project", id: project.id, doc: project }],
+  docs: [{ kind: "project", id: project.id, doc: { ...project,
+    after: { commit: "abc", run: { run: "bun test" }, state: "waits", at: 1, on: { server: "old", since: 2 } },
+  } }],
 })
 try {
   const headers = { authorization: "Bearer " + app.key, "content-type": "application/json" }
@@ -19,6 +22,9 @@ try {
   const health = await (await fetch(app.url + "/health")).json() as { manualOnly?: boolean; automationPaused?: boolean }
   assert.ok(!health.automationPaused)
   assert.equal(health.manualOnly, true)
+  const persisted = app.ts.docs<Project>("project").find(p => p.id === project.id)
+  assert.equal(persisted?.after?.commit, "abc")
+  assert.equal(persisted?.after?.on, undefined, "A held check must not appear as running on a worker")
 } finally { await app.close() }
 
 const home = mkdtempSync("/tmp/ichor-manual-only-")

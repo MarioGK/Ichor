@@ -9,7 +9,7 @@
 3. Open a quest. **Quest** tells you what is happening, what comes next and whether you need to act. Expand Details for the plan, tasks, timeline and reasons. **Agents** shows who worked on it. The owner can inspect individual conversations and write to a running quest agent.
 4. **Changes** compares the quest with its base. Narrow it to a task or commit, switch between unified and side-by-side views, or inspect **Not saved yet** for a running builder. Saved base and commit IDs keep comparisons useful after branch cleanup. **Proof** holds the evidence for [delivery](delivery.md).
 
-Leaders groups the people directing work by field. Trophies collects achievements. History explains time spent and repeat attempts, compares recent quests with the preceding ten, and includes notes outside quests. Use History for patterns and the individual quest for a specific delay.
+Leaders groups the people directing work by field. Trophies collects achievements. History explains time spent and repeat attempts, compares recent quests with the preceding ten, and includes notes outside quests. [Old links to quest notes](../../deploy/tests/game-notes.ts) open the right quest and let you return to the board without reopening the note. Use History for patterns and the individual quest for a specific delay.
 
 ## Settings and links
 

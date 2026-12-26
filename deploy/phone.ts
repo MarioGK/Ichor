@@ -1359,6 +1359,10 @@ export class WebKitBrowser {
           try {
             await resize(width + 1, false)
             await waitFor(dimensions(width + 1), "WebKit visual viewport reflow", 4000)
+            // Restore both dimensions before switching layout modes. WPE can
+            // otherwise leave the visual width one pixel wider than the page.
+            await resize(width, false)
+            await waitFor(dimensions(width), "WebKit visual viewport width", 4000)
           } finally {
             await resize(width)
           }

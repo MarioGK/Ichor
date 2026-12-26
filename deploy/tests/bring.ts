@@ -344,7 +344,7 @@ try {
     },
 
     // -----------------------------------------------------------------------
-    // 2. Pictures, sound and video give EXACTLY the line they gave before
+    // 2. Text-only replies copy pictures and video, and report unavailable audio words
     // -----------------------------------------------------------------------
     async () => {
       const picLegacyId = putMedia("photo.png", TINY_PNG, "image/png")
@@ -353,7 +353,6 @@ try {
       const videoId = putMedia("movie.mp4", TINY_MP4, "video/mp4")
       copiedIds.add(picLegacyId)
       copiedIds.add(picKindId)
-      copiedIds.add(soundId)
       copiedIds.add(videoId)
 
       const picLegacyOut = await bring(server, [picLegacyId])
@@ -365,8 +364,9 @@ try {
       need(picKindOut === expectedPicKind, `Picture with kind line changed!\n  got:  ${JSON.stringify(picKindOut)}\n  want: ${JSON.stringify(expectedPicKind)}`)
 
       const avOut = await bring(server, [soundId, videoId])
+      need(!existsSync(join(fakeHome, "ichor", "media", soundId)), "Text-only replies should not copy an unusable sound file")
       const expectedAv = [
-        `- ${join(fakeHome, "ichor", "media", soundId, "clip.wav")} (audio/wav)`,
+        "- clip.wav (audio/wav; no sound or words sent; words are missing)",
         `- ${join(fakeHome, "ichor", "media", videoId, "movie.mp4")} (video/mp4)`,
         "  No stills and no spoken words were prepared for this video.",
       ].join("\n")

@@ -717,7 +717,9 @@ try {
   await waitFor(`[...document.querySelectorAll('[data-note="tv-live-1"]')].some(e => e.getBoundingClientRect().height > 0)`, "live quest note visible")
 
   // 3e. Old link #w/lantern/tavern -> History with fold open, unsent draft preserved across fold toggle, submit works, Back works
-  await openBoard("board before tavern link")
+  // Navigating within the page must also leave the note, without a full reload.
+  await evalPage(`location.hash = "#w/lantern/board"`)
+  await waitFor(boardReady, "board before tavern link")
   await evalPage(`location.hash = "#w/lantern/tavern"`)
   await waitFor(`location.pathname === "/lantern/history/notes"`, "redirect #w/lantern/tavern -> #w/lantern/history/notes")
   await waitFor(`document.querySelector('.ghist-notes-fold[open] .gn-input')`, "History notes fold open with composer")
