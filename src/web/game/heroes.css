@@ -17,22 +17,6 @@
   container-type: inline-size;
 }
 
-.gh-being-art {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  line-height: 0;
-}
-
-.gh-being-art svg,
-.gh-being-art img {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
 /* --- Short Ground Top Bar (<= 72px on phone) --- */
 
 .gh-topbar {

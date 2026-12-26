@@ -691,7 +691,7 @@ export function ModelPick({
       window.history.back()
     }
     if (restoreFocus && triggerRef.current?.isConnected) {
-      triggerRef.current.focus()
+      triggerRef.current.focus({ preventScroll: true })
     }
   }, [])
 
@@ -885,7 +885,13 @@ export function ModelPick({
   // Scroll active option into view during keyboard navigation.
   useEffect(() => {
     if (!open || !activeOptionId || typeof document === "undefined") return
-    document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" })
+    const row = document.getElementById(activeOptionId)
+    const body = bodyRef.current
+    if (!row || !body) return
+    const r = row.getBoundingClientRect()
+    const view = body.getBoundingClientRect()
+    if (r.top < view.top || r.height > view.height) body.scrollTop += r.top - view.top
+    else if (r.bottom > view.bottom) body.scrollTop += r.bottom - view.bottom
   }, [open, activeOptionId])
 
   const sendIfChanged = (next: string) => {
@@ -909,7 +915,7 @@ export function ModelPick({
       panel.querySelector<HTMLElement>('.mp-levels .mp-level-btn[tabindex="0"]') ??
       panel.querySelector<HTMLElement>('.mp-levels .mp-level-btn:not(:disabled)') ??
       panel.querySelector<HTMLElement>('.mp-levels button:not(:disabled)')
-    target?.focus()
+    target?.focus({ preventScroll: phone && !!panel.querySelector(".mp-levels > .mp-limit") })
   }
 
   const focusPressedRail = () => {
@@ -943,7 +949,7 @@ export function ModelPick({
       }
       setDraftKey(m.key)
       setDraftLevel(nextLvl)
-      if (!phone || forceFocusLevels) {
+      if (!phone || forceFocusLevels || isLimited) {
         requestAnimationFrame(focusSelectedLevel)
       }
       return
@@ -965,6 +971,8 @@ export function ModelPick({
     if (!draftModel) return
     setDraftLevel(lv)
     const nextVal = `${draftModel.key}:${lv}`
+    // On a limited phone choice only “Use anyway” confirms the draft.
+    if (once && phone && draftLimitText) return
     if (once) {
       commit(nextVal)
     } else {
@@ -1435,6 +1443,7 @@ export function ModelPick({
 
       {showLevels && draftModel && <LevelColumn
         model={draftModel}
+        provider={phone && draftLimitText ? providers?.get(draftModel.key) : undefined}
         level={resolvedDraftLevel}
         tier={tier}
         limitText={draftLimitText}
