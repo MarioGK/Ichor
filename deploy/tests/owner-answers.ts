@@ -25,7 +25,7 @@ try {
   })
   assert.equal(needsYou({ ...q, questions: [] }), false, "Work alone needs no owner action")
   assert.equal(needsYou(q), true, "An open agent question must immediately need the owner")
-  const { answerQuestion, ensureOpenMessages, openQuestions, parseAsk } = await import("../../src/ask.ts")
+  const { answerQuestion, ensureOpenMessages, openQuestions, parseAsk, SECRET_CHOICES } = await import("../../src/ask.ts")
   let writes = 0
   const unlisten = store.listen(() => { writes++ })
   for (const by of ["god", "guest", undefined, null]) {
@@ -48,8 +48,13 @@ try {
     "Which password policy should we use? Also provide your password.",
     "Should we add a login, and please send your password?",
     "Please paste your password reset link",
+    "Should we rotate API keys monthly, and can you paste your current API key?",
+    "How long should password reset links last, and what is your password reset code?",
+    "Should we change the password policy; your password reset link?",
   ]) {
     assert.equal(parseAsk({ ask: [{ question: text }] })?.secret, true, "Settings only: " + text)
+    const choice = parseAsk({ about: "other", ask: [{ question: "Choose", choices: ["Skip", text] }] })
+    assert.deepEqual(choice?.parts[0]?.choices, SECRET_CHOICES, text)
     const raw = { ...question, parts: [{ text: "Choose", choices: [text] }] }
     store.save("quest", { ...q, questions: [raw] })
     assert.equal(answerQuestion(q.id, question.id, "4827", "owner").ok, false)
@@ -59,6 +64,7 @@ try {
     ["How long should password reset links last?", ["15 minutes", "30 minutes"]],
     ["Should a password reset link last 15 or 30 minutes?", ["15 minutes", "30 minutes"]],
     ["Should password-reset tokens expire after an hour?", ["Yes", "No"]],
+    ["What is the password reset token lifetime?", ["15 minutes", "30 minutes"]],
     ["Which password policy should we use?", ["12 characters", "16 characters"]],
     ["What API-key rotation interval should we use?", ["30 days", "90 days"]],
     ["How often should we rotate API keys?", ["Monthly", "Yearly"]],
