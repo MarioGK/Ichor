@@ -328,7 +328,7 @@ try {
     sent[0]!.payload.title === "Alpha: update the repository for 'Secret engine'?"
     && sent[0]!.payload.body === "Built the engine."
     && sent[0]!.payload.tag.startsWith("need-")
-    && sent[0]!.payload.url === "/alpha/2-secret-engine"
+    && sent[0]!.payload.url === "/alpha/2"
     && sent[0]!.payload.kind === "needs"
     && sent[0]!.payload.badge === 3,
     `Wrong ready payload: ${JSON.stringify(sent[0])}`,
@@ -761,7 +761,7 @@ try {
   const ansRes1 = await (await postPush(ownerCookie, "answer", { endpoint: realEp, key: q1Key, action: "0" })).json() as { ok: boolean }
   need(ansRes1.ok === true, `POST /push/answer failed: ${JSON.stringify(ansRes1)}`)
   const ansRes2 = await (await postPush(ownerCookie, "answer", { endpoint: realEp, key: q1Key, action: "0" })).json() as { ok: boolean; url?: string }
-  need(ansRes2.ok === false && ansRes2.url === "/forge/12-restart-quest", `Second tap must return ok:false with url: ${JSON.stringify(ansRes2)}`)
+  need(ansRes2.ok === false && ansRes2.url === "/forge/12", `Second tap must return ok:false with url: ${JSON.stringify(ansRes2)}`)
   // Settled q1 triggers a close push for its tag!
   const closeHit = await waitFor("Close push did not arrive after settling via answer.", () => received.shift())
   const closeMsg = JSON.parse(await decryptAes128Gcm(closeHit.body, browser))

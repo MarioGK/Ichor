@@ -11,7 +11,7 @@ const L = "0190000000010000000000aa", L2 = "0190000000020000000000bb", S = "0190
 const gods: Space[] = [
   { id: L2, name: "Lantern" }, { id: L, name: "Lantern", was: ["room-1"] }, { id: S, name: "São João & Cia." }, { id: K, name: "灯台" }, { id: V, name: "Settings" },
 ]
-const quests: Numbered[] = [
+const quests: (Numbered & { title: string })[] = [
   { id: "q83", n: 83, project: L, title: "Make deleting projects quick" },
   { id: "q84", n: 84, project: S, title: "Ação: põe o pão às 7h, já!" },
   { id: "q85", n: 85, project: L, title: "🔥" },
@@ -39,8 +39,8 @@ for (const r of routes) {
 for (const [at, said] of [
   ["", "/"], [`w/${L}`, "/lantern"], [`w/${L}/chat`, "/lantern/chat"], [`w/${L}/board`, "/lantern/board"], [`w/${L}/setup`, "/lantern/settings"], [`w/${L}/setup/models/god`, "/lantern/settings/models/god"],
   [`w/${L}/chat/0123456789abcdef01234567`, "/lantern/chat/0123456789abcdef01234567"], [`w/${L}/leaders/l1`, "/lantern/leaders/l1"], [`w/${L}/history/notes`, "/lantern/history/notes"],
-  [`w/${L}/quest/q83`, "/lantern/83-make-deleting-projects-quick"], [`w/${L}/quest/q83/agents`, "/lantern/83-make-deleting-projects-quick/agents"], [`w/${L}/quest/q83/note/n1`, "/lantern/83-make-deleting-projects-quick/note/n1"],
-  [`w/${L}/quest/q85`, "/lantern/85"], [`w/${S}/quest/q84`, "/sao-joao-cia/84-acao-poe-o-pao-as-7h-ja"], [`w/${L}/quest/gone`, "/lantern/quest/gone"],
+  [`w/${L}/quest/q83`, "/lantern/83"], [`w/${L}/quest/q83/agents`, "/lantern/83/agents"], [`w/${L}/quest/q83/note/n1`, "/lantern/83/note/n1"],
+  [`w/${L}/quest/q85`, "/lantern/85"], [`w/${S}/quest/q84`, "/sao-joao-cia/84"], [`w/${L}/quest/gone`, "/lantern/quest/gone"],
   ["settings/models", "/settings/models"], ["settings/effects", "/settings/effects"], ["servers", "/servers"], ["skills", "/skills"], ["menu", "/menu"],
 ] as const) { same(there(at), said, at); same(back(said), at, said) }
 for (const file of ["src/web/a b.tsx", "docs/100%?.md", "x/#1/ü.ts"]) {
@@ -49,6 +49,11 @@ for (const file of ["src/web/a b.tsx", "docs/100%?.md", "x/#1/ü.ts"]) {
   same(parsePlace(back(said)), parsePlace(at), said)
 }
 same(parsePlace(back(there(agentHref({ at: "w", id: L }, "q83", "a/b c").slice(1))!)), { kind: "agent", scope: { at: "w", id: L }, questId: "q83", thread: "a/b c" }, "An agent with an odd name")
+
+// Titles must never become part of copied links, including links into a file.
+same(spoken("/lantern/83-an-older-title/changes/quest/a/b.ts?line=4", gods, quests), "/lantern/83/changes/quest/a/b.ts?line=4", "Old file link keeps the line")
+same(spoken("/lantern/quest/q83/proof", gods, quests), "/lantern/83/proof", "Internal ID link")
+same(words(`w/${L}/quest/q83`, gods, quests.map(q => ({ ...q, title: "Private new title" }))), "/lantern/83", "Renaming a quest leaves its URL unchanged")
 
 // --- Only the number counts ---
 for (const s of ["/lantern/83", "/lantern/83-", "/lantern/83-an-older-title", "/Lantern/83-make-del", "/lantern/83-make/"]) same(back(s), `w/${L}/quest/q83`, s)
@@ -82,9 +87,9 @@ same(words(`w/${L}`, guest, []), undefined, "No words for a workspace that is no
 
 // --- Links from before ---
 for (const [was, said] of [
-  [`/#w/${L}`, "/lantern"], [`#w/${L}/quest/q83/agent/th1`, "/lantern/83-make-deleting-projects-quick/agent/th1"], [`/#w/${L}/quest/q83/changes/quest/a%2Fb.ts?line=4`, "/lantern/83-make-deleting-projects-quick/changes/quest/a/b.ts?line=4"],
-  ["/#r/room-1", "/lantern/chat"], ["/#r/room-1/quest/q83", "/lantern/83-make-deleting-projects-quick"], ["/#menu", "/menu"], ["/#", "/"], ["/", "/"], ["/#settings/github", "/settings/github"],
-  [`/#w/gone/chat`, "/#w/gone/chat"], ["/lantern/83", "/lantern/83-make-deleting-projects-quick"],
+  [`/#w/${L}`, "/lantern"], [`#w/${L}/quest/q83/agent/th1`, "/lantern/83/agent/th1"], [`/#w/${L}/quest/q83/changes/quest/a%2Fb.ts?line=4`, "/lantern/83/changes/quest/a/b.ts?line=4"],
+  ["/#r/room-1", "/lantern/chat"], ["/#r/room-1/quest/q83", "/lantern/83"], ["/#menu", "/menu"], ["/#", "/"], ["/", "/"], ["/#settings/github", "/settings/github"],
+  [`/#w/gone/chat`, "/#w/gone/chat"], ["/lantern/83", "/lantern/83"],
 ] as const) same(spoken(was, gods, quests), said, was)
 need(oldLink("#r/room-1/board", gods) === `w/${L}/board` && within("/#r/room-1/board", gods, quests).to === "r/room-1/board", "A room from before")
 

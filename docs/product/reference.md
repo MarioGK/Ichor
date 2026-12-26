@@ -120,7 +120,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `people.remove` | owner |  |  |
 | `people.unadd` | owner |  |  |
 | `places` | member | project | `project`, `places` |
-| `project` | member | project | `id`, `name`, `rule`, `servers`, `models`, `allowed`, `fallback` |
+| `project` | member | project | `id`, `name`, `rule`, `servers`, `models`, `voiceDelivery`, `allowed`, `fallback` |
 | `push.look` | all |  |  |
 | `quest` | member | quest | `id`, `what`, `text` |
 | `quest.model` | owner |  |  |

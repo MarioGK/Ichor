@@ -745,7 +745,7 @@ async function runBrowserTrial(kind: "chromium" | "firefox"): Promise<BrowserRep
     need(
       modelNote.title === "Ichor: which model goes on with 'Build logo picker'?"
       && modelNote.body.length > 0
-      && modelNote.url.endsWith("/1-build-logo-picker")
+      && modelNote.url.endsWith("/1")
       && destination.found && destination.to === "w/p-model/quest/q-model",
       `Bad model choice notification: ${JSON.stringify(modelNote)}`,
     )
