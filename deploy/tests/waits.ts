@@ -8,7 +8,7 @@
  * - workspace grouping for server / Git / rent waits and open-question exclusion
  * - persisted stepFails / finishFails counters and harmless help.state "looking"
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -33,8 +33,6 @@ if (!process.env.ICHOR_WAITS_CHILD) {
   }
 }
 
-const askMod = await import("../../src/ask.ts")
-const decideMod = await import("../../src/decide.ts")
 const elasticMod = await import("../../src/elastic.ts")
 const modelsMod = await import("../../src/models.ts")
 const needsMod = await import("../../src/needs.ts")
@@ -43,7 +41,6 @@ const questsMod = await import("../../src/quests.ts")
 const serversMod = await import("../../src/servers.ts")
 const statusMod = await import("../../src/status.ts")
 const store = await import("../../src/store.ts")
-const waitsMod = await import("../../src/waits.ts")
 import type { GroupWaitKind } from "../../src/status.ts"
 import type { Happened, Project, Quest, Server, User } from "../../src/types.ts"
 
@@ -93,7 +90,55 @@ const pOnlyNone: Project = store.save("project", {
   models,
 })
 
-// --- 1. Sentences in src/status.ts: single waits, grouped waits, behind waits, rent waits, cleanup ---
+// --- 1. Pre-existing modules: gitWait, pickServer, place, and models.pick agreement ---
+// Run before importing new quest-14 modules so running this file on the commit before fails on behavior, not a missing file.
+{
+  // gitWait: no allowed server -> owner; offline own server -> room; auth -> owner; transient git -> git
+  const gwNoSrv = questsMod.gitWait("This project allows no server that is on.")
+  eq(gwNoSrv.cause, "owner", "gitWait no allowed server cause")
+  eq(gwNoSrv.owner, true, "gitWait no allowed server owner")
+  const gwOff = questsMod.gitWait("No own server that this workspace may use answers.")
+  eq(gwOff.cause, "room", "gitWait offline own server cause")
+  eq(gwOff.wait, "No server answers.", "gitWait offline own server text")
+  const gwGit = questsMod.gitWait("Could not resolve host")
+  eq(gwGit.cause, "git", "gitWait transient git cause")
+  eq(gwGit.owner, undefined, "gitWait transient git not owner")
+
+  // pickServer in proving.ts: no allowed server -> cause "owner", owner: true; full disk -> cause "owner", owner: true
+  const prNoSrv = await provingMod.prove(pOnlyNone, { commit: "a".repeat(40), wants: [{ run: "true" }] })
+  need("wait" in prNoSrv && prNoSrv.cause === "owner" && prNoSrv.owner === true,
+    `pickServer no allowed server must be owner:true: ${JSON.stringify(prNoSrv)}`)
+
+  const fullDiskSrv: Server = store.save("server", {
+    id: "srv-disk", ssh: null, on: true,
+    load: { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 16, totalGb: 32, diskGb: 1 },
+  })
+  const prDisk = await provingMod.prove(p, { commit: "a".repeat(40), wants: [{ run: "true" }] })
+  need("wait" in prDisk && prDisk.cause === "owner" && prDisk.owner === true,
+    `pickServer full disk must be owner:true: ${JSON.stringify(prDisk)}`)
+  const plDisk = serversMod.place(p)
+  need("full" in plDisk && plDisk.cause === "owner", `place full disk must be cause owner: ${JSON.stringify(plDisk)}`)
+  store.remove("server", fullDiskSrv.id)
+
+  // models.pick: all limited -> owner:false, cause:"limit"; free alternative -> owner:true, cause:"owner"
+  modelsMod.spent("a/m:medium", "rate limit resets in 30m")
+  const pLim = modelsMod.pick(p, "party")
+  need("wait" in pLim && pLim.cause === "limit" && pLim.owner === false, `all-limited pick must be owner:false, cause:limit: ${JSON.stringify(pLim)}`)
+  const pWithAlt: Project = { ...p, fallback: "ask", allowed: { party: ["a/m2:medium"] } }
+  const pChoice = modelsMod.pick(pWithAlt, "party")
+  need("wait" in pChoice && pChoice.cause === "owner" && pChoice.owner === true && !!pChoice.wants,
+    `free-alternative pick must be owner:true, cause:owner: ${JSON.stringify(pChoice)}`)
+  modelsMod.clearLimits()
+}
+
+for (const rel of ["../../src/waits.ts", "../../src/ask.ts", "../../src/decide.ts"]) {
+  need(existsSync(join(import.meta.dir, rel)), `Required wait/question module is missing: ${rel}`)
+}
+const askMod = await import("../../src/ask.ts")
+const decideMod = await import("../../src/decide.ts")
+const waitsMod = await import("../../src/waits.ts")
+
+// --- 2. Sentences in src/status.ts: single waits, grouped waits, behind waits, rent waits, cleanup ---
 {
   const rentCases: [string, string | undefined, { owner?: boolean; halted?: boolean; rentOn?: boolean }][] = [
     ["rent off", undefined, { rentOn: false }],
@@ -170,7 +215,7 @@ const pOnlyNone: Project = store.save("project", {
   checkPlain(statusMod.waitLine(qDown, []), "waitLine(server:down)", 160)
 }
 
-// --- 2. needsYou, openNeeds, pickServer, place, gitWait, and models.pick agreement ---
+// --- 2b. needsYou & openNeeds agreement for renting off ---
 {
   const currentNeeds = () => needsMod.openNeeds({
     quests: store.all("quest"),
@@ -180,43 +225,6 @@ const pOnlyNone: Project = store.save("project", {
     users: store.all("user"),
     settings: store.get("settings", "main"),
   })
-
-  // gitWait: no allowed server -> owner; offline own server -> room; auth -> owner; transient git -> git
-  const gwNoSrv = questsMod.gitWait("This project allows no server that is on.")
-  eq(gwNoSrv.cause, "owner", "gitWait no allowed server cause")
-  eq(gwNoSrv.owner, true, "gitWait no allowed server owner")
-  const gwOff = questsMod.gitWait("No own server that this workspace may use answers.")
-  eq(gwOff.cause, "room", "gitWait offline own server cause")
-  eq(gwOff.wait, "No server answers.", "gitWait offline own server text")
-  const gwGit = questsMod.gitWait("Could not resolve host")
-  eq(gwGit.cause, "git", "gitWait transient git cause")
-  eq(gwGit.owner, undefined, "gitWait transient git not owner")
-
-  // pickServer in proving.ts: no allowed server -> cause "owner", owner: true; full disk -> cause "owner", owner: true
-  const prNoSrv = await provingMod.prove(pOnlyNone, { commit: "a".repeat(40), wants: [{ run: "true" }] })
-  need("wait" in prNoSrv && prNoSrv.cause === "owner" && prNoSrv.owner === true,
-    `pickServer no allowed server must be owner:true: ${JSON.stringify(prNoSrv)}`)
-
-  const fullDiskSrv: Server = store.save("server", {
-    id: "srv-disk", ssh: null, on: true,
-    load: { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 16, totalGb: 32, diskGb: 1 },
-  })
-  const prDisk = await provingMod.prove(p, { commit: "a".repeat(40), wants: [{ run: "true" }] })
-  need("wait" in prDisk && prDisk.cause === "owner" && prDisk.owner === true,
-    `pickServer full disk must be owner:true: ${JSON.stringify(prDisk)}`)
-  const plDisk = serversMod.place(p)
-  need("full" in plDisk && plDisk.cause === "owner", `place full disk must be cause owner: ${JSON.stringify(plDisk)}`)
-  store.remove("server", fullDiskSrv.id)
-
-  // models.pick: all limited -> owner:false, cause:"limit"; free alternative -> owner:true, cause:"owner"
-  modelsMod.spent("a/m:medium", "rate limit resets in 30m")
-  const pLim = modelsMod.pick(p, "party")
-  need("wait" in pLim && pLim.cause === "limit" && pLim.owner === false, `all-limited pick must be owner:false, cause:limit: ${JSON.stringify(pLim)}`)
-  const pWithAlt: Project = { ...p, fallback: "ask", allowed: { party: ["a/m2:medium"] } }
-  const pChoice = modelsMod.pick(pWithAlt, "party")
-  need("wait" in pChoice && pChoice.cause === "owner" && pChoice.owner === true && !!pChoice.wants,
-    `free-alternative pick must be owner:true, cause:owner: ${JSON.stringify(pChoice)}`)
-  modelsMod.clearLimits()
 
   // Renting off while quest needs an asleep rented server -> cause:"owner", needsYou:true, 1 owner need, asks:true immediately
   store.save("server", {
