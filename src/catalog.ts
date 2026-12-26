@@ -6,6 +6,7 @@ import {
   defaultOptionId,
   extractLevelOption,
   humanName,
+  isFlash,
   makerOf,
   modelRouteAllowed,
   OPEN_CODE_CHOICE,
@@ -598,7 +599,7 @@ export function modelList(now = Date.now()): ModelList {
           byKey.set(m.key, {
             key: m.key,
             provider: prov.id,
-            name: m.name,
+            name: isFlash(m.key) ? "DeepSeek V4.1 Flash" : m.name,
             maker: m.maker,
             levels: [...m.levels],
             level: m.level,

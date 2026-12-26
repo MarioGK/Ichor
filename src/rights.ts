@@ -12,7 +12,7 @@ const member = <const O extends "project" | "quest" | "leader" | "server">(of: O
 /** What of a God's settings a member may change. Not here, so only for the owner: the repository and its branch, whether and
  *  where it goes live, the archive, and the words about models: the God reads them as the owner's own, so they could tell it
  *  to do in the owner's name what a member may not. */
-export const SETTINGS = ["name", "rule", "servers", "models", "allowed", "fallback"] as const satisfies readonly (keyof Project)[]
+export const SETTINGS = ["name", "rule", "servers", "models", "voiceDelivery", "allowed", "fallback"] as const satisfies readonly (keyof Project)[]
 
 export const ORDERS = {
   // Talking and looking.

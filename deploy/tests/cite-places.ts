@@ -533,7 +533,7 @@ try {
           await page.eval(`${cards}[${index}].click()`)
         }
         await openCard(0)
-        await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 plan risk jumped and lit up")
+        await page.waitFor(`location.pathname === "/lantern/7/plan" && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 plan risk jumped and lit up")
         const litPlan = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litPlan.includes("wrap long command lines"), `s1 lit plan text mismatch: ${litPlan}`)
 
@@ -551,7 +551,7 @@ try {
 
         // Way back to Proof output -> opens Proof row, loads /media/proofout1, lights up exact output!
         await openCard(2)
-        await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 proof output jumped and lit up")
+        await page.waitFor(`location.pathname === "/lantern/7/proof" && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 proof output jumped and lit up")
         const litProof = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litProof.includes("cite-places-proof-output-7741"), `s1 lit proof mismatch: ${litProof}`)
         await page.eval(`history.back()`)
@@ -559,7 +559,7 @@ try {
 
         // Way back to Goal (long, cut, behind Show all) -> expands Show all and lights up!
         await openCard(1)
-        await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 long goal expanded Show all and lit up")
+        await page.waitFor(`location.pathname === "/lantern/7/asked" && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 long goal expanded Show all and lit up")
         await page.eval(`history.back()`)
         await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s1 Back returned from goal")
 
@@ -613,7 +613,7 @@ try {
         eq(phoneMessage.cites?.[0]?.quest, qDone.id, "s1 phone quest")
         eq(phoneMessage.cites?.[0]?.note, phoneNote, "s1 phone comment")
         await tapVisible(page, card.selector, "s1 phone return to where to look")
-        await page.waitFor(`location.pathname.startsWith("/lantern/8-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 phone lit where to look")
+        await page.waitFor(`location.pathname === "/lantern/8/built" && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 phone lit where to look")
         if (shotsDir) {
           await page.screenshot(join(shotsDir, "cite-places-lit-phone-dark.png"))
           await page.setViewport({ width: 390, height: 844, mobile: true, theme: "light" })
@@ -726,7 +726,7 @@ try {
           const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Review all four Angel findings."));
           msg.querySelectorAll(".cite-card-main")[2].click();
         })()`)
-        await page.waitFor(`location.pathname.startsWith("/lantern/12-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s2 healed finding lit up")
+        await page.waitFor(`location.pathname === "/lantern/12/finding-1" && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s2 healed finding lit up")
         const litHealed = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litHealed.includes("obsidian-healed-101"), `s2 lit healed mismatch: ${litHealed}`)
         await page.eval(`history.back()`)
@@ -887,7 +887,7 @@ try {
         await page.reload()
         await page.waitFor(`document.querySelector(${JSON.stringify(taskCard)})`, "s3 reloaded after deleting task 3", 20_000)
         await clickVisible(page, taskCard, "s3 open deleted task brief")
-        await page.waitFor(`location.pathname.startsWith("/lantern/19-") && document.querySelector(".cite-gone-banner-line")?.textContent?.trim() === ${JSON.stringify(GONE_OR_CHANGED_LINE)}`, "s3 deleted task showed gone banner on quest page")
+        await page.waitFor(`location.pathname === "/lantern/19/task/q-task-3" && document.querySelector(".cite-gone-banner-line")?.textContent?.trim() === ${JSON.stringify(GONE_OR_CHANGED_LINE)}`, "s3 deleted task showed gone banner on quest page")
         need((await page.eval<string>(`document.querySelector(".cite-gone-banner-text")?.textContent || ""`)).includes("copper-brief-701"), "s3 gone banner kept task passage")
 
         // 3e. Phone 390px touch on task summary/reasons (re-seed task 3 first)
@@ -1238,7 +1238,7 @@ try {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
           item.querySelectorAll(".cite-card-main")[2].click();
         })()`)
-        await page.waitFor(`location.pathname.startsWith("/lantern/31-") && location.pathname.endsWith("/agent/thr-ag-1")`, "s5 jumped to agent page")
+        await page.waitFor(`location.pathname === "/lantern/31/agent/thr-ag-1"`, "s5 jumped to agent page")
         await page.waitFor(`document.body.innerText.includes("TAIL_PART_MARKER_912_IN_PART_TWO") && (Boolean(document.querySelector('[data-cite-lit], [data-flash]')) || Boolean(window.CSS?.highlights?.get("ichor-cite")?.size))`, "s5 auto-loaded part 2 and lit passage", 10_000)
 
         // 5d. Way back to God's turn: lights up passage
@@ -1541,7 +1541,7 @@ try {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]');
           item.querySelectorAll(".cite-card-main")[2].click();
         })()`)
-        await page.waitFor(`location.pathname.startsWith("/lantern/37-") && location.pathname.includes("/changes/quest/src/calc.ts")`, "s6 jumped to changes file")
+        await page.waitFor(`location.pathname === "/lantern/37/changes/quest/src/calc.ts"`, "s6 jumped to changes file")
         await page.waitFor(`(() => {
           const litPart = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-lit="true"]');
           const sr = litPart?.querySelector("diffs-container")?.shadowRoot;

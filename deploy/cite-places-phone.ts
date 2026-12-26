@@ -135,7 +135,7 @@ export function checkTranscript(cite: Cite, turn: number | undefined, text: stri
 
 async function checkDestination(page: BrowserPage, turn: number | undefined, text: string) {
   const route = turn === undefined
-    ? 'location.pathname.startsWith("/lantern/31-") && location.pathname.endsWith("/agent/thr-ag-1")'
+    ? 'location.pathname === "/lantern/31/agent/thr-ag-1"'
     : `location.pathname === "/lantern/god/${turn}"`
   await page.waitFor(`${route} && [...(CSS.highlights.get("ichor-cite") ?? [])].some(r =>
     r.startContainer.isConnected && r.toString() === ${JSON.stringify(text)})`, `s5 returned to ${text}`)

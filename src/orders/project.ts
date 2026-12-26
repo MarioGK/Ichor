@@ -1,4 +1,6 @@
 /** Orders about a workspace. */
+import { strictObject } from "valibot"
+import { splitModel } from "../model-words.ts"
 import type { Orders } from "../orders.ts"
 import { checkAngelModels } from "../angel-model.ts"
 import { renamed } from "../address.ts"
@@ -10,11 +12,28 @@ import { hide } from "../secret.ts"
 import { worker, workerName } from "../server-role.ts"
 import { all, get, save, newId } from "../store.ts"
 import type { Project } from "../types.ts"
-import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, workspace } from "../asked.ts"
+import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, workspace, parse, vId, vModel, vOne } from "../asked.ts"
+
+const voiceEdit = strictObject({
+  id: vId,
+  voiceDelivery: strictObject({ model: vModel, mode: vOne(["automatic", "transcript"]) }),
+})
 
 export function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)
   const change: Partial<Project> = {}
+  if (Object.hasOwn(x, "voiceDelivery")) {
+    if (!old) return no("There is no such workspace.")
+    const { voiceDelivery } = parse(voiceEdit, x)
+    const { key } = splitModel(voiceDelivery.model)
+    if (key.split("/").some(part => !/[a-z0-9]/i.test(part) || ["__proto__", "constructor", "prototype"].includes(part)))
+      return no("That model route is invalid.")
+    if (voiceDelivery.mode === "transcript") change.voiceDelivery = { ...old.voiceDelivery, [key]: voiceDelivery.mode }
+    else if (old.voiceDelivery) {
+      change.voiceDelivery = { ...old.voiceDelivery }
+      delete change.voiceDelivery[key]
+    }
+  }
   if (x.url !== undefined) change.url = match(x.url, /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/, "Give the address of a Git repository.")
   if (x.name !== undefined) change.name = line(x.name, 80)
   if (x.branch !== undefined) change.branch = match(x.branch, /^(?!-)(?!.*\.\.)[\w./-]{1,200}$/, "That is no branch name.")
