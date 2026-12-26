@@ -79,6 +79,8 @@ export type Past = {
   n: number
   title: string
   state: QuestState
+  /** It was live and the owner took it back. */
+  takenBack?: true
   at: number
   ended?: number
   minutes: number
@@ -635,6 +637,7 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
     n: q.n,
     title: q.title,
     state: q.state,
+    ...(q.state === "stopped" && q.undo && { takenBack: true as const }),
     at: q.at,
     ...(q.ended !== undefined && { ended: q.ended }),
     minutes,
@@ -669,7 +672,7 @@ function summarize(slice: Past[]): Summary | null {
   return {
     count: slice.length,
     delivered: slice.filter(q => q.state === "delivered").length,
-    stopped: slice.filter(q => q.state === "stopped").length,
+    stopped: slice.filter(q => q.state === "stopped" && !q.takenBack).length,
     medianMinutes: median(slice.map(q => q.minutes)),
     parts,
     again,
