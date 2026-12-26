@@ -30,6 +30,7 @@ const contrast = [
   { what: "Gold label on gold bulkhead", ink: "#f2b632", ground: "#1b1507" },
   { what: "Void ink on gold action button", ink: "#050608", ground: "#f2b632" },
   { what: "Arterial crimson on plate", ink: "#ff5c6c", ground: "#0d0f14" },
+  { what: "Arterial crimson on elevated plate", ink: "#ff5c6c", ground: "#141820" },
   { what: "Fault vermilion on fault well", ink: "#ff7a59", ground: "#1f0e0a" },
   { what: "Proof & low-cost ink on well", ink: "#6ee7b7", ground: "#0c1b15" },
   { what: "Primary ink on arterial button", ink: "#f2f5fa", ground: "#b81124" },

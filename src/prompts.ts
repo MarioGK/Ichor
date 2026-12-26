@@ -297,15 +297,18 @@ export const askCut = (big: Pick<TooBig, "reasons">) =>
 export const badSplit = (problems: string[]) =>
   `Your cut cannot be used:\n${problems.map(l => `- ${l}`).join("\n")}\n\nFix these and send the cut again in the same JSON block as before:\n${SPLIT_JSON}`
 
-export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string; godNote?: string; on?: Quest[]; siblings?: readonly CampaignSibling[]; canCut?: boolean }) => {
+/** On 25 December 2026 two Leaders after each other built a large project three times and ran its whole test suite, for half an hour. */
+const NEVER_TRY = "Never build, start or test anything, not even in a copy: reading is enough, and Ichor compiles and tests everything after it is written. What you cannot be sure of goes into \"risks\". The plan is there within 5 minutes."
+
+export const leader = (p: Project, q: Quest, x: { earlier?: string; brief: string; tavern: string; files: string; remembered?: string; godNote?: string; on?: Quest[]; siblings?: readonly CampaignSibling[]; canCut?: boolean }) => {
   const allowCut = x.canCut ?? canCut(q)
-  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push.
+  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push. ${NEVER_TRY}
 
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("The God says:", x.godNote)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("The God says:", x.godNote)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Plan so that the quest is live within 60 minutes of being posted: 5 for the plan, about 15 of writing, then test, Angel, repair.
@@ -316,6 +319,7 @@ ${json(PLAN_JSON)}`
 }
 
 export const replan = (p: Project, q: Quest, x: {
+  earlier?: string
   brief: string; tavern: string; files: string; remembered?: string; godNote?: string; questBranch: string
   done: Task[]; failed: Task[]; left: Task[]; startAt: number; siblings?: readonly CampaignSibling[]
 }) => {
@@ -331,8 +335,8 @@ export const replan = (p: Project, q: Quest, x: {
     return `${t.n}. ${t.title}${branch}${brief}${doneMeans}\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
-  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push.
-${part("Advice from the God (follow this first):", q.advice)}${part("The God says:", x.godNote)}
+  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push. ${NEVER_TRY}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}
 
 Quest: ${q.title}
@@ -438,7 +442,7 @@ ${t.why ?? t.brief}
 ${part("Files changed so far:", bullets(t.files?.slice(0, 40)))}${part("Added:", bullets(x.added))}${part("Files:", x.files)}
 First: git fetch origin && git merge origin/${x.questBranch}. Then repair the cause with the smallest change. Others repair the other faults at the same moment, so touch only what this needs. Still only write: install, compile and run nothing; think it through to the end instead, because Ichor tests all repairs together, once.${x.byAngel ? `
 Where a test could have shown it, write that test too and name it in "proof" with before:true; then the Angel tries it again.` : `
-${FEATURE_OR_TEST} When only the command of the plan is wrong, change nothing and answer done:false with the right command in "summary".`}
+${FEATURE_OR_TEST} When only the command itself is wrong (it misses a step, such as building what it needs), change no file and answer done:true with "commands":[{"was":"the failing command, word for word","use":"the right one","why":""}] in your JSON. It must still prove the same; Ichor runs it at once and the Angel sees the change.`}
 Commit, push: git push -u origin HEAD:${x.branch}. Same JSON block as before.`
 
 export const redo = (why: string, branch: string, added?: string[], files = "", byIchor = false) => `${byIchor ? "Ichor ran the proof itself at your commit and it failed:" : "Check failed:"}
