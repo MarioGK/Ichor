@@ -351,7 +351,9 @@ try {
       const { q, project } = fixture
       const openQuest = async () => {
         await page.eval(`location.hash = "w/${project.id}/quest/${q.id}"`)
-        await page.waitFor(`!!document.querySelector('.gq-node[data-task-id="${project.id}-${replacement.id}"]')`, { label: q.id })
+        await page.waitFor(`!!document.querySelector('.gq-col-battle .gq-fold-head') && !!document.querySelector('.gq-node[data-task-id="${project.id}-${replacement.id}"]')`, { label: q.id })
+        await page.eval(`(() => { const d = document.querySelector(".gq-col-battle .gq-fold"); if (d && !d.open) d.querySelector(".gq-fold-head").click() })()`)
+        await page.waitFor(`!!document.querySelector(".gq-col-battle .gq-fold")?.open`, { label: `${q.id} parts open` })
       }
       await openQuest()
       for (const t of [modelOnly, runOnly, replacement]) {

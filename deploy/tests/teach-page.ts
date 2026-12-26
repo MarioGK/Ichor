@@ -36,7 +36,7 @@ const shown = (page: Page) => page.waitFor(`!!document.querySelector(".tc-card")
 const card = (id: string) => `[data-rule="${id}"]`
 const nameOf = (page: Page, id: string) => page.eval<string>(`document.querySelector(${q(`${card(id)} .tc-title b`)}).innerText`)
 /** A button by its words or its name, inside a part of the page. */
-const button = (words: string, inside = "body") => `[...document.querySelectorAll(${q(`${inside} button`)})].find(b => b.ariaLabel === ${q(words)} || b.innerText.trim() === ${q(words)})`
+const button = (words: string, inside = "body") => `[...document.querySelectorAll(${q(`${inside} button`)})].find(b => b.ariaLabel === ${q(words)} || b.textContent.trim() === ${q(words)})`
 
 /** How one reaches and uses the page: only with touch, or only with the keyboard. */
 type Way = { press(page: Page, element: string): Promise<void>; write(page: Page, element: string, words: string): Promise<void> }
