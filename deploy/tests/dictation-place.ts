@@ -315,15 +315,12 @@ async function sends(page: Page, db: Database) {
         const end = Date.now() + 5000
         while (requests === before && Date.now() < end) await Bun.sleep(40)
         need(requests > before, "No speech request after Stop or Send")
+        await page.waitFor(`${state} === "ending"`, { label: "finishing while speech is delayed" })
         if (mode === "slow") {
+          // Beyond the former 8s and 10s deadlines, within the 20s speech timeout.
           await Bun.sleep(12_000)
           unchanged()
           need(requests === before + 1, "Send started another transcription while the first was pending")
-        }
-        await page.waitFor(`${state} === "ending"`, { label: "finishing while speech is delayed" })
-        if (mode === "slow") {
-          // Keep the response in flight beyond both former deadlines (8 and 10 seconds).
-          await Bun.sleep(12_000)
           need(await page.eval(`${state} === "ending" && ${field}.value === ${JSON.stringify(text)}`),
             "Send did not keep the draft while waiting for the last words")
         }
