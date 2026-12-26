@@ -7,6 +7,7 @@ import { hide } from "../secret.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { AgentRun, Leader, Message, Project, Quest, Role, Run, Task } from "../types.ts"
 import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
+import { useKeptText } from "./kept-text.ts"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
 import { useVoice } from "./voice/take.ts"
 import { Markdown } from "./markdown.tsx"
@@ -375,7 +376,7 @@ export function Orders({
 }) {
   const live = useLive()
   const [write, setWrite] = useState<"change" | "add">()
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useKeptText(`quest ${q.id}`)
   const [pending, setPending] = useState<string[]>([])
   useEffect(() => { setPending([]) }, [q.id])
   const draftRef = useRef("")
