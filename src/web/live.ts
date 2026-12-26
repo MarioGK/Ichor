@@ -520,16 +520,43 @@ function open() {
     onClose()
     unanswered()
     dropAsked()
-    set({ state: "closed" })
+    clearTimeout(again); again = undefined
+    const schedule = () => {
+      if (ws !== socket || again) return
+      again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
+    }
+    const cur = useLiveStore.getState()
+    const holdGate = !cur.seen && (cur.state === "opening" || cur.state === "locked" || cur.state === "nogod")
+    if (!holdGate) set({ state: "closed" })
     void fetch("/live").then(r => {
-      if (ws === socket && (r.status === 401 || r.status === 403)) set({ state: r.status === 401 ? "locked" : "nogod" })
-    }).catch(() => {})
-    clearTimeout(again)
-    again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
+      if (ws !== socket) return
+      if (r.status === 401 || r.status === 403) {
+        set({ state: r.status === 401 ? "locked" : "nogod" })
+        return
+      }
+      if (holdGate) set({ state: "closed" })
+      schedule()
+    }).catch(() => {
+      if (ws !== socket) return
+      if (holdGate) set({ state: "closed" })
+      schedule()
+    })
   }
   socket.onclose = lost
 }
-const nudge = () => { if (document.hidden) return; if (again) { tries = 0; open() } else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) } else if (Date.now() - begun > 1_000) anew() }
+const nudge = () => {
+  if (document.hidden) return
+  const st = useLiveStore.getState().state
+  if (st === "locked" || st === "nogod") {
+    void fetch("/live").then(r => {
+      if (r.status !== 401 && r.status !== 403) { tries = 0; open() }
+    }).catch(() => {})
+    return
+  }
+  if (again) { tries = 0; open() }
+  else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) }
+  else if (Date.now() - begun > 1_000) anew()
+}
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
   addEventListener("online", nudge)
   document.addEventListener("visibilitychange", nudge)

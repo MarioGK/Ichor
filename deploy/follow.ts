@@ -94,7 +94,7 @@ async function checkout(commit: string, part: string) {
 async function installDeps(part: string, env: Record<string, string>) {
   const hash = lockHash(part)
   if (!hash) {
-    await $`bun install --frozen-lockfile --silent`.cwd(part).env(env)
+    await $`${process.execPath} install --frozen-lockfile --silent`.cwd(part).env(env)
     return
   }
   const depDir = `${depsRoot}/${hash}`, depModules = `${depDir}/node_modules`
@@ -104,7 +104,7 @@ async function installDeps(part: string, env: Record<string, string>) {
     symlinkSync(depModules, `${part}/node_modules`)
     return
   }
-  await $`bun install --frozen-lockfile --silent`.cwd(part).env(env)
+  await $`${process.execPath} install --frozen-lockfile --silent`.cwd(part).env(env)
   if (existsSync(`${part}/node_modules`)) {
     mkdirSync(depDir, { recursive: true })
     const tmpModules = `${depsRoot}/.tmp-${hash}-${process.pid}-${Date.now()}`
@@ -132,9 +132,9 @@ async function get(commit: string) {
   const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp", ICHOR_CACHE: cacheDir, ICHOR_VERSION: commit }
   await installDeps(part, env)
   if (existsSync(`${part}/src/bundle.ts`)) {
-    if ((await $`bun src/bundle.ts`.cwd(part).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not bundle.")
+    if ((await $`${process.execPath} src/bundle.ts`.cwd(part).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not bundle.")
   }
-  if ((await $`bun deploy/starts.ts`.cwd(part).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not start.")
+  if ((await $`${process.execPath} deploy/starts.ts`.cwd(part).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not start.")
   renameSync(part, dir)
 }
 
