@@ -5,19 +5,27 @@ import { quests, scenario, passCheck } from "../trial-kit.ts"
 
 await scenario("campaign: Leader and Angel only judge own part, later addition counts, normal quest keeps same Judge prompt", async c => {
   c.rawAnswers(true)
-  const p = c.project({ name: "CampScope", push: "alone" }, { "norm.txt": "0\n", "alpha.txt": "0\n", "beta.txt": "0\n" })
+  const p = c.project({ name: "CampScope", push: "alone" }, { "norm.txt": "0\n", "alpha.txt": "0\n", "beta.txt": "0\n", "nit.txt": "0\n" })
   const seen = {
     normJudge: "",
     alphaLeader: "", alphaParty: "", alphaJudge: "",
     betaLeader: "", betaJudge: "",
   }
   const wholeWish = "Build alpha widget in alpha.txt AND build beta widget in beta.txt (also mentions builds on quest 1)"
+  // The normal quest's later finding starts its own quest before the campaign.
+  const fileFor = (message: string) => {
+    if (message.includes("Quest: Normal quest\n")) return "norm.txt"
+    if (message.includes("Quest: Alpha widget\n")) return "alpha.txt"
+    if (message.includes("Quest: Beta widget\n")) return "beta.txt"
+    need(message.includes("Quest: Small things left from quest "), `Unexpected quest:\n${message}`)
+    return "nit.txt"
+  }
 
   c.agent(byRole({
     leader: t => {
       if (t.message.includes("Quest: Alpha widget\n")) seen.alphaLeader = t.message
       if (t.message.includes("Quest: Beta widget\n")) seen.betaLeader = t.message
-      const file = t.message.includes("Quest: Normal quest\n") ? "norm.txt" : t.message.includes("Quest: Alpha widget\n") ? "alpha.txt" : "beta.txt"
+      const file = fileFor(t.message)
       return json({
         summary: `Update ${file}`,
         hard: 1,
@@ -32,13 +40,14 @@ await scenario("campaign: Leader and Angel only judge own part, later addition c
     },
     builder: t => {
       if (t.message.includes("Quest: Alpha widget\n")) seen.alphaParty = t.message
-      const file = t.title.includes("norm.txt") ? "norm.txt" : t.title.includes("alpha.txt") ? "alpha.txt" : "beta.txt"
+      const file = fileFor(t.message)
       t.write(file, "done\n")
       t.ship(`Update ${file}`)
       return json({ done: true, result: `Updated ${file}.`, summary: `Updated ${file}.` })
     },
     check: passCheck,
     judge: t => {
+      if (fileFor(t.message) === "nit.txt") return json({ passed: true, built: "Style nit fixed.", evidence: ["P1"], findings: [] })
       if (t.message.includes("Quest: Normal quest\n")) {
         seen.normJudge = t.message
         return json({
