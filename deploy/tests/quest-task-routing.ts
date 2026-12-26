@@ -28,10 +28,14 @@ try {
     { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(strong, "Anthropic"), row(astra, "OpenAI")] },
   ] }))
   const store = await import("../../src/store.ts")
+  // Exercise the shared model policy before loading the newer dispatch helpers.
+  const { spent, clearLimits, pick, limitHit } = await import("../../src/models.ts")
+  assert(!limitHit({ state: "done", text: "The API returned 429.", link: "" }), "Mentioning 429 in a completed answer must keep the selected model")
+  assert(!limitHit({ state: "failed", why: "Connection lost", text: "The API returned 429.", link: "" }))
+  assert(!limitHit({ state: "failed", why: "Server overloaded", text: "", link: "" }))
   const { dispatchTask, readTasks } = await import("../../src/quests.ts")
   const { supportsTask } = await import("../../src/task-dispatch.ts")
   const { readTryOutcome } = await import("../../src/teach-try.ts")
-  const { spent, clearLimits, pick, limitHit } = await import("../../src/models.ts")
   for (const id of ["listed", "unknown", "stale"]) {
     const s = store.save("server", { id, on: true, ssh: null })
     store.show("server", { ...s, load: { online: true, at: now, cores: 8, freeGb: 12, totalGb: 16, diskGb: 100, load1: 0 } })
@@ -79,9 +83,6 @@ try {
   assert("wait" in dispatchTask({ ...p, models: { ...p.models, party: cheap } }, task, q))
   const override = dispatchTask(selected, task, { ...small, own: { party: astra } })
   assert("model" in override && override.model === astra)
-  assert(!limitHit({ state: "done", text: "The API returned 429.", link: "" }))
-  assert(!limitHit({ state: "failed", why: "Connection lost", text: "The API returned 429.", link: "" }))
-  assert(!limitHit({ state: "failed", why: "Server overloaded", text: "", link: "" }))
   const roles = { ...p, allowed: { party: [cheap, astra], leader: [cheap, astra], helper: [cheap, astra], judge: [cheap, astra] } }
   for (const tier of ["party", "leader", "helper", "judge"] as const)
     assert.deepEqual(pick(roles, tier), { model: strong })
