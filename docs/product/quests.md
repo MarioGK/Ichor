@@ -45,4 +45,24 @@ Permanent deletion is separate from **Reject quest** and cannot be undone in Ich
 
 Use **Pause** for a temporary hold, **Stop** to end work and **Start anyway** only after checking a named prerequisite. A question from an agent can occur within a stage. It is separate from plan approval.
 
+## Quest priority and queue order
+
+The owner can set or change a quest’s priority by asking the God in the workspace conversation (for example, marking a new wish as urgent or telling the God to raise or lower an existing quest’s priority). Only verified owner notes in an active workspace can change priority; member messages, unverified notes and archived workspaces cannot.
+
+| Level | When to use it | What happens in the queue |
+| --- | --- | --- |
+| `Critical` | Blocking outage, security issue or urgent owner escalation | Starts before `High`, `Normal` and `Low` eligible quests. |
+| `High` | Important release or time-sensitive work | Starts before `Normal` and `Low` eligible quests. |
+| `Normal` | Default for new and legacy owner quests | Starts after `High` and before `Low`, ordered by age. |
+| `Low` | Nice-to-have work that can wait | Starts last unless protected by long wait time. |
+
+- **Ties and generated work.** Equal-priority eligible quests start oldest first by creation time (`at`), breaking remaining ties by quest number (`n`). Generated leftover quests stay behind personal requests, including protected and `Low` quests.
+- **One-hour starvation protection.** Any eligible quest that has waited over one hour moves ahead of ordinary priority order so lower-priority work cannot starve indefinitely. Ichor measures this wait from `at` before a plan exists (`posted` or `planning` without `ready`) and from `ready` once planned; changing priority resets neither clock.
+- **Overrides and dependencies.** The owner’s **This one first** override stays separate from priority and continues to take precedence over the normal priority queue. Real dependencies (`after` and file-lock or campaign prerequisites) are still honored before starting.
+- **No preemption and parallel capacity.** Changing priority wakes the queue immediately ([record writes](../../src/engine/record.ts)) and persists across restarts, without stopping or preempting work that is already running. Separate workspaces and workers continue to run eligible quests in parallel within shared capacity limits ([queue admission](../../src/line.ts)).
+- **Display and privacy.** Active quest headings and delivered quest views show `Critical`, `High`, `Normal` or `Low` with its reason via [`QuestPriorityLine`](../../src/web/game/quest/priority.tsx). Legacy owner quests without a saved priority show `Normal` with a plain default explanation. Member projections ([`member.ts`](../../src/member.ts)) omit priority fields, and restricted guest or member views neither display private reasons nor invent a `Normal` default.
+- **Failure behavior.** Invalid levels, missing reasons for non-default levels, overlong reasons (over 160 characters), control characters, secrets, or unauthorized notes are ignored by [God priority handling](../../src/god/quest-priority.ts) without changing the stored quest priority or waking the queue.
+
+See the [God priority checks](../../deploy/tests/god-quest-priority.ts), [priority dispatch checks](../../deploy/tests/quest-priority-dispatch.ts) and [quest page browser checks](../../deploy/tests/game-quest.ts).
+
 See [state and controls](../../src/status.ts), [engine orders](../../src/engine/orders.ts), [review validation](../../src/review-only.ts), [campaign guidance](../cut-a-wish.md) and [task routing tests](../../deploy/tests/quest-task-routing.ts).

@@ -1,5 +1,6 @@
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
+import { PRIORITY_RULE } from "./quest-priority.ts"
 import { DELETE_RULE } from "./delete-quest.ts"
 import { decidePromptData, isOwnerTurn } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
@@ -108,7 +109,8 @@ function questEntries(p: Project, member: boolean) {
       const camp = !member && q.campaign?.id
         ? ` [${q.campaign.name} ${q.campaign.order} of ${Math.max(q.campaign.order, campaignTotals.get(q.campaign.id) ?? 1)}]`
         : ""
-      return { n: String(q.n), line: `${q.n}. ${byN.get(q.n)}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
+      const priority = member ? "" : ` [priority ${q.priority ?? "normal"}${q.priorityReason ? " — " + q.priorityReason : ""}]`
+      return { n: String(q.n), line: `${q.n}. ${byN.get(q.n)}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}${priority}` }
     })
   return { hasOpen, open, list }
 }
@@ -293,6 +295,8 @@ export function buildTurn(
 
   const dec = decidePromptData(p, notes, qInfo.hasOpen)
   const noteLines = formatNotes(p, notes, wakeDir)
+  const priorityRule = isOwnerTurn(notes) ? shortHash(PRIORITY_RULE) : prevTold?.priorityRule
+  if (priorityRule !== prevTold?.priorityRule) noteLines.unshift(PRIORITY_RULE)
   if (isOwnerTurn(notes) && notes.some(m => /\bdelete\b/i.test(m.text))) noteLines.unshift(DELETE_RULE)
   const examples = theirs ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
   const near = safe(nearLines(p, notes))
@@ -301,7 +305,7 @@ export function buildTurn(
   if (!prevTold) {
     const chat = chatOf(p, theirs, notes)
     const told: RunTold = {
-      rules, lines,
+      rules, lines, priorityRule,
       abilities: [...possible],
       quests: questMap,
       memory: memMap,
@@ -415,6 +419,7 @@ export function buildTurn(
   const since = isShared(p) ? chatOf(p, theirs, notes, prevTold.chat ?? 0) : undefined
 
   const told: RunTold = {
+    priorityRule,
     rules: newRules ? rules : prevTold.rules,
     lines: newLines ? lines : prevTold.lines,
     abilities: nextAbilities,
