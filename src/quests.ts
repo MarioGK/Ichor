@@ -410,11 +410,21 @@ function mainFrom(q: Kept): MergeFrom {
 
 // --- Threads ---
 
+type Pause = { at: number; runCount?: number; text: string }
+type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; paused?: number; pause?: Pause }
 const sending = new Map<string, Promise<unknown>>()
-const looks = new Map<string, { at: number; look: t3.Look; lost?: number; empty?: number; paused?: number }>()
+const looks = new Map<string, LookEntry>()
 /** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
-export const pauseTiming = { ms: 60_000 }
+export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS }
 export type Seen = t3.Look & { lost?: boolean }
+export type WaitAnswer = {
+  /** Whether `text` holds the asked answer for this role. */
+  answer: (text: string) => boolean
+  /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
+  keep: (r: KeptRun) => boolean
+  /** While true, hold any new question until the quest works again. */
+  paused?: () => boolean
+}
 
 /** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. The God does not `pause`: a person waits for it. */
 export async function patient(r: KeptRun, pause = true): Promise<Seen> {
@@ -428,7 +438,7 @@ export async function patient(r: KeptRun, pause = true): Promise<Seen> {
   const empty = look.state === "done" && !look.text ? last?.empty ?? now : undefined
   const lost = look.state === "unknown" ? last?.lost ?? now : undefined
   const paused = pause && look.state === "done" && look.text && !limitHit(look) && !t3.answer(look.text) ? (last?.look.runCount === look.runCount ? last?.paused : undefined) ?? now : undefined
-  looks.set(r.thread, { at: now, look, lost, empty, paused })
+  looks.set(r.thread, { at: now, look, started: r.started, lost, empty, paused })
   if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
   if (paused && now - paused < pauseTiming.ms) return busy(look)
@@ -439,13 +449,100 @@ export async function patient(r: KeptRun, pause = true): Promise<Seen> {
   return look
 }
 
+/**
+ * Like `patient()`, but a turn that finishes without the asked answer waits a quiet time, asks once in the same thread,
+ * and waits the quiet time again before counting the loss. One clock covers empty and in-between answers alike.
+ */
+export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen> {
+  const now = Date.now()
+  const rawLast = looks.get(r.thread)
+  const last = rawLast?.started === r.started ? rawLast : undefined
+  const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
+  if (sending.has(r.thread)) return busy()
+  if (last && now - last.at < pauseTiming.lookMs && !heard(r)) return busy(last.look)
+  let look: t3.Look
+  try { look = await t3.look(r) } catch (e) { return { state: "failed", text: "", link: r.link, why: message(e), lost: true } }
+  if (sending.has(r.thread)) return busy()
+  const at = Date.now()
+  if (look.state === "unknown") {
+    const lost = last?.lost ?? at
+    looks.set(r.thread, { at, look, started: r.started, lost, pause: last?.pause })
+    return at - lost > LOST_MS
+      ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` }
+      : busy(look)
+  }
+  if (look.state === "failed" || limitHit(look)) {
+    looks.delete(r.thread)
+    return look
+  }
+  const sendingArrived = r.asked?.state === "sending"
+    && r.asked.count !== undefined
+    && look.runCount !== undefined
+    && look.runCount > r.asked.count
+  if (look.state === "busy") {
+    looks.set(r.thread, { at, look, started: r.started })
+    if (sendingArrived) opts.keep({ ...r, asked: { state: "sent", count: r.asked!.count } })
+    return look
+  }
+  let curRun: KeptRun = r
+  if (sendingArrived) {
+    const upgraded: KeptRun = { ...r, asked: { state: "sent", count: r.asked!.count } }
+    if (opts.keep(upgraded)) curRun = upgraded
+  }
+  const sameTurn = curRun.seenCount === undefined || look.runCount === undefined || look.runCount <= curRun.seenCount
+  const staleSeen = sameTurn && !!curRun.seen && hash(look.text) === curRun.seen
+  if (opts.answer(look.text)) {
+    if (staleSeen && at - curRun.started < pauseTiming.ms) {
+      looks.set(r.thread, { at, look, started: r.started })
+      return busy(look)
+    }
+    looks.delete(r.thread)
+    return look
+  }
+  const resumeSend = curRun.asked?.state === "sending"
+  const textHash = look.text ? hash(look.text) : ""
+  const progressed = !!last?.pause && (
+    textHash !== last.pause.text
+    || (look.runCount !== undefined && last.pause.runCount !== undefined && look.runCount > last.pause.runCount)
+  )
+  const pause: Pause = !last?.pause || progressed
+    ? { at, runCount: look.runCount, text: textHash }
+    : { at: last.pause.at, runCount: look.runCount ?? last.pause.runCount, text: textHash }
+  if (!resumeSend && at - pause.at < pauseTiming.ms) {
+    looks.set(r.thread, { at, look, started: r.started, pause })
+    return busy(look)
+  }
+  if (curRun.asked?.state === "sent") {
+    looks.delete(r.thread)
+    return look
+  }
+  if (opts.paused?.()) {
+    looks.set(r.thread, { at, look, started: r.started, pause })
+    return busy(look)
+  }
+  const count = curRun.asked?.count ?? look.runCount
+  const marked: KeptRun = { ...curRun, asked: { state: "sending", count } }
+  if (!opts.keep(marked)) return busy(look)
+  try {
+    await tellRun(marked, () => prompts.askAnswer(), next => {
+      const sent: KeptRun = { ...next, asked: { state: "sent", count } }
+      if (!opts.keep(sent)) void halt(sent)
+    })
+    return busy(look)
+  } catch (e) {
+    console.warn("Could not ask thread for answer:", message(e))
+    looks.delete(r.thread)
+    return look
+  }
+}
+
 /** Writes into a thread that runs or ran, one message after the other. `keep` stores the run before anybody looks again. */
 export function tellRun(r: Run, text: () => Promise<string> | string, keep: (r: KeptRun) => void): Promise<void> {
   const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const before = await t3.look(r)
     await t3.send(r, await text())
     looks.delete(r.thread)
-    keep({ ...r, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined, seenCount: before.runCount } as KeptRun)
+    keep({ ...r, asked: undefined, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined, seenCount: before.runCount } as KeptRun)
   })
   sending.set(r.thread, next)
   return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })
@@ -743,11 +840,11 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
     return writeQuest(base, { ...to("planning"), leader: undefined, absentAsked: undefined, why: undefined })
   }
   if (at === "stuck") {
-    const tasks = tasksOf(q)
+    const tasks = tasksOf(q) as KeptTask[]
     for (const t of tasks) if (t.state !== "done") {
       if (t.run && !t.run.ended) void halt(t.run)
       if (t.check && !t.check.ended) void halt(t.check)
-      save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, base: undefined, proofTarget: undefined, proofs: undefined, proved: undefined, agentProve: undefined, picAsked: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, mergeTries: 0, parked: undefined, run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
+      save("task", { ...t, state: "waiting", tries: 0, tried: undefined, why: undefined, commit: undefined, base: undefined, proofTarget: undefined, proofs: undefined, proved: undefined, agentProve: undefined, picAsked: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, checkTries: 0, checkStarts: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, mergeTries: 0, parked: keptParked(t), run: t.run && over(t.run), check: t.check && over(t.check) } as KeptTask)
     }
     const leftTexts = leftProblems(q)
     if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
@@ -773,6 +870,14 @@ function added(text: string, tasks: Task[]) {
   return lookOnly(tasks)
     ? { ...x, role: "scout" as const, done_means: "The report also answers what was added." }
     : { ...x, role: "builder" as const, done_means: "What was added is there, and the checks of the repository pass.", needsProof: true }
+}
+
+function keptParked(t: KeptTask, parkStuck = false): KeptTask["parked"] {
+  if (t.parked) return t.parked
+  if (t.run?.branch && ((parkStuck && t.state === "stuck") || t.why === "It ended without a result.")) {
+    return { thread: t.run.thread, branch: t.run.branch }
+  }
+  return undefined
 }
 
 export type ReopenOpts = {
@@ -883,9 +988,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   for (const t of openTasks) {
     if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
     if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
-    const parked = opts.parkStuck && t.state === "stuck" && t.run?.branch
-      ? { thread: t.run.thread, branch: t.run.branch }
-      : undefined
+    const parked = keptParked(t, opts.parkStuck)
     const nextBrief = opts.parkStuck && t.state === "stuck" ? withOverride(t.brief) : t.brief
     const nextModel = opts.model?.tier === "party" ? opts.model.model : t.model
     save("task", {
@@ -1185,11 +1288,15 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
 const highestTask = (q: Quest, tasks: Task[]) =>
   Math.max(0, ...tasks.map(t => t.n), ...(q.events ?? []).filter(e => e.what === "begun" || e.what === "done" || e.what === "again").map(e => e.n ?? 0))
 
-function describeTried(tasks: Task[]) {
+function describeTried(tasks: KeptTask[]) {
   return tasks.filter(t => t.state === "stuck").map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
-    const branch = t.run?.branch ? ` (branch ${t.run.branch})` : ""
-    return `Task ${t.n}, ${t.title}${branch}: ${reasons.map((r, i) => `try ${i + 1}: ${r}`).join("; ")}`
+    const refs = [
+      t.run?.branch ? `branch ${t.run.branch}` : "",
+      t.parked ? `parked ${t3.parkedRef(t.parked)}` : "",
+    ].filter(Boolean)
+    const where = refs.length ? ` (${refs.join(", ")})` : ""
+    return `Task ${t.n}, ${t.title}${where}: ${reasons.map((r, i) => `try ${i + 1}: ${r}`).join("; ")}`
   }).join("\n").slice(0, 1_800)
 }
 
@@ -1495,7 +1602,21 @@ fi`
     return late(q, had, r, keepLeader(q))
   }
   const r = q.leader
-  const l = await patient(r)
+  const l = await patientAnswer(r, {
+    answer: text => {
+      const a = t3.answer<Plan>(text)
+      return !!a && ("tasks" in a || "waits" in a)
+    },
+    paused: () => fresh(q)?.state === "paused",
+    keep: next => {
+      if (get("project", q.project)?.archived) return false
+      const cur = fresh(q)
+      const ok = cur?.state === "planning" || (cur?.state === "paused" && cur.before === "planning")
+      if (!ok || !cur?.leader || !unchanged(cur.leader, r)) return false
+      save("quest", { ...cur, leader: next })
+      return true
+    },
+  })
   const now = fresh(q)
   if (get("project", q.project)?.archived || now?.state !== "planning" || !now.leader || !unchanged(now.leader, r)) return
   if (l.state === "busy") {
@@ -2020,6 +2141,13 @@ async function taskStep(questId: string, id: string) {
     if (cur.parked) {
       const m = pickFor(p, "party", q, cur.model)
       if ("wait" in m) return wait(fresh(q), m, id)
+      if (cur.run && cur.parked.thread === cur.run.thread) {
+        const s = serverOf(cur.run)
+        if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
+          await Promise.race([t3.park(s, cur.run).catch(() => {}), Bun.sleep(60_000)])
+        const afterPark = get("task", id) as KeptTask | undefined
+        if (get("project", p.id)?.archived || !afterPark || afterPark.state !== "waiting" || fresh(q)?.state !== "working") return
+      }
       const parkedBranch = `${branch}-parked`
       stepEvent(q, "branch", cur.n)
       const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, PARKED: t3.parkedRef(cur.parked), OLD: cur.parked.branch ?? "" })
@@ -2063,11 +2191,20 @@ async function taskStep(questId: string, id: string) {
   // Phase 2: builder/party is running.
   const r = t.run
   if (!r || r.ended) return void save("task", { ...t, state: "waiting" })
-  const l = await patient(r)
-  const current = () => {
+  const current = (allowSending = false) => {
     const now = get("task", id) as KeptTask | undefined, s = fresh(q)?.state
-    return !get("project", q.project)?.archived && now?.state === "running" && unchanged(now.run, r) && !sending.has(r.thread) && (s === "working" || s === "paused") ? now : undefined
+    return !get("project", q.project)?.archived && now?.state === "running" && unchanged(now.run, r) && (allowSending || !sending.has(r.thread)) && (s === "working" || s === "paused") ? now : undefined
   }
+  const l = await patientAnswer(r, {
+    answer: text => typeof t3.answer<{ done?: unknown }>(text)?.done === "boolean",
+    paused: () => fresh(q)?.state === "paused",
+    keep: next => {
+      const cur = current(true)
+      if (!cur) return false
+      save("task", { ...cur, run: next } as KeptTask)
+      return true
+    },
+  })
   const now = current()
   if (!now) return
   if (l.state === "busy") {
@@ -2098,26 +2235,41 @@ async function taskStep(questId: string, id: string) {
     return
   }
   let saidNo = false
-  /** Merit failure: counts towards TASK_TRIES and starts the next try fresh from the quest branch. */
-  const again = (why: string, cause: FailCause) => {
+  /** Merit failure: counts towards TASK_TRIES. Cause "answer" parks unfinished work; "fault" starts fresh. */
+  const again = async (why: string, cause: FailCause) => {
+    let cur: KeptTask | undefined = now
+    let parked: KeptTask["parked"]
+    if (cause === "answer") {
+      const s = serverOf(r)
+      if (s?.load?.online && (!s.rented || s.rented.state === "awake")) {
+        const res = await Promise.race([
+          t3.park(s, r).catch((e): { ok: false; why: string } => ({ ok: false, why: message(e) })),
+          Bun.sleep(60_000).then(() => ({ ok: false as const, why: "Parking took too long." })),
+        ])
+        if (!res.ok && res.why) why = `${why} (Not parked: ${res.why})`
+      }
+      cur = current()
+      if (!cur) return
+      parked = { thread: r.thread, branch: r.branch }
+    }
     void settle(done)
     taskWaits.delete(id)
-    const tried = [...(now.tried ?? []), clean(why, 10_000)]
+    const tried = [...(cur.tried ?? []), clean(why, 10_000)]
     // Whoever wrote it says that the plan's own command is wrong: only a new plan can change that, so no second try is lost.
-    const state = now.tries < TASK_TRIES && !(now.together && now.tested && saidNo) ? "waiting" : "stuck"
-    save("task", { ...now, run: done, why, tried, state, parked: undefined, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
-    record(q, { what: "again", n: now.n, server: done.server, model: done.model, cause, why })
+    const state = cur.tries < TASK_TRIES && !(cur.together && cur.tested && saidNo) ? "waiting" : "stuck"
+    save("task", { ...cur, run: done, why, tried, state, parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
+    record(q, { what: "again", n: cur.n, server: done.server, model: done.model, cause, why })
   }
   const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown }>(l.text) : undefined
-  if (!a) return again(l.why ?? "It ended without a result.", "answer")
+  if (!a || typeof a.done !== "boolean") return await again(l.why ?? "It ended without a result.", "answer")
   const rawSummary = clean(a.summary, 2_000)
   const full = now.role === "scout" ? clean(a.summary, REPORT_MAX + 1) : ""
   const summary = now.role !== "scout" ? clean(a.summary, 300) : full.length > REPORT_MAX ? `${full.slice(0, REPORT_MAX - REPORT_CUT.length)}${REPORT_CUT}` : full
   const result = clean(a.result, 200) || undefined
   saidNo = a.done !== true
-  if (saidNo) return again(rawSummary || "It said that it is not done.", "fault")
+  if (saidNo) return await again(rawSummary || "It said that it is not done.", "fault")
   if (now.role === "scout") {
-    if (!summary) return again("The scout reported nothing.", "answer")
+    if (!summary) return await again("The scout reported nothing.", "answer")
     void settle(done)
     taskWaits.delete(id)
     save("task", { ...now, state: "done", run: done, summary, result, suggests: suggestions(a.suggests), why: undefined, parked: undefined, retryRun: undefined, retryProof: undefined } as KeptTask)
@@ -2502,9 +2654,20 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     return
   }
   const r = q.judge
-  const l = await patient(r)
+  const l = await patientAnswer(r, {
+    answer: text => typeof t3.answer<{ passed?: unknown }>(text)?.passed === "boolean",
+    paused: () => fresh(q)?.state === "paused",
+    keep: next => {
+      if (get("project", q.project)?.archived) return false
+      const cur = fresh(q)
+      const ok = cur?.state === "judging" || (cur?.state === "paused" && cur.before === "judging")
+      if (!ok || !!cur?.short || !cur.judge || !unchanged(cur.judge, r)) return false
+      save("quest", { ...cur, judge: next })
+      return true
+    },
+  })
   const now = fresh(q)
-  if (get("project", q.project)?.archived || now?.state !== "judging" || !now.judge || !unchanged(now.judge, r)) return
+  if (get("project", q.project)?.archived || now?.state !== "judging" || !!now.short || !now.judge || !unchanged(now.judge, r)) return
   if (l.state === "busy") {
     if (l.link && l.link !== r.link) save("quest", { ...now, judge: { ...now.judge, link: l.link } })
     if (!now.slow?.judge && Date.now() - r.started > HOUR.angel) {

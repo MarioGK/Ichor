@@ -1,6 +1,7 @@
 /** What the agents are told. Short on purpose: they are good models. */
 import { allowedFor } from "./models.ts"
 import { formatProveList } from "./proving.ts"
+import { parkedRef } from "./t3.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 
@@ -295,7 +296,9 @@ export const replan = (p: Project, q: Quest, x: {
   const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
   const failedText = x.failed.map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
-    const branch = t.run?.branch ? ` (origin/${t.run.branch})` : ""
+    const parked = (t as { parked?: { thread: string } }).parked
+    const refs = [t.run?.branch ? `origin/${t.run.branch}` : "", parked ? `parked ${parkedRef(parked)}` : ""].filter(Boolean)
+    const branch = refs.length ? ` (${refs.join(", ")})` : ""
     const brief = t.brief ? `: ${t.brief}` : ""
     const doneMeans = t.done_means ? ` (Done means: ${t.done_means})` : ""
     return `${t.n}. ${t.title}${branch}${brief}${doneMeans}\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
@@ -465,3 +468,6 @@ export const steer = (text: string, files = "") => `The person added this to the
 ${text}
 ${part("Files sent with it:", files)}
 Take it into account where it concerns your work. Then end with the same JSON block as asked before, covering your whole work.`
+
+export const askAnswer = () =>
+  "Your turn ended without the asked answer. If the work is not finished or something of yours is still running, go on and finish it. If it is finished, give the answer in the exact form that was asked, with nothing after it."

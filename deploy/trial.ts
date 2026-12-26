@@ -435,7 +435,13 @@ const god = await import("../src/god.ts")
 const prompts = await import("../src/prompts.ts")
 const quests = await import("../src/quests.ts")
 // An end without an answer counts after a quiet minute; here that is short.
-quests.pauseTiming.ms = 300
+const pauseTiming = (quests as { pauseTiming?: { ms: number; lookMs?: number } }).pauseTiming
+const setPause = (ms: number, lookMs = 40) => {
+  if (!pauseTiming) return
+  pauseTiming.ms = ms
+  if ("lookMs" in pauseTiming) pauseTiming.lookMs = lookMs
+}
+setPause(300, 40)
 const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
@@ -615,6 +621,7 @@ const origPage = going.probe.page
 const origProvingTiming = { ...provingMod.timing }
 const origLiveTiming = { ...quests.liveTiming }
 const origHour = { ...clockMod.HOUR }
+const origPauseTiming = pauseTiming ? { ...pauseTiming } : undefined
 const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
 const origStopTiming = { ...t3.stopTiming }
@@ -737,6 +744,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   Object.assign(provingMod.timing, origProvingTiming)
   Object.assign(quests.liveTiming, origLiveTiming)
   Object.assign(clockMod.HOUR, origHour)
+  setPause(150, 40)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
   Object.assign(t3.stopTiming, origStopTiming)
@@ -806,7 +814,8 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     going.probe.page = origPage
     Object.assign(provingMod.timing, origProvingTiming)
     Object.assign(quests.liveTiming, origLiveTiming)
-  Object.assign(clockMod.HOUR, origHour)
+    Object.assign(clockMod.HOUR, origHour)
+    if (pauseTiming && origPauseTiming) Object.assign(pauseTiming, origPauseTiming)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
     Object.assign(t3.stopTiming, origStopTiming)
@@ -2271,7 +2280,6 @@ try {
     need(proof?.state === "ok" && proof.now?.commit === c.mainCommit(p) && done.commit === c.mainCommit(p), `The last test must be of the very commit on main ${c.mainCommit(p)}, got ${proof?.now?.commit} / ${done.commit}.`)
     const shared = c.mainFile(p, "shared.txt")
     need(shared.includes("from-Q1\n") && shared.includes("from-main\n") && c.mainFile(p, "q1.txt") === "q1\n" && c.mainFile(p, "other.txt") === "1\n", "Both sides must be on main.")
-
   })
 
   await scenario("what breaks together with the newest main never reaches it", async c => {
@@ -3635,7 +3643,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
   await scenario("history records room wait, unreadable builder answer and task merge conflict", async c => {
     const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
-    let t1Try = 0, t2Try = 0
+    let t1FirstThread = "", t2Try = 0
     let questId = ""
 
     // Make all servers full so the quest waits for room first.
@@ -3658,8 +3666,8 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       }),
       builder: async t => {
         if (t.title.includes("Task one")) {
-          t1Try++
-          if (t1Try === 1) return "Sorry, I forgot to include any JSON block."
+          if (!t1FirstThread) t1FirstThread = t.thread
+          if (t.thread === t1FirstThread) return "Sorry, I forgot to include any JSON block."
           t.write("shared.txt", "one\n")
           t.ship("Task one change")
           return json({ done: true, summary: "Wrote one", checks: [{ what: "cat shared.txt", passed: true, saw: "one" }] })
@@ -3667,7 +3675,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         t2Try++
         if (t2Try === 1) {
           // Hold Task 2 until Task 1 is merged & done on the quest branch so Task 2 deterministically conflicts on mergeAndFinish.
-          for (const end = Date.now() + 20_000; Date.now() < end; await Bun.sleep(30)) {
+          for (const end = Date.now() + 90_000; Date.now() < end; await Bun.sleep(30)) {
             if (questId && c.tasks(questId).find(x => x.n === 1)?.state === "done") break
           }
           t.write("shared.txt", "two-conflict\n")
@@ -13156,9 +13164,13 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     {
       const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
       let bLeaderCount = 0
+      const replanThreads = new Set<string>()
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Plan ONLY what is left")) return "unusable replan"
+          if (replanThreads.has(t.thread) || t.message.includes("Plan ONLY what is left")) {
+            replanThreads.add(t.thread)
+            return "unusable replan"
+          }
           if (t.title.includes("Stuck upload A")) {
             return json({
               summary: "Add upload then fail.",
@@ -14158,6 +14170,417 @@ process.exit(0)
     const t1 = c.tasks(q.id)[0]
     need(t1?.state === "done" && t1.proofs?.[0]?.state === "ok" && t1.proofs[0].now?.last === "passed alone",
       `Task proof must record the passing alone retry: ${JSON.stringify(t1?.proofs)}`)
+  })
+
+  await scenario("a pause is no end: builder pauses and goes on by itself", async c => {
+    setPause(8_000, 50)
+    const p = c.project({ push: "alone" })
+    let firstBuilder: { thread: string; branch: string; worktree: string } | undefined
+    c.agent(byRole({
+      leader: json({
+        summary: "Write resumed.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write resumed", brief: "Create resumed.txt", role: "builder", done_means: "resumed.txt says continued", files: ["resumed.txt"], after: [] }],
+        tests: ["resumed.txt says continued"],
+        ask: false,
+      }),
+      builder: t => {
+        if (!firstBuilder) {
+          firstBuilder = { thread: t.thread, branch: t.branch, worktree: t.worktree }
+          // In-between text containing unrelated JSON (no boolean "done"): must wait, not end the try.
+          return 'Inspecting the captured timeline... {"step":1}'
+        }
+        // Fallback if old code lost try 1 and started a second thread, so old code fails fast on assertions.
+        t.write("resumed.txt", "continued\n")
+        t.ship("Fallback try 2")
+        return json({ done: true, summary: "Wrote resumed.txt on fallback try." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["resumed.txt says continued"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Builder pauses and resumes itself", goal: "resumed.txt says continued" })
+    // Wait until taskStep has saved the running builder thread (t3.start has returned) so Phase 2 actually looks at it.
+    await c.waitUntil("first builder running in Phase 2", () => {
+      const t1 = c.tasks(q.id)[0]
+      return !!firstBuilder && t1?.state === "running" && t1.run?.thread === firstBuilder.thread
+    })
+    // Tick for ~2s (well inside pauseTiming.ms = 8s, well above one real t3.look). On old code, try 1 is lost right away.
+    const fb = firstBuilder!
+    for (const end = Date.now() + 2_000; Date.now() < end;) {
+      quests.tick()
+      const t1 = c.tasks(q.id)[0]
+      if (t1?.state !== "running" || t1.run?.thread !== fb.thread) break
+      await Bun.sleep(50)
+    }
+
+    // Now the same thread goes on by itself (new runCount + final JSON answer) without Ichor asking.
+    if (c.tasks(q.id)[0]?.run?.thread === fb.thread && c.tasks(q.id)[0]?.state === "running") {
+      writeFileSync(join(fb.worktree, "resumed.txt"), "continued\n")
+      gitCmd(["add", "-A"], fb.worktree)
+      gitCmd(["commit", "-q", "-m", "Self-continued work"], fb.worktree)
+      gitCmd(["push", "-q", "-u", "origin", `HEAD:${fb.branch}`], fb.worktree)
+      const threadPath = `${t3Home}/threads/${fb.thread}.json`
+      const doc = JSON.parse(readFileSync(threadPath, "utf8"))
+      doc.runCount = (doc.runCount ?? 1) + 1
+      doc.status = "completed"
+      doc.messages = [...(doc.messages ?? []), { role: "assistant", text: json({ done: true, summary: "Finished resumed.txt after self-continuation." }) }]
+      doc.updatedAt = new Date().toISOString()
+      const tmp = `${threadPath}.self.${Math.random().toString(36).slice(2)}`
+      writeFileSync(tmp, JSON.stringify(doc))
+      renameSync(tmp, threadPath)
+    }
+
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const builderTurns = c.turns.filter(t => t.title.includes("[BUILDER]"))
+    const builderThreads = new Set(builderTurns.map(t => t.thread))
+    const t1 = c.tasks(q.id).find(t => t.n === 1)
+    const againEvents = (done.events ?? []).filter(e => e.what === "again")
+    need(builderThreads.size === 1, `Expected 1 builder thread (no lost try), saw ${builderThreads.size}.`)
+    need(builderTurns.length === 1, `Expected no question sent to builder (1 turn total), saw ${builderTurns.length}.`)
+    need(t1?.tries === 1, `Expected tries === 1, saw ${t1?.tries}.`)
+    need(againEvents.length === 0, `Expected no 'again' event, saw ${JSON.stringify(againEvents)}.`)
+    need(c.mainFile(p, "resumed.txt") === "continued\n", "Self-continued work must reach main.")
+  })
+
+  await scenario("a pause is no end: quiet turn answers after one question across all roles", async c => {
+    setPause(150, 40)
+    const p = c.project({ push: "alone" })
+    const askCount = { leader: 0, builder: 0, scout: 0, judge: 0 }
+    let pausedChecked = false, builderPausedThread = ""
+    c.agent(byRole({
+      leader: t => {
+        if (t.turn === 1) return 'Reading repository files... {"files":3}'
+        askCount.leader++
+        need(/turn ended without the asked answer/i.test(t.message), `Leader follow-up must ask for the answer: ${t.message}`)
+        return json({
+          summary: "Build two files and scout them.",
+          hard: 1,
+          tasks: [
+            { n: 1, title: "Write alpha", brief: "Write alpha.txt", role: "builder", done_means: "alpha.txt exists", files: ["alpha.txt"], after: [] },
+            { n: 2, title: "Write beta", brief: "Write beta.txt", role: "builder", done_means: "beta.txt exists", files: ["beta.txt"], after: [] },
+            { n: 3, title: "Inspect output", brief: "Review alpha.txt", role: "scout", done_means: "Report summarizes alpha.txt", files: [], after: [1, 2] },
+          ],
+          tests: ["alpha.txt and beta.txt exist"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Write beta")) {
+          t.write("beta.txt", "beta\n")
+          t.ship("Write beta.txt")
+          return json({ done: true, summary: "Wrote beta.txt" })
+        }
+        if (t.turn === 1) {
+          builderPausedThread = t.thread
+          return "Halfway through alpha.txt..."
+        }
+        askCount.builder++
+        need(/turn ended without the asked answer/i.test(t.message), `Builder follow-up must ask for the answer: ${t.message}`)
+        t.write("alpha.txt", "alpha\n")
+        t.ship("Write alpha.txt")
+        return json({ done: true, summary: "Wrote alpha.txt after question" })
+      },
+      scout: t => {
+        if (t.turn === 1) return "Scanning alpha.txt..."
+        askCount.scout++
+        need(/turn ended without the asked answer/i.test(t.message), `Scout follow-up must ask for the answer: ${t.message}`)
+        return json({ done: true, result: "alpha.txt looks good", summary: "Verified alpha.txt.", suggests: [] })
+      },
+      judge: t => {
+        if (t.turn === 1) return "Testing end-to-end..."
+        askCount.judge++
+        need(/turn ended without the asked answer/i.test(t.message), `Angel follow-up must ask for the answer: ${t.message}`)
+        return json({ passed: true, evidence: ["alpha.txt and beta.txt verified"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Ask once across all roles", goal: "alpha.txt and beta.txt exist" })
+    // Verify that pausing the quest holds the question until resumed.
+    await c.waitUntil("builder paused on turn 1", () => !!builderPausedThread && c.turns.some(t => t.thread === builderPausedThread))
+    c.act(q, "pause")
+    for (let i = 0; i < 8; i++) { quests.tick(); await Bun.sleep(40) }
+    const askedWhilePaused = askCount.builder
+    need(askedWhilePaused === 0, `Paused quest must hold question until resumed, saw ${askedWhilePaused} builder questions while paused.`)
+    pausedChecked = true
+    c.act(q, "resume")
+
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(pausedChecked, "Pause guard check must have run.")
+    need(askCount.leader === 1, `Expected 1 Leader question, saw ${askCount.leader}.`)
+    need(askCount.builder === 1, `Expected 1 builder question, saw ${askCount.builder}.`)
+    need(askCount.scout === 1, `Expected 1 scout question, saw ${askCount.scout}.`)
+    need(askCount.judge === 1, `Expected 1 Angel question, saw ${askCount.judge}.`)
+    const losses = (done.events ?? []).filter(e => e.what === "lost" || e.what === "again")
+    need(losses.length === 0, `Expected no lost try across all roles, saw ${JSON.stringify(losses)}.`)
+    for (const t of c.tasks(q.id)) need(t.tries === 1, `Task ${t.n} expected tries === 1, saw ${t.tries}.`)
+    need(c.mainFile(p, "alpha.txt") === "alpha\n" && c.mainFile(p, "beta.txt") === "beta\n", "Both files must reach main.")
+  })
+
+  const runSilentBuilder = async (c: ScenarioContext, mode: "text" | "empty") => {
+    setPause(120, 40)
+    const p = c.project({ push: "alone" })
+    const file = mode === "text" ? "wip-text.txt" : "wip-empty.txt"
+    let firstThread = "", firstTurns = 0, sawParkedFile = false, sawParkedPrompt = false
+    c.agent(byRole({
+      leader: json({
+        summary: `Write ${file}.`,
+        hard: 1,
+        tasks: [{ n: 1, title: `Write ${file}`, brief: `Create ${file}`, role: "builder", done_means: `${file} has part 1 and part 2`, files: [file], after: [] }],
+        tests: [`${file} has both parts`],
+        ask: false,
+      }),
+      builder: t => {
+        if (!firstThread) firstThread = t.thread
+        if (t.thread === firstThread) {
+          firstTurns++
+          if (t.turn === 1) t.write(file, `part-1-${mode}\n`)
+          return mode === "text" ? "Still running commands, no JSON yet..." : ""
+        }
+        const full = join(t.worktree, file)
+        sawParkedFile = existsSync(full) && readFileSync(full, "utf8") === `part-1-${mode}\n`
+        sawParkedPrompt = /unfinished work/i.test(t.message) && t.message.includes("origin/ichor/q") && t.message.includes("-parked")
+        t.write(file, `${sawParkedFile ? readFileSync(full, "utf8") : ""}part-2-${mode}\n`)
+        t.ship(`Finish ${file}`)
+        return json({ done: true, summary: `Finished ${file}` })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: [`${file} verified`], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: `Silent builder (${mode})`, goal: `${file} has both parts` })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(firstTurns === 2, `${mode}: expected exactly 1 question (2 turns on first thread), saw ${firstTurns}.`)
+    need(done.events?.some(e => e.what === "again" && e.n === 1 && e.cause === "answer"), `${mode}: expected 'again' event with cause='answer'.`)
+    need(sawParkedFile, `${mode}: next try must have uncommitted ${file} from the lost try.`)
+    need(sawParkedPrompt, `${mode}: next try prompt must name the parked branch.`)
+    need(c.mainFile(p, file) === `part-1-${mode}\npart-2-${mode}\n`, `${mode}: combined work must reach main.`)
+  }
+
+  await scenario("a pause is no end: silent builder with in-between text parks uncommitted work for next try", c => runSilentBuilder(c, "text"))
+  await scenario("a pause is no end: silent builder with empty text parks uncommitted work for next try", c => runSilentBuilder(c, "empty"))
+
+  await scenario("a pause is no end: stuck silent builder names parked ref in replan", async c => {
+    setPause(120, 40)
+    const p = c.project({ push: "alone" })
+    let firstRunThread = "", replanMsg = ""
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("Plan ONLY what is left")) {
+          replanMsg = t.message
+          return json({
+            summary: "Finish stuck.txt on replan.",
+            hard: 1,
+            tasks: [{ n: 2, title: "Finish stuck.txt", brief: "Write stuck.txt", role: "builder", done_means: "stuck.txt exists", files: ["stuck.txt"], after: [] }],
+            tests: ["stuck.txt exists"],
+            ask: false,
+          })
+        }
+        return json({
+          summary: "Write stuck.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write stuck.txt", brief: "Write stuck.txt", role: "builder", done_means: "stuck.txt exists", files: ["stuck.txt"], after: [] }],
+          tests: ["stuck.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("[T1]")) {
+          firstRunThread = t.thread
+          if (t.turn === 1) t.write("stuck.txt", "partial\n")
+          return "Still working, never answering..."
+        }
+        t.write("stuck.txt", "done\n")
+        t.ship("Write stuck.txt")
+        return json({ done: true, summary: "Wrote stuck.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["stuck.txt exists"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Replan sees parked ref", goal: "stuck.txt exists" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const expectedRef = t3.parkedRef({ thread: firstRunThread })
+    need(!!done.replanned && done.replanned.includes(expectedRef), `describeTried/replanned must name parked ref ${expectedRef}, got: ${done.replanned}`)
+    need(replanMsg.includes(expectedRef), `Replan prompt must name parked ref ${expectedRef}.`)
+  })
+
+  const runRestartChild = async (questId: string, scriptName: string) => {
+    const childScript = `${root}/${scriptName}.ts`
+    writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
+syncLoads()
+const pt = (quests as { pauseTiming?: { ms: number; lookMs?: number } }).pauseTiming
+if (pt) { pt.ms = 120; if ("lookMs" in pt) pt.lookMs = 40 }
+for (const end = Date.now() + 240_000; Date.now() < end;) {
+  syncLoads()
+  quests.tick()
+  const cur = store.get("quest", ${JSON.stringify(questId)})
+  if (cur?.state === "delivered" && cur.cleaned) process.exit(0)
+  await Bun.sleep(40)
+}
+throw new Error("Restarted child did not deliver quest: " + JSON.stringify(store.get("quest", ${JSON.stringify(questId)})))
+`)
+    // Async spawn so the parent's Bun.serve agentServer stays responsive while the child runs t3 CLI.
+    const proc = Bun.spawn([process.execPath, childScript], {
+      env: { ...process.env },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    need(code === 0, `Restarted child (${scriptName}) failed: ${stderr || stdout}`)
+  }
+
+  await scenario("a pause is no end: restart during wait asks once", async c => {
+    setPause(120_000, 40)
+    const p = c.project({ push: "alone" })
+    let bThread = ""
+    c.agent(byRole({
+      leader: json({ summary: "Write d1.txt.", hard: 1, tasks: [{ n: 1, title: "Write d1", brief: "Write d1.txt", role: "builder", done_means: "d1.txt exists", files: ["d1.txt"], after: [] }], tests: ["d1.txt exists"], ask: false }),
+      builder: t => {
+        bThread = t.thread
+        if (t.turn === 1) return "Waiting on sub-step..."
+        t.write("d1.txt", "ok-d1\n")
+        t.ship("Write d1.txt")
+        return json({ done: true, summary: "Wrote d1.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["d1.txt exists"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Restart during wait", goal: "d1.txt exists" })
+    await c.waitUntil("d1 builder turn 1", () => !!bThread && c.tasks(q.id)[0]?.state === "running")
+    for (let i = 0; i < 3; i++) { quests.tick(); await Bun.sleep(45) }
+    const tBefore = c.tasks(q.id)[0]!
+    need(!(tBefore.run as { asked?: unknown } | undefined)?.asked, "d1 must restart before asked mark is stored.")
+    await runRestartChild(q.id, "restart-d1")
+    c.store.show("quest", { ...c.store.get("quest", q.id)!, state: "delivered", ended: Date.now(), why: undefined, closed: true, cleaned: true })
+    const turns = c.turns.filter(t => t.thread === bThread)
+    need(turns.length === 2, `d1: expected exactly 1 question (2 turns), saw ${turns.length}.`)
+    need(c.mainFile(p, "d1.txt") === "ok-d1\n", "d1.txt must reach main.")
+  })
+
+  await scenario("a pause is no end: restart after mark before send asks once", async c => {
+    setPause(120_000, 40)
+    const p = c.project({ push: "alone" })
+    let bThread = ""
+    c.agent(byRole({
+      leader: json({ summary: "Write d2.txt.", hard: 1, tasks: [{ n: 1, title: "Write d2", brief: "Write d2.txt", role: "builder", done_means: "d2.txt exists", files: ["d2.txt"], after: [] }], tests: ["d2.txt exists"], ask: false }),
+      builder: t => {
+        bThread = t.thread
+        if (t.turn === 1) return "Paused before mark..."
+        t.write("d2.txt", "ok-d2\n")
+        t.ship("Write d2.txt")
+        return json({ done: true, summary: "Wrote d2.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["d2.txt exists"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Restart after mark before send", goal: "d2.txt exists" })
+    await c.waitUntil("d2 builder turn 1", () => !!bThread && c.tasks(q.id)[0]?.state === "running")
+    // Let any tick-queued taskStep microtask read the task before we write the pre-crash mark.
+    await Bun.sleep(20)
+    const tBefore = c.tasks(q.id)[0]!
+    c.store.save("task", { ...tBefore, run: { ...tBefore.run!, asked: { state: "sending", count: 1 } } } as Task)
+    await runRestartChild(q.id, "restart-d2")
+    c.store.show("quest", { ...c.store.get("quest", q.id)!, state: "delivered", ended: Date.now(), why: undefined, closed: true, cleaned: true })
+    const turns = c.turns.filter(t => t.thread === bThread)
+    need(turns.length === 2, `d2: expected exactly 1 question (2 turns), saw ${turns.length}.`)
+    need(c.mainFile(p, "d2.txt") === "ok-d2\n", "d2.txt must reach main.")
+  })
+
+  await scenario("a pause is no end: restart after send before store asks once", async c => {
+    setPause(120_000, 40)
+    const askPrompt = (prompts as { askAnswer?: () => string }).askAnswer?.() ?? "Your turn ended without the asked answer."
+    const p = c.project({ push: "alone" })
+    let firstThread = ""
+    c.agent(byRole({
+      leader: json({ summary: "Write d3.txt.", hard: 1, tasks: [{ n: 1, title: "Write d3", brief: "Write d3.txt", role: "builder", done_means: "d3.txt exists", files: ["d3.txt"], after: [] }], tests: ["d3.txt exists"], ask: false }),
+      builder: t => {
+        if (!firstThread) firstThread = t.thread
+        if (t.thread === firstThread) return t.turn === 1 ? "Paused before crash..." : "Still no JSON after question."
+        t.write("d3.txt", "ok-d3\n")
+        t.ship("Write d3.txt")
+        return json({ done: true, summary: "Wrote d3.txt on try 2" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["d3.txt exists"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Restart after send before store", goal: "d3.txt exists" })
+    await c.waitUntil("d3 builder turn 1", () => !!firstThread && c.tasks(q.id)[0]?.state === "running")
+    // Let any tick-queued taskStep microtask read the task before we write the pre-crash mark.
+    await Bun.sleep(20)
+    const tBefore = c.tasks(q.id)[0]!
+    // Persist "sending" with count 1, then send directly to T3 (advancing runCount to 2) without storing "sent".
+    c.store.save("task", { ...tBefore, run: { ...tBefore.run!, asked: { state: "sending", count: 1 } } } as Task)
+    await t3.send(tBefore.run!, askPrompt)
+    await runRestartChild(q.id, "restart-d3")
+    c.store.show("quest", { ...c.store.get("quest", q.id)!, state: "delivered", ended: Date.now(), why: undefined, closed: true, cleaned: true })
+    const firstTurns = c.turns.filter(t => t.thread === firstThread)
+    need(firstTurns.length === 2, `d3: child must not send a 2nd question after restart (expected 2 turns on thread 1, saw ${firstTurns.length}): ${JSON.stringify(firstTurns.map(t => ({ turn: t.turn, msg: t.message.slice(0, 80) })))}`)
+    need(c.mainFile(p, "d3.txt") === "ok-d3\n", "d3.txt must reach main.")
+  })
+
+  await scenario("a pause is no end: stuck task without parked ref picks up uncommitted file on Try again", async c => {
+    setPause(15_000, 40)
+    const p = c.project({ push: "alone" })
+    let firstThread = "", firstWorktree = "", sawLegacyFile = false, sawParkedPrompt = false
+    c.agent(byRole({
+      leader: json({
+        summary: "Write legacy.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write legacy", brief: "Create legacy.txt", role: "builder", done_means: "legacy.txt has both lines", files: ["legacy.txt"], after: [] }],
+        tests: ["legacy.txt has both lines"],
+        ask: false,
+      }),
+      builder: t => {
+        if (!firstThread) {
+          firstThread = t.thread
+          firstWorktree = t.worktree
+          t.write("legacy.txt", "left-in-folder\n")
+          return "Halfway done..."
+        }
+        const full = join(t.worktree, "legacy.txt")
+        sawLegacyFile = existsSync(full) && readFileSync(full, "utf8") === "left-in-folder\n"
+        sawParkedPrompt = /unfinished work/i.test(t.message) && t.message.includes("-parked")
+        t.write("legacy.txt", `${sawLegacyFile ? readFileSync(full, "utf8") : ""}picked-up\n`)
+        t.ship("Finish legacy.txt")
+        return json({ done: true, summary: "Finished legacy.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["legacy.txt verified"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Legacy stuck task pickup", goal: "legacy.txt has both lines" })
+    await c.waitUntil("builder folder created", () => !!firstThread && !!c.tasks(q.id)[0]?.run?.branch)
+    const t1 = c.tasks(q.id)[0]!
+    const qCur = c.store.get("quest", q.id)!
+    // Put task & quest into pre-repair stuck state: no parked field, no parked ref on origin, uncommitted file still in folder.
+    c.store.save("task", {
+      ...t1,
+      state: "stuck",
+      why: "It ended without a result.",
+      tries: 2,
+      tried: ["It ended without a result."],
+      parked: undefined,
+      run: { ...t1.run!, ended: Date.now() },
+    } as Task)
+    c.store.save("quest", { ...qCur, state: "stuck", why: "Both plans failed.", replanned: "Previous plan" } as Kept)
+    const parkedBefore = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", t3.parkedRef({ thread: firstThread })]).trim()
+    need(!parkedBefore, `Precondition failed: parked ref already existed: ${parkedBefore}`)
+    need(existsSync(join(firstWorktree, "legacy.txt")), "Precondition failed: uncommitted file must exist in worktree.")
+
+    setPause(150, 40)
+    c.act(c.store.get("quest", q.id)!, "again")
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(sawLegacyFile, "Try again must park and give the next try the uncommitted file from the stuck folder.")
+    need(sawParkedPrompt, "Try again builder prompt must name the parked branch.")
+    need(done.state === "delivered" && c.mainFile(p, "legacy.txt") === "left-in-folder\npicked-up\n", "Combined legacy work must reach main.")
   })
 } finally {
   cleanup()
