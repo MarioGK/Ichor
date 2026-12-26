@@ -168,7 +168,7 @@ function App() {
   const place = !guest ? parsePlace(rawHash) : undefined
   const asks = useOpenNeeds(live).length
   // An address that names a God that is not there says so, instead of showing another one.
-  const missing = live.seen && route.at === "w" && !!route.id && !project
+  const missing = live.seen && route.at === "w" && !!route.id && !project && !guest
   const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
     route, seen: live.seen, guest, member, project, lastViews,
     world: live.project.filter(p => !p.archived).length > 1,
