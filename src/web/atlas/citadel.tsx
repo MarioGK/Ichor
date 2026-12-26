@@ -46,7 +46,6 @@ type PlaceLayout = WorldLayout["citadel"] | WorldLayout["cities"][number]
 export function PlaceBody({ layout, damaged }: { layout: PlaceLayout; damaged?: boolean }) {
   const { body, border, font, lineH, rowGap } = layout
   const citadel = "captionLines" in layout
-  const lines = citadel ? layout.captionLines : layout.nameLines
   return (
     <span
       className={citadel ? "atlas-citadel-body" : "atlas-city-body"}
@@ -57,14 +56,18 @@ export function PlaceBody({ layout, damaged }: { layout: PlaceLayout; damaged?: 
         gap: `${rowGap}px`,
       }}
     >
-      <span
-        className={citadel ? "atlas-citadel-caption" : "atlas-city-name"}
-        data-damaged={damaged || undefined}
-      >
-        {lines.map((line, i) => (
+      <span className={citadel ? "atlas-citadel-name" : "atlas-city-name"}>
+        {layout.nameLines.map((line, i) => (
           <span key={i} className={citadel ? "atlas-citadel-line" : "atlas-city-line"}>{line}</span>
         ))}
       </span>
+      {citadel && (
+        <span className="atlas-citadel-caption" data-damaged={damaged || undefined}>
+          {layout.captionLines.map((line, i) => (
+            <span key={i} className="atlas-citadel-line">{line}</span>
+          ))}
+        </span>
+      )}
       <PlaceNumbers layout={layout} />
     </span>
   )
@@ -91,7 +94,6 @@ function PlaceNumbers({ layout }: { layout: PlaceLayout }) {
 }
 
 export type CitadelProps = {
-  name: string
   place: CitadelPlace
   layout: WorldLayout["citadel"]
   selected: boolean
@@ -100,7 +102,6 @@ export type CitadelProps = {
 }
 
 export const Citadel = memo(function Citadel({
-  name,
   place,
   layout,
   selected,
@@ -131,7 +132,7 @@ export const Citadel = memo(function Citadel({
 
   const summary = stuckCount > 0 ? `${live} delivered, ${stuckCount} stuck` : `${live} delivered, nothing stuck`
   const words = placeWords(place).trim()
-  const ariaLabel = words ? `${name} Citadel. ${summary}. ${words}` : `${name} Citadel. ${summary}.`
+  const ariaLabel = words ? `${place.name}. ${summary}. ${words}` : `${place.name}. ${summary}.`
 
   return (
     <button
