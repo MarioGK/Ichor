@@ -142,6 +142,18 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/quick-answer.ts",
   "src/voice-results.ts",
   "src/words.ts",
+  // Views that construct or dispatch release actions on the owner’s behalf.
+  "src/web/game/board.tsx",
+  "src/web/game/quest.tsx",
+  "src/web/game/golive.tsx",
+  "src/web/game/chat.tsx",
+  "src/web/game/glance.ts",
+  "src/web/game/search.tsx",
+  "src/web/game/world.tsx",
+  "src/web/quest.tsx",
+  "src/web/atlas/index.tsx",
+  "src/web/atlas/needs.tsx",
+  "src/web/atlas/sheet.tsx",
   // Controls that can discard saved work, change access, handle keys, or start paid servers.
   "src/web/add.tsx",
   "src/web/add-branch.ts",

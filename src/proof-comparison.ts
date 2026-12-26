@@ -5,6 +5,13 @@
  * No store, server, or filesystem imports.
  */
 import { proveKey, required, type ProofScope } from "./proof-scope.ts"
+import {
+  cleanTrialDeployPath,
+  isTrialRunnerPath,
+  isTrialScenarioFile,
+  mergeTrialManifestFiles,
+  resolveTrialHelperDeps,
+} from "./proof-trial-helpers.ts"
 import type { Proof, ProofRun, Prove, Task } from "./types.ts"
 
 export { proveKey }
@@ -19,7 +26,6 @@ export const checksAll = (run: string) =>
 const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
 const SCENARIO_LINE = /^\s*await scenario\("([^"]+)"/
 const TRIAL_ENTRY_PATH = /^(?:\.\/)?deploy\/trial\.ts$/
-const TRIAL_SCENARIO_FILE = /^deploy\/trials\/[^/]+\.ts$/
 
 function splitShellWords(cmd: string): string[] | undefined {
   const words: string[] = []
@@ -101,21 +107,24 @@ export function readScenarioName(line: string): string | undefined {
 }
 
 export function isTrialScenarioPath(path: string): boolean {
-  return path === "deploy/trial.ts" || TRIAL_SCENARIO_FILE.test(path)
+  return path === "deploy/trial.ts" || isTrialScenarioFile(path)
 }
 
 export type TrialCandidate = {
-  /** Blob hash in the candidate commit for scanned trial paths (deploy/trial.ts and deploy/trials/*.ts). */
+  /** Blob hash in the candidate commit for scanned deploy/ paths (deploy/trial.ts, deploy/trials/*.ts, and helpers). */
   blobs: ReadonlyMap<string, string>
   /** Scenario names declared in each scanned trial path. */
   scenarios: ReadonlyMap<string, readonly string[]>
+  /** Source text of matched candidate scenario files and their referenced compatible deploy/ helpers. */
+  sources?: ReadonlyMap<string, string>
 }
 
 /**
  * Resolves the `before` checkout files for a proof command.
  * For Ichor's filtered trial command, resolves all matching scenario files under `deploy/trials/`
- * (and `deploy/trial.ts` only if it declares a matching scenario) from the candidate commit,
- * excluding obsolete `deploy/trial.ts` declarations and product files.
+ * (and `deploy/trial.ts` only if it declares a matching scenario) plus their required compatible
+ * `deploy/` test helpers from the candidate commit, excluding runner files, unrelated helpers,
+ * and production files.
  * For unrelated projects and non-trial commands, preserves explicit `declaredFiles` unchanged.
  */
 export function resolveBeforeFiles(
@@ -126,7 +135,7 @@ export function resolveBeforeFiles(
   const filter = parseTrialFilter(cmd)
   if (!filter || !candidate) return [...declaredFiles]
   const hasTrials = candidate.scenarios.size > 0
-    || [...candidate.blobs.keys()].some(p => TRIAL_SCENARIO_FILE.test(p))
+    || [...candidate.blobs.keys()].some(p => isTrialScenarioFile(p))
   if (!hasTrials) return [...declaredFiles]
 
   const matched: string[] = []
@@ -137,30 +146,35 @@ export function resolveBeforeFiles(
 
   const extras: string[] = []
   for (const raw of declaredFiles) {
-    const p = raw.replace(/^\.\//, "")
-    if (!p.startsWith("deploy/")) continue
-    if (p === "deploy/trial.ts") {
-      if (!matched.length && candidate.blobs.has(p)) extras.push(p)
+    const p = cleanTrialDeployPath(raw)
+    if (!p) continue
+    if (isTrialRunnerPath(p)) {
+      if (p === "deploy/trial.ts" && !matched.length && candidate.blobs.has(p)) extras.push(p)
       continue
     }
-    if (TRIAL_SCENARIO_FILE.test(p)) {
+    if (isTrialScenarioFile(p)) {
       if (candidate.blobs.has(p) && !candidate.scenarios.has(p)) extras.push(p)
       continue
     }
     extras.push(p)
   }
 
-  return [...new Set([...matched, ...extras])].sort()
+  const deps = resolveTrialHelperDeps(
+    [...matched, ...extras.filter(p => !isTrialRunnerPath(p))],
+    candidate.blobs,
+    candidate.scenarios,
+    candidate.sources,
+  )
+
+  return [...new Set([...matched, ...extras, ...deps])].sort()
 }
 
 function sanitizeManifestFiles(files: readonly string[] | undefined, isTrial: boolean): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   for (const raw of files ?? []) {
-    const trimmed = raw.trim()
-    if (!trimmed) continue
-    const path = isTrial ? trimmed.replace(/^\.\//, "") : trimmed
-    if (isTrial && !path.startsWith("deploy/")) continue
+    const path = isTrial ? cleanTrialDeployPath(raw) : raw.trim()
+    if (!path) continue
     if (seen.has(path)) continue
     seen.add(path)
     out.push(path)
@@ -168,24 +182,19 @@ function sanitizeManifestFiles(files: readonly string[] | undefined, isTrial: bo
   return out
 }
 
-const isObsoleteTrialManifest = (files: readonly string[]) =>
-  files.length === 1 && files[0] === "deploy/trial.ts"
-
-const hasSpecificTrialFiles = (files: readonly string[]) =>
-  files.some(f => TRIAL_SCENARIO_FILE.test(f))
-
 function normalizeProveDecl(entry: Prove): Prove {
   if (!entry.run) return { ...entry }
   const isTrial = !!parseTrialFilter(entry.run)
   if (!isTrial || !entry.files?.length) return { ...entry }
-  const files = sanitizeManifestFiles(entry.files, true)
+  const files = mergeTrialManifestFiles([], sanitizeManifestFiles(entry.files, true))
   const { files: _old, ...rest } = entry
   return files.length ? { ...rest, files } : rest
 }
 
 /**
  * Merges two matching `Prove` declarations (same command + expected exit) without dropping `before: true`
- * or silently unioning product files. A later explicit corrected manifest replaces an obsolete one.
+ * or silently unioning product files. Preserves compatible trial helpers across repeated declarations
+ * while keeping explicit manifest corrections and rejecting obsolete runner downgrades.
  */
 export function mergeProveDecl(prev: Prove, next: Prove): Prove {
   const a = normalizeProveDecl(prev)
@@ -203,14 +212,9 @@ export function mergeProveDecl(prev: Prove, next: Prove): Prove {
 
   const aFiles = sanitizeManifestFiles(a.files, isTrial)
   const bFiles = sanitizeManifestFiles(b.files, isTrial)
-  let files: string[]
-  if (!bFiles.length) {
-    files = aFiles
-  } else if (isTrial && hasSpecificTrialFiles(aFiles) && isObsoleteTrialManifest(bFiles)) {
-    files = aFiles
-  } else {
-    files = bFiles
-  }
+  const files = isTrial
+    ? mergeTrialManifestFiles(aFiles, bFiles)
+    : (bFiles.length ? bFiles : aFiles)
 
   const out: Prove = { run: a.run }
   if (exit !== undefined && exit !== 0) out.exit = exit

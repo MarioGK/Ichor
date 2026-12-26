@@ -13,7 +13,7 @@ import { read as readMedia } from "./media.ts"
 import { isTransient, type ReadableOptions } from "./readable.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
-import type { decideSound } from "./sound.ts"
+import type { decideSound, SoundDecision } from "./sound.ts"
 import { PROXY_MAX_BYTES, speech, transcribe } from "./speech.ts"
 import { get, home, save } from "./store.ts"
 import type { SoundAttachment } from "./t3.ts"
@@ -830,6 +830,43 @@ function formatSoundLine(
   }
 }
 
+async function copySoundToServer(
+  s: Server | undefined,
+  info: SoundSlotInfo,
+  runFn: typeof run,
+  recheck?: (size: number) => SoundDecision,
+): Promise<{ ok: true; path: string } | { ok: false; decision?: SoundDecision }> {
+  if (!s) {
+    info.copyErr = "No server was available."
+    return { ok: false }
+  }
+  const m = await readMedia(info.id).catch(() => undefined)
+  if (!m) {
+    info.copyErr = "Could not read the audio file."
+    return { ok: false }
+  }
+  if (m.bytes.length > MEDIA_MOST) {
+    info.size = m.bytes.length
+    info.copyErr = "File is too large to copy to you."
+    return { ok: false }
+  }
+  if (m.bytes.length !== info.size) {
+    info.size = m.bytes.length
+    if (recheck) {
+      const next = recheck(m.bytes.length)
+      if (next.way !== "sound") return { ok: false, decision: next }
+    }
+  }
+  const copied = await copyBundle(s, info.id, [{ rel: info.name, bytes: m.bytes }], runFn)
+  if (!copied.ok) {
+    info.copyErr = copied.err
+    return { ok: false }
+  }
+  const path = `${copied.dir}/${info.name}`
+  info.path = path
+  return { ok: true, path }
+}
+
 /**
  * Copies non-audio attached files to `s` and delivers transcribed words for every recording and attached sound file
  * in production (waiting up to 60 s for pending `Media.hearing`, without copying raw audio or scheduling probes).
@@ -847,9 +884,10 @@ export async function bringFilesWithSound(
 
   const validIds = (ids ?? []).filter(id => typeof id === "string" && /^[\w-]+$/.test(id))
   const chosen = validIds.slice(0, MAX_FILES)
-  const prepared = await mapLimit(chosen, MAX_CONCURRENT_FILES, id => prepareAndCopyOne(s, id, opts, Boolean(directSound)))
+  const prepared = await mapLimit(chosen, MAX_CONCURRENT_FILES, id => prepareAndCopyOne(s, id, opts, false))
 
-  // First decide routing for every sound slot (production always uses the speech proxy; direct routing requires opts.directSound).
+  // Decide routing for every sound slot first (production always uses the speech proxy; direct routing requires opts.directSound)
+  // and copy an audio file to the server only when directSound selects direct sound delivery.
   let usedBytes = 0
   let usedCount = 0
   const soundDecisions = new Map<number, { way: "sound" | "words"; why: string }>()
@@ -863,14 +901,9 @@ export async function bringFilesWithSound(
       waitList.push(ensureWords(slot.sound.id, waitMs))
       continue
     }
-    if (!slot.sound.path) {
-      soundDecisions.set(i, { way: "words", why: "Could not copy audio to server; sent words instead" })
-      waitList.push(ensureWords(slot.sound.id, waitMs))
-      continue
-    }
     const hearing = s ? directSound.getHearing(s.id, opts.model) : undefined
-    const dec = directSound.decideSound({
-      file: { name: slot.sound.name, type: slot.sound.mimeType, size: slot.sound.size },
+    const decideFor = (size: number) => directSound.decideSound({
+      file: { name: slot.sound.name, type: slot.sound.mimeType, size },
       model: opts.model,
       server: s?.id ?? "",
       hearing,
@@ -878,20 +911,29 @@ export async function bringFilesWithSound(
       usedCount,
       forceWords: opts.forceWords,
     })
+    const dec = decideFor(slot.sound.size)
     if (dec.shouldTry && s) directSound.scheduleProbe(s, opts.model)
     if (dec.way === "sound") {
-      usedBytes += slot.sound.size
-      usedCount++
-      attachments.push({
-        path: slot.sound.path,
-        name: slot.sound.name,
-        mimeType: slot.sound.mimeType,
-        sizeBytes: slot.sound.size,
-      })
+      const copied = await copySoundToServer(s, slot.sound, opts.run ?? run, decideFor)
+      if (copied.ok) {
+        usedBytes += slot.sound.size
+        usedCount++
+        attachments.push({
+          path: copied.path,
+          name: slot.sound.name,
+          mimeType: slot.sound.mimeType,
+          sizeBytes: slot.sound.size,
+        })
+        soundDecisions.set(i, { way: "sound", why: dec.why })
+      } else {
+        const finalDec = copied.decision ?? { way: "words" as const, why: "Could not copy audio to server; sent words instead" }
+        soundDecisions.set(i, { way: "words", why: finalDec.why })
+        waitList.push(ensureWords(slot.sound.id, waitMs))
+      }
     } else {
       waitList.push(ensureWords(slot.sound.id, waitMs))
+      soundDecisions.set(i, { way: "words", why: dec.why })
     }
-    soundDecisions.set(i, { way: dec.way, why: dec.why })
   }
 
   if (waitList.length) await Promise.all(waitList)
