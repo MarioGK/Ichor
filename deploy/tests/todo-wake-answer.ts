@@ -107,6 +107,25 @@ try {
     check({ notes: [{ id: foreign.id, as: "answer" }], reply, todo: action })
     equal(get("message", foreign.id)?.note, "open")
   }
+  {
+    const { wake, project, check } = turn("foreign full ID shares the wake tag")
+    const id = (wake.id.startsWith("0") ? "1" : "0") + wake.id.slice(1)
+    god.wish(project, { id, text: "Another wish", at: now })
+    check({ notes: [{ id, as: "answer" }], reply, todo: action })
+    equal(get("message", id)?.note, "open")
+  }
+  {
+    const { id, other, check } = turn("combined tags identify neither note even with a to-do action")
+    check({ notes: [{ id: `${id},${other.id.slice(-6)}`, became: "answer" }], reply, todo: action })
+  }
+  {
+    const { wake, check } = turn("exact full wake ID")
+    check({ notes: [{ id: wake.id, as: "answer" }], reply }, "answer", "done")
+  }
+  {
+    const { id, check } = turn("bracketed wake tag")
+    check({ notes: [{ id: `[${id}]`, became: "answer" }], reply }, "answer", "done")
+  }
   for (const outcome of [{ as: "answer" }, { became: "answer" }]) {
     const { id, check, project, other } = turn("foreign full id sharing the wake tag")
     const foreign = god.wish(project, { id: `0123456789abcdef01${id}`, text: "Another wish", at: now })
