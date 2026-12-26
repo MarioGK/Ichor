@@ -84,7 +84,7 @@ export function hasPlace(agentsFit: number, starting: number): boolean {
 const rank: Record<QuestPriority, number> = { critical: 0, high: 1, normal: 2, low: 3 }
 type Request = Pick<LineQuest, "n" | "at" | "ready" | "priority" | "low"> & Partial<Pick<LineQuest, "state" | "tasks">>
 
-function startRank(q: Request, now: number) {
+export function startRank(q: Request, now: number) {
   // Before a plan exists there is no ready timestamp. Editing priority changes neither clock.
   const since = q.state === "posted" ? q.at : q.ready ?? (q.state === "planning" ? q.at : undefined)
   return since !== undefined && now - since > HOUR_MS ? -1 : rank[q.priority ?? "normal"]
