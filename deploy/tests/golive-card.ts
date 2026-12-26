@@ -9,6 +9,8 @@
  *   no empty frame without a pair, pair pictures not duplicated among other pictures, Angel evidence
  *   stays readable once on the quest page, and guests/archived workspaces see no card.
  * - Verifies glance.ts buildYou returns noticeOf(q).line for push?.
+ * - Verifies the folded push? row wraps its line, opening a row brings Go live on the screen, and in
+ *   Details only a touched area and "cannot be taken back" are red.
  * - When Chromium is installed, verifies real browser touch layout at 360x640 and 390x664
  *   (all 3 answers + whole Go live button visible above bottom bar without scrolling, targets >= 44px,
  *   zero sideways overflow), tapping switches Before/After with zero height jump, missing picture
@@ -308,6 +310,29 @@ for (const q of data.quests) {
   }
 }
 
+// Details and the folded row: what is red, and the line that wraps
+{
+  const html = renderBoardCard(data.byKey.data)
+  const items = [...html.matchAll(/class="(gl-details-item[^"]*)"/g)].map(m => m[1]!)
+  need(items.length === 5, `Details must have 5 rows, got ${items.length}`)
+  need(items.filter(c => c.includes("gl-details-back")).length === 1 && items[4]!.includes("gl-details-back"),
+    `only the take-back row (the last) may have gl-details-back: ${JSON.stringify(items)}`)
+
+  const rules = (rel: string) =>
+    [...readFileSync(join(REPO, rel), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .map(m => ({ selectors: m[1]!.split(",").map(s => s.trim()), body: m[2]! }))
+  const redForNo = rules("src/web/game/golive.css")
+    .filter(r => r.body.includes("--blood-bright"))
+    .flatMap(r => r.selectors)
+    .filter(s => s.includes(".gl-details") && s.includes('[data-state="no"]') && !s.includes(".gl-details-back"))
+  need(redForNo.length === 0, `golive.css must not make an area row with "no" red: ${redForNo.join(", ")}`)
+  need(
+    rules("src/web/game/board.css").some(r =>
+      r.selectors.includes('.gb-row[data-state="push?"][data-needs] .gb-row-why') && /white-space:\s*normal/.test(r.body)),
+    "board.css must let the line of a folded push? row wrap",
+  )
+}
+
 console.log(`SSR checks passed (${data.quests.length} quests x 3 surfaces, guest/archived hidden, no "safe", no leaked files, pair deduped).`)
 
 // ==========================================================================
@@ -490,6 +515,104 @@ try {
   await page.waitFor(`Boolean(document.querySelector(".gl-pair-missing"))`, "missing picture fallback shown")
   const missText = await page.eval<string>(`document.querySelector(".gl-pair-missing").textContent.trim()`)
   need(missText.length > 0 && !missText.includes("\n"), `Missing picture fallback must be one line: "${missText}"`)
+
+  // 3f. The board: the folded line is whole, and a tap that opens a row brings Go live on the screen
+  const twoFrames = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`
+  const rowSel = (id: string) => `.gb-row[data-quest="${id}"]`
+
+  /** Scrolls the folded line of a row to `block`, then taps it. */
+  const tapRow = async (id: string, block: "start" | "end", open: boolean) => {
+    const at = await page.eval<{ x: number; y: number }>(`(async () => {
+      const main = document.querySelector(${JSON.stringify(`${rowSel(id)} .gb-row-main`)});
+      main.scrollIntoView({ block: ${JSON.stringify(block)}, behavior: "instant" });
+      await ${twoFrames};
+      const r = main.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`)
+    await page.touchTap(at.x, at.y)
+    await page.waitFor(
+      `document.querySelector(${JSON.stringify(rowSel(id))})?.hasAttribute("data-expanded") === ${open}`,
+      `row ${id} ${open ? "opens" : "closes"}`,
+    )
+  }
+
+  /** Waits until the button of the opened row has not moved for 15 frames. */
+  const settle = (id: string) =>
+    page.eval(`new Promise(done => {
+      let last, still = 0, frames = 0;
+      const look = () => {
+        const top = document.querySelector(${JSON.stringify(`${rowSel(id)} [data-golive-card="true"] [data-main-button]`)})?.getBoundingClientRect().top;
+        still = top !== undefined && top === last ? still + 1 : 0;
+        last = top;
+        if (still >= 15 || ++frames > 300) done(true);
+        else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    })`)
+
+  for (const vp of [{ width: 360, height: 640 }, { width: 390, height: 664 }] as const) {
+    const size = `${vp.width}x${vp.height}`
+    await page.setViewport({ width: vp.width, height: vp.height, mobile: true, theme: "dark" })
+    await page.eval(`location.hash = ${JSON.stringify(`#w/${goLiveProject.id}/board`)}`)
+    await page.waitFor(`document.querySelector(${JSON.stringify(`${rowSel(liveData.byKey.data.id)} .gb-row-why`)})`, `board at ${size}`)
+
+    const lines = await page.eval<{ id: string; text: string; scroll: number; client: number }[]>(
+      `[...document.querySelectorAll('.gb-row[data-state="push?"]')].map(row => {
+        const why = row.querySelector(".gb-row-why");
+        return { id: row.getAttribute("data-quest"), text: why.textContent, scroll: why.scrollWidth, client: why.clientWidth };
+      })`,
+    )
+    need(lines.length >= 2, `board @ ${size}: expected push? rows, got ${lines.length}`)
+    for (const l of lines) need(l.scroll <= l.client + 1, `board @ ${size}: line of ${l.id} is cut (${l.scroll} > ${l.client}): "${l.text}"`)
+    const dataLine = lines.find(l => l.id === liveData.byKey.data.id)
+    need(dataLine?.text.endsWith("Cannot be taken back."), `board @ ${size}: data line must end with the take-back answer: "${dataLine?.text}"`)
+
+    for (const [id, block] of [[lines[0]!.id, "start"], [lines[lines.length - 1]!.id, "end"]] as const) {
+      await tapRow(id, block, true)
+      await settle(id)
+      const seen = await page.eval<{ button: boolean; hit: boolean; rows: boolean; sideways: boolean; where: string }>(`(() => {
+        const row = document.querySelector(${JSON.stringify(rowSel(id))});
+        const panel = row.closest(".gb-panel");
+        const bar = document.querySelector(".tabbar")?.getBoundingClientRect();
+        const bottom = bar && bar.height > 0 ? Math.min(innerHeight, bar.top) : innerHeight;
+        const top = panel ? Math.max(0, panel.getBoundingClientRect().top) : 0;
+        const on = el => { const r = el.getBoundingClientRect(); return r.height > 0 && r.top >= top - 1 && r.bottom <= bottom + 1; };
+        const btn = row.querySelector('[data-golive-card="true"] [data-main-button]');
+        const r = btn.getBoundingClientRect();
+        const answers = [...row.querySelectorAll(".gl-row")];
+        return {
+          button: on(btn),
+          hit: btn.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+          rows: answers.length === 3 && answers.every(on),
+          sideways: [document.documentElement, panel].some(el => el && el.scrollWidth > el.clientWidth + 1),
+          where: "button " + Math.round(r.top) + ".." + Math.round(r.bottom) + ", screen " + Math.round(top) + ".." + Math.round(bottom),
+        };
+      })()`)
+      need(seen.button && seen.hit, `board @ ${size}: Go live of ${id} must be on the screen and not covered after opening (${seen.where})`)
+      need(seen.rows, `board @ ${size}: the three answers of ${id} must be on the screen after opening (${seen.where})`)
+      need(!seen.sideways, `board @ ${size}: sideways scroll after opening ${id}`)
+      await tapRow(id, "start", false)
+    }
+  }
+
+  // 3g. Details: red only for a touched area and for work that cannot be taken back
+  await tapRow(liveData.byKey.data.id, "start", true)
+  const colours = await page.eval<{ state: string; back: boolean; color: string }[]>(`(async () => {
+    const card = document.querySelector(${JSON.stringify(`${rowSel(liveData.byKey.data.id)} [data-golive-card="true"]`)});
+    card.querySelector("details.gl-details").open = true;
+    await ${twoFrames};
+    return [...card.querySelectorAll(".gl-details-item")].map(item => ({
+      state: item.getAttribute("data-state"),
+      back: item.classList.contains("gl-details-back"),
+      color: getComputedStyle(item.querySelector(".gl-details-state")).color,
+    }));
+  })()`)
+  const areaYes = colours.find(c => !c.back && c.state === "yes")
+  const areaNo = colours.find(c => !c.back && c.state === "no")
+  const backNo = colours.find(c => c.back && c.state === "no")
+  need(areaYes && areaNo && backNo, `data quest must have a touched area, an untouched one and take-back "no": ${JSON.stringify(colours)}`)
+  need(areaNo.color !== areaYes.color, `"Nothing found" must not be coloured like "Touched": ${JSON.stringify(colours)}`)
+  need(backNo.color === areaYes.color, `take-back "no" must be the same red as "Touched": ${JSON.stringify(colours)}`)
 
   await page.close()
   console.log("Browser checks passed (360x640 & 390x664 touch visibility, 44px targets, tap switch with 0px height jump, Stop asks first, missing picture fallback).")
