@@ -232,81 +232,31 @@
   border-style: dashed;
 }
 
-/* Distinct geometric SVG marks per proof state */
+/* Distinct forged icon marks per proof state */
 .proof-mark {
   display: inline-grid;
   place-items: center;
   flex: none;
   line-height: 0;
+  color: var(--dim);
 }
-.proof-mark svg {
-  display: block;
-  overflow: visible;
+.proof-mark[data-proof=proven] {
+  color: var(--done);
 }
-
-.proof-mark[data-proof=proven] .pm-shape {
-  fill: var(--done);
-  stroke: var(--done);
-  stroke-width: 1.5;
+.proof-mark[data-proof=picture] {
+  color: var(--text);
 }
-.proof-mark[data-proof=proven] .pm-glyph {
-  fill: none;
-  stroke: #07160f;
-  stroke-width: 2.1;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
+.proof-mark[data-proof=not] {
+  color: var(--ask);
 }
-
-.proof-mark[data-proof=picture] .pm-shape {
-  fill: var(--plate);
-  stroke: var(--text);
-  stroke-width: 1.6;
+.proof-mark[data-proof=runs] {
+  color: var(--bright);
 }
-.proof-mark[data-proof=picture] .pm-glyph {
-  fill: none;
-  stroke: var(--text);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.proof-mark[data-proof=picture] .pm-dot {
-  fill: var(--text);
-}
-
-.proof-mark[data-proof=not] .pm-shape {
-  fill: color-mix(in srgb, var(--ask) 16%, var(--ground));
-  stroke: var(--ask);
-  stroke-width: 1.7;
-  stroke-dasharray: 3 2;
-}
-.proof-mark[data-proof=not] .pm-glyph {
-  fill: none;
-  stroke: var(--ask);
-  stroke-width: 1.9;
-  stroke-linecap: square;
-}
-
-.proof-mark[data-proof=runs] .pm-shape {
-  fill: var(--ground);
-  stroke: var(--bright);
-  stroke-width: 1.8;
-}
-.proof-mark[data-proof=runs] .pm-core {
-  fill: var(--bright);
+.proof-mark[data-proof=runs] .icon {
   animation: beat 1.8s infinite;
 }
-
-.proof-mark[data-proof=waits] .pm-shape {
-  fill: var(--ground);
-  stroke: var(--seam-2);
-  stroke-width: 1.6;
-}
-.proof-mark[data-proof=waits] .pm-glyph {
-  fill: none;
-  stroke: var(--dim);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.proof-mark[data-proof=waits] {
+  color: var(--dim);
 }
 
 /* Opened proof details body */

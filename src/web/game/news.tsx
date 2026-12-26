@@ -1,12 +1,11 @@
 /**
  * "Since you left" card on top of All Gods.
- * Lists quests that went live since the owner's last "Got it" mark:
+ * Lists quests that went live since the user's last "Got it" mark:
  * quest sigil, one plain sentence of what is new, God name + #number,
  * and a "Try it" link when q.look is non-empty and a safe URL exists.
  */
 import { useEffect, useMemo, useState } from "react"
 import { NEWS_KEY } from "../../reply.ts"
-import { isOwner } from "../../rights.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useMark, type State } from "../live.ts"
@@ -98,12 +97,11 @@ export function SinceYouLeft({
   const mark = fromPropLive ? chatMark(live.me, live.user, NEWS_KEY) : storeMark
   const [expanded, setExpanded] = useState(false)
 
-  const notOwner = !isOwner(live.me)
   const projectById = useMemo(() => new Map(live.project.map(p => [p.id, p])), [live.project])
 
   const items = useMemo(
-    () => (notOwner ? [] : pickNewsQuests(live.quest, live.project, mark)),
-    [notOwner, live.quest, live.project, mark],
+    () => pickNewsQuests(live.quest, live.project, mark),
+    [live.quest, live.project, mark],
   )
 
   useEffect(() => {
@@ -151,7 +149,7 @@ export function SinceYouLeft({
     [visible, projectById, tasksByQuest, live.quest, live.leader, live.server, now],
   )
 
-  if (notOwner || !items.length) return null
+  if (!items.length) return null
 
   const newestAt = newestNewsAt(items)
   const hasMore = items.length > MAX_COLLAPSED
