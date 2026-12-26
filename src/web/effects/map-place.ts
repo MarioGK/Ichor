@@ -22,6 +22,12 @@ export function mapOpen(project?: string): boolean {
   return !!atlas(project)
 }
 
+/** The live quest can arrive before React has mounted its card. */
+export function mapCityLeaders() {
+  const city = atlas()?.pane.closest<HTMLElement>(".atlas-city-view")
+  return city ? new Set(city.dataset.leaders?.split(" ")) : null
+}
+
 function targets(detail: MomentDetail, list: boolean) {
   const selectors: string[] = []
   if (!list && detail.name === "level" && detail.leaderId) {
