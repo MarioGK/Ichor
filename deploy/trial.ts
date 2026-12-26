@@ -18,8 +18,14 @@ function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(
 /** New scenarios are files of their own in deploy/trials/, found by themselves: `export default async (t: Trial) => { await t.scenario("name", async c => { … }) }`. */
 export type Trial = { scenario: typeof scenario; need: typeof need; json: typeof json; byRole: typeof byRole; passCheck: string; gitCmd: typeof gitCmd; finishFakeThread: typeof finishFakeThread }
 function trialsIn() { return readdirSync(join(import.meta.dir, "trials")).filter(f => f.endsWith(".ts")).sort() }
+/** The files that have this scenario. None when it stands here, and all of them when nobody has it. */
+function trialsWith(name = "") {
+  const has = (f: string) => readFileSync(join(import.meta.dir, f), "utf8").includes(`scenario(${JSON.stringify(name)}`)
+  const all = trialsIn(), mine = name ? all.filter(f => has(`trials/${f}`)) : all
+  return mine.length || has("trial.ts") ? mine : all
+}
 
-const root = process.env.ICHOR_TRIAL_ROOT
+const root = process.env.ICHOR_TRIAL_ROOT ?? ""
 if (!root) {
   // Bun.spawn without `env` inherits the startup OS environ, not later mutations to process.env.
   // Run each scenario in its own clean, isolated environment and remove every temporary folder on exit.
@@ -15670,7 +15676,8 @@ process.exit(0)
     need(c.mainFile(p, "resumed.txt") === "after-restart\n", "Delivered file must land on main.")
   })
 
-  for (const f of trialsIn()) await (await import(`./trials/${f}`)).default({ scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread } satisfies Trial)
+  // A process plays one scenario, so it loads only the file that has it.
+  for (const f of trialsWith(process.env.ICHOR_TRIAL_EXACT)) await (await import(`./trials/${f}`)).default?.({ scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread } satisfies Trial)
 } finally {
   cleanup()
 }
