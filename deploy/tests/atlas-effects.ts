@@ -16,7 +16,7 @@ if (!findChromium()) {
 if (shots) mkdirSync(shots, { recursive: true })
 const status = "window.__ichorEffects.status()"
 const camera = `document.querySelector('.atlas-world')?.style.transform ?? document.querySelector('.atlas-city-scroll')?.scrollTop`
-const idle = `!document.querySelector('#effect') && !${status}.playing && !${status}.queued && !${status}.audio.active`
+const idle = `!document.querySelector('#effect, .effect-scene') && !${status}.playing && !${status}.queued && !${status}.audio.active`
 const city = '.atlas-city[data-place="city:pages"]'
 const row = '.atlas-city-card[data-place="q1"]'
 const project = "Lantern"
@@ -322,6 +322,9 @@ async function exercise(page: Page, width: number, inside: boolean) {
       document.dispatchEvent(new Event('visibilitychange'))`)
     await check(["judge"])
     await page.eval("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    await begin("back")
+    await check(["judge", "back"], 1)
+    await reset()
     change("judging")
     await begin("judge")
     await page.eval("location.hash = 'w/Lantern/board'")
