@@ -36,26 +36,44 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/absent.ts",
   "src/add.ts",
   "src/after.ts",
+  "src/agent.ts",
   "src/agent-say.ts",
   "src/agents.ts",
+  "src/asked.ts",
   "src/behind.ts",
+  "src/builds-on.ts",
   "src/care.ts",
   "src/catalog.ts",
   "src/changes.ts",
+  "src/check-recheck.ts",
   "src/clock.ts",
+  "src/cut.ts",
+  "src/deferred.ts",
   "src/feed.ts",
   "src/files.ts",
+  "src/film.ts",
+  "src/first.ts",
+  "src/fresh-notes.ts",
   "src/github.ts",
   "src/github-app.ts",
+  "src/gods-home.ts",
   "src/groups.ts",
   "src/habits.ts",
   "src/hear.ts",
+  "src/hearing.ts",
+  "src/history.ts",
+  "src/ill.ts",
+  "src/lane.ts",
   "src/leaders.ts",
+  "src/leftovers.ts",
+  "src/lessons.ts",
   "src/line.ts",
   "src/live-try.ts",
   "src/logo.ts",
   "src/model-view.ts",
   "src/move.ts",
+  "src/move-proofs.ts",
+  "src/moved.ts",
   "src/near.ts",
   "src/own.ts",
   "src/owner-view.ts",
@@ -63,11 +81,15 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/proving.ts",
   "src/quota-live.ts",
   "src/quota-parse.ts",
+  "src/review-only.ts",
   "src/same.ts",
   "src/saying.ts",
+  "src/schedules.ts",
+  "src/schedule-recovery.ts",
   "src/search.ts",
   "src/shared.ts",
   "src/shop.ts",
+  "src/skills.ts",
   "src/slow.ts",
   "src/speech.ts",
   "src/spread.ts",
@@ -75,23 +97,118 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/stuck.ts",
   "src/suggest.ts",
   "src/takeback.ts",
+  "src/thread-pending.ts",
+  "src/threads.ts",
+  "src/tighten.ts",
+  "src/todos.ts",
+  "src/touched.ts",
+  "src/train.ts",
+  "src/model-list.ts",
+  "src/orders.ts",
+  "src/orders/agent.ts",
+  "src/orders/home.ts",
+  "src/orders/leader.ts",
+  "src/orders/memory.ts",
+  "src/orders/people.ts",
+  "src/orders/quest.ts",
+  "src/orders/model.ts",
+  "src/orders/server.ts",
+  "src/teach-try.ts",
+  "src/taught.ts",
+  "src/teach.ts",
+  "src/undo.ts",
+  "src/undo-data.ts",
+  "src/undo-train.ts",
+  "src/unpack.ts",
+  "src/task-dispatch.ts",
+  "src/task-routing.ts",
+  "src/task-routing-match.ts",
   "src/together.ts",
   "src/tryout.ts",
   "src/turn.ts",
   "src/types.ts",
   "src/voice.ts",
+  "src/wait-chain.ts",
+  "src/wake-block.ts",
+  "src/zip.ts",
   "src/hear.py",
+  // State writers and the boundaries where private text is filtered before saving or sending.
+  "src/agent-workshop.ts",
+  "src/campaign.ts",
+  "src/parts.ts",
+  "src/proof-evidence.ts",
+  "src/proof-scope.ts",
+  "src/proven.ts",
+  "src/quick-answer.ts",
+  "src/voice-results.ts",
+  "src/words.ts",
+  // Views that construct or dispatch release actions on the owner’s behalf.
+  "src/web/game/board.tsx",
+  "src/web/game/quest.tsx",
+  "src/web/game/golive.tsx",
+  "src/web/game/chat.tsx",
+  "src/web/game/glance.ts",
+  "src/web/game/search.tsx",
+  "src/web/game/world.tsx",
+  "src/web/quest.tsx",
+  "src/web/atlas/index.tsx",
+  "src/web/atlas/needs.tsx",
+  "src/web/atlas/sheet.tsx",
+  // Controls that can discard saved work, change access, handle keys, or start paid servers.
+  "src/web/add.tsx",
+  "src/web/add-branch.ts",
+  "src/web/agent.tsx",
+  "src/web/app.tsx",
+  "src/web/attach.ts",
+  "src/web/attach-folder.tsx",
+  "src/web/chip.tsx",
+  "src/web/cite.tsx",
+  "src/web/composer.tsx",
+  "src/web/device.ts",
+  "src/web/dictation.tsx",
+  "src/web/folder.tsx",
+  "src/web/fresh.tsx",
   "src/web/game/gate.tsx",
   "src/web/game/github.tsx",
+  "src/web/game/heroes.tsx",
+  "src/web/game/notes.tsx",
+  "src/web/game/question.tsx",
+  "src/web/game/servers.tsx",
+  "src/web/game/takeback.tsx",
+  "src/web/habits.tsx",
+  "src/web/kept-text.ts",
+  "src/web/live.ts",
+  "src/web/models.tsx",
+  "src/web/notify.tsx",
+  "src/web/outbox.ts",
+  "src/web/promises.tsx",
+  "src/web/schedules.tsx",
   "src/web/settings/save.ts",
   "src/web/settings/tabs/github.tsx",
+  "src/web/settings/tabs/hire.tsx",
+  "src/web/settings/tabs/live.tsx",
+  "src/web/settings/tabs/memory.tsx",
   "src/web/settings/tabs/people.tsx",
   "src/web/settings/tabs/end.tsx",
+  "src/web/share-pending.ts",
+  "src/web/skills.tsx",
+  "src/web/sw.js",
+  "src/web/teach/cards.tsx",
+  "src/web/teach/deepseek.tsx",
+  "src/web/teach/try.tsx",
+  "src/web/todo.tsx",
+  "src/web/ui.tsx",
+  "src/web/upload.ts",
+  "src/web/upload-limits.ts",
+  "src/web/voice/keep.ts",
+  "src/web/voice/take.ts",
+  "src/web/voice-upload.ts",
+  "src/web/worker.ts",
 ])
 
 /** Path words that never belong in the fast lane (checked after splitting punctuation and camelCase). */
 export const FORBIDDEN_WORDS: ReadonlySet<string> = new Set([
-  "auth", "login", "signin", "session", "oauth", "password",
+  "engine", "auth", "login", "signin", "session", "oauth", "password",
   "secret", "key", "keys", "token", "credential", "permission",
   "store", "storage", "database", "db", "schema", "migration", "sql",
   "payment", "billing", "invoice", "checkout", "price", "pricing",
@@ -196,6 +313,10 @@ export function normalizePath(p: string): string {
 export function pathWords(filePath: string): string[] {
   const out: string[] = []
   const segments = filePath.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  for (let i = 1; i < segments.length; i++) {
+    // sign-in.ts and log_in.ts have the same meaning as signIn.ts and logIn.ts.
+    out.push((segments[i - 1]! + segments[i]!).toLowerCase())
+  }
   for (const seg of segments) {
     const lower = seg.toLowerCase()
     out.push(lower)
@@ -232,6 +353,8 @@ export function forbiddenPathReason(rawPath: string): string | undefined {
   const base = parts[parts.length - 1] ?? ""
 
   if (ICHOR_ENGINE_PATHS.has(lower)) return `Touches Ichor engine file (${norm}).`
+  if (lower.startsWith("src/orders/")) return `Touches Ichor order handler (${norm}).`
+  if (lower.startsWith("src/web/settings/")) return `Touches workspace settings (${norm}).`
 
   if (base === "package.json") return `Touches package.json (${norm}).`
   if (LOCK_FILES.has(base) || base.endsWith(".lock") || base.endsWith(".lockb")) return `Touches lock file (${norm}).`
@@ -303,8 +426,9 @@ export function extractBlock(out: string, startTag: string, endTag: string): str
   const from = out.indexOf(marker)
   if (from < 0) return undefined
   const start = from + marker.length
-  const end = out.indexOf(endTag, start)
-  if (end < 0) return undefined
+  // A file name can contain the marker, including a newline after it.
+  const end = out.lastIndexOf(endTag)
+  if (end < start || out[end - 1] !== "\0") return undefined
   return out.slice(start, end)
 }
 

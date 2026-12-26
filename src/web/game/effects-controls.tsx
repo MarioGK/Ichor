@@ -3,7 +3,10 @@ import { useSyncExternalStore } from "react"
 import { noteUserGesture, playPreviewSound, prefs, savePrefs, subscribePrefs, type Strength } from "../effects.tsx"
 import { deviceAsksLess, watchDevice } from "../effects/prefs.ts"
 import { Button } from "./kit.tsx"
-import "./effects-page.css"
+import { injectStyleOnce } from "../style-once.ts"
+import effectsPageCss from "./effects-page.css" with { type: "text" }
+
+injectStyleOnce("effects-page", effectsPageCss)
 
 const STRENGTHS: readonly [Strength, string][] = [["none", "None"], ["calm", "Calm"], ["strong", "Strong"], ["wild", "Wild"]]
 

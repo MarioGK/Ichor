@@ -23,7 +23,7 @@ if (process.env.ICHOR_DEV && prompts.QUEST_PROOF_RULE.length > prompts.QUEST_PRO
   throw new Error(`The quest proof rule has ${prompts.QUEST_PROOF_RULE.length} characters, more than ${prompts.QUEST_PROOF_RULE_LIMIT}.`)
 }
 
-export { aboutTiming, freshTiming, type BuiltTurn, type TurnCarry } from "./god/shared.ts"
+export { aboutTiming, freshTiming, retryTiming, type BuiltTurn, type TurnCarry } from "./god/shared.ts"
 export { startFresh, wish } from "./god/notes.ts"
 export { normalizeSavePath } from "./god/saves.ts"
 export { buildTurn, formatNotes } from "./god/prompt.ts"

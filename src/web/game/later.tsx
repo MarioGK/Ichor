@@ -54,10 +54,10 @@ export function later<P extends object>(get: () => Promise<ComponentType<P>>, as
 
   const Page = (props: P) => {
     const [round, setRound] = useState(0)
-    if (ready) {
-      const C = ready
-      return <C {...props} />
-    }
+    // Choose once per mount. Removing Suspense after the first live update
+    // would remount the page, losing focus and saving unfinished drafts.
+    const [Preloaded] = useState(() => ready)
+    if (Preloaded) return <Preloaded {...props} />
     const LazyPage = getLazy()
     const retry = () => {
       pending = undefined

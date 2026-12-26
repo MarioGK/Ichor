@@ -449,7 +449,7 @@ try {
       const count = document.querySelector('.qp-tabs .chg-count')
       const add = count?.querySelector('.chg-add')
       const del = count?.querySelector('.chg-del')
-      return add && del && getComputedStyle(count).gap === "5px" &&
+      return add && del && getComputedStyle(count).gap === "4px" &&
         getComputedStyle(count).fontVariantNumeric === "tabular-nums" &&
         getComputedStyle(add).color !== getComputedStyle(del).color
     })()`

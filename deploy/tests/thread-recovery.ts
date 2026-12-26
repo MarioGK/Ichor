@@ -1,4 +1,4 @@
-/** Stop in the middle of clearing threads, then recover from the same local store in another process. */
+/** Stop in the middle of clearing threads, then recover from the same TerraScale store in another process. */
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -6,23 +6,30 @@ import { join } from "node:path"
 import type { Listed } from "../../src/t3.ts"
 import type { Routine } from "../../src/types.ts"
 
+import { fakeTs } from "../fake-ts.ts"
+
 const child = process.argv[2] === "--clear"
 const home = child ? process.argv[3]! : mkdtempSync(join(tmpdir(), "ichor-thread-recovery-"))
 process.env.HOME = home
 process.env.ICHOR_HOME = home
 process.env.T3CODE_HOME = join(home, ".t3")
-delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 
-if (!child) {
+const remote = child ? undefined : fakeTs()
+if (remote) {
+  Object.assign(process.env, remote.env)
   process.on("exit", () => rmSync(home, { recursive: true, force: true }))
-  const result = Bun.spawnSync([process.execPath, import.meta.path, "--clear", home], {
+  const result = Bun.spawn([process.execPath, import.meta.path, "--clear", home], {
+    env: { ...process.env, ...remote.env },
     stdout: "inherit", stderr: "inherit",
   })
-  assert.equal(result.exitCode, 42, "The run must stop after settling the owner's thread")
+  assert.equal(await result.exited, 42, "The run must stop after settling the owner's thread")
 }
 
-const { get, save } = await import("../../src/store.ts")
+assert.equal(process.env.TS_KEY, "fake-ts-key")
+assert.ok(process.env.TS_URL?.startsWith("http://127.0.0.1:"))
+const { get, save, openStore, settled } = await import("../../src/store.ts")
+await openStore()
 const { byAgent } = await import("../../src/servers.ts")
 const { clearThreads, takeBackThreads } = await import("../../src/threads.ts")
 const now = Date.now()
@@ -65,6 +72,7 @@ if (child) {
         console.error(error)
         process.exit(1)
       }
+      await settled()
       process.exit(42)
     }
     if (script.includes("thread list")) return success(JSON.stringify(list))
@@ -99,29 +107,42 @@ assert.equal(current().seen, "latest")
 assert.deepEqual(current().threads, expected)
 await assert.rejects(takeBackThreads(current()), /nothing to take back/)
 care()
-assert.equal(current().state, "failed")
+assert.equal(current().state, "interrupted")
+assert.equal(current().why, "Ichor restarted during this run.")
+assert.equal(current().restartAttempt, 0)
+assert.equal(typeof current().retryAt, "number")
 assert.deepEqual(current().threads, expected)
-for (const state of ["failed", "done"] as const) {
+for (const state of ["failed", "done", "interrupted"] as const) {
   const empty = save("routine", { id: "empty", project: "", kind: "threads", state, at: now, threads: [] })
   await assert.rejects(takeBackThreads(empty), /no settled threads/)
 }
 assert.deepEqual(restored, [])
-const failed = await takeBackThreads(current())
-assert.equal(failed.state, "failed")
+const firstTry = await takeBackThreads(current())
+assert.equal(firstTry.state, "interrupted")
+assert.deepEqual(firstTry.threads, expected)
 assert.deepEqual(restored, ["care", "owner"])
 assert.deepEqual(get("schedule", "threads")?.keep, ["prior"])
-assert.match(failed.why!, /your thread owner/)
-assert.doesNotMatch(JSON.stringify(failed), /Private/)
+assert.match(firstTry.why!, /^Ichor restarted during this run\. Could not bring back: /)
+assert.match(firstTry.why!, /your thread owner/)
+assert.match(firstTry.why!, /Removed folders do not come back\.$/)
+assert.doesNotMatch(JSON.stringify(firstTry), /Private/)
 allowOwner = true
 restored.length = 0
-const partial = await takeBackThreads(failed)
-assert.equal(partial.state, "undone")
-assert.match(partial.why!, /Brought back 1 of 2 threads/)
+const partial = await takeBackThreads(firstTry)
+assert.equal(partial.state, "interrupted")
+assert.deepEqual(partial.threads, expected.slice(0, 1))
+assert.match(partial.why!, /^Ichor restarted during this run\. Brought back 1 of 2 threads\. Could not bring back: /)
 assert.match(partial.why!, /care.*busy/)
 assert.match(partial.why!, /Removed folders do not come back\.$/)
-await assert.rejects(takeBackThreads(partial), /nothing to take back/)
 assert.deepEqual(restored, ["care", "owner"])
 assert.deepEqual(get("schedule", "threads")?.keep, ["prior", "owner"])
+restored.length = 0
+const retryOnly = await takeBackThreads(partial)
+assert.equal(retryOnly.state, "interrupted")
+assert.deepEqual(retryOnly.threads, expected.slice(0, 1))
+assert.deepEqual(restored, ["care"])
+assert.match(retryOnly.why!, /^Ichor restarted during this run\. Could not bring back: .*care.*busy/)
+assert.match(retryOnly.why!, /Removed folders do not come back\.$/)
 
 // The restored owner thread still looks quiet on the next pass.
 const attempts: string[] = []
@@ -146,3 +167,5 @@ byAgent.run = async (_, script, env) => {
 await clearThreads(next, { now })
 assert.equal(get("schedule", "threads")?.own?.alpha?.why, "Could not read the list of projects.")
 console.log("Recovered both saved threads after interruption, retried failed restores and kept the restored thread.")
+await remote?.close()
+process.exit(0)

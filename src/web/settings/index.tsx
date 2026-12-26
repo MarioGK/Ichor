@@ -11,7 +11,10 @@ import { Space } from "./row.tsx"
 import { useKept } from "./save.ts"
 import { addressOf, roleOf, seesTab, type Place, type Seen, type Tab } from "./tab.ts"
 import { tabs } from "./tabs.ts"
-import "./settings.css"
+import { injectStyleOnce } from "../style-once.ts"
+import settingsCss from "./settings.css" with { type: "text" }
+
+injectStyleOnce("settings", settingsCss)
 
 // The list and a tab fit beside each other from here on. The menu of the page takes 250 px of it.
 const wideQuery = typeof matchMedia === "function" ? matchMedia("(min-width: 1000px)") : undefined

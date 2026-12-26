@@ -4,7 +4,7 @@ import { list, tellChat } from "../quests.ts"
 import { hide, looksSecret } from "../secret.ts"
 import { get, save } from "../store.ts"
 import type { Project, RefusedSave, Run, RunTurn, SavedFile, TurnDone } from "../types.ts"
-import { freshAt, shortHash, type Note, type ParsedSave } from "./shared.ts"
+import { freshAt, privateTurn, shortHash, type Note, type ParsedSave } from "./shared.ts"
 
 const STRAY_SKILL_PATH = /^god\/(?:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\/)?skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/i
 const SKILL_CASE_PATH = /^skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/i
@@ -253,20 +253,22 @@ export function cloneTurn(run: Run, notes: Note[]): RunTurn {
 export function flushTurnNotices(p: Project, turn: RunTurn, notes: Note[]) {
   const first = get("message", turn.notes[0]!) ?? notes[0]!
   const todoTurn = !!first.todo || notes.some(m => !!m.todo)
+  const isPrivate = privateTurn(notes)
+  const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const saved = (turn.done.saved ?? []).map(s => ({ ...s, ...home.saveState(s.id) }))
   if (saved.length) {
     const id = `reply-${first.id}-${turn.started}`
     if (!get("message", id)) {
-      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, turn: turn.started, saved, ...(todoTurn && { todoOnly: true }), at: Math.max(Date.now(), freshAt(p)) })
+      save("message", { id, project: p.id, from: "god", text: `Saved in ${saved.map(s => s.path).join(", ")}.`, turn: turn.started, saved, ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }), at: Math.max(Date.now(), freshAt(p)) })
     }
   }
   for (let i = 0; i < turn.refused.length; i++) {
     const r = turn.refused[i]!
     const prefix = r.malformed ? "save-bad" : "save-refused"
-    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, formatRefusedLine(r), todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, formatRefusedLine(r), privOpt)
   }
   if (turn.readStopped) {
-    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, `Could not read from the folder (${turn.readStopped}).`, todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, `Could not read from the folder (${turn.readStopped}).`, privOpt)
   }
 }
 

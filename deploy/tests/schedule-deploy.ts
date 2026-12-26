@@ -9,7 +9,7 @@ if (!phase) {
   const home = mkdtempSync("/tmp/ichor-schedule-deploy-")
   const ts = fakeTs()
   try {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const res = Bun.spawn([process.execPath, import.meta.path, String(i), home], {
         stdout: "inherit", stderr: "inherit", env: { ...process.env, ...ts.env },
       })
@@ -19,7 +19,7 @@ if (!phase) {
     await ts.close()
     rmSync(home, { recursive: true, force: true })
   }
-  console.log("Four graceful restarts preserved the scheduled slot and pending settlement. The next process finished once with the crash budget intact.")
+  console.log("Four graceful restarts preserved the scheduled slot and pending settlement. The next process finished once with the crash budget intact. A run that finished during shutdown needed no replay.")
   process.exit(0)
 }
 
@@ -30,7 +30,8 @@ process.env.T3CODE_HOME = home + "/t3"
 delete process.env.TS_KEY_FILE
 const slot = Date.parse("2026-12-26T06:00:00Z")
 const pass = Number(phase)
-const now = slot + pass * 60_000
+const currentSlot = pass === 5 ? slot + 86_400_000 : slot
+const now = currentSlot + (pass === 5 ? 0 : pass * 60_000)
 const realNow = Date.now
 Date.now = () => now
 const { get, all, save, openStore, settled } = await import("../../src/store.ts")
@@ -52,9 +53,12 @@ let count = 0
 schedules.scheduleHooks.clearThreads = async (r: Routine, paused?: () => boolean) => {
   count++
   signal = paused
-  assert.equal(r.slot, slot)
+  assert.equal(r.slot, currentSlot)
   assert.equal(r.restartAttempt, 0)
-  if (pass === 4) return { changes: ["Finished cleanup."] }
+  if (pass >= 4) {
+    if (pass === 5) await Bun.sleep(5)
+    return { changes: ["Finished cleanup."] }
+  }
   if (pass === 0) save("routine", { ...r, pendingThread: pending })
   return new Promise<never>(() => {})
 }
@@ -62,7 +66,9 @@ schedules.scheduleHooks.clearThreads = async (r: Routine, paused?: () => boolean
 if (pass < 4) {
   void schedules.look(now)
   assert.equal(count, 1, "Pass " + phase + JSON.stringify(history()))
+  const began = performance.now()
   await schedules.drainSchedules(20)
+  assert.ok(performance.now() - began < 2500, "A hung cleanup must not stall a deploy.")
   assert.equal(signal?.(), true)
   const last = history().at(-1)!
   assert.equal(last.state, "interrupted")
@@ -71,6 +77,13 @@ if (pass < 4) {
   await schedules.look(now + 60_000)
   assert.throws(() => schedules.runNow("threads"), /restart/)
   assert.equal(count, 1, "Pass " + phase + JSON.stringify(history()))
+} else if (pass === 5) {
+  void schedules.look(now)
+  await schedules.drainSchedules(200)
+  assert.equal(count, 1)
+  assert.equal(history().length, before + 1)
+  assert.equal(history().at(-1)!.state, "done")
+  assert.equal(history().at(-1)!.pausedForDeploy, undefined)
 } else {
   await Promise.all([schedules.look(now), schedules.look(now)])
   assert.equal(count, 1, "Pass " + phase + JSON.stringify(history()))

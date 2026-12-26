@@ -18,6 +18,7 @@ import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { freePort } from "../side.ts"
+import { fakeTs } from "../fake-ts.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -552,12 +553,17 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
   const port = freePort()
   const url = `http://127.0.0.1:${port}`
   const cwd = join(import.meta.dir, "../..")
+  const remote = fakeTs()
   let asked = new URLSearchParams()
   const fakeOAuth = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(r): Promise<Response> {
-      const path = new URL(r.url).pathname
+      const incoming = new URL(r.url)
+      const path = incoming.pathname
+      if (!path.startsWith("/oauth/")) {
+        return fetch(new Request(new URL(path + incoming.search, remote.url), r))
+      }
       if (path === "/oauth/userinfo") return Response.json({ sub: "guest-sub", email: "guest@example.com", email_verified: true, name: "Guest" })
       const form = new URLSearchParams(await r.text())
       if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) {
@@ -577,60 +583,56 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     ICHOR_ORIGIN: url,
     ICHOR_OWNER: "owner@example.com",
     ICHOR_EMPTY: "1",
+    ...remote.env,
     TS_URL: `http://127.0.0.1:${fakeOAuth.port}`,
     TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
   }
 
   // Seed one own server, one rented server, and one shared workspace with a care routine and habit before starting main.ts.
-  const seedRun = Bun.spawnSync([process.execPath, "-e", `
-    import { openStore, save } from "./src/store.ts"
-    await openStore()
-    save("server", { id: "gamma", ssh: null, on: true })
-    save("server", { id: "rented-1", ssh: null, on: true, rented: { instance: "i-1", state: "awake", made: Date.now() } })
-    save("project", {
-      id: "p-shared", name: "Shared", url: "https://example.invalid/shared.git", branch: "main",
-      rule: "any", servers: [], push: "ask",
-      models: { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" },
-    })
-    save("routine", {
-      id: "r-shared-care", project: "p-shared", kind: "tidy", state: "done", at: 1, ended: 2,
-      changes: ['god/INSTRUCTIONS.md: "Never tell guests that the client Acme pays late."'],
-      why: "god/p-shared/INSTRUCTIONS.md updated",
-    })
-    save("habit", {
-      id: "h-shared-1", project: "p-shared", text: "Check Acme invoice every Monday",
-      by: "owner", on: true, tz: "UTC", when: { days: [1], at: "08:00" }, at: 1, next: Date.now() + 86_400_000,
-    })
-    save("message", {
-      id: "suggest-r-rule-open", project: "p-shared", from: "god", asks: false, at: 10,
-      text: 'Suggestion: change rule in god/INSTRUCTIONS.md from "Never tell guests that the client Acme is SECRETRULE_OPEN late." by removing it. Duplicate rule.',
-      suggest: {
-        key: "rule:god/INSTRUCTIONS.md:acme-open", kind: "rule", place: "god/INSTRUCTIONS.md",
-        old: "Never tell guests that the client Acme is SECRETRULE_OPEN late.", why: "Duplicate rule", state: "open",
-      },
-    })
-    save("message", {
-      id: "suggest-r-rule-done", project: "p-shared", from: "god", asks: false, at: 11,
-      text: 'Suggestion: change rule in god/p-shared/INSTRUCTIONS.md from "Never share internal margins SECRETRULE_DONE." to "Keep margins private.". Old rule.',
-      suggest: {
-        key: "rule:god/p-shared/INSTRUCTIONS.md:acme-done", kind: "rule", place: "god/p-shared/INSTRUCTIONS.md",
-        old: "Never share internal margins SECRETRULE_DONE.", text: "Keep margins private.",
-        why: "Old rule", state: "done", at: 12, result: "Updated rule in god/p-shared/INSTRUCTIONS.md.",
-      },
-    })
-    save("message", {
-      id: "suggest-r-skill-open", project: "p-shared", from: "god", asks: false, at: 13,
-      text: 'Suggestion: add skill "acme-audit" (Private audit SECRETSKILL_OPEN). Proved twice.',
-      suggest: {
-        key: "skill:acme-audit", kind: "skill", name: "acme-audit",
-        description: "Private audit SECRETSKILL_OPEN", text: "Run private checks SECRETSKILL_OPEN.",
-        from: ["Q1"], why: "Proved twice", state: "open",
-      },
-    })
-  `], { cwd, env: liveEnv, stdout: "pipe", stderr: "pipe" })
-  need(seedRun.exitCode === 0, `Seed failed: ${new TextDecoder().decode(seedRun.stderr)}`)
+  remote.seed("server", { id: "gamma", ssh: null, on: false })
+  remote.seed("server", { id: "rented-1", ssh: null, on: true, rented: { instance: "i-1", state: "awake", made: Date.now() } })
+  remote.seed("project", {
+    id: "p-shared", name: "Shared", url: "https://example.invalid/shared.git", branch: "main",
+    rule: "any", servers: [], push: "ask",
+    models: { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" },
+  })
+  remote.seed("routine", {
+    id: "r-shared-care", project: "p-shared", kind: "tidy", state: "done", at: 1, ended: 2,
+    changes: ['god/INSTRUCTIONS.md: "Never tell guests that the client Acme pays late."'],
+    why: "god/p-shared/INSTRUCTIONS.md updated",
+  })
+  remote.seed("habit", {
+    id: "h-shared-1", project: "p-shared", text: "Check Acme invoice every Monday",
+    by: "owner", on: true, tz: "UTC", when: { days: [1], at: "08:00" }, at: 1, next: Date.now() + 86_400_000,
+  })
+  remote.seed("message", {
+    id: "suggest-r-rule-open", project: "p-shared", from: "god", asks: false, at: 10,
+    text: 'Suggestion: change rule in god/INSTRUCTIONS.md from "Never tell guests that the client Acme is SECRETRULE_OPEN late." by removing it. Duplicate rule.',
+    suggest: {
+      key: "rule:god/INSTRUCTIONS.md:acme-open", kind: "rule", place: "god/INSTRUCTIONS.md",
+      old: "Never tell guests that the client Acme is SECRETRULE_OPEN late.", why: "Duplicate rule", state: "open",
+    },
+  })
+  remote.seed("message", {
+    id: "suggest-r-rule-done", project: "p-shared", from: "god", asks: false, at: 11,
+    text: 'Suggestion: change rule in god/p-shared/INSTRUCTIONS.md from "Never share internal margins SECRETRULE_DONE." to "Keep margins private.". Old rule.',
+    suggest: {
+      key: "rule:god/p-shared/INSTRUCTIONS.md:acme-done", kind: "rule", place: "god/p-shared/INSTRUCTIONS.md",
+      old: "Never share internal margins SECRETRULE_DONE.", text: "Keep margins private.",
+      why: "Old rule", state: "done", at: 12, result: "Updated rule in god/p-shared/INSTRUCTIONS.md.",
+    },
+  })
+  remote.seed("message", {
+    id: "suggest-r-skill-open", project: "p-shared", from: "god", asks: false, at: 13,
+    text: 'Suggestion: add skill "acme-audit" (Private audit SECRETSKILL_OPEN). Proved twice.',
+    suggest: {
+      key: "skill:acme-audit", kind: "skill", name: "acme-audit",
+      description: "Private audit SECRETSKILL_OPEN", text: "Run private checks SECRETSKILL_OPEN.",
+      from: ["Q1"], why: "Proved twice", state: "open",
+    },
+  })
 
-  const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env: liveEnv, stdout: "pipe", stderr: "pipe" })
+  const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env: liveEnv, stdout: "inherit", stderr: "inherit" })
   const cookieOf = (r: Response, name: string) => r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
   const stay = (path: string, init: RequestInit = {}) => fetch(url + path, { redirect: "manual", ...init })
   const openWs = (cookie: string) => {
@@ -726,7 +728,7 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     ownerWs.order("fresh", { project: proj.id, after: "", forget: true })
     await ownerWs.until("Owner fresh routine created", m => m.kind === "routine" && m.doc?.project === proj.id && m.doc?.kind === "fresh")
 
-    // Owner runs threads now -> routine created and completes via stub.
+    // Owner runs threads now -> routine created and completes with no enabled servers.
     ownerWs.order("schedule.run", { id: "threads" })
     const thrRoutine = await ownerWs.until("Threads routine ran", m => m.kind === "routine" && m.doc?.kind === "threads" && m.doc?.state === "done" && m.doc)
     need(thrRoutine.project === "", `Threads routine project should be "", got ${JSON.stringify(thrRoutine.project)}`)
@@ -794,6 +796,7 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     app.kill()
     await app.exited
     fakeOAuth.stop(true)
+    await remote.close()
     rmSync(liveTmp, { recursive: true, force: true })
   }
 }

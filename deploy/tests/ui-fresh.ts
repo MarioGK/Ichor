@@ -1,6 +1,6 @@
 /**
  * Regression tests for the fresh UI/UX pass:
- * 1. Phone tabbar shows decisions from all workspaces once in Inbox
+ * 1. Phone tabbar counts waiting items once on Inbox for the owner (no duplicate badges on Gods or Quests)
  * 2. Quest page in "asking" state shows the open Plan right after the hero, before Tasks
  * 3. Touch targets are >= 44px across key pages on a 390px phone with zero horizontal overflow
  * 4. WCAG AA contrast (>= 4.5:1) on disabled primary buttons, turned-off routines, archived Leaders and disabled tabs (dark & light)
@@ -252,15 +252,34 @@ try {
   await cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
   await waitFor(`document.querySelector(".tabbar")`, "app shell loaded")
 
-  // The owner gets a single Inbox badge across all workspaces.
+  // --- Test A: Phone tabbar counts waiting items once on Inbox for the owner ---
   {
-    for (const [hash, name] of [["#w/cinder", "Cinder Notes"], ["#w/design/chat", "Design Review"], ["#w/lantern", "Lantern"]] as const) {
-      await evalPage(`location.hash = ${JSON.stringify(hash)}`)
-      await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === ${JSON.stringify(name)}`, name)
-      const badges = await evalPage<string[]>(`[...document.querySelectorAll('.tabbar button [data-tone="you"]')].map(b =>
-        b.closest("button").querySelector(".mn-ptab-label").textContent + " " + b.textContent)`)
-      need(badges.length === 1 && badges[0] === "Inbox 3", `${name} should show all three decisions once in Inbox, got ${JSON.stringify(badges)}`)
-    }
+    const tabState = () => evalPage<{ badge: string | null; godsElsewhere: boolean; inbox: string | null }>(`(() => {
+      const btns = [...document.querySelectorAll(".tabbar button")];
+      const badgeBtn = btns.find(b => /^Quests/i.test((b.textContent || "").trim()));
+      const inboxBtn = btns.find(b => /^Inbox/i.test((b.textContent || "").trim()));
+      return {
+        badge: badgeBtn?.querySelector('[data-tone="you"]')?.textContent ?? null,
+        godsElsewhere: Boolean(btns[0]?.querySelector('[data-tone="you"]')),
+        inbox: inboxBtn?.querySelector('[data-tone="you"]')?.textContent ?? null,
+      };
+    })()`)
+
+    // Owner has 3 total across Lantern (2) + Design Review (1) + Cinder Notes (0), shown once on Inbox.
+    await evalPage(`location.hash = "#w/cinder"`)
+    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Cinder Notes"`, "Cinder atlas")
+    const cinderTab = await tabState()
+    need(cinderTab.badge === null && !cinderTab.godsElsewhere && cinderTab.inbox === "3", `Cinder Notes owner tabbar must count 3 once on Inbox, got ${JSON.stringify(cinderTab)}`)
+
+    await evalPage(`location.hash = "#w/design/chat"`)
+    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Design Review"`, "Design Review chat")
+    const designTab = await tabState()
+    need(designTab.badge === null && !designTab.godsElsewhere && designTab.inbox === "3", `Design Review owner tabbar must count 3 once on Inbox, got ${JSON.stringify(designTab)}`)
+
+    await evalPage(`location.hash = "#w/lantern"`)
+    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Lantern"`, "Lantern atlas")
+    const lanternTab = await tabState()
+    need(lanternTab.badge === null && !lanternTab.godsElsewhere && lanternTab.inbox === "3", `Lantern owner tabbar must count 3 once on Inbox, got ${JSON.stringify(lanternTab)}`)
   }
 
   // --- Test B: Touch targets >= 44px & zero horizontal overflow at 390px ---
@@ -501,7 +520,7 @@ try {
     need(Number(lead.name) >= 600 && Number(lead.field) < Number(lead.name), `A Leader's name is bold and the field is not, got ${JSON.stringify(lead)}`)
 
     await evalPage(`location.hash = "#w/quill"`)
-    await waitFor(`document.querySelector(".atlas-head .who h1")?.textContent.startsWith("Quill")`, "Map after leaving Heroes for a workspace without Leaders")
+    await waitFor(`document.querySelector(".atlas-head .who h1")?.textContent.startsWith("Quill")`, "Quill map after leaving Heroes")
     await evalPage(`location.hash = "#menu"`)
     await waitFor(`document.querySelector(".sr-trigger")`, "search trigger")
     await evalPage(`document.querySelector(".sr-trigger").click()`)

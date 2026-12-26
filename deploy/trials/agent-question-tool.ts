@@ -7,6 +7,7 @@ import * as prompts from "../../src/prompts.ts"
 import * as quests from "../../src/quests.ts"
 import * as t3 from "../../src/t3.ts"
 import * as statusMod from "../../src/status.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import type { Quest, Task } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
@@ -70,7 +71,7 @@ export default async (t: Trial) => {
       need(statusMod.needsYou(qOpen) && message?.from === "god" && message.asks && message.quest === q.id && message.question === question.id,
         "The redirected question must appear in Needs you and the God's conversation before the owner answers.")
       need(readFakeThread(bThread)?.runCount === 1, `Answering tool question with redirect must keep runCount=1, got ${readFakeThread(bThread)?.runCount}`)
-      need(askMod.answerQuestion(q.id, question.id, "blue, green, and gold", "owner").ok, "Answer to redirected question failed.")
+      need(ownerAnswer(q.id, question.id, "blue, green, and gold", "owner").ok, "Answer to redirected question failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(sawAnswer === "blue, green, and gold" && c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-a.txt") === "blue, green, and gold\n",
         `Redirected question must finish in same thread with tries=1: sawAnswer=${sawAnswer}`)
@@ -114,7 +115,7 @@ export default async (t: Trial) => {
       const msg = c.store.get("message", `ask-${question.id}`)!
       need(!/t3 code|t3:\/\/|https?:\/\/|\bthread\b/i.test(msg.text) && /cannot read/i.test(msg.text) && /try again/i.test(msg.text),
         `Unread message must be plain without links/T3 Code/thread:\n${msg.text}`)
-      need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again answer failed.")
+      need(ownerAnswer(q.id, question.id, "Try again", "owner").ok, "Try again answer failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(secondThread && secondThread !== firstThread, "Try again must start a new thread.")
       need(c.tasks(done.id)[0]!.tries === 1, `Try again must count no try, got tries=${c.tasks(done.id)[0]!.tries}`)
@@ -152,7 +153,7 @@ export default async (t: Trial) => {
       need(question.kind === "unread", `Two tool questions must become unread: ${JSON.stringify(question)}`)
       need(question.parts[0]!.text.includes("2 questions that Ichor cannot read"),
         `Unread two-question message must state 2 questions cannot be read: ${question.parts[0]!.text}`)
-      need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again failed.")
+      need(ownerAnswer(q.id, question.id, "Try again", "owner").ok, "Try again failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && !!x.cleanup, 120_000)
       const leftoverThreads = (done.cleanup?.left ?? []).flatMap(l => l.kind === "thread" ? [l.thread] : [])
       need(leftoverThreads.length === 1 && leftoverThreads[0] === firstThread,
@@ -211,7 +212,7 @@ export default async (t: Trial) => {
       need(question.parts[1]!.multi === true, "multiSelect must be preserved as multi=true")
       need(question.parts[4]!.text === "Extra note?", "5th question must be preserved")
       const ownerReply = "1. G\n2. Otter, Falcon\n3. 8080\n4. Yes\n5. Keep short"
-      need(askMod.answerQuestion(q.id, question.id, ownerReply, "owner").ok, "Owner answer to recovered multi-question failed.")
+      need(ownerAnswer(q.id, question.id, ownerReply, "owner").ok, "Owner answer to recovered multi-question failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && !!x.cleanup, 120_000)
       const leftoverThreads = (done.cleanup?.left ?? []).flatMap(l => l.kind === "thread" ? [l.thread] : [])
       need(leftoverThreads.length === 1 && leftoverThreads[0] === firstThread,
@@ -259,7 +260,7 @@ export default async (t: Trial) => {
       need(question.kind === "unread", `Incomplete multi-question request must surface unread, got ${JSON.stringify(question)}`)
       need(question.parts[0]!.text.includes("2 questions that Ichor cannot read"),
         `Incomplete multi-question unread text must mention 2 unreadable questions: ${question.parts[0]!.text}`)
-      need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again failed.")
+      need(ownerAnswer(q.id, question.id, "Try again", "owner").ok, "Try again failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && !!x.cleanup, 120_000)
       const leftoverThreads = (done.cleanup?.left ?? []).flatMap(l => l.kind === "thread" ? [l.thread] : [])
       need(leftoverThreads.length === 1 && leftoverThreads[0] === firstThread,

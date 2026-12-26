@@ -140,12 +140,11 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     const nextBrief = addText && !t2.brief.includes(addText)
       ? `${t2.brief}\n\n${OVERRIDE_LINE}\n${addText}`
       : t2.brief
-    const nextModel = pending.tier === "party" && pending.model ? pending.model : t2.model
+    const alternative = pending.tier === "party" && pending.model
     save("task", {
       ...t2,
       brief: nextBrief,
-      ...(nextModel && { model: nextModel }),
-      ...(nextModel !== t2.model && { rule: undefined, stands: undefined }),
+      ...(alternative && { limitAlternative: alternative }),
       state: "waiting",
       run: done,
       tries: Math.max(0, t2.tries - 1),
@@ -161,7 +160,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       const chat = formatTwoLines(
         pending.reply,
         `Quest ${cur2.n}: ${cutWord(t2.title, 80)} showed no signs of life.`,
-        pending.model ? `Restarting with ${pending.model} from its saved work.` : "Restarting from its saved work.",
+        "Restarting from its saved work.",
       )
       saveFixChat(p2, cur2, pending.n, chat, false)
     }
@@ -192,7 +191,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       const chat = formatTwoLines(
         pending.reply,
         `Quest ${cur.n}: planning showed no signs of life.`,
-        pending.model ? `Restarting planning with ${pending.model}.` : "Restarting planning now.",
+        "Restarting planning now.",
       )
       saveFixChat(p, cur, pending.n, chat, false)
     }
@@ -228,7 +227,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       const chat = formatTwoLines(
         pending.reply,
         `Quest ${cur.n}: ${who} showed no signs of life.`,
-        pending.model ? `Restarting ${who} with ${pending.model}.` : `Restarting ${who} now.`,
+        `Restarting ${who} now.`,
       )
       saveFixChat(p, cur, pending.n, chat, false)
     }
@@ -260,7 +259,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       const chat = formatTwoLines(
         pending.reply,
         `Quest ${cur.n}: checking ${cutWord(t.title, 70)} showed no signs of life.`,
-        pending.model ? `Restarting the check with ${pending.model}.` : "Restarting the check now.",
+        "Restarting the check now.",
       )
       saveFixChat(p, cur, pending.n, chat, false)
     }

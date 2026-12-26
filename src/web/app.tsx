@@ -159,7 +159,8 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
     />,
   "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
-  inbox: () => <main><InboxPage /></main>,
+  inbox: ({ route }) => <main><InboxPage focus={route.id} /></main>,
+  "inbox-entry": ({ route }) => <main><InboxPage focus={route.id} /></main>,
   quota: () => <main><QuotaPage /></main>,
   skills: () => <main><SkillsPage /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
@@ -329,7 +330,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
+  useEffect(() => { if (seen) return loadRest([Chat, Board, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
   useEffect(() => { if (seen) scheduleMediaPrefetch() }, [seen])
 
   if (!seen) return <GateHost />

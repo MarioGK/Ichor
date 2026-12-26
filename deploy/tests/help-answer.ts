@@ -25,7 +25,7 @@ const app = await startIchor({
     { kind: "quest", id: custom.id, doc: custom },
   ],
 })
-const panel = (n: number) => `[...document.querySelectorAll(".ginbox-item")].find(item => item.querySelector("h3")?.textContent.startsWith("#${n}"))?.querySelector(".help-answer")`
+const panel = (n: number) => `[...document.querySelectorAll(".ib-item")].find(item => item.querySelector("h3")?.textContent.startsWith("#${n}"))?.querySelector(".help-answer")`
 const helpGone = (q: Quest) => {
   const kept = app.ts.get<Quest>("quest", q.id)
   assert.ok(kept && !["stuck", "stopped", "delivered"].includes(kept.state))

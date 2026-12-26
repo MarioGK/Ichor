@@ -1,8 +1,5 @@
-/**
- * Small things that the Angels found and that stop nobody. They stay on the page of the quest where they were found. Every few hours, when there
- * is room, Ichor makes ONE quest out of at most five of them. On 26 December 2026 they had become 104 quests in nine hours: each lot was cut
- * into a row, and five of them wanted the same lighter first page. What such a quest leaves over itself waits for the owner. Pure, no store.
- */
+/** Optional Angel findings stay on their quest until requested. The historical
+ * batch selector remains for old data and regression checks. It has no timer. */
 import { meanings } from "./near.ts"
 import type { Finding, Quest } from "./types.ts"
 
@@ -63,8 +60,18 @@ export const allOf = <T extends Pick<Quest, "findings">>(q: T): Pick_<T>[] => { 
 
 const names = (list: readonly number[]) => `quest${list.length > 1 ? "s" : ""} ${new Intl.ListFormat("en").format(list.map(String))}`
 export const leftTitle = (list: readonly Pick_<{ n: number }>[]) => `Small things left from ${names(list.map(x => x.q.n))}`
-export const leftGoal = (list: readonly Pick_<Pick<Quest, "n" | "title">>[]) =>
-  `${list.map(x => `Small things left from quest ${x.q.n} ("${x.q.title}"):\n${x.found.map(f => `- ${f.text}`).join("\n")}`).join("\n\n")}\n\nThis is one quest with at most five tasks. Do not cut it into several quests.`
+/** The historical stopped fallback used the folded first 80 characters before post trimmed the title. */
+export const stopped = /\n\nQuest (\d+)(?: \("[\s\S]{0,120}"\))? wanted this and was stopped\.$/
+export function fallbackMessage(q: Quest) {
+  const base = q.wish ?? q.goal
+  const end = stopped.exec(base)
+  if (!end && !base.startsWith("To-do [")) return
+  const message = end ? base.slice(0, end.index) : base
+  if (q.title === message.replace(/\s+/g, " ").slice(0, 80).trim()) return message
+}
+const sourceName = (q: Quest) => fallbackMessage(q) === undefined ? `quest ${q.n} ("${q.title}")` : `quest ${q.n}`
+export const leftGoal = (list: readonly Pick_<Quest>[], name = sourceName) =>
+  `${list.map(x => `Small things left from ${name(x.q)}:\n${x.found.map(f => `- ${f.text}`).join("\n")}`).join("\n\n")}\n\nThis is one quest with at most five tasks. Do not cut it into several quests.`
 export const leftWords = (list: readonly Pick_<unknown>[]) => list.flatMap(x => x.found.map(f => f.text))
 /** The findings of a quest after these became quest `n`, and whether any is left for another time. */
 export const takenBy = (q: Pick<Quest, "findings">, found: readonly Finding[], n: number) => {

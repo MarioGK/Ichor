@@ -13,6 +13,7 @@ import { isBehind, shortModel } from "../../promises.tsx"
 import { summarizeTodoLines, todoLineLabel, wakeTodoTitle } from "../../todo.tsx"
 import { clock, Icon, isShortCheck, needs, questPath, StateIcon } from "../../ui.tsx"
 import { formatSince, Glyph, Tip, useClock, type Tone } from "../kit.tsx"
+import { FailedNoteRetry } from "../note-retry.tsx"
 import {
   asAngel,
   deliveryLinesOf,
@@ -61,12 +62,14 @@ export function MessageOutcome({
   quests,
   guest,
   reading,
+  mine,
 }: {
   m: MessageDoc
   projects: readonly Project[]
   quests: readonly Quest[]
   guest: boolean
   reading?: boolean
+  mine?: boolean
 }) {
   if (m.state === "failed") {
     return (
@@ -75,6 +78,7 @@ export function MessageOutcome({
           <Glyph name="close" size={11} />
           <span>Not answered</span>
         </span>
+        <FailedNoteRetry m={m} projects={projects} guest={guest} reading={reading} mine={mine} />
       </span>
     )
   }

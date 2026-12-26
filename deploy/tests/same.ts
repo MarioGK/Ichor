@@ -112,15 +112,15 @@ try {
           : then === "different" ? { reply: "Two.", notes: [{ id: a, became: "quest", why: "This one is for customers" }], quests: [twin(a!)] }
           : { reply: "Hm.", notes: [{ id: a, became: "answer" }] }
       })
-    need(r.of().length === (then === "improve" ? 1 : 2) && r.notes[0]!.note === "done", `The guard after "${then}": ${r.of().length} quests.`)
+    need(r.of().length === (then === "different" ? 2 : 1) && r.notes[0]!.note === "done", `The guard after "${then}": ${r.of().length} quests.`)
     if (then === "different") need(r.of()[1]!.goal.includes(`Near to quest ${q.n}`) && r.of()[1]!.goal.includes("for customers"), "What is different is not in the quest.")
-    if (then === "silent") need(r.notes[0]!.became?.kind === "quest", "A wish that was held back got lost.")
+    if (then === "silent") need(r.notes[0]!.became?.kind === "answer", "An answer must not post the held quest.")
   }
   // Something else stays a quest without a question. Two quests cut from one message do not hold each other back.
   {
     const p = project()
     quest(p, ...INBOX)
-    const r = await talk(p, [{ text: "make the logo bigger, and the logo on the phone too" }], (_, [a]) => ({ reply: "Two.", notes: [{ id: a, became: "quest" }], quests: [{ title: "A bigger logo", goal: "The logo is bigger.", notes: [a] }, { title: "A bigger logo on the phone", goal: "The logo is bigger on the phone.", notes: [a] }] }))
+    const r = await talk(p, [{ text: "A bigger logo, and a bigger logo on the phone too" }], (_, [a]) => ({ reply: "Two.", notes: [{ id: a, became: "quest" }], quests: [{ title: "A bigger logo", goal: "The logo is bigger.", notes: [a] }, { title: "A bigger logo on the phone", goal: "The logo is bigger on the phone.", notes: [a] }] }))
     need(r.of().length === 3, "Something else was held back.")
   }
   // It goes live while the God decides.

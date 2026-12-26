@@ -1,7 +1,9 @@
-import { citePreview } from "../cite.ts"
-import { hideSecretReply } from "../decide.ts"
+import { applySettledCorrection, hideSecretReply } from "../decide.ts"
 import { directStatus } from "../direct-status.ts"
 import { freshNote } from "../fresh-notes.ts"
+import { ownerOnlyMessage } from "../member.ts"
+import { bindOwnerNote } from "../owner-action.ts"
+import { scrubEngineText } from "../owner-view.ts"
 import { tellChat } from "../quests.ts"
 import { improve, postHeld } from "../same.ts"
 import { hide } from "../secret.ts"
@@ -16,8 +18,11 @@ import {
   freshAt,
   freshTiming,
   guest,
+  missedId,
+  missedLine,
   MISSES,
   openNotes,
+  privateNote,
   project,
   replyOrigin,
   runKey,
@@ -168,8 +173,15 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   const text = hidden
     ? "(hidden)"
     : hide(m.text).trim().slice(0, 20_000)
-  const note = { id: m.id ?? newId(), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
-  return directStatus(p, note) ?? save("message", note)
+  const id = m.id ?? newId()
+  const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message)
+  const note = { id, from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  const saved = directStatus(p, note) ?? save("message", note)
+  if (saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
+    applySettledCorrection(p, [saved], close)
+    return get("message", saved.id) ?? saved
+  }
+  return saved
 }
 
 /** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
@@ -185,7 +197,8 @@ export function fallbackAbout(p: Project, m: Note): boolean {
   const q = aboutQuestOf(p, cur)
   if (!q) return false
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
-  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur) })
+  const privateSource = !cur.wake && ownerOnlyMessage(cur)
+  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
   close(cur, "steer", target)
   return true
 }
@@ -193,6 +206,9 @@ export function fallbackAbout(p: Project, m: Note): boolean {
 /** A note that already made a quest or already travels with one is closed, also when a crash came in between. Timed-out or given-up addition notes fall back to add(). */
 export function settleNotes(p: Project) {
   const now = Date.now()
+  const currentOpen = openNotes(p)
+  // Unrelated pending guest messages are not part of an authenticated correction.
+  for (const m of currentOpen) if (m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
   for (const m of openNotes(p)) {
     if (m.wake) {
       if (!isWakeActive(m)) {
@@ -219,6 +235,7 @@ export function settleNotes(p: Project) {
 }
 
 export function miss(p: Project, notes: Note[], why: string) {
+  const cleanWhy = scrubEngineText(why)
   for (const m of notes) {
     const now = get("message", m.id) as Note | undefined
     if (now?.note !== "open") continue
@@ -229,6 +246,6 @@ export function miss(p: Project, notes: Note[], why: string) {
       if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
       continue
     }
-    if (missed === MISSES) tellChat(`missed-${m.id}`, p.id, `I could not deal with this message in ${MISSES} tries (${why.slice(0, 200)}): "${(m.text || citePreview(m.cites)).slice(0, 200)}". It stays open on my board. Say it again in other words.`, m.todo ? { todoOnly: true } : undefined)
+    if (missed === MISSES) tellChat(missedId(now), p.id, missedLine(now, cleanWhy, MISSES), (now.todo || privateNote(now)) ? { ...(now.todo && { todoOnly: true }), ...(privateNote(now) && { ownerOnly: true }) } : undefined)
   }
 }

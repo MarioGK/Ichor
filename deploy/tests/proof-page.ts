@@ -153,36 +153,47 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   )
 }
 
-// 1. ProofList comes directly after hero (NowNext, StepLine, MainButton), before What was built, Tasks, and What was asked.
+// 1. Delivered quests open on the result with Parts, plan & history folded (and Proof tab always open);
+//    active quests keep ProofList inside Parts and verification (after head, before Parts map & What was asked)
+//    and always open on the Proof tab.
 {
   for (const key of ["proof_all", "proof_partial", "proof_running", "proof_failed", "proof_picture", "proof_legacy", "proof_many", "proof_long", "working_tasks", "judging", "push_ask", "going", "delivered"] as const) {
     const q = byKey[key]!
     const html = renderPage(q)
     const heroIdx = html.indexOf(q.state === "delivered" ? 'data-live="true"' : 'class="gk-plate gq-hud')
-    const proofIdx = html.indexOf('data-target="proof"')
-    const builtIdx = html.indexOf('data-target="built"')
-    const tasksIdx = html.indexOf('aria-label="Parts map"')
-    // The page holds "What was asked" twice: for wide screens up in the first column, for phones at the end.
-    const askedIdx = html.lastIndexOf('data-target="asked"')
+    need(heroIdx > 0, `${key}: missing quest head`)
+    if (q.state === "delivered") {
+      need(html.includes('Parts, plan &amp; history') || html.includes('Parts &amp; history'), `${key}: delivered quest missing folded Parts & history`)
+      need(!html.includes('data-target="proof"'), `${key}: delivered quest keeps Parts & history folded on Quest tab initial render`)
+    } else {
+      const proofIdx = html.indexOf('data-target="proof"')
+      const tasksIdx = html.indexOf('aria-label="Parts map"')
+      // The page holds "What was asked" twice: for wide screens up in the first column, for phones at the end.
+      const askedIdx = html.lastIndexOf('data-target="asked"')
+      need(proofIdx > heroIdx, `${key}: ProofList must come after the quest's head`)
+      need(html.includes('Parts and verification'), `${key}: active quest missing Parts and verification fold`)
+      if (tasksIdx > 0) need(proofIdx < tasksIdx, `${key}: ProofList must come before the parts`)
+      if (askedIdx > 0) need(proofIdx < askedIdx, `${key}: ProofList must come before What was asked`)
+    }
 
-    need(heroIdx > 0 && proofIdx > heroIdx, `${key}: ProofList must come after the quest's head`)
-    // A live quest leads with what was built and Try it; the proof follows right under it.
-    if (q.state === "delivered") need(builtIdx > 0 && builtIdx < proofIdx, `${key}: proof comes right under what was built`)
-    if (tasksIdx > 0) need(proofIdx < tasksIdx, `${key}: ProofList must come before the parts`)
-    if (askedIdx > 0) need(proofIdx < askedIdx, `${key}: ProofList must come before What was asked`)
+    const proofTabHtml = renderPage(q, { target: "proof" })
+    const proofTabVis = visibleOnPage(proofTabHtml)
+    need(proofTabVis.includes('data-target="proof"'), `${key}: ProofList must be visible outside closed Details on the Proof tab`)
   }
 
-  // States before working (posted, planning, asking) do not render ProofList.
+  // States before working (posted, planning, asking) do not render ProofList on either Quest or Proof tab.
   for (const key of ["posted", "planning", "asking"] as const) {
     const html = renderPage(byKey[key]!)
     need(!html.includes('data-target="proof"'), `${key}: ProofList should not appear before working`)
+    const proofTabHtml = renderPage(byKey[key]!, { target: "proof" })
+    need(!proofTabHtml.includes('data-target="proof"'), `${key}: ProofList should not appear on Proof tab before working`)
   }
 }
 
 // 2. All proven (proof_all): green Proven badge, count "3 of 3 proven", before/after text, opened details show exact command, exit, time, server, short commit.
 {
   const q = byKey.proof_all!
-  const html = renderPage(q)
+  const html = renderPage(q, { target: "proof" })
   const vis = visibleOnPage(html)
   need(vis.includes("3 of 3 proven"), "proof_all: missing count 3 of 3 proven")
   need(vis.includes('class="proof-badge" data-proof="proven">Proven<'), "proof_all: missing green Proven badge")
@@ -194,6 +205,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   // Opened row includes exact command, exit code, time, server, short commit (8 chars) for now and old code.
   const rows = provenRows(q, tasks.filter(t => t.quest === q.id))
   const openHtml = renderPage(q, {
+    target: "proof",
     openProofKeys: new Set([rows[0]!.key]),
     proofOutputs: {
       media_proof_all_1: "$ bun deploy/tests/export.ts\nexit 0\nExport check passed (12 cases).",
@@ -211,7 +223,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 //    picture row is NOT green and shows See the picture, and picture is NOT duplicated in Shots.
 {
   const q = byKey.proof_partial!
-  const html = renderPage(q)
+  const html = renderPage(q, { target: "proof" })
   const vis = visibleOnPage(html)
   need(vis.includes("1 of 3 proven"), "proof_partial: missing count 1 of 3 proven")
   need(vis.includes('class="proof-badge" data-proof="proven">Proven<'), "proof_partial: missing Proven for P1")
@@ -242,7 +254,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
       { of: 3, what: "Picture only visual change", there: true, saw: "Looks good.", proofs: ["P2"] },
     ],
   }
-  const html = renderPage(fakeQuest, { tasks: [] })
+  const html = renderPage(fakeQuest, { tasks: [], target: "proof" })
   const vis = visibleOnPage(html)
   need(!html.includes('data-proof="proven"'), "Judge claim / forged ok / picture only must NEVER be green (data-proof=proven)")
   need(!html.includes(">Proven<"), "Judge claim / forged ok / picture only must NEVER show Proven badge")
@@ -255,7 +267,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 // 5. Picture-only quest (proof_picture): NOT green, See the picture, picture not duplicated outside ProofList.
 {
   const q = byKey.proof_picture!
-  const html = renderPage(q)
+  const html = renderPage(q, { target: "proof" })
   const vis = visibleOnPage(html)
   need(!html.includes('data-proof="proven"'), "proof_picture: must never be green")
   need(!html.includes(">Proven<"), "proof_picture: must never show Proven")
@@ -269,7 +281,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 // 6. Failed proofs (proof_failed): Not proven visible, shows exit failure, passed-before-and-after, and timeout.
 {
   const q = byKey.proof_failed!
-  const html = renderPage(q)
+  const html = renderPage(q, { target: "proof" })
   const vis = visibleOnPage(html)
   need(!html.includes('data-proof="proven"'), "proof_failed: failed proofs must never be green")
   need(vis.includes("0 of 2 proven"), "proof_failed: expected 0 of 2 proven")
@@ -286,10 +298,10 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   const t2 = qTasks.find(t => t.n === 2)!
   need(taskSay(t2, q, qTasks).word === "Being proven", `taskSay must return "Being proven" when task.proofs has state runs, got "${taskSay(t2, q, qTasks).word}"`)
 
-  const html = renderPage(q)
+  const html = renderPage(q, { target: "proof" })
   const vis = visibleOnPage(html)
   need(vis.includes("1 of 3 proven"), "proof_running: expected 1 of 3 proven")
-  need(vis.includes("Being proven"), "proof_running: missing Being proven on task 2")
+  need(renderPage(q).includes("Being proven"), "proof_running: missing Being proven on task 2")
   need(vis.includes("Ichor is running this proof now."), "proof_running: missing plain running proof line")
   need(vis.includes("Waiting for Ichor to run this proof."), "proof_running: missing plain waiting proof line")
 }
@@ -297,7 +309,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
 // 8. Legacy quest planned before this version (proof_legacy): Not proven visible, Helper's note (not green), Note for the next one.
 {
   const q = byKey.proof_legacy!
-  const html = renderPage(q)
+  const html = renderPage(q, { target: "proof" })
   const vis = visibleOnPage(html)
   need(vis.includes("0 of 2 proven"), "proof_legacy: expected 0 of 2 proven")
   need(vis.includes("Not proven") && vis.includes("Its plan named no proof."), "proof_legacy: Not proven must be visible for pre-proof tasks")
@@ -320,7 +332,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   const { proven, all } = provenCount(rows)
   need(proven === 21 && all === 25, `proof_many: expected 21 of 25 proven, got ${proven} of ${all}`)
 
-  const html = renderPage(q)
+  const html = renderPage(q, { target: "proof" })
   const vis = visibleOnPage(html)
   need(vis.includes("21 of 25 proven"), "proof_many: missing count 21 of 25 proven")
   need(countMatches(html, /class="proof-item"/g) === 6, "proof_many: must render only 6 rows initially")
@@ -395,6 +407,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   const rows = provenRows(qTags, [])
   const html = renderPage(qTags, {
     tasks: [],
+    target: "proof",
     openProofKeys: new Set(rows.map(r => r.key)),
     proofOutputs: { "media-tag-out": tagPayload },
   })
@@ -455,7 +468,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
     const total = part ? 1 : 0
     const tally = `${count} of ${total} proven`
     for (const view of [q, mine]) {
-      const html = renderPage(view, { tasks: parts })
+      const html = renderPage(view, { tasks: parts, target: "proof" })
       const start = html.indexOf('data-target="proof"')
       need(start >= 0, "Missing small quest Proof section")
       const card = visibleOnPage(html.slice(start, html.indexOf("</section>", start)))
@@ -494,7 +507,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   const ordinary = { ...small, small: false }
   need(proofLine(ordinary, [task]).includes("Its plan named no proof."), "Ordinary task wording changed")
   need(proofLine(ordinary, []).includes("no proof checks were planned."), "Ordinary empty summary changed")
-  need(renderPage(ordinary, { tasks: [] }).includes("No proof checks were planned."), "Ordinary empty card changed")
+  need(renderPage(ordinary, { tasks: [], target: "proof" }).includes("No proof checks were planned."), "Ordinary empty card changed")
 }
 
 // 15. Shared proof passage matcher: rendered quest/task rows, summaries, literal output, fallback, unlinked proofs, planned rows and task isolation.
@@ -532,6 +545,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   }
   const allHtml = renderPage(allQuest, {
     tasks: allTasks,
+    target: "proof",
     openProofKeys: new Set(allRows.map(r => r.key)),
     proofOutputs: allOutputs,
   })
@@ -583,6 +597,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   const partialRows = provenRows(partialQuest, [])
   const partialHtml = renderPage(partialQuest, {
     tasks: [],
+    target: "proof",
     openProofKeys: new Set(partialRows.map(r => r.key)),
     proofOutputs: { media_proof_partial_1: "Dialog open/close test passed." },
   })
@@ -597,6 +612,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   const failedRows = provenRows(failedQuest, failedTasks)
   const failedHtml = renderPage(failedQuest, {
     tasks: failedTasks,
+    target: "proof",
     openProofKeys: new Set(failedRows.map(r => r.key)),
     proofOutputs: {
       media_proof_fail_1: "FAIL: expected tab 2 at offset 420, got 0",
@@ -788,7 +804,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   const runTasks = tasks.filter(t => t.quest === runQuest.id)
   const runTask2 = runTasks.find(t => t.n === 2)!
   const waitTask3 = runTasks.find(t => t.n === 3)!
-  const runHtml = renderPage(runQuest, { tasks: runTasks, openProofKeys: new Set(provenRows(runQuest, runTasks).map(r => r.key)) })
+  const runHtml = renderPage(runQuest, { tasks: runTasks, target: "proof", openProofKeys: new Set(provenRows(runQuest, runTasks).map(r => r.key)) })
   for (const rowText of renderedProofItems(runHtml)) {
     need(await matchesProof(rowText, runQuest, runTasks, undefined, async () => undefined), `Rendered proof_running row did not match:\n${rowText}`)
   }

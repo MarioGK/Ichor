@@ -17,7 +17,7 @@ import { halves, type Joined } from "../together.ts"
 import { readTouched } from "../touched.ts"
 import { trainsOf } from "../undo-train.ts"
 import type { Project, Proof, Quest, Run } from "../types.ts"
-import { tellChat } from "../waits.ts"
+import { reportRequesters } from "./requesters.ts"
 import { reviewDecision, reviewProblem, scoutsOnly } from "../review-only.ts"
 import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, testFailed, suspectsOf } from "./together.ts"
 import { RELEASE, type Kept, type KeptTask, message, clean, tasksOf, branchOf, fresh } from "./kept.ts"
@@ -55,12 +55,7 @@ export function deliver(p: Project, q: Quest): Kept | undefined {
   // Optional findings stay on the quest until the owner chooses to start a follow-up.
   about(done, "done", deliveryMessage(done, tasks, { live: p.live }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
   // Another God asked for it: its chat hears it too, without the picture.
-  const asker = done.by ? get("project", done.by) : undefined
-  for (const id of done.also ?? []) {
-    const other = id !== done.by && id !== done.project ? get("project", id) : undefined
-    if (other) tellChat(`told-${done.id}-${id}`, other.id, deliveryMessage(done, tasks, { from: p.name, live: p.live }), { other: p.id })
-  }
-  if (asker) tellChat(`told-${done.id}`, asker.id, deliveryMessage(done, tasks, { from: p.name, live: p.live }), { other: p.id })
+  reportRequesters(done, "delivered", deliveryMessage(done, tasks, { from: p.name, live: p.live }))
   return done
 }
 
@@ -205,9 +200,9 @@ export function afterTick(project: Project, run = prove) {
       const text = pr.state === "bad" ? await proofText(pr, 6_000) : undefined
       const cur = same()
       if (gone || !cur) return
-      const quest = text === undefined ? undefined : reportFailure(cur, text)
+      if (text !== undefined) reportFailure(cur, text)
       const latest = same()
-      if (latest) save("project", { ...latest, after: finishAfter(latest.after!, pr.state, quest) })
+      if (latest) save("project", { ...latest, after: finishAfter(latest.after!, pr.state) })
     } finally { over_ = true; shop.leave(); tell() }
   }, why => console.error("The whole check after going live:", why))
 }

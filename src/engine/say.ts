@@ -1,5 +1,7 @@
 /** The sentences of the engine: to the chat, on the card, when it is live and when it is stuck. */
+import { canCopyQuest } from "../member-privacy.ts"
 import { proofLine } from "../proven.ts"
+import { scrubEngineText } from "../owner-view.ts"
 import { line as statusLine, say, type SayOpts } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import { clearQuestHelp, onQuestStuck, stuckHelp } from "../stuck.ts"
@@ -60,15 +62,18 @@ export function statusOpts(q: Quest, p = get("project", q.project)): SayOpts {
     ask: p?.push === "ask",
     live: !!p?.live,
     archived: !!p?.archived,
-    title: n => all("quest").find(o => o.project === q.project && o.n === n)?.title,
+    title: n => {
+      const other = all("quest").find(o => o.project === q.project && o.n === n)
+      return other && canCopyQuest(other) ? other.title : undefined
+    },
   }
 }
 
 export function short(q: Quest, p = get("project", q.project)) {
-  const sentence = statusLine(say(q, tasksOf(q), statusOpts(q, p)))
+  const sentence = scrubEngineText(statusLine(say(q, tasksOf(q), statusOpts(q, p))))
   const head = `Quest ${q.n}: `
   const sep = " — "
-  const title = oneLine(q.title)
+  const title = canCopyQuest(q) ? oneLine(q.title) : ""
   const titleRoom = LINE_MAX - head.length - sep.length - sentence.length
   if (title && titleRoom >= 12) return `${head}${cutWord(title, titleRoom)}${sep}${sentence}`
   const full = title ? `${head}${cutWord(title, 40)}${sep}${sentence}` : `${head}${sentence}`
@@ -106,7 +111,7 @@ export function reportOf(tasks: Task[]): Quest["report"] {
 
 /** Delivery message: line 1 is what is new, line 2 is proofLine(), line 3 is where to try it (omitted if none). Each <= 200 chars. */
 export function deliveryMessage(
-  q: Pick<Quest, "n" | "title" | "built" | "look" | "proofs" | "asked" | "report">,
+  q: Quest | Pick<Quest, "n" | "title" | "built" | "look" | "proofs" | "asked" | "report">,
   tasks: Task[] = [],
   opts?: string | { from?: string; live?: string },
 ): string {
@@ -114,7 +119,7 @@ export function deliveryMessage(
   const live = typeof opts === "string" ? undefined : opts?.live
   const ws = from ? oneLine(from) : ""
   const head = `${ws ? `${ws}: ` : ""}Quest ${q.n} is delivered: `
-  const built = oneLine(q.built ?? "") || oneLine(builtFrom(tasks) ?? "") || oneLine(q.title)
+  const built = oneLine(q.built ?? "") || oneLine(builtFrom(tasks) ?? "") || ("goal" in q && !canCopyQuest(q) ? `Quest ${q.n}` : oneLine(q.title))
   const room = LINE_MAX - head.length
   const line1 = room > 1 ? `${head}${fitSentences(built, room)}` : cutWord(`${head}${built}`, LINE_MAX)
   const line2 = q.report ? "The full report is in the quest." : cutWord(proofLine(q as Quest, tasks), LINE_MAX)
@@ -138,10 +143,10 @@ export function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<
   const now = fresh(q)
   if (!now || now.state !== q.state) return
   if (now.help?.case) clearQuestHelp(now.id)
-  const trimmedWhy = why.slice(0, 2_000)
+  const trimmedWhy = scrubEngineText(why).slice(0, 2_000)
   // What is live and broken is a question to the owner, and nothing for the God to repair.
   const help = stuckHelp.on && !change.broke ? onQuestStuck({ ...now, ...change, state: "stuck", why: trimmedWhy }, cause) : undefined
-  const next = move(q, { ...change, ...(help && { help }), godNote: undefined, state: "stuck", why: trimmedWhy }, ...before, { what: "stuck", cause, why })
+  const next = move(q, { ...change, ...(help && { help }), godNote: undefined, state: "stuck", why: trimmedWhy }, ...before, { what: "stuck", cause, why: trimmedWhy })
   if (next && next.help?.state !== "looking" && next.help?.state !== "waiting") {
     about(next, "stuck", short(next), why, times(next, "stuck"))
   }
@@ -156,6 +161,7 @@ export function mainFrom(q: Kept): MergeFrom {
 
 export function questLine(q: Quest): string {
   const sum = q.plan?.summary ? firstSentence(q.plan.summary) : ""
+  if (!canCopyQuest(q)) return `Quest ${q.n}`
   const title = clean(q.title, 120)
   return clean(sum && sum.toLowerCase() !== title.toLowerCase() ? `Quest ${q.n}: ${title} — ${sum}` : `Quest ${q.n}: ${title}`, 220)
 }

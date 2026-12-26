@@ -173,14 +173,22 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   const guestNormal = say({ ...qPlace, why: undefined, events: [] }, [tPlace], { guest: true, now: NOW })
   eq(JSON.stringify(guestPlace), JSON.stringify(guestNormal), "guests see no place-wait reason")
 
-  // Missing/full server keeps its existing sentences.
+  // Missing server reports no server answers; full server keeps its generic sentence.
   const qNoServer: Quest = {
     ...qPlace, id: "q-nosrv", why: "No server answers.",
     events: [{ at: NOW, what: "waits", cause: "room", why: "No server answers." }],
   }
   const tNoServer: Task = { ...tPlace, id: "q-nosrv-1", quest: qNoServer.id }
-  eq(say(qNoServer, [tNoServer], { now: NOW }).now, "Waiting for a free server to run the next task.", "missing server quest sentence unchanged")
+  eq(say(qNoServer, [tNoServer], { now: NOW }).now, "No server answers right now.", "missing server quest sentence")
   eq(taskSay(tNoServer, qNoServer, [tNoServer]).waits, "Waits for a free server.", "missing server task sentence unchanged")
+
+  const qFullServer: Quest = {
+    ...qPlace, id: "q-fullsrv", why: "All servers are full.",
+    events: [{ at: NOW, what: "waits", cause: "room", why: "All servers are full." }],
+  }
+  const tFullServer: Task = { ...tPlace, id: "q-fullsrv-1", quest: qFullServer.id }
+  eq(say(qFullServer, [tFullServer], { now: NOW }).now, "Waiting for a free server to run the next task.", "full server quest sentence unchanged")
+  eq(taskSay(tFullServer, qFullServer, [tFullServer]).waits, "Waits for a free server.", "full server task sentence unchanged")
 }
 
 console.log("PASS deploy/tests/line.ts")

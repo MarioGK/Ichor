@@ -573,7 +573,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     <div key={placeId} className="atlas-sheet-body">
       {data.kind === "question" && owner && <>
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">Question from {data.workspace}</h2>
-        <GodQuestion note={data.note} need={data.need} connected={!offline} workspace={data.workspace} />
+        <GodQuestion note={data.note} connected={!offline} />
       </>}
       {data.kind === "city" && <>
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.city.name}</h2>

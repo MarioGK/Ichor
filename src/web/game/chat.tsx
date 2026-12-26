@@ -6,6 +6,7 @@
  *   Attachment, StreamRows, buildChatStream, useOffscreenGold, Chat
  */
 import { memo, useEffect, useMemo, useState } from "react"
+import { settlesAsk } from "../../needs.ts"
 import type { Media, Message as MessageDoc, Project, Quest, ReplyRef, User } from "../../types.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
@@ -131,8 +132,10 @@ export const Message = memo(function Message({
   const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
   const agentQuestion = m.question && quest ? quest.questions?.find(x => x.id === m.question) : undefined
   const isAsk = god && !!m.asks && (!agentQuestion || agentQuestion.state === "open")
-  const waitsForOwner = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
-    && !messages?.some(o => o.at > m.at && o.from === "you" && users.find(u => u.id === o.by)?.role === "owner")
+  const ownerAsk = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
+  const byId = ownerAsk && messages ? new Map(messages.map(msg => [msg.id, msg])) : undefined
+  const waitsForOwner = ownerAsk && !(byId && messages?.some(o => o.from === "you"
+    && users.find(u => u.id === o.by)?.role === "owner" && settlesAsk(o, m, byId)))
 
   const fold = useMemo(() => {
     if (m.suggest || !m.text) return { shouldFold: false, preview: "", extraLines: 0, extraWords: 0 }
@@ -246,13 +249,13 @@ export const Message = memo(function Message({
         <p className="gchat-msg-meta">
           <time className="gchat-msg-time">{clock(m.at)}</time>
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} />
         </p>
       )}
       {!mine && !god && (m.note || m.became || m.state === "failed") && (
         <p className="gchat-msg-meta">
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} />
         </p>
       )}
       {god && ((!agentQuestion && quest) || (!guest && m.turn && m.project)) && (

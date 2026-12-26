@@ -109,6 +109,13 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vSetup = resolveView({ route: parseRoute(`#w/${project.id}/setup`), seen: true, guest: false, project, lastViews })
   need(vSetup.page === "setup" && vSetup.view === "page" && !vSetup.showAtlas && !vSetup.showBoard, "#w/ID/setup must show Setup.")
 
+  for (const path of ["#inbox", "#inbox/question-1"]) {
+    const route = parseRoute(path)
+    const inbox = resolveView({ route, seen: true, guest: false, project, lastViews })
+    need(inbox.page === "inbox" && inbox.view === "page" && !inbox.showAtlas && !inbox.showBoard, path)
+    need(escapeTarget(route, false, inbox.backTo) === "", "Escape from Inbox must go home.")
+  }
+
   // Menu open on phone does not mount Atlas
   const vMenu = resolveView({ route: parseRoute("#menu"), seen: true, guest: false, project, lastViews })
   need(vMenu.view === "menu" && !vMenu.showAtlas, "Menu open must not mount Atlas.")
@@ -432,10 +439,21 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const entryOut = jsOutputs.find(o => o.path.replace(/^\./, "") === entryScriptHref)
   need(entryOut, `Entry script ${entryScriptHref} not found among build outputs.`)
   const entryJs = await entryOut.text()
-  need(!entryJs.includes("atlas-needs") && !entryJs.includes("atlas-city"), "Atlas code leaked into the initial entry script.")
+  // Effects query a few .atlas-city* selectors from the entry bundle; assert Atlas UI/code/CSS stays lazy.
+  need(
+    !entryJs.includes("atlas-needs")
+    && !entryJs.includes("atlas-city-body")
+    && !entryJs.includes("atlas-city-groups")
+    && !entryJs.includes("atlas-citadel-body")
+    && !entryJs.includes("atlas-realm")
+    && !entryJs.includes(".atlas-need-act"),
+    "Atlas code leaked into the initial entry script.",
+  )
 
   const lazyTexts = await Promise.all(jsOutputs.filter(o => o !== entryOut).map(o => o.text()))
-  const atlasChunk = lazyTexts.find(t => t.includes("atlas-needs") && t.includes("atlas-city"))
+  const atlasChunk = lazyTexts.find(
+    t => t.includes("atlas-needs") && t.includes("atlas-city-body") && t.includes("atlas-citadel-body") && t.includes("atlas-realm"),
+  )
   need(atlasChunk, "Atlas was not emitted into a lazy JS chunk of its own.")
   need(atlasChunk.includes(".atlas-need-act"), "Atlas CSS text was not embedded inside the lazy Atlas chunk.")
 

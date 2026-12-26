@@ -14,7 +14,10 @@ import { angel, Button, citadel, CountUp, levelMark, relic, tierOfLevel } from "
 import { LEVEL_TIERS } from "./sigil/levels.ts"
 import { RELIC_SHOWCASE } from "./sigil/relics.ts"
 import { CITADEL_STAGE_NAMES, CITADEL_STAGES } from "./sigil/world.ts"
-import "./effects-page.css"
+import { injectStyleOnce } from "../style-once.ts"
+import effectsPageCss from "./effects-page.css" with { type: "text" }
+
+injectStyleOnce("effects-page", effectsPageCss)
 
 const WHY: Record<Missed, string> = {
   hidden: "Ichor was not in front",

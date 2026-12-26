@@ -1,10 +1,11 @@
-import { afterLanding, finishAfter, REPAIR_TITLE, repairGoal } from "../after.ts"
+import { afterLanding, finishAfter } from "../after.ts"
 import { checkKey, coveredChecks } from "../merged-checks.ts"
 import { checksAll } from "../proving.ts"
-import { all, save } from "../store.ts"
+import { hide } from "../secret.ts"
 import type { Joined } from "../together.ts"
 import type { Project, Proof, Prove } from "../types.ts"
-import { post } from "./orders.ts"
+import { tellChat } from "../waits.ts"
+import { hash } from "./kept.ts"
 
 export function deliveryChecks(p: Project, commit: string, proofs: Proof[], joined?: Joined) {
   const checks = proofs.filter(pr => pr.state === "waits" && checksAll(pr.what.run ?? "")).map(pr => pr.what)
@@ -21,11 +22,9 @@ export function deliveryChecks(p: Project, commit: string, proofs: Proof[], join
 
 export function reportFailure(p: Project, text: string) {
   const a = p.after!
-  const open = all("quest").find(q => q.project === p.id && q.n === a.quest && !["delivered", "stopped"].includes(q.state))
-  // proofText starts with the command. Identify a report independently of timings and output on a retry.
-  const report = `Commit ${a.commit}, expected exit ${a.run.exit ?? 0}\n${text}`
-  if (!open) return post(p, { title: REPAIR_TITLE, goal: repairGoal(report, a.commit) }).n
-  const header = report.split("\n", 2).join("\n")
-  if (!open.goal.includes(`${header}\n`)) save("quest", { ...open, goal: `${open.goal}\n\n${report}` })
-  return open.n
+  // Use the check identity, not its output. Replaying a result after a restart
+  // must neither duplicate the notice nor reopen a repair that someone closed.
+  const id = `check-${p.id}-${a.commit}-${hash(checkKey(a.run))}`
+  const report = `A check failed after release. No repair has started. Ask for a fix if you want one.\nCommit ${a.commit}, expected exit ${a.run.exit ?? 0}\n${hide(text)}`
+  tellChat(id, p.id, report, { ownerOnly: true })
 }

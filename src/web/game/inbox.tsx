@@ -1,15 +1,35 @@
-import { useMemo } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { Need } from "../../needs.ts"
-import { order, useAllTasks, useLiveSlice } from "../live.ts"
+import { isOwner } from "../../rights.ts"
+import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
-import { questPath } from "../ui.tsx"
-import { Empty, Plate, formatSince, useSlowClock } from "./kit.tsx"
-import { QuestionCard } from "./question.tsx"
-import { GodQuestion } from "./god-question.tsx"
+import { useOutbox, type OutboxItem } from "../outbox.ts"
+import { clock, questPath, span } from "../ui.tsx"
+import { InboxDecision } from "./inbox-decision.tsx"
+import { Button, Empty, Plate, useSlowClock } from "./kit.tsx"
+import { clearQuestionDraft, QuestionCard } from "./question.tsx"
+import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
 import css from "./inbox.css" with { type: "text" }
 
-export function Inbox() {
+const PAGE = 30
+const entry = (n: Need) => n.question ?? n.message ?? n.key
+const draftKey = (n: Need) => n.question ?? (n.message ? "god:" + n.message : n.quest ? "act:" + n.quest : n.key)
+
+export { replyToGod } from "./god-question.tsx"
+
+type Props = {
+  live: Pick<State, "me" | "state" | "wrong" | "quest" | "message" | "project">
+  needs: Need[]
+  focus?: string
+  now: number
+  outbox: readonly OutboxItem[]
+  answer: (quest: string, question: string, text: string) => boolean
+  reply: typeof replyToGod
+  act?: (quest: string, what: string, text?: string) => boolean
+}
+
+export function Inbox({ focus }: { focus?: string }) {
   const live = useLiveSlice(s => ({
     state: s.state,
     wrong: s.wrong,
@@ -25,54 +45,138 @@ export function Inbox() {
     () => liveNeeds({ ...live, task: tasks }),
     [live.me?.id, live.me?.role, live.quest, tasks, live.message, live.project, live.user, live.settings],
   )
+  const outbox = useOutbox()
   const now = useSlowClock()
+  return <InboxView live={live} needs={needs} focus={focus} now={now} outbox={outbox}
+    answer={(quest, question, text) => order("answer", { quest, question, text })}
+    reply={replyToGod}
+    act={(id, what, text) => order("quest", { id, what, text })} />
+}
+
+export function InboxView(props: Props) {
+  return isOwner(props.live.me) ? <OwnerInbox {...props} /> : null
+}
+
+function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Props) {
+  const page = useRef<HTMLElement>(null)
+  const previous = useRef<{ focus?: string; needs: Need[] }>({ needs: [] })
+  const [limit, setLimit] = useState(PAGE)
   const connected = live.state === "open"
   const quests = new Map(live.quest.map(q => [q.id, q]))
   const isHelp = (n: Need) => {
-    const quest = n.quest && quests.get(n.quest)
-    return !!quest && hasHelpAnswer(quest)
-      && (n.kind === "stuck" || (n.kind === "question" && !n.key.includes(":question:")))
+    const q = n.quest ? quests.get(n.quest) : undefined
+    return !!q && !n.question && (n.kind === "stuck" || n.kind === "question") && hasHelpAnswer(q)
   }
   const isQuestion = (n: Need) => n.kind === "question" || isHelp(n)
-  const questions = needs.filter(isQuestion)
-  const other = needs.filter(n => !isQuestion(n))
-  const messages = new Map(live.message.map(m => [m.id, m]))
-  const names = new Map(live.project.map(p => [p.id, p.name]))
-  return <section className="ginbox" aria-label="Inbox">
-    <style>{css}</style>
-    <div className="ginbox-body">
-      <header><h1>Inbox</h1><span role="status">{needs.length ? `${needs.length} waiting` : "All caught up"}</span></header>
-      {!connected && <p role="status">Offline. Reconnect to answer.</p>}
-      {!needs.length && <Empty title="No questions or decisions waiting" />}
-      {[questions, other].map((group, i) => group.length > 0 && <section className="ginbox-group" data-decisions={i === 1 || undefined} key={i}>
-        <h2>{i ? `Decisions and blockers · ${group.length}` : `Questions · ${group.length}`}</h2>
-        {group.map(n => {
-          const q = n.quest ? quests.get(n.quest) : undefined
-          const question = q?.questions?.find(a => a.state === "open" && n.key === q.id + ":question:" + a.id)
-          const note = n.message ? messages.get(n.message) : undefined
-          const workspace = names.get(n.project ?? "")
-          if (q && question) return <QuestionCard key={n.key} question={question} quest={q} owner compact
-            projectName={workspace} connected={connected} error={live.wrong} questHref={"#" + questPath(q)}
-            onAnswer={(question, text) => order("answer", { quest: q.id, question, text })} />
+  const ordered = [...needs].sort((a, b) => {
+    const aq = isQuestion(a) ? 0 : 1
+    const bq = isQuestion(b) ? 0 : 1
+    return aq - bq || a.at - b.at || entry(a).localeCompare(entry(b))
+  })
+  const index = focus ? ordered.findIndex(n => entry(n) === focus || n.key === focus) : -1
+  if (index > 0) ordered.unshift(...ordered.splice(index, 1))
+  const runAct = act ?? (() => false)
 
-          const godQuestion = note && n.kind === "question" ? note : undefined
-          const action = godQuestion ? "Open conversation" : n.kind === "plan" ? "Review plan"
-            : n.kind === "ready" ? "Review delivery" : n.kind === "model" ? "Choose model"
-            : n.kind === "stuck" ? "Review blocker" : q ? "Open quest" : "View details"
-          const href = n.url.startsWith("/#") ? n.url.slice(1) : n.url
-          return <Plate as="article" key={n.key} className="ginbox-item" tone="you">
-            <div className="ginbox-meta"><strong>{workspace ?? "Ichor"}</strong><span>{formatSince(n.at, now)}</span></div>
-            {godQuestion ? <GodQuestion note={godQuestion} need={n} workspace={workspace} connected={connected} />
-              : <>
-                <h3>{q ? `#${q.n} · ${q.title}` : n.title}</h3>
-                {q && isHelp(n) ? <HelpAnswer quest={q} /> : <p>{n.body}</p>}
-              </>}
-            <a className="gk-btn" data-kind="quiet" href={href}>
-              <span className="gk-btn-label">{action}</span>
-            </a>
-          </Plate>
-        })}
-      </section>)}
+  useEffect(() => {
+    const before = previous.current
+    previous.current = { focus, needs }
+    const open = new Set(needs.map(entry))
+    const gone = before.needs.filter(n => !open.has(entry(n)))
+    if (connected) {
+      for (const n of gone) clearQuestionDraft(draftKey(n))
+    }
+    const arriving = focus && open.has(focus) &&
+      (before.focus !== focus || !before.needs.some(n => entry(n) === focus))
+    const root = page.current
+    if (!root || (!arriving && !gone.length)) return
+    root.scrollTop = 0
+    const field = arriving && window.matchMedia("(pointer: fine)").matches
+      ? root.querySelector<HTMLElement>(".ib-item:first-child textarea:enabled") : null
+    const next = field ?? root.querySelector<HTMLElement>(".gask-who, .ib-dtitle") ?? root.querySelector("h1")
+    next?.focus({ preventScroll: true })
+  }, [focus, needs, connected])
+
+  // Safari shrinks the visual viewport while the layout viewport can stay tall.
+  useEffect(() => {
+    const root = page.current
+    const viewport = window.visualViewport
+    if (!root || !viewport) return
+    function fit() {
+      if (!root || !viewport) return
+      const field = root.querySelector<HTMLElement>(".gask-input:focus")
+      const bottom = viewport.offsetTop + viewport.height
+      const inset = field ? Math.max(0, root.getBoundingClientRect().bottom - bottom) : 0
+      root.style.setProperty("--ib-keyboard", inset + "px")
+      if (field && inset) {
+        const box = (field.closest("form") ?? field).getBoundingClientRect()
+        root.scrollTop += Math.max(0, box.bottom - bottom + 16)
+      }
+    }
+    viewport.addEventListener("resize", fit)
+    root.addEventListener("focusin", fit)
+    return () => {
+      viewport.removeEventListener("resize", fit)
+      root.removeEventListener("focusin", fit)
+    }
+  }, [])
+
+  const messages = new Map(live.message.map(m => [m.id, m]))
+  const projects = new Map(live.project.map(p => [p.id, p]))
+  const replies = new Map<string, OutboxItem>()
+  for (const item of outbox) {
+    if (item.person === live.me?.id && item.re?.message) replies.set(item.re.message, item)
+  }
+
+  function card(n: Need) {
+    const since = clock(n.at) + " · " + span(now - n.at)
+    if (n.question && n.quest) {
+      const quest = quests.get(n.quest)
+      const question = quest?.questions?.find(q => q.id === n.question && q.state === "open")
+      if (!quest || !question) return null
+      const project = projects.get(quest.project)
+      return <QuestionCard question={question} quest={quest} questHref={"#" + questPath(quest)}
+        projectName={project?.name} archived={!!project?.archived} since={since}
+        connected={connected} error={live.wrong} onAnswer={(id, text) => answer(quest.id, id, text)} />
+    }
+    if (n.kind === "question" && n.message) {
+      const m = messages.get(n.message)
+      if (!m) return null
+      return <GodQuestionView note={m} connected={connected} person={live.me?.id}
+        projects={live.project} quests={live.quest} pending={replies.get(m.id)} since={since} reply={reply} />
+    }
+    const quest = n.quest ? quests.get(n.quest) : undefined
+    const project = projects.get(quest?.project ?? n.project ?? "")
+    if (quest && isHelp(n)) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision">
+      <div className="ib-dhead">
+        <div className="ib-dmeta"><span>{project?.name ?? "Ichor"}</span><span>{since}</span></div>
+        <h3 className="ib-dtitle" tabIndex={-1}>#{quest.n} · {quest.title}</h3>
+      </div>
+      <HelpAnswer quest={quest} />
+      <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
+    </Plate>
+    return <InboxDecision need={n} quest={quest} project={project} since={since}
+      connected={connected} error={live.wrong} act={runAct} />
+  }
+
+  return <section ref={page} className="ib-page" aria-label="Inbox">
+    <style>{css}</style>
+    <div className="ib-body">
+      <header className="ib-head">
+        <h1 tabIndex={-1}>Inbox <span aria-live="polite">{needs.length}</span></h1>
+        <p>Every question that waits for your answer.</p>
+      </header>
+      {!connected && <p role="status">Offline. Answers wait for the connection.</p>}
+      {focus && index < 0 && <p role="status">That question is already answered.</p>}
+      {!needs.length ? <Empty className="ib-empty" title="Nothing waits for you."
+        text="When an agent or a God asks something, it stands here." /> :
+        <div className="ib-list">
+          {ordered.slice(0, limit).map(n => <div key={entry(n)} className="ib-item"
+            data-entry={entry(n)} data-focused={entry(n) === focus || n.key === focus || undefined}
+            data-decision={!isQuestion(n) || undefined}>{card(n)}</div>)}
+        </div>}
+      {needs.length > limit && <Button kind="quiet" onClick={() => setLimit(needs.length)}>
+        Show {needs.length - limit} more
+      </Button>}
     </div>
   </section>
 }

@@ -784,6 +784,22 @@ a.gchat-sign:hover {
   color: var(--dim);
 }
 
+.gchat-retry {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.gchat-retry-btn {
+  min-height: var(--tap);
+}
+
+.gchat-retry-err {
+  color: var(--bad-bright);
+  font-size: var(--size-1);
+}
+
 .gchat-sign-pulse {
   animation: gchat-pulse 1.5s ease-in-out infinite;
 }

@@ -3,7 +3,7 @@
  * campaign order allocation/shifting, chat summary lines, and prompt context for parts.
  * No store, no git, no engine.
  */
-import { isLeftover } from "./leftovers.ts"
+import { makesNone } from "./leftovers.ts"
 import { hide } from "./secret.ts"
 import type { Quest, QuestState } from "./types.ts"
 
@@ -74,10 +74,31 @@ export function tooBig(tasks: readonly { files?: readonly string[] }[]): TooBig 
   return reasons.length ? { tasks: taskCount, files: fileCount, reasons } : undefined
 }
 
-/** A quest may be cut only during first planning (no done tasks, not replanned) and never when already a part. */
-export function canCut(q: Pick<Quest, "part" | "replanned"> & Partial<Pick<Quest, "title">>, doneCount = 0): boolean {
-  // Collected leftovers stay one quest: cut into rows they became 104 quests in one night.
-  return !isLeftover({ title: q.title ?? "", part: q.part }) && !q.part && !q.replanned && doneCount === 0
+export const REST_TITLE = /^Rest of quest \d+(?::|$)/i
+
+/** True when a quest title names a "Rest of quest" follow-up created by a cut. */
+export function isRestTitle(title = ""): boolean {
+  return REST_TITLE.test(title.trim())
+}
+
+/** Automated quests (leftovers, whole-check repairs, urgent fault quests, and "Rest of quest" follow-ups) never spawn or split further. */
+export function isAutomatedQuest(q: Partial<Pick<Quest, "title" | "part" | "fault">>): boolean {
+  return makesNone({ title: q.title ?? "", part: q.part }) || Boolean(q.fault) || isRestTitle(q.title)
+}
+
+/** A quest may be cut only during first planning (no done tasks, not replanned), never when automated, a rest follow-up, or already cut. */
+export function canCut(
+  q: Pick<Quest, "part" | "replanned"> & Partial<Pick<Quest, "title" | "fault">> & { rest?: { quest?: number; pageOnly?: boolean }; isRest?: boolean },
+  doneCount = 0,
+): boolean {
+  // Collected leftovers, automated repairs/faults, rest follow-ups, and already-cut quests must not split into more quests.
+  return !isAutomatedQuest(q)
+    && !q.isRest
+    && !q.part
+    && !q.replanned
+    && q.rest?.quest === undefined
+    && !q.rest?.pageOnly
+    && doneCount === 0
 }
 
 /** True when a Leader JSON answer is attempting a split instead of a normal plan. */

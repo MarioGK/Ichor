@@ -82,7 +82,7 @@ export function CityContent({
   const groups: Record<CityCard["group"], CityCard[]> = { you: [], run: [], wait: [], done: [] }
   for (const card of cards) groups[card.group].push(card)
 
-  return <section className="atlas-city-view" data-hidden={hidden || undefined}>
+  return <section className="atlas-city-view" data-hidden={hidden || undefined} data-leaders={city?.leaders.join(" ")}>
     <header className="atlas-city-head">
       <a className="atlas-city-back" href={`#w/${encodeURIComponent(projectId)}`}><Icon name="back" />World</a>
       <h1>{city ? city.name : "City not found"}</h1>
@@ -99,6 +99,7 @@ export function CityContent({
         ))}
         {city && city.delivered > 0 && <>
           <button type="button" className="atlas-city-delivered" aria-expanded={deliveredOpen}
+            data-members={groups.done.map(card => card.quest.id).join(" ")}
             onClick={onToggleDelivered}>
             <Icon name="down" size={16} />{city.delivered} delivered
           </button>

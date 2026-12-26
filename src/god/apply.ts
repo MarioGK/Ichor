@@ -1,12 +1,11 @@
-import { formatMessageCites } from "../cite.ts"
 import { parseAnswers } from "../decide.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "../habits.ts"
 import * as home from "../home.ts"
 import { alike } from "../leaders.ts"
-import { onlyOf } from "../member.ts"
+import { onlyOf, ownerOnlyMessage } from "../member.ts"
+import { questFormatter } from "../quest-text.ts"
 import { clean, list, tellChat } from "../quests.ts"
 import { quickAnswers } from "../quick-answer.ts"
-import { exact } from "../reply.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
 import { hide, looksSecret } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
@@ -28,12 +27,15 @@ import {
   canChangeSchedules,
   close,
   freshAt,
+  guest,
   HOPS,
+  isShared,
   MAX_READ_TURNS,
   MAX_SAVE_RETRIES,
   mayTell,
   ofMembers,
   otherGodNote,
+  privateTurn,
   project,
   readForbiddenWhy,
   replyOrigin,
@@ -244,37 +246,16 @@ export function applyStep(
     const q = get("quest", ids[0]!)
     return q && q.project === p.id ? q : undefined
   }
-  const questWords = (m: Note, maxTotal = 20_000): string => {
-    if (m.todo) {
+  const { questWords, joinQuestWords } = questFormatter(
+    m => replyOrigin(p, m.re!, guest(m) || (isShared(p) && !ownerOnlyMessage(m))),
+    (m, maxTotal): string => {
       const { todo, orig } = todoOrigin(p, m)
-      const origText = orig ? questWords(orig as Note, maxTotal) : ""
+      const origText = orig ? questWords(orig, maxTotal) : ""
       const todoText = todo?.text ?? ""
       if (origText && todoText) return `${origText}\n${todoText}`
       return origText || todoText
-    }
-    let base = m.text
-    if (m.re) {
-      const o = replyOrigin(p, m.re)
-      const qText = exact(o.rawText, 400).trim()
-      const quote = qText
-        ? `[In reply to ${o.shortWho}: ${qText}]`
-        : o.fileNames.length
-          ? `[In reply to ${o.shortWho}: ${o.fileNames.join(", ")}]`
-          : `[In reply to ${o.shortWho}]`
-      base = base ? `${base}\n${quote}` : quote
-    }
-    if (!m.cites?.length) return base
-    return formatMessageCites(base, m.cites, maxTotal)
-  }
-  const joinQuestWords = (notesList: Note[], maxTotal = 20_000) => {
-    if (!notesList.length) return ""
-    if (notesList.length === 1) return questWords(notesList[0]!, maxTotal)
-    const joined = notesList.map(m => questWords(m, maxTotal)).filter(Boolean).join("\n")
-    if (joined.length <= maxTotal) return joined
-    const plainParts = notesList.map(m => questWords({ ...m, cites: undefined }, maxTotal)).filter(Boolean).join("\n")
-    const allCites = notesList.flatMap(m => m.cites ?? [])
-    return allCites.length ? formatMessageCites(plainParts, allCites, maxTotal) : plainParts.slice(0, maxTotal)
-  }
+    },
+  )
   const authorOf = (m: Note) => m.todo ? todoOrigin(p, m).orig?.by : m.by
 
   const fallbackQuests = new Set<number>()
@@ -427,8 +408,9 @@ export function applyStep(
   }
 
   if (follow) {
+    const priv = privateTurn(notePool)
     for (const line of decideNotices) {
-      tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, todoTurn ? { todoOnly: true } : undefined)
+      tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, (todoTurn || priv) ? { ...(todoTurn && { todoOnly: true }), ...(priv && { ownerOnly: true }) } : undefined)
     }
     if (stepTodoLines.length) emitTodoLine(p.id, stepTodoLines, now)
     // Hold back "answer" closure, in-between replies, and Not saved lines until the last turn.
@@ -513,6 +495,8 @@ export function applyStep(
   // What is said to another God, or because of it, is not for members who do not belong to that one.
   // What answers a to-do wake is only for the owner, never for members of a shared God.
   const otherGod = notePool.find(m => m.other)?.other
+  const isPrivate = privateTurn(notePool)
+  const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const replyId = `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     save("message", {
@@ -525,6 +509,7 @@ export function applyStep(
       ...(!decideStrippedReply && asks && theirs && { to: first.by }),
       ...(otherGod && { other: otherGod }),
       ...(todoTurn && { todoOnly: true }),
+      ...(isPrivate && { ownerOnly: true }),
       ...(!decideStrippedReply && answers.length > 0 && { answers }),
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
@@ -534,14 +519,14 @@ export function applyStep(
   for (let i = 0; i < refusalLines.length; i++) {
     const r = turn.refused[i]!
     const prefix = r.malformed ? "save-bad" : "save-refused"
-    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, refusalLines[i]!, todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, refusalLines[i]!, privOpt)
   }
   for (const line of decideNotices) {
-    tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, privOpt)
   }
   const readFailedLine = readFailedWhy ? `Could not read from the folder (${readFailedWhy}).` : undefined
   if (readFailedLine) {
-    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, readFailedLine, todoTurn ? { todoOnly: true } : undefined)
+    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, readFailedLine, privOpt)
   }
   // Kick off background push AFTER saving the reply message so Message.saved can be marked pushed cleanly.
   if (newlySaved.length) home.homeTick()

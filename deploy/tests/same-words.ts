@@ -285,8 +285,8 @@ for (const q of quests) {
     const [pushExit, pushOut, pushErr] = await Promise.all([pushProc.exited, new Response(pushProc.stdout).text(), new Response(pushProc.stderr).text()])
     need(pushExit === 0, `Push payload check failed: ${pushErr}`)
     const pushById = JSON.parse(pushOut) as Record<string, {
-      need?: { title: string; body: string; kind: string }
-      owner?: { title: string; body: string; kind: string }
+      need?: { title: string; body: string; kind: string; question?: string }
+      owner?: { title: string; body: string; kind: string; url: string }
       guest?: { title: string; body: string }
     }>
 
@@ -319,6 +319,9 @@ for (const q of quests) {
         eq(pushed.owner!.title, pushed.need.title, `Owner notification title must match openNeeds for ${q.id}`)
         eq(pushed.owner!.body, pushed.need.body, `Owner notification body must match openNeeds for ${q.id}`)
         need(!/^Quest \d+/.test(pushed.owner!.title), `Owner notification title must not start with Quest N for ${q.id}: ${pushed.owner!.title}`)
+        if (pushed.need.question) {
+          eq(pushed.owner.url, `/#inbox/${encodeURIComponent(pushed.need.question)}`, `Question notification target for ${q.id}`)
+        }
         if (pushed.need.kind === "stuck" || pushed.need.kind === "model" || pushed.need.kind === "owner") {
           need(pushed.owner!.body.includes(expected.now), `Owner notification missing exact say.now for ${q.id}: ${pushed.owner!.body}`)
         }

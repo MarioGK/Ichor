@@ -1,3 +1,4 @@
+import { scrubEngineText } from "../owner-view.ts"
 /** Shared constants, timings, internal stored extensions, and tiny pure helpers for agent transcripts. */
 import { hide } from "../secret.ts"
 import type { AgentRun, GodTurn } from "../types.ts"
@@ -72,5 +73,5 @@ export type StoredTranscript = {
 // --- Tiny pure text helpers ---
 
 export const textHash = (s: string) => Bun.hash(s.trim()).toString(36)
-export const plainWhy = (why?: string) => why ? hide(why).replace(/\s+/g, " ").trim().slice(0, 240) || undefined : undefined
+export const plainWhy = (why?: string) => why ? scrubEngineText(hide(why).replace(/\s+/g, " ").trim()).slice(0, 240) || undefined : undefined
 export const utf8Len = (s: string) => Buffer.byteLength(s, "utf8")

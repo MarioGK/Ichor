@@ -166,7 +166,7 @@ for (const sec of boundarySecrets) {
 
 {
   need(scrubEngineText("T3 Code on gamma started nothing: timeout") === "The server gamma started nothing: timeout", "scrub started nothing failed")
-  need(scrubEngineText("The thread is gone from T3 Code.") === "The agent's messages are gone from its server.", "scrub gone failed")
+  need(scrubEngineText("The thread is gone from T3 Code.") === "The agent is gone.", "scrub gone failed")
   need(scrubEngineText("outside T3 Code's worktree folder") === "outside the worktree folder", "scrub worktree failed")
   need(!scrubEngineText("Open https://t3.codes/t/123 in T3 Code").toLowerCase().includes("t3"), "scrub left t3 mention/url")
 
@@ -380,10 +380,10 @@ try {
   need(hT1 && !("link" in hT1.run) && !("link" in hT1.check), `Task leaked link: ${JSON.stringify(hT1)}`)
   need(hR1 && !("link" in hR1.run), `Routine leaked link: ${JSON.stringify(hR1)}`)
   need(hQ1.why === "The server gamma started nothing: boom", `Quest legacy why not scrubbed: ${hQ1.why}`)
-  need(hQ1.events[0].why === "The agent's messages are gone from its server.", `Quest event why not scrubbed: ${hQ1.events[0].why}`)
+  need(hQ1.events[0].why === "The agent is gone.", `Quest event why not scrubbed: ${hQ1.events[0].why}`)
   need(hQ1.cleanup.left[1].why === "outside the worktree folder", `Cleanup why not scrubbed: ${hQ1.cleanup.left[1].why}`)
   need(hQ1.title === "Keep user title T3 Code" && hQ1.words[0] === "User wrote T3 Code and t3.codes here", "User quest words were altered!")
-  need(hT1.why === "The agent's messages are gone from its server." && hT1.tried[0] === "The server gamma did not take the message: busy", `Task legacy text not scrubbed: ${JSON.stringify(hT1)}`)
+  need(hT1.why === "The agent is gone." && hT1.tried[0] === "The server gamma did not take the message.", `Task legacy text not scrubbed: ${JSON.stringify(hT1)}`)
   need(hR1.why === "The server gamma started nothing: offline", `Routine legacy why not scrubbed: ${hR1.why}`)
   need(hGodMsg && !hGodMsg.text.includes("T3 Code") && !hGodMsg.text.includes("t3.codes") && hGodMsg.turn === 1000, `God message not scrubbed or missing turn: ${JSON.stringify(hGodMsg)}`)
   need(hYouMsg && hYouMsg.text === "User asked about T3 Code and t3.codes", "Person's message was altered!")

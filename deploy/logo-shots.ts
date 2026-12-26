@@ -627,7 +627,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     })()`)
     for (const name of ["Amber", "Obsidian", "Ivory", "Meridian", "Hearth", "Zephyr"])
       need(lightRail[name]?.kind === darkRail[name]?.kind && lightRail[name]?.plate === darkRail[name]?.plate, `${name} changed on a phone that is set to light: ${JSON.stringify(lightRail[name])}`)
-    need(await cdp.eval<string>("getComputedStyle(document.body).backgroundColor") === "rgb(0, 0, 0)", "The page must stay black on a phone that is set to light")
+    need(await cdp.eval<string>("getComputedStyle(document.body).backgroundColor") === "rgb(5, 6, 8)", "The page must stay dark on a phone that is set to light")
 
     const deskLightPng = join(tmp, "desk-light.png")
     if (writeShots) await cdp.shot(deskLightPng)

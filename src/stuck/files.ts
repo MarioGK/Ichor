@@ -221,7 +221,7 @@ export async function buildWakeFiles(
           )
         }
       } else if (hCase.step === "prepare") {
-        nowParts.push("", "No agent is running right now (preparing step). Only wait, ichor or ask are possible.")
+        nowParts.push("", "No agent is running right now (preparing step). Only wait or ask are possible.")
       } else {
         nowParts.push("", "## Signs of life", "- Unreadable (no active run found).")
       }
@@ -412,11 +412,11 @@ export async function buildWakeFiles(
           ? ['- LIMIT REACHED: Only "ask" is allowed in this turn.']
           : hCase.what === "twice"
             ? (hCase.step === "task"
-                ? ['- Allowed decisions: wait, repair, smaller, model, ichor, ask ("wait" lets it go on as usual and says why in one line).']
-                : ['- Allowed decisions: wait, repair, model, ichor, ask ("wait" lets it go on as usual and says why in one line; "smaller" is only for a task).'])
+                ? ['- Allowed decisions: wait, repair, smaller, model, ask ("wait" lets it go on as usual and says why in one line).']
+                : ['- Allowed decisions: wait, repair, model, ask ("wait" lets it go on as usual and says why in one line; "smaller" is only for a task).'])
             : hCase.step === "prepare"
-              ? ['- Allowed decisions: wait, ichor, ask ("wait" lets it go on and says why in one line; "repair", "model" and "smaller" are not possible here).']
-              : ['- Allowed decisions: wait, repair, model, ichor, ask ("wait" lets it go on and says why in one line; "smaller" is not possible here).']),
+              ? ['- Allowed decisions: wait, ask ("wait" lets it go on and says why in one line; "repair", "model" and "smaller" are not possible here).']
+              : ['- Allowed decisions: wait, repair, model, ask ("wait" lets it go on and says why in one line; "smaller" is not possible here).']),
       ]
     : [
         `- Note: ${noteId}`,
@@ -457,8 +457,8 @@ export async function buildWakeFiles(
     "",
     "## Ichor workspace",
     ichorWs
-      ? `Yes: "${ichorWs.name}"${q.fault ? ' (this quest is already a fault quest and may not choose "ichor")' : ""}`
-      : "No Ichor workspace is configured.",
+      ? `Automatic "ichor" quests are disabled. If a fault in Ichor itself ("${ichorWs.name}") blocked the run, use "ask" and state what was seen so the owner can decide.`
+      : 'No Ichor workspace is configured. If a fault in Ichor itself blocked the run, use "ask" and state what was seen so the owner can decide.',
     "",
     "## Other files in this folder",
     ...otherFileNames.map(f => `- ${f}`),

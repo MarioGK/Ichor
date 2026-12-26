@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { homedir, userInfo } from "node:os"
 import { join } from "node:path"
-import { liveCandidates, selectLiveModel } from "./voice/live-models.ts"
+import { assertLiveComparison, judgeLiveDelivery, liveCandidates, selectLiveModel } from "./voice/live-models.ts"
 import { hide } from "../src/secret.ts"
 import type { Server } from "../src/types.ts"
 
@@ -207,85 +207,76 @@ try {
   const wordsModel = await selectLiveModel(candidates(args.wordsModel, args.wordsModelExplicit, false), "not", probe)
   const fixtures = CASES.map(c => ({ ...c, bytes: readFileSync(join(import.meta.dir, "voice", c.id + ".wav")) }))
 
-  async function deliver(c: typeof fixtures[number], way: "sound" | "words", round: number) {
+  async function deliver(c: typeof fixtures[number], way: "sound" | "words", round: number): Promise<boolean> {
     const sound = way === "sound"
     const model = sound ? soundModel : wordsModel
     let wordsMs = "-"
     let answerMs = "-"
-    let answer = ""
-    let correct = false
+    let verdict = { ok: false, detail: "Delivery failed" }
     try {
-      if (model === null) {
-        console.log(`| ${round} | ${c.lang} | - | ${way} | - | - | not measured | all probes at limit |`)
-        return undefined
-      }
-      if (!model) throw new Error(`No available model passed the ${way} route probe on this server`)
-      // Separate media IDs prevent the direct turn from seeing a proxy transcript.
-      const doc = await keep(c.bytes, { name: c.id + ".wav", by: "owner", project: proj.id, type: "audio/wav" })
-      if (!sound) {
-        if (!speech()) throw new Error("SPEECH proxy is not configured")
-        const before = Date.now()
-        const hear = () => transcribe(doc.id, { project: proj.id })
-        const words = await hear().catch(async e => {
-          if (!(e instanceof VoiceRetryError) || e.status !== 503 || e.retry > 3) throw e
-          await Bun.sleep(e.retry * 1000)
-          return hear()
+      if (model === null || !model) {
+        verdict = judgeLiveDelivery({ lang: c.lang, way, model, answer: "", wordsMs, answerMs })
+      } else {
+        // Separate media IDs prevent the direct turn from seeing a proxy transcript.
+        const doc = await keep(c.bytes, { name: c.id + ".wav", by: "owner", project: proj.id, type: "audio/wav" })
+        if (!sound) {
+          if (!speech()) throw new Error("SPEECH proxy is not configured")
+          const before = Date.now()
+          const hear = () => transcribe(doc.id, { project: proj.id })
+          const words = await hear().catch(async e => {
+            if (!(e instanceof VoiceRetryError) || e.status !== 503 || e.retry > 3) throw e
+            await Bun.sleep(e.retry * 1000)
+            return hear()
+          })
+          wordsMs = String(Date.now() - before)
+          if (!words.trim()) throw new Error("Empty proxy transcript")
+          save("media", { ...doc, words })
+        }
+        const brought = await bringFilesWithSound(server!, [doc.id], {
+          model,
+          noteText: "",
+          directSound: { decideSound, getHearing, scheduleProbe },
         })
-        wordsMs = String(Date.now() - before)
-        if (!words.trim()) throw new Error("Empty proxy transcript")
-        save("media", { ...doc, words })
+        if (brought.attachments.length !== (sound ? 1 : 0) || brought.went[0]?.way !== way) {
+          throw new Error(brought.went[0]?.why ?? "Missing delivery route")
+        }
+        const source = sound ? "Attached files:" : c.lang === "pt"
+          ? "Use a transcrição abaixo como fonte." : "Use the transcript below as your source."
+        const start = Date.now()
+        const run = await t3.start(server!, proj, {
+          title: `[VOICE-LIVE][${round}][${way}][${c.lang}]`,
+          model,
+          base: "origin/main",
+          branch: `ichor/vl-${way}-${c.lang}-${start.toString(36)}`,
+          message: `${c.question}\n\n${source}\n${brought.text}`,
+          sound: sound ? {
+            attachments: brought.attachments,
+            buildFallback: async () => { throw new Error("Sound upload failed") },
+          } : undefined,
+        })
+        settledRuns.push(run)
+        const result = await waitDone(run)
+        if (result !== null) answerMs = String(Date.now() - start)
+        verdict = judgeLiveDelivery({ lang: c.lang, way, model, answer: result, wordsMs, answerMs })
       }
-      const brought = await bringFilesWithSound(server!, [doc.id], {
-        model,
-        noteText: "",
-        directSound: { decideSound, getHearing, scheduleProbe },
-      })
-      if (brought.attachments.length !== (sound ? 1 : 0) || brought.went[0]?.way !== way) {
-        throw new Error(brought.went[0]?.why ?? "Missing delivery route")
-      }
-      const source = sound ? "Attached files:" : c.lang === "pt"
-        ? "Use a transcrição abaixo como fonte." : "Use the transcript below as your source."
-      const start = Date.now()
-      const run = await t3.start(server!, proj, {
-        title: `[VOICE-LIVE][${round}][${way}][${c.lang}]`,
-        model,
-        base: "origin/main",
-        branch: `ichor/vl-${way}-${c.lang}-${start.toString(36)}`,
-        message: `${c.question}\n\n${source}\n${brought.text}`,
-        sound: sound ? {
-          attachments: brought.attachments,
-          buildFallback: async () => { throw new Error("Sound upload failed") },
-        } : undefined,
-      })
-      settledRuns.push(run)
-      const result = await waitDone(run)
-      if (result === null) {
-        console.log(`| ${round} | ${c.lang} | ${model} | ${way} | ${wordsMs} | - | not measured | model at limit |`)
-        return undefined
-      }
-      answer = result
-      answerMs = String(Date.now() - start)
-      correct = !/^FAILED:/.test(answer) && (c.lang === "en"
-        ? /\bemerald\b/i.test(answer) && /\b(?:42|forty[ -]two)\b/i.test(answer)
-        : /\bdourad[oa]\b/i.test(answer) && /\b(?:19|dezenove|dezanove)\b/i.test(answer))
     } catch (e) {
-      answer = e instanceof Error ? e.message : "Delivery failed"
+      verdict = { ok: false, detail: e instanceof Error ? e.message : "Delivery failed" }
     }
-    const detail = hide(answer).replace(/\s+/g, " ").replace(/\|/g, "\\|").slice(0, 300)
-    console.log(`| ${round} | ${c.lang} | ${model ?? "-"} | ${way} | ${wordsMs} | ${answerMs} | ${correct ? "correct" : "not proven"} | ${detail} |`)
-    return correct
+    const detail = hide(verdict.detail).replace(/\s+/g, " ").replace(/\|/g, "\\|").slice(0, 300)
+    console.log(`| ${round} | ${c.lang} | ${model ?? "-"} | ${way} | ${wordsMs} | ${answerMs} | ${verdict.ok ? "correct" : "not proven"} | ${detail} |`)
+    return verdict.ok
   }
 
   console.log("| Run | Lang | Model | Way | Words (ms) | Answer (ms) | Result | Answer or reason |")
   console.log("| --- | --- | --- | --- | ---: | ---: | --- | --- |")
-  let failures = 0
+  const allResults: boolean[] = []
   for (const round of [1, 2]) {
     for (const c of fixtures) {
       const results = await Promise.all([deliver(c, "sound", round), deliver(c, "words", round)])
-      failures += results.filter(ok => ok === false).length
+      allResults.push(...results)
     }
   }
-  if (failures) throw new Error(`${failures} of 8 voice deliveries not proven. See the results above.`)
+  assertLiveComparison(allResults)
 } finally {
   for (const r of settledRuns) {
     await t3.settle(r, server).catch(() => {})

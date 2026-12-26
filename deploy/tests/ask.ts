@@ -30,6 +30,7 @@ if (!process.env.ICHOR_ASK_CHILD) {
 
 const home = process.env.ICHOR_HOME!
 
+const { ownerAnswer } = await import("../owner-fixture.ts")
 const { past, PARTS } = await import("../../src/history.ts")
 const { reallyWorking } = await import("../../src/line.ts")
 const { openNeeds } = await import("../../src/needs.ts")
@@ -82,7 +83,7 @@ try {
     })
     eq(onlyA.length, 1, "one open question produces one need")
     const keyA = onlyA[0]!.key
-    eq(onlyA[0]!.body, "Which format?", "single open question uses its own text")
+    eq(onlyA[0]!.title, `${proj.name}: Which format?`, "single open question uses its own text")
     eq(onlyA[0]!.at, 1_000, "single open question uses its own timestamp")
 
     const bothAB = openNeeds({
@@ -91,10 +92,10 @@ try {
     })
     eq(bothAB.length, 2, "two open questions produce two distinct needs")
     eq(bothAB[0]!.key, keyA, "opening second question must not change first question's key")
-    eq(bothAB[0]!.body, "Which format?", "first question keeps its own text")
+    eq(bothAB[0]!.title, `${proj.name}: Which format?`, "first question keeps its own text")
     const keyB = bothAB[1]!.key
     need(keyB !== keyA, `second question must have a distinct key from first: ${keyA} vs ${keyB}`)
-    eq(bothAB[1]!.body, "Which language?", "second question uses its own text")
+    eq(bothAB[1]!.title, `${proj.name}: Which language?`, "second question uses its own text")
     eq(bothAB[1]!.at, 2_000, "second question uses its own timestamp")
 
     const onlyB = openNeeds({
@@ -103,7 +104,7 @@ try {
     })
     eq(onlyB.length, 1, "answering a leaves only b open")
     eq(onlyB[0]!.key, keyB, "answering first question must not change second question's key")
-    eq(onlyB[0]!.body, "Which language?", "remaining question keeps its own text")
+    eq(onlyB[0]!.title, `${proj.name}: Which language?`, "remaining question keeps its own text")
 
     const onlyBAfterAdd = openNeeds({
       quests: [{
@@ -606,14 +607,14 @@ try {
   const inbox = openQuestions()
   need(inbox.some(x => x.quest.id === qReopened.id) && inbox.some(x => x.quest.id === qOtherGod.id),
     `openQuestions() without project must list open questions across all Gods: ${JSON.stringify(inbox.map(x => x.quest.id))}`)
-  const multiAns = answerQuestion(qOtherGod.id, "q-ask-2-q1", "Web, Phone, and tablet too", "owner")
+  const multiAns = ownerAnswer(qOtherGod.id, "q-ask-2-q1", "Web, Phone, and tablet too", "owner")
   eq(multiAns.ok, true, "cross-God answer with multi-select + free text succeeds")
   eq(store.get("quest", qOtherGod.id)?.questions?.[0]?.answer, "Web, Phone, and tablet too", "exact multi + free text stored")
   closeQuestions(qReopened, "Done testing")
 
   // 10. answerQuestion refuses nonexistent quest/question cleanly.
-  eq(answerQuestion("no-quest", "no-q", "hi", "owner").ok, false, "unknown quest refused")
-  eq(answerQuestion(qWithOpen.id, "no-q", "hi", "owner").ok, false, "unknown question refused")
+  eq(ownerAnswer("no-quest", "no-q", "hi", "owner").ok, false, "unknown quest refused")
+  eq(ownerAnswer(qWithOpen.id, "no-q", "hi", "owner").ok, false, "unknown question refused")
 
   // 12. t3.send refuses a waiting thread with t3.Asking unless { answers: true }, on try 1 and on later tries.
   {
@@ -702,7 +703,7 @@ process.exit(1)
     eq(readFileSync(logFile, "utf8").split("---").filter(s => s.trim()).length, 1, "t3.send must not send on try 2 after thread became pending")
   }
 
-  // 13. Member view of a quest in src/member.ts exposes ONLY the 12 allowed question fields including previously held questions.
+  // 13. Members receive no agent questions, including older and answered ones.
   {
     const guestUser: User = store.save("user", { id: "u-guest", name: "Guest", email: "g@example.test", role: "guest", at: now })
     store.save("user", { id: "u-owner", name: "Owner", email: "o@example.test", role: "owner", at: now })
@@ -737,27 +738,7 @@ process.exit(1)
     })
     const guestMe = { id: guestUser.id, name: guestUser.name, email: guestUser.email, role: "member" as const, owner: false, session: "s-guest" }
     const view = memberMod.member(memberMod.seen(guestMe), "quest", sharedQuest) as Quest | undefined
-    need(view && Array.isArray(view.questions), `Guest quest view must include visible questions: ${JSON.stringify(view)}`)
-    eq(view.questions!.length, 4, "Guest sees all questions")
-    need(view.questions!.some(x => x.id === "q-rg-2"), "Legacy question is visible")
-
-    const ALLOWED = ["id", "n", "who", "task", "at", "parts", "kind", "secret", "state", "answer", "by", "ended"]
-    const ALLOWED_SET = new Set(ALLOWED)
-    const FORBIDDEN_KEYS = ["thread", "server", "why", "hold", "about", "sent", "atRunCount", "atTextHash"]
-    for (const qItem of view.questions!) {
-      for (const k of Object.keys(qItem)) {
-        need(ALLOWED_SET.has(k), `Guest question leaked disallowed key "${k}": ${JSON.stringify(qItem)}`)
-      }
-      for (const fk of FORBIDDEN_KEYS) {
-        need(!(fk in qItem), `Guest question must never contain "${fk}"`)
-      }
-    }
-    const fullGuestQ = view.questions!.find(x => x.id === "q-rg-3")!
-    eq(
-      JSON.stringify(Object.keys(fullGuestQ).sort()),
-      JSON.stringify([...ALLOWED].sort()),
-      "Fully populated guest question must have the exact 12 allowed fields",
-    )
+    need(view && !("questions" in view), "Member quest must omit questions entirely")
     const rawJson = JSON.stringify(view)
     for (const secretStr of ["thr-secret", "alpha-secret", "internal-why", "The agent went on"]) {
       need(!rawJson.includes(secretStr), `Guest quest JSON leaked "${secretStr}": ${rawJson}`)
@@ -838,9 +819,9 @@ process.exit(1)
   // Secret and retry-only questions take fixed choices only.
   const one = (n: number, kind: Question["kind"], secret?: boolean): Question => ({ id: `q-fixed-q${n}`, n, who: "leader", thread: `thr-fixed-${n}`, server: "alpha", at: Date.now(), parts: [{ text: "Q?", choices: [] }], about: "unknown", kind, ...(secret && { secret }), state: "open" })
   store.save("quest", { id: "q-fixed", n: 90, project: proj.id, title: "Fixed", goal: "Fixed", state: "paused", round: 1, at: Date.now(), questions: [one(1, "asked", true), one(2, "unread"), one(3, "approval")] } as Quest)
-  for (const n of [1, 2, 3]) eq(answerQuestion("q-fixed", `q-fixed-q${n}`, "Use hunter two", "owner").ok, false, `free words refused for question ${n}`)
-  eq(answerQuestion("q-fixed", "q-fixed-q1", "go on without it", "owner").ok, true, "fixed secret choice taken")
-  eq(answerQuestion("q-fixed", "q-fixed-q2", "Try again", "owner").ok, true, "Try again taken")
+  for (const n of [1, 2, 3]) eq(ownerAnswer("q-fixed", `q-fixed-q${n}`, "Use hunter two", "owner").ok, false, `free words refused for question ${n}`)
+  eq(ownerAnswer("q-fixed", "q-fixed-q1", "go on without it", "owner").ok, true, "fixed secret choice taken")
+  eq(ownerAnswer("q-fixed", "q-fixed-q2", "Try again", "owner").ok, true, "Try again taken")
   eq(store.get("quest", "q-fixed")?.questions?.[0]?.answer, SECRET_CHOICES[1], "the choice is stored as written")
 
   // 15. Shared answer boundary enforces permitted choices for secret, unread, and approval questions,
@@ -883,7 +864,7 @@ process.exit(1)
       eq(JSON.stringify(spanish.parts[0]!.choices), JSON.stringify(SECRET_CHOICES), "only fixed choices for a password")
       const old = { ...one(1, "asked"), id: "q-es-q1", parts: [{ text: spanish.parts[0]!.text, choices: [] }] }
       const es = mkRestricted("q-es", 69, old)
-      eq(answerQuestion(es.q.id, old.id, "pretend-pass-27", "owner").ok, false, "protect questions stored before the fix")
+      eq(ownerAnswer(es.q.id, old.id, "pretend-pass-27", "owner").ok, false, "protect questions stored before the fix")
       need(!JSON.stringify(store.get("quest", es.q.id)).includes("pretend-pass-27"), "password absent from question and events")
 
       // 15a. Secret question refuses arbitrary non-secret-looking text (e.g. "pretend-pass-27") and accepts only SECRET_CHOICES.
@@ -892,7 +873,7 @@ process.exit(1)
         parts: [{ text: "What is the staging password?", choices: [...SECRET_CHOICES] }],
         about: "keys", kind: "asked", secret: true, state: "open",
       })
-      const badSecret = answerQuestion(sec.q.id, "q-restrict-secret-q1", "pretend-pass-27", "owner")
+      const badSecret = ownerAnswer(sec.q.id, "q-restrict-secret-q1", "pretend-pass-27", "owner")
       eq(badSecret.ok, false, "secret question must refuse non-choice text like pretend-pass-27")
       need(!!badSecret.why && badSecret.why.includes(SECRET_NOTICE), `secret refusal must point to Ichor's settings: ${JSON.stringify(badSecret)}`)
       eq(hookCalls, 0, "refused secret answer must not trigger delivery")
@@ -901,7 +882,7 @@ process.exit(1)
       eq(secAfterBad.questions?.[0]?.answer, undefined, "refused secret text must never be stored")
       eq((secAfterBad.events ?? []).some(e => e.what === "answered"), false, "refused secret answer must not emit answered event")
 
-      const okSecret = answerQuestion(sec.q.id, "q-restrict-secret-q1", "  go on without it. ", "owner")
+      const okSecret = ownerAnswer(sec.q.id, "q-restrict-secret-q1", "  go on without it. ", "owner")
       eq(okSecret.ok, true, "secret question must accept permitted choice")
       eq(store.get("quest", sec.q.id)?.questions?.[0]?.answer, SECRET_CHOICES[1], "secret question stores canonical choice")
       eq(hookCalls, 1, "accepted secret choice triggers delivery once")
@@ -912,8 +893,8 @@ process.exit(1)
         parts: [{ text: "Need signing key", choices: [...SECRET_CHOICES] }],
         about: "keys", kind: "asked", state: "open",
       })
-      eq(answerQuestion(keysOnly.q.id, "q-restrict-keys-q1", "my-custom-value", "owner").ok, false, "about=keys question must refuse arbitrary text")
-      eq(answerQuestion(keysOnly.q.id, "q-restrict-keys-q1", SECRET_CHOICES[0], "owner").ok, true, "about=keys question accepts settings choice")
+      eq(ownerAnswer(keysOnly.q.id, "q-restrict-keys-q1", "my-custom-value", "owner").ok, false, "about=keys question must refuse arbitrary text")
+      eq(ownerAnswer(keysOnly.q.id, "q-restrict-keys-q1", SECRET_CHOICES[0], "owner").ok, true, "about=keys question accepts settings choice")
 
       // Non-English credential ask labeled about:"other" must be flagged before presenting an answer field and refuse storing 'pretend-pass-27'.
       const esQuest = store.save("quest", {
@@ -929,11 +910,11 @@ process.exit(1)
       eq(esRec.question.secret, true, "recordQuestion must flag Spanish password ask as secret even when labeled other")
       eq(esRec.question.about, "keys", "recordQuestion must upgrade Spanish password ask about to keys")
       eq(JSON.stringify(esRec.question.parts[0]!.choices), JSON.stringify([...SECRET_CHOICES]), "recordQuestion must replace choices with SECRET_CHOICES")
-      const esBad = answerQuestion(esQuest.id, esRec.question.id, "pretend-pass-27", "owner")
+      const esBad = ownerAnswer(esQuest.id, esRec.question.id, "pretend-pass-27", "owner")
       eq(esBad.ok, false, "Spanish password ask must refuse 'pretend-pass-27'")
       eq(store.get("quest", esQuest.id)?.questions?.[0]?.state, "open", "refused Spanish secret question must stay open")
       eq(store.get("quest", esQuest.id)?.questions?.[0]?.answer, undefined, "refused Spanish password value must never be stored")
-      eq(answerQuestion(esQuest.id, esRec.question.id, SECRET_CHOICES[0], "owner").ok, true, "Spanish secret question accepts settings choice")
+      eq(ownerAnswer(esQuest.id, esRec.question.id, SECRET_CHOICES[0], "owner").ok, true, "Spanish secret question accepts settings choice")
 
       // Even if a stored Question bypassed parseAsk and recordQuestion with about:"other" and no secret flag, answerQuestion still blocks it.
       const esBypass = mkRestricted("q-restrict-es-raw", 703, {
@@ -941,7 +922,7 @@ process.exit(1)
         parts: [{ text: "¿Cuál es la contraseña de la cuenta?", choices: [] }],
         about: "other", kind: "asked", state: "open",
       })
-      eq(answerQuestion(esBypass.q.id, "q-restrict-es-raw-q1", "pretend-pass-27", "owner").ok, false,
+      eq(ownerAnswer(esBypass.q.id, "q-restrict-es-raw-q1", "pretend-pass-27", "owner").ok, false,
         "raw stored Spanish password ask with about=other must still refuse 'pretend-pass-27'")
       eq(store.get("quest", esBypass.q.id)?.questions?.[0]?.answer, undefined,
         "raw stored Spanish password ask must never store refused answer")
@@ -952,14 +933,14 @@ process.exit(1)
           id: id + "-q1", n: 1, who: "task", task: 1, thread: id, server: "alpha", at: now,
           parts: [{ text, choices: [] }], about: "other", kind: "asked", state: "open",
         })
-        eq(answerQuestion(raw.q.id, id + "-q1", "arbitrary reply", "owner").ok, false, `credentials require settings: ${text}`)
+        eq(ownerAnswer(raw.q.id, id + "-q1", "arbitrary reply", "owner").ok, false, `credentials require settings: ${text}`)
         eq(store.get("quest", raw.q.id)?.questions?.[0]?.answer, undefined, `no credential reply stored: ${text}`)
       }
       const pinNormal = mkRestricted("q-pin-sidebar", 790, {
         id: "q-pin-sidebar-q1", n: 1, who: "task", task: 1, thread: "thr-pin-sidebar", server: "alpha", at: now,
         parts: [{ text: "Should I pin the sidebar?", choices: ["Yes", "No"] }], about: "other", kind: "asked", state: "open",
       })
-      eq(answerQuestion(pinNormal.q.id, "q-pin-sidebar-q1", "Yes", "owner").ok, true, "pinning verb question must accept Yes")
+      eq(ownerAnswer(pinNormal.q.id, "q-pin-sidebar-q1", "Yes", "owner").ok, true, "pinning verb question must accept Yes")
       eq(store.get("quest", pinNormal.q.id)?.questions?.[0]?.answer, "Yes", "pinning verb question stores Yes")
 
       const resetPolicy = mkRestricted("q-policy-reset", 791, {
@@ -967,11 +948,11 @@ process.exit(1)
         parts: [{ text: "Should the password reset link expire after 15 minutes or one hour?", choices: ["15 minutes", "One hour"] }],
         about: "other", kind: "asked", state: "open",
       })
-      eq(answerQuestion(resetPolicy.q.id, "q-policy-reset-q1", "sk_live_1234567890abcdef123456", "owner").ok, false,
+      eq(ownerAnswer(resetPolicy.q.id, "q-policy-reset-q1", "sk_live_1234567890abcdef123456", "owner").ok, false,
         "secret-looking reply to ordinary policy question must still be refused")
       eq(store.get("quest", resetPolicy.q.id)?.questions?.[0]?.answer, undefined,
         "refused secret-looking reply to ordinary policy question must never be stored")
-      eq(answerQuestion(resetPolicy.q.id, "q-policy-reset-q1", "15 minutes", "owner").ok, true,
+      eq(ownerAnswer(resetPolicy.q.id, "q-policy-reset-q1", "15 minutes", "owner").ok, true,
         "ordinary password reset expiry decision must accept 15 minutes")
       eq(store.get("quest", resetPolicy.q.id)?.questions?.[0]?.answer, "15 minutes",
         "ordinary password reset expiry decision stores 15 minutes")
@@ -981,7 +962,7 @@ process.exit(1)
         parts: [{ text: "Should we require an API key for this endpoint?", choices: ["Yes", "No"] }],
         about: "other", kind: "asked", state: "open",
       })
-      eq(answerQuestion(apiKeyPolicy.q.id, "q-policy-apikey-q1", "Yes", "owner").ok, true,
+      eq(ownerAnswer(apiKeyPolicy.q.id, "q-policy-apikey-q1", "Yes", "owner").ok, true,
         "ordinary API key requirement decision must accept Yes")
       eq(store.get("quest", apiKeyPolicy.q.id)?.questions?.[0]?.answer, "Yes",
         "ordinary API key requirement decision stores Yes")
@@ -993,14 +974,14 @@ process.exit(1)
         about: "unknown", kind: "unread", state: "open",
       })
       const hooksBeforeUnread = hookCalls
-      const badUnread = answerQuestion(unr.q.id, "q-restrict-unread-q1", "no", "owner")
+      const badUnread = ownerAnswer(unr.q.id, "q-restrict-unread-q1", "no", "owner")
       eq(badUnread.ok, false, "unread question must refuse 'no'")
       need(!!badUnread.why && /try again/i.test(badUnread.why), `unread refusal must mention Try again: ${JSON.stringify(badUnread)}`)
       eq(hookCalls, hooksBeforeUnread, "refused unread answer must not trigger delivery")
       eq(store.get("quest", unr.q.id)?.questions?.[0]?.state, "open", "refused unread question must stay open")
       eq(store.get("quest", unr.q.id)?.questions?.[0]?.answer, undefined, "refused unread answer must not be stored")
 
-      const okUnread = answerQuestion(unr.q.id, "q-restrict-unread-q1", "  try again! ", "owner")
+      const okUnread = ownerAnswer(unr.q.id, "q-restrict-unread-q1", "  try again! ", "owner")
       eq(okUnread.ok, true, "unread question accepts Try again")
       eq(store.get("quest", unr.q.id)?.questions?.[0]?.answer, TRY_AGAIN, "unread stores canonical Try again")
 
@@ -1012,14 +993,14 @@ process.exit(1)
       })
       const hooksBeforeAppr = hookCalls
       for (const bad of ["no", "approve"]) {
-        const res = answerQuestion(appr.q.id, "q-restrict-approval-q1", bad, "owner")
+        const res = ownerAnswer(appr.q.id, "q-restrict-approval-q1", bad, "owner")
         eq(res.ok, false, `approval question must refuse '${bad}'`)
         need(!!res.why && /try again/i.test(res.why), `approval refusal must mention Try again: ${JSON.stringify(res)}`)
       }
       eq(hookCalls, hooksBeforeAppr, "refused approval answers must not trigger delivery")
       eq(store.get("quest", appr.q.id)?.questions?.[0]?.state, "open", "refused approval question must stay open")
       eq(store.get("quest", appr.q.id)?.questions?.[0]?.answer, undefined, "refused approval answer must not be stored")
-      eq(answerQuestion(appr.q.id, "q-restrict-approval-q1", TRY_AGAIN, "owner").ok, true, "approval question accepts Try again")
+      eq(ownerAnswer(appr.q.id, "q-restrict-approval-q1", TRY_AGAIN, "owner").ok, true, "approval question accepts Try again")
 
       // 15d. deliverAnswer in src/ask-run.ts must not restart unread/approval or send disallowed secret text if stored directly.
       const halted: string[] = []
@@ -1103,19 +1084,19 @@ process.exit(1)
       eq(store.get("quest", badSecRun.q.id)?.questions?.[0]?.answer, undefined, "invalid stored secret answer must be cleared")
 
       // Valid permitted choices on the reopened questions deliver/restart cleanly.
-      eq(answerQuestion(badUnrRun.q.id, "q-deliver-unread-q1", TRY_AGAIN, "owner").ok, true, "reopened unread accepts Try again")
+      eq(ownerAnswer(badUnrRun.q.id, "q-deliver-unread-q1", TRY_AGAIN, "owner").ok, true, "reopened unread accepts Try again")
       await runner.attend(proj, { who: "task", questId: badUnrRun.q.id, taskId: badUnrRun.t.id })
       eq(halted.includes("thr-d-unr"), true, "valid Try again on unread halts old run")
       eq(store.get("task", badUnrRun.t.id)?.state, "waiting", "valid Try again on unread restarts task")
       eq(store.get("quest", badUnrRun.q.id)?.questions?.[0]?.sent, true, "valid Try again on unread marks sent")
 
-      eq(answerQuestion(badApprRun.q.id, "q-deliver-approval-q1", TRY_AGAIN, "owner").ok, true, "reopened approval accepts Try again")
+      eq(ownerAnswer(badApprRun.q.id, "q-deliver-approval-q1", TRY_AGAIN, "owner").ok, true, "reopened approval accepts Try again")
       await runner.attend(proj, { who: "task", questId: badApprRun.q.id, taskId: badApprRun.t.id })
       eq(halted.includes("thr-d-appr"), true, "valid Try again on approval halts old run")
       eq(store.get("task", badApprRun.t.id)?.state, "waiting", "valid Try again on approval restarts task")
       eq(store.get("quest", badApprRun.q.id)?.questions?.[0]?.sent, true, "valid Try again on approval marks sent")
 
-      eq(answerQuestion(badSecRun.q.id, "q-deliver-secret-q1", "  it is in the settings now! ", "owner").ok, true, "reopened secret accepts normalized settings choice")
+      eq(ownerAnswer(badSecRun.q.id, "q-deliver-secret-q1", "  it is in the settings now! ", "owner").ok, true, "reopened secret accepts normalized settings choice")
       await runner.attend(proj, { who: "task", questId: badSecRun.q.id, taskId: badSecRun.t.id })
       eq(told.includes(`thr-d-sec:${SECRET_CHOICES[0]}`), true, "valid secret choice delivers canonical text to agent")
       eq(store.get("quest", badSecRun.q.id)?.questions?.[0]?.sent, true, "valid secret choice marks sent")
@@ -1261,7 +1242,7 @@ process.exit(1)
       eq(codexQ.parts[0]?.text, "Which greeting word?", "recovered question text preserved")
       eq(JSON.stringify(codexQ.parts[0]?.choices), JSON.stringify(["Aloha", "Howdy"]), "recovered choices preserved")
 
-      eq(answerQuestion(codex.q.id, codexQ.id, "Aloha", "owner").ok, true, "owner answers recovered Codex question")
+      eq(ownerAnswer(codex.q.id, codexQ.id, "Aloha", "owner").ok, true, "owner answers recovered Codex question")
       writeFileSync(stateFile16, JSON.stringify({
         status: "completed", runCount: 1, pendingRequestCount: 0, pendingQuestionRequestIds: null,
         replyText: codexJson, onSendReply: "Aloha!", bumpRunCountOnSend: true,

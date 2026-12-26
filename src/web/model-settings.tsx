@@ -237,7 +237,17 @@ export function ModelSettings({
           </button>
         ))}
       </div>}
-      {!hasAvailable && !cat.loading && (
+      {!hasAvailable && !cat.error && (cat.loading || !cat.list) && (
+        <div className="ms-sets-grid" role="status" aria-label="Reading models…">
+          {[1, 2, 3].map(i => (
+            <div key={i} className="ms-set-btn ms-set-skel" aria-hidden="true">
+              <span className="gk-skel ms-skel-title" />
+              <span className="gk-skel ms-skel-body" />
+            </div>
+          ))}
+        </div>
+      )}
+      {!hasAvailable && !cat.loading && (cat.list || cat.error) && (
         <p className="dim">Ready sets appear once the model list is read. You can still type any model below.</p>
       )}
       {previewSet && <div className="ms-preview" role="region" aria-label={`Preview of ${previewSet.name} set`}>

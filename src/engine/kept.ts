@@ -2,12 +2,13 @@
 import type { ShorterPending } from "../ask-run.ts"
 import * as prompts from "../prompts.ts"
 import type { ProofScope } from "../proof-scope.ts"
-import { hide } from "../secret.ts"
+import { clean } from "../quest-text.ts"
 import { all, get } from "../store.ts"
 import type { Clash, Turn } from "../turn.ts"
 import type { UndoRange } from "../undo.ts"
 import type { Train } from "../undo-train.ts"
 import type { Prove, Quest, Run, Task } from "../types.ts"
+import type { Preference } from "../task-dispatch.ts"
 import { eventsAfterLarge } from "./lane.ts"
 import { busy } from "../quests.ts"
 
@@ -29,6 +30,7 @@ export type Kept = Quest & {
   earlier?: UndoRange[]
   /** The notes that it was made from. */
   notes?: string[]
+  requesterHops?: Record<string, number>
   learned?: { memory: string[]; skills: { name: string; text: string }[] }
   helped?: string[]
   /** What the judge found, round by round. */
@@ -97,7 +99,7 @@ export type Kept = Quest & {
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
-export type KeptTask = Task & {
+export type KeptTask = Task & Preference & {
   /** True after a non-limit failed sound turn so the next try uses words. */
   soundFailed?: boolean
   /** It was given to another agent once because it took too long. */
@@ -148,12 +150,7 @@ export type KeptTask = Task & {
 export const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 export const hash = (s: string) => Bun.hash(s).toString(36)
 
-/** Text of an agent, before it is saved or shown: cut, and without keys. */
-export function clean(x: unknown, max = 1_000): string {
-  if (typeof x !== "string") return ""
-  // Only the key goes: a builder has to be able to read what the Judge found, also when it is about keys.
-  return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
-}
+export { clean }
 export const list = (x: unknown, most: number): any[] => Array.isArray(x) ? x.slice(0, most) : []
 export const texts = (x: unknown, most: number, max: number) => list(x, most).map(v => clean(v, max)).filter(Boolean)
 

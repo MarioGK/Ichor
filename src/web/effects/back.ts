@@ -6,19 +6,29 @@
 import type { Quest } from "../../types.ts"
 import { onHello, onMoment } from "../live.ts"
 import { newsSince, type News } from "./happened.ts"
+import { mapOpen } from "./map-place.ts"
 import { metMoment } from "./met.ts"
 import { questPlace, visibleBox } from "./places.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
 import { offerSound } from "./say.ts"
-import { playMomentSound } from "./sound.ts"
+import { playMomentSound, soundEligible } from "./sound.ts"
 
 const KEY = "effects-here", AWAY = 60_000, STEP = 380, LONG = 1100, MOST = 5
 const quiet = () => document.hidden || reducedMotion() || POWER[prefs().strength] === 0
 
-let waiting: News[] = []
+type ReturnNews = News & { silent: boolean }
+let waiting: ReturnNews[] = []
+const returning = (n: News): ReturnNews => ({ ...n, silent: !soundEligible() })
+
 let looking: ReturnType<typeof setTimeout> | undefined
 let ending: ((e?: Event) => void) | undefined
 const lit = new Set<string>()
+
+/** The stage owns these even if the next page has a card for the same quest. */
+export function claimedByMap(ids: string[]) {
+  for (const id of ids) lit.add(id)
+  waiting = waiting.filter(n => !lit.has(n.quest))
+}
 
 /** When Ichor was last in front of this person on this device. */
 const here = () => { try { return Number(localStorage.getItem(KEY)) || undefined } catch { return undefined } }
@@ -40,7 +50,7 @@ function places(list: readonly News[]): { lights: Light[]; found: Set<string> } 
   return { lights: [...lights.values()], found }
 }
 
-function play(lights: Light[]) {
+function play(lights: Light[], silent: boolean) {
   ending?.(new Event("again"))
   const live = lights.filter(l => l.live).slice(0, MOST), rest = lights.filter(l => !l.live).slice(0, 4)
   const box = document.createElement("div"), strength = prefs().strength
@@ -87,7 +97,7 @@ function play(lights: Light[]) {
   live.forEach((l, i) => add(l, i * STEP))
   for (const l of rest) add(l, live.length * STEP)
   follow()
-  if (live.length) playMomentSound("live", .5)
+  const sound = live.length && !silent ? playMomentSound("live", .5) : undefined
 
   const end = (e?: Event) => {
     if (ending !== end) return
@@ -95,6 +105,7 @@ function play(lights: Light[]) {
     cancelAnimationFrame(frame)
     clearTimeout(over)
     for (const e of ["pointerdown", "wheel", "keydown", "hashchange"]) removeEventListener(e, end, true)
+    sound?.stop()
     box.remove()
     // Nobody ended it: one has looked, and may like to hear it next time.
     if (!e && live.length && !document.hidden) offerSound()
@@ -112,14 +123,19 @@ function look(ms = 4000) {
   let before = -1
   const again = () => {
     looking = undefined
-    if (quiet()) return
+    if (quiet() || !waiting.length) return
+    if (document.querySelector('.app[data-view="atlas"]') || mapOpen()) {
+      waiting = waiting.filter(n => n.kind === "live" && !mapOpen(n.project))
+      return
+    }
     const { lights, found } = places(waiting)
     // Twice the same: the page stands.
     if (lights.length && lights.length === before) {
       for (const n of waiting) if (found.has(n.quest) && n.kind === "live") { lit.add(n.quest); metMoment("delivered", "seen") }
       // What is not on this page lights up when one comes to a page that shows it. What is no news any more does not.
+      const silent = waiting.some(n => found.has(n.quest) && n.kind === "live" && n.silent)
       waiting = waiting.filter(n => n.kind === "live" && !found.has(n.quest))
-      play(lights)
+      play(lights, silent)
       return
     }
     before = lights.length
@@ -138,20 +154,20 @@ export function playWhenBack(all: () => Iterable<Quest>) {
     const last = here(), away = last !== undefined && Date.now() - last > AWAY
     // After a short break of the connection only what went live is news.
     const list = newsSince(quests(), h.feast, away ? last : undefined).filter(n => !lit.has(n.quest) && !waiting.some(w => w.quest === n.quest))
-    if (first || h.reconnect) waiting.push(...list)
+    if (first || h.reconnect) waiting.push(...list.map(returning))
     first = false
     // On a slow phone the page takes long to stand.
     if (!document.hidden) { stay(); look(15_000) }
   })
   // Went live while the page lay in the background, still connected.
   onMoment(m => {
-    if (m.name === "delivered" && m.questId && m.project && document.hidden && !lit.has(m.questId)) waiting.push({ quest: m.questId, project: m.project, kind: "live", at: m.ended ?? Date.now() })
+    if (m.name === "delivered" && m.questId && m.project && document.hidden && !lit.has(m.questId)) waiting.push({ silent: true, quest: m.questId, project: m.project, kind: "live", at: m.ended ?? Date.now() })
   })
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { ending?.(new Event("away")); try { localStorage.setItem(KEY, String(Date.now())) } catch {}; return }
     const last = here()
     if (last !== undefined && Date.now() - last > AWAY)
-      waiting.push(...newsSince(quests(), undefined, last).filter(n => !waiting.some(w => w.quest === n.quest)))
+      waiting.push(...newsSince(quests(), undefined, last).filter(n => !waiting.some(w => w.quest === n.quest)).map(returning))
     stay()
     look()
   })
@@ -164,5 +180,13 @@ export function playWhenBack(all: () => Iterable<Quest>) {
     still = setTimeout(() => look(600), 120)
   }, { capture: true, passive: true })
   addEventListener("pagehide", stay)
-  setInterval(stay, 30_000)
+  // Visibility and pagehide already stamp the time on Atlas. No idle timer there.
+  let heartbeat: ReturnType<typeof setInterval> | undefined
+  const heartbeatForPage = () => {
+    clearInterval(heartbeat)
+    if (!document.hidden && !document.querySelector('.app[data-view="atlas"]')) heartbeat = setInterval(stay, 30_000)
+  }
+  addEventListener("hashchange", () => setTimeout(heartbeatForPage, 0))
+  document.addEventListener("visibilitychange", heartbeatForPage)
+  const firstPage = onHello(() => { firstPage(); setTimeout(heartbeatForPage, 250) })
 }

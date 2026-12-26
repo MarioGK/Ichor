@@ -26,12 +26,15 @@ try {
   assert.equal(needsYou({ ...q, questions: [] }), false, "Work alone needs no owner action")
   assert.equal(needsYou(q), true, "An open agent question must immediately need the owner")
   const { answerQuestion, ensureOpenMessages, openQuestions, parseAsk, SECRET_CHOICES } = await import("../../src/ask.ts")
+  const { ownerAnswer } = await import("../owner-fixture.ts")
   let writes = 0
   const unlisten = store.listen(() => { writes++ })
   for (const by of ["god", "guest", undefined, null]) {
     assert.equal(answerQuestion(q.id, question.id, "Blue", by as "god", "Use Blue").ok, false,
       "Only the owner can answer an ordinary choice")
   }
+  assert.equal(answerQuestion(q.id, question.id, "Blue", "owner").ok, false,
+    "Bare owner string without authenticated action must be rejected")
   assert.equal(writes, 0)
   unlisten()
   const legacy = { ...question, hold: at + 60_000 }
@@ -57,7 +60,7 @@ try {
     assert.deepEqual(choice?.parts[0]?.choices, SECRET_CHOICES, text)
     const raw = { ...question, parts: [{ text: "Choose", choices: [text] }] }
     store.save("quest", { ...q, questions: [raw] })
-    assert.equal(answerQuestion(q.id, question.id, "4827", "owner").ok, false)
+    assert.equal(ownerAnswer(q.id, question.id, "4827", "owner").ok, false)
     assert.ok(!JSON.stringify(store.get("quest", q.id)).includes('"4827"'))
   }
   for (const [text, choices] of [
@@ -77,12 +80,12 @@ try {
     assert.equal(parseAsk({ ask, secret: true })?.secret, true)
     store.save("quest", { ...q, questions: [{ ...question, ...parsed }] })
     assert.equal(answerQuestion(q.id, question.id, choices[0], "god").ok, false)
-    assert.equal(answerQuestion(q.id, question.id, choices[0], "owner").ok, true, text)
+    assert.equal(ownerAnswer(q.id, question.id, choices[0], "owner").ok, true, text)
     assert.equal(store.get("quest", q.id)?.questions?.[0]?.answer, choices[0])
   }
   store.save("quest", q)
-  assert.equal(answerQuestion(q.id, question.id, "Azul, por favor", "owner").ok, true)
-  assert.equal(answerQuestion(q.id, question.id, "Gold", "owner").ok, false)
+  assert.equal(ownerAnswer(q.id, question.id, "Azul, por favor", "owner").ok, true)
+  assert.equal(ownerAnswer(q.id, question.id, "Gold", "owner").ok, false)
   assert.equal(store.get("quest", q.id)?.questions?.[0]?.answer, "Azul, por favor")
   console.log("Owner only, immediate publication, credential choices and duplicate protection passed.")
 } finally {

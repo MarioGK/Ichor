@@ -42,6 +42,7 @@ await scenario("owner answers: legacy holds cannot hide quoted choices from the 
     need(waiting.filter(n => n.key === question.key).length === 1, "Owner wait hid or duplicated " + question.body)
   }
   const { ensureOpenMessages, answerQuestion } = await import("../../src/ask.ts")
+  const { ownerAnswer } = await import("../owner-fixture.ts")
   ensureOpenMessages(q)
   ensureOpenMessages(q)
   const note = wish(p, { text: "How is it going?" })
@@ -54,11 +55,11 @@ await scenario("owner answers: legacy holds cannot hide quoted choices from the 
     const choice = choices[i]!
     const messages = c.store.all("message").filter(m => m.question === question.id)
     need(messages.length === 1 && messages[0]?.asks && messages[0].text.includes(choice), "Missing or duplicate message for " + choice)
-    need(pending().filter(x => x.body === question.parts[0]!.text).length === 1, "Missing or duplicate notification for " + choice)
+    need(pending().filter(x => x.question === question.id && x.title.includes(question.parts[0]!.text) && x.body.includes(q.title)).length === 1, "Missing or duplicate notification for " + choice)
     need(!answerQuestion(q.id, question.id, choice, "god", words[i]).ok, "God chose " + choice)
     const item = c.store.get("quest", q.id)?.questions?.[i]
     need(item?.state === "open" && !item.answer && !item.sent, "Answer persisted or sent for " + choice)
-    need(answerQuestion(q.id, question.id, choice, "owner").ok, "Owner could not choose " + choice)
+    need(ownerAnswer(q.id, question.id, choice, "owner").ok, "Owner could not choose " + choice)
     const saved = c.store.get("quest", q.id)?.questions?.[i]
     need(saved?.by === "owner" && saved.answer === choice, "Owner answer lost for " + choice)
     need(pending().length === choices.length - i - 1, "Only the answered notification should clear")

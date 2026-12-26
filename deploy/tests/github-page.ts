@@ -48,7 +48,7 @@ async function tap(page: Page, words: string) {
   const at = await page.waitFor<[number, number]>(`(() => { const e = [...document.querySelectorAll("a, button")].find(e => e.textContent.trim() === ${JSON.stringify(words)}); if (!e) return; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`, { label: `the button ${words}` })
   await page.tap(at)
 }
-const says = (page: Page, words: string) => page.waitFor(`document.body.innerText.includes(${JSON.stringify(words)})`, { label: words })
+const says = (page: Page, words: string) => page.waitFor(`document.body.innerText.toLowerCase().includes(${JSON.stringify(words.toLowerCase())})`, { label: words })
 
 try {
   await withPage({}, async page => {

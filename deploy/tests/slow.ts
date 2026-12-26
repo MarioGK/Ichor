@@ -778,7 +778,7 @@ esac
 
     for (const [tid, wantState, wantAt] of [
       ["thr-busy", "busy", threadUpdated],
-      ["thr-pending", "failed", threadUpdated],
+      ["thr-pending", "asks", threadUpdated],
       ["thr-err", "failed", threadUpdated],
       ["thr-user", "busy", recentUpdated],
       ["thr-done", "done", threadUpdated],
@@ -786,6 +786,15 @@ esac
     ] as const) {
       const l = await t3.look(mkRun(tid, T0))
       need(l.state === wantState && l.updatedAt === wantAt, `t3.look(${tid}) expected (${wantState}, ${wantAt}), got ${JSON.stringify(l)}`)
+      if (tid === "thr-pending") {
+        need(
+          l.pendingRequestCount === 1
+            && Array.isArray(l.pendingQuestionRequestIds) && l.pendingQuestionRequestIds.length === 0
+            && !l.approval
+            && l.why === "The agent waits for an answer that Ichor cannot read.",
+          `t3.look(thr-pending) unexpected asks details: ${JSON.stringify(l)}`,
+        )
+      }
     }
 
     // Build a real temporary git clone at $HOME/ichor/projects/proj-life and a linked worktree for branch ichor/q53-wt.
@@ -850,9 +859,14 @@ esac
     )
     need(quietFor(missingLife, Date.parse(threadUpdated) + 30 * MIN) === "unknown", "Missing folder with old thread must be unknown, never quiet")
 
-    // Missing server: never throws.
+    // Missing server: never throws; t3.look reports failed (gone server) with undefined signs and unknown quietness.
     const noServerLife = await readLife(mkRun("thr-busy", T0, undefined, { server: "ghost", branch: "ichor/q53-wt" }), proj)
-    need(noServerLife.state === "unknown" && noServerLife.commitAt === undefined && noServerLife.fileAt === undefined, "Missing server must return unknown without throwing")
+    need(
+      noServerLife.state === "failed" && noServerLife.threadAt === undefined
+        && noServerLife.commitAt === undefined && noServerLife.fileAt === undefined,
+      `Missing server must return failed with undefined signs without throwing, got ${JSON.stringify(noServerLife)}`,
+    )
+    need(quietFor(noServerLife, T0 + 30 * MIN) === "unknown", "Missing server must be unknown, never quiet")
   }
 
   // 10. Status, glance, needs, guest isolation, wake files, and applyWakeAnswer for slow cases.

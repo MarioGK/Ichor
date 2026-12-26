@@ -2,7 +2,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Account, Row, State } from "../../github-app.ts"
 import { Button } from "./kit.tsx"
-import "./github.css"
+import { injectStyleOnce } from "../style-once.ts"
+import githubCss from "./github.css" with { type: "text" }
+
+injectStyleOnce("github", githubCss)
 import { Icon as MarkIcon } from "../icons.tsx"
 
 /** A yes and a no are told by shape and word, not by colour. */

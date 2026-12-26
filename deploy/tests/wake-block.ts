@@ -4,8 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { fakeTs } from "../fake-ts.ts"
+
 if (!process.env.ICHOR_WAKE_PHASE) {
   const dir = mkdtempSync(join(tmpdir(), "ichor-wake-"))
+  const ts = fakeTs()
   try {
     for (const phase of ["seed", "resume"]) {
       const child = Bun.spawn([process.execPath, import.meta.path], {
@@ -14,11 +17,13 @@ if (!process.env.ICHOR_WAKE_PHASE) {
           HOME: dir, PATH: `${dir}/bin:${process.env.PATH}`, ICHOR_HOME: join(dir, "data"),
           T3CODE_HOME: join(dir, "none"), GIT_CONFIG_NOSYSTEM: "1",
           ICHOR_TEST: "1", ICHOR_EMPTY: "1", ICHOR_WAKE_PHASE: phase,
+          ...ts.env,
         },
       })
       assert.equal(await child.exited, 0, phase)
     }
   } finally {
+    await ts.close()
     rmSync(dir, { recursive: true, force: true })
   }
   process.exit(0)
@@ -28,7 +33,7 @@ const dir = process.env.HOME!
 const epoch = Date.UTC(2026, 11, 26)
 let now = epoch
 Date.now = () => now
-const { all, get, save, openStore } = await import("../../src/store.ts")
+const { all, get, save, openStore, settled } = await import("../../src/store.ts")
 const { godStep, godFailed } = await import("../../src/god.ts")
 const { stuckTick, fixChatId, wakeNoteId } = await import("../../src/stuck.ts")
 const { say, needsYou } = await import("../../src/status.ts")
@@ -91,6 +96,7 @@ if (process.env.ICHOR_WAKE_PHASE === "seed") {
   fixture("restart")
   await ticks("restart", 2)
   waiting("restart", /server.*room/i, 2, epoch)
+  await settled()
   process.exit(0)
 }
 
@@ -131,8 +137,8 @@ for (const id of ["queued-limit", "queued-room", "queued-start"]) {
     for (let i = 0; i < count; i++) godFailed(project(id), "T3 Code failed to start")
   }
   await attempts(29)
-  assert.equal(replies(id).length, 1)
-  assert.ok(replies(id)[0]!.id.startsWith(`waits-${chat}-`))
+  // Temporary God wait stays silent until waitTiming.delayMs (10 minutes) without a break.
+  assert.equal(replies(id).length, 0)
   for (const key of [id, other]) {
     assert.equal(quest(key).help?.blocked?.ticks, 29)
     assert.match(say(quest(key)).now, id === "queued-limit" ? /model.*limit/i : id === "queued-room" ? /server.*room/i : /T3 Code/i)
@@ -140,7 +146,7 @@ for (const id of ["queued-limit", "queued-room", "queued-start"]) {
   }
   await attempts(11)
   assert.equal(get("message", chat)?.note, "open")
-  assert.equal(replies(id).length, 3)
+  assert.equal(replies(id).length, 2)
   assert.equal(get("message", fixChatId(other, stale.wake!.n)), undefined)
   for (const key of [id, other]) {
     const fix = get("message", fixChatId(key, quest(key).help!.n))
@@ -148,6 +154,12 @@ for (const id of ["queued-limit", "queued-room", "queued-start"]) {
     assert.match(fix.text, /\?.*yes or no/i)
     assert.equal(needsYou(quest(key)), true)
   }
+  // Once 10 minutes elapse without recovery, the queued chat note receives one durable waits- notice.
+  now += 10 * 60_000
+  if (id === "queued-limit") spent(model)
+  await attempts(1)
+  assert.equal(replies(id).length, 3)
+  assert.ok(replies(id).some(m => m.id.startsWith(`waits-${chat}-`)))
 }
 console.log("Older chat kept its notice and both current wakes asked once under model, server and T3 blocks.")
 
@@ -247,16 +259,21 @@ await start(queued, true)
 assert.equal(quest(queued).help?.blocked?.ticks, 1)
 assert.match(say(quest(queued)).now, /T3 Code/i)
 assert.equal(needsYou(quest(queued)), false)
-assert.equal(replies(queued).length, 1)
-assert.ok(replies(queued)[0]!.id.startsWith("waits-older-"))
+// Temporary God wait stays silent until 10 minutes elapse; wakes still escalate at 5 min.
+assert.equal(replies(queued).length, 0)
 now += 310_000
 server(30)
 await start(queued, true)
 await start(queued, true)
-assert.equal(replies(queued).length, 2)
+assert.equal(replies(queued).length, 1)
 assert.equal(get("message", "older")?.note, "open")
 assert.equal(get("message", fixChatId(queued, quest(queued).help!.n))?.asks, true)
 assert.equal(needsYou(quest(queued)), true)
+now += 300_000
+server(30)
+await start(queued, true)
+assert.equal(replies(queued).length, 2)
+assert.ok(replies(queued).some(m => m.id.startsWith("waits-older-")))
 console.log("A failed chat start reached the queued wake and asked once after 310 seconds.")
 
 for (const id of ["fresh", "reused"]) {
@@ -356,3 +373,6 @@ for (const id of ["superseded", "closed", "late-success"]) {
   assert.deepEqual(replies(id), [])
 }
 console.log("Late starts and failures ignored closed and superseded wakes.")
+// All awaited checks are complete. The test clock is frozen, so a background
+// retry timer from the fake transport cannot expire on its own.
+process.exit(0)

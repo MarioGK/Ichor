@@ -18,17 +18,17 @@ async function open(page: Page, hash: string) {
   await page.waitFor(`!!document.querySelector('.st-main[data-tab="${hash.split("/").at(-1)}"]')`, { label: hash })
 }
 const write = (page: Page, id: string, value: string, leave = true) => page.eval(`(() => { const e = ${row(id)}.querySelector("textarea, select, input:not([type=radio], [type=checkbox])"); e.focus(); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value").set.call(e, ${q(value)}); e.dispatchEvent(new Event(e.tagName === "SELECT" ? "change" : "input", { bubbles: true })); ${leave ? "e.blur()" : ""} })()`)
-const click = (page: Page, id: string, words?: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("input[type=radio], input[type=checkbox], button:not(.gk-tip-btn)") ?? [])].find(e => ${words ? `(e.closest("label")?.innerText ?? e.innerText ?? "").startsWith(${q(words)}) || e.ariaLabel?.includes(${q(words)})` : "true"}); if (!e) return false; e.click(); return true })()`, { label: `${id} ${words ?? ""}` })
+const click = (page: Page, id: string, words?: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("input[type=radio], input[type=checkbox], button:not(.gk-tip-btn)") ?? [])].find(e => ${words ? `(e.closest("label")?.textContent ?? e.textContent ?? "").trim().startsWith(${q(words)}) || e.ariaLabel?.includes(${q(words)})` : "true"}); if (!e) return false; e.click(); return true })()`, { label: `${id} ${words ?? ""}` })
 /** Chooses a model by writing it, because no list can be read here. */
 async function model(page: Page, id: string, m: string) {
   await page.waitFor(`(() => { const t = ${row(id)}?.querySelector(".mp-trigger"); if (!t) return false; t.click(); return true })()`, { label: `the model of ${id}` })
-  await page.waitFor(`(() => { const e = document.querySelector(".mp-manual-input"); if (e) return true; [...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Another one")?.click(); return false })()`, { label: "a field for a model" })
+  await page.waitFor(`(() => { const e = document.querySelector(".mp-manual-input"); if (e) return true; [...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Another one")?.click(); return false })()`, { label: "a field for a model" })
   await page.eval(`(() => { const e = document.querySelector(".mp-manual-input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, ${q(m)}); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   await page.waitFor(`(() => { const b = document.querySelector(".mp-manual button"); if (!b || b.disabled) return false; b.click(); return true })()`, { label: "Use" })
 }
 async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}. ${seenRent}`) }
 /** It says "Saved" for a moment and offers Undo for longer; both come only after the answer of Ichor. */
-const saved = async (page: Page, id: string) => { await page.waitFor(`["saved", "here"].includes(${row(id)}.dataset.state) || [...${row(id)}.querySelectorAll(".st-undo")].some(b => b.innerText === "Undo")`, { label: `${id} says saved`, timeout: 15_000 }); passed++ }
+const saved = async (page: Page, id: string) => { await page.waitFor(`["saved", "here"].includes(${row(id)}.dataset.state) || [...${row(id)}.querySelectorAll(".st-undo")].some(b => b.textContent.trim() === "Undo")`, { label: `${id} says saved`, timeout: 15_000 }); passed++ }
 const P = (id = "cinder") => stored(ichor.home, "project", id), main = () => stored(ichor.home, "settings", "main")
 
 /** Every value for all Gods and for this device, changed in the page. */
@@ -145,7 +145,7 @@ const together = () => withPage({}, one => withPage({}, async two => {
   // A member: no money, no keys, no owner's tabs, and an address of one leads to the list.
   await two.eval(`location.hash = "settings"`); await two.waitFor(`!!document.querySelector(".st-tab")`, { label: "the list" })
   const list = await two.eval<string>(`document.querySelector(".st-side").innerText`)
-  need(/Notifications/.test(list) && !/Rented|God’s folder|Archive|Teach|Cinder|Ember|lighthouse/.test(list), `A member sees too much: ${list}`)
+  need(/Notifications/.test(list) && !/Rented|God’s folder|Archive|Teach|Voice|Cinder|Ember|lighthouse/.test(list), `A member sees too much: ${list}`)
   await two.eval(`location.hash = "settings/rent"`); await Bun.sleep(300); need(await two.eval(`!!document.querySelector(".st-side") && !document.querySelector(".st-main")`), "The address of the owner's tab opens for a member.")
 }))
 
@@ -157,7 +157,7 @@ const fits = () => withPage({}, async page => {
     await enter(page, ichor.url, user, "settings"); if (w !== 360) await page.reload()
     await page.waitFor(`!!document.querySelector(".st-side")`, { label: "the list", timeout: 30_000 })
     for (const [name, hash] of PAGES) {
-      if (user === "mem" && /rent|folder|archive|god-live|long|teach/.test(name)) continue
+      if (user === "mem" && /rent|folder|archive|god-live|long|teach|voice/.test(name)) continue
       const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1]
       await page.eval(`location.hash = ${q(hash)}`)
       await page.waitFor(`!!document.querySelector(${q(tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main")})`, { label: `${name} at ${w} for ${user}` })

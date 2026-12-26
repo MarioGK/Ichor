@@ -1,28 +1,35 @@
 /** A wish that is too big is cut into several quests, and what is left of one becomes the next. */
+import { questName } from "../member-privacy.ts"
 import { isOpenQuest } from "../absent.ts"
 import { deferred, extend, replayedMove, uniqueItems, type Deferred } from "../deferred.ts"
-import { orderShifts, splitChatMessage, type ParsedSplit } from "../campaign.ts"
+import { canCut, isRestTitle, orderShifts, splitChatMessage, type ParsedSplit } from "../campaign.ts"
 import { setField, speak } from "../leaders.ts"
 import { unchangedScope } from "../proof-scope.ts"
 import { all, get, newId, save } from "../store.ts"
 import type { Project, Quest, Run } from "../types.ts"
 import { leftGoal, leftTitle, leftWords, makesNone, takenBy, type Pick_ } from "../leftovers.ts"
-import { type Kept, clean, list, texts, fresh, sameNums } from "./kept.ts"
+import { type Kept, clean, list, texts, fresh, sameNums, tasksOf } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
 import { about } from "./say.ts"
 import { settle } from "./threads.ts"
 import { post } from "./orders.ts"
 import type { Plan } from "./plan.ts"
-import { nextQuest } from "./hour.ts"
+import { canAutoCut, nextQuest } from "./hour.ts"
 
 /** The open quest that this one is the rest of. Without its code there is nothing to go on with, whatever anybody presses. */
 export const restOf = (q: Quest): Kept | undefined => (all("quest") as Kept[]).find(o => o.project === q.project && o.rest?.quest === q.n && isOpenQuest(o))
+
+/** True when this quest is a "Rest of quest" follow-up, even after its parent is delivered or stopped. */
+export const isRestChild = (q: Pick<Quest, "project" | "n" | "title">): boolean =>
+  isRestTitle(q.title) || (all("quest") as Kept[]).some(o => o.project === q.project && o.rest?.quest === q.n)
 
 export const campaignSiblings = (q: Quest) =>
   q.campaign ? all("quest").filter(o => o.project === q.project && o.id !== q.id && o.campaign?.id === q.campaign!.id) : []
 
 /** Cuts a quest into 2–5 campaign parts synchronously (crash-safe: creates other parts first, updates original last). */
-export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: ParsedSplit) {
+export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: ParsedSplit): boolean {
+  const doneCount = tasksOf(now).filter(t => t.state === "done").length
+  if (now.reviewOnly || !canCut({ ...now, isRest: isRestChild(now) }, doneCount)) return false
   const projectQuests = all("quest").filter(o => o.project === p.id) as Kept[]
   const existingSiblings = projectQuests.filter(o => o.id !== now.id && o.part?.from === now.id)
   const existingCamp = now.campaign ?? existingSiblings.find(o => o.campaign)?.campaign
@@ -93,7 +100,7 @@ export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: Parsed
     tries: 0,
     why: undefined,
   }, ...closeWait(now), { what: "step", step: "branch" })
-  if (!next) return
+  if (!next) return false
 
   if (next.hero) setField(next.hero, a.field)
   for (const m of list(a.tavern, 4)) {
@@ -103,11 +110,12 @@ export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: Parsed
   void settle(r)
   const msg = splitChatMessage(campName, chatParts)
   about(next, "cut", msg, `${campId}:${allPartNums.join(",")}`, 0)
+  return true
 }
 
 /** One quest out of what these left over. */
 export function makeLeft(p: Project, from: Pick_<Kept>[]) {
-  const made = post(p, { title: leftTitle(from), goal: leftGoal(from), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero })
+  const made = post(p, { title: leftTitle(from), goal: leftGoal(from, questName), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero })
   for (const { q, found } of from) { const now = (fresh(q) ?? q) as Kept; save("quest", { ...now, ...takenBy(now, found, made.n) } as Kept) }
 }
 
@@ -130,6 +138,7 @@ export function applyCut(p: Project, q: Kept, cut: Deferred, done: string[]) {
   if (!now || now.project !== p.id) return
   const link = now.rest?.quest
   const page = makesNone(now) || now.rest?.pageOnly
+  if (!page && link === undefined && !canAutoCut(now)) return
   const linked = link === undefined ? undefined
     : all("quest").find(o => o.project === p.id && o.id !== now.id && o.n === link)
   const existing = !page && linked && isOpenQuest(linked) ? linked : undefined

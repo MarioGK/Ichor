@@ -46,12 +46,12 @@ await scenario("model: quest own model overrides Leader, can be taken back, and 
   // Set quest's own party model (NOT in workspace allowed list!) before builders run.
   quests.setQuestModel(q, "party", neon)
   await c.waitUntil("T1 started with own model", () => t1Started)
-  // Take own model back while T1 is running: T1 keeps going, T2 falls back to Leader's choice (sonnet).
+  // Take own model back while T1 is running: T1 keeps going, T2 returns to the selected builder.
   quests.setQuestModel(q, "party", null)
   releaseT1()
   const done1 = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
-  need(builderModels.length === 2 && builderModels[0] === neon && builderModels[1] === sonnet,
-    `Expected T1=${neon} (own over Leader), T2=${sonnet} (after null), got ${JSON.stringify(builderModels)}`)
+  need(builderModels.length === 2 && builderModels[0] === neon && builderModels[1] === defaultModels.party,
+    `Expected T1=${neon} (own over Leader), T2=${defaultModels.party} (after null), got ${JSON.stringify(builderModels)}`)
   let finishedErr = ""
   try { quests.setQuestModel(done1, "party", neon) } catch (e) { finishedErr = e instanceof Error ? e.message : String(e) }
   need(finishedErr.includes("finished"), `Finished quest must refuse quest.model, got: ${finishedErr}`)
@@ -71,7 +71,7 @@ await scenario("model: quest own model overrides Leader, can be taken back, and 
       builder: [
         t => {
           limModels.push(t.model)
-          return { text: "usage limit reached (429)", status: "failed" }
+          return { text: "", error: "Claude usage limit reached (429)", status: "failed" }
         },
         t => {
           limModels.push(t.model)

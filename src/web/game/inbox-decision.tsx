@@ -1,0 +1,230 @@
+/** Inline decision cards rendered in the owner's Inbox using GoLiveCard and kit.tsx. */
+import { useState, type FormEvent } from "react"
+import type { Need } from "../../needs.ts"
+import { looksSecret } from "../../secret.ts"
+import type { Project, Quest } from "../../types.ts"
+import { Icon, questPath } from "../ui.tsx"
+import { GoLiveCard } from "./golive.tsx"
+import { Button, Field, Plate } from "./kit.tsx"
+import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
+import type { Move } from "./types.ts"
+
+export type InboxDecisionProps = {
+  need: Need
+  quest?: Quest
+  project?: Project
+  since: string
+  connected: boolean
+  error?: string
+  act: (questId: string, what: string, text?: string) => boolean
+}
+
+function questHrefOf(need: Need, quest?: Quest): string {
+  if (quest) return "#" + questPath(quest)
+  return need.url.startsWith("/#") ? need.url.slice(1) : need.url
+}
+
+function DecisionHeader({ workspace, title, since, href, linkLabel }: {
+  workspace: string
+  title: string
+  since: string
+  href: string
+  linkLabel: string
+}) {
+  return <div className="ib-dhead">
+    <div className="ib-dmeta">
+      <strong>{workspace}</strong>
+      <span className="gask-since">{since}</span>
+    </div>
+    <div className="ib-dtitle-row">
+      <h2 className="ib-dtitle">{title}</h2>
+      <a className="gask-quest" href={href}>{linkLabel}</a>
+    </div>
+  </div>
+}
+
+function InlineNote({ draftKey, label, placeholder, submitLabel, connected, error, onSend, onClose }: {
+  draftKey: string
+  label: string
+  placeholder: string
+  submitLabel: string
+  connected: boolean
+  error?: string
+  onSend: (text: string) => boolean
+  onClose: () => void
+}) {
+  const [text, setText] = useState(() => getQuestionDraft(draftKey))
+  const [localError, setLocalError] = useState("")
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    const clean = text.trim()
+    if (!clean || !connected) return
+    if (looksSecret(clean)) {
+      setQuestionDraft(draftKey, "")
+      setText("")
+      return setLocalError("Put keys and passwords in Settings, not here.")
+    }
+    setLocalError("")
+    if (onSend(clean)) {
+      setQuestionDraft(draftKey, "")
+      setText("")
+      onClose()
+    } else {
+      setLocalError("Offline. Your note is kept until Ichor reconnects.")
+    }
+  }
+
+  return <form className="ib-composer" onSubmit={submit}>
+    <Field label={label} error={localError || error || undefined}>
+      <textarea
+        rows={2}
+        maxLength={8000}
+        className="gask-input"
+        value={text}
+        placeholder={placeholder}
+        onChange={e => {
+          setText(e.target.value)
+          setQuestionDraft(draftKey, e.target.value)
+          setLocalError("")
+        }}
+        onKeyDown={e => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            e.currentTarget.form?.requestSubmit()
+          } else if (e.key === "Escape") {
+            e.preventDefault()
+            e.stopPropagation()
+            onClose()
+          }
+        }}
+      />
+    </Field>
+    <div className="ib-dactions">
+      <Button type="submit" kind="main" size="sm" disabled={!connected || !text.trim()}>{submitLabel}</Button>
+      <Button type="button" kind="quiet" size="sm" onClick={onClose}>Cancel</Button>
+    </div>
+  </form>
+}
+
+export function InboxDecision({ need, quest, project, since, connected, error, act }: InboxDecisionProps) {
+  const [writing, setWriting] = useState(false)
+  const [busyId, setBusyId] = useState<string | undefined>()
+  const workspace = project?.name ?? "Ichor"
+  const href = questHrefOf(need, quest)
+  const title = quest ? `#${quest.n} · ${quest.title}` : need.title
+
+  const runMove = (id: string, what: string, text?: string) => {
+    if (!quest || !connected) return
+    setBusyId(id)
+    if (!act(quest.id, what, text)) setBusyId(undefined)
+  }
+
+  // Q73: Reuse GoLiveCard unchanged for quests waiting for "Go live".
+  if (quest && quest.state === "push?" && !quest.wants && !project?.archived) {
+    const mainSay = project?.live ? "Go live" : "Add it to the project"
+    const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+    const moves: Move[] = [
+      { id: "push", say: mainSay, tip: mainTip, main: true },
+      { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+      { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+    ]
+    return <GoLiveCard
+      as="article"
+      quest={quest}
+      moves={moves}
+      disabled={!connected}
+      busyId={busyId}
+      expandedMoveId={writing ? "change" : undefined}
+      onMove={m => {
+        if (m.id === "change") return setWriting(v => !v)
+        runMove(m.id, m.id)
+      }}
+      header={<DecisionHeader workspace={workspace} title={title} since={since} href={href} linkLabel="Open quest" />}
+      composer={writing ? <InlineNote
+        draftKey={`act:${quest.id}`}
+        label="What to change"
+        placeholder="What should be different?"
+        submitLabel="Send change"
+        connected={connected}
+        error={error}
+        onSend={text => act(quest.id, "say", text)}
+        onClose={() => setWriting(false)}
+      /> : undefined}
+    />
+  }
+
+  const isPlan = !!quest && need.kind === "plan" && quest.state === "asking"
+  const isStuck = !!quest && need.kind === "stuck" && quest.state === "stuck"
+  const isModel = !!quest && need.kind === "model" && !!quest.wants
+  const linkLabel = need.kind === "money" ? "Open servers"
+    : need.kind === "unread" ? "Open conversation"
+      : quest ? "Open quest"
+        : "View details"
+
+  return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision">
+    <DecisionHeader workspace={workspace} title={title} since={since} href={href} linkLabel={linkLabel} />
+    <p className="ib-dbody">{need.body}</p>
+
+    {isPlan && quest.plan && (quest.plan.tests?.length > 0 || quest.plan.assumed?.length > 0 || quest.plan.risks?.length > 0) && (
+      <details className="ib-context">
+        <summary><Icon name="down" size={14} />Plan details</summary>
+        <div className="ib-plan-details">
+          {quest.plan.tests?.length > 0 && <div>
+            <strong>How it will be proven</strong>
+            <ul>{quest.plan.tests.map((item, i) => <li key={i}>{item}</li>)}</ul>
+          </div>}
+          {quest.plan.assumed?.length > 0 && <div>
+            <strong>Taken for granted</strong>
+            <ul>{quest.plan.assumed.map((item, i) => <li key={i}>{item}</li>)}</ul>
+          </div>}
+          {quest.plan.risks?.length > 0 && <div>
+            <strong>Risks</strong>
+            <ul>{quest.plan.risks.map((item, i) => <li key={i}>{item}</li>)}</ul>
+          </div>}
+        </div>
+      </details>
+    )}
+
+    {isPlan && quest && (
+      <div className="ib-dactions">
+        <Button kind="you" size="md" disabled={!connected} loading={busyId === "go"} onClick={() => runMove("go", "go")}>Go</Button>
+        <Button kind="quiet" size="md" disabled={!connected} aria-expanded={writing || undefined} onClick={() => setWriting(v => !v)}>Change something</Button>
+        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
+      </div>
+    )}
+
+    {isStuck && quest && (
+      <div className="ib-dactions">
+        <Button kind="you" size="md" disabled={!connected} loading={busyId === "again"} onClick={() => runMove("again", "again")}>Try again</Button>
+        <Button kind="quiet" size="md" disabled={!connected} aria-expanded={writing || undefined} onClick={() => setWriting(v => !v)}>Tell the Leader</Button>
+        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
+      </div>
+    )}
+
+    {isModel && quest && (
+      <div className="ib-dactions">
+        {need.answers.filter(a => a.do === "model" && a.text).map((a, i) => (
+          <Button key={a.text} kind={i === 0 ? "you" : "quiet"} size="md" disabled={!connected}
+            loading={busyId === `model:${a.text}`} onClick={() => runMove(`model:${a.text}`, "model", a.text)}>
+            {a.label}
+          </Button>
+        ))}
+        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
+      </div>
+    )}
+
+    {writing && quest && (isPlan || isStuck) && (
+      <InlineNote
+        draftKey={`act:${quest.id}`}
+        label={isPlan ? "What to change" : "Note for the Leader"}
+        placeholder={isPlan ? "What should change in the plan?" : "What should the Leader try?"}
+        submitLabel="Send"
+        connected={connected}
+        error={error}
+        onSend={text => act(quest.id, "say", text)}
+        onClose={() => setWriting(false)}
+      />
+    )}
+  </Plate>
+}

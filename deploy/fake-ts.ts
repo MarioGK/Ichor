@@ -29,6 +29,7 @@ export type FakeTs = {
   get: <T = Record<string, unknown>>(kind: string, id: string) => T | undefined
   docs: <T = Record<string, unknown>>(kind: string) => T[]
   privateRows: <T = Record<string, unknown>>(ns: string) => T[]
+  objectBytes: (bucket: string, key: string) => Uint8Array | undefined
   rawCollection: (name: string) => Map<string, Record<string, unknown>>
   txCount: () => number
   close: () => Promise<void>
@@ -324,6 +325,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
       }
       return out
     },
+    objectBytes: (bucket, key) => buckets.get(bucket)?.get(key)?.bytes.slice(),
     rawCollection: name => col(name),
     txCount: () => txs,
     async close() {

@@ -109,6 +109,10 @@ export type Project = {
   reading?: string[]
   /** Carried multi-step God turns keyed by lane, kept across thread/model/server failures until finished or given up. */
   turns?: Record<string, RunTurn>
+  /** Durable uninterrupted God wait episode, covering all affected open notes. */
+  godWait?: { key: string; since: number; seq: number; owner: boolean; notes: string[]; notice?: string }
+  /** Monotonic sequence for God wait notice IDs, preserved across recovery. */
+  godWaitSeq?: number
   /** The repository's logo, found by itself or chosen by the owner. */
   logo?: Logo
   /** The whole check of the newest version on the main branch, which runs after it is live. */
@@ -414,8 +418,14 @@ export type Message = {
   todo?: { id: string; why: TodoDueWhy }
   /** Small chat line summarizing changes to the God's to-do list. Never sent to members. */
   todos?: TodoLine[]
-  /** True for a God reply or notice about the God's to-do list (wake answer, wake turn notice, or full-list notice). Only for the owner. */
+  /** Private to-do updates. Never shared or sent as push previews. */
   todoOnly?: boolean
+  /** True for private owner-only notes, migrated archived-room notes, and their derived replies/notices. Never exposed to members. */
+  ownerOnly?: boolean
+  /** Private receipt, never projected to browsers or other members. */
+  ownerAction?: string
+  /** Explicit owner retry generation for a failed open note (undefined/0 for the first try). */
+  retrySeq?: number
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -538,6 +548,26 @@ export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "un
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
 export type QuestionPart = { text: string; choices: string[]; multi?: boolean; recommended?: string }
+export type RepeatEvidence = {
+  version: 1
+  source: "quest" | "folder" | "memory"
+  sourceId: string
+  revision: string
+  project: string
+  quest: string
+  scope: string
+  decision: "report-layout-v1"
+  parts: QuestionPart[]
+  answer: string
+  reason: string
+}
+export type QuestionCorrection = {
+  note: string
+  text: string
+  revision: number
+  sent?: boolean
+  atRunCount?: number
+}
 export type Question = {
   id: string
   n: number
@@ -556,6 +586,11 @@ export type Question = {
   why?: string
   sent?: boolean
   ended?: number
+  repeat?: RepeatEvidence
+  ownerAction?: string
+  answerRevision?: number
+  correction?: QuestionCorrection
+  repeatEligible?: boolean
 }
 
 export type Happened = {
@@ -569,6 +604,8 @@ export type Happened = {
   step?: StepKind
   from?: MergeFrom
   why?: string
+  /** True when a member added this directly through a quest action without a chat message. */
+  direct?: boolean
 }
 export type LeftOver =
   | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string }
@@ -729,11 +766,13 @@ export type Quest = {
   /** The goal as it was before it got better. Then `goal` says first what is different now. */
   wish?: string
   /** What was added to improve it: what is different, the exact words, and who said them. `from`: the quest that was joined into it. */
-  better?: { at: number; text: string; words: string; by?: string; from?: string }[]
+  better?: { at: number; text: string; words: string; by?: string; from?: string; notes?: string[] }[]
   /** Others who asked for the same. */
   also?: string[]
   /** Number of the quest that does this now. */
   joined?: number
+  /** Quests that were joined into this one, kept even if their `better` entry rolls off or is separated. */
+  joinedFrom?: string[]
   /** The exact words of the person, and what was added later. */
   words?: string[]
   /** How many old words were cut off at the front of words (which keeps only the last 30). */
@@ -773,6 +812,8 @@ export type Quest = {
   waitSeq?: number
   /** Currently open wait, persisted so restarts neither lose nor repeat messages. */
   wait?: QuestWait
+  /** Identity of the current stuck or stopped episode, saved with the state itself. */
+  outcomeId?: string
   /** Monotonic notice counter for about() messages, independent of event truncation. */
   noticeSeq?: number
   /** Consecutive step errors persisted across restarts. */
@@ -899,6 +940,10 @@ export type Task = {
   brief: string
   role?: Role
   model?: string
+  /** How this task's model was decided: owner override, Teach rule, or automatic routing. */
+  modelSource?: "owner" | "rule" | "automatic"
+  /** Short plain reason why this model was chosen or why routing waited. */
+  modelWhy?: string
   /** The owner's rule by which the model was chosen. */
   rule?: RuleMark
   /** Set when another model does it than the rule names. */
@@ -958,7 +1003,7 @@ export type LateVoice = {
   /** The text, when it was there before the message. */
   text?: string
 }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: boolean | LateVoice; words?: string; hearing?: number; hearingParts?: { of: number; parts: Record<number, { text: string; overlapped: boolean }> }; seconds?: number; peaks?: number[] }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: boolean | LateVoice; words?: string; hearing?: number; hearingParts?: { of: number; parts: Record<number, { text: string; overlapped: boolean }> }; seconds?: number; peaks?: number[]; ownerOnly?: boolean }
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {

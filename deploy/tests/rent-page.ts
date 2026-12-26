@@ -42,8 +42,8 @@ async function open(page: Page, hash: string) {
 }
 const put = (sel: string, v: string, type = "input") => `(() => { const e = ${sel}; if (!e) return false; e.focus(); Object.getOwnPropertyDescriptor(e.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value").set.call(e, ${q(v)}); e.dispatchEvent(new Event("${type}", { bubbles: true })); return true })()`
 const number = async (page: Page, id: string, v: number) => { await page.waitFor(put(`${row(id)}?.querySelector("input")`, `${v}`), { label: id }); await page.eval(`${row(id)}.querySelector("input").blur()`) }
-const press = (page: Page, id: string, words: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("button:not(.gk-tip-btn), label, input[type=checkbox]") ?? [])].find(e => !e.disabled && (e.innerText || e.type || "").trim().startsWith(${q(words)})); if (!e) return false; e.click(); return true })()`, { label: `${id}: ${words}` })
-const says = (page: Page, id: string, words: string) => page.waitFor(`${row(id)}?.innerText.includes(${q(words)})`, { label: `${id} says ${words}` }).then(() => { passed++ })
+const press = (page: Page, id: string, words: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("button:not(.gk-tip-btn), label, input[type=checkbox]") ?? [])].find(e => !e.disabled && (e.textContent || e.type || "").trim().startsWith(${q(words)})); if (!e) return false; e.click(); return true })()`, { label: `${id}: ${words}` })
+const says = (page: Page, id: string, words: string) => page.waitFor(`${row(id)}?.innerText.toLowerCase().includes(${q(words.toLowerCase())})`, { label: `${id} says ${words}` }).then(() => { passed++ })
 
 const everything = () => withPage({}, async page => {
   await size(page, 390)

@@ -34,6 +34,7 @@ export type SeededDb = {
     thread: string
     turn: string
     file: string
+    entry: string
   }
   /** Made-up pre-"Go live" quests seeded in MUCH so the phone test opens and audits each one. */
   goLiveQuests?: { id: string; key: string }[]
@@ -131,11 +132,24 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind, existingTs?: F
       memberToken,
       noGodToken,
       hasFolder: false,
-      placeholders: { workspace: "", quest: "", thread: "", turn: "", file: "" },
+      placeholders: { workspace: "", quest: "", thread: "", turn: "", file: "", entry: "" },
     }
   }
 
+  const entry = "ask-export-name"
+  const multi = byKey.question_multi!
+  put("quest", {
+    ...multi, id: "q-export-name", n: 901, title: "Name exported reading notes", at: min(9),
+    questions: [{ ...multi.questions![0]!, id: entry, at: min(3), parts: [{
+      text: `When two books share a title, how should we name their exported notes so that the files stay distinct on a phone and on a shared drive? The longest title in the collection is ${"NotesFromTheReadingRoom".repeat(12)}. What should the file name look like for the second book?`,
+      choices: [],
+    }] }],
+  } satisfies Quest)
+  put("message", { id: "m-inbox", project: "lantern", from: "god", at: now, asks: true,
+    text: "Where should I put the reading summary?", answers: ["In the chat", "On the board"] } satisfies Message)
+
   if (kind === "little") {
+    for (const q of [byKey.question_choices!, multi]) put("quest", { ...q, at: min(14), questions: q.questions!.map(x => ({ ...x, at: min(5) })) })
     const godStarted = min(21)
     const trWSize = writeTranscript("tr-lit-w", [
       { turn: 1, who: "told", text: "Add a mute toggle to the timer settings." },
@@ -277,6 +291,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind, existingTs?: F
         quest: qWorkspace.id,
         thread: "th-lw-1",
         turn: String(godStarted),
+        entry,
         file: "god/INSTRUCTIONS.md",
       },
     }
@@ -389,6 +404,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind, existingTs?: F
     put("quest", {
       ...q,
       at: q.at + shift,
+      questions: q.questions?.map(x => ({ ...x, at: x.at + shift })),
       ...(q.ready !== undefined && { ready: q.ready + shift }),
       ...(q.pushed !== undefined && { pushed: q.pushed + shift }),
       ...(q.ended !== undefined && { ended: q.ended + shift }),
@@ -979,6 +995,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind, existingTs?: F
       quest: byKey.working_tasks!.id,
       thread: "th-much-w-4",
       turn: String(muchGodStarted),
+      entry,
       file: "god/INSTRUCTIONS.md",
     },
     goLiveQuests: [

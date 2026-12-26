@@ -243,7 +243,7 @@ export const GoLiveCard = memo(function GoLiveCard({
 
           <p className="gl-pair-state" role="status" aria-live="polite" aria-atomic="true">
             <strong className="gl-pair-which">{activeLabel}</strong>
-            {activeShot.what ? ` — ${activeShot.what}` : ""}
+            {activeShot.what && activeShot.what.trim().toLowerCase() !== activeLabel.toLowerCase() ? ` — ${activeShot.what}` : ""}
             <span className="gk-sr"> Tap to show {otherLabel}.</span>
           </p>
         </div>

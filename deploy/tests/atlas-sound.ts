@@ -38,13 +38,13 @@ try {
     const before = await page.eval<number>(audio)
     live.change("task", "t1-1", { state: "done" })
     await page.waitFor(`${status}.played.some(p => p.questId === "q1" && p.name === "vein")`)
-    assert.equal(await page.eval(audio), before + 1, "A city part plays one sound")
     await page.waitFor(`!${status}.playing`)
+    assert.equal(await page.eval(audio), before + 1, "A city part plays one sound")
 
     live.change("quest", "q2", { state: "judging" })
     await page.waitFor(`${status}.played.some(p => p.questId === "q2" && p.name === "judge")`)
-    assert.equal(await page.eval(audio), before + 2, "The Citadel Angel cue plays once")
     await page.waitFor(`!${status}.playing`)
+    assert.equal(await page.eval(audio), before + 2, "The Citadel Angel cue plays once")
 
     // A storage event is how changes in another tab update the live preference.
     await page.eval(`dispatchEvent(new StorageEvent("storage", {

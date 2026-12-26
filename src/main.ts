@@ -1,11 +1,13 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { allOrders } from "./orders.ts"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
+import { forOwnerApi } from "./owner-view.ts"
 import { answerQuestion } from "./ask.ts"
 import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
@@ -53,7 +55,7 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, get, listen, openStore, save, settled, state } from "./store.ts"
+import { all, get, home, listen, openStore, save, settled, state } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -68,6 +70,10 @@ const liveNow = () => {
 const dev = !!process.env.ICHOR_DEV
 const devHtml = dev ? (await import("./web/index.html")).default : undefined
 const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
+// Read once at startup. A deployment must respect an operator's pause across restarts.
+const automationPaused = existsSync(`${home}/automation-paused`)
+const pausedNotice = "Ichor is paused. You can look at existing work, but new changes cannot be saved."
+const pausedReads = new Set(["older", "search", "look", "push.look", "typing", "news", "feast"])
 let ready = false, stopping = false
 
 // --- The page, and the headers of every answer ---
@@ -129,7 +135,7 @@ const withTasks = (q: Quest) => {
   const allTasks = all("task"), tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project), peers = all("quest").filter(o => o.project === q.project)
   const u = usual(peers, allTasks, q.project, { live: !!proj?.live }), est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
-  return { ...q, tasks, say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => peers.find(o => o.n === n)?.title }), ...(est && { eta: est }) }
+  return { ...forOwnerApi("quest", q), tasks, say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => peers.find(o => o.n === n)?.title }), ...(est && { eta: est }) }
 }
 /** Whether a document belongs to a workspace. */
 function about(c: Extract<Change, { doc: unknown }>, project: string) {
@@ -152,7 +158,7 @@ const stateOf = (p?: Project) => {
   const quests = rawQuests.map(q => {
     const proj = projById.get(q.project) ?? get("project", q.project), titles = titlesByProj.get(q.project), qTasks = tasksByQuest.get(q.id) ?? []
     const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })
-    return { ...q, say: say(q, qTasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => titles?.get(n) }), ...(est && { eta: est }) }
+    return { ...forOwnerApi("quest", q), say: say(q, qTasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => titles?.get(n) }), ...(est && { eta: est }) }
   })
   return { version: liveNow(), projects, quests, servers: all("server").map(s => ({ ...s, working: running(s.id).length })), shops: shopList() }
 }
@@ -172,7 +178,8 @@ function events(p?: Project) {
         if (change.kind === "message" && (("doc" in change && change.doc.wake) || ("gone" in change && change.gone.startsWith("wake-")))) return
         if (p && "gone" in change && !known.delete(`${change.kind} ${change.gone}`)) return
         if (p && "doc" in change) { if (!about(change, p.id)) return; known.add(`${change.kind} ${change.doc.id}`) }
-        put(`data: ${JSON.stringify(change)}\n\n`)
+        const shown = "doc" in change ? { kind: change.kind, doc: forOwnerApi(change.kind, change.doc) } : change
+        put(`data: ${JSON.stringify(shown)}\n\n`)
       })
       const beat = setInterval(() => put(": still here\n\n"), 15_000)
       end = () => { off(); clearInterval(beat) }
@@ -196,6 +203,46 @@ const toPage = (cookie?: string) => new Response(null, { status: 303, headers: {
 const starting = () => new Response("Ichor is starting.", { status: 503 })
 const restarting = () => wrong(503, "Ichor is restarting.")
 
+function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>): OwnerTarget {
+  if (order === "answer") {
+    const q = typeof rest.quest === "string" ? get("quest", rest.quest) : undefined
+    return {
+      ...(q && { project: q.project, quest: q.id }),
+      ...(typeof rest.question === "string" && { question: rest.question }),
+      ...(typeof rest.text === "string" && { text: rest.text }),
+    }
+  }
+  if (order === "say") {
+    const re = rest.re && typeof rest.re === "object" && !Array.isArray(rest.re)
+      ? (rest.re as { message?: unknown })
+      : undefined
+    return {
+      ...(typeof rest.project === "string" && { project: rest.project }),
+      ...(typeof rest.text === "string" ? { text: rest.text } : rest.text === undefined ? { text: "" } : {}),
+      ...(typeof re?.message === "string" && { replyTo: re.message }),
+    }
+  }
+  if (order === "memory.add") {
+    return {
+      ...(typeof rest.project === "string" && { project: rest.project }),
+      ...(typeof rest.text === "string" && { text: rest.text }),
+    }
+  }
+  if (order === "memory.forget") {
+    return {
+      ...(typeof rest.project === "string" && { project: rest.project }),
+      ...(typeof rest.memory === "string" && { memoryId: rest.memory }),
+    }
+  }
+  if (order === "home.save") {
+    const paths = Array.isArray(rest.ops)
+      ? rest.ops.map(o => o && typeof o === "object" && typeof (o as { path?: unknown }).path === "string" ? (o as { path: string }).path : "").filter(Boolean)
+      : []
+    return { paths }
+  }
+  return { ...(typeof rest.version === "string" && { version: rest.version }) }
+}
+
 // --- HTTP middleware and routes ---
 
 type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
@@ -218,6 +265,7 @@ const route = <K extends string = never>(fn: Handler<K>) => async (r: ParamReq<K
     const reads = r.method === "GET" || r.method === "HEAD"
     // The session with which Ichor tries its own page can only look, whatever is asked for.
     if (!reads && session(r)?.trying) return guard(wrong(403, "This session can only look."))
+    if (automationPaused && !reads && new URL(r.url).pathname !== "/auth/logout") return guard(wrong(503, pausedNotice))
     const peer = s.requestIP(r)?.address ?? ""
     const answer = await fn({ r, url: new URL(r.url), s, peer, ip: caller(r, peer), reads, params: (r.params ?? {}) as Record<K, string> })
     return answer && guard(answer)
@@ -272,6 +320,13 @@ function staticOrPage(ctx: Ctx): Response | Promise<Response> {
   return (ctx.reads && servePdfjs(path)) || (ready ? notFound() : starting())
 }
 
+// A resumed transfer uses its own URL for status, bytes, finalization and cancellation.
+const uploadParts = route(readyOnly(ctx => {
+  if ((!ctx.reads || ctx.r.headers.has("origin")) && !ours(ctx.r)) return wrong(403, "Wrong origin.")
+  const me = session(ctx.r)
+  return me ? parts(ctx.r, me, { stopping, timeout: sec => ctx.s.timeout(ctx.r, sec) }) : wrong(401, "Sign in first.")
+}))
+
 const server = Bun.serve<Socket>({
   hostname: process.env.ICHOR_HOST ?? "127.0.0.1",
   port: Number(process.env.ICHOR_PORT ?? 4100),
@@ -281,7 +336,7 @@ const server = Bun.serve<Socket>({
   routes: {
     // In development Bun serves the page itself, with hot reload.
     ...(devHtml && { "/": devHtml }),
-    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
+    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), ...(automationPaused && { automationPaused }), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
     "/share": { POST: route(() => new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })) },
     "/live": route(readyOnly(({ r, url, s }) => {
       const me = session(r)
@@ -324,11 +379,8 @@ const server = Bun.serve<Socket>({
       const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
       return Response.json(!speech() || !file.type.startsWith("audio/") ? file : await voice.recorded(file, me, project, voiceMode))
     }))))) },
-    "/media/up": route(readyOnly(ctx => {
-      if (!ctx.reads ? !ours(ctx.r) : ctx.r.headers.has("origin") && !ours(ctx.r)) return wrong(403, "Wrong origin.")
-      const me = session(ctx.r)
-      return me ? parts(ctx.r, me, { stopping, timeout: sec => ctx.s.timeout(ctx.r, sec) }) : wrong(401, "Sign in first.")
-    })),
+    "/media/up": uploadParts,
+    "/media/up/:key": uploadParts,
     "/media/:id": readRoute(readyOnly(withSession<"id">(async ({ r, url, params }, me) => {
       const m = shared.mayRead(me, params.id)
       // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.
@@ -394,14 +446,19 @@ const server = Bun.serve<Socket>({
     "/api/say": apiPost(async ({ r }) => {
       const x = await body(r), to = byName(x.project) ?? no("There is no such workspace.")
       const mid = opt(x.id, msgId), existing = mid ? get("message", mid) : undefined
-      if (existing) return Response.json(existing)
+      if (existing) return Response.json(forOwnerApi("message", existing))
       const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
       const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
       const cites = await shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
       if (!words && !cites?.length) no("Say something.")
-      return Response.json(wish(to, { id: mid, text: words, re, cites }))
+      return Response.json(forOwnerApi("message", runWithOwnerApi(
+        r,
+        "say",
+        { project: to.id, text: words, ...(re?.message && { replyTo: re.message }) },
+        () => wish(to, { id: mid, text: words, by: "owner", re, cites }),
+      )))
     }),
-    "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(m) : missing() })) },
+    "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
     "/api/media/:ref": { GET: route(apiRoute<"ref">(({ r, url, params }) => { const m = get("media", params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
     "/api/quest/:ref": {
       GET: route(apiRoute<"ref">(({ params }, p) => { const q = find(params.ref, p); return q ? Response.json(withTasks(q)) : missing() })),
@@ -411,7 +468,14 @@ const server = Bun.serve<Socket>({
         if (!q) return missing()
         const x = await body(r)
         if (x.what === "answer") {
-          const res = answerQuestion(q.id, id(x.question), text(x.text, 20_000), "owner")
+          const qId = id(x.question)
+          const ansText = text(x.text, 20_000)
+          const res = runWithOwnerApi(
+            r,
+            "answer",
+            { project: q.project, quest: q.id, question: qId, text: ansText },
+            () => answerQuestion(q.id, qId, ansText, "owner"),
+          )
           if (!res.ok) no(res.why ?? "That could not be answered.")
           return Response.json(withTasks(get("quest", q.id)!))
         }
@@ -468,9 +532,14 @@ const server = Bun.serve<Socket>({
         // The session with which Ichor tries its own page can only look.
         if (me.trying && order !== "older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
+        if (automationPaused && !pausedReads.has(order)) no(pausedNotice)
         // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
-        const answer = await orders[order as OrderName](rest, me, ws)
+        const ownerActions = new Set<OwnerActionKind>(["answer", "say", "memory.add", "memory.forget", "home.save", "home.takeBack"])
+        const runOrder = () => orders[order as OrderName](rest, me, ws)
+        const answer = me.owner && !me.trying && ownerActions.has(order as OwnerActionKind)
+          ? await runWithOwnerSocket(me, order as OwnerActionKind, ownerSocketTarget(order as OwnerActionKind, rest), runOrder)
+          : await runOrder()
         if (answer) { const payload = JSON.stringify(answer); ws.send(payload, payload.length > 300) }
         if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
@@ -553,33 +622,39 @@ await openStore()
 restoreLoads()
 agents.onStart()
 checkOwner()
-moveRooms()
-moveProofs()
-await push.start()
-startAgents()
-const curSettings = get("settings", "main")
-if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
-else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
-ensureDefaults()
-if (!all("server").length) {
-  // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
-  for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
-    const [name = "", ssh = ""] = part.trim().split("=")
-    if (SERVER.test(name) && (!ssh || SSH.test(ssh))) save("server", { id: name, ssh: ssh || null, on: true })
-    else if (part.trim()) console.error(`ICHOR_SERVERS: "${part}" is no server.`)
+if (!automationPaused) {
+  moveRooms()
+  moveProofs()
+  await push.start()
+  startAgents()
+  const curSettings = get("settings", "main")
+  if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
+  else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
+  ensureDefaults()
+  if (!all("server").length) {
+    // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
+    for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
+      const [name = "", ssh = ""] = part.trim().split("=")
+      if (SERVER.test(name) && (!ssh || SSH.test(ssh))) save("server", { id: name, ssh: ssh || null, on: true })
+      else if (part.trim()) console.error(`ICHOR_SERVERS: "${part}" is no server.`)
+    }
   }
 }
 ready = true
 void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
-listenToGods()
-hearMain()
-if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
-voice.start(() => stopping)
-// Tests hear a made-up T3 Code, without an engine that would work with it.
-if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
-if (!process.env.ICHOR_EMPTY) {
-  care()
-  // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+if (automationPaused) {
+  console.log("Ichor automation paused. Background work is disabled.")
+} else {
+  listenToGods()
+  hearMain()
+  if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
+  voice.start(() => stopping)
+  // Tests hear a made-up T3 Code, without an engine that would work with it.
+  if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
+  if (!process.env.ICHOR_EMPTY) {
+    care()
+    // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
+    for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  }
 }

@@ -160,7 +160,7 @@ const noopTell = () => true
     users: [],
   })
   eq(needsOpen.length, 1, "openNeeds must emit 1 need for quest + ask-... message")
-  eq(needsOpen[0]!.url, `/#w/${madeUp.project.id}/quest/${qOpen.id}`, "openNeeds url must point to quest page")
+  eq(needsOpen[0]!.url, `/#inbox/${encodeURIComponent(askMsg.question!)}`, "openNeeds must open this question")
 
   // Answer with a button (no new user chat message written after askMsg): waiting counts must drop to 0!
   const qAnswered: Quest = {
@@ -445,7 +445,12 @@ const mixed = drawCard(mkQ({ parts: [
 need(mixed.includes("<input") && mixed.includes("<textarea"), "Multipart free text missing")
 eq(mixed.split(warning).length - 1, 2, "Each multipart field needs its own warning")
 const css = readFileSync(join(REPO, "src/web/game/question.css"), "utf8")
-need(/\.gask-quest\s*\{[^}]*min-height:\s*(?:44px|var\(--tap\))/.test(css), "The full quest anchor must be at least 44px high")
+const tokensCss = readFileSync(join(REPO, "src/web/design/tokens.css"), "utf8")
+const tapPx = Number(tokensCss.match(/--tap:\s*(\d+(?:\.\d+)?)px/)?.[1] ?? 0)
+const gaskQuestRule = css.match(/\.gask-quest\s*\{([^}]*)\}/)?.[1] ?? ""
+const gaskQuestMinH = gaskQuestRule.match(/min-height:\s*([^;]+)/)?.[1]?.trim() ?? ""
+const gaskQuestPx = gaskQuestMinH === "var(--tap)" ? tapPx : Number(gaskQuestMinH.match(/^(\d+(?:\.\d+)?)px$/)?.[1] ?? 0)
+need(gaskQuestPx >= 44, `The full quest anchor must be at least 44px high (got ${gaskQuestMinH || "unset"}, --tap=${tapPx}px)`)
 
 // 1h. Unread
 {
@@ -929,6 +934,10 @@ try {
   wsGuest = openWs(guestCookie)
   const guestHello = await wsGuest.until("Member hello", m => m.hello && m)
   eq(guestHello.me.role, "member", "Member role mismatch")
+
+  need(guestHello.docs.quest.some((q: Quest) => q.id === qWs.id), "Member must receive the shared quest")
+  need(!guestHello.docs.quest.some((q: Quest) => "questions" in q), "Member received agent questions")
+  need(!guestHello.docs.message.some((m: MessageDoc) => m.question), "Member received an agent question message")
 
   // 3a. Guest sends WS `answer` -> refused; question stays open.
   wsGuest.send("answer", { quest: qWs.id, question: "q-ws-q1", text: "Guest answer" })

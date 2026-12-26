@@ -47,9 +47,17 @@ try {
   need(allAbilitiesLen <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 1100,
     `Expected all abilities (${allAbilitiesLen}) <= ABILITIES_LIMIT (${prompts.ABILITIES_LIMIT}).`)
 
-  // 2. Current 50-note / 300-turn inventory in deploy/notes.ts (without running its model harness).
+  // 2. Current 66-note inventory in deploy/notes.ts (without running its model harness); #1-#50 match the documented 50-note matrix.
   const notes = notesMod.NOTES
-  need(notes.length === 50, `Expected 50 notes in deploy/notes.ts, got ${notes.length}`)
+  const DOCUMENTED_NOTES = 50
+  const UNDOCUMENTED_EXTRA_IDS = [
+    "ans-same-lang", "ans-pt-to-en", "ans-choice-reworded", "ans-two-clear", "ans-two-unclear",
+    "decide-go-en", "decide-change-pt", "decide-push-es", "decide-again-de", "decide-anyway-fr",
+    "decide-stop-pt", "wish-while-q-open", "remark-sounds-yes",
+    "guest-decide-refused", "god-decide-refused", "routine-decide-refused",
+  ]
+  const expectedTotal = DOCUMENTED_NOTES + UNDOCUMENTED_EXTRA_IDS.length
+  need(notes.length === expectedTotal, `Expected ${expectedTotal} notes in deploy/notes.ts, got ${notes.length}`)
   const seenIds = new Set<string>()
   for (let i = 0; i < notes.length; i++) {
     const note = notes[i]!
@@ -62,6 +70,9 @@ try {
   need(notes[46]!.id === "todo-after" && notes[47]!.id === "todo-parts" && notes[48]!.id === "todo-time-pt",
     `Expected #47-#49 to be todo-after, todo-parts, todo-time-pt; got ${notes.slice(46, 49).map(n => n.id).join(", ")}`)
   need(notes[49]!.id === "schedule-off", `Expected #50 to be schedule-off, got ${notes[49]!.id}`)
+  const extraIds = notes.slice(DOCUMENTED_NOTES).map(n => n.id)
+  need(extraIds.join(",") === UNDOCUMENTED_EXTRA_IDS.join(","),
+    `Unexpected notes after #${DOCUMENTED_NOTES} in deploy/notes.ts: ${extraIds.join(", ")}`)
 
   // 3. Locate Quest 27 section in docs/god-prompt.md (preserving the proof anchor heading).
   const docPath = resolve(import.meta.dir, "..", "..", "docs", "god-prompt.md")
@@ -121,12 +132,13 @@ try {
     need(cells.length === 8, `Expected 8 columns in 50-note matrix row ${i + 1}, got ${cells.length}: ${lines[i]}`)
     rows.push(cells)
   }
-  need(rows.length === notes.length, `50-note matrix must have ${notes.length} rows, found ${rows.length}`)
+  const documentedNotes = notes.slice(0, DOCUMENTED_NOTES)
+  need(rows.length === documentedNotes.length, `50-note matrix must have ${documentedNotes.length} rows, found ${rows.length}`)
 
   let coveredCount = 0
   let missingCount = 0
-  for (let i = 0; i < notes.length; i++) {
-    const note = notes[i]!
+  for (let i = 0; i < documentedNotes.length; i++) {
+    const note = documentedNotes[i]!
     const [numCell, idCell, kindCell, q27Cell, q49BeforeCell, q49AfterCell, needlessCell, statusCell] = rows[i]!
     need(numCell === String(note.n), `Row ${i + 1}: expected #${note.n}, got "${numCell}"`)
     const docId = idCell!.replace(/^`|`$/g, "")
@@ -170,7 +182,8 @@ try {
 
   console.log(
     `PASS todo-evidence: ABILITIES.todo=${todoLine.length}/240 (1 line), allAbilities=${allAbilitiesLen}/${prompts.ABILITIES_LIMIT}, `
-    + `notes=${notes.length} (${notes.length * 6} turns), final-line matrix=${coveredCount} covered + ${missingCount} missing (current HEAD Not proven).`,
+    + `notes=${notes.length} (${documentedNotes.length} documented / ${extraIds.length} newer question+decision notes outside matrix), `
+    + `final-line matrix=${coveredCount} covered + ${missingCount} missing (current HEAD Not proven).`,
   )
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)

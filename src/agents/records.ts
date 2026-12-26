@@ -90,7 +90,7 @@ export function publicAgent(a: KeptAgent): AgentRun {
     started: a.started,
     ...(a.ended !== undefined && { ended: a.ended }),
     state: a.state,
-    ...(a.why && { why: a.why }),
+    ...(a.why && { why: plainWhy(a.why) }),
     ...(a.size !== undefined && { size: a.size }),
     ...(a.cut && { cut: true }),
   }
@@ -106,7 +106,7 @@ export function publicTurn(t: KeptTurn): GodTurn & { role: "god" } {
     model: t.model,
     ...(t.room && { room: t.room }),
     state: t.state,
-    ...(t.why && { why: t.why }),
+    ...(t.why && { why: plainWhy(t.why) }),
     ...(t.size !== undefined && { size: t.size }),
     ...(t.cut && { cut: true }),
   }

@@ -1101,8 +1101,8 @@ try {
     // --- 11b. IN SETTINGS: 'Allow another model' adds exactly one chip ---
     await page.goto(`${srv.url}/#w/w-forge/setup/models`)
     await page.waitFor(
-      `Boolean(document.querySelector(".ms-section")) && Boolean(document.querySelector('.mp-trigger[aria-label^="Model of the God"]'))`,
-      { label: "Check 11: workspace settings loaded with Model of the God trigger" },
+      `Boolean(document.querySelector(".ms-section")) && Boolean(document.querySelector(".ms-set-btn")) && Boolean(document.querySelector('.mp-trigger[aria-label^="Model of the God"]'))`,
+      { label: "Check 11: workspace settings loaded with ready sets and Model of the God trigger" },
     )
 
     await clickEl(page, `document.querySelector('.mp-trigger[aria-label^="Model of the God"]')`, "settings Model of the God trigger")

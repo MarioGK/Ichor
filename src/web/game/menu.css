@@ -363,7 +363,7 @@
 }
 
 /* ==========================================================================
-   PHONE BOTTOM BAR — Four destinations plus Teach or Inbox when available
+   PHONE BOTTOM BAR — Four destinations plus Inbox for the owner
    ========================================================================== */
 
 .mn-phonebar {
@@ -388,7 +388,7 @@
 
 /* On a phone the menu is a page of its own. */
 @media (max-width: 759px) {
-  .app > .mn-rail { display: none }
+  .mn-inbox, .app > .mn-rail { display: none }
   .app[data-view="menu"] > .mn-rail { display: flex; border: 0 }
 }
 
@@ -442,7 +442,7 @@
 .mn-ptab-badge {
   position: absolute;
   top: 3px;
-  left: calc(50% + 7px);
+  right: var(--space-half);
   min-width: 18px;
   height: 17px;
   padding: 0 var(--space-1);

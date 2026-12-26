@@ -13,7 +13,7 @@ import { BALANCED } from "../../src/model-sets.ts"
 import { rulesFor } from "../../src/teach.ts"
 import type { Project, Quest, Task } from "../../src/types.ts"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
-import { liveSnapshot } from "../../src/web/live.ts"
+import { liveSnapshot, useLiveStore } from "../../src/web/live.ts"
 import { ModelSettings } from "../../src/web/model-settings.tsx"
 import { ModelPick, type ModelsHook } from "../../src/web/models.tsx"
 import { parseRoute } from "../../src/web/routes.ts"
@@ -191,17 +191,23 @@ function partHtml(q: Quest, t: Task, project: Project, guest = false) {
 }
 
 const live = liveSnapshot()
-const { me, project: projects } = live
+const ownerLists = new Map<string, string>()
+const savedState = useLiveStore.getState()
+function publish() {
+  useLiveStore.setState({ me: live.me, project: live.project, projectById: new Map(live.project.map(p => [p.id, p])) })
+}
 try {
   for (const { q, project, href } of cases) {
     live.project = []
     live.me = { id: "owner", name: "Olive", email: "o@example.invalid", role: "owner", at: 1 }
+    publish()
     const views = (t: Task) => [
       [listHtml(q, t, project), "task-raw-facts"],
       [partHtml(q, t, project), "gq-part-result"],
       [partHtml({ ...q, state: "delivered" }, t, project), "gq-part-result"],
     ] as const
     const task = { ...replacement, quest: q.id }
+    ownerLists.set(q.id, listHtml(q, task, project))
     for (const t of [task, { ...ruledTask, quest: q.id }]) {
       for (const [html, below] of views(t)) {
         const at = html.indexOf(t.stands ? explanation : EXPECTED_RULE_TEXT)
@@ -210,6 +216,7 @@ try {
       }
     }
     live.project = [inherited, ownProject]
+    publish()
     need(listHtml(q, task).includes(`href="${href}"`), `TaskList must resolve ${q.project} from live projects.`)
     for (const t of [modelOnly, runOnly]) {
       for (const [html, below] of views({ ...t, quest: q.id })) {
@@ -218,13 +225,15 @@ try {
     }
     need(!partHtml(q, task, project, true).includes("teach-why"), "Guests must not see the quest rule.")
     live.me = { ...live.me, role: "member" }
+    publish()
     for (const [html, below] of views(task)) {
       need(html.includes(explanation) && !html.includes("teach-why-change") && !html.includes(`href="${href}"`), `Members should see only the explanation above ${below}.`)
     }
   }
 } finally {
-  live.me = me
-  live.project = projects
+  live.me = savedState.me
+  live.project = savedState.project
+  useLiveStore.setState(savedState)
 }
 
 // --- 3. Real headless Chromium verification ---
@@ -345,7 +354,9 @@ try {
       const { q, project } = fixture
       const openQuest = async () => {
         await page.eval(`location.hash = "w/${project.id}/quest/${q.id}"`)
-        await page.waitFor(`!!document.querySelector('.gq-node[data-task-id="${project.id}-${replacement.id}"]')`, { label: q.id })
+        await page.waitFor(`!!document.querySelector('.gq-col-battle .gq-fold-head') && !!document.querySelector('.gq-node[data-task-id="${project.id}-${replacement.id}"]')`, { label: q.id })
+        await page.eval(`(() => { const d = document.querySelector(".gq-col-battle .gq-fold"); if (d && !d.open) d.querySelector(".gq-fold-head").click() })()`)
+        await page.waitFor(`!!document.querySelector(".gq-col-battle .gq-fold")?.open`, { label: `${q.id} parts open` })
       }
       await openQuest()
       for (const t of [modelOnly, runOnly, replacement]) {
@@ -360,7 +371,7 @@ try {
 
       // TaskList has no route. Mount the open SSR row alongside the app, using its loaded styles and router.
       await openQuest()
-      const markup = listHtml(q, { ...replacement, quest: q.id }, project)
+      const markup = ownerLists.get(q.id)!
       await page.eval(`(() => {
         const host = document.createElement("section")
         host.id = "list-fixture"

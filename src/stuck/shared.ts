@@ -5,6 +5,7 @@ import { tasksOf, type Kept } from "../quests.ts"
 import { hide } from "../secret.ts"
 import type { EndedStep } from "../slow.ts"
 import { all, get, save } from "../store.ts"
+import { ichorWorkspace } from "../suggest.ts"
 import type { Project, Quest, QuestHelp, QuestHelpCase, QuestState, Run, StuckCause, Task, Tier } from "../types.ts"
 import type { WaitLookup } from "../wait-chain.ts"
 
@@ -228,11 +229,11 @@ export function slowWakeSummaryText(q: Pick<Quest, "n" | "title" | "short">, c: 
     ? 'Only "ask" is allowed.'
     : c.what === "twice"
       ? (c.step === "task"
-          ? 'Possible: wait, repair, smaller, model, ichor, ask ("wait" lets it go on as usual and says why in one line).'
-          : 'Possible: wait, repair, model, ichor, ask ("wait" lets it go on as usual and says why in one line).')
+          ? 'Possible: wait, repair, smaller, model, ask ("wait" lets it go on as usual and says why in one line).'
+          : 'Possible: wait, repair, model, ask ("wait" lets it go on as usual and says why in one line).')
       : c.step === "prepare"
-        ? 'Possible: wait, ichor, ask ("wait" means let it go on and say why in one line).'
-        : 'Possible: wait, repair, model, ichor, ask ("wait" means let it go on and say why in one line).'
+        ? 'Possible: wait, ask ("wait" means let it go on and say why in one line).'
+        : 'Possible: wait, repair, model, ask ("wait" means let it go on and say why in one line).'
   const line2 = `Files: ${folderPath} — read 00-start.md first. ${decisions}`
   return `${line1}\n${line2}`
 }
@@ -289,27 +290,66 @@ export type RawFix = {
   minutes?: unknown
 }
 
-export function buildIchorGoal(p: Project, q: Quest, cause: StuckCause | undefined, godText: string, hCase?: QuestHelpCase): string {
-  const parts: string[] = [
-    godText,
-    "",
-    `Seen on quest ${q.n} ("${q.title}") in workspace "${p.name}".`,
-    hCase ? `Step: ${stepLabel(q, hCase)} (${hCase.line}).` : `Stuck cause: ${cause}.`,
-  ]
-  if (q.why) parts.push("", hCase ? `Current note: ${q.why}` : `Why stuck: ${q.why}`)
-  const openFindings = (q.findings ?? []).filter(f => f.open)
-  if (openFindings.length) {
-    parts.push("", "Open findings:", ...openFindings.slice(0, 5).map(f => `- #${f.n}: ${f.text.slice(0, 800)}`))
-  }
-  const stuckTasks = tasksOf(q).filter(t => t.state === "stuck")
-  if (stuckTasks.length) {
-    parts.push("", "Stuck tasks:", ...stuckTasks.slice(0, 5).map(t => `- Task ${t.n} (${t.title}): ${(t.tried?.at(-1) ?? t.why ?? "").slice(0, 800)}`))
-  }
-  return hide(parts.join("\n")).slice(0, 6_000)
-}
+/** Turns a suspected Ichor fault into an owner-visible question without posting quests or retrying. */
+export function askIchorFault(
+  p: Project,
+  q: Kept,
+  wakeN: number,
+  noteId: string,
+  fixText: string,
+  hCase?: QuestHelpCase,
+): { ok: true } {
+  const target = ichorWorkspace()
+  const existing = target
+    ? all("quest").find(o =>
+        o.project === target.id
+        && o.state !== "delivered"
+        && o.state !== "stopped"
+        && o.fault === q.id,
+      )
+    : undefined
+  const label = hCase ? `Quest ${q.n} (${stepLabel(q, hCase)})` : `Quest ${q.n}`
+  const head = q.fault
+    ? `${label} is already an Ichor fault quest`
+    : existing
+      ? `${label} may hit an Ichor fault (open quest ${existing.n})`
+      : target
+        ? `${label} may hit an Ichor fault (${cutWord(target.name, 30)}; no quest opened)`
+        : `${label} may hit an Ichor fault (no Ichor workspace; no quest opened)`
+  const diag = cutWord(hide(fixText ? `${head}: ${fixText}` : `${head}; no new quest was opened.`), FIX_LINE_MAX)
 
-export function urgentTitle(q: Quest, godText: string): string {
-  const first = oneLine(godText.split(/\r?\n/)[0] ?? "").replace(/^urgent:\s*/i, "")
-  const base = first || `Fix Ichor fault blocking quest ${q.n}`
-  return cutWord(`Urgent: ${base}`, 120)
+  let rawQuestion: string
+  if (hCase?.what === "twice") {
+    rawQuestion = `${label} may hit an Ichor fault; no quest was opened. Try this step again? Yes or no.`
+  } else if (hCase) {
+    rawQuestion = `${label} may hit an Ichor fault; no quest was opened. Let it go on? Yes or no.`
+  } else if (q.fault) {
+    rawQuestion = `Quest ${q.n} is already an Ichor fault quest and got stuck. Try it again? Yes or no.`
+  } else if (!target) {
+    rawQuestion = `Quest ${q.n} may hit an Ichor fault, but no Ichor workspace exists. Try quest ${q.n} again? Yes or no.`
+  } else if (existing) {
+    rawQuestion = `Quest ${q.n} may hit an Ichor fault (open quest ${existing.n}). Try quest ${q.n} again? Yes or no.`
+  } else {
+    rawQuestion = `Quest ${q.n} may hit an Ichor fault; no quest was opened. Ask in chat to fix ${cutWord(target.name, 30)}, or try quest ${q.n} again? Yes or no.`
+  }
+  const question = cutWord(hide(rawQuestion), QUESTION_MAX)
+  const chat = `${diag}\n${question}`
+  // Save the chat message first so push.ts emits exactly one notification.
+  saveFixChat(p, q, wakeN, chat, true)
+  const nextHelp: QuestHelp = {
+    ...q.help!,
+    state: "asked",
+    question,
+    ...(hCase && { case: hCase }),
+    pending: undefined,
+    blocked: undefined,
+    after: undefined,
+    afterId: undefined,
+    forIchor: undefined,
+    until: undefined,
+    then: undefined,
+  }
+  save("quest", { ...q, help: nextHelp })
+  closeWakeNote(noteId, q.id, "answer")
+  return { ok: true }
 }

@@ -11,7 +11,10 @@ import { change, useLiveSlice } from "../live.ts"
 import { useModels } from "../models.tsx"
 import type { Target } from "../outbox.ts"
 import { ruleWords } from "./why.tsx"
-import "./try.css"
+import { injectStyleOnce } from "../style-once.ts"
+import tryCss from "./try.css" with { type: "text" }
+
+injectStyleOnce("teach-try", tryCss)
 
 const GOD_STORAGE_KEY = "ichor.teach.try.god"
 const MOST_WISH = 1_000

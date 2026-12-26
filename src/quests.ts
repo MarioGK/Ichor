@@ -9,7 +9,7 @@ import { godFailed, godStep } from "./god.ts"
 import { ended } from "./hear.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, get, save } from "./store.ts"
+import { all, get, listen, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
@@ -18,6 +18,7 @@ import { todosDue } from "./todos.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
 import { noticeTiming, liveTries, backTick, baseline, going } from "./engine/live.ts"
 import { type Kept, type KeptTask, message, tasksOf, fresh } from "./engine/kept.ts"
+import { reportQuest } from "./engine/quest-reports.ts"
 import { writeQuest, move } from "./engine/record.ts"
 import { stuck } from "./engine/say.ts"
 import { wait } from "./engine/waits.ts"
@@ -36,7 +37,7 @@ import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
 export { RELEASE, FINDING_MAX, FINDINGS_MAX, PLAN_TOTAL_MAX, PLAN_TASKS_MAX, type Kept, type KeptRun, type KeptTask, clean, list, tasksOf } from "./engine/kept.ts"
 export { keepWords } from "./engine/record.ts"
 export { builtFrom, deliveryMessage } from "./engine/say.ts"
-export { pauseTiming, type Seen, type WaitAnswer, patient, type TellPayload, patientAnswer, tellRun, bring, bringWithSound, agent } from "./engine/threads.ts"
+export { pauseTiming, type Seen, type WaitAnswer, patient, type TellPayload, patientAnswer, tellRun, bring, bringWithSound, dispatchTask, agent } from "./engine/threads.ts"
 export { gitWait } from "./engine/waits.ts"
 export { post, archiveProject, add, act, setQuestModel } from "./engine/orders.ts"
 export { type ResetTaskOpts, resetTaskForRetry, type ReopenOpts, reopenQuest } from "./engine/again.ts"
@@ -47,12 +48,16 @@ export { readRawFindings, readMissingAsked, proofWas, applyFindings } from "./en
 export { TEST_MOST } from "./engine/repair.ts"
 export { afterTiming, byHand } from "./engine/land.ts"
 export { liveTiming, noticeTiming } from "./engine/live.ts"
-export { keepHour, governScope } from "./engine/hour.ts"
+export { autoCut, keepHour, governScope } from "./engine/hour.ts"
 
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
 export { tellChat } from "./waits.ts"
 export { buildsOnNumbers } from "./first.ts"
+
+listen(change => {
+  if (change.kind === "quest" && "doc" in change) reportQuest(change.doc)
+})
 
 const TICK_MS = 1_500
 
@@ -152,6 +157,7 @@ export function tick() {
   const { orderedGroupIds, groupIds } = admitLine()
   todosDue()
   waitsTick()
+  for (const q of all("quest")) reportQuest(q)
   for (const p of all("project")) if (!p.archived) {
     once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
   }

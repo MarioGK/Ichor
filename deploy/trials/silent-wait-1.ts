@@ -5,6 +5,7 @@ import * as store from "../../src/store.ts"
 import * as quests from "../../src/quests.ts"
 import * as t3 from "../../src/t3.ts"
 import * as needsMod from "../../src/needs.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import type { Quest, Task } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
@@ -304,7 +305,7 @@ process.exit(0)
     need(!!decideMod.findQuestion(p, `q${q2.n}-1`),
       "decide.findQuestion must find open question from workspace conversation.")
 
-    const ans = askMod.answerQuestion(q2.id, question.id, "plain", "owner")
+    const ans = ownerAnswer(q2.id, question.id, "plain", "owner")
     need(ans.ok, `Expected answer to question to succeed: ${JSON.stringify(ans)}`)
     await c.waitFor(q2.id, x => x.state === "delivered", 60_000)
     need(c.mainFile(p, "room-ask.txt") === "plain\n", "Answered quest must land on main.")
@@ -391,7 +392,7 @@ process.exit(0)
     rig.offlineServers = false
     syncServerLoads()
     const askMod = await import("../../src/ask.ts")
-    askMod.answerQuestion(qAsk.id, qAskOpen.questions![0]!.id, "Yes", "owner")
+    ownerAnswer(qAsk.id, qAskOpen.questions![0]!.id, "Yes", "owner")
     await c.waitFor(qAsk.id, x => x.state === "delivered", 60_000)
   })
 

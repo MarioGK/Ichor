@@ -4,6 +4,7 @@
 import { createDecipheriv, createHash, createHmac } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { fakeTs } from "./fake-ts.ts"
+import { spoken } from "../src/address.ts"
 import { waitForEvent } from "./pace.ts"
 import { ownTmp } from "./own-tmp.ts"
 import { pushUnit, startupWork } from "./startup-work.ts"
@@ -384,12 +385,12 @@ try {
   need(
     askMsg
     && sent.length === 2
-    && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.url === `/alpha/chat/${askMsg.id}` && s.payload.actions?.length === 2),
+    && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.url === spoken(`/#inbox/${encodeURIComponent(askMsg.id)}`, [], []) && s.payload.actions?.length === 2),
     `asks=true with answers push wrong: ${JSON.stringify(sent)}`,
   )
   sent.length = 0
 
-  // 5d-2. Agent question on a quest (with its ask-... message in store) makes ONE notification with the quest-page URL (also in a room), and closes on answer.
+  // 5d-2. Agent question on a quest (with its ask-... message in store) makes ONE notification with its Inbox URL, and closes on answer.
   clock += 300_000
   const qAgentWs = store.save("quest", {
     id: "q-agent-ask-ws",
@@ -461,8 +462,8 @@ try {
     wsNeedsForQ.length === 1
     && wsNeedsForQ[0]!.kind === "question"
     && wsNeedsForQ[0]!.quest === qAgentWs.id
-    && wsNeedsForQ[0]!.url === `/#w/${oldProject.id}/quest/${qAgentWs.id}`,
-    `Expected exactly 1 need with workspace quest URL (not 2 with ask-...): ${JSON.stringify(wsNeedsForQ)}`,
+    && wsNeedsForQ[0]!.url === `/#inbox/${encodeURIComponent(askQId)}`,
+    `Expected exactly 1 need with Inbox URL (not 2 with ask-...): ${JSON.stringify(wsNeedsForQ)}`,
   )
   await push.flushOnce(clock, mockSend)
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
@@ -470,9 +471,10 @@ try {
     sent.length === 2
     && sent.some(s => s.endpoint === epOwner1)
     && sent.some(s => s.endpoint === epOwner2)
-    && sent.every(s => s.payload.url === "/alpha/41-choose-export-layout"
+    && sent.every(s => s.payload.url === spoken(wsNeedsForQ[0]!.url, [], [])
+      && s.payload.title === "Alpha: Which columns should appear in the export?"
       && s.payload.kind === "needs" && s.payload.keys?.length === 1 && s.payload.keys[0] === wsNeedsForQ[0]!.key),
-    `Agent question should send 1 notification per owner device with quest URL: ${JSON.stringify(sent)}`,
+    `Agent question should send 1 notification per owner device with Inbox URL: ${JSON.stringify(sent)}`,
   )
   const wsPayload = sent[0]!.payload
   const wsQTag = wsPayload.tag as string
@@ -480,7 +482,8 @@ try {
 
   // Answering the question closes the notification on every device (server close push + client shouldCloseNotification).
   if (!askMod) throw new Error("Agent question module src/ask.ts is missing.")
-  const ansWs = askMod.answerQuestion(qAgentWs.id, askQId, "Summary", "owner")
+  const { ownerAnswer } = await import("./owner-fixture.ts")
+  const ansWs = ownerAnswer(qAgentWs.id, askQId, "Summary", "owner")
   need(ansWs.ok, `answerQuestion failed: ${ansWs.why}`)
   need(push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${askQId}`).length === 0,
     "Answered agent question must leave zero open needs.")

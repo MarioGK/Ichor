@@ -22,6 +22,7 @@ export const routes = [
   { name: "workspace-setup", pattern: "w/:workspace/setup", who: "owner", page: "setup", view: "page" },
   { name: "servers", pattern: "servers", who: "owner", page: "servers", view: "page" },
   { name: "inbox", pattern: "inbox", who: "owner", page: "inbox", view: "page" },
+  { name: "inbox-entry", pattern: "inbox/:entry", who: "owner", page: "inbox", view: "page" },
   { name: "quota", pattern: "quota", who: "owner", page: "quota", view: "page" },
   { name: "skills", pattern: "skills", who: "owner", page: "skills", view: "page" },
   { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
@@ -71,7 +72,7 @@ export function folderHref(path?: string): string {
 
 export function canSee(name: RouteName, guest: boolean, member = false): boolean {
   // The God's own folder and its skills library hold things of all Gods, and Schedules, the to-do list and what agents say and change are for the owner alone.
-  if (member && (name === "inbox" || routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
+  if (member && (routeByName[name].page === "inbox" || routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }
@@ -162,7 +163,7 @@ export function parseRoute(hash: string): Route {
       return { name: def.name, at: head, id, view, quest, ...(target ? { target } : {}), raw, matched: true }
     }
     if (head === "inbox" || head === "menu" || head === "servers" || head === "quota" || head === "skills" || head === "schedules" || head === "settings") {
-      return { name: def.name, at: head, id: "", view: "", quest: "", raw, matched: true }
+      return { name: def.name, at: head, id: decodeSeg(params.entry ?? ""), view: "", quest: "", raw, matched: true }
     }
     return { name: def.name, at: "home", id: "", view: "", quest: "", raw, matched: true }
   }

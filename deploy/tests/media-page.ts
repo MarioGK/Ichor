@@ -111,6 +111,11 @@ function jpegInfo(bytes: Uint8Array): { width: number; height: number; orientati
   return { width, height, orientation }
 }
 
+// Newly uploaded media lives in Files. Older seeded attachments still live on disk.
+function storedBytes(server: IchorServer, key: string): Uint8Array {
+  return server.ts.objectBytes("ichor_media", key) ?? readFileSync(join(server.home, "media", key))
+}
+
 /** Reads docs directly from the running server's fake TerraScale store. */
 function readDbDocs<T>(server: IchorServer, kind: string): T[] {
   return server.ts.docs<T>(kind)
@@ -321,7 +326,7 @@ async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, sel
   const copy = media().find(m => m.id === id)
   need(copy && !before.has(id) && copy.project === quest.project && copy.name.includes("-marked"),
     `${selector} wrong marked copy: ${JSON.stringify(copy)}`)
-  const bytes = (key: string) => readFileSync(join(server.home, "media", key))
+  const bytes = (key: string) => storedBytes(server, key)
   need(sha256Hex(bytes(shot.id)) === sha256Hex(original) && sha256Hex(bytes(id)) !== sha256Hex(original),
     `${selector} original changed or copy identical`)
   const checkDraft = async () => {
@@ -739,7 +744,7 @@ async function main() {
     const findStored = (pred: (m: Media) => boolean, label: string) => {
       const m = allMedia.find(pred)
       need(m, `Missing stored media: ${label}`)
-      return { doc: m, bytes: new Uint8Array(readFileSync(join(server.home, "media", m.id))) }
+      return { doc: m, bytes: storedBytes(server, m.id) }
     }
 
     // photo.heic -> photo.jpg (upright <= 2048px, JPEG, no GPS)
@@ -903,7 +908,7 @@ async function main() {
 
     const st5mb = readDbDocs<Media>(server, "media").find(m => m.name === "notes-5mb.txt")
     need(st5mb, "notes-5mb.txt not stored after offline resume")
-    need(sha256Hex(readFileSync(join(server.home, "media", st5mb.id))) === sha256Hex(chunked5MbBytes), "Resumed 5 MB file hash mismatch")
+    need(sha256Hex(storedBytes(server, st5mb.id)) === sha256Hex(chunked5MbBytes), "Resumed 5 MB file hash mismatch")
 
     // --- 8b. Ten files with an offline waiting upload: waiting text & Send stay inside 360/390px and 420px height ---
     await page.chooseFiles('.say input[type="file"]', [
@@ -966,9 +971,11 @@ async function main() {
     await clickCenter(page, 'button.tray-remove[aria-label="Remove cancel-4mb.txt"]', { touch: true })
     await page.waitFor(`document.querySelectorAll(".tray li").length === 9`, { timeout: 5_000, label: "10th file cancelled" })
     await page.setNetwork("online")
-    for (let i = 0; i < 6; i++) {
-      await clickCenter(page, 'button.tray-remove[aria-label="Remove small-gps.jpg"]', { touch: true })
-      await Bun.sleep(40)
+    // Remove the fixture copies in reverse order, preserving the original at index zero.
+    // The previous touch verified cancellation. Avoid tapping a moving tray while it reflows.
+    for (let i = 8; i >= 3; i--) {
+      await page.eval(`document.querySelectorAll(".tray li")[${i}].querySelector('button.tray-remove[aria-label="Remove small-gps.jpg"]').click()`)
+      await page.waitFor(`document.querySelectorAll(".tray li").length === ${i}`, { label: "Extra attachment removed" })
     }
     await page.waitFor(`document.querySelectorAll(".tray li").length === 3`, { timeout: 5_000, label: "Back to 3 ready files" })
 
@@ -1032,6 +1039,12 @@ async function main() {
     await setDraft(page, "Please also tighten the header spacing.")
 
     await page.eval(`location.hash = "#w/proj-1/quest/q-12"`)
+    await page.waitFor(`!!document.querySelector(".jf-victory-hero .gq-fold-head")`, { timeout: 10_000, label: "Quest 12 verification details fold visible" })
+    const q12FoldOpen = await page.eval<boolean>(`Boolean(document.querySelector(".jf-victory-hero .gq-fold")?.open)`)
+    if (!q12FoldOpen) {
+      await clickCenter(page, ".jf-victory-hero .gq-fold-head", { touch: true })
+      await page.waitFor(`Boolean(document.querySelector(".jf-victory-hero .gq-fold")?.open)`, { timeout: 5_000, label: "Quest 12 verification details opened" })
+    }
     await page.waitFor(`!!document.querySelector(".jf-shot-btn")`, { timeout: 10_000, label: "Quest 12 proof shot visible" })
     need((await page.eval<number>(`document.querySelectorAll(".shot-dialog, .jf-lightbox").length`)) === 0, "Old .shot-dialog still present")
 

@@ -9,7 +9,7 @@
  * 4. Victory mode: lit arterial red (never green; green ONLY on passed proof), quest sigil lit up,
  *    one sentence of what is new, big "Try it", inline proof, small beaten Judge, everything else folded
  * 5. First sight at 390x844 without scrolling + Judge stage <= 1/3 viewport height on phone
- * 6. 1440px 3-column strategy HUD with zero empty columns
+ * 6. 1440px decision and evidence layout
  * 7. Guest isolation, keyboard shortcuts (?, d, p, a, Escape), two-tap quiet Stop, inline proof & lightbox
  * 8. 60-quest stress & frame-rate measurement under 4x CPU throttle
  */
@@ -668,7 +668,7 @@ try {
       scrollOverflow: number
       firstSightBottom: number
       judgeStageHeight: number
-      threeCol: boolean
+      twoCol: boolean
     }>(`(() => {
       const docOverflow = Math.round(document.documentElement.scrollWidth - window.innerWidth);
       const sc = document.querySelector(".gq-scroll");
@@ -680,13 +680,13 @@ try {
       const c1 = document.querySelector(".gq-col-identity")?.getBoundingClientRect();
       const c2 = document.querySelector(".gq-col-pulse")?.getBoundingClientRect();
       const c3 = document.querySelector(".gq-col-battle")?.getBoundingClientRect();
-      const threeCol = Boolean(c1 && c2 && c3 && Math.abs(c1.top - c2.top) < 20 && Math.abs(c2.top - c3.top) < 20 && c3.left > c2.right - 2);
-      return { docOverflow, scrollOverflow, firstSightBottom, judgeStageHeight, threeCol };
+      const twoCol = Boolean(c1 && c2 && c3 && Math.abs(c1.top - c2.top) < 20 && c2.left >= c1.right && c3.left >= c2.left - 1 && c3.right <= c2.right + 1 && c1.width > c2.width);
+      return { docOverflow, scrollOverflow, firstSightBottom, judgeStageHeight, twoCol };
     })()`)
     need(res.docOverflow <= 1 && res.scrollOverflow <= 1,
       `${label}: horizontal overflow (doc=${res.docOverflow}px, scroll=${res.scrollOverflow}px)`)
     if (w >= 1440 && s !== "victory" && s !== "planning") {
-      need(res.threeCol, `${label}: 1440px must render balanced 3-column strategy HUD`)
+      need(res.twoCol, `${label}: 1440px must keep verification within the second column`)
     }
     if (w === 390 && h === 844) {
       if (s !== "victory" && s !== "asking" && res.firstSightBottom > 0) {
@@ -731,7 +731,7 @@ try {
         const { data: d2 } = await cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })
         writeFileSync(join(SHOTS_DIR, `r2-judge-390-arena.png`), Buffer.from(d2, "base64"))
       }
-      console.log(`shot ${m.shot}.png (firstSight=${metrics.firstSightBottom}px, judgeStage=${metrics.judgeStageHeight}px, threeCol=${metrics.threeCol})`)
+      console.log(`shot ${m.shot}.png (firstSight=${metrics.firstSightBottom}px, judgeStage=${metrics.judgeStageHeight}px, twoCol=${metrics.twoCol})`)
     }
   }
 
@@ -839,7 +839,7 @@ try {
   need(perf.avgMs < 50, `4x CPU scroll too slow: ${perf.avgMs}ms`)
   need(pageErrors.length === 0, `Page runtime errors: ${pageErrors.join("; ")}`)
 
-  console.log(`Browser checks passed (360/390/1440 dark & light, 3-col 1440, <=1/3 phone Judge stage, keyboard, quiet 2-tap Stop, 60-quest 4x-CPU avg=${perf.avgMs}ms max=${perf.maxMs}ms).`)
+  console.log(`Browser checks passed (360/390/1440 dark & light, 2-col 1440, <=1/3 phone Judge stage, keyboard, quiet 2-tap Stop, 60-quest 4x-CPU avg=${perf.avgMs}ms max=${perf.maxMs}ms).`)
   ws.close()
 } finally {
   server.stop()

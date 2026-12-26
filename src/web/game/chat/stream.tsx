@@ -4,7 +4,7 @@
 import { memo, type ReactNode } from "react"
 import { parseBlocks } from "../../../blocks.ts"
 import { isOwner } from "../../../rights.ts"
-import { shownQuestions, whoLabel } from "../../../status.ts"
+import { whoLabel } from "../../../status.ts"
 import type { Fresh, Message as MessageDoc, Project, Quest, Settings, Task, User } from "../../../types.ts"
 import { counts, type ScopeCounts } from "../../counts.ts"
 import { freshChat, type FreshView } from "../fresh-chat.ts"
@@ -134,25 +134,20 @@ export function collectGoldItems(opts: {
       })
     } else if (n.quest) {
       const q = questById.get(n.quest)
-      const openQs = q ? shownQuestions(q, now) : []
-      const isQuestionOnly = !!q && !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck" && openQs.length > 0
-      const actionHint =
-        q?.wants || n.kind === "model" ? "Choose a model"
+      const question = n.question ? q?.questions?.find(x => x.id === n.question) : undefined
+      const actionHint = question ? `${whoLabel(question.who, question.task)} asks you something`
+        : q?.wants || n.kind === "model" ? "Choose a model"
         : q?.state === "asking" || n.kind === "plan" ? "Review plan and press Go"
         : q?.state === "push?" || n.kind === "ready" ? "Ready to ship"
         : q?.state === "stuck" || n.kind === "stuck" ? "Stuck, needs a decision"
-        : openQs.length > 0
-          ? (openQs.length > 1
-            ? `${openQs.length} questions waiting for your answer`
-            : `${whoLabel(openQs[0]!.who, openQs[0]!.task)} asks you something`)
         : n.kind === "question" ? (n.body || "Waiting for your answer")
         : n.kind === "owner" ? "Waiting on you"
         : "Stuck, needs a decision"
-      const askMsg = isQuestionOnly ? askMsgByQuestion.get(openQs[0]!.id) : undefined
+      const askMsg = n.question ? askMsgByQuestion.get(n.question) : undefined
       questItems.push({
-        at: q?.at ?? n.at,
+        at: question?.at ?? q?.at ?? n.at,
         item: {
-          id: `q-${n.quest}`,
+          id: n.question ? n.key : `q-${n.quest}`,
           kind: "quest",
           label: q ? `#${q.n} ${q.title}` : n.title,
           detail: actionHint,

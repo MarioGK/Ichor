@@ -35,13 +35,13 @@ const answer = (parts: unknown) => `Here it is.\n\`\`\`json\n${JSON.stringify({ 
 
 // 1. The question.
 const q = tryAsk(p, "Make the intro video smaller")
-for (const text of ["only a trial", "use no tool", "change nothing", "Make the intro video smaller", "Allowed models:", "Encoding of media", sonnet, `{"parts":[{"what":"","model":"","rule":""}]}`])
+for (const text of ["only a trial", "use no tool", "change nothing", "Make the intro video smaller", "Allowed models:", "Encoding of media", sonnet, `{"small":false,"parts":[{"what":""}]}`])
   need(q.includes(text), `The question must hold "${text}":\n${q}`)
 
 // 2. Good, broken and foreign answers.
 const wish = "Make the intro video smaller"
 const good = readTry(p, wish, answer([{ what: "Encode the video", model: sonnet, rule: "R1" }]))
-need(good?.length === 1 && good[0]!.model === sonnet && good[0]!.rule?.id === "media" && !good[0]!.stands, `A good answer: ${JSON.stringify(good)}`)
+need(good?.length === 1 && good[0]!.model === opus && !good[0]!.rule && !good[0]!.stands, `A good answer: ${JSON.stringify(good)}`)
 for (const broken of ["I cannot say.", "```json\n{\"parts\":\n```", answer("all of it"), answer([]), answer([null, { model: sonnet }])])
   need(readTry(p, wish, broken) === undefined, `Nothing can be read from ${broken}`)
 const foreign = readTry(p, "Zzz", answer([{ what: "Qqq", model: "evil/model", rule: "R99" }]))
@@ -49,14 +49,12 @@ need(foreign?.[0]!.model === opus && !foreign[0]!.rule && !foreign[0]!.stands, `
 const many = readTry(p, wish, answer(Array.from({ length: 9 }, () => ({ what: "x".repeat(200), model: deep }))))
 need(many?.length === 6 && many[0]!.what.length === 90, "At most 6 parts of at most 90 characters")
 
-// 3. A rule that cannot be used, and a model at its limit.
-const unusable = readTry(p, "Zzz", answer([{ what: "Qqq", model: "", rule: "R3" }]))
-need(unusable?.[0]!.model === opus && !unusable[0]!.rule && !unusable[0]!.stands, `Nothing fits an unusable rule: the usual model: ${JSON.stringify(unusable)}`)
+// 3. Old model suggestions cannot override the role or turn on DeepSeek.
 const instead = readTry(p, "Zzz", answer([{ what: "Qqq", model: deep, rule: "R3" }]))
-need(instead?.[0]!.model === deep && instead[0]!.rule?.id === "ui" && instead[0]!.stands?.why === "allow", `An unusable rule is named and said so: ${JSON.stringify(instead)}`)
-spent(sonnet, "Resets in 10m")
-const limit = readTry(p, wish, answer([{ what: "Encode the video", model: sonnet, rule: "R1" }]))
-need(limit?.[0]!.model === deep && limit[0]!.stands?.why === "limit" && /sonnet/i.test(limit[0]!.stands.for), `At a limit the next fitting model takes over and says so: ${JSON.stringify(limit)}`)
+need(instead?.[0]?.model === opus && !instead[0].stands, JSON.stringify(instead))
+spent(opus, "Resets in 10m")
+const limit = readTry({ ...p, fallback: "auto" }, wish, answer([{ what: "Encode the video" }]))
+need(limit?.[0]?.model === sonnet && limit[0].stands?.why === "limit", JSON.stringify(limit))
 clearLimits()
 
 // 4. What is refused, and what is saved.
@@ -94,7 +92,7 @@ async function finish(look: Look, o: { started?: number; current?: string } = {}
   return { now: get("settings", "main")!.teachTry!, did }
 }
 const done = await finish({ state: "done", text: answer([{ what: "Encode the video", model: sonnet, rule: "R1" }]), link: "" })
-need(done.now.state === "done" && done.now.by === opus && done.now.parts?.[0]!.model === sonnet, `Done: ${JSON.stringify(done.now)}`)
+need(done.now.state === "done" && done.now.by === opus && done.now.parts?.[0]!.model === opus, `Done: ${JSON.stringify(done.now)}`)
 need(done.did.join() === "settle,tidy", `Settled and tidied: ${done.did}`)
 const other = await finish({ state: "done", text: answer([{ what: "Encode", model: sonnet }]), link: "" }, { current: "b" })
 need(other.now.state === "asking" && !other.now.parts, "An old try never writes over a newer one")
@@ -104,7 +102,7 @@ for (const [look, say] of [[{ state: "done", text: "No idea.", link: "" }, /read
 }
 const slow = await finish({ state: "busy", text: "", link: "" }, { started: Date.now() - tryTiming.longestMs })
 need(slow.now.state === "failed" && /too long/.test(slow.now.why!) && slow.did.includes("stop") && slow.did.includes("settle"), `Too long: ${JSON.stringify(slow)}`)
-const full = await finish({ state: "failed", text: "", link: "", why: "Usage limit reached. Resets in 10m" })
+const full = await finish({ state: "failed", text: "", link: "", why: "Claude usage limit reached. Resets in 10m" })
 need(full.now.state === "failed" && /limit/.test(full.now.why!) && limited.size === 1, `At its limit, and Ichor knows it: ${JSON.stringify(full.now)}`)
 clearLimits()
 

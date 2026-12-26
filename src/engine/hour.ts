@@ -1,6 +1,7 @@
-/** No quest takes longer than an hour: what is finished goes live, the rest becomes the next quest. */
+/** Time limits and a single replan that keeps the unfinished work on its quest. */
 import { closeQuestions } from "../ask.ts"
-import { nextOrder } from "../campaign.ts"
+import { canCopyQuest } from "../member-privacy.ts"
+import { isAutomatedQuest, nextOrder } from "../campaign.ts"
 import { asksOwner, HOUR, ownerTime, spent as minutesOf, stillWriting } from "../clock.ts"
 import { giveBack as giveTryBack } from "../tries.ts"
 import * as prompts from "../prompts.ts"
@@ -16,9 +17,16 @@ import { taskWaits } from "./waits.ts"
 import { post } from "./orders.ts"
 import { lastTryBranch, leaveLane } from "./lane.ts"
 import { testing } from "./together.ts"
-import { applyCut } from "./cut.ts"
+import { applyCut, isRestChild } from "./cut.ts"
 
 // --- The hour ---
+
+/** Safe default: never automatically split running work into "Rest of quest" chains unless explicitly opted in. */
+export const autoCut = { on: false }
+
+/** True only when automatic "Rest of quest" follow-ups are enabled and this quest is eligible. */
+export const canAutoCut = (q: Kept): boolean =>
+  autoCut.on && !isAutomatedQuest(q) && !isRestChild(q) && !q.part && !q.rest?.pageOnly
 
 /** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
 export function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
@@ -30,7 +38,7 @@ export function nextQuest(p: Project, q: Kept, left: string[], done: string[]): 
     : undefined
   const goal = `The rest of quest ${q.n}, which goes live first with: ${done.join("; ")}.\n\nLeft of the wish:\n${left.map(l => `- ${l}`).join("\n")}\n\nThe whole wish, to understand it (what quest ${q.n} did is no part of this one):\n${q.goal}`
   const made = post(p, {
-    title: `Rest of quest ${q.n}: ${q.title}`, hero: q.hero, words: from.words, media: from.media, by: q.by,
+    title: `Rest of quest ${q.n}${canCopyQuest(q) ? `: ${q.title}` : ""}`, hero: q.hero, words: from.words, media: from.media, by: q.by,
     ...(campaign && { campaign }),
     ...(from.part && { part: from.part }),
     goal, after: [q.n],
@@ -78,18 +86,17 @@ export function keepHour(p: Project, q: Kept): boolean {
   if (q.clash || q.turn) return false
   if (done.length && !open.length) return false
   if (stillWriting(q, tasks)) return false
-  if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
+  if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined && canAutoCut(q)) {
+    const items = open.map(x => clean(`${x.title}: ${x.brief}`, x.title.length + x.brief.length + 2))
+    const made = applyCut(p, q, { items, moved: [], wait: "" }, done.map(x => x.title))
+    if (!made) return false
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)
       taskWaits.delete(x.id)
       remove("task", x.id)
     }
-    const items = open.map(x => clean(`${x.title}: ${x.brief}`, x.title.length + x.brief.length + 2))
-    const made = applyCut(p, q, { items, moved: [], wait: "" }, done.map(x => x.title))
-    if (made) {
-      closeQuestions(q, "Moved to the next quest.")
-      about(fresh(q) ?? q, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
-    }
+    closeQuestions(q, "Moved to the next quest.")
+    about(fresh(q) ?? q, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
     return true
   }
   // A plan that has just come gets the time to be written: on 25 December 2026 one was ended two seconds after it was there.
@@ -113,13 +120,16 @@ export function keepHour(p: Project, q: Kept): boolean {
     return true
   }
   if (q.small) { leaveLane(q, why, lastTryBranch(q)); return true }
+  const planAgain = canAutoCut(q)
+    ? "Now plan the smallest part that is useful by itself and can be written in 15 minutes."
+    : "Plan the remaining work in smaller parallel tasks so it can be written in 15 minutes. Do not drop any part of the wish."
   const next = move(q, {
     state: "planning", leader: undefined, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined, tries: 0, round: 1, slow: undefined, why: undefined,
-    replanned: `${why} Now plan the smallest part that is useful by itself and can be written in 15 minutes.`, clock: { from: Date.now(), again: 1 },
+    replanned: `${why} ${planAgain}`, clock: { from: Date.now(), again: 1 },
   }, ...closeWait(q), { what: "step", step: "cut", why })
   if (next) {
     closeQuestions(next, "Not done in time.")
-    about(next, "late", `Quest ${q.n} was not done in an hour, so it starts again smaller. What is finished stays.`, String(next.clock?.from))
+    about(next, "late", `Quest ${q.n} was not done in an hour, so the remaining work is being replanned. What is finished stays.`, String(next.clock?.from))
   }
   return true
 }

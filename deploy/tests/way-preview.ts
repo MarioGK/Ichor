@@ -22,10 +22,10 @@ for (const short of ["**Plain text**", "x".repeat(260), "1\n2\n3\n4\n5"]) {
 function checkToggle(original: string, preview: string) {
   const collapsed = render(original, false, "")
   assert.equal(hint(collapsed), preview)
-  assert.match(collapsed, /aria-expanded="false">Show all<\/button>/)
+  assert.match(collapsed, /aria-expanded="false"[^>]*><span class="gk-btn-label">Show all<\/span><\/button>/)
   const expanded = render(original, true, "")
   assert.equal(hint(expanded), original)
-  assert.match(expanded, /aria-expanded="true">Show less<\/button>/)
+  assert.match(expanded, /aria-expanded="true"[^>]*><span class="gk-btn-label">Show less<\/span><\/button>/)
   assert.equal(render(original, false, ""), collapsed)
 }
 

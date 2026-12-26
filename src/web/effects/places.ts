@@ -1,4 +1,5 @@
 /** Target lookup, visibility checks, landmark extraction, and writing-area masks. */
+import { mapPlace } from "./map-place.ts"
 import type { Landmarks, MomentDetail, Place, Point } from "./types.ts"
 
 export type VisibleBox = {
@@ -113,15 +114,13 @@ export function questPlace(id: string | undefined, project?: string): QuestPlace
 /** A city tells what matters for the whole of a God. A single part or a step of a quest is told on the quest. */
 const CITY = new Set<MomentDetail["name"]>(["delivered", "live", "streak", "asks", "stuck", "passed", "level"])
 
-// An Atlas city or Citadel holds the working quest itself. On the global
-// map, the city represents an entire workspace and only shows major events.
-const ATLAS_PROGRESS = new Set<MomentDetail["name"]>(["taken", "task", "vein", "judge"])
-
 export function findPlace(detail: MomentDetail): Place | null {
   if (detail.sample) {
     const el = detail.sample
     return seen(el) ? { find: () => (el.isConnected ? el : null), sample: true } : null
   }
+  const map = mapPlace(detail)
+  if (map) return map
   const look = (): QuestPlace | null => {
     if (detail.name === "level") {
       const l = leaderElement(detail.leaderId)
@@ -130,9 +129,7 @@ export function findPlace(detail: MomentDetail): Place | null {
     let best: QuestPlace | null = null
     for (const id of detail.questIds?.length ? detail.questIds : [detail.questId]) {
       const p = questPlace(id, detail.project)
-      if (!p) continue
-      const atlasProgress = ATLAS_PROGRESS.has(detail.name) && p.el.matches(".atlas-city, .atlas-citadel")
-      if ((!p.city || CITY.has(detail.name) || atlasProgress) && (!best || (best.city && !p.city))) best = p
+      if (p && !p.el.closest("main.atlas") && (!p.city || CITY.has(detail.name)) && (!best || (best.city && !p.city))) best = p
     }
     return best
   }

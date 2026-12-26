@@ -3,7 +3,7 @@ import { formatCites } from "../cite.ts"
 import { decidePromptData } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
 import * as home from "../home.ts"
-import { onlyOf, ownerOnlyMessage } from "../member.ts"
+import { memberCite, onlyOf, ownerOnlyMessage, publicQuest, replyTitle, safeQuestTitle } from "../member.ts"
 import { allowedFor } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { proofLine } from "../proven.ts"
@@ -51,13 +51,13 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
   const rule = aq && stage(aq) === "open"
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
-  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}"${rule})` : ""
+  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${guest(m) ? safeQuestTitle(aq) : aq.title}"${rule})` : ""
   const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
   const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (m.wake || (!m.re && !m.cites?.length)) return head
   const lines = [head]
   if (m.re) {
-    const o = replyOrigin(p, m.re)
+    const o = replyOrigin(p, m.re, guest(m))
     lines.push(`    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`)
     const quoted = exact(o.rawText)
     if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
@@ -65,7 +65,7 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
   }
   if (m.cites?.length) {
-    lines.push(formatCites(m.cites, { indent: "    " }))
+    lines.push(formatCites(guest(m) ? m.cites.map(memberCite) : m.cites, { indent: "    " }))
   }
   // Their own words stay as they are; what they reply to or cite may name what they do not see.
   return guest(m) ? [head, ...onlyOf(p, lines.slice(1))].join("\n") : lines.join("\n")
@@ -81,7 +81,7 @@ function questEntries(p: Project, member: boolean) {
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
   const open = mine.filter(q => !ended(q))
   const hasOpen = open.length > 0
-  const byN = new Map(mine.map(q => [q.n, q.title]))
+  const byN = new Map(mine.map(q => [q.n, member ? safeQuestTitle(q) : q.title]))
   const campaignTotals = new Map<string, number>()
   if (!member) {
     for (const q of mine) {
@@ -91,7 +91,7 @@ function questEntries(p: Project, member: boolean) {
   const tasks = all("task")
   const list = [...open.slice(0, 40), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
-      const status = statusLine(say(q, tasks, {
+      const status = statusLine(say(member ? publicQuest(q) : q, tasks, {
         ask: p.push === "ask",
         live: !!p.live,
         archived: !!p.archived,
@@ -106,12 +106,12 @@ function questEntries(p: Project, member: boolean) {
       const camp = !member && q.campaign?.id
         ? ` [${q.campaign.name} ${q.campaign.order} of ${Math.max(q.campaign.order, campaignTotals.get(q.campaign.id) ?? 1)}]`
         : ""
-      return { n: String(q.n), line: `${q.n}. ${q.title}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
+      return { n: String(q.n), line: `${q.n}. ${byN.get(q.n)}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
     })
   return { hasOpen, open, list }
 }
 
-function reHint(p: Project, m: Message): string {
+function reHint(p: Project, m: Message, member: boolean): string {
   if (!m.re) return ""
   let target: string
   if (m.re.quest) {
@@ -122,13 +122,13 @@ function reHint(p: Project, m: Message): string {
   } else {
     target = get("user", m.re.by ?? "")?.name || (m.re.by && project(m.re.by) ? `The God of ${project(m.re.by)!.name}` : "Person")
   }
-  const bit = snippet(m.re.text, 60)
+  const bit = snippet(member && m.re.quest ? replyTitle(m.re.quest, m.re.text) : m.re.text, 60)
   return ` (re ${target}${bit ? `: "${bit}"` : m.re.files ? ` [${m.re.files} file${m.re.files > 1 ? "s" : ""}]` : ""})`
 }
 
-function citeHint(m: Message): string {
+function citeHint(m: Message, member: boolean): string {
   if (!m.cites?.length) return ""
-  const first = m.cites[0]!
+  const first = member ? memberCite(m.cites[0]!) : m.cites[0]!
   const bit = snippet(first.text, 50)
   const extra = m.cites.length > 1 ? ` +${m.cites.length - 1} more` : ""
   return ` (cited ${first.where}${bit ? `: "${bit}"` : ""}${extra})`
@@ -150,7 +150,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
       && (!theirs || (!m.other && !m.suggest && !ownerOnlyMessage(m)))
       && (after === undefined || (m.at > after && !m.quest && (m.from === "god" ? answeredMembers(m) !== theirs : guest(m) !== theirs))))
     .sort(inOrder).slice(-30)
-  return { lines: list.map(m => `${who(m)}${reHint(p, m)}${citeHint(m)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }
+  return { lines: list.map(m => `${who(m)}${reHint(p, m, theirs)}${citeHint(m, theirs)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }
 }
 
 function formatTurnCarry(carry: TurnCarry | undefined): string {

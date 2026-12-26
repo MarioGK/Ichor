@@ -20,6 +20,7 @@ import {
   NOTHING_TO_LEARN,
   resolveSources,
 } from "./lessons.ts"
+import { LIMIT, limitHit, pick, spent } from "./models.ts"
 import { memoryRoom } from "./level.ts"
 import { interrupt, original, reportRestart, type Launch } from "./schedule-recovery.ts"
 import { allowed, place, room } from "./servers.ts"
@@ -550,6 +551,10 @@ async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
         await t3.stop(run).catch(() => {})
         throw new Error("The agent took longer than ten minutes.")
       }
+      if (limitHit(l, run.model)) {
+        spent(run.model, l.why)
+        throw new Error(`${run.model} reached its limit.`)
+      }
       if (l.state === "asks") {
         await t3.stop(run).catch(() => {})
         throw new Error(l.why ?? "The agent waited for an answer that Ichor cannot give.")
@@ -617,10 +622,13 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
     }
     message = buildImproveMessage(freshP, learnCtx, loaded.folderSkills)
   }
+  const choice = pick(get("project", p.id) ?? p, "helper")
   let run: Run
   try {
-    run = await t3.start(server, p, { title: `[CARE] ${p.name}: ${r.kind === "tidy" ? "Tidy up" : "Improve"}`, message, model: p.models.helper, base: `origin/${p.branch}`, branch: `ichor/care-${newId().slice(-6)}` })
+    if ("wait" in choice) throw new Error(choice.wait)
+    run = await t3.start(server, p, { title: `[CARE] ${p.name}: ${r.kind === "tidy" ? "Tidy up" : "Improve"}`, message, model: choice.model, base: `origin/${p.branch}`, branch: `ichor/care-${newId().slice(-6)}` })
   } catch (e) {
+    if ("model" in choice && e instanceof Error && LIMIT.test(e.message, choice.model)) spent(choice.model, e.message)
     if (get("routine", r.id)?.state !== "running") return
     const saved = update(r, { state: "failed", ended: Math.max(Date.now(), r.at), why: String(e instanceof Error ? e.message : e).slice(0, 300) })
     pruneRoutines(r.project, r.kind)

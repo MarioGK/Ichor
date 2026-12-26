@@ -156,7 +156,9 @@ export function QuestAskedSection({
             return (
               <div key={`${b.at}`} className="gq-better">
                 <FoldText text={b.text} limit={320} forceOpen={askedOpen} cite={askedCite} place={place} />
-                <span className="gq-dim">{by ? `${by}: ` : ""}{b.from ? "" : <>“{b.words.length > 160 ? `${b.words.slice(0, 160).trimEnd()}…` : b.words}”</>}</span>
+                {(by || (!b.from && b.words)) && (
+                  <span className="gq-dim">{by ? `${by}${!b.from && b.words ? ": " : ""}` : ""}{b.from || !b.words ? "" : <>“{b.words.length > 160 ? `${b.words.slice(0, 160).trimEnd()}…` : b.words}”</>}</span>
+                )}
               </div>
             )
           })}

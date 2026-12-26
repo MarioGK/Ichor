@@ -1,20 +1,18 @@
 /**
  * Entry point for executing the God's decision on a wake note.
  */
-import { alike } from "../leaders.ts"
 import { allow } from "../models.ts"
-import { act, clean, post, reopenQuest, type Kept } from "../quests.ts"
+import { clean, reopenQuest, type Kept } from "../quests.ts"
 import { hide } from "../secret.ts"
 import { inferStuckCause } from "../status.ts"
 import { all, get, save } from "../store.ts"
-import { ichorWorkspace } from "../suggest.ts"
-import type { Message, Project, Quest, QuestHelp } from "../types.ts"
+import type { Message, Project, QuestHelp } from "../types.ts"
 import { checkWaitChain } from "../wait-chain.ts"
 import { applySlowCaseAnswer, applyTwiceCaseAnswer } from "./answer-cases.ts"
 import { bumpReasons, isCaseStillActive, reasonKey, sameReason } from "./reasons.ts"
 import {
   activeCaseOf,
-  buildIchorGoal,
+  askIchorFault,
   closeWakeNote,
   cutWord,
   formatTwoLines,
@@ -23,7 +21,6 @@ import {
   plainCause,
   saveFixChat,
   storeWaitLookup,
-  urgentTitle,
   WAIT_MAX_MINUTES,
   WAIT_MIN_MINUTES,
   type RawFix,
@@ -75,14 +72,15 @@ export function applyWakeAnswer(
   if (!["repair", "smaller", "model", "wait", "ichor", "ask"].includes(action)) {
     return { ok: false, why: `Unknown fix action "${action}".` }
   }
+  const fixText = hide(clean(fix.text, 10_000))
+  const wakeN = m.wake.n
+  if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText)
   if (q.help.mustAsk && action !== "ask") {
     return { ok: false, why: 'Repair limit reached; only "ask" is allowed.' }
   }
 
   const cause = inferStuckCause(q)
   const key = reasonKey(q, cause)
-  const fixText = hide(clean(fix.text, 10_000))
-  const wakeN = m.wake.n
 
   const recordTry = (kind: string, text?: string): QuestHelp => {
     const reasons = bumpReasons(q.help!.reasons, key, cause)
@@ -205,7 +203,7 @@ export function applyWakeAnswer(
       return { ok: true }
     }
     const nextHelp = recordTry("model", `${tier}=${chosen}${fixText ? `: ${fixText}` : ""}`)
-    const chat = formatTwoLines(replyRaw, `Quest ${q.n} got stuck (${plainCause[cause]}).`, `Retrying with ${chosen} for ${tier === "judge" ? "the Angel" : "the party"}.`)
+    const chat = formatTwoLines(replyRaw, `Quest ${q.n} got stuck (${plainCause[cause]}).`, "Retrying with the selected model unless it has reached its limit.")
     saveFixChat(p, q, wakeN, chat, false)
     reopenQuest(p, q, {
       keepReplanned: true,
@@ -258,69 +256,6 @@ export function applyWakeAnswer(
       return { ok: true }
     }
     return { ok: false, why: 'Action "wait" needs an open quest number in "after" or 1..720 in "minutes".' }
-  }
-
-  // 6. ichor
-  if (action === "ichor") {
-    if (q.fault) {
-      return askOwner(
-        `Quest ${q.n} is already an Ichor fault quest and got stuck. Try it again? Yes or no.`,
-        `Quest ${q.n} cannot open another Ichor fault quest.`,
-      )
-    }
-    const target = ichorWorkspace()
-    if (!target) {
-      return askOwner(
-        `Quest ${q.n} hit an Ichor fault, but no Ichor workspace exists. Try quest ${q.n} again? Yes or no.`,
-        `Quest ${q.n} looks like a fault of Ichor itself.`,
-      )
-    }
-    if (!fixText) return { ok: false, why: 'Action "ichor" needs what was seen in fix.text.' }
-
-    const title = urgentTitle(q, fixText)
-    const existing = all("quest").find(o =>
-      o.project === target.id
-      && o.state !== "delivered"
-      && o.state !== "stopped"
-      && !!o.fault
-      && (o.fault === q.id || alike(o.title, title)),
-    )
-
-    let urgent: Quest
-    if (existing) {
-      const walk = checkWaitChain(q, existing, storeWaitLookup)
-      if (!walk.ok) return { ok: false, why: walk.why }
-      urgent = existing
-    } else {
-      const goal = buildIchorGoal(p, q, cause, fixText)
-      urgent = post(target, {
-        title,
-        goal,
-        words: [fixText],
-        ...(target.id !== p.id && { by: p.id }),
-        fault: q.id,
-      })
-      // Urgent fault quest must never wait behind the stuck quest that waits for it.
-      act(urgent, "anyway")
-    }
-
-    const nextHelp: QuestHelp = {
-      ...recordTry("ichor", `quest ${urgent.n}: ${fixText}`),
-      state: "waiting",
-      after: urgent.n,
-      afterId: urgent.id,
-      forIchor: true,
-      then: { text: "" },
-    }
-    const chat = formatTwoLines(
-      replyRaw,
-      `Quest ${q.n} hit a fault of Ichor itself.`,
-      `Opened urgent quest ${urgent.n} in ${target.name}; quest ${q.n} waits for it.`,
-    )
-    saveFixChat(p, q, wakeN, chat, false)
-    save("quest", { ...q, help: nextHelp })
-    closeWakeNote(m.id, q.id, "answer")
-    return { ok: true }
   }
 
   return { ok: false, why: "Unhandled fix action." }

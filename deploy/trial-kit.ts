@@ -45,6 +45,14 @@ export const versionDir = `${t3Home}/runtime/versions/trial`
 mkdirSync(`${t3Home}/userdata`, { recursive: true })
 mkdirSync(versionDir, { recursive: true })
 writeFileSync(`${t3Home}/userdata/server-runtime.json`, JSON.stringify({ serverVersion: "trial" }))
+writeFileSync(`${t3Home}/userdata/settings.json`, JSON.stringify({
+  providerInstances: {
+    claudeAgent: { driver: "claudeAgent", enabled: true },
+    antigravity: { driver: "antigravity", enabled: true },
+    opencode: { driver: "opencode", enabled: true },
+    codex: { driver: "codex", enabled: true },
+  },
+}))
 writeFileSync(`${versionDir}/t3.ts`, FAKE_T3)
 writeFileSync(`${versionDir}/t3`, `#!/usr/bin/env bash\nexec "${process.execPath}" "${versionDir}/t3.ts" "$@"\n`)
 chmodSync(`${versionDir}/t3`, 0o755)

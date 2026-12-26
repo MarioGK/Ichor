@@ -4,6 +4,7 @@ import { join } from "node:path"
 import * as store from "../../src/store.ts"
 import * as god from "../../src/god.ts"
 import * as homeMod from "../../src/home.ts"
+import { ownerWish } from "../owner-fixture.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
@@ -75,7 +76,7 @@ export default async (t: Trial) => {
     // Pause q1 before Step 1 so the parent process does not race the restarted child on answer delivery.
     c.act(c.store.get("quest", q1.id)!, "pause")
 
-    const comboNote = god.wish(p, { text: "Use v2, and what does our release skill say about tags?", by: owner.id })
+    const comboNote = ownerWish(p, { text: "Use v2, and what does our release skill say about tags?", by: owner.id })
     // Step 1: start Turn 1.
     await god.godStep(c.store.get("project", p.id)!)
     // Step 2: read Turn 1 -> answers q1-1, persists turn.done.answers + sends Turn 2 (read follow-up).

@@ -775,7 +775,7 @@ export default function Atlas({ project }: { project: Project }) {
         ? "citadel"
       : null
 
-  return <main className="atlas" data-realm={realm.style} data-level={realm.level} data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
+  return <main className="atlas" data-project={project.id} data-realm={realm.style} data-level={realm.level} data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
     <style>{css}{realmCss}</style>
     <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : { level: realm.level, specialty: realm.specialty, needs: needsCount, waiting, today, open: selectCitadel }} pulse={!inCity && !pageHidden} />
 

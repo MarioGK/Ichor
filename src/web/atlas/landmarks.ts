@@ -15,23 +15,46 @@ const portrait = [
 
 function label(p: City | CitadelPlace, font: number, max: number) {
   const center = "stuck" in p
-  const name = center ? p.name.replace(/ Citadel$/, "") : p.name
-  const nameLines = wrapName(name || p.name, max, font).lines
-  const row: NumberPart[] = []
-  for (const kind of ["needs", "running", "waiting"] as const) {
-    if (p[kind] > 0) row.push({ kind, text: String(p[kind]) })
-  }
-  const captionLines = center ? [p.stuck ? `${p.stuck} stuck` : `${p.delivered} delivered`] : []
-  const numbers = !center && row.length ? [row] : []
+  const nameLines = wrapName(p.name, max, font).lines
+  const iconSize = 11, iconGap = 2, partGap = 5, rowGap = 1
   const lineH = font + 4
   const measure = (line: string) => Math.ceil(textWidth(line, font))
-  const countWidth = numbers.length ? row.reduce((sum, n) => sum + 18 + measure(n.text), 0) : 0
-  const w = Math.max(66, countWidth, ...nameLines.map(measure), ...captionLines.map(measure)) + 16
-  const h = Math.max(44, (nameLines.length + captionLines.length + numbers.length) * lineH + 12)
+  const parts: { part: NumberPart; width: number }[] = []
+  for (const kind of ["needs", "running", "waiting"] as const) {
+    if (p[kind] > 0) {
+      const text = String(p[kind])
+      parts.push({ part: { kind, text }, width: iconSize + iconGap + measure(text) })
+    }
+  }
+  if (p.eta) {
+    const text = p.eta.replace(/\s+min$/, "m")
+    parts.push({ part: { kind: "eta", text }, width: iconSize + iconGap + measure(text) })
+  }
+  const captionLines = center ? [p.stuck ? `${p.stuck} stuck` : `${p.delivered} delivered`] : []
+  const maxPart = parts.reduce((m, x) => Math.max(m, x.width), 0)
+  const contentMax = Math.max(max, maxPart)
+  const numbers: NumberPart[][] = []
+  let row: NumberPart[] = []
+  let used = 0
+  for (const { part, width } of parts) {
+    if (row.length && used + partGap + width > contentMax) {
+      numbers.push(row)
+      row = []
+      used = 0
+    }
+    used += (row.length ? partGap : 0) + width
+    row.push(part)
+  }
+  if (row.length) numbers.push(row)
+  const rowWidth = (items: NumberPart[]) =>
+    items.reduce((sum, n, i) => sum + (i ? partGap : 0) + iconSize + iconGap + measure(n.text), 0)
+  const w = Math.max(66, ...numbers.map(rowWidth), ...nameLines.map(measure), ...captionLines.map(measure)) + 16
+  const gaps = (captionLines.length ? 1 : 0) + (numbers.length ? 1 : 0)
+  const h = Math.max(44, (nameLines.length + captionLines.length + numbers.length) * lineH + gaps * rowGap + 12)
   return {
     w, h, captionLines,
     contents: {
-      nameLines, numbers, font, lineH, iconSize: 11, partGap: 5, iconGap: 2, rowGap: 1,
+      nameLines, numbers, font, lineH, iconSize, partGap, iconGap, rowGap,
       border: p.tone === "you" ? 2 : 1,
       body: { x: 4, y: 5, w: w - 8, h: h - 8 },
       art: { x: w / 2 - 5, y: -5, w: 10, h: 10 },

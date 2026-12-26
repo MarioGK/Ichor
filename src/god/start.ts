@@ -1,7 +1,9 @@
 import { canRun } from "../catalog.ts"
+import { clearGodWait, recordGodWait } from "../god-waits.ts"
 import { placeGod, soonHome, staysAt } from "../gods-home.ts"
 import * as home from "../home.ts"
-import { godModelLine, noServer, pick, spent } from "../models.ts"
+import { godModelLine, LIMIT, noServer, pick, spent } from "../models.ts"
+import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
 import { all, get, newId, remove } from "../store.ts"
@@ -13,6 +15,7 @@ import { addLeaving, saveNotesWent, settleNotes } from "./notes.ts"
 import { buildTurn, formatNote } from "./prompt.ts"
 import { formatTurnDone, mergeTurnDone, readHasCutSkill } from "./saves.ts"
 import {
+  affectedWaitNotes,
   folderOf,
   freshId,
   inOrder,
@@ -24,6 +27,7 @@ import {
   openNotes,
   project,
   readForbiddenWhy,
+  retryTiming,
   runOf,
   setTurn,
   type Kept,
@@ -31,24 +35,26 @@ import {
   type TurnCarry,
 } from "./shared.ts"
 
-/** Says once for each waiting message why nothing happens. The message stays on the board. */
-export function waits(p: Project, m: Note, why: string, owner = false) {
-  if (m.wake) return blockWake(p.id, m, wakeReason.start, owner)
-  tellChat(`waits-${m.id}-${Bun.hash(why).toString(36)}`, p.id, `I cannot read your message yet: ${why.slice(0, 500)} It is safe on my board.`, {
-    ...(owner && { asks: true, about: m.id }),
-    ...(m.todo && { todoOnly: true }),
-  })
+const godSendRetry = new Map<string, { first: number; tries: number; retryAt: number }>()
+const sendRetryKey = (projectId: string, theirs: boolean, r: Pick<Run, "thread" | "started">) => `${projectId}:${theirs ? "m" : "o"}:${r.thread}:${r.started}`
+
+/** Records a durable wait episode across all affected open notes. */
+export function waits(p: Kept, notes: readonly Note[], key: string, why: string, owner = false) {
+  const all = affectedWaitNotes(p, notes)
+  const wake = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
+  if (wake) blockWake(p.id, wake, wakeReason.start, owner)
+  if (all.some(m => !m.wake && (m.missed ?? 0) < MISSES)) recordGodWait(p.id, all, key, scrubEngineText(why), owner)
 }
 
-// Model, placement and T3 start failures block every wake queued for this attempt.
-function projectWait(p: Project, first: Note, reason: string, owner = false, chat?: string, queued = openNotes(p)) {
-  if (!first.wake && chat !== undefined) waits(p, first, chat, owner)
+// Model, placement and T3 start failures block every wake queued for this attempt and record one durable wait episode.
+function projectWait(p: Kept, first: Note, reason: string, owner = false, key = "start:failed", chat?: string, queued = openNotes(p)) {
+  if (chat !== undefined) recordGodWait(p.id, affectedWaitNotes(p, [first, ...queued]), key, chat, owner)
   for (const m of queued) if (m.wake) blockWake(p.id, m, reason, owner)
 }
 
 // once() passes the same project snapshot to godStep and its failure callback.
 // Keep the original queue so a replacement wake cannot inherit a late failure.
-const failedStarts = new WeakMap<Project, { first: Note; queued: Note[] }>()
+const failedStarts = new WeakMap<Project, { first: Note; queued: Note[]; carried: Note[]; model: string }>()
 
 export function godFailed(p: Project, why: string) {
   const attempted = failedStarts.get(p)
@@ -56,12 +62,15 @@ export function godFailed(p: Project, why: string) {
   const cur = project(p.id)
   if (!cur || cur.archived) return
   const queued = attempted?.queued ?? openNotes(cur)
+  const carriedNotes = attempted?.carried ?? Object.values(cur.turns ?? {}).flatMap(t => t.notes.map(id => get("message", id)).filter((m): m is Note => !!m))
   const m = attempted?.first ?? queued.find(m => (m.missed ?? 0) < MISSES)
     ?? nextCarried(cur)?.notes[0]
-  if (!m) return
-  const chat = attempted && get("message", m.id)?.note !== "open" ? undefined : why
-  const reason = attempted && /limit|quota/i.test(why) ? wakeReason.model : wakeReason.start
-  projectWait(cur, m, reason, false, chat, queued)
+  if (!m) { clearGodWait(cur.id); return }
+  const stillOpen = affectedWaitNotes(cur, [...queued, ...carriedNotes]).some(n => !n.wake && (n.missed ?? 0) < MISSES)
+  const chat = attempted && get("message", m.id)?.note !== "open" && !stillOpen ? undefined : scrubEngineText(why)
+  const isLimit = !!attempted && LIMIT.test(why, attempted.model)
+  const reason = isLimit ? wakeReason.model : wakeReason.start
+  projectWait(cur, m, reason, false, isLimit ? "model:limit" : "start:failed", chat, queued)
 }
 
 /** Notes one line in the chat when the God's model changes; keeps only the last before the next message. */
@@ -83,7 +92,6 @@ async function folderFor(p: Project, theirs: boolean, wake: boolean): Promise<ho
   const { on, folder, workspace, offline, ...rest } = await home.snapshotFor(p)
   return { on, folder, workspace, offline, ...(theirs ? { skills: [] } : rest) }
 }
-export const threadGone = (why?: string) => !!why && (/\bthread\b[^\r\n]*(?:no longer available|is gone)/i.test(why) || /agent's messages are gone/i.test(why))
 
 function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; allNotes: Note[]; allClosed: boolean } | undefined {
   const entries = Object.entries(p.turns ?? {}).sort((a, b) => a[1].started - b[1].started)
@@ -155,7 +163,7 @@ export async function starting(p: Kept, snapshot: Project) {
     carriedTurn = { ...carried.turn, pending: undefined }
   } else {
     const candidate = open.find(m => (m.missed ?? 0) < MISSES)
-    if (!candidate) return
+    if (!candidate) { clearGodWait(p.id); return }
     first = candidate
     lane = noteLane(first)
     // All open notes of one lane (a wake note is always alone), the ones given up too.
@@ -187,22 +195,27 @@ export async function starting(p: Kept, snapshot: Project) {
     if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) return false
     // A successful turn in any lane ends the outage for wakes queued at its start.
     for (const m of open) if (m.wake && m.id !== wakeNote?.id) wakeStarted(p.id, m)
+    clearGodWait(p.id)
     return true
   }
   const chosen = pick(p, "god")
   if ("wait" in chosen) {
     const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
-    return projectWait(p, first, owner && !chosen.wants ? wakeReason.missing : wakeReason.model, owner, chosen.wait)
+    const key = chosen.wants ? (owner ? `model:choice:${chosen.wants.model}` : `model:limit:${chosen.wants.model}`) : owner ? "model:missing" : "model:limit"
+    return projectWait(p, first, owner && !chosen.wants ? wakeReason.missing : wakeReason.model, owner, key, chosen.wait)
   }
 
   const old = runOf(p, theirs)
   const server = old && get("server", old.server)
   const can = (sv: { id: string }) => canRun(sv, chosen.model)
   // The home of the Gods has only just gone, such as after a start of Ichor: a moment later it is there again.
-  if (soonHome(p, can, old?.server)) return projectWait(p, first, wakeReason.server)
+  if (soonHome(p, can, old?.server)) return projectWait(p, first, wakeReason.server, false, "server:soon-home", "The home for the Gods is starting back up.")
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (canStay && old.model === chosen.model) {
+    const retryKey = sendRetryKey(p.id, theirs, old)
+    const priorRetry = godSendRetry.get(retryKey)
+    if (priorRetry && Date.now() < priorRetry.retryAt && Date.now() - priorRetry.first <= retryTiming.timeoutMs) return
     let stopped: Run | undefined
     let leftRun: Run | undefined
     try {
@@ -252,29 +265,66 @@ export async function starting(p: Kept, snapshot: Project) {
       }, r => {
         if (changed()) { leftRun = r; return }
         if (!acceptStart()) { stopped = r; return }
+        godSendRetry.delete(retryKey)
         saveNotesWent(p, notes, turnWent)
         setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       })
-      if (leftRun) { addLeaving(p.id, leftRun); return }
-      if (stopped) await t3.stop(stopped).catch(() => {})
+      if (leftRun) { godSendRetry.delete(retryKey); addLeaving(p.id, leftRun); return }
+      if (stopped) { godSendRetry.delete(retryKey); await t3.stop(stopped).catch(() => {}) }
       return
     } catch (e) {
       if (e instanceof FreshChanged || changed()) {
+        godSendRetry.delete(retryKey)
         if (leftRun) addLeaving(p.id, leftRun)
         else if (changed()) addLeaving(p.id, old)
         return
       }
-      if (e instanceof Archived || project(p.id)?.archived) return
-      if (e instanceof t3.Asking) void t3.stop(old).catch(() => {})
-      console.error(`The God of ${p.name} did not get its old thread:`, e instanceof Error ? e.message : e)
-      setTurn(p, theirs, undefined, undefined)
+      if (e instanceof Archived || project(p.id)?.archived) {
+        godSendRetry.delete(retryKey)
+        return
+      }
+      if (e instanceof t3.Asking) {
+        godSendRetry.delete(retryKey)
+        void t3.stop(old).catch(() => {})
+        setTurn(p, theirs, undefined, undefined, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+      } else {
+        const rawErr = e instanceof Error ? e.message : String(e)
+        const plainErr = e instanceof t3.AgentFailure ? e.message : scrubEngineText(rawErr)
+        const serverGone = !get("server", old.server) || (e instanceof t3.AgentFailure && e.gone === "server")
+        const agentGone = e instanceof t3.AgentFailure && e.gone === "agent"
+        console.error(`The God of ${p.name} did not get its old thread:`, plainErr)
+        if (LIMIT.test(rawErr, chosen.model)) {
+          godSendRetry.delete(retryKey)
+          spent(chosen.model, rawErr)
+          return projectWait(p, first, wakeReason.model, false, "model:limit", "The selected model has reached its limit.")
+        }
+        if (serverGone || agentGone) {
+          godSendRetry.delete(retryKey)
+          if (serverGone) waits(p, [first], "send:server-gone", e instanceof t3.AgentFailure ? e.message : `The server ${old.server} is gone.`)
+          setTurn(p, theirs, undefined, undefined, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+        } else {
+          const nowTs = Date.now()
+          const firstAt = priorRetry?.first ?? nowTs
+          const tries = (priorRetry?.tries ?? 0) + 1
+          if (nowTs - firstAt > retryTiming.timeoutMs) {
+            godSendRetry.delete(retryKey)
+            waits(p, [first], "send:timeout", `The server ${old.server} did not answer for three minutes.`)
+            setTurn(p, theirs, undefined, undefined, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+          } else {
+            godSendRetry.set(retryKey, { first: firstAt, tries, retryAt: nowTs + Math.min(retryTiming.maxMs, tries * retryTiming.baseMs) })
+            if (tries >= MISSES) waits(p, [first], "send:failed", plainErr)
+          }
+          return
+        }
+      }
     }
   }
   const s = canStay && old.model !== chosen.model ? server! : placeGod(p, chosen.model, can)
   if ("full" in s) {
-    if (s.full === "The servers are being measured.") return projectWait(p, first, wakeReason.measuring)
+    if (s.full === "The servers are being measured.") return projectWait(p, first, wakeReason.measuring, false, "server:measuring", s.full)
     const owner = s.cause === "owner"
-    return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner,
+    const key = owner ? (s.none ? "server:missing" : "server:owner") : "server:room"
+    return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner, key,
       s.none ? noServer(chosen.model) : s.full)
   }
   const [brought, folder, wakeDir] = await Promise.all([
@@ -317,8 +367,8 @@ export async function starting(p: Kept, snapshot: Project) {
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
-    failedStarts.set(snapshot, { first, queued: open })
-    if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
+    failedStarts.set(snapshot, { first, queued: open, carried: allNotes, model: chosen.model })
+    if (e instanceof Error && LIMIT.test(e.message, chosen.model)) spent(chosen.model, e.message)
     throw e
   }
 }

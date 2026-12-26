@@ -2,7 +2,7 @@
    GAME QUEST PAGE (src/web/game/quest.css) — Round 2 polish
    - Unified head + zero repetition + quiet frameless developer line.
    - Repairs are arterial crimson with silver stitch; gold strictly for "You".
-   - 1440px: full-width 3-column strategy HUD with zero empty columns.
+   - The decision and current work share two columns below a full-width heading.
    - 390x844 phone: crisp first sight without scrolling, controls at the bottom.
    ========================================================================== */
 
@@ -64,12 +64,12 @@
 }
 
 /* ==========================================================================
-   3-COLUMN STRATEGY HUD AT 1440px (zero holes!)
+   Quest and supporting details
    ========================================================================== */
 
 .gq-board {
   display: grid;
-  grid-template-columns: minmax(290px, 0.94fr) minmax(295px, 0.98fr) minmax(380px, 1.32fr);
+  grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr);
   gap: var(--space-3);
   align-items: start;
   min-width: 0;
@@ -129,8 +129,9 @@
 
 .gq-crumb-text {
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .gq-crumb-sep {
@@ -893,7 +894,7 @@ button.gq-line:hover {
 .gq-tl-why, .gq-tl-note { color: var(--dim); overflow-wrap: anywhere; }
 
 /* ==========================================================================
-   Stack the board when the quest pane is too narrow for the three columns.
+   Stack the decision before supporting evidence on narrow screens.
    ========================================================================== */
 
 @container quest-content (width < 1000px) {
@@ -1079,3 +1080,28 @@ button.gq-line:hover {
 }
 
 .gq-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+
+@container quest-content (width >= 1000px) {
+  .gq-hud {
+    grid-template-columns: minmax(0, 1fr) minmax(0, .7fr);
+    align-items: center;
+  }
+  .gq-head-bar, .gq-vein { grid-column: 1 / -1; }
+  .gq-hud-main { grid-column: 1; }
+  .gq-hud-main:last-child { grid-column: 1 / -1; }
+  .gq-hud > .eta-line { grid-column: 1 / -1; }
+  .gq-board .gq-findings { padding: var(--space-3); border-left: 2px solid var(--seam-2); background: var(--plate); }
+  .gq-page[data-state="push?"] .gl-card:has(.gl-pair) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+    align-items: start;
+    column-gap: var(--space-3);
+  }
+  .gq-page[data-state="push?"] .gl-card:has(.gl-pair) > :not(.gl-pair) { grid-column: 1; }
+  .gq-page[data-state="push?"] .gl-card .gl-pair {
+    grid-column: 2;
+    grid-row: 1 / span 4;
+    border: 0;
+    padding-top: 0;
+  }
+  .gq-page[data-state="push?"] .gl-card .gl-pair-hint { display: none; }
+}

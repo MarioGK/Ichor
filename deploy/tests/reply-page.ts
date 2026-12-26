@@ -1173,7 +1173,7 @@ try {
     const guestDeep = await browser.newPage({ width: 390, height: 800, mobile: true, theme: "light", isolated: true })
     await guestDeep.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
     await guestDeep.goto(`${ichor.url}/#w/west/chat`)
-    await guestDeep.waitFor(`document.querySelector('.gchat-item[data-msg="m-rdeep-reply-gone"]')`, "guest loaded Deep Hall")
+    await guestDeep.waitFor(`document.querySelector('.gchat-item[data-msg="m-rdeep-reply-old"]')`, "guest loaded Deep Hall")
 
     eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="m-rdeep-004"]'))`), false, "old message not loaded initially")
     eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="quest-q-rdeep-before"]'))`), false, "quest before first msg hidden initially")
@@ -1216,11 +1216,11 @@ try {
     })()`)
     need(guestScrollAfterNew.oldVisible && Math.abs(guestScrollAfterNew.top - guestScrollAtOld) <= 8, `incoming message pulled guest away from old note: before=${guestScrollAtOld}, after=${JSON.stringify(guestScrollAfterNew)}`)
 
-    // Guest returns to end and taps reply to gone room message
+    // Missing sources cannot establish that an old owner quote was shared.
     await guestDeep.eval(`document.querySelector(".fresh").click()`)
     await guestDeep.waitFor(`!document.querySelector(".fresh")`, "guest returned to end")
-    await guestDeep.eval(`document.querySelector('.gchat-item[data-msg="m-rdeep-reply-gone"] .reply-quote-btn').click()`)
-    await guestDeep.waitFor(`document.querySelector('.jump-notice[data-kind="gone"]')?.textContent?.includes("no longer here")`, "guest saw gone sentence")
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-msg="m-rdeep-reply-gone"]'))`), false, "guest cannot read a reply quoting a missing owner note")
+    eq(await guestDeep.eval<boolean>(`document.body.textContent.includes("Vanished note")`), false, "missing source text remains private")
 
     await guestDeep.close()
   }

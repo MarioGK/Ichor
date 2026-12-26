@@ -400,7 +400,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(nQ1.key, "ask:m-q-1", "question key")
   eq(nQ1.title, "Ichor: Which picture should be the logo?", "question title uses last question sentence")
   eq(nQ1.body, "I found two pictures in the repo: owl.svg and lantern.png.", "question body uses rest of message")
-  eq(nQ1.url, "/#w/ichor/chat/m-q-1", "question ws url")
+  eq(nQ1.url, "/#inbox/m-q-1", "question ws url")
   eq(JSON.stringify(nQ1.answers), JSON.stringify([
     { label: "Use owl.svg", do: "say", text: "Use owl.svg" },
     { label: "Use lantern.png", do: "say", text: "Use lantern.png" },
@@ -410,8 +410,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   checkNeedShape(nQOther, "question-other", "Beta")
   eq(nQOther.title, "Beta: Pick a header style", "question without ? falls back to first line")
   eq(nQOther.body, "Minimal or framed.", "question without ? body is rest")
-  eq(nQOther.answers.length, 0, "A bare Yes with an invisible variation selector must leave only the chat link")
-  eq(nQOther.url, `/#w/${pOther.id}/chat/m-r-ask`, "question url")
+  eq(nQOther.answers.length, 0, "A bare Yes with an invisible variation selector must leave only the Inbox link")
+  eq(nQOther.url, "/#inbox/m-r-ask", "question url")
 
   // unread (failed note + owner waits-about)
   const unreads = byKind("unread")

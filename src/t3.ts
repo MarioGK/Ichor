@@ -3,6 +3,8 @@ import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
+import { disabledForProject, LIMIT } from "./models.ts"
+export { disabledForProject } from "./models.ts"
 import { pickLevel, splitModel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
@@ -37,6 +39,21 @@ const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connecti
 const said = (r: Ran) => `${r.err}\n${r.out}`.trim()
 const short = (r: Ran) => (r.err || r.out).trim().slice(0, 300) || "no word from it"
 
+function serverModel(s: Server, model: string) {
+  return (s.rented || s.proxied ? rentedName(model)?.model : undefined) ?? model
+}
+
+// Keep the CLI verdict when truncation or a server alias would change it.
+function cliError(r: Ran, actual: string, selected: string) {
+  const raw = (r.err || r.out).trim()
+  const display = short(r)
+  if (disabledForProject.test(raw) && !disabledForProject.test(display)) return raw.slice(0, 300)
+  if (actual === selected && raw.length <= 300) return display
+  const limited = LIMIT.test(raw, actual)
+  if (limited === LIMIT.test(display, selected)) return display
+  return limited ? `${splitModel(selected).provider} usage limit reached` : `CLI error: ${display.slice(0, 289)}`
+}
+
 /** `claudeAgent/claude-opus-5-6:high` */
 export function model(text: string) {
   const [path = "", effort] = text.split(":")
@@ -63,8 +80,9 @@ export const titles = {
 export const THERE = `*ProjectAlreadyExists*|*"project already exists"*`
 
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
-export async function ready(s: Server, p: Project) {
+export async function ready(s: Server, p: Project, register = false) {
   const key = `${s.id} ${p.id}`
+  if (register) known.delete(key)
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
     [ -d "$d/.git" ] || git clone -q "$URL" "$d" 9>&-
@@ -140,6 +158,77 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
 }
 
 const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
+const MULTI_QUESTION_REFUSAL_RE = /\bwaiting on (\d+) questions?\b/i
+const SINGLE_QUESTION_REFUSAL_RE = /\bwaiting on a question\b/i
+
+export type GoneKind = "agent" | "server"
+export type RefusalKind = "approval" | "questions"
+
+/** Structured failure from agent transport, lookup, or send boundaries. Absence of `gone` means disappearance was not established. */
+export class AgentFailure extends Error {
+  readonly gone?: GoneKind
+  readonly refusal?: RefusalKind
+  readonly questionCount?: number
+  readonly diagnostic?: string
+  constructor(
+    message: string,
+    opts?: { gone?: GoneKind; refusal?: RefusalKind; questionCount?: number; diagnostic?: string },
+  ) {
+    super(message)
+    this.name = "AgentFailure"
+    if (opts?.gone) this.gone = opts.gone
+    if (opts?.refusal) this.refusal = opts.refusal
+    if (typeof opts?.questionCount === "number" && Number.isFinite(opts.questionCount) && opts.questionCount > 0) {
+      this.questionCount = Math.floor(opts.questionCount)
+    }
+    if (opts?.diagnostic) this.diagnostic = opts.diagnostic
+  }
+}
+
+function errorText(err: unknown): string {
+  if (typeof err === "string") return err
+  if (err instanceof Error) return err.message
+  if (err && typeof err === "object") {
+    try { return JSON.stringify(err) } catch {}
+  }
+  return err === undefined || err === null ? "" : String(err)
+}
+
+function classifySendError(raw: string, serverId: string): AgentFailure | undefined {
+  if (!raw) return undefined
+  if (GONE.test(raw)) return new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
+  if (isApprovalRefusal(raw)) {
+    return new AgentFailure("The agent waits for a permission that Ichor cannot give.", {
+      refusal: "approval",
+      diagnostic: raw.slice(0, 300),
+    })
+  }
+  const multi = MULTI_QUESTION_REFUSAL_RE.exec(raw)
+  if (multi) {
+    const count = Number(multi[1])
+    if (Number.isFinite(count) && count > 1) {
+      return new AgentFailure(`The agent waits on ${count} questions that Ichor cannot read.`, {
+        refusal: "questions",
+        questionCount: count,
+        diagnostic: raw.slice(0, 300),
+      })
+    }
+    return new AgentFailure("The agent waits for an answer that Ichor cannot read.", {
+      refusal: "questions",
+      questionCount: Number.isFinite(count) && count > 0 ? count : 1,
+      diagnostic: raw.slice(0, 300),
+    })
+  }
+  if (SINGLE_QUESTION_REFUSAL_RE.test(raw)) {
+    return new AgentFailure("The agent waits for an answer that Ichor cannot read.", {
+      refusal: "questions",
+      questionCount: 1,
+      diagnostic: raw.slice(0, 300),
+    })
+  }
+  void serverId
+  return undefined
+}
 
 export type ThreadMessage = {
   role: string
@@ -872,7 +961,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
-      return { err: short(r), retryable: passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
+      return { err: cliError(r, there, x.model), retryable: !disabledForProject.test(said(r)) && passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
     }
 
     const hasSound = !!x.sound?.attachments.length
@@ -923,6 +1012,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             // Confirm the message did NOT arrive before ever falling back to words.
             const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
             if (after) return finish(made(after.thread, after.link))
+            if (disabledForProject.test(why)) break
             if (after === null) {
               const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
               x.sound!.onFallback?.("Could not send sound; sent words instead")
@@ -968,9 +1058,10 @@ export async function startScratch(s: Server, x: { title: string; message: strin
   return { server: s.id, thread: res.threadId, link, model: x.model, started: Date.now() }
 }
 
+const serverOf = (r: Pick<Run, "server">) => all("server").find(s => s.id === r.server)
 const at = (r: Pick<Run, "server">) => {
-  const s = all("server").find(s => s.id === r.server)
-  if (!s) throw new Error(`The server ${r.server} is gone.`)
+  const s = serverOf(r)
+  if (!s) throw new AgentFailure(`The server ${r.server} is gone.`, { gone: "server" })
   return s
 }
 
@@ -1022,17 +1113,26 @@ export class Asking extends Error {
   }
 }
 
+export class SendCancelled extends Error {
+  constructor(message = "Send cancelled by guard.") {
+    super(message)
+    this.name = "SendCancelled"
+  }
+}
+
 export type SendOpts = {
   /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
   answers?: boolean
+  /** Optional local-only guard invoked after show and before each sendCli dispatch including retries, with fresh runCount when known. */
+  guard?: (curCount?: number) => boolean | Promise<boolean>
 }
 
-async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number) {
+async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: (curCount?: number) => boolean | Promise<boolean>) {
   fits(text)
   let before = initialBefore
   let beforePending: number | undefined
   let beforeQIds: string[] | undefined
-  let why = "The server does not answer."
+  let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
@@ -1061,27 +1161,41 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
         })
         throw new Asking(curPending, curQIds, curReqs, curApproval)
       }
+      const freshCount = typeof d.thread.runCount === "number" && Number.isFinite(d.thread.runCount) ? d.thread.runCount : undefined
+      if (guard && !(await guard(freshCount))) throw new SendCancelled()
       before ??= curCount
       beforePending ??= curPending
       beforeQIds ??= curQIds
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
       if (x.ok) return hear.unsure(r)
-      why = short(x)
-      if (!passing.test(said(x))) break
+      const raw = said(x)
+      const typed = classifySendError(raw, r.server)
+      if (typed) throw typed
+      diag = cliError(x, serverModel(s, r.model), r.model)
+      if (!passing.test(raw)) break
     } else {
-      why = short(d)
-      if (!passing.test(said(d))) break
+      const raw = said(d)
+      if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
+      diag = short(d)
+      if (!passing.test(raw)) break
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw new Error(`The server ${r.server} did not take the message: ${why}`)
+  // Only surface the normalized limit signal. Provider details stay private.
+  if (diag && LIMIT.test(diag, r.model)) {
+    throw new AgentFailure(`The server ${r.server} did not take the message: ${splitModel(r.model).provider} usage limit reached`, { diagnostic: diag })
+  }
+  throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
 }
 
 export type Look = {
+  providerLimited?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
   text: string
   link: string
   why?: string
+  /** Raw provider error/limit detail kept for internal limit/reset checks; never shown directly to owners. */
+  diagnostic?: string
   runCount?: number
   updatedAt?: string
   pendingRequestCount?: number
@@ -1090,7 +1204,7 @@ export type Look = {
   pendingApprovalRequestIds?: string[] | null
   pendingRequests?: unknown[]
   approval?: boolean
-  gone?: boolean
+  gone?: GoneKind
 }
 /** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
 export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
@@ -1099,11 +1213,11 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   const sound = extra && "attachments" in extra ? extra : undefined
   const plain = text
   text = tellShape(text)
-  if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers)
+  if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
   fits(text)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
   let before: number | undefined
-  let why = "The server does not answer."
+  let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
@@ -1119,31 +1233,39 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
         attachments: sanitizeAttachments(sound.attachments),
       }, 180_000)
       if (res.ok) return hear.unsure(r)
-      why = res.err
+      const typedRes = classifySendError(res.err, r.server)
+      diag = res.err
       // Before falling back, confirm the message did NOT arrive on T3.
       const check = await show(s, r.thread)
       if ("thread" in check) {
         if ((check.thread.runCount ?? 0) > before) return hear.unsure(r)
+        if (typedRes?.refusal) throw typedRes
         // Confirmed not arrived: fall back to sending words via the old CLI route.
         const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
         sound.onFallback?.("Could not send sound; sent words instead")
-        return sendCli(r, fb, s, false, before)
+        return sendCli(r, fb, s, false, before, opts?.guard)
       }
+      const rawCheck = said(check)
+      if (GONE.test(rawCheck)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: rawCheck.slice(0, 300) })
+      if (typedRes) throw typedRes
       // Cannot confirm whether the message arrived; retry checking rather than sending twice.
-      why = short(check)
-      if (!passing.test(said(check))) break
+      diag = short(check)
+      if (!passing.test(rawCheck)) break
     } else {
-      why = short(d)
-      if (!passing.test(said(d))) break
+      const raw = said(d)
+      if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
+      diag = short(d)
+      if (!passing.test(raw)) break
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw new Error(`The server ${r.server} did not take the message: ${why}`)
+  throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
 }
 
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
+  if (!serverOf(r)) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   const h = !fresh && r.link ? hear.heard(r) : undefined
   if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
@@ -1152,10 +1274,15 @@ export async function look(r: Run, fresh = false): Promise<Look> {
 }
 
 async function reallyLook(r: Run): Promise<Look> {
-  const d = await show(at(r), r.thread, 1)
+  const s = serverOf(r)
+  if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  const d = await show(s, r.thread, 1)
   if (!("thread" in d)) {
-    const gone = GONE.test(said(d))
-    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d), ...(gone && { gone: true }) }
+    const raw = said(d)
+    const gone = GONE.test(raw)
+    return gone
+      ? { state: "failed", text: "", link: r.link, gone: "agent", why: "The agent is gone.", diagnostic: raw.slice(0, 300) }
+      : { state: "unknown", text: "", link: r.link, why: `The server ${r.server} did not answer.`, diagnostic: short(d) }
   }
   const { status, link, updatedAt, pendingRequestCount, pendingQuestionRequestIds, pendingRequests, runCount } = d.thread
   const last = d.messages?.at(-1)
@@ -1186,7 +1313,20 @@ async function reallyLook(r: Run): Promise<Look> {
   }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
-  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, updatedAt, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
+  if (status !== "completed" && status !== "idle") {
+    const rawErr = errorText(d.error)
+    if (GONE.test(rawErr)) {
+      return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }
+    }
+    const diag = rawErr ? rawErr.slice(0, 300) : undefined
+    const providerLimited = LIMIT.test(rawErr, serverModel(s, r.model))
+    const why = providerLimited
+      ? "The model reached its limit."
+      : rawErr
+        ? "The agent failed."
+        : `The agent ended with "${status}".`
+    return { state: "failed", text, link, runCount, updatedAt, providerLimited, why, ...(diag && { diagnostic: diag }) }
+  }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
   return { state: "done", text, link, runCount, updatedAt }
@@ -1248,11 +1388,11 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
     }
     await send(r, STOP, { answers: true })
   } catch (e) {
-    const why = e instanceof Error ? e.message : String(e)
-    if (GONE.test(why)) {
+    if (e instanceof AgentFailure && e.gone === "agent") {
       onSettled?.({ ok: true })
       return
     }
+    const why = e instanceof Error ? e.message : String(e)
     console.warn("Not stopped:", why)
     onSettled?.({ ok: false, why })
     return

@@ -7,7 +7,7 @@ import type { Project } from "../../src/types.ts"
 const home = mkdtempSync(join(tmpdir(), "ichor-limits-"))
 process.env.ICHOR_HOME = home
 process.env.ICHOR_TEST = "1"
-const { clearLimits, limited, limitHit, pick, resetAt, spent } = await import("../../src/models.ts")
+const { clearLimits, limited, LIMIT, limitHit, pick, resetAt, spent } = await import("../../src/models.ts")
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 const MIN = 60_000, now = Date.now()
@@ -68,6 +68,52 @@ need(model(pick(p, "party")) === neon, "When the limit is over the chosen model 
 
 // 4. What T3 Code really answered on 25 December counts as a limit.
 need(limitHit({ state: "failed", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14s.\n", why: "You have reached your Antigravity quota for this period.", link: "" }), "The words of Antigravity must count as a limit")
+
+const failed = { state: "failed" as const, text: "HTTP 429 regression test", link: "" }
+need(!limitHit(failed), "A missing error must not turn assistant text into a provider limit.")
+need(!limitHit({ ...failed, why: 'The agent ended with "failed".' }), "A generic failure is not a provider limit.")
+need(!limitHit({ ...failed, lost: true, why: "HTTP 429" }), "A lost server is not a provider limit.")
+need(limitHit({ ...failed, why: "OpenAI rate limit exceeded (429)" }), "A provider error must count.")
+
+// Launch and retry use LIMIT directly. A failed thread carries the error as JSON.
+for (const why of [
+  "git fetch failed: remote: API rate limit exceeded for GitHub",
+  "HTTP 429 Too Many Requests from registry.npmjs.org",
+  "HTTP 429 Too Many Requests", "Rate limit exceeded (429)", "usage limit reached (429)",
+  "EFBIG: file size limit exceeded while writing build.log",
+  "Disk quota exceeded", "Disk usage limit exceeded", "Process limit reached", "Cannot open build-429.log",
+  "Syntax error at index.ts:429:1", "exit code 429", "HTTP 429 regression test failed",
+]) {
+  for (const error of [why, JSON.stringify({ message: why }), JSON.stringify({ provider: "github", code: 429, message: why })]) {
+    need(!LIMIT.test(`The server alpha started nothing: ${error}`), `Unrelated launch error: ${error}`)
+    need(!LIMIT.test(`The server alpha did not take the message: ${error}`), `Unrelated retry error: ${error}`)
+    need(!limitHit({ ...failed, why: error }), `Unrelated turn error: ${error}`)
+  }
+}
+for (const why of [
+  "Claude API rate limit reached. Try again later.", "You hit your usage limit", "OpenAI: HTTP 429 Too Many Requests",
+  JSON.stringify({ providerInstanceId: "codex", code: "usage_limit_reached" }),
+  JSON.stringify({ provider: "anthropic", type: "rate_limit_error" }),
+  JSON.stringify({ provider: "openai", code: "insufficient_quota" }),
+  JSON.stringify("DeepSeek usage limit reached (429)"),
+]) {
+  need(LIMIT.test(`The server alpha started nothing: ${why}`) && LIMIT.test(`The server alpha did not take the message: ${why}`)
+    && limitHit({ ...failed, why }), `Missed provider limit: ${why}`)
+}
+
+const astra = "codex/gpt-6.3-astra:medium"
+for (const why of [
+  "Claude API rate limit reached.",
+  JSON.stringify({ provider: "anthropic", type: "rate_limit_error" }),
+  JSON.stringify({ providerInstanceId: "codex", provider: "anthropic", code: 429 }),
+  "You have reached your Antigravity quota for this period.",
+]) {
+  need(!LIMIT.test(`The server alpha started nothing: ${why}`, astra), `Wrong launch provider: ${why}`)
+  need(!LIMIT.test(`The server alpha did not take the message: ${why}`, astra), `Wrong retry provider: ${why}`)
+  need(!limitHit({ ...failed, why }, astra), `Wrong turn provider: ${why}`)
+}
+need(LIMIT.test("OpenAI: HTTP 429 Too Many Requests", astra), "Codex runs may report OpenAI limits")
+need(LIMIT.test("Claude API rate limit reached.", "claudeAgent/claude-opus-5-6"), "Claude Agent may report Claude limits")
 
 // 5. Pictures: a task that needs one as proof can always give it, however many the quest has already.
 const { angelRoom, MOST_SHOTS, taskRoom } = await import("../../src/proof.ts")

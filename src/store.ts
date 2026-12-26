@@ -7,7 +7,7 @@ import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { loadPrivate, openPrivateStore, PRIVATE_COLLECTION, settledPrivate, takePrivateEvent } from "./private-store.ts"
 import { collections, kinds } from "./schema.ts"
-import type { Change, Docs, Kind, Project } from "./types.ts"
+import type { Change, Docs, Kind, Project, Quest } from "./types.ts"
 
 export const home = process.env.ICHOR_HOME ?? `${process.env.HOME}/.local/share/ichor`
 mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -40,6 +40,15 @@ export const all = <K extends Kind>(kind: K) => [...maps[kind].values()] as Docs
 
 /** Saves a document. Who belongs to a God stays as it is: whoever saves an older copy of a workspace must not let somebody in again. */
 export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  if (kind === "quest") {
+    // Persist the transition and its identity in one write, even for direct saves.
+    // A stale copy must neither erase a current id nor revive one after recovery.
+    const old = maps.quest.get(doc.id), next = doc as Quest
+    const outcomeId = next.state === "stuck" || next.state === "stopped"
+      ? old?.state === next.state ? old.outcomeId : newId()
+      : undefined
+    if (next.outcomeId !== outcomeId) return keep(kind, { ...next, outcomeId } as Docs[K])
+  }
   if (kind === "project") {
     const old = maps.project.get(doc.id), next = doc as Project
     if (old && (old.members !== next.members || old.expected !== next.expected)) return keep(kind, { ...next, members: old.members, expected: old.expected } as Docs[K])

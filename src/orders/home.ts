@@ -3,8 +3,9 @@ import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import { defaults } from "../elastic.ts"
 import * as homeFolder from "../home.ts"
+import { bindOwnerFolderWrite, revokeOwnerFolderTakeBack } from "../owner-action.ts"
 import * as skills from "../skills.ts"
-import { get, save } from "../store.ts"
+import { all, get, save } from "../store.ts"
 import { parse, vText, vMatch, vId, vOne, vList, vFlag, vNum, text, match, id, flag, opt } from "../asked.ts"
 
 export const GIT_URL = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
@@ -96,6 +97,30 @@ export const orders = {
     const why = parse(vHomeWhy, x.why)
     const strict = parse(v.optional(vFlag), x.strict)
     const res = await homeFolder.save(ops, why, "the owner", opt(x.id, id), strict ? { strict: true } : undefined)
+    if (res.ok && res.pushed && res.commit) {
+      const wsMap = new Map(all("project").map(p => [homeFolder.workspaceFolder(p), p]))
+      for (const op of ops) {
+        if (op.path === "god/INSTRUCTIONS.md") {
+          if (op.op === "remove") {
+            bindOwnerFolderWrite(op.path, "", res.commit, undefined, true)
+          } else {
+            const read = await homeFolder.read(op.path, res.commit)
+            bindOwnerFolderWrite(op.path, "", res.commit, read?.text, !read || !!read.removed)
+          }
+        } else {
+          const m = /^god\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/INSTRUCTIONS\.md$/.exec(op.path)
+          const proj = m ? wsMap.get(m[1]!) : undefined
+          if (proj) {
+            if (op.op === "remove") {
+              bindOwnerFolderWrite(op.path, proj.id, res.commit, undefined, true)
+            } else {
+              const read = await homeFolder.read(op.path, res.commit)
+              bindOwnerFolderWrite(op.path, proj.id, res.commit, read?.text, !read || !!read.removed)
+            }
+          }
+        }
+      }
+    }
     if (res.ok && res.pushed && ops.some(o => o.path.startsWith("skills/"))) skills.ownerSaved(ops)
     return { homeSaved: res, ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
@@ -106,7 +131,13 @@ export const orders = {
   },
   "home.takeBack": async x => {
     const ask = parse(vAsk, x.ask)
-    return { homeTakeBack: await homeFolder.takeBack(match(x.version, HOME_SHA, "That is no version."), "the owner"), ...(ask !== undefined && { ask }), home: homeFolder.status() }
+    const ver = match(x.version, HOME_SHA, "That is no version.")
+    const res = await homeFolder.takeBack(ver, "the owner")
+    if (res.ok) {
+      const affected = ["god/INSTRUCTIONS.md", ...all("project").map(p => `god/${homeFolder.workspaceFolder(p)}/INSTRUCTIONS.md`)]
+      revokeOwnerFolderTakeBack(ver, affected)
+    }
+    return { homeTakeBack: res, ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
   "home.refresh": async x => {
     const ask = parse(vAsk, x.ask)

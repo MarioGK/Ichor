@@ -41,6 +41,7 @@ try {
   assert.ok("id" in server && server.id === "verified")
   const unavailable = placeFlashAngel({ ...p, rule: "but", servers: ["verified"] }, "quest")
   assert.ok("wait" in unavailable && unavailable.cause === "room" && !unavailable.owner)
+  save("quest", { id: "quest", project: p.id, n: 1, title: "Review", goal: "Review", state: "judging", round: 1, at: now })
   const outcome = await agent({ ...p, rule: "only", servers: ["full", "unknown"] }, "judge", "quest", {
     title: "Flash verification", base: "origin/main", branch: "verify",
     message: () => { throw Error("No Angel should start when Flash has no room") },

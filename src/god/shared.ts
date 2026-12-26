@@ -1,11 +1,14 @@
+import { citePreview } from "../cite.ts"
 import { isOwnerNote } from "../decide.ts"
+import { HOPS } from "../engine/requesters.ts"
 import * as home from "../home.ts"
+import { ownerOnlyMessage, publicQuest, safeQuestTitle } from "../member.ts"
 import { line as statusLine, say } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import type { FollowUp, Fresh, Message, Project, Quest, ReplyRef, Run, RunTold, RunTurn, ScheduleId, Todo, Went } from "../types.ts"
 
+export { HOPS }
 export const MISSES = 3
-export const HOPS = 3
 export const MAX_READ_TURNS = 2
 export const MAX_SAVE_RETRIES = 1
 /** A turn of the God is short. One that hangs would hold up every later message. */
@@ -18,6 +21,8 @@ export const OWNER_ONLY_FIRST = "Only the owner can put a quest first."
 export const freshTiming = { retryMs: 10 * 60_000, giveUpMs: 24 * 60 * 60_000 }
 /** How long an addition note (`Message.about`) may stay open before Ichor falls back to add(); replaceable in trials. */
 export const aboutTiming = { waitMs: 10 * 60_000 }
+/** Timings for retrying temporary send failures on an existing God run; replaceable in trials. */
+export const retryTiming = { baseMs: 1_500, maxMs: 15_000, timeoutMs: TURN_MS }
 
 export type Kept = Project
 /** `back` is the answer of another God, which is not answered to it again. */
@@ -88,7 +93,27 @@ export const tag = (id: string) => id.slice(-6)
 export const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 export const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
 /** Notes of members, of the owner, of another God, of a routine and wake notes get turns of their own, and never share one. */
-export const noteLane = (m: Note) => m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? "habit" : isOwnerNote(m) ? "owner" : "member"
+export const noteLane = (m: Note) => m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? "habit" : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
+export const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
+export const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
+export const missedId = (m: Note) => (m.retrySeq ?? 0) > 0 ? `missed-${m.id}-${m.retrySeq}` : `missed-${m.id}`
+export const missedLine = (m: Note, why: string, tries?: number) => {
+  const label = privateNote(m) ? "your private message" : `"${oneLine(m.text || citePreview(m.cites)).slice(0, 200)}"`
+  const head = tries ? `I could not deal with this message in ${tries} tries` : "I could not deal with this message"
+  return `${head} (${oneLine(why).slice(0, 200)}): ${label}. It stays open on my board. Use Try again or say it again in other words.`
+}
+export function affectedWaitNotes(p: Kept, extra: readonly Note[] = []): Note[] {
+  const byId = new Map<string, Note>()
+  for (const m of extra) byId.set(m.id, m)
+  for (const m of openNotes(p)) byId.set(m.id, m)
+  for (const turn of Object.values(p.turns ?? {})) {
+    for (const id of turn.notes) {
+      const m = get("message", id) as Note | undefined
+      if (m?.note === "open") byId.set(m.id, m)
+    }
+  }
+  return [...byId.values()]
+}
 /** Preserves the stored lane key for a carried turn until it finishes. */
 export function turnLane(p: Kept, turn: RunTurn | undefined, fallback: Note): string {
   if (turn && p.turns) {
@@ -199,7 +224,7 @@ export function who(m: Message): string {
 }
 export const stamp = (at?: number) => at ? `${new Date(at).toISOString().replace("T", " ").slice(0, 16)} UTC` : undefined
 
-export function replyOrigin(p: Project, re: ReplyRef) {
+export function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
   const rawMsg = re.message ? get("message", re.message) : undefined
   const origMsg = rawMsg && !rawMsg.wake && rawMsg.project === p.id ? rawMsg : undefined
   const rawQuest = re.quest ? get("quest", re.quest) : undefined
@@ -211,18 +236,18 @@ export function replyOrigin(p: Project, re: ReplyRef) {
     if (origQuest) {
       const tasks = all("task").filter(t => t.quest === origQuest.id)
       const peers = all("quest").filter(o => o.project === origQuest.project)
-      const byN = new Map(peers.map(o => [o.n, o.title]))
+      const byN = new Map(peers.map(o => [o.n, memberVisible ? safeQuestTitle(o) : o.title]))
       const qp = project(origQuest.project) ?? p
-      const st = statusLine(say(origQuest, tasks, {
+      const st = statusLine(say(memberVisible ? publicQuest(origQuest) : origQuest, tasks, {
         ask: qp.push === "ask",
         live: !!qp.live,
         archived: !!qp.archived,
         title: n => byN.get(n),
       }))
-      shortWho = `quest ${origQuest.n} "${origQuest.title}"`
+      shortWho = `quest ${origQuest.n} "${memberVisible ? safeQuestTitle(origQuest) : origQuest.title}"`
       whoLabel = `${shortWho} (${origQuest.state}: ${st})`
     } else {
-      shortWho = re.text ? `quest "${re.text}"` : "a quest"
+      shortWho = !memberVisible && re.text ? `quest "${re.text}"` : "a quest"
       whoLabel = shortWho
     }
   } else if (re.from === "god") {
@@ -235,11 +260,12 @@ export function replyOrigin(p: Project, re: ReplyRef) {
   }
 
   const when = stamp(origMsg?.at ?? origQuest?.at)
+  const shownQuest = origQuest && memberVisible ? publicQuest(origQuest) : origQuest
   const rawText = origMsg
     ? origMsg.text
-    : origQuest
-      ? [origQuest.title, origQuest.goal].filter(Boolean).join("\n")
-      : re.text
+    : shownQuest
+      ? [shownQuest.title, shownQuest.goal].filter(Boolean).join("\n")
+      : memberVisible && re.quest ? "" : re.text
 
   const rawMedia = origMsg?.media ?? origQuest?.media ?? []
   const mediaIds = [...new Set(rawMedia)]

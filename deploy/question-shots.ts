@@ -364,7 +364,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
 
     const atlasQuestions = [
       { id: multipart.id, panel: `[data-question="${multipart.questions![0]!.id}"]`, mark: ".gask-recommended", label: "Agent" },
-      { id: "ask:" + godQuestionIds[0], panel: ".god-question", mark: ".god-question-choice small", label: "God" },
+      { id: "ask:" + godQuestionIds[0], panel: `[data-question="god:${godQuestionIds[0]}"]`, mark: ".gask-recommended", label: "God" },
     ]
     for (const width of [360, 390, 1440]) {
       const touch = width < 900
@@ -512,12 +512,12 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     if (writeShots) await cdp.shot(chat360Answered)
 
     await nav(`${baseUrl}/#inbox`)
-    await waitFor(`document.querySelector('.ginbox ${card} .gask-part-input')`, "multipart in Inbox")
+    await waitFor(`document.querySelector('.ib-page ${card} .gask-part-input')`, "multipart in Inbox")
     await cdp.eval(`${field(".gask-part-input")}.focus()`)
     await cdp.send("Input.insertText", { text: "Inbox title" })
     await cdp.eval(`document.querySelector('${card} .gask-choice[aria-pressed="false"]')?.click()`)
     await cdp.eval(`[...document.querySelectorAll('${card} button')].find(el => el.textContent.trim() === "Send")?.click()`)
-    await waitFor(`!document.querySelector('.ginbox ${card}')`, "answered item leaves Inbox")
+    await waitFor(`!document.querySelector('.ib-page ${card}')`, "answered item leaves Inbox")
     await nav(draftRoute)
     await waitFor(field(".gask-answered-text"), "Inbox answer on quest")
     await cdp.eval(`${field(".gask-answered-text")}.closest("details:not([open])")?.querySelector(":scope > summary")?.click()`)
@@ -525,8 +525,8 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     console.log("Inbox reply reached the quest and cleared the open question.")
 
     await nav(`${baseUrl}/#inbox`)
-    const godCard = `document.querySelectorAll(".ginbox-item")`
-    const selectGod = (heading: string) => `[...${godCard}].find(el => el.querySelector("h3").textContent === ${JSON.stringify(heading)})`
+    const godCard = `document.querySelectorAll(".ib-item")`
+    const selectGod = (heading: string) => `[...${godCard}].find(el => el.querySelector(".ib-message p")?.textContent === ${JSON.stringify(heading)})`
     const exportCard = selectGod("Which export format?")
     const lengthCard = selectGod("Which summary length?")
     await waitFor(`${exportCard} && ${lengthCard}`, "God questions in Inbox")
@@ -534,8 +534,8 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       await setView(width, 800, "dark")
       const layout = await cdp.eval(`(() => {
         const card = ${exportCard};
-        const choices = [...card.querySelectorAll(".ginbox-choices button")].map(e => e.getBoundingClientRect());
-        const decisions = [...document.querySelectorAll(".ginbox-group[data-decisions] > article")].map(e => e.getBoundingClientRect());
+        const choices = [...card.querySelectorAll(".gask-choices button")].map(e => e.getBoundingClientRect());
+        const decisions = [...document.querySelectorAll(".ib-item[data-decision] > article")].map(e => e.getBoundingClientRect());
         return {
           viewport: innerWidth,
           overflow: document.documentElement.scrollWidth - innerWidth,
