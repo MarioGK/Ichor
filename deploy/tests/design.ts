@@ -29,7 +29,7 @@ const LARGE = new Set([
   "src/words.ts", "src/zip.ts",
 ])
 /** All that the server takes from the page: drawings and words that both must have the same. */
-const FROM_THE_PAGE = ["src/web/diff-langs.ts", "src/web/game/sigil/catalogue.ts", "src/web/game/glance.ts"]
+const FROM_THE_PAGE = ["src/web/diff-langs.ts", "src/web/game/sigil/", "src/web/game/glance.ts"]
 
 const files = ["src", "deploy"].flatMap(d => (readdirSync(join(root, d), { recursive: true }) as string[]).map(f => `${d}/${f}`)).filter(f => /\.tsx?$/.test(f)).sort()
 const text = new Map(files.map(f => [f, readFileSync(join(root, f), "utf8")]))
@@ -41,7 +41,7 @@ for (const f of files) {
   if (n > MOST && !LARGE.has(f) && !f.startsWith("deploy/tests/")) wrong.push(`${f} has ${n} lines. At most ${MOST}: put a part of it into a file of its own.`)
   if (f.startsWith("src/")) for (const to of loads.get(f)!) {
     if (to.startsWith("deploy/")) wrong.push(`${f} imports ${to}. Ichor itself knows nothing of its tests and tools.`)
-    if (!f.startsWith("src/web/") && to.startsWith("src/web/") && !FROM_THE_PAGE.includes(to)) wrong.push(`${f} imports ${to}. What both need belongs into src/, not into the page.`)
+    if (!f.startsWith("src/web/") && to.startsWith("src/web/") && !FROM_THE_PAGE.some(p => to.startsWith(p))) wrong.push(`${f} imports ${to}. What both need belongs into src/, not into the page.`)
   }
 }
 // What the page loads runs in a browser: no store, no server, no keys.

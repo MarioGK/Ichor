@@ -20,6 +20,9 @@ export const move: Move = {
   place(ts, name, node) {
     const scenario = isScenario(ts, node)
     if (scenario) return { file: fileOf(scenario), what: "A trial of the engine. What it uses is in deploy/trial-kit.ts." }
+    // What stood between the scenarios comes after `deployDir` now: helpers that several of them share.
+    const all = node.getSourceFile().statements, kit = all.findIndex(s => ts.isVariableStatement(s) && s.declarationList.declarations[0]?.name.getText() === "deployDir")
+    if (name && all.indexOf(node) > kit) return { file: "deploy/trial-help.ts", what: "Helpers that several scenarios share." }
     if (name) return { file: KIT, what: "A whole Ichor in one temporary folder, with a make-believe T3 Code and no model: what the scenarios in deploy/trials/ use." }
     // The first `if` starts each scenario as a process of its own; the last lines run the one that this process is for.
     if (ts.isIfStatement(node) && node.expression.getText() === "!root") return
