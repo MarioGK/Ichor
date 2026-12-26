@@ -1,5 +1,6 @@
 /** Threads of T3 Code, on any server, over its own command line. */
 import { onRented } from "./rent-models.ts"
+import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
@@ -439,7 +440,7 @@ async function reallyLook(r: Run): Promise<Look> {
   const text = last?.role === "assistant" ? last.text : ""
   if (pendingRequestCount) {
     const qIds = Array.isArray(pendingQuestionRequestIds) ? pendingQuestionRequestIds.filter((x): x is string => typeof x === "string") : []
-    const approval = pendingRequestCount > qIds.length
+    const approval = Array.isArray(pendingRequests) && pendingRequests.some(isApprovalRequest)
     return {
       state: "asks",
       text,

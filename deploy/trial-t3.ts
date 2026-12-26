@@ -338,16 +338,17 @@ if (cmd === "thread" && sub === "send") {
   if (!d) { console.error("The thread is no longer available."); process.exit(1) }
   const curPending = d.pendingRequestCount ?? 0
   const curQIds: string[] = Array.isArray(d.pendingQuestionRequestIds) ? d.pendingQuestionRequestIds : []
-  if (curPending > curQIds.length) {
+  // A provider can accept a question reply while omitting its ID from thread show.
+  const curQuestionCount = Math.max(curQIds.length, typeof d.pendingQuestionCount === "number" ? d.pendingQuestionCount : 0)
+  if (curPending > curQuestionCount) {
     console.error(\`Thread \${id} is waiting on a permission approval. Answer it in T3 Code.\`)
     process.exit(1)
   }
-  const curQuestionCount = Math.max(curQIds.length, typeof d.pendingQuestionCount === "number" ? d.pendingQuestionCount : 0)
   if (curQuestionCount > 1) {
     console.error(\`Thread \${id} is waiting on \${curQuestionCount} questions. Answer them in T3 Code.\`)
     process.exit(1)
   }
-  const answeringTool = curPending === 1 && curQIds.length === 1
+  const answeringTool = curPending === 1 && curQuestionCount === 1
   // Answering one pending tool question keeps runCount the same and continues the turn; otherwise a new turn starts.
   if (!answeringTool) d.runCount = (d.runCount ?? 1) + 1
   d.calls = (d.calls ?? d.runCount ?? 1) + 1

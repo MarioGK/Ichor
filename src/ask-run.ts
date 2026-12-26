@@ -9,6 +9,7 @@ import {
   openQuestionForThread, parseAsk, parsePendingRequests, recordQuestion, sameRequestIds, setAnswerHandler,
   unheard, unreadParts, unsentAnswerForThread, unsentAnswers, wordsTotal, type KeptQuestion,
 } from "./ask.ts"
+import { isApprovalRequest } from "./pending.ts"
 import { limitHit } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { get, save } from "./store.ts"
@@ -359,16 +360,18 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
   ) {
     const task = target.who === "task" || target.who === "check" ? (get("task", target.taskId) as T | undefined)?.n : undefined
     const qIds = normalizeRequestIds(l.pendingQuestionRequestIds)
-    const isApproval = (l.pendingRequestCount ?? 0) > qIds.length
-    if (isApproval) {
-      if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
+    const recordApproval = () => {
+      stampSlot(target, r.thread, { toolAsking: undefined })
       const rec = recordQuestion(d.fresh(q) ?? q, {
         who: target.who, task, run: r, parts: approvalParts(target.who, task), about: "unknown", kind: "approval", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
-      return
     }
-    const recovered = parsePendingRequests(l.pendingRequests, Math.max(1, qIds.length))
+    if (l.pendingRequests?.some(isApprovalRequest)) return recordApproval()
+    const pending = l.pendingRequestCount ?? 1
+    const recovered = l.pendingRequests && l.pendingRequests.length >= pending
+      ? parsePendingRequests(l.pendingRequests, Math.max(pending, qIds.length))
+      : undefined
     if (recovered) {
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
       const rec = recordQuestion(d.fresh(q) ?? q, {
@@ -382,10 +385,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       watchedQuestions.set(rec.question.id, Date.now())
       return
     }
-    const multiCount = qIds.length > 1 ? qIds.length : undefined
+    // Codex can omit every ID. The CLI accepts a redirect for a question and refuses permissions.
+    const multiCount = Math.max(pending, qIds.length)
     const procKey = `${r.thread}:${qIds.join(",")}`
     const prior = r.toolAsked
-    const sameAsPrior = sameRequestIds(prior, qIds)
+    const sameAsPrior = sameRequestIds(prior, qIds) || (prior?.length === 0 && qIds.length === 0)
     if (prior !== undefined && !sameAsPrior) {
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
       const rec = recordQuestion(d.fresh(q) ?? q, {
@@ -430,8 +434,9 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         if (nowQ) restartAgentForQuestion(nowQ, { who: target.who, task, thread: r.thread })
         return
       }
+      if (/waiting on a permission approval/i.test(err)) return recordApproval()
       stampSlot(target, r.thread, { toolAsking: undefined })
-      const count = refusedQuestionCount(err, qIds.length)
+      const count = refusedQuestionCount(err, multiCount)
       const rec = recordQuestion(d.fresh(q) ?? q, {
         who: target.who, task, run: r, parts: unreadParts(target.who, task, count), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })

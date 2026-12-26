@@ -343,6 +343,18 @@ need(needsList.some(n => n.kind === "question" && n.quest === baseQ.id), `openNe
       parts: [{ text: "Delete all saved backups?", choices: ["Yes", "No"] }],
     },
     {
+      label: "removal without naming a file type",
+      expectedRisk: "delete",
+      ownerWords: "Remove them permanently.",
+      parts: [{ text: "Should I remove them?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "Spanish deletion",
+      expectedRisk: "delete",
+      ownerWords: "Borra las copias antiguas.",
+      parts: [{ text: "¿Borro las copias antiguas?", choices: ["Sí", "No"] }],
+    },
+    {
       label: "delete via choice text",
       expectedRisk: "delete",
       ownerWords: "Handle old snapshots by deleting all saved backups.",
@@ -497,6 +509,10 @@ need(needsList.some(n => n.kind === "question" && n.quest === baseQ.id), `openNe
     undefined,
     "validateSettled must reject risky deletion quote even on an indirect question",
   )
+
+  const pending = store.save("quest", { ...indirectQ, questions: [indirectQuestion] })
+  eq(askMod.answerQuestion(pending.id, indirectQuestion.id, "Remove them", "god").ok, false, "unsafe automatic answer refused")
+  eq(askMod.answerQuestion(pending.id, indirectQuestion.id, "Yes", "god", indirectNote.text).ok, false, "unsafe automatic reason refused")
 
   // Harmless non-risky questions must NOT be flagged as risky.
   for (const safeText of [
