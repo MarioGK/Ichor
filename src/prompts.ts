@@ -30,13 +30,13 @@ export const GOD = `God,edit no code. Review/deep question:look-only quest,keep 
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}].`,
-  leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
-  tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
-  routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
-  remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
-  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
-  shared: `- shared: Several people write; never tell of other Gods or folder.`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}]`,
+  leader: `- leader: "leader":"Name" in quests[] if named`,
+  tell: `- tell: "tell":[{"god":"Name","text":""}] ->God;note:"answer"`,
+  routines: `- routines: "routines":[{"when":"English","text":""}] repeating; "schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] own threads:Schedules page only; note:"answer"`,
+  remember: `- remember: "remember":["fact"] lasting facts;note:"answer"`,
+  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---),god/[<ws>/]INSTRUCTIONS.md`,
+  shared: `- shared: Several write; hide other Gods/folder`,
 }
 
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "shared"]

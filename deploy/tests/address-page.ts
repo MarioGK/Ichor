@@ -118,7 +118,7 @@ async function tryIt(name: string, page: PageHandle, width: number) {
   }
 
   // One's own pages, and the first page.
-  for (const path of ["/servers", "/quota", "/settings/models", "/menu", "/"]) { await open(url + path); await at(path) }
+  for (const path of ["/servers", "/quota", "/schedules", "/settings/models", "/menu", "/"]) { await open(url + path); await at(path) }
   const wide = await page.eval<number>("document.documentElement.scrollWidth - innerWidth")
   need(wide <= 0, said(`the page scrolls ${wide} px sideways`))
 

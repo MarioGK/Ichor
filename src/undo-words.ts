@@ -76,7 +76,7 @@ export function undoView(q: Pick<Quest, "n" | "undo">, opts: { live?: boolean })
         title: "Taken back",
         lines: [
           "It is not live any more.",
-          ...(opts.live ? [u.seen ? "The version before runs again." : "The version before comes back now."] : []),
+          ...(opts.live ? [u.bad ? "The live page has a problem now, so look at it." : u.seen ? "The version before runs again." : "The version before comes back now."] : []),
           "Data that was changed stays as it is.",
         ],
         warns: why,

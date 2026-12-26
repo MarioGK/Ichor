@@ -9,7 +9,7 @@
  * - Phone bottom bar: Gods, God, Quests (and Inbox when Quest 17 wires onOpenInbox) — at most 4.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { godAt } from "../device.ts"
 import { plain } from "../../blocks.ts"
 import { spaceLine } from "../../status.ts"
@@ -110,6 +110,23 @@ export function Menu({
 
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
+  const archivedProjects = useMemo(() => new Set(live.project.filter(p => p.archived).map(p => p.id)), [live.project])
+  const scheduleMark = useMemo(() => {
+    if (!owner) return undefined
+    const failed = live.schedule.some(s => s.said?.startsWith("Failed"))
+      || (["tidy", "improve", "threads"] as const).some(kind => {
+        const latest = live.routine
+          .filter(r => r.kind === kind && r.state !== "running" && (!r.project || !archivedProjects.has(r.project)))
+          .sort((a, b) => b.at - a.at)[0]
+        return latest?.state === "failed"
+      })
+    if (failed) return { tone: "bad" as const, text: "Failed" }
+    const waiting = live.schedule.some(s =>
+      Object.entries(s.places ?? {}).some(([pid, pl]) => !!pl.waits && !archivedProjects.has(pid)),
+    )
+    if (waiting) return { tone: "you" as const, text: "Waiting" }
+    return undefined
+  }, [owner, live.schedule, live.routine, archivedProjects])
 
   const isWorldPage = route.at === "home" && !current
 
@@ -323,6 +340,26 @@ export function Menu({
             <span className="mn-foot-meta" data-tone={live.home?.state === "offline" ? "bad" : undefined}>
               {live.home?.pending ? `${live.home.pending} waiting` : live.home?.state === "offline" ? "Offline" : ""}
             </span>
+          </button>
+        )}
+
+        {owner && (
+          <button
+            type="button"
+            className="mn-foot-btn"
+            aria-current={route.at === "schedules" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("schedules")
+            }}
+          >
+            <ArtIcon name="schedule" size={17} tone={tone} />
+            <span>Schedules</span>
+            {scheduleMark && (
+              <span className="mn-foot-meta" data-tone={scheduleMark.tone} data-mark="">
+                {scheduleMark.text}
+              </span>
+            )}
           </button>
         )}
 

@@ -31,7 +31,7 @@ const values = { workspace: L, quest: "q83", thread: "mcp:0a-1", turn: "17666000
 for (const r of routes) {
   const at = r.name === "folder-file" ? folderHref(values.file).slice(1) : fillRoute(r.pattern, values)
   const said: string = there(at) ?? ""
-  need(said.startsWith("/") && !said.includes("#") && !said.includes(L) && !said.includes("q83"), `${r.name} has no words: ${said}`)
+  need(said.startsWith("/") && !said.includes("#") && !said.includes(L) && !said.includes("q83"), `${r.name} has no words: ${said}. A page that lies in no workspace goes into PAGES in src/address.ts.`)
   need(isPage(said), `${said} does not open the app`)
   const { raw: _, ...a } = parseRoute(back(said)), { raw: __, ...b } = parseRoute(at)
   same(a, b, `${r.name} through ${said}`)

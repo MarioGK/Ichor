@@ -334,7 +334,8 @@ try {
   await checkPhoneTargets("#w/lantern/history/notes", `document.querySelector(".ghist-notes-fold[open] .gn-form")`, "phone history notes")
   await checkPhoneTargets("#w/lantern/history", `document.querySelector(".hist-table")`, "phone history")
   await checkPhoneTargets("#servers", `document.querySelector(".machine")`, "phone servers")
-  await checkPhoneTargets("#w/lantern/setup/routines", `document.querySelector(".habit")`, "phone workspace settings")
+  await checkPhoneTargets("#schedules", `document.querySelector(".sched-page .habit")`, "phone schedules")
+  await checkPhoneTargets("#w/lantern/setup/routines", `document.querySelector(".st-main")`, "phone workspace settings")
   await checkPhoneTargets("#settings/look", `document.querySelector(".st-main")`, "phone device settings")
 
   // --- Test C: WCAG AA contrast (>= 4.5:1) on disabled .go buttons & off/archived cards in dark & light ---
@@ -400,7 +401,7 @@ try {
 
   for (const theme of ["dark", "light"] as const) {
     await checkContrast("#w/lantern/history/notes", `document.querySelector(".gn-form button:disabled")`, theme, ".gn-form button:disabled", "disabled Notes Write button")
-    await checkContrast("#w/lantern/setup/routines", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off]", "Workspace Settings off habit")
+    await checkContrast("#schedules", `document.querySelector(".habit[data-off]")`, theme, ".habit[data-off], .sched-page button.go", "Schedules off habit & primary buttons")
     await checkContrast("#w/lantern/setup/memory", `document.querySelector(".st-main button.go:disabled")`, theme, ".st-main button.go", "Workspace Settings disabled Remember")
   }
 

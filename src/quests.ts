@@ -3928,7 +3928,7 @@ async function backTick(p: Project) {
     if (now?.backCheck?.commit !== c.commit) return
     save("project", { ...now, backCheck: undefined })
     // The owner took it back: the quest says that the live page runs without it.
-    if (c.asked && well !== undefined) for (const q of all("quest") as Kept[]) if (q.project === p.id && c.quests.includes(q.n) && q.undo?.back === c.commit) writeQuest(q, { undo: { ...q.undo, seen: true } })
+    if (c.asked && well !== undefined) for (const q of all("quest") as Kept[]) if (q.project === p.id && c.quests.includes(q.n) && q.undo?.back === c.commit) writeQuest(q, { undo: { ...q.undo, seen: true, ...(well === false && { bad: true }) } })
     tellChat(`takeback-${p.id}-${c.commit.slice(0, 12)}`, p.id, c.asked ? liveTry.takenOut(c.quests[0]!, well === undefined ? "unseen" : well ? "well" : "bad") : liveTry.takenBack(quests, c.saw, well))
   }
   const res = await probe.running(p.live), runs = "commit" in res ? res.commit.trim().toLowerCase() : ""
@@ -4370,6 +4370,9 @@ export function keepHour(p: Project, q: Kept): boolean {
     record(now, { what: "step", step: "cut", why: `The rest becomes quest ${made.n}: ${open.map(x => x.title).join("; ")}` })
     return true
   }
+  // A plan that has just come gets the time to be written: on 25 December 2026 one was ended two seconds after it was there.
+  const planned = q.events?.findLast(e => e.what === "planned")
+  if (q.state === "working" && planned && Date.now() - planned.at < Math.min(HOUR.write, HOUR.all)) return false
   // All parts are together and tested, or being tested: the Angel still gets its minutes. Everything else ends here.
   const last = q.state === "judging" && (q.provedCommit === q.commit || testing.has(q.id)) ? HOUR.all + HOUR.angel / 2 : HOUR.all
   if (t < last) return false

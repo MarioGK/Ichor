@@ -9,6 +9,17 @@
 .tb-open .gk-btn,
 .tb .gk-btn {
   min-height: 44px;
+  max-width: 100%;
+  padding-block: 6px;
+  white-space: normal;
+}
+
+/* A button's words are never cut: they wrap when they are wider than the card. */
+.tb-open .gk-btn-label,
+.tb .gk-btn-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .tb-focus {
@@ -69,13 +80,16 @@
 }
 
 .tb-answers {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
+/* As wide as their words at least, so they stand below each other when both do not fit in one row. */
 .tb-answers > * {
-  flex: 1 1 130px;
+  flex: 1 1 auto;
+  max-width: 100%;
 }
 
 .tb-form {
