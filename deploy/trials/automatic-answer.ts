@@ -25,14 +25,14 @@ const makeRun = (thread: string, started = Date.now()): Run => ({
 function addMemoryRule(projId: string, text: string) {
   const me = testOwnerSession()
   oa.runWithOwnerSocket(me, "memory.add", { project: projId, text }, () =>
-    memOrders["memory.add"]({ project: projId, text }, me),
+    memOrders["memory.add"]({ project: projId, text }),
   )
 }
 
 function forgetMemoryRule(projId: string, memoryId: string) {
   const me = testOwnerSession()
   oa.runWithOwnerSocket(me, "memory.forget", { project: projId, memoryId }, () =>
-    memOrders["memory.forget"]({ project: projId, memory: memoryId }, me),
+    memOrders["memory.forget"]({ project: projId, memory: memoryId }),
   )
 }
 
@@ -170,7 +170,7 @@ await scenario("automatic answer: conflicting, revoked, forged and obsolete call
   const m = wish(p, { text: "Status?" })
   apply(p, [m], {
     reply: "Done", notes: [{ id: m.id.slice(-6), became: "answer" }],
-    settled: [{ question: "q50-1", text: "List", from: "quest", quote: "List" }],
+    ...{ settled: [{ question: "q50-1", text: "List", from: "quest", quote: "List" }] },
   }, { ...r, thread: "god", model: defaultModels.god })
   need(c.store.get("quest", q.id)!.questions![0]!.state === "open", "Forged settled output ignored")
 

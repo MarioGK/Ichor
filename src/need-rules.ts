@@ -93,6 +93,7 @@ export const RULE = {
     done: notice,
     cut: notice,
     late: notice,
+    "live-check": notice,
     takeback: notice,
     "takeback-no": notice,
     "schedule-bad": notice,

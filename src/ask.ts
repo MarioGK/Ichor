@@ -503,7 +503,7 @@ export function answerQuestion(
   const mode = question.state === "answered"
     ? classifyRepeatOwnerReply(question, allowed.text, noteId ?? "")
     : "ordinary"
-  if (question.state === "answered" && (mode === "ordinary" || mode === "duplicate")) {
+  if (mode === "duplicate" || (question.state === "answered" && mode === "ordinary")) {
     return { ok: false, why: mode === "duplicate" ? "This correction was already recorded." : "This question was already answered." }
   }
 

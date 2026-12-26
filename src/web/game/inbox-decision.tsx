@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react"
 import type { Need } from "../../needs.ts"
 import { looksSecret } from "../../secret.ts"
 import type { Project, Quest } from "../../types.ts"
-import { questPath } from "../ui.tsx"
+import { Icon, questPath } from "../ui.tsx"
 import { GoLiveCard } from "./golive.tsx"
 import { Button, Field, Plate } from "./kit.tsx"
 import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
@@ -168,7 +168,7 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
 
     {isPlan && quest.plan && (quest.plan.tests?.length > 0 || quest.plan.assumed?.length > 0 || quest.plan.risks?.length > 0) && (
       <details className="ib-context">
-        <summary>Plan details</summary>
+        <summary><Icon name="down" size={14} />Plan details</summary>
         <div className="ib-plan-details">
           {quest.plan.tests?.length > 0 && <div>
             <strong>How it will be proven</strong>

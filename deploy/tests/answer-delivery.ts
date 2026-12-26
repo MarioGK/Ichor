@@ -100,7 +100,7 @@ const makeQuestWithLeader = (id: string, n: number, thread: string, started = Da
 
 const addMemoryAuthed = (projId: string, text: string): string => {
   oa.runWithOwnerSocket(ownerMe, "memory.add", { project: projId, text }, () =>
-    memOrders.orders["memory.add"]({ project: projId, text }, ownerMe),
+    memOrders.orders["memory.add"]({ project: projId, text }),
   )
   const latest = store.get("project", projId)?.memory?.at(-1)
   assert.ok(latest && latest.text === text, "memory entry should be saved")
@@ -109,7 +109,7 @@ const addMemoryAuthed = (projId: string, text: string): string => {
 
 const forgetMemoryAuthed = (projId: string, memoryId: string) => {
   oa.runWithOwnerSocket(ownerMe, "memory.forget", { project: projId, memoryId }, () =>
-    memOrders.orders["memory.forget"]({ project: projId, memory: memoryId }, ownerMe),
+    memOrders.orders["memory.forget"]({ project: projId, memory: memoryId }),
   )
 }
 
@@ -207,12 +207,9 @@ const forgetMemoryAuthed = (projId: string, memoryId: string) => {
   assert.ok(!settledMsg.text.includes("oa-"), "No receipt ID in room message")
   assert.ok(!second.question.repeat!.reason.includes("oa-"))
   const mView = member.member(member.seen({ id: guestUser.id }), "quest", store.get("quest", q.id)!) as Quest
-  const mvQ = mView.questions!.find(x => x.id === second.question.id)!
-  assert.equal(mvQ.repeat, undefined, "member projection strips repeat")
-  assert.equal(mvQ.ownerAction, undefined, "member projection strips ownerAction")
-  assert.equal(mvQ.answerRevision, undefined, "member projection strips answerRevision")
-  assert.equal(mvQ.correction, undefined, "member projection strips correction")
-  assert.equal(mvQ.repeatEligible, undefined, "member projection strips repeatEligible")
+  assert.ok(mView, "Members retain access to the quest")
+  assert.equal(mView.questions, undefined, "Owner questions and their evidence stay private")
+  assert.ok(!member.member(member.seen({ id: guestUser.id }), "message", settledMsg), "Settled answers stay private")
 
   // Crash recovery: deleting settled-* and calling ensureRepeatMessages restores exactly one message.
   store.remove("message", `settled-${second.question.id}`)

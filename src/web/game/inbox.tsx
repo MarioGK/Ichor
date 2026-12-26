@@ -8,7 +8,7 @@ import { MessageBlocks } from "../blocks.tsx"
 import { order, useLive, type State } from "../live.ts"
 import { useOpenNeeds } from "../notify.tsx"
 import { enqueue, useOutbox, type OutboxItem } from "../outbox.ts"
-import { clock, questPath, span } from "../ui.tsx"
+import { clock, Icon, questPath, span } from "../ui.tsx"
 import { InboxDecision } from "./inbox-decision.tsx"
 import { Button, Empty, useSlowClock } from "./kit.tsx"
 import { clearQuestionDraft, QuestionCard } from "./question.tsx"
@@ -144,7 +144,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
         body={<div className="ib-message">{folded ? <>
           <p className="gask-text">{parts.head}</p>
           <details className="ib-context">
-            <summary>Context</summary>
+            <summary><Icon name="down" size={14} />Context</summary>
             <MessageBlocks text={parts.rest} allowBrackets
               projectId={m.project} projects={live.project} quests={live.quest} />
           </details>

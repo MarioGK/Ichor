@@ -77,7 +77,7 @@ const mkQuest = (id: string, n: number, thread: string): Quest => store.save("qu
 const saveFolderAuthed = async (path: string, text: string, why: string) => {
   const ops = [{ op: "write" as const, path, text }]
   const out = await oa.runWithOwnerSocket(ownerMe, "home.save", { paths: [path] }, () =>
-    homeOrders.orders["home.save"]({ ops, why }, ownerMe) as Promise<{ homeSaved: homeFolder.SaveResult }>,
+    homeOrders.orders["home.save"]({ ops, why }),
   )
   assert.ok(out.homeSaved.ok && out.homeSaved.pushed && out.homeSaved.commit, `home.save failed: ${JSON.stringify(out.homeSaved)}`)
   return out.homeSaved.commit!
@@ -85,7 +85,7 @@ const saveFolderAuthed = async (path: string, text: string, why: string) => {
 
 const takeBackAuthed = async (version: string) => {
   const out = await oa.runWithOwnerSocket(ownerMe, "home.takeBack", { version }, () =>
-    homeOrders.orders["home.takeBack"]({ version }, ownerMe) as Promise<{ homeTakeBack: { ok: boolean; commit?: string; error?: string } }>,
+    homeOrders.orders["home.takeBack"]({ version }),
   )
   assert.ok(out.homeTakeBack.ok, `home.takeBack failed: ${JSON.stringify(out.homeTakeBack)}`)
   return out.homeTakeBack
