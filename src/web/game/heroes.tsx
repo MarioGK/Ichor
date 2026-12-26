@@ -1,5 +1,5 @@
 /**
- * Leaders as sculpted Beings (game character-select roster + large engraved hero stage).
+ * Leader roster, pixel portraits and live quest details.
  * Built on src/web/game/sigil/being.ts, levels.ts, world.ts, glance.ts, kit.tsx, and src/level.ts.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
@@ -33,26 +33,24 @@ import {
   beingSvg,
   getBeingSpec,
   loadAllBeings,
-  loadBeings,
   registerBeingPack,
   resolveBeingId,
   WORLDS,
   type BeingSpec,
   type BeingState,
   type BeingTheme,
-  type RoleClass,
 } from "./sigil/being.ts"
 import { PACK_P1 } from "./sigil/packs/p1.ts"
 import { levelMark, tierOfLevel } from "./sigil/levels.ts"
-import { emptyScene, mapGround } from "./sigil/world.ts"
+import { useBeing, svgUrl } from "./art.tsx"
+import { emptyScene } from "./sigil/world.ts"
 
-// Register the 24 core beings synchronously so SSR and first paint render immediately;
-// the remaining 48 beings (p3..p6) lazy-load on demand when shown or when opening the picker.
+// First pack on initial render. Other packs load as needed or when opening the picker.
 registerBeingPack(PACK_P1)
 const CORE_BEINGS: readonly BeingSpec[] = PACK_P1.specs
 
 // ==========================================================================
-// BEING SELECTION (deterministic from name & field, owner-changeable)
+// BEING SELECTION (saved avatar, owner-changeable)
 // ==========================================================================
 
 /** The face of a Leader is its saved avatar and nothing else, so it is the same on every page and every device. */
@@ -263,17 +261,6 @@ export function buildHeroRecord(
 // SAFE SVG DATA-URL RENDERER (passes DOM safety audit)
 // ==========================================================================
 
-const svgUrlCache = new Map<string, string>()
-function svgUrl(svg: string): string {
-  let u = svgUrlCache.get(svg)
-  if (!u) {
-    u = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
-    if (svgUrlCache.size > 400) svgUrlCache.clear()
-    svgUrlCache.set(svg, u)
-  }
-  return u
-}
-
 export function BeingArt({
   being,
   level,
@@ -292,20 +279,10 @@ export function BeingArt({
   className?: string
 }) {
   const id = resolveBeingId(being)
-  const [packTick, setPackTick] = useState(0)
-
-  useEffect(() => {
-    if (getBeingSpec(id)) return
-    let alive = true
-    void loadBeings([id]).then(() => {
-      if (alive) setPackTick(n => n + 1)
-    })
-    return () => { alive = false }
-  }, [id])
-
+  const ready = useBeing(id)
   const url = useMemo(
     () => svgUrl(beingSvg(id, level, state, { theme, size })),
-    [id, level, state, theme, size, packTick],
+    [id, level, state, theme, size, ready],
   )
   return (
     <span
@@ -479,7 +456,6 @@ export const LeadersView = memo(function LeadersView({
     btn?.scrollIntoView({ block: "nearest", inline: "center" })
   }
 
-  const groundRingsUrl = useMemo(() => svgUrl(mapGround("rings", { tone: theme === "light" ? "light" : "dark" })), [theme])
   const emptyUrl = useMemo(() => svgUrl(emptyScene("no-heroes", { tone: theme === "light" ? "light" : "dark", size: 160 })), [theme])
 
   if (guest) {
@@ -592,7 +568,7 @@ export const LeadersView = memo(function LeadersView({
                       level={r.level}
                       state={r.beingState}
                       theme={theme}
-                      size={52}
+                      size={40}
                       label={`${r.leader.name}, level ${r.level}`}
                     />
                     {isLit && <span className="gh-eye-pip" aria-hidden="true" />}
@@ -620,7 +596,6 @@ export const LeadersView = memo(function LeadersView({
         <HeroStage
           record={selected}
           theme={theme}
-          groundRingsUrl={groundRingsUrl}
           now={clockNow}
           flashed={flashedId === selected.leader.id}
           hrefOf={hrefOf}
@@ -654,7 +629,7 @@ export const LeadersView = memo(function LeadersView({
                   data-leader={r.leader.id}
                   onClick={() => selectHero(r.leader.id)}
                 >
-                  <BeingArt being={r.being} level={r.level} state="resting" theme={theme} size={38} />
+                  <BeingArt being={r.being} level={r.level} state="resting" theme={theme} size={36} />
                   <span className="gh-roster-meta">
                     <span className="gh-roster-name">{r.leader.name}</span>
                     <span className="gh-roster-sub">Level {r.level} · Archived</span>
@@ -703,7 +678,7 @@ export const LeadersView = memo(function LeadersView({
                       aria-pressed={chosenNow}
                       onClick={() => assignBeing(selected.leader.id, b.id)}
                     >
-                      <BeingArt being={b} level={selected.level} state="working" theme={theme} size={54} />
+                      <BeingArt being={b} level={selected.level} state="working" theme={theme} size={48} />
                       <strong>{b.name}</strong>
                       <span>{b.archetype}</span>
                     </button>
@@ -719,13 +694,12 @@ export const LeadersView = memo(function LeadersView({
 })
 
 // ==========================================================================
-// HERO STAGE (240px+ engraved pedestal on desktop, 160px immediate on phone)
+// HERO STAGE
 // ==========================================================================
 
 function HeroStage({
   record: r,
   theme,
-  groundRingsUrl,
   now,
   flashed,
   hrefOf,
@@ -738,7 +712,6 @@ function HeroStage({
 }: {
   record: HeroRecord
   theme: BeingTheme
-  groundRingsUrl: string
   now: number
   flashed: boolean
   hrefOf: (q: Quest) => string
@@ -757,9 +730,11 @@ function HeroStage({
     () => svgUrl(levelMark(r.level, { tone: theme === "light" ? "light" : "dark", size: 24 })),
     [r.level, theme],
   )
+  const ready = useBeing(r.being.id)
+  const being = getBeingSpec(r.being.id) ?? r.being
   const shadowUrl = useMemo(
     () => (milestone ? svgUrl(beingSvg(r.being, milestone.target, "resting", { theme: "unlit", size: 52 })) : null),
-    [r.being.id, milestone?.target],
+    [r.being.id, milestone?.target, ready],
   )
   const pointsTip = "A delivered quest gives 10 points, a hard one 16, a skill that works 5, and a memory that helps 3."
 
@@ -771,14 +746,10 @@ function HeroStage({
       data-flash={flashed ? "true" : undefined}
       aria-label={`Selected hero: ${l.name}`}
     >
-      {/* THE PICKED HERO: engraved ground stage + identity & live work beside it */}
+      {/* Selected hero, identity and live work */}
       <Plate as="article" tone={isLit ? "run" : "calm"} cut="lg" flush className="gh-stage-plate">
         <div className="gh-stage-grid">
-          {/* Left: Giant Sculpted Being on engraved rings ground */}
           <div className="gh-pedestal" data-state={r.beingState}>
-            <div className="gh-pedestal-ground" aria-hidden="true">
-              <img src={groundRingsUrl} alt="" width={260} height={260} draggable={false} />
-            </div>
             <div className="gh-pedestal-figure">
               <BeingArt
                 being={r.being}
@@ -786,14 +757,15 @@ function HeroStage({
                 state={r.beingState}
                 theme={theme}
                 size={240}
-                label={`${l.name}, ${r.being.archetype}, level ${r.level}, ${r.beingState}`}
+                label={`${l.name}, ${being.archetype}, level ${r.level}, ${r.beingState}`}
                 className="gh-hero-giant"
               />
             </div>
             <div className="gh-pedestal-foot">
-              <span className="gh-archetype">
-                {r.being.archetype} · {r.rankName}
-              </span>
+              <div className="gh-archetype">
+                <strong>{being.archetype}</strong>
+                <span>{r.rankName} rank</span>
+              </div>
               <Button size="sm" feelKind={false} type="button" className="gh-change-being" onClick={onOpenPicker}>
                 Change being
               </Button>

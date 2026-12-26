@@ -49,6 +49,13 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest }: {
       <Plate as="section" tone={counts.failed ? "bad" : "calm"} cut="sm" className="qp-proof-result">
         <h2>{verdict}</h2>
         {change && <p>{change}</p>}
+        {rows.length > 0 && (
+          <div className="qp-proof-meter" aria-hidden="true">
+            {counts.proven > 0 && <span data-result="proven" style={{ flex: counts.proven }} />}
+            {counts.failed > 0 && <span data-result="failed" style={{ flex: counts.failed }} />}
+            {rows.length > counts.proven + counts.failed && <span style={{ flex: rows.length - counts.proven - counts.failed }} />}
+          </div>
+        )}
         <ul className="qp-proof-counts" aria-label="Check results">
           <li data-result={counts.proven > 0 ? "proven" : undefined}>
             {rows.length > 0 ? `${counts.proven} of ${rows.length} proven` : "No checks recorded"}

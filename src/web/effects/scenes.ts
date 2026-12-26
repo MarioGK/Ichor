@@ -1,4 +1,4 @@
-/** All ten quest visual scenes, brand geometry (winged mark, crimson bloom, forged silver blades), and offscreen stamps. */
+/** Quest visual scenes, brand geometry (winged mark, crimson bloom, forged silver blades), and offscreen stamps. */
 import type { Landmarks, MomentDetail, MomentName, Particle, ParticleKind } from "./types.ts"
 
 const TAU = Math.PI * 2
@@ -24,6 +24,7 @@ export type BurstOpts = {
 
 export type StageView = {
   t: number
+  onMap?: boolean
   light: boolean
   power: number
   half: [number, number]
@@ -338,8 +339,8 @@ export function drawParticle(c: CanvasRenderingContext2D, p: Particle, light: bo
   c.globalAlpha = clamp(k < 0.12 ? k / 0.12 : 1 - ((k - 0.12) / 0.88) ** 2)
   if (p.kind === "spark") {
     if (!light) c.globalCompositeOperation = "lighter"
-    c.lineCap = "round"
-    c.lineWidth = p.size * 0.62
+    c.lineCap = "square"
+    c.lineWidth = Math.max(2, p.size * 0.75)
     c.strokeStyle = light
       ? p.white || p.hue > 0.72
         ? "#4a5364"
@@ -473,9 +474,9 @@ function sigilMedallion(
   c.restore()
 }
 
-/** Theme-appropriate card veil (never a black box on white!). */
+/** Keep the world visible behind the artwork. Only darken the card under a scene. */
 function cardVeil(c: CanvasRenderingContext2D, s: StageView, alpha: number, tint: "crimson" | "amber" | "silver" = "crimson") {
-  if (alpha <= 0) return
+  if (s.onMap || alpha <= 0) return
   const [hw, hh] = s.half
   c.save()
   c.beginPath()

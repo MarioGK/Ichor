@@ -52,7 +52,7 @@ The [tab registry](../../src/web/settings/tabs.ts) supplies the minimum audience
 | Workspace | Name and repository `general` | member | What this God is called, how it looks, and where its work goes. |
 | Workspace | Models `models` | member | Which model does which work. |
 | Workspace | Teach models `teach` | owner | Set which models handle work for this God. |
-| Workspace | Going live `live` | owner | What happens when a quest is finished. |
+| Workspace | Going live `live` | owner | Set how God publishes and verifies each quest. |
 | Workspace | People `people` | member | Who shares this God with you. |
 | Workspace | Servers `servers` | member | On which machines the agents of this God work. |
 | Workspace | Rented machines `rent` | owner | What this God may rent when your own servers are full. |

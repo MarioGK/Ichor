@@ -7,6 +7,10 @@ import type { Message, Project, Quest, Todo, TodoDue, TodoLine, TodoWhen } from 
 import { feel } from "./effects/feel.ts"
 import { order, useLiveSlice } from "./live.ts"
 import { Icon, questPath, Sure, useNow } from "./ui.tsx"
+import todoCss from "./todo.css" with { type: "text" }
+import { injectStyleOnce } from "./style-once.ts"
+
+injectStyleOnce("todo", todoCss)
 
 export const MAX_OPEN_TODOS = 20
 export const MAX_TODO_TEXT = 200

@@ -138,9 +138,9 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--seam);
-  background: var(--plate);
+  background: var(--plate-2);
 }
 .mp-search-wrap {
   flex: 1;
@@ -393,7 +393,7 @@
   align-items: center;
   gap: var(--space-2);
   min-height: 36px;
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--round);
   border: 1px solid transparent;
   cursor: pointer;
@@ -413,7 +413,8 @@
   background: color-mix(in srgb, var(--blood) 7%, transparent);
 }
 .mp-row[data-selected] {
-  background: color-mix(in srgb, var(--blood) 14%, var(--plate));
+  box-shadow: inset 3px 0 var(--bright);
+  background: var(--mine);
 }
 .mp-row[data-selected][data-active],
 .mp-row[data-selected]:hover:not([data-disabled]) {
@@ -1191,7 +1192,8 @@ body[data-mp-open="1"] .panel {
 .ms-set-btn:hover:not(:disabled) { border-color: var(--seam-2); background: var(--raise) }
 .ms-set-btn[aria-pressed=true] {
   border-color: var(--blood);
-  background: color-mix(in srgb, var(--blood) 10%, var(--plate));
+  background: var(--mine);
+  box-shadow: inset 0 -2px var(--bright);
 }
 .ms-set-btn b { font-size: var(--size-3); font-weight: 650 }
 .ms-set-btn small { font-size: var(--size-1); line-height: 1.35; font-weight: 400; color: var(--dim) }
@@ -1211,7 +1213,7 @@ body[data-mp-open="1"] .panel {
   border: 1px solid var(--blood);
 }
 .ms-preview-head { display: grid; gap: var(--space-half) }
-.ms-preview-head b { font-size: var(--size-3) }
+.ms-preview-head b { font: 400 var(--size-4)/1.35 var(--pixel, var(--font-head)) }
 .ms-diff { display: grid; gap: var(--space-1) }
 .ms-diff li {
   display: flex;

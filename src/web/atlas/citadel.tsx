@@ -2,7 +2,7 @@
 import { memo, useMemo, type CSSProperties } from "react"
 import { svgUrl } from "../game/art.tsx"
 import { Glyph, type GlyphName } from "../game/kit.tsx"
-import { stronghold } from "../game/sigil/stronghold.ts"
+import { pixelFort } from "./pixel-fort.ts"
 import { type CitadelState } from "../game/sigil/world.ts"
 import { citadelStageFor } from "../game/world.tsx"
 import {
@@ -69,6 +69,7 @@ export function PlaceBody({ layout, damaged }: { layout: PlaceLayout; damaged?: 
           ))}
         </span>
       )}
+      {!citadel && layout.partyLabel && <span className="atlas-party-name">{layout.partyLabel}</span>}
       <PlaceNumbers layout={layout} />
     </span>
   )
@@ -119,9 +120,9 @@ export const Citadel = memo(function Citadel({
   const pulses = place.tone === "run" && artState === "night"
 
   const { baseSrc, glowSrc } = useMemo(() => ({
-    baseSrc: svgUrl(stronghold(-1, artStage, place.tone, false, damaged, art.y < 0)),
-    glowSrc: pulses ? svgUrl(stronghold(-1, artStage, place.tone, true, false, art.y < 0)) : undefined,
-  }), [artStage, place.tone, damaged, pulses, art.y])
+    baseSrc: svgUrl(pixelFort(-1, artStage, place.tone, false, damaged)),
+    glowSrc: pulses ? svgUrl(pixelFort(-1, artStage, place.tone, true, false)) : undefined,
+  }), [artStage, place.tone, damaged, pulses])
 
   const summary = stuckCount > 0 ? `${live} delivered, ${stuckCount} stuck` : `${live} delivered, nothing stuck`
   const words = placeWords(place).trim()

@@ -14,6 +14,7 @@
 }
 
 .proof-count {
+  font-family: var(--mono);
   font-size: var(--size-2);
   font-weight: 650;
   font-variant-numeric: tabular-nums;

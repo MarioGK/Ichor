@@ -25,6 +25,7 @@ export type City = {
   delivered: number
   stage: CityStage
   eta?: string
+  party?: { id: string; n: number; hero: string; avatar: number; state: Quest["state"]; progress: number; needs: boolean }
   leaders: string[]
   quests: string[]
   holds: string[]
@@ -76,6 +77,7 @@ type CardLayout = CardMetrics & {
 
 export type CityLayout = CardLayout & {
   id: string
+  partyLabel?: string
 }
 
 export type RoadLayout = {
@@ -441,6 +443,14 @@ export function worldModel(input: {
     .map(d => {
       const sorted = sortQuests(d.quests)
       const eta = bestEtaFor(d.runningIds, model)
+      // Keep a working party visible while a different quest awaits the owner.
+      const q = sorted.find(quest => runningQuestIds.has(quest.id)) ?? sorted[0]
+      const detail = q && model.byId[q.id]
+      const hero = q?.hero && leaderById.get(q.hero)
+      const party = q && hero && detail?.kind === "quest" ? {
+        id: q.id, n: q.n, hero: hero.name, avatar: hero.avatar, state: q.state,
+        progress: detail.glance.progress, needs: detail.needs,
+      } : undefined
       return {
         id: `city:${d.key}`,
         key: d.key,
@@ -454,6 +464,7 @@ export function worldModel(input: {
         delivered: d.delivered,
         stage: cityStageFor(d.delivered),
         ...(eta !== undefined ? { eta } : {}),
+        ...(party && { party }),
         leaders: d.leaders,
         quests: sorted.map(q => q.id),
         holds: holdsFor(sorted),

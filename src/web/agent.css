@@ -1,5 +1,4 @@
-/* Agent page and quest agent list: head, turns, folded prompts, readable results, question panel, and composer.
- * Uses only Ichor's colour tokens from style.css (light & dark). Linked from index.html like history.css and changes.css. */
+/* Agent page and quest agent list: head, turns, folded prompts, readable results, question panel, and composer. */
 
 .ag {
   display: flex;
@@ -106,6 +105,7 @@
 }
 
 .ag-head-row h2 {
+  font-family: var(--pixel);
   font-size: var(--size-4);
   font-weight: 650;
   line-height: 1.25;
@@ -120,6 +120,7 @@
 }
 
 .ag-meta {
+  font-family: var(--mono);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-4);
@@ -295,7 +296,7 @@
 .ag-turns {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
+  gap: var(--space-4);
 }
 
 .ag-turn {
@@ -305,6 +306,7 @@
 }
 
 .ag-turn-sep {
+  font-family: var(--mono);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -975,6 +977,7 @@
 }
 
 .ag-list-item[data-state="running"] {
+  box-shadow: inset 3px 0 var(--live);
   border-color: color-mix(in srgb, var(--blood) 52%, var(--seam));
 }
 
@@ -982,7 +985,7 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   text-decoration: none;
   color: inherit;
   transition: background var(--move-fast);
@@ -1030,6 +1033,7 @@
 }
 
 .ag-row-meta {
+  font-family: var(--mono);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

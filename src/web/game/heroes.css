@@ -1,10 +1,4 @@
-/* ==========================================================================
-   HEROES (Round 2) — Character-Select Screen with Sculpted Beings
-   Fewer frames (ground + thin hairline rules), frame only for the picked Hero,
-   phone head <= 120px, swipeable Being strip on phone, 240px Hero on desktop,
-   next-level shadow, quiet Forget, zero misuse of gold.
-   ========================================================================== */
-
+/* Pixel portraits, compact roster and live quest details. */
 .gh-wrap {
   width: 100%;
   max-width: 1360px;
@@ -35,9 +29,13 @@
   gap: var(--space-1) var(--space-3);
 }
 
+.gh-title, .gh-know-head h3, .gh-empty h2, .gh-level-word, .gh-picker-head {
+  font-family: var(--pixel);
+}
+
 .gh-title {
-  font-size: var(--size-5);
-  font-weight: 740;
+  font-size: var(--size-6);
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.18;
 }
@@ -143,9 +141,9 @@
   justify-items: center;
   text-align: center;
   gap: var(--space-1);
-  width: 96px;
+  width: 84px;
   min-height: 44px;
-  padding: var(--space-2);
+  padding: var(--space-1);
   border-radius: var(--round);
   border: 1px solid transparent;
   border-bottom: 2px solid var(--seam);
@@ -192,11 +190,10 @@
   position: absolute;
   top: 0;
   right: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  width: 8px;
+  height: 8px;
   background: var(--blood-bright);
-  border: 1.5px solid var(--ground);
+  border: 1px solid var(--ground);
 }
 
 .gh-roster-meta {
@@ -211,8 +208,9 @@
   font-size: var(--size-3);
   font-weight: 700;
   color: var(--text);
-  overflow-wrap: anywhere;
-  white-space: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gh-roster-sub {
@@ -258,12 +256,12 @@
 
   .gh-roster-item {
     width: 100%;
-    grid-template-columns: 52px minmax(0, 1fr);
+    grid-template-columns: 40px minmax(0, 1fr);
     justify-items: start;
     text-align: left;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-2);
+    padding: var(--space-1) var(--space-2);
     border-bottom: 1px solid var(--seam);
     border-left: 2px solid transparent;
   }
@@ -314,7 +312,8 @@
 
 .gh-roster-archived {
   width: auto;
-  grid-template-columns: 38px auto;
+  max-width: 100%;
+  grid-template-columns: 36px minmax(0, 1fr);
   text-align: left;
   justify-items: start;
   padding: var(--space-2);
@@ -323,7 +322,7 @@
 /* Only the picture is faded, so that the words stay readable. */
 .gh-roster-archived > :first-child { opacity: 0.78 }
 
-/* --- Chosen Hero Stage (ONE forged Plate + giant engraved Being) --- */
+/* --- Selected Hero --- */
 
 .gh-dossier {
   display: grid;
@@ -344,98 +343,117 @@
 
 @container (min-width: 720px) {
   .gh-stage-grid {
-    grid-template-columns: 296px minmax(0, 1fr);
+    grid-template-columns: 268px minmax(0, 1fr);
   }
 }
 
 .gh-pedestal {
-  position: relative;
   display: grid;
-  place-items: center;
-  gap: var(--space-1);
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
-  background: transparent;
+  background-color: var(--ground);
+  background-image:
+    linear-gradient(var(--plate) 1px, transparent 1px),
+    linear-gradient(90deg, var(--plate) 1px, transparent 1px);
+  background-size: 16px 16px;
   border-bottom: 1px solid var(--seam);
-  overflow: hidden;
   min-width: 0;
-}
-
-@container (min-width: 720px) {
-  .gh-pedestal {
-    border-bottom: 0;
-    border-right: 1px solid var(--seam);
-    padding: var(--space-5) var(--space-4) var(--space-3);
-  }
-}
-
-.gh-pedestal[data-state="working"]::before,
-.gh-pedestal[data-state="fighting"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--blood) 20%, transparent), transparent 68%);
-}
-
-.gh-pedestal-ground {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-  opacity: 0.9;
-}
-
-.gh-pedestal-ground svg {
-  width: 260px;
-  height: 260px;
-  max-width: 100%;
 }
 
 .gh-pedestal-figure {
   position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
+  isolation: isolate;
+  color: var(--seam-2);
+}
+
+.gh-pedestal-figure::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto 14% 0;
+  height: 5%;
+  background: currentColor;
+  clip-path: polygon(5% 0, 95% 0, 95% 40%, 100% 40%, 100% 100%, 0 100%, 0 40%, 5% 40%);
+}
+
+.gh-pedestal:is([data-state="working"], [data-state="fighting"]) .gh-pedestal-figure {
+  color: var(--blood);
+}
+
+/* Only the selected active hero has a stepped stance. The global reduced-motion rule stops it. */
+.gh-hero-giant[data-state="working"] > img {
+  animation: gh-stance var(--map-pulse) infinite;
+}
+
+.gh-hero-giant[data-state="fighting"] > img {
+  animation: gh-stance var(--sweep) infinite;
+}
+
+@keyframes gh-stance {
+  0%, 30%, 100% { transform: translateY(0); }
+  31%, 70% { transform: translateY(-2px); }
+}
+
+.gh-being-art > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
 }
 
 .gh-hero-giant {
-  width: 108px !important;
-  height: 108px !important;
-}
-
-@container (min-width: 720px) {
-  .gh-hero-giant {
-    width: 244px !important;
-    height: 244px !important;
-  }
+  display: block;
+  width: 96px !important;
+  height: 96px !important;
 }
 
 .gh-pedestal-foot {
-  position: relative;
-  z-index: 1;
-  width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding-top: var(--space-1);
+  gap: var(--space-1) var(--space-2);
+  width: 100%;
+  min-width: 0;
 }
 
 .gh-archetype {
+  display: grid;
+  gap: var(--space-half);
   font-size: var(--size-1);
   color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.gh-archetype strong {
+  color: var(--text);
+  font-size: var(--size-2);
+}
+
+@container (min-width: 720px) {
+  .gh-pedestal {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    align-content: center;
+    height: 100%;
+    border-bottom: 0;
+    border-right: 1px solid var(--seam);
+  }
+
+  .gh-hero-giant {
+    width: 240px !important;
+    height: 240px !important;
+  }
 }
 
 /* Right side of stage */
 
 .gh-stage-info {
   display: grid;
-  gap: var(--space-3);
-  padding: var(--space-4);
+  gap: var(--space-2);
+  padding: var(--space-3);
   align-content: start;
   min-width: 0;
 }
@@ -451,7 +469,7 @@
 .gh-field-group {
   display: grid;
   gap: var(--space-half);
-  flex: 1 1 180px;
+  flex: 1 1 120px;
   min-width: 0;
 }
 
@@ -508,7 +526,7 @@
 .gh-now-line {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  padding: var(--space-1) 0 var(--space-1) var(--space-2);
   border-left: 2px solid var(--seam-2);
 }
 
@@ -564,7 +582,7 @@
   grid-template-columns: 84px minmax(0, 1fr);
   gap: var(--space-2);
   align-items: baseline;
-  padding: var(--space-2) 0;
+  padding: var(--space-1) 0;
   border-bottom: 1px solid var(--seam);
   font-size: var(--size-3);
 }
@@ -766,7 +784,7 @@
 
 .gh-picker-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 88px), 1fr));
   gap: var(--space-2);
 }
 
@@ -774,8 +792,9 @@
   display: grid;
   justify-items: center;
   text-align: center;
+  overflow-wrap: anywhere;
   gap: var(--space-1);
-  padding: var(--space-2);
+  padding: var(--space-1);
   min-height: 44px;
   border-radius: var(--round);
   border: 1px solid var(--seam);
@@ -807,8 +826,7 @@
 
 @media (max-width: 520px) {
   .gh-stage-info {
-    padding: var(--space-3);
-    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
   }
 
   .gh-proof-list > div {

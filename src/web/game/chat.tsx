@@ -26,6 +26,10 @@ import { MessageOutcome, SavedLine, useInside } from "./chat/status-lines.tsx"
 import { ChatView } from "./chat/view.tsx"
 import { Glyph, SigilFrame, Tag } from "./kit.tsx"
 import { QuestionCard } from "./question.tsx"
+import chatCss from "./chat.css" with { type: "text" }
+import { injectStyleOnce } from "../style-once.ts"
+
+injectStyleOnce("chat", chatCss)
 
 export { GoLiveCard } from "./golive.tsx"
 export {

@@ -17,6 +17,10 @@ import type { ProofRun, Quest, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
 import { Shots } from "./promises.tsx"
 import { Icon } from "./ui.tsx"
+import proofCss from "./proof.css" with { type: "text" }
+import { injectStyleOnce } from "./style-once.ts"
+
+injectStyleOnce("proof", proofCss)
 
 const MAX_INITIAL_ROWS = 6
 const mediaUrl = (id: string) => `/media/${encodeURIComponent(id)}`

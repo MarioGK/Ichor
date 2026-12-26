@@ -22,6 +22,6 @@
 
 .sv-own-sub {
   font-size: var(--size-1);
-  color: var(--dim);
+  color: var(--text-2);
   line-height: 1.25;
 }

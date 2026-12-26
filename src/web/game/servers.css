@@ -22,11 +22,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-height: 54px;
   max-height: 64px;
-  padding: var(--space-2) var(--space-4);
+  padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-4) var(--space-1);
   border-bottom: 1px solid var(--seam);
+  background: var(--plate);
 }
 
 .sv-head-left {
@@ -37,10 +38,8 @@
 }
 
 .sv-head-title {
-  font-size: var(--size-5);
-  font-weight: 740;
-  letter-spacing: -0.015em;
   white-space: nowrap;
+  font: 600 var(--size-4)/1.25 var(--pixel);
 }
 
 .sv-back-phone {
@@ -54,7 +53,7 @@
   margin: 0 auto;
   padding: var(--space-3) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
   align-content: start;
 }
 
@@ -63,8 +62,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) var(--space-2);
-  font-size: var(--size-3);
+  gap: var(--space-half) var(--space-1);
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   padding-bottom: var(--space-2);
@@ -74,6 +73,7 @@
 .sv-line strong {
   color: var(--text);
   font-weight: 660;
+  font-family: var(--mono);
 }
 
 .sv-line-bad {
@@ -83,7 +83,7 @@
 
 .sv-main {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -105,11 +105,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--size-1);
-  font-weight: 760;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--dim);
+  color: var(--text-2);
+  font: 600 var(--size-4)/1.25 var(--pixel);
 }
 
 /* Machine cards — neutral forged steel for working; red ONLY for broken/away */
@@ -117,15 +114,15 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   align-items: start;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .sv-machine {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
   align-content: start;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -173,9 +170,8 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  font-size: var(--size-4);
-  font-weight: 740;
   color: var(--text);
+  font: 650 var(--size-3)/1.4 var(--mono);
 }
 
 .sv-mname > span:not(.sv-live-dot) {
@@ -188,8 +184,7 @@
 .sv-live-dot {
   width: 7px;
   height: 7px;
-  background: var(--blood);
-  transform: rotate(45deg);
+  background: var(--live);
   flex: none;
 }
 
@@ -205,23 +200,27 @@
   flex: none;
   font-size: var(--size-1);
   font-weight: 660;
-  color: var(--dim);
+  color: var(--text-2);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  padding: var(--space-hair) var(--space-1);
+  background: var(--plate-2);
 }
 
 .sv-mstate[data-live="true"] {
   color: var(--blood-bright);
+  background: var(--blood-soft);
 }
 
 .sv-mstate[data-away="true"] {
   color: var(--bad-bright);
+  background: var(--bad-soft);
 }
 
 /* Two meters (CPU + Memory) + quiet disk text */
 .sv-meters {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .sv-disk-row {
@@ -288,6 +287,7 @@
   width: 26px;
   height: 26px;
   display: block;
+  image-rendering: pixelated;
 }
 
 .sv-m-agent-body {
@@ -341,7 +341,7 @@
 .sv-m-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
   align-items: center;
   padding-top: var(--space-half);
 }
@@ -695,9 +695,10 @@
 .sv-order {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-1);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--seam);
   min-width: 0;
+  background: var(--plate);
 }
 
 .sv-order-top {
@@ -748,7 +749,7 @@
 
   .sv-head {
     max-height: none;
-    padding: var(--space-2) var(--space-3);
+    padding-inline: var(--space-2);
   }
 
   .sv-body {

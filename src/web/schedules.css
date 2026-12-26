@@ -20,13 +20,13 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--ground);
+  background: var(--plate);
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-4) var(--space-2);
+  padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-4) var(--space-1);
   border-bottom: 1px solid var(--seam);
 }
 
@@ -38,12 +38,10 @@
 }
 
 .sched-head-title {
-  font-size: var(--size-5);
-  font-weight: 700;
-  letter-spacing: -0.015em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font: 600 var(--size-4)/1.25 var(--pixel);
 }
 
 .sched-page [hidden] {
@@ -62,12 +60,12 @@
 .sched-body {
   flex: 1;
   width: 100%;
-  max-width: 960px;
+  max-width: 1200px;
   margin: 0 auto;
-  padding: var(--space-4) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
+  padding: var(--space-2) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
+  gap: var(--space-3);
   align-content: start;
 }
 
@@ -84,7 +82,7 @@
 .sched-sec {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -95,13 +93,11 @@
   gap: var(--space-2) var(--space-3);
   flex-wrap: wrap;
   border-bottom: 1px solid var(--seam);
-  padding-bottom: var(--space-2);
+  padding-bottom: var(--space-1);
 }
 
 .sched-sec-head h2 {
-  font-size: var(--size-4);
-  font-weight: 680;
-  letter-spacing: -0.01em;
+  font: 600 var(--size-4)/1.25 var(--pixel);
 }
 
 .sched-sec-sub {
@@ -142,16 +138,17 @@
 
 .sched-cards {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: var(--space-2);
   min-width: 0;
+  align-items: start;
 }
 
 .sched-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -167,10 +164,12 @@
 
 .sched-card[data-state="running"] {
   border-color: color-mix(in srgb, var(--blood) 65%, var(--seam));
+  box-shadow: inset 3px 0 var(--live);
 }
 
 .sched-card[data-state="failed"] {
   border-color: color-mix(in srgb, var(--bad-bright) 58%, var(--seam));
+  box-shadow: inset 3px 0 var(--bad);
 }
 
 .sched-card-head {
@@ -189,7 +188,7 @@
 }
 
 .sched-card-title h3 {
-  font-size: var(--size-4);
+  font-size: var(--size-3);
   font-weight: 680;
   display: flex;
   align-items: center;
@@ -198,15 +197,15 @@
 }
 
 .sched-card-desc {
-  font-size: var(--size-3);
-  color: var(--dim);
+  font-size: var(--size-2);
+  color: var(--text-2);
   line-height: 1.4;
 }
 
 .sched-pill {
   display: inline-flex;
   align-items: center;
-  padding: var(--space-hair) var(--space-2);
+  padding: var(--space-hair) var(--space-1);
   border-radius: var(--round);
   font-size: var(--size-1);
   font-weight: 680;
@@ -215,6 +214,7 @@
   border: 1px solid var(--seam-2);
   background: var(--raise);
   color: var(--text);
+  font-family: var(--mono);
 }
 
 .sched-pill[data-tone="run"] {
@@ -244,8 +244,8 @@
 .sched-meta {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
-  font-size: var(--size-3);
+  gap: var(--space-half);
+  font-size: var(--size-2);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
@@ -319,7 +319,7 @@
 .sched-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
   align-items: center;
 }
 
@@ -581,7 +581,7 @@
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   display: grid;
   gap: var(--space-1);
   min-width: 0;
@@ -716,11 +716,6 @@
 
   .sched-body {
     padding: var(--space-2) var(--space-3) calc(var(--space-5) + env(safe-area-inset-bottom));
-    gap: var(--space-4);
-  }
-
-  .sched-card {
-    padding: var(--space-3);
     gap: var(--space-2);
   }
 

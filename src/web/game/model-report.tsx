@@ -81,7 +81,7 @@ export function ModelHistory({ workspace, report, name, children, comparisons }:
     <Section title="Everyday time savings" wide>
       <div className="model-report">
         <p>Workspace <b>{workspace}</b> · {report.questCount} recent delivered {report.questCount === 1 ? "quest" : "quests"} (up to 50) · {report.taskCount} completed builder and repair {report.taskCount === 1 ? "task" : "tasks"}</p>
-        {scope}
+        {first && scope}
         {first ? <Comparison c={first} name={name} /> : <strong>Insufficient evidence to compare models.</strong>}
         {!!rest.length && <p>{rest.length} more {rest.length === 1 ? "comparison" : "comparisons"} below the settings.</p>}
       </div>

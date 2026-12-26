@@ -176,10 +176,10 @@
 }
 
 .gchat-head-title {
-  font-family: var(--font-head);
+  font-family: var(--pixel, var(--font-head));
   font-size: var(--size-4);
   font-weight: 700;
-  letter-spacing: -0.012em;
+  letter-spacing: normal;
   line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -246,9 +246,9 @@
   gap: var(--space-1);
   min-height: var(--tap);
   padding: 2px var(--space-2);
-  border-radius: var(--round);
-  border: 1px solid var(--seam);
-  background: var(--plate-2);
+  border: 0;
+  border-left: 1px solid var(--seam-2);
+  background: transparent;
   color: var(--text);
   font-size: var(--size-1);
   line-height: 1.2;
@@ -259,7 +259,7 @@
 }
 
 .gchat-hud-chip:hover {
-  border-color: var(--silver);
+  background: var(--raise);
 }
 
 .gchat-hud-chip:focus-visible {
@@ -336,8 +336,7 @@
   width: 6px;
   height: 6px;
   flex: none;
-  border-radius: 50%;
-  border: 1.5px solid var(--silver);
+  border: 1px solid var(--silver);
 }
 
 .gchat-member[data-here="true"] .gchat-member-dot {
@@ -489,7 +488,7 @@
 }
 
 .gchat-item-msg {
-  margin-top: var(--space-3);
+  margin-top: var(--space-2);
 }
 
 .gchat-item-follows {
@@ -514,7 +513,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: var(--space-3) 0 var(--space-1);
+  margin: var(--space-2) 0 var(--space-1);
+  font-family: var(--pixel, var(--font-head));
   align-self: stretch;
   color: var(--dim);
   font-size: var(--size-1);
@@ -558,8 +558,8 @@
   align-self: flex-start;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  padding: var(--space-3);
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
   background: var(--plate);
   border-bottom: 1px solid var(--seam);
   border-left: 3px solid var(--seam-2);
@@ -568,8 +568,9 @@
 
 .gchat-msg[data-from="me"] {
   align-self: flex-end;
-  background: var(--plate-2);
-  border-left-color: var(--text);
+  background: var(--mine);
+  border-left: 0;
+  border-right: 3px solid var(--mine-seam);
 }
 
 .gchat-msg[data-from="god"] {
@@ -581,6 +582,17 @@
   border-left-color: var(--gold);
 }
 
+/* Give the question the whole message width without a second gold frame. */
+.gchat-msg:has(.gask) {
+  padding: var(--space-1) var(--space-2);
+  background: var(--plate);
+}
+
+.gchat-msg .gask.gk-plate[data-tone] {
+  padding: var(--space-2);
+  border: 0;
+}
+
 .gchat-msg-author {
   display: flex;
   align-items: center;
@@ -590,7 +602,7 @@
 }
 
 .gchat-msg-author b {
-  font: 800 var(--size-3)/1.2 var(--font-head);
+  font: 700 var(--size-2)/1.2 var(--pixel, var(--font-head));
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text);
@@ -620,7 +632,7 @@
 .gchat-msg-text {
   min-width: 0;
   max-width: 100%;
-  font: var(--size-4)/1.48 var(--font-body);
+  font: var(--size-3)/1.48 var(--font-body);
 }
 
 .gchat-msg:not([data-needs-answer]) .gchat-ask-label { color: var(--dim) }
@@ -1140,6 +1152,13 @@ a .gchat-qtitle-text {
   background: var(--live);
 }
 
+.gchat-thin-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to right, transparent 0 calc(5% - 2px), var(--plate) calc(5% - 2px) 5%);
+}
+
 /* --- Tier 3: Needs-You Gold Card (only quests needing owner action) --- */
 
 .gchat-qcard {
@@ -1428,6 +1447,7 @@ a .gchat-qtitle-text {
 }
 
 .gchat-hello h2 {
+  font-family: var(--pixel, var(--font-head));
   font-size: var(--size-5);
   font-weight: 700;
 }
@@ -1557,8 +1577,8 @@ a .gchat-qtitle-text {
 
 @media (min-width: 821px) {
   .gchat-head {
-    padding: var(--space-2) var(--space-4);
-    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    gap: var(--space-2);
   }
 
   .gchat-head-chev {
@@ -1676,3 +1696,17 @@ a .gchat-qtitle-text {
 @media (max-width: 760px) {
   .first-wishes { padding-left: 0; }
 }
+
+/* Match the stream gutter and keep the attach, voice and send controls stable. */
+.gchat .say {
+  width: min(888px, calc(100% - var(--space-4)));
+  margin-bottom: var(--space-2);
+}
+
+.gchat .write {
+  padding-block: var(--space-half);
+  background: var(--plate-2);
+  border: 1px solid var(--seam-2);
+}
+
+.gchat .write:focus-within { border-color: var(--blood-bright); }

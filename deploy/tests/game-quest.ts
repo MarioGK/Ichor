@@ -297,6 +297,18 @@ for (const q of quests) {
   need(target.url === "https://lantern.example.invalid" && target.host === "lantern.example.invalid",
     `victory: unexpected liveTryTarget ${JSON.stringify(target)}`)
   const html = renderPage(victoryQuest, { tasks: victoryTasks })
+  need(html.includes('aria-label="Quest progress"') && html.includes('aria-valuenow="100"'), "victory: missing completed journey")
+  const limited = renderPage({ ...victoryQuest, events: [
+    { what: "posted", at: NOW - 4_000 },
+    { what: "passed", at: NOW - 3_000, n: 2, why: "hidden review detail" },
+    { what: "pushing", at: NOW - 2_000 },
+    { what: "delivered", at: NOW - 1_000 },
+  ] }, { tasks: victoryTasks, project: { ...project, live: undefined } })
+  const recent = limited.match(/<ol class="gq-recent"[^>]*>(.*?)<\/ol>/s)?.[1] ?? ""
+  need(recent.includes("Delivered") && recent.includes("Adding to the project") && recent.includes("round 2")
+    && recent.indexOf("Delivered") < recent.indexOf("Adding to the project")
+    && !recent.includes("Quest posted") && !recent.includes("hidden review detail"), "victory: only the last three milestones, newest first")
+  need(limited.includes(">Ship</span>") && !limited.includes(">Live</span>"), "delivery without a live address must not claim to be live")
   need(html.includes("jf-victory-hero") && html.includes('data-live="true"'), "victory: must render lit VictoryHero")
   need(html.includes("The Angel passed it"), "victory: must show The Angel passed it (bows, not broken)")
   need(html.includes("Try it") && html.includes("lantern.example.invalid"), "victory: missing Try it with live host")
@@ -323,6 +335,7 @@ for (const q of quests) {
     const qTasks = q.id === heavyQuest.id ? heavyTasks : q.id === victoryQuest.id ? victoryTasks : tasks.filter(t => t.quest === q.id)
     const html = renderPage(q, { tasks: qTasks, guest: true })
     need(!html.includes("gk-you"), `guest[${q.id}]: must hide You action plate`)
+    need(!html.includes("gq-recent"), "guest must not receive the private activity excerpt")
     need(!html.includes("gq-dev-strip"), `guest[${q.id}]: must hide developer strip`)
     need(!html.includes("Developer details"), `guest[${q.id}]: must hide Developer details`)
     need(!html.includes("Left over"), `guest[${q.id}]: must hide LeftOver`)

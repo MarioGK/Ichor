@@ -15,7 +15,7 @@ Previously failing checks run first. If more commands remain than the worker can
 
 ## Release
 
-The workspace’s **Going live** settings determine approval and live verification. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
+In [Going live](../../src/web/settings/tabs/live.tsx), choose **Ask me first** to approve a release yourself or **Go live automatically** to publish after the Angel passes it. Set **Live version address** to verify deployment. The [Citadel](../../src/web/atlas/sheet.tsx) distinguishes automatic branch updates from verified deployments. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
 
 For a repository with `deploy/starts.ts` or `scripts/starts.sh`, the start check and relevant tests run before review. The exact release commit must start. The [full check](../../src/after.ts) follows delivery and failures go privately to the owner. A failed background check does not automatically create a repair quest. Without a start check the full check stays before release.
 

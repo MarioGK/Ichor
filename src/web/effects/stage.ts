@@ -29,7 +29,9 @@ class Stage implements StageView {
 
   t = 0
   power: number
-  ratio: number
+  // One art pixel spans two CSS pixels on every display, including Retina.
+  readonly ratio = 0.5
+  readonly onMap: boolean
   p: Particle[] = []
   done = new Set<string>()
   frames: number[] = []
@@ -77,7 +79,7 @@ class Stage implements StageView {
     this.onDone = onDone
     this.light = false
     this.stands = reduced
-    this.ratio = Math.min(2, devicePixelRatio || 1)
+    this.onMap = !!place.map
     this.power = POWER[prefs().strength] * (place.map && !bloom(detail) ? 0.36 : place.small ? 0.55 : 1)
     this.showWords = reduced || MOMENT_INFO[detail.name].alwaysStatus
 
@@ -99,9 +101,8 @@ class Stage implements StageView {
           // The sigil and its padding are the only clear space beside a quest.
           Object.assign(this.words.style, {
             boxSizing: "border-box", padding: "2px 3px", whiteSpace: "normal",
-            overflowWrap: "anywhere", fontSize: "12px", lineHeight: "1.2", borderRadius: "4px",
+            overflowWrap: "anywhere", fontSize: "12px", lineHeight: "1.2",
           })
-          this.words.style.width = "70px"
         }
       }
       this.words.textContent = place.small || place.map ? shortWords(detail) : wordsFor(detail)
@@ -149,6 +150,10 @@ class Stage implements StageView {
       this.half = [r.width / 2 / this.k, r.height / 2 / this.k]
       this.round = 12 / this.k
       this.landmarks = readLandmarks(null, r, this.k, this.mid, 0)
+      if (box.citadel && !this.stands) {
+        const [x, y] = box.citadel
+        this.landmarks.seal = [(x - this.mid[0]) / this.k, (y - this.mid[1]) / this.k, 28]
+      }
       if (this.box.dataset.edge !== box.edge) {
         if (box.edge) this.box.dataset.edge = box.edge
         else delete this.box.dataset.edge
@@ -196,7 +201,7 @@ class Stage implements StageView {
     const cy = r.top + r.height / 2
     this.mid = [cx, cy]
     this.half = [r.width / 2 / k, r.height / 2 / k]
-    this.round = this.place.middle ? 22 / k : (parseFloat(getComputedStyle(el!).borderTopLeftRadius) || 14) / k
+    this.round = this.place.middle ? 0 : (parseFloat(getComputedStyle(el!).borderTopLeftRadius) || 0) / k
     this.up = this.showWords ? -16 : 0
     this.landmarks = readLandmarks(this.place.middle ? null : el, r, k, this.mid, this.up, this.detail.taskN)
     this.syncSigil()
@@ -207,10 +212,12 @@ class Stage implements StageView {
     const r = this.rect
     const cl = this.clip
     const side = 96 * this.k
-    const vpLeft = Math.max(cl.left, r.left - side)
-    const vpRight = Math.min(cl.right, r.right + side)
-    const vpTop = Math.max(cl.top, r.top - 100 * this.k)
-    const vpBottom = Math.min(cl.bottom, r.bottom + 130 * this.k)
+    // Leave room for the delivery seal to fly home, even as the camera moves.
+    const [x, y] = (!this.stands && this.mapBox?.citadel) || this.mid
+    const vpLeft = Math.max(cl.left, Math.min(r.left, x) - side)
+    const vpRight = Math.min(cl.right, Math.max(r.right, x) + side)
+    const vpTop = Math.max(cl.top, Math.min(r.top, y) - 100 * this.k)
+    const vpBottom = Math.min(cl.bottom, Math.max(r.bottom, y) + 130 * this.k)
     const nextLeft = vpLeft - r.left
     const nextRight = vpRight - r.left
     const nextTop = vpTop - r.top
@@ -221,8 +228,8 @@ class Stage implements StageView {
     const curH = Math.round(parseFloat(this.canvas.style.height) || 0)
     const overflowsClip =
       !this.canvas.width ||
-      vpLeft + curW > cl.right + 0.5 ||
-      vpTop + curH > cl.bottom + 0.5
+      vpLeft + curW > cl.right + 2 ||
+      vpTop + curH > cl.bottom + 2
     this.left = nextLeft
     this.right = nextRight
     this.top = nextTop
@@ -242,10 +249,11 @@ class Stage implements StageView {
       w = Math.max(parseFloat(this.canvas.style.width) || 0, Math.ceil(w / 32) * 32)
       h = Math.max(parseFloat(this.canvas.style.height) || 0, Math.ceil(h / 32) * 32)
     }
-    this.canvas.style.width = `${w}px`
-    this.canvas.style.height = `${h}px`
-    this.canvas.width = Math.round(w * this.ratio)
-    this.canvas.height = Math.round(h * this.ratio)
+    this.canvas.width = Math.ceil(w * this.ratio)
+    this.canvas.height = Math.ceil(h * this.ratio)
+    this.canvas.style.width = `${this.canvas.width / this.ratio}px`
+    this.canvas.style.height = `${this.canvas.height / this.ratio}px`
+    if (this.c) this.c.imageSmoothingEnabled = false
   }
 
   once(key: string, at: number, fn: () => void) {
@@ -360,10 +368,9 @@ class Stage implements StageView {
     const el = this.words!
     const cl = this.mapBox?.wordsClip ?? this.clip
     const vis = this.mapBox ? cl : this.visible
-    const maxW = Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
+    const maxW = this.mapBox?.wordsWidth ?? Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
     if (maxW !== this.wordsMaxW || !this.wordsSize[0] || !this.wordsSize[1]) {
       delete el.dataset.srOnly
-      if (el.style.width) el.style.width = this.mapBox?.wordsClip ? "max-content" : "70px"
       el.style.maxWidth = `${maxW}px`
       this.wordsMaxW = maxW
       this.wordsSize = [el.offsetWidth || 160, el.offsetHeight || 32]
@@ -617,19 +624,13 @@ class Stage implements StageView {
   }
 
   private ease() {
-    if (this.frames.length < this.eased + (this.mapBox && this.ratio > 1 ? 6 : 12)) return
+    if (this.frames.length < this.eased + 12) return
     const recent = this.frames.slice(-10)
     const avg = recent.reduce((a, b) => a + b, 0) / recent.length
-    if (avg < 22 || (this.ratio <= 1 && this.power <= 0.42)) return
+    if (avg < 22 || this.power <= 0.42) return
     this.eased = this.frames.length
-    if (this.ratio > 1) {
-      // Leave time for the camera before the bloom's first particle burst.
-      this.ratio = this.mapBox ? 1 : Math.max(1, this.ratio * 0.7)
-      this.size()
-    } else {
-      this.power *= 0.65
-      this.p = this.p.filter((_, i) => i % 2 === 0)
-    }
+    this.power *= 0.65
+    this.p = this.p.filter((_, i) => i % 2 === 0)
   }
 
   end(cutShort = false) {

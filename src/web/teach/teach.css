@@ -7,15 +7,18 @@
 .tc-whose { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3) }
 .tc-whose > p { flex: 1 1 100% }
 .tc-link { display: inline-flex; align-items: center; min-height: 44px }
-.tc-none { color: var(--dim) }
+.tc-status:not([data-active]) .tc-said { justify-content: flex-start; color: var(--text-2); border-block: 1px solid var(--seam) }
+.tc-none { color: var(--text-2); font-size: var(--size-2) }
 
-.tc-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); align-items: start }
+.tc-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); align-items: start }
 .tc-card { min-width: 0; border: 1px solid var(--seam); border-radius: var(--round); background: var(--plate) }
 .tc-card[data-open] { border-color: var(--seam-2) }
-.tc .tc-head { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 58px; padding: var(--space-2) var(--space-3); border: 0; background: none; text-align: left }
-.tc-n { flex: none; display: grid; place-items: center; min-width: 28px; height: 28px; border: 1px solid var(--seam-2); border-radius: var(--round); font-weight: 650; font-variant-numeric: tabular-nums }
+.tc-card[data-open] .tc-head { background: var(--plate-2); box-shadow: inset 3px 0 var(--bright) }
+.tc-card[data-open] .tc-n { color: var(--bright); border-color: var(--blood); background: var(--mine) }
+.tc .tc-head { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--tap); padding: var(--space-1) var(--space-3); border: 0; background: none; text-align: left }
+.tc-n { flex: none; display: grid; place-items: center; min-width: 28px; height: 28px; border: 1px solid var(--seam-2); border-radius: var(--round); font: 400 var(--size-4)/1 var(--pixel, var(--font-head)); font-variant-numeric: tabular-nums }
 .tc-title { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-hair) }
-.tc-title b { font-size: var(--size-4); font-weight: 600; line-height: 1.3 }
+.tc-title b { font-size: var(--size-3); font-weight: 600; line-height: 1.3 }
 .tc-title small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 .tc-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: 0 var(--space-3) var(--space-2); font-size: var(--size-3) }

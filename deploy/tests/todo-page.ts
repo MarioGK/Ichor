@@ -387,11 +387,12 @@ const quests: Quest[] = [q11, q12, q13]
   need(renderToStaticMarkup(createElement(TodoWakeLine, { m: mWake, todos: [wakeTodo], projects: [project], quests, guest: true })) === "", "TodoWakeLine hidden for guest")
 }
 
-// --- 6. Stylesheet link & dark-only / no-gold checks ---
+// --- 6. Deferred stylesheet & dark-only / no-gold checks ---
 
 {
-  const html = readFileSync(join(REPO, "src/web/index.html"), "utf8")
-  need(html.includes('href="./todo.css"'), "index.html must link ./todo.css")
+  const page = readFileSync(join(REPO, "src/web/todo.tsx"), "utf8")
+  need(page.includes('import todoCss from "./todo.css"') && page.includes('injectStyleOnce("todo", todoCss)'),
+    "The To-do module must load its own stylesheet when opened")
   const css = readFileSync(join(REPO, "src/web/todo.css"), "utf8")
   need(!/--gold|--ask/.test(css), "src/web/todo.css must not use gold (--gold/--ask)")
   need(!/prefers-color-scheme:\s*light|data-theme=["']?light/.test(css), "src/web/todo.css must stay dark-only")

@@ -18,12 +18,13 @@
 }
 
 .gl-kicker {
+  font-family: var(--pixel);
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  font-size: var(--size-1);
-  font-weight: 780;
-  letter-spacing: 0.08em;
+  font-size: var(--size-3);
+  font-weight: 650;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--gold);
 }

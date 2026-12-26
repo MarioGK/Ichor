@@ -31,7 +31,7 @@
 
 .jf-victory-hero {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
   contain: layout style;
 }
@@ -72,10 +72,10 @@
 }
 
 .jf-v-title {
+  font-family: var(--pixel);
   font-size: var(--size-5);
-  font-weight: 780;
-  line-height: 1.18;
-  letter-spacing: -0.02em;
+  font-weight: 600;
+  line-height: 1.25;
   color: var(--text);
   overflow-wrap: anywhere;
   outline: none;
@@ -87,9 +87,9 @@
 }
 
 .jf-v-new {
-  font-size: var(--size-4);
+  font-size: var(--size-3);
   line-height: 1.42;
-  color: var(--text);
+  color: var(--text-2);
   overflow-wrap: anywhere;
 }
 
@@ -283,6 +283,7 @@
 }
 
 .jf-headline {
+  font-family: var(--pixel);
   font-size: var(--size-5);
   font-weight: 760;
   line-height: 1.22;

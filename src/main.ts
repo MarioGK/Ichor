@@ -82,6 +82,7 @@ const lazyChunks = new Map<string, string>()
 const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/realm-v1.webp", { body: Bun.file(new URL("./web/atlas/realm.webp", import.meta.url)), cache: "public, max-age=31536000, immutable" })
+files.set("/party-v1.png", { body: Bun.file(new URL("./web/atlas/party-journey.png", import.meta.url)), cache: "public, max-age=31536000, immutable" })
 files.set("/weather-v1.webp", { body: Bun.file(new URL("./web/atlas/weather.webp", import.meta.url)), cache: "public, max-age=31536000, immutable" })
 files.set("/voice-worklet.js", { body: Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), cache: "no-cache" })
 files.set("/sw.js", { body: new Blob([serviceWorkerSource()], { type: "text/javascript;charset=utf-8" }), cache: "no-cache" })

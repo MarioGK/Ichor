@@ -20,7 +20,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 50px;
+  min-height: var(--tap);
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--seam);
   background: var(--plate);
@@ -40,9 +40,7 @@
 }
 
 .nw-title {
-  font-size: var(--size-3);
-  font-weight: 740;
-  letter-spacing: 0.01em;
+  font: 600 var(--size-4)/1.2 var(--pixel);
   color: var(--text);
   margin: 0;
   white-space: nowrap;
@@ -94,11 +92,11 @@
 .nw-row-main {
   flex: 1;
   min-width: 0;
-  min-height: 48px;
+  min-height: var(--tap);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -233,7 +231,7 @@
   }
 
   .nw-head {
-    min-height: 48px;
+    min-height: var(--tap);
     padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2);
   }
 

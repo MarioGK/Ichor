@@ -10,15 +10,23 @@
 .gask {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
   overflow-wrap: anywhere;
 }
 
-.gask[data-compact="true"] {
-  gap: var(--space-2);
+.gask.gk-plate {
+  container: question / inline-size;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+}
+
+.gask.gk-plate[data-tone="you"] {
+  border-color: var(--seam-2);
+  border-left: 3px solid var(--gold);
+  background: color-mix(in srgb, var(--gold-soft) 48%, var(--plate));
 }
 
 .gask-head {
@@ -26,7 +34,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-half) var(--space-2);
   min-width: 0;
 }
 
@@ -51,7 +59,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
   max-width: 100%;
 }
@@ -106,14 +114,15 @@
 .gask-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .gask-text {
   margin: 0;
-  font-size: var(--size-4);
-  line-height: 1.48;
+  font-size: var(--size-3);
+  font-weight: 560;
+  line-height: 1.4;
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -126,7 +135,7 @@
   list-style: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -168,7 +177,8 @@
   height: auto;
   min-height: var(--tap);
   max-width: 100%;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--size-2);
   white-space: normal;
   text-align: left;
   justify-content: flex-start;
@@ -230,15 +240,15 @@
 .gask-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
   padding-top: var(--space-1);
   border-top: 1px solid var(--seam);
 }
 
 .gask-field-label {
-  font-size: var(--size-2);
-  font-weight: 640;
+  font-size: var(--size-1);
+  font-weight: 520;
   color: var(--dim);
 }
 
@@ -246,8 +256,8 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  min-height: 48px;
-  padding: var(--space-3) var(--space-3);
+  min-height: var(--tap);
+  padding: var(--space-2);
   box-sizing: border-box;
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
@@ -348,13 +358,47 @@
   overflow-wrap: anywhere;
 }
 
-/* Container spacing on narrow phones so choices stack cleanly and never clip */
-@media (max-width: 520px) {
-  .gask-choices {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .gask-choice.gk-btn {
-    width: 100%;
-  }
+.gask-form > label {
+  color: var(--text-2);
+  font-weight: 650;
 }
+
+.gask-form textarea {
+  field-sizing: content;
+  max-height: 10lh;
+}
+
+.gask-form > .gask-actions .gk-btn {
+  font-size: var(--size-2);
+  padding-inline: var(--space-2);
+}
+
+/* Fit the submit action beside the draft only where both stay easy to read. */
+@container question (min-width: 300px) {
+  .gask-form { grid-template-columns: minmax(0, 1fr) auto; }
+  .gask-form > .gask-field-label { grid-column: 1 / -1; }
+  .gask-form > .gask-actions { align-self: end; }
+}
+
+@container question (max-width: 440px) {
+  .gask-choice.gk-btn { flex: 1 0 auto; justify-content: center; text-align: center; }
+}
+
+@container question (max-width: 299px) {
+  .gask-form > .gask-actions .gk-btn { width: 100%; }
+}
+
+/* Shared by the plan in Inbox and God questions in Inbox and Atlas. */
+.ib-context > summary::-webkit-details-marker { display: none; }
+.ib-context > summary {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  list-style: none;
+  min-height: var(--tap);
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: var(--size-2);
+  font-weight: 620;
+}
+.ib-context:not([open]) > summary .icon { transform: rotate(-90deg); }

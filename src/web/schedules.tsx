@@ -204,18 +204,6 @@ export function SchedulesPage() {
           ]} />
         {filter === "attention" && !attentionCount && <p className="dim" role="status">No schedules need attention.</p>}
         {filter === "paused" && !pausedCount && <p className="dim" role="status">No paused schedules.</p>}
-        <section className="sched-sec" aria-label="Built-in schedules"
-          hidden={!cards.some(c => show(c.attention, c.schedule.on))}>
-          <div className="sched-cards">
-            {cards.map(({ meta, schedule, status, runs, attention }) => (
-              <ScheduleCard key={meta.id} meta={meta} schedule={schedule} status={status} runs={runs}
-                projectById={projectById} activeProjects={activeProjects}
-                ownServers={meta.id === "threads" ? ownServers : undefined}
-                connected={connected} hidden={!show(attention, schedule.on)} />
-            ))}
-          </div>
-        </section>
-
         {openSuggestions.length > 0 && (
           <section className="sched-sec" aria-label="Proposals from care" hidden={filter !== "all"}>
             <div className="sched-sec-head">
@@ -240,6 +228,18 @@ export function SchedulesPage() {
             </div>
           </section>
         )}
+
+        <section className="sched-sec" aria-label="Built-in schedules"
+          hidden={!cards.some(c => show(c.attention, c.schedule.on))}>
+          <div className="sched-cards">
+            {cards.map(({ meta, schedule, status, runs, attention }) => (
+              <ScheduleCard key={meta.id} meta={meta} schedule={schedule} status={status} runs={runs}
+                projectById={projectById} activeProjects={activeProjects}
+                ownServers={meta.id === "threads" ? ownServers : undefined}
+                connected={connected} hidden={!show(attention, schedule.on)} />
+            ))}
+          </div>
+        </section>
 
         <section className="sched-sec" aria-label="Your routines"
           hidden={filter !== "all" && !habitGroups.some(g => g.list.some(h => show(habitAttention(h), h.on && !g.project?.archived)))}>

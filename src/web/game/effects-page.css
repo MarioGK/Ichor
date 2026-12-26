@@ -19,18 +19,18 @@
 .fx-set { display: grid; gap: var(--space-3) }
 .fx-set button { min-height: 44px }
 
-.fx-lists { display: grid; gap: var(--space-5); align-content: start }
-.fx-lists h2 { margin: 0 0 6px; font-size: var(--size-4); font-weight: 600 }
+.fx-lists { display: grid; gap: var(--space-3); align-content: start }
+.fx-lists h2 { margin: 0 0 var(--space-1); font: 400 var(--size-4)/1.35 var(--pixel, var(--font-head)) }
 .fx-lists li { display: grid }
 .fx-lists .dim { font-size: var(--size-3); margin-bottom: var(--space-2) }
 .fx-lists ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1) }
-.fx-row { width: 100%; min-height: 60px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); text-align: left; background: var(--plate); border: 1px solid var(--seam); color: var(--text); white-space: normal; border-radius: 0 }
-.fx-row[data-on] { border-color: var(--blood-bright, var(--blood)) }
+.fx-row { width: 100%; min-height: var(--tap); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); text-align: left; background: var(--plate); border: 1px solid var(--seam); color: var(--text); white-space: normal; border-radius: 0 }
+.fx-row[data-on] { border-color: var(--blood); background: var(--mine); box-shadow: inset 3px 0 var(--bright) }
 .fx-words { display: grid; gap: var(--space-hair); min-width: 0; font-size: var(--size-3); line-height: 1.35; overflow-wrap: anywhere }
 .fx-words small, .fx-count small { font-size: var(--size-2); color: var(--dim) }
 .fx-words .fx-why { color: var(--text) }
 .fx-count { text-align: right; font-size: var(--size-2); color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap }
-.fx-count b { font-size: var(--size-5); color: var(--text) }
+.fx-count b { font: 400 var(--size-4)/1.35 var(--pixel, var(--font-head)); color: var(--text) }
 .fx-count small { display: block }
 .fx-play { justify-self: center; color: var(--text) }
 

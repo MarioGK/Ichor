@@ -1,0 +1,76 @@
+.atlas-journeys {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.atlas-journey {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 40px;
+  height: 32px;
+  offset-rotate: 0deg;
+  offset-anchor: 50% 84%;
+  transition: offset-distance calc(var(--map-journey) / 16) ease-in-out;
+}
+.atlas-journey[data-west] { transform: scaleX(-1); }
+.atlas-traveler {
+  display: block;
+  flex: none;
+  overflow: hidden;
+  width: 32px;
+  height: 32px;
+}
+.atlas-journey .atlas-traveler {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+}
+.atlas-journey .atlas-traveler:only-child { right: 10%; }
+.atlas-journey .atlas-traveler + .atlas-traveler {
+  right: 45%;
+  bottom: 4%;
+  width: 26px;
+  height: 26px;
+}
+.atlas-traveler i {
+  display: block;
+  width: 1200%;
+  height: 100%;
+  background: url("/party-v1.png") no-repeat;
+  background-size: 100% 1200%;
+  image-rendering: pixelated;
+  --pose: -33.333333%;
+  transform: translateX(var(--pose));
+}
+.atlas-journey[data-active] [data-role="builder"] i { --pose: -66.666667%; }
+.atlas-journey[data-active] [data-role="angel"] i { --pose: 0%; }
+.atlas-journey[data-active] i {
+  animation: partyFrames calc(var(--map-journey) / 8) steps(4) infinite;
+}
+.atlas-journey[data-active] .atlas-traveler + .atlas-traveler i {
+  animation-duration: calc(var(--map-journey) / 14);
+}
+.atlas-journey[data-walking] .atlas-traveler i {
+  --pose: 0%;
+  animation: partyFrames calc(var(--map-journey) / 24) steps(4) infinite;
+}
+@keyframes partyFrames {
+  to { transform: translateX(calc(var(--pose) - 33.333333%)); }
+}
+.atlas-journey[data-held],
+.atlas-journeys[data-strength="none"] .atlas-journey,
+.atlas[data-hidden] .atlas-journey,
+:root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-journey {
+  transition: none;
+}
+.atlas-journeys[data-strength="none"] .atlas-traveler i,
+.atlas[data-hidden] .atlas-traveler i,
+:root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-traveler i {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .atlas-journey { transition: none; }
+  :root:not([data-motion="anyway"]) .atlas-journey .atlas-traveler i { animation: none; }
+}

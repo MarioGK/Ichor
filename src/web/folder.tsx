@@ -433,6 +433,7 @@ function FileRow({ file, projects, showDescription }: {
   return <li>
     <a className="folder-row" href={folderHref(file.path)}>
       <div className="folder-row-head">
+        <Icon name="file" size={16} />
         <b>{meta.title}</b>
         {file.pending && <span className="folder-pill">Waiting</span>}
         {file.at ? <time dateTime={new Date(file.at).toISOString()}>{short(file.at)}</time> : null}

@@ -20,10 +20,10 @@ No file names, branches, "merge", "helper check" above the details. Short senten
 
 ## Look
 
-War Table is the one look. Use `var(--…)` from `src/web/design/tokens.css` for every shared value. Keep sharp edges, straight seams and single-colour sigils. No emoji or decorative gradients.
+The Blood Atlas palette and pixel art carry through every page. Use `var(--…)` from `src/web/design/tokens.css` for every shared value. Keep sharp edges, straight seams and single-colour sigils. No emoji or decorative gradients.
 
 - Put the page on `--ground`, panels on `--plate`, grouped controls on `--plate-2` and pressed controls on `--raise`. Use `--seam` between rows and `--seam-2` around controls. Use `--round` for corners.
-- Use `--text` for the main line, `--text-2` for supporting words and `--dim` for metadata. Use `--font-head` for headings and buttons, `--font-body` for reading and fields, and `--mono` for code and IDs. Keep numbers tabular. Use `--size-1` and `--size-2` for labels, `--size-3` for compact rows, `--size-4` for reading and as the minimum for fields, and `--size-5` and `--size-6` for titles.
+- Use `--text` for the main line, `--text-2` for supporting words and `--dim` for metadata. Use the locally bundled `--pixel` for short display titles and map names, `--font-head` for buttons and longer headings, `--font-body` for reading and fields, and `--mono` for code and IDs. Keep numbers tabular. Use `--size-1` and `--size-2` for labels, `--size-3` for compact rows, `--size-4` for reading and as the minimum for fields, and `--size-5` and `--size-6` for titles.
 - **Gold means only what waits for the owner.** Use `--gold` or `--ask` on `--gold-soft`, with `--gold-border`. A solid gold button takes `--gold-ink`. Work waiting in a queue takes `--wait`.
 - Running work takes `--blood-bright` on `--blood-soft`. Reserve `--live` for thin lines and bars, never behind text. Use `--text` on solid `--blood` buttons. Faults take `--bad-bright`, delivered results take `--done-ink`, and ordinary status takes `--calm`. Pair each with its matching `-soft` background and `-border` edge.
 - Use `--space-1` through `--space-6` for gaps and padding, from related labels to separate sections. Use `--space-half` and `--space-hair` for fine spacing inside compact indicators. Keep phone targets at least `--tap` high. Use `--move-fast` for tap feedback and `--move` for entrances. Use the shared status timings such as `--pulse`, `--spin` and `--highlight` for longer signals. Reduced motion shows the final state immediately.

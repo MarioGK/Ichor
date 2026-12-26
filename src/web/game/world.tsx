@@ -1,11 +1,11 @@
 /**
  * World: the map of all Gods.
- * Each God stands as a Citadel on an engraved atlas ground (stage by delivered count,
+ * Each God stands as a Citadel on a pixel landscape (stage by delivered count,
  * cracked when stuck, night-lit windows when agents are at work).
  * "Since you left" sits on top when quests went live; needs stand next as compact rows where ONLY the action button is gold;
  * active agents form a quiet strip of beings.
  */
-import { useEffect, useMemo, useState } from "react"
+import { memo, useEffect, useMemo, useState } from "react"
 import type { Need } from "../../needs.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { isOwner } from "../../rights.ts"
@@ -30,7 +30,9 @@ import {
 import { angelWords, SinceYouLeft } from "./news.tsx"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { type SigilTone } from "./sigil/icons.ts"
-import { citadel, mapGround, type CitadelStage, type CitadelState } from "./sigil/world.ts"
+import type { CitadelStage } from "./sigil/world.ts"
+import { pixelFort } from "../atlas/pixel-fort.ts"
+import { PixelTerrain } from "../atlas/pixel-terrain.tsx"
 import "./world.css"
 
 export { angelWords }
@@ -65,6 +67,21 @@ export function citadelStageFor(deliveredCount: number): CitadelStage {
   if (deliveredCount >= 1) return 2
   return 1
 }
+
+/** Small keeps grow through five levels, then become the three largest citadels. */
+export const GodFort = memo(function GodFort({ id, stage, working, damaged, needs, size }: {
+  id: string
+  stage: CitadelStage
+  working: boolean
+  damaged: boolean
+  needs: boolean
+  size?: number
+}) {
+  const capital = stage > 5
+  const svg = pixelFort(capital ? -1 : hashStr(id) % 10, capital ? stage - 3 : stage,
+    needs ? "you" : working ? "run" : "calm", false, damaged)
+  return <SvgArt svg={svg} size={size} />
+})
 
 export function ArtIcon({ name, size = 16, tone }: { name: AnyUiIconName; size?: number; tone?: SigilTone }) {
   const autoTone = useArtTone()
@@ -190,7 +207,7 @@ export function executeQuestMove(move: Move, quest: QuestGlance, live: State, on
 }
 
 // ==========================================================================
-// 2. WORLD MAP PAGE — Citadels on Engraved Ground
+// 2. WORLD MAP PAGE — Citadels on the landscape
 // ==========================================================================
 
 export type WorldProps = {
@@ -271,6 +288,17 @@ export function World({
   }, [autoRedirectSingle, guest, gods, onOpenGod])
 
   const questById = useMemo(() => new Map(live.quest.map(q => [q.id, q])), [live.quest])
+  const settlements = useMemo(() => {
+    const towns = new Map<string, { live: number; stuck: boolean }>()
+    for (const q of live.quest) {
+      if (q.state !== "delivered" && q.state !== "stuck") continue
+      const town = towns.get(q.project) ?? { live: 0, stuck: false }
+      if (q.state === "delivered") town.live++
+      else town.stuck = true
+      towns.set(q.project, town)
+    }
+    return towns
+  }, [live.quest])
   const projectById = useMemo(() => new Map(activeProjects.map(p => [p.id, p])), [activeProjects])
 
   const allYou = useMemo<WorldNeedRow[]>(() => {
@@ -491,7 +519,7 @@ export function World({
           </section>
         )}
 
-        {/* 2. THE WORLD MAP — Citadels on engraved atlas ground */}
+        {/* 2. THE WORLD MAP — Citadels on the landscape */}
         <section className="wd-sec" aria-label="World map of Gods">
           <div className="wd-sec-head">
             <span className="wd-sec-label">
@@ -503,20 +531,17 @@ export function World({
 
           <div className="wd-map">
             <div className="wd-map-ground" aria-hidden="true">
-              <div><SvgArt svg={mapGround("grid", { tone })} /></div>
-              <div><SvgArt svg={mapGround("rings", { tone })} /></div>
-              <div><SvgArt svg={mapGround("veins", { tone })} /></div>
+              <PixelTerrain width={520} height={240} seed="home" />
             </div>
 
             <div className="wd-citadels">
               {gods.map(g => {
                 const pc = allCounts.forProject(g.id)
-                const godQuests = live.quest.filter(q => q.project === g.id)
-                const deliveredCount = godQuests.filter(q => q.state === "delivered").length
-                const hasStuck = godQuests.some(q => q.state === "stuck")
+                const town = settlements.get(g.id)
+                const deliveredCount = town?.live ?? 0
+                const hasStuck = !!town?.stuck
                 const isWorking = pc.running > 0 || pc.agentsCount > 0
                 const stage = citadelStageFor(deliveredCount)
-                const cState: CitadelState = hasStuck ? "cracked" : isWorking ? "night" : "whole"
                 const needsCount = pc.needsYou
                 return (
                   <button
@@ -532,9 +557,7 @@ export function World({
                     }}
                   >
                     <div className="wd-citadel-art">
-                      <div
-                        style={{ width: "100%", height: "100%" }}
-                        aria-hidden="true"><SvgArt svg={citadel(stage, cState, { tone })} /></div>
+                      <GodFort id={g.id} stage={stage} working={isWorking} damaged={hasStuck} needs={needsCount > 0} />
                       {needsCount > 0 ? (
                         <span className="wd-place-badge" data-tone="you" aria-label={needsLabel(needsCount)}>
                           <CountUp value={needsCount} />
@@ -545,12 +568,14 @@ export function World({
                         </span>
                       ) : null}
                     </div>
-                    <span className="wd-place-name">{g.name}</span>
-                    <span className="wd-place-line">{g.line}</span>
-                    <span className="wd-place-meta">
-                      {isWorking && <span className="wd-live-spark" aria-hidden="true" />}
-                      <span><CountUp value={deliveredCount} /> live</span>
-                      {pc.agentsCount > 0 && <span>· {agentsLabel(pc.agentsCount)}</span>}
+                    <span className="wd-placard">
+                      <span className="wd-place-name">{g.name}</span>
+                      <span className="wd-place-line">{g.line}</span>
+                      <span className="wd-place-meta">
+                        {isWorking && <span className="wd-live-spark" aria-hidden="true" />}
+                        <span><CountUp value={deliveredCount} /> live</span>
+                        {pc.agentsCount > 0 && <span>· {agentsLabel(pc.agentsCount)}</span>}
+                      </span>
                     </span>
                   </button>
                 )

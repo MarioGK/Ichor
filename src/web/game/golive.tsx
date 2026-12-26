@@ -18,6 +18,10 @@ import { noticeOf } from "../../notice.ts"
 import type { Quest, TouchArea } from "../../types.ts"
 import { Button, Glyph, Plate, Tabs } from "./kit.tsx"
 import type { Move } from "./types.ts"
+import goliveCss from "./golive.css" with { type: "text" }
+import { injectStyleOnce } from "../style-once.ts"
+
+injectStyleOnce("golive", goliveCss)
 
 const AREA_ORDER: readonly TouchArea[] = ["payments", "taxes", "signin", "data"]
 

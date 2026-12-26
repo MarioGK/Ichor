@@ -22,6 +22,7 @@ import { QuestionCard } from "../question.tsx"
 import { TakeBack } from "../takeback.tsx"
 import type { Move, QuestGlance, Tone } from "../types.ts"
 import { angelWords, normProse, type QuestTab } from "./helpers.ts"
+import { QuestJourney } from "./journey.tsx"
 import { QuestOrders } from "./orders.tsx"
 import { PartsMap } from "./parts-map.tsx"
 import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
@@ -48,6 +49,7 @@ export function QuestActiveView({
   glance,
   status,
   stepList,
+  milestones,
   questEta,
   devChips,
   isFirst,
@@ -126,6 +128,7 @@ export function QuestActiveView({
   glance: QuestGlance
   status: Status
   stepList: QuestStep[]
+  milestones: ReactNode
   questEta?: QuestEta
   devChips: readonly DevChip[]
   isFirst: boolean
@@ -254,9 +257,7 @@ export function QuestActiveView({
               return <p className="gq-why-banner" data-tone={effectiveTone} data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined} {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}>{whyText}</p>
             })()}
             {questEta && (!isGoLive || questEta.known) && <EtaLine eta={questEta} large />}
-            <div className="gq-vein" data-tone={effectiveTone} data-way="" role="progressbar" aria-label="Quest progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(glance.progress * 100)}>
-              <span className="gq-vein-fill" style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, glance.progress))})` }} />
-            </div>
+            <QuestJourney steps={stepList} progress={glance.progress} live={!!project?.live} />
           </Plate>
 
           <div className="gq-board" data-has-battle={hasBattlefield || undefined}>
@@ -314,6 +315,7 @@ export function QuestActiveView({
                 {(canAct || additions.length > 0) && <QuestOrders {...ordersProps} shown={!narrow} />}
                 {q.state !== "asking" && planSection}
                 {askedSection}
+                {!narrow && milestones}
               </div>
             </div>
 
@@ -356,6 +358,7 @@ export function QuestActiveView({
 
             <div className="gq-mobile-only gq-col-stack">
               {q.state !== "asking" && planSection}
+              {narrow && milestones}
               {askedSection}
               {devDetailsSection}
             </div>

@@ -1,6 +1,6 @@
 .qf-page { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--ground); color: var(--text) }
-.qf-head { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: 54px; padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-4) var(--space-1); border-bottom: 1px solid var(--seam) }
-.qf-head h1 { flex: 1; min-width: 0; font-size: var(--size-5); font-weight: 740; letter-spacing: -.015em }
+.qf-head { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: 54px; background: var(--plate); padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-4) var(--space-1); border-bottom: 1px solid var(--seam) }
+.qf-head h1 { flex: 1; min-width: 0; font: 600 var(--size-4)/1.25 var(--pixel) }
 .qf-menu { display: none }
 .qf-tab { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--space-1); color: var(--dim); font-size: var(--size-3); white-space: nowrap }
 .qf-tab:hover { color: var(--text) }
@@ -25,9 +25,10 @@
 .qf-over { overflow-y: auto; position: absolute; inset: 0; display: grid; align-content: start; justify-items: start; gap: var(--space-3); padding: var(--space-4) }
 .qf-over > :last-child:not(button) { width: 100%; max-width: 640px }
 .qf-over button { min-height: 44px }
-.qf-left { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: var(--space-4); width: 100%; max-width: 560px; padding: var(--space-4) var(--space-4) var(--space-5) }
-.qf-left section { display: grid; gap: var(--space-2) }
-.qf-left h2 { font-size: var(--size-3); font-weight: 600 }
+.qf-left { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-2); width: 100%; max-width: 1200px; margin-inline: auto; padding: var(--space-3) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom)) }
+.qf-left > p { grid-column: 1 / -1 }
+.qf-left section { display: grid; align-content: start; gap: var(--space-2); padding: var(--space-3); background: var(--plate); border: 1px solid var(--seam); overflow-wrap: anywhere }
+.qf-left h2 { font: 600 var(--size-3)/1.4 var(--mono); border-bottom: 1px solid var(--seam); padding-bottom: var(--space-1) }
 .qf-left button { justify-self: start; min-height: 44px }
 .qf-row { display: grid; gap: var(--space-1) }
 .qf-row small, .qf-dim { color: var(--dim); font-size: var(--size-2); font-variant-numeric: tabular-nums }

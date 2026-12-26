@@ -293,6 +293,14 @@ try {
     ichor!.ts.docs<{ id: string; project?: string; text?: string; media?: string[] }>("message")
       .filter(m => m.project === projectId)
 
+  // The stream can show an optimistic send before its attachments reach storage.
+  const delivered = async (text: string) => {
+    const matches = () => queryMessages("p1").filter(m => m.text === text)
+    const end = Date.now() + 10_000
+    while (!matches().length && Date.now() < end) await Bun.sleep(50)
+    return matches()
+  }
+
   const queryMediaById = (id: string) =>
     ichor!.ts.get<{ id: string; name: string; type: string; size: number; kind?: string }>("media", id)
 
@@ -364,7 +372,7 @@ try {
     { timeout: 10_000, label: "dropped folder message arrived in chat" },
   )
 
-  const dropMsg = queryMessages("p1").find(m => m.text === "Dropped folder and loose file")
+  const [dropMsg] = await delivered("Dropped folder and loose file")
   check(!!dropMsg && (dropMsg.media?.length ?? 0) === 2, `Expected message with 2 attachments, got ${JSON.stringify(dropMsg)}`)
   const dropMediaDocs = (dropMsg!.media ?? []).map(id => queryMediaById(id)).filter((x): x is NonNullable<typeof x> => !!x)
   const serverZipDoc = dropMediaDocs.find(m => m.name === "release-kit.zip")
@@ -404,7 +412,7 @@ try {
     `document.querySelectorAll('.tray li').length === 0 && (document.querySelector('.gchat-stream')?.textContent || '').includes('Picked folder via button')`,
     { timeout: 10_000, label: "picked folder message arrived" },
   )
-  const pickMsg = queryMessages("p1").find(m => m.text === "Picked folder via button")
+  const [pickMsg] = await delivered("Picked folder via button")
   check(!!pickMsg && pickMsg.media?.length === 1, `Expected picked message with 1 zip, got ${JSON.stringify(pickMsg)}`)
   const pickedZipBytes = (await fetchMediaBytes(page, pickMsg!.media![0]!)).bytes
   const pickedEntries = readStoredZip(pickedZipBytes)
@@ -511,7 +519,7 @@ try {
     `document.querySelectorAll('.tray li').length === 0 && (document.querySelector('.gchat-stream')?.textContent || '').includes('Wait for zip then send once')`,
     { timeout: 12_000, label: "queued message sent after zip finished" },
   )
-  const sentWaitMsgs = queryMessages("p1").filter(m => m.text === "Wait for zip then send once")
+  const sentWaitMsgs = await delivered("Wait for zip then send once")
   check(sentWaitMsgs.length === 1 && sentWaitMsgs[0]!.media?.length === 1, `Expected message sent once with 1 zip, got ${JSON.stringify(sentWaitMsgs)}`)
   const waitedEntries = readStoredZip((await fetchMediaBytes(page, sentWaitMsgs[0]!.media![0]!)).bytes)
   check(dec.decode(waitedEntries.get("sub/item.txt")!) === "SLOW-PACK-CONTENT-303", "Waited zip content mismatch")
@@ -525,7 +533,8 @@ try {
     `window.__zipHit > 0 && document.querySelectorAll('.tray li.chip[data-state="packing"]').length === 1`,
     { timeout: 10_000, label: "slow-pack held before workspace switch" },
   )
-  await page.goto(`${ichor.url}/#w/p2/chat`)
+  // Navigate inside the running chat. Reloading the page destroys the in-flight zip and its gate.
+  await page.eval(`location.hash = "#w/p2/chat"`)
   await page.waitFor(`location.pathname === '/citadel/chat' && document.querySelectorAll('.tray li.chip').length === 0`, {
     timeout: 8_000,
     label: "switched to p2 with empty tray",
@@ -536,7 +545,7 @@ try {
     label: "zip finished and saved into p1 box while viewing p2",
   })
   check(await page.eval<number>(`document.querySelectorAll('.tray li.chip').length`) === 0, "p2 tray should remain empty when p1 zip finishes")
-  await page.goto(`${ichor.url}/#w/p1/chat`)
+  await page.eval(`location.hash = "#w/p1/chat"`)
   await page.waitFor(
     `location.pathname === '/forge/chat' && [...document.querySelectorAll('.tray li.chip[data-state="ready"] b')].some(b => b.textContent === 'slow-pack.zip')`,
     { timeout: 8_000, label: "slow-pack.zip visible in p1 box upon return" },
@@ -590,7 +599,7 @@ try {
       lines,
       taValue: ta.value,
       taVisible: taR.height >= 40 && taR.top >= 0 && taR.bottom <= window.innerHeight + 2,
-      noOverlap: noteR.top >= taR.bottom - 1,
+      noOverlap: noteR.bottom <= taR.top + 1,
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
     };
   })()`)

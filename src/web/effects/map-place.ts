@@ -111,6 +111,8 @@ function cardMasks(card: Element, clip: DOMRect, masks: DOMRect[]) {
   ]) {
     if (cover.width && cover.height) masks.push(cover)
   }
+  // Leave the same five-pixel clearance on both sides that mapWords uses.
+  return Math.max(1, Math.floor((copy?.left ?? r.right) - r.left - 10))
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
@@ -193,14 +195,26 @@ export function mapPlace(detail: MomentDetail): Place | null {
         if (frame && list && reducedMotion()) {
           const back = visibleBox(root.querySelector(".atlas-city-back"))?.visible
           if (back && back.bottom <= clip.top) {
+            // The city title and counts can share World's row in the compact header.
+            for (const label of root.querySelectorAll(".atlas-city-head > :not(.atlas-city-back)")) {
+              masks.push(label.getBoundingClientRect())
+            }
             const left = Math.max(clip.left, back.right)
             frame.wordsClip = new DOMRect(left, back.top, Math.max(0, clip.right - left), back.height)
           }
         }
         return frame
       }
-      if (list) cardMasks(el, clip, masks)
-      return { rect, visible, clip, masks }
+      const frame: Frame = { rect, visible, clip, masks }
+      if (list) frame.wordsWidth = cardMasks(el, clip, masks)
+      if (world && detail.name === "delivered" && art.classList.contains("atlas-city-frame")) {
+        const home = world.querySelector(".atlas-citadel-frame")?.getBoundingClientRect()
+        if (home?.width && home.height) {
+          const x = home.left + home.width / 2, y = home.top + home.height / 2
+          if (x >= clip.left && x <= clip.right && y >= clip.top && y <= clip.bottom) frame.citadel = [x, y]
+        }
+      }
+      return frame
     },
   }
 }

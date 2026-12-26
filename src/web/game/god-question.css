@@ -1,12 +1,3 @@
-.ib-message { min-width: 0; overflow-wrap: anywhere; }
+.ib-message { min-width: 0; overflow-wrap: anywhere; font-size: var(--size-3); }
 .ib-message pre { white-space: pre-wrap; }
 .ib-message a { display: inline-block; min-height: var(--tap); max-width: 100%; align-content: center; }
-
-.ib-message .ib-context > summary {
-  min-height: var(--tap);
-  align-content: center;
-  cursor: pointer;
-  color: var(--text-2);
-  font-size: var(--size-2);
-  font-weight: 620;
-}

@@ -15,9 +15,8 @@
 }
 
 .add-field-head > label {
-  font-size: var(--size-2);
-  font-weight: 600;
-  color: var(--dim);
+  font: 600 var(--size-3)/1.25 var(--pixel);
+  color: var(--text-2);
 }
 
 .add-input-wrap {
@@ -53,8 +52,8 @@
 .add-card {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  gap: var(--space-2);
+  padding: var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate-2);
@@ -62,12 +61,14 @@
 }
 
 .add-card-found {
-  border-color: color-mix(in srgb, var(--done) 42%, var(--seam));
+  border-left: 3px solid var(--done);
+  background: var(--done-soft);
 }
 
 .add-card-found[data-warning],
 .add-card-fault {
-  border-color: color-mix(in srgb, var(--ask) 55%, var(--seam));
+  border-left: 3px solid var(--ask);
+  background: var(--gold-soft);
 }
 
 .add-logo-slot {
@@ -182,7 +183,7 @@
 .add-repo[data-active] {
   background: var(--raise);
   border-color: var(--seam-2);
-  box-shadow: inset 3px 0 0 var(--blood);
+  box-shadow: inset 3px 0 0 var(--bright);
 }
 
 .add-repo-main {
@@ -195,8 +196,7 @@
 }
 
 .add-repo-name {
-  font-size: var(--size-3);
-  font-weight: 550;
+  font: 550 var(--size-2)/1.4 var(--mono);
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -208,7 +208,7 @@
   color: var(--dim);
   background: var(--plate);
   border: 1px solid var(--seam);
-  border-radius: 99px;
+  border-radius: var(--round);
   padding: var(--space-hair) var(--space-2);
   line-height: 1.45;
 }
@@ -271,7 +271,7 @@
 .add-more-title {
   flex: none;
   white-space: nowrap;
-  font-weight: 600;
+  font: 600 var(--size-3)/1.25 var(--pixel);
 }
 
 .add-more-summary {

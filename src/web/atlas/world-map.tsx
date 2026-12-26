@@ -1,4 +1,4 @@
-/** Calm Blood Atlas world map: citadel in the middle, cities around it, one static road to each, and thumb controls. */
+/** Pixel Atlas with live parties, growing settlements and thumb controls. */
 import {
   memo,
   useCallback,
@@ -15,10 +15,13 @@ import {
 import type { Project } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
 import { Button } from "../game/kit.tsx"
+import type { RealmStyle } from "./growth.ts"
+import { PixelTerrain } from "./pixel-terrain.tsx"
+import { Journeys } from "./party-journey.tsx"
 import { Weather } from "./weather.tsx"
 import { AtlasParticles } from "./particles.tsx"
 import { landmarkLayout } from "./landmarks.ts"
-import { stronghold } from "../game/sigil/stronghold.ts"
+import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
 import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
 import {
@@ -59,7 +62,8 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
       width={width}
       height={height}
     >
-      <g className="atlas-roads">
+      <g className="atlas-roads" shapeRendering="crispEdges">
+        {orderedRoads.map(r => <path key={r.id} className="atlas-road-bed" d={r.d} />)}
         {orderedRoads.map(r => (
           <path
             key={r.id}
@@ -89,16 +93,19 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, border } = item
   const buildingSrc = useMemo(
-    () => svgUrl(stronghold(city.slot, city.stage, city.tone, false, false, art.y < 0)),
-    [city.slot, city.stage, city.tone, art.y],
+    () => svgUrl(pixelFort(city.slot, city.stage, city.tone)),
+    [city.slot, city.stage, city.tone],
   )
   const glowSrc = useMemo(
-    () => (city.tone === "run" ? svgUrl(stronghold(city.slot, city.stage, city.tone, true, false, art.y < 0)) : undefined),
-    [city.slot, city.stage, city.tone, art.y],
+    () => (city.tone === "run" ? svgUrl(pixelFort(city.slot, city.stage, city.tone, true)) : undefined),
+    [city.slot, city.stage, city.tone],
   )
 
   const words = placeWords(city).trim()
   const ariaLabel = words ? `${city.name}. ${words}` : `${city.name}.`
+  const journey = city.party
+    ? `${city.party.hero}, quest ${city.party.n}, ${Math.round(city.party.progress * 100)}% complete.`
+    : undefined
 
   return (
     <li className="atlas-city-item">
@@ -114,6 +121,8 @@ const CityCard = memo(function CityCard({
         data-members={city.quests.join(" ")}
         data-leaders={city.leaders.join(" ")}
         aria-label={ariaLabel + " Level " + city.stage + "."}
+        aria-description={journey}
+        title={journey}
         style={{ ...boxStyle(box), borderWidth: `${border}px` }}
         onClick={e => {
           e.stopPropagation()
@@ -156,6 +165,7 @@ const CityCard = memo(function CityCard({
 
 export type WorldViewProps = {
   project: Project
+  realmStyle?: RealmStyle
   world: WorldModel
   layout: WorldLayout
   selectedId: string | null
@@ -174,6 +184,7 @@ export type WorldViewProps = {
 /** Pure world map view (props in, no live store) so tests render it directly with renderToStaticMarkup. */
 export const WorldView = memo(function WorldView({
   project,
+  realmStyle,
   world,
   layout,
   selectedId,
@@ -190,8 +201,6 @@ export const WorldView = memo(function WorldView({
 }: WorldViewProps) {
   const cityById = useMemo(() => new Map(world.cities.map(c => [c.id, c])), [world.cities])
 
-  const paintWidth = Math.max(layout.width, (layout.height + CONTROLS_H) * 16 / 9)
-  const running = world.cities.reduce((sum, city) => sum + city.running, world.citadel.running)
   const noCities = world.cities.length === 0
   const hasQuests =
     world.citadel.running > 0
@@ -225,12 +234,11 @@ export const WorldView = memo(function WorldView({
     <section className="atlas-map" aria-label={`${project.name} map`} data-size={layout.size}>
       <style>{css}</style>
       <div ref={stageRef} className="atlas-stage">
-        <div ref={layerRef} className="atlas-world" style={worldStyle}
+        <div ref={layerRef} className="atlas-world" style={{ ...worldStyle, "--atlas-controls-height": `${CONTROLS_H}px` } as CSSProperties}
           data-labels={JSON.stringify([layout.citadel, ...layout.cities].map(({ box, body }) =>
             [box.x + body.x, box.y + body.y, body.w, body.h]))}>
-          <img className="atlas-realm" src="/realm-v1.webp" width="1344" height="756" alt="" draggable={false}
-            style={{ width: paintWidth }} />
-          <Weather width={paintWidth} running={running} />
+          <PixelTerrain className="atlas-realm" realmStyle={realmStyle} width={layout.width} height={layout.height + CONTROLS_H} seed={project.id} />
+          <Weather width={layout.width} />
           <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} />
 
           <Citadel
@@ -257,6 +265,7 @@ export const WorldView = memo(function WorldView({
               )
             })}
           </ul>
+          <Journeys key={`journeys-${project.id}`} world={world} layout={layout} inactive={!!project.archived} />
           <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
         </div>
 
@@ -310,6 +319,7 @@ export const WorldView = memo(function WorldView({
 
 export type WorldMapProps = {
   project: Project
+  realmStyle?: RealmStyle
   world: WorldModel
   selectedId: string | null
   announcement: string
@@ -331,7 +341,7 @@ function worldKey(w: WorldModel): string {
   ]
   for (const city of w.cities) {
     parts.push(
-      `T:${city.id}|${city.name}|${city.slot}|${city.tone}|${city.running}|${city.waiting}|${city.needs}|${city.delivered}|${city.stage}|${city.eta ?? ""}`,
+      `T:${city.id}|${city.name}|${city.slot}|${city.tone}|${city.running}|${city.waiting}|${city.needs}|${city.delivered}|${city.stage}|${city.eta ?? ""}|${city.party?.hero ?? ""}|${city.party?.n ?? ""}`,
     )
   }
   return parts.join("\n")
@@ -339,6 +349,7 @@ function worldKey(w: WorldModel): string {
 
 export const WorldMap = memo(function WorldMap({
   project,
+  realmStyle,
   world,
   selectedId,
   announcement,
@@ -446,6 +457,7 @@ export const WorldMap = memo(function WorldMap({
     >
       <WorldView
         project={project}
+        realmStyle={realmStyle}
         world={world}
         layout={layout}
         selectedId={selectedId}

@@ -73,6 +73,8 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     const bq = isQuestion(b) ? 0 : 1
     return aq - bq || a.at - b.at || entry(a).localeCompare(entry(b))
   })
+  const questions = needs.filter(isQuestion).length
+  const decisions = needs.length - questions
   const index = focus ? ordered.findIndex(n => entry(n) === focus || n.key === focus) : -1
   if (index > 0) ordered.unshift(...ordered.splice(index, 1))
   const runAct = act ?? (() => false)
@@ -163,7 +165,10 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     <div className="ib-body">
       <header className="ib-head">
         <h1 tabIndex={-1}>Inbox <span aria-live="polite">{needs.length}</span></h1>
-        <p>Every question that waits for your answer.</p>
+        {needs.length > 0 && <p className="ib-counts">
+          {questions} {questions === 1 ? "question" : "questions"} · {decisions} {decisions === 1 ? "decision" : "decisions"}
+        </p>}
+        <p className="ib-description">Every question that waits for your answer.</p>
       </header>
       {!connected && <p role="status">Offline. Answers wait for the connection.</p>}
       {focus && index < 0 && <p role="status">That question is already answered.</p>}

@@ -318,6 +318,14 @@ export const TrophyHallView = memo(function TrophyHallView({
 
   const activeCampaign = campaign === "all" || campaigns.some(([c]) => c === campaign) ? campaign : "all"
   const activeMonth = month === "all" || months.some(([m]) => m === month) ? month : "all"
+  const campaignItems = [
+    { id: "all", label: `All (${allRelics.length})` },
+    ...campaigns.map(([id, count]) => ({ id, label: `${id} (${count})` })),
+  ]
+  function chooseCampaign(id: string) {
+    setCampaign(id)
+    setShown(INITIAL_SHELF_SHOWN)
+  }
 
   const filtered = useMemo(
     () =>
@@ -424,12 +432,23 @@ export const TrophyHallView = memo(function TrophyHallView({
         {allRelics.length > 0 && (campaigns.length > 1 || months.length > 1) && (
           <div className="gt-filter-line">
             {campaigns.length > 1 && (
-              <Tabs className="gt-camp-pills" label="Filter relics by campaign" value={activeCampaign}
-                items={[
-                  { id: "all", label: `All (${allRelics.length})` },
-                  ...campaigns.map(([id, count]) => ({ id, label: `${id} (${count})` })),
-                ]}
-                onChange={id => { setCampaign(id); setShown(INITIAL_SHELF_SHOWN) }} />
+              <>
+                <Tabs className="gt-camp-pills" label="Filter relics by campaign" value={activeCampaign}
+                  items={campaignItems} onChange={chooseCampaign} />
+                <select
+                  className="gt-camp-select"
+                  aria-label="Filter relics by campaign"
+                  value={activeCampaign}
+                  onChange={e => {
+                    feel("switch")
+                    chooseCampaign(e.target.value)
+                  }}
+                >
+                  {campaignItems.map(({ id, label }) => (
+                    <option key={id} value={id}>{id === "all" ? "All campaigns" : label}</option>
+                  ))}
+                </select>
+              </>
             )}
 
             {months.length > 1 && (

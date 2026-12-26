@@ -24,9 +24,9 @@ import { projectSummary, useRailOrder } from "../order.ts"
 import { scheduleStatus } from "../schedule-status.ts"
 import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
-import { SigilFrame, Tag } from "./kit.tsx"
+import { Tag } from "./kit.tsx"
 import { SearchTrigger } from "./search.tsx"
-import { ArtIcon, godSigilNumber } from "./world.tsx"
+import { ArtIcon, citadelStageFor, GodFort } from "./world.tsx"
 import "./menu.css"
 
 /** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
@@ -63,11 +63,18 @@ function Wordmark() {
   )
 }
 
-function GodPicture({ p, active, surface }: { p: Project; active: boolean; surface: "ground" | "raise" }) {
+function GodPicture({ p, active, surface, quests, needs }: {
+  p: Project
+  active: boolean
+  surface: "ground" | "raise"
+  quests: State["quest"]
+  needs: boolean
+}) {
   if (p.logo?.show?.id) {
     return <WorkspaceLogo projectId={p.id} logoId={p.logo.show.id} size={36} surface={surface} />
   }
-  return <SigilFrame sigil={godSigilNumber(p.id)} kind="workspace" tone={active ? "run" : "calm"} size={36} active={active} />
+  const stage = citadelStageFor(quests.filter(q => q.state === "delivered").length)
+  return <GodFort id={p.id} stage={stage} damaged={quests.some(q => q.state === "stuck")} working={active} needs={needs} size={36} />
 }
 
 // ==========================================================================
@@ -256,7 +263,7 @@ function MenuView({
                         nav(godAt(p.id))
                       }}
                     >
-                      <GodPicture p={p} active={isRunning} surface={isSelected ? "raise" : "ground"} />
+                      <GodPicture p={p} quests={s.quests} needs={ask > 0} active={isRunning} surface={isSelected ? "raise" : "ground"} />
                       <span className="mn-row-body">
                         <span className="mn-row-top">
                           <span className="mn-row-name">{p.name}</span>

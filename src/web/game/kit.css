@@ -1,4 +1,4 @@
-/* War Table. Tones set the seam, surface, lettering and narrow status bar. */
+/* Blood Atlas. Tones set the seam, surface, lettering and narrow status bar. */
 [data-tone="calm"], [data-tone="wait"] {
   --gk-accent: var(--silver);
   --gk-accent-text: var(--text-2);
@@ -67,9 +67,12 @@
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
-.gk-btn, .gk-tab, .gk-tag, .gk-section-head, .gk-you-head, .gk-first-mark, .gk-stat-name {
-  text-transform: uppercase;
-  letter-spacing: .04em;
+.gk-btn, .gk-tab, .gk-tag, .gk-field > label, .gk-stat-name, .gk-done-toggle {
+  font-weight: 580;
+}
+.gk-section-head, .gk-sheet-title, .gk-empty-head {
+  font-family: var(--pixel);
+  font-weight: 600;
 }
 .gk-btn-label, .gk-tag-text, .gk-now-who-name, .gk-stat-name, .gk-tab > span {
   min-width: 0;
@@ -100,7 +103,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   position: relative;
   min-width: 0;
   max-width: 100%;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--gk-border);
   background: var(--plate);
   color: var(--text);
@@ -151,6 +154,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 .gk-btn[data-kind="main"], .gk-btn[data-armed="true"] {
   background: var(--blood);
   border-color: var(--live);
+  box-shadow: inset 0 1px var(--live), inset 0 -2px var(--blood-deep);
   color: var(--text);
 }
 .gk-btn[data-kind="main"] img.gk-art-img { filter: brightness(0) invert(1) }
@@ -241,7 +245,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 }
 .gk-meter[data-size="sm"] :is(.gk-meter-track, .gk-meter-segs) { height: calc(var(--space-1) + 2px) }
 .gk-meter-fill, .gk-meter-active, .gk-meter-repair { position: absolute; inset: 0; transform-origin: left center }
-.gk-meter-fill { transition: transform var(--move) }
+.gk-meter-fill { transition: transform var(--move); mask-image: repeating-linear-gradient(90deg, currentColor 0 9px, transparent 9px 10px) }
 .gk-meter-segs { display: flex; gap: 2px }
 .gk-meter-seg { flex: 1; background: var(--seam) }
 .gk-meter-fill, .gk-meter-seg[data-s="done"] { background: var(--gk-accent, var(--silver)) }
@@ -266,7 +270,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   color: var(--text-2);
 }
 .gk-tab:hover:not(:disabled), .gk-tab[aria-selected="true"] { color: var(--text); background: var(--raise) }
-.gk-tab[aria-selected="true"] { box-shadow: inset 0 2px var(--gk-accent) }
+.gk-tab[aria-selected="true"] { background: var(--blood-soft); box-shadow: inset 0 -2px var(--live) }
 .gk-tab-count { background: var(--raise); color: var(--text); flex: none }
 
 .gk-tip-wrap { display: inline-flex; align-items: center; min-width: 0; max-width: 100% }

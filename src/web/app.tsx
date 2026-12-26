@@ -28,6 +28,12 @@ import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type 
 import { device, godAt } from "./device.ts"
 import { IchorRouter, where } from "./where.ts"
 import "./worker.ts"
+import pixelFont from "./design/pixelify-sans.woff2" with { type: "file" }
+
+// Keep the font independently cacheable. Bun inlines small font URLs in CSS.
+if (typeof FontFace !== "undefined") {
+  document.fonts.add(new FontFace("Pixelify Sans", `url("${pixelFont}")`, { weight: "600", display: "swap" }))
+}
 
 // Remember where the person came from before opening a quest page, per workspace.
 const lastViews = new Map<string, string>()
@@ -124,10 +130,24 @@ const renderChatOrEmpty = ({ projects, route, guest, project }: PageContext): Re
     ? <Chat key={project.id} project={project} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
     : <main className="center">{guest ? <NoGod /> : <Welcome archived={projects.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
 
+// A phone menu occupies the whole screen. Opening that link on desktop (or
+// widening the window) leaves room alongside the rail for the workspace list.
+function MenuOverview() {
+  const wide = useMemo(() => matchMedia("(min-width: 760px)"), [])
+  const [shown, setShown] = useState(wide.matches)
+  useEffect(() => {
+    const sync = () => setShown(wide.matches)
+    wide.addEventListener("change", sync)
+    sync()
+    return () => wide.removeEventListener("change", sync)
+  }, [wide])
+  return shown ? <main className="center"><World autoRedirectSingle={false} /></main> : null
+}
+
 const renderHomeOrAtlas = (ctx: PageContext): ReactNode =>
   ctx.page === "world" ? <main><World /></main>
     : ctx.showAtlas && ctx.project ? <AtlasHost key={ctx.project.id} project={ctx.project} load={loadAtlas} />
-    : ctx.atlas ? null
+    : ctx.atlas ? <MenuOverview />
     : renderChatOrEmpty(ctx)
 
 const renderAgent = ({ route, place, agentBackTo, agentBackLabel }: PageContext): ReactNode => {

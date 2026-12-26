@@ -55,6 +55,7 @@ export { GoLiveCard } from "./golive.tsx"
 import { Button, Empty, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
 import { questNotes } from "./notes.tsx"
 import { useJumpSeq } from "./search.tsx"
+import { RecentMilestones } from "./quest/journey.tsx"
 import { QuestActiveView } from "./quest/active.tsx"
 import {
   angelWords,
@@ -368,6 +369,10 @@ export function QuestPageView({
     )
   }
 
+  const milestones = !guest && !timeline.legacy && timeline.items.length > 1
+    ? <RecentMilestones items={timeline.items} start={q.at} />
+    : null
+
   if (isLive) {
     return (
       <QuestVictoryView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
@@ -377,7 +382,7 @@ export function QuestPageView({
         clockNow={clockNow} place={place} scope={scope} questSelfHref={questSelfHref} connected={connected} wrong={wrong}
         goneCite={goneCite} onClearGoneCite={() => setGoneCite(undefined)} activeCiteJump={activeCiteJump} reportLookup={reportLookup}
         reportFolds={reportFolds} onRetryReport={() => { setReportLookup(undefined); if (activeCiteJump) setActiveCiteJump({ ...activeCiteJump }) }}
-        additions={additions} victoryMoreOpen={victoryMoreOpen} onToggleVictoryMore={toggleVictoryMore}
+        additions={additions} milestones={milestones} victoryMoreOpen={victoryMoreOpen} onToggleVictoryMore={toggleVictoryMore}
         selectedTaskId={selectedTaskId} onSelectTask={selectTask} planSection={planSection} askedSection={askedSection}
         proofSection={proofSection} pastQuestions={pastQuestions} devChips={devChips} stepList={stepList} questEta={questEta}
         devDetailsSection={devDetailsSection} taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer}
@@ -389,7 +394,7 @@ export function QuestPageView({
     <QuestActiveView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
       tabsBar={tabsBar} q={q} qBase={qBase} tasks={tasks} allQuests={allQuests} hero={hero} project={project} laterQuest={laterQuest}
       scopeName={scopeName} backLabel={backLabel} backShort={backShort} effectiveTone={effectiveTone} glance={glance} status={status}
-      stepList={stepList} questEta={questEta} devChips={devChips} isFirst={isFirst} isMovedUp={isMovedUp} isGoLive={isGoLive}
+      milestones={milestones} stepList={stepList} questEta={questEta} devChips={devChips} isFirst={isFirst} isMovedUp={isMovedUp} isGoLive={isGoLive}
       goLiveMoves={goLiveMoves} showGenericYou={showGenericYou} showFight={showFight} showStandaloneShots={showStandaloneShots}
       looseShots={looseShots} openQuestions={openQuestions} pastQuestions={pastQuestions} questSelfHref={questSelfHref}
       locked={locked} guest={guest} canAct={canAct} narrow={narrow} connected={connected} wrong={wrong} citeDisabled={citeDisabled}

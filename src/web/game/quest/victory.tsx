@@ -16,6 +16,7 @@ import { Button, Glyph, KeysHelp, Plate, Tag, TipAnnouncer, ToastStack } from ".
 import { QuestionCard } from "../question.tsx"
 import { TakeBack } from "../takeback.tsx"
 import type { QuestTab } from "./helpers.ts"
+import { QuestJourney } from "./journey.tsx"
 import { PartsMap } from "./parts-map.tsx"
 import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
@@ -66,6 +67,7 @@ export function QuestVictoryView({
   pastQuestions,
   devChips,
   stepList,
+  milestones,
   questEta,
   devDetailsSection,
   taskCounts,
@@ -122,6 +124,7 @@ export function QuestVictoryView({
   pastQuestions: NonNullable<Quest["questions"]>
   devChips: readonly DevChip[]
   stepList: QuestStep[]
+  milestones: ReactNode
   questEta?: QuestEta
   devDetailsSection: ReactNode
   taskCounts?: Readonly<Record<number, TaskChangeCount>>
@@ -222,6 +225,7 @@ export function QuestVictoryView({
             />
           )}
 
+          {!q.report && <QuestJourney steps={stepList} progress={1} live={!!project?.live} />}
           <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
 
           {/* Victory mode returns early without QuestOrders, so additions render once here. */}
@@ -233,6 +237,8 @@ export function QuestVictoryView({
               <span className="gk-btn-label">Plan in the folder</span>
             </a>
           )}
+
+          {!victoryMoreOpen && milestones}
 
           {/* Everything else cleanly folded */}
           <details

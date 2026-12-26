@@ -70,16 +70,8 @@ function paletteFor(theme: BeingTheme, state: BeingState, finish: FinishKind, le
   }
 }
 
-export function renderSculpt(
-  spec: Pick<BeingSpec, "id" | "finish">,
-  sc: Sculpt,
-  level = 1,
-  state: BeingState = "working",
-  options: BeingOptions = {},
-): string {
-  const theme = options.theme ?? "dark"
-  const pal = paletteFor(theme, state, spec.finish, level)
-
+/** The same mask, including its milestone upgrades, is used by both renderers. */
+export function sculptPlanes(sc: Sculpt, level: number, state: BeingState) {
   const steps = level >= 20 ? 3 : level >= 10 ? 2 : level >= 5 ? 1 : 0
   let lo = ""
   let mid = ""
@@ -108,6 +100,20 @@ export function renderSculpt(
   const fullEye = state === "won" ? sc.wonEye : sc.eye + eyeAdd
   const fullSpark = state === "won" ? "" : sc.spark + sparkAdd
 
+  return [fullLo, fullMid, fullHi, fullRed, fullVoids, fullEye, fullSpark] as const
+}
+
+export function renderSculpt(
+  spec: Pick<BeingSpec, "id" | "finish">,
+  sc: Sculpt,
+  level = 1,
+  state: BeingState = "working",
+  options: BeingOptions = {},
+): string {
+  const theme = options.theme ?? "dark"
+  const pal = paletteFor(theme, state, spec.finish, level)
+
+  const [fullLo, fullMid, fullHi, fullRed, fullVoids, fullEye, fullSpark] = sculptPlanes(sc, level, state)
   const sizeAttr = options.size ? ` width="${options.size}" height="${options.size}"` : ""
   const titleEl = options.title ? `<title>${options.title}</title>` : ""
 

@@ -37,6 +37,7 @@
 }
 
 .tb-title {
+  font-family: var(--pixel);
   margin: 0;
   font-size: var(--size-4);
   font-weight: 700;

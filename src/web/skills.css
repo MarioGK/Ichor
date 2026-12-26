@@ -15,11 +15,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-height: 54px;
   max-height: 64px;
-  padding: var(--space-2) var(--space-4);
+  padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-4) var(--space-1);
   border-bottom: 1px solid var(--seam);
+  background: var(--plate);
 }
 
 .sk-head-left {
@@ -30,10 +31,8 @@
 }
 
 .sk-head-title {
-  font-size: var(--size-5);
-  font-weight: 740;
-  letter-spacing: -0.015em;
   white-space: nowrap;
+  font: 600 var(--size-4)/1.25 var(--pixel);
 }
 
 .sk-back-phone {
@@ -51,14 +50,14 @@
   margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .sk-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -144,8 +143,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) var(--space-2);
-  font-size: var(--size-3);
+  gap: var(--space-half) var(--space-1);
+  font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
   padding-bottom: var(--space-2);
@@ -155,6 +154,7 @@
 .sk-line strong {
   color: var(--text);
   font-weight: 660;
+  font-family: var(--mono);
 }
 
 .sk-line-you {
@@ -202,11 +202,8 @@
 }
 
 .sk-sec-head h2 {
-  font-size: var(--size-3);
-  font-weight: 740;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text);
+  font: 600 var(--size-4)/1.25 var(--pixel);
 }
 
 .sk-waiting-sec .sk-sec-head h2 {
@@ -273,7 +270,7 @@
   align-items: baseline;
   gap: var(--space-2);
   border-bottom: 1px solid var(--seam);
-  padding-bottom: var(--space-2);
+  padding-bottom: var(--space-1);
 }
 
 .sk-group-head h3 {
@@ -286,26 +283,28 @@
   font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
 }
 
 /* --- Waiting cards (top, gold accent) --- */
 
 .sk-waiting-list {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
   gap: var(--space-2);
   min-width: 0;
+  align-items: start;
 }
 
 .sk-waiting-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--gold-border);
   border-left: 3px solid var(--gold);
   border-radius: var(--round);
-  background: var(--gold-soft);
+  background: color-mix(in srgb, var(--gold-soft) 45%, var(--plate));
   min-width: 0;
 }
 
@@ -403,7 +402,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam);
   border-radius: var(--round);
   background: var(--plate);
@@ -434,17 +433,18 @@
 
 .sk-card-title h3,
 .sk-card-title strong {
-  font-size: var(--size-4);
+  font-size: var(--size-3);
   font-weight: 680;
   color: var(--text);
   overflow-wrap: anywhere;
+  font-family: var(--mono);
 }
 
 .sk-tag {
   flex: none;
   font-size: var(--size-1);
   font-weight: 660;
-  padding: var(--space-half) var(--space-2);
+  padding: var(--space-hair) var(--space-1);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--raise);
@@ -465,9 +465,9 @@
 }
 
 .sk-desc {
-  font-size: var(--size-3);
+  font-size: var(--size-2);
   line-height: 1.42;
-  color: var(--dim);
+  color: var(--text-2);
   overflow-wrap: anywhere;
 }
 
@@ -751,6 +751,7 @@
   display: block;
   font-size: var(--size-2);
   color: var(--text);
+  font-family: var(--mono);
 }
 
 .sk-th-sub {
@@ -761,7 +762,7 @@
 }
 
 .sk-table tbody td {
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--seam);
   vertical-align: top;
 }
@@ -798,7 +799,7 @@
 @media (max-width: 759px) {
   .sk-head {
     max-height: none;
-    padding: var(--space-2) var(--space-3);
+    padding-inline: var(--space-2);
   }
 
   .sk-back-phone {
@@ -812,11 +813,6 @@
   .sk-search {
     max-width: none;
     flex-basis: 100%;
-  }
-
-  .sk-card,
-  .sk-waiting-card {
-    padding: var(--space-3);
   }
 
   .sk-fold {

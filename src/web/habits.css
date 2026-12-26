@@ -17,6 +17,10 @@
   align-items: center;
 }
 
+.routine-form {
+  gap: var(--space-2);
+}
+
 .routine-form label :is(input, select) {
   min-width: 0;
   max-width: 100%;
@@ -26,6 +30,7 @@
 
 .routine-form .two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
 }
 
 @media (max-width: 420px) {

@@ -176,6 +176,8 @@ export type Place = {
     visible: DOMRect
     clip: DOMRect
     wordsClip?: DOMRect
+    wordsWidth?: number
+    citadel?: Point
     edge?: "top" | "right" | "bottom" | "left"
     masks: DOMRect[]
   } | null

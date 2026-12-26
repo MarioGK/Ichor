@@ -10,9 +10,9 @@
   .app:is([data-page=settings], [data-page=setup]) > .mn-rail { display: none }
 }
 .st-body { flex: 1; min-height: 0; display: flex }
-.st-side { flex: none; width: 272px; min-height: 0; padding: var(--space-3) var(--space-2) var(--space-4); border-right: 1px solid var(--seam); display: flex; flex-direction: column; gap: var(--space-3) }
-.st-main { min-width: 0; padding: var(--space-4) var(--space-5) calc(var(--space-6) + var(--space-2)) }
-.st-lead { color: var(--dim); font-size: var(--size-4); margin-bottom: 14px; overflow-wrap: anywhere }
+.st-side { flex: none; width: 252px; min-height: 0; padding: var(--space-2); border-right: 1px solid var(--seam); display: flex; flex-direction: column; gap: var(--space-2) }
+.st-main { min-width: 0; padding: var(--space-3) var(--space-4) calc(var(--space-6) + var(--space-2)) }
+.st-lead { color: var(--text-2); font-size: var(--size-3); margin-bottom: var(--space-2); overflow-wrap: anywhere }
 
 .st-side-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain }
 .st-search { position: relative; background: var(--ground); flex: none; display: flex; align-items: center }
@@ -24,14 +24,17 @@
 .st-groups { display: grid; gap: var(--space-2) }
 .st-group { min-width: 0; border: 1px solid transparent; border-radius: var(--round) }
 .st-group[data-open] { background: var(--plate); border-color: var(--seam) }
-.st-group ul { padding: 0 var(--space-2) var(--space-2); display: grid; gap: var(--space-half) }
-.st-whose, .st-tab { display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: var(--space-2); text-decoration: none; border-radius: var(--round); min-width: 0 }
+.st-group ul { padding: 0; display: grid }
+.st-group li + li, .st-group[data-open] > ul { border-top: 1px solid var(--seam) }
+.st-whose, .st-tab { display: flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: var(--space-1) var(--space-2); text-decoration: none; border-radius: var(--round); min-width: 0 }
 .st-whose > span:not(.logo-tile, .sigil, .st-all), .st-tab > span:last-child { display: grid; flex: 1; min-width: 0 }
 .st-whose b, .st-tab b { font-weight: 600; font-size: var(--size-3); line-height: 1.3; overflow-wrap: anywhere }
 .st-whose small, .st-tab small { overflow-wrap: anywhere; line-height: 1.35 }
 .st-whose .icon { rotate: -90deg; color: var(--dim) }
 .st-whose:hover, .st-tab:hover { background: var(--raise) }
-.st-tab[aria-current] { background: var(--raise); box-shadow: inset 2px 0 var(--text) }
+.st-tab[aria-current], .st-row[data-marked] { background: var(--mine); box-shadow: inset 3px 0 var(--bright) }
+.st-tab[aria-current] b { color: var(--bright) }
+.st-group[data-open] > .st-whose { background: var(--plate-2) }
 
 .st-hits { display: grid; gap: var(--space-1) }
 .st-hit { display: grid; gap: var(--space-half); padding: var(--space-2) var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--plate); text-decoration: none; min-width: 0; overflow-wrap: anywhere }
@@ -42,20 +45,22 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-none { padding: var(--space-2) }
 
 /* Columns fill the whole width, and no section is cut in two. */
-.st-grid { columns: 400px 3; column-gap: var(--space-4) }
-.st-section { break-inside: avoid; display: grid; grid-template-columns: minmax(0, 1fr); margin-bottom: var(--space-4) }
+.st-grid { columns: 380px 3; column-gap: var(--space-3) }
+.st-section { break-inside: avoid; display: grid; grid-template-columns: minmax(0, 1fr); margin-bottom: var(--space-3) }
 .st-section[data-wide] { column-span: all }
-.st-section > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-half) var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--seam) }
-.st-section > header h2 { font-size: var(--size-4) }
-.st-section > :not(header, .st-row, .gk-plate-tick) { margin: var(--space-3) var(--space-4) }
+.st-section > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-half) var(--space-3); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--seam); background: var(--plate-2); overflow-wrap: anywhere }
+.st-page .who h1, .st-section > header h2 { font: 400 var(--size-4)/1.35 var(--pixel, var(--font-head)) }
+.st-main[data-tab="live"] .st-grid { columns: auto; max-width: 600px }
+.st-main[data-tab="live"] header small { font-family: var(--mono); color: var(--text-2) }
+.st-section > :not(header, .st-row, .gk-plate-tick) { margin: var(--space-2) var(--space-3) }
 
-.st-row { padding: var(--space-2) var(--space-4) var(--space-3); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
+.st-row { padding: 0 var(--space-3) var(--space-2); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
 .st-row + .st-row { border-top: 1px solid var(--seam) }
-.st-row[data-marked] { background: var(--raise); box-shadow: inset 2px 0 var(--text); transition: background var(--move) }
-.st-head { display: flex; align-items: center; min-height: 44px; padding-block: var(--space-1); min-width: 0 }
-.st-head > label, .st-head > h3 { font-size: var(--size-4); font-weight: 600; line-height: 1.3; min-width: 0 }
+.st-row[data-marked] { transition: background var(--move) }
+.st-head { display: flex; align-items: center; min-height: var(--tap); min-width: 0 }
+.st-head > label, .st-head > h3 { font-size: var(--size-3); font-weight: 600; line-height: 1.3; min-width: 0 }
 .st-head .gk-tip-btn { padding: 0; border: 0 }
-.st-q { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--seam-2); border-radius: 50%; font-size: var(--size-1); font-weight: 700; line-height: 1 }
+.st-q { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--seam-2); border-radius: var(--round); font-size: var(--size-1); font-weight: 700; line-height: 1 }
 .st-said { margin-left: auto; display: flex; align-items: center; font-size: var(--size-2); color: var(--text); text-align: right }
 .st-undo { flex: none }
 .st-undo:not(.gk-btn) { min-width: 44px; min-height: 44px; padding: 0 var(--space-2); background: none; border: 0; color: var(--text); font-size: var(--size-2); text-decoration: underline; text-decoration-color: var(--blood); text-underline-offset: 3px }
@@ -64,8 +69,8 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-switch { flex: none; margin-left: var(--space-2); min-width: 44px; min-height: 44px; justify-content: flex-end; position: relative }
 .st-switch input::before { content: ""; position: absolute; inset: -11px -3px }
 .st-out { flex: none; margin-left: var(--space-2); font-variant-numeric: tabular-nums }
-.st-what { color: var(--dim); font-size: var(--size-3); line-height: 1.4; margin-top: -4px }
-.st-row > :nth-child(n + 3) { margin-top: 10px }
+.st-what { color: var(--text-2); font-size: var(--size-2); line-height: 1.4; margin-top: -4px }
+.st-row > :nth-child(n + 3) { margin-top: var(--space-2) }
 .st-row :is(input:not([type=checkbox], [type=radio], [type=range]), select, textarea) { min-height: 44px; border-radius: var(--round); background: var(--ground); border-color: var(--seam-2) }
 .st-row input[type=range] { min-height: 44px }
 .st-row .st-time { max-width: 180px }
@@ -77,7 +82,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-choice label { position: relative; display: grid; align-content: center; justify-items: center; text-align: center; min-height: 44px; padding: var(--space-2); border: 1px solid var(--seam-2); border-radius: var(--round); background: var(--ground); cursor: pointer; min-width: 0 }
 .st-choice :is([data-tall], [role=group]) label, .st-choice[data-tall] label, .st-choice[role=group] label { justify-items: start; text-align: left; padding: var(--space-2) var(--space-3) }
 .st-choice label:hover { background: var(--raise) }
-.st-choice label[data-on] { border-color: var(--blood); background: var(--mine) }
+.st-choice label[data-on] { border-color: var(--blood); background: var(--mine); box-shadow: inset 0 -2px var(--bright) }
 .st-choice label:has(:focus-visible) { outline: 2px solid var(--bright); outline-offset: 2px }
 .st-choice input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; cursor: pointer }
 .st-choice b { font-weight: 550; font-size: var(--size-3); display: flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100% }
@@ -105,25 +110,23 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-page .habit > .orders button { min-height: 44px; padding-inline: var(--space-3) }
 .st-page .habit-day { min-width: 0; padding: 0 } .st-page .icon-button { width: 44px; height: 44px } .st-page .habit-toggle { min-width: 44px; min-height: 44px; justify-content: flex-end }
 .st-main :is(button, .button, .boxed, .habit, .sample-plate, .logo-choice, .logo-choice-own, .joined input) { border-radius: var(--round) }
-.st-main .stack { margin-block: 0 } .st-row > .st-what + .stack { margin-top: 10px } .st-main .habit-form { margin-top: var(--space-1) }
+.st-main .stack { margin-block: 0 } .st-row > .st-what + .stack { margin-top: var(--space-2) } .st-main .habit-form { margin-top: var(--space-1) }
 @media (max-width: 999px) {
-  .st-side { width: 100%; border: 0; padding: var(--space-3) var(--space-3) var(--space-5) }
-  .st-group[data-open] { background: none; border-color: transparent }
+  .st-side { width: 100%; border: 0; padding: var(--space-2) var(--space-2) var(--space-5) }
   .st-group[data-open] > .st-whose { display: none }
-  .st-group[data-open] ul { padding: 0 }
-  .st-tab { min-height: 58px; padding: var(--space-2) var(--space-3); background: var(--plate); border: 1px solid var(--seam) }
-  .st-whose { min-height: 58px; border: 1px solid var(--seam) }
-  .st-tab b, .st-whose b { font-size: var(--size-4) } .st-tab small, .st-whose small { font-size: var(--size-2) }
+  .st-group[data-open] > ul { border-top: 0 }
+  .st-tab { padding-inline: var(--space-3) }
+  .st-whose { border: 1px solid var(--seam) }
+  .st-tab small, .st-whose small { font-size: var(--size-2) }
   .st-group[data-open] + .st-group::before { content: "Other settings"; display: block; padding: var(--space-3) var(--space-half) var(--space-2); font-size: var(--size-2); color: var(--dim) }
-  .st-main { padding: var(--space-3) var(--space-3) var(--space-6) }
-  .st-row { padding-inline: var(--space-3) } .st-section > header { padding-inline: var(--space-3) } .st-section > :not(header, .st-row, .gk-plate-tick) { margin-inline: 14px }
+  .st-main { padding: var(--space-2) var(--space-2) var(--space-6) }
 }
 @media (prefers-reduced-motion: reduce) { :root:not([data-motion="anyway"]) { .st-row[data-marked] { transition: none } .st-row[data-state=saving] .st-said > span { animation: none } } }
 
 /* The models bring fields of their own. */
 .st-main .ms-section { display: contents }
 .ms-tier + .ms-tier > .st-row { border-top: 1px solid var(--seam) }
-.st-section > .ms-tier { margin: 0 } .st-main .ms-section > .st-note { break-inside: avoid; margin-bottom: var(--space-4) }
+.st-section > .ms-tier { margin: 0 } .st-main .ms-section > .st-note { break-inside: avoid; margin-bottom: var(--space-3) }
 .ms-teach { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3) }
 .ms-teach > p { margin: 0; font-size: var(--size-3) }
 .ms-teach a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px }
@@ -145,7 +148,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-key { margin: 0 } .st-keyform { display: grid; gap: var(--space-2) } .st-keyform input { width: 100%; min-height: 44px; font-size: var(--size-4) }
 .st-sample { padding: var(--space-2) var(--space-3); border-left: 2px solid var(--seam-2) }
 
-.st-more { margin: 0 var(--space-2) var(--space-2); border-top: 1px solid var(--seam) }
+.st-more { margin: 0; border-top: 1px solid var(--seam) }
 .st-more > summary {
   display: flex;
   align-items: center;
@@ -164,7 +167,6 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-side .st-tab small { color: var(--text-2) }
 .st-side-scroll { scrollbar-gutter: stable }
 @media (max-width: 999px) {
-  .st-more { margin-inline: 0; margin-top: var(--space-2) }
   .st-side { padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom)) }
   .st-search input { font-size: var(--size-4) }
 }

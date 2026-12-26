@@ -17,6 +17,10 @@ import { historyNotes, questNotes, resolveNoteRoute, sortNotesNewestFirst } from
 import { clock, day, mark, over } from "../ui.tsx"
 import { BeingArt, pickBeingForLeader } from "./heroes.tsx"
 import { Button, SigilFrame, Tag, Tip } from "./kit.tsx"
+import notesCss from "./notes.css" with { type: "text" }
+import { injectStyleOnce } from "../style-once.ts"
+
+injectStyleOnce("notes", notesCss)
 
 export { historyNotes, questNotes, resolveNoteRoute, sortNotesNewestFirst }
 export const NOTES_PAGE = 20

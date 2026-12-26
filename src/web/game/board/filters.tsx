@@ -74,8 +74,6 @@ export function BoardCommandHead({
 }) {
   return (
     <header className="gb-head" aria-label="Board summary">
-      {owner && telemetry && <TelemetryLine telemetry={telemetry} historyBtn={historyBtn} />}
-
       <div className="gb-summary-row">
         <p className="gb-summary-line">{summaryLine}</p>
         {owner && telemetry && telemetry.issues.total > 0 && (
@@ -92,6 +90,8 @@ export function BoardCommandHead({
           </button>
         )}
       </div>
+
+      {owner && telemetry && <TelemetryLine telemetry={telemetry} historyBtn={historyBtn} />}
 
       <div className="gb-filter-bar">
         <div className="gb-state-tabs" role="group" aria-label="Filter by state">

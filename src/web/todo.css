@@ -5,7 +5,8 @@
 
 .todo-root {
   display: grid;
-  gap: var(--space-3);
+  container: todo / inline-size;
+  gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
   align-content: start;
@@ -26,12 +27,13 @@
 
 .todo-title {
   font-size: var(--size-4);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-family: var(--pixel);
+  font-weight: 600;
   color: var(--text);
 }
 
 .todo-counts {
+  font-family: var(--mono);
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -68,6 +70,15 @@
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* Keep the deadline alongside the entry on wide boards. */
+@container todo (min-width: 760px) {
+  .todo-form {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 40%);
+  }
+
+  .todo-form .todo-error { grid-column: 1 / -1 }
 }
 
 .todo-form-main {
@@ -162,7 +173,7 @@
 
 .todo-list {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-hair);
   min-width: 0;
 }
 
@@ -170,8 +181,8 @@
   display: grid;
   gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--seam);
+  padding: 0 var(--space-1);
+  border-bottom: 1px solid var(--seam);
   border-left: 2px solid var(--seam-2);
   border-radius: var(--round);
   background: var(--plate);
@@ -185,7 +196,7 @@
 
 .todo-row-main {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-1);
   min-width: 0;
 }
@@ -235,9 +246,9 @@
 .todo-body {
   flex: 1;
   min-width: 0;
-  padding: var(--space-2) var(--space-half);
+  padding: var(--space-1) var(--space-half);
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-half);
 }
 
 .todo-text {
@@ -287,6 +298,8 @@
 }
 
 .todo-when {
+  font-family: var(--mono);
+  font-size: var(--size-1);
   color: var(--silver);
 }
 
@@ -302,6 +315,15 @@
 .todo-link:focus-visible {
   color: var(--text);
   text-decoration-color: var(--blood-bright);
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .todo-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap);
+    font-size: var(--size-1);
+  }
 }
 
 /* Secondary actions behind "more" */
@@ -361,7 +383,13 @@
   transform: none;
 }
 
+.todo-done-label {
+  font-family: var(--pixel);
+  font-weight: 600;
+}
+
 .todo-done-count {
+  font-family: var(--mono);
   display: inline-grid;
   place-items: center;
   min-width: 20px;
@@ -378,7 +406,7 @@
 .todo-done-list {
   display: grid;
   gap: var(--space-1);
-  margin-top: 6px;
+  margin-top: var(--space-1);
   min-width: 0;
 }
 

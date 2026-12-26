@@ -1,8 +1,9 @@
 /**
- * Ichor Leader & Hero Beings — tiny lazy-loading entry point (~3.5 KB on first page).
+ * Ichor Leader & Hero Beings — lazy-loading entry point.
  * Only loads the pack chunk(s) for the beings actually shown on screen.
  */
 
+import { pixelBeing } from "./pixel-being.ts"
 import { renderSculpt, vacantBeingSvg } from "./render.ts"
 import type { BeingOptions, BeingPack, BeingSpec, BeingState, PackId, Sculpt } from "./types.ts"
 
@@ -140,7 +141,7 @@ export function getBeingSpec(input: string | number | BeingSpec): BeingSpec | un
 }
 
 /**
- * Pure synchronous SVG generator for any loaded being (<= 7 paths, <= 1.2 KB at Lv 1–5).
+ * Synchronous SVG generator for any loaded being.
  * Returns a tiny vacant mask if the being's pack has not been loaded yet; call `loadBeings()` first.
  */
 export function beingSvg(
@@ -153,5 +154,5 @@ export function beingSvg(
   const spec = typeof being === "object" ? being : SPEC_CACHE.get(id)
   const sc = SCULPT_CACHE.get(id)
   if (!spec || !sc) return vacantBeingSvg(id, options)
-  return renderSculpt(spec, sc, level, state, options)
+  return pixelBeing(spec, sc, BEING_IDS.indexOf(id), level, state, options) ?? renderSculpt(spec, sc, level, state, options)
 }

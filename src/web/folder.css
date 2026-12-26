@@ -14,7 +14,7 @@
   margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-3);
   padding-bottom: var(--space-5);
 }
 
@@ -24,7 +24,7 @@
 .folder-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -133,32 +133,32 @@
   align-items: baseline;
   gap: var(--space-2);
   border-bottom: 1px solid var(--seam);
-  padding-bottom: var(--space-2);
+  padding-bottom: var(--space-1);
 }
 
 .folder-group-head h2 {
-  font-size: var(--size-4);
-  font-weight: 650;
+  font: 600 var(--size-4)/1.25 var(--pixel);
 }
 
 .folder-group-head span {
   font-size: var(--size-2);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
 }
 
 .folder-rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .folder-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
-  padding: var(--space-3);
+  gap: var(--space-half);
+  padding: var(--space-2) var(--space-3);
   background: var(--plate);
   border: 1px solid var(--seam);
   border-radius: var(--round);
@@ -166,6 +166,8 @@
   color: inherit;
   min-width: 0;
   transition: border-color var(--move), background var(--move);
+  min-height: var(--tap);
+  align-content: center;
 }
 
 .folder-row:hover {
@@ -175,9 +177,14 @@
 
 .folder-row-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.folder-row-head .icon {
+  flex: none;
+  color: var(--text-2);
 }
 
 .folder-row-head b {
@@ -185,13 +192,15 @@
   font-weight: 620;
   overflow-wrap: anywhere;
   min-width: 0;
+  font-family: var(--mono);
+  flex: 1 1 12ch;
 }
 
 .folder-row-head time {
   margin-left: auto;
   flex: none;
   font-size: var(--size-1);
-  color: var(--dim);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -200,15 +209,15 @@
   flex: none;
   font-size: var(--size-1);
   font-weight: 600;
-  padding: var(--space-hair) var(--space-2);
-  border-radius: 99px;
+  padding: var(--space-hair) var(--space-1);
+  border-radius: var(--round);
   border: 1px solid color-mix(in srgb, var(--ask) 55%, var(--seam));
   color: var(--ask);
 }
 
 .folder-row-desc {
-  font-size: var(--size-3);
-  color: var(--text);
+  font-size: var(--size-2);
+  color: var(--text-2);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -379,7 +388,7 @@
 
 .folder-meter {
   height: 6px;
-  border-radius: var(--round);
+  border-radius: 0;
   background: var(--seam);
   overflow: hidden;
 }
@@ -409,7 +418,7 @@
 }
 
 .folder-editor-head h2 {
-  font-size: var(--size-4);
+  font: 600 var(--size-4)/1.25 var(--pixel);
 }
 
 .folder-editor label {
@@ -467,7 +476,7 @@
 .folder-hist-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .folder-hist-item {
@@ -480,6 +489,7 @@
 
 .folder-hist-item[data-open] {
   border-color: var(--seam-2);
+  box-shadow: inset 3px 0 var(--live);
 }
 
 .folder-hist-toggle {
@@ -492,8 +502,8 @@
   background: none;
   border: 0;
   border-radius: 0;
-  padding: var(--space-3);
-  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+  min-height: var(--tap);
   font-weight: 400;
 }
 
@@ -706,10 +716,6 @@
 
   .folder-hist-detail {
     padding: var(--space-3);
-  }
-
-  .folder-row {
-    padding: var(--space-2) var(--space-3);
   }
 
   .folder-row-head {

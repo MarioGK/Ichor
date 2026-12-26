@@ -460,8 +460,8 @@ export const QuestionCard = memo(function QuestionCard({
           <Glyph name={isOpen && owner ? "you" : isAnswered ? "check" : "info"} size={14} />
           <span>{headingWho}</span>
         </span>
+        {since && <span className="gask-since">{since}</span>}
         <div className="gask-head-right">
-          {since && <span className="gask-since">{since}</span>}
           {isAnswered && <Tag tone="calm" size="sm" shape="check">Answered</Tag>}
           {isClosed && <Tag tone="calm" size="sm" shape="none">Closed</Tag>}
           {safeHref ? (
@@ -674,7 +674,7 @@ export const QuestionCard = memo(function QuestionCard({
               aria-describedby={inputId + "-warning"}
               id={inputId}
               className="gask-input"
-              rows={2}
+              rows={1}
               maxLength={20_000}
               value={draft}
               disabled={!connected || archived || busy}

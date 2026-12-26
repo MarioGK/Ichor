@@ -16,7 +16,7 @@
   margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-2);
   padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom));
   min-width: 0;
   container-type: inline-size;
@@ -64,9 +64,9 @@
 }
 
 .ghist-hero-title {
-  font-size: var(--size-5);
-  font-weight: 740;
-  letter-spacing: -0.02em;
+  font-size: var(--size-4);
+  font-family: var(--pixel);
+  font-weight: 600;
   line-height: 1.24;
   overflow-wrap: anywhere;
   flex: 1 1 220px;
@@ -114,24 +114,23 @@
 .ghist-cockpit {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-2);
   min-width: 0;
 }
 
 @container (min-width: 880px) {
   .ghist-cockpit {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-5);
+    gap: var(--space-3);
   }
 }
 
 .ghist-panel {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
   align-content: start;
   min-width: 0;
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--seam);
+  padding-bottom: var(--space-2);
 }
 
 .ghist-panel-head {
@@ -139,14 +138,17 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
-  padding-bottom: var(--space-2);
+  padding: var(--space-2);
+  background: var(--plate);
+  border-left: 2px solid var(--blood);
   border-bottom: 1px solid var(--seam);
 }
 
-.ghist-panel-head h2 {
-  font-size: var(--size-4);
-  font-weight: 740;
-  letter-spacing: -0.01em;
+.ghist-panel-head h2,
+.ghist-quests-head h2 {
+  font-size: var(--size-3);
+  font-family: var(--pixel);
+  font-weight: 600;
 }
 
 .ghist-panel-sub {
@@ -157,6 +159,7 @@
 }
 
 .ghist-panel-meta {
+  font-family: var(--mono);
   font-size: var(--size-2);
   font-weight: 660;
   color: var(--dim);
@@ -223,6 +226,7 @@
 }
 
 .ghist-bar {
+  shape-rendering: crispEdges;
   transition: opacity var(--move-fast);
 }
 
@@ -691,11 +695,6 @@
   gap: var(--space-2);
   border-bottom: 1px solid var(--seam);
   padding-bottom: var(--space-2);
-}
-
-.ghist-quests-head h2 {
-  font-size: var(--size-4);
-  font-weight: 740;
 }
 
 /* --- Legend & Swatches --- */

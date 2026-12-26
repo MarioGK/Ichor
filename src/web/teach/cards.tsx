@@ -180,6 +180,7 @@ function Cards({ p }: { p?: Project }) {
     <div className="tc-status" data-active={active || undefined} data-state={now?.state}>
       {/* Its place is always kept, so that nothing moves away under the finger when it is saved. */}
       {own && <div className="tc-said">
+        {!active && <span>{rules.length} {rules.length === 1 ? "rule" : "rules"} · {examplesSay(rules.reduce((n, r) => n + r.examples.length, 0))}</span>}
         <span role="status">{saying}</span>
         {undo && <Button size="sm" feelKind={false} type="button" className="st-undo" onClick={() => { latest.current = undefined; setBlank(undefined); void k.undo() }}>Undo</Button>}
       </div>}
@@ -209,6 +210,7 @@ function Cards({ p }: { p?: Project }) {
       next.current = `[data-rule="${id}"] .tc-model .mp-trigger`
     } : undefined} />
     {!rules.length && <p className="tc-none">No model is taught yet.</p>}
+    {!cat.models.length && rules.some(r => !r.model) && <p className="tc-none" role="status">Waiting for the model list to match rules to available models.</p>}
     <ol className="tc-list">
       {rules.map((r, i) => {
         const isOpen = open.includes(r.id)
@@ -294,7 +296,7 @@ function State({ r, p, gods, cat, pick }: { r: TeachRule; p?: Project; gods: Pro
   const list = each.length ? each : [{ ...stateOf(r, cat.models, []), no: false }]
   const bad = (["unread", "gone", "server"] as const).find(x => list.some(s => s.state === x))
   const not = list.filter(s => s.no), model = not[0] ? not[0].model ?? r.model : undefined
-  if (!bad && !not.length) return null
+  if (bad === "unread" || (!bad && !not.length)) return null
   const found = list.find(s => s.state === "server")
   const servers = cat.models.find(m => m.key === splitModel(found?.model ?? r.model ?? "").key)?.servers ?? []
   const allow = async () => {
@@ -302,10 +304,9 @@ function State({ r, p, gods, cat, pick }: { r: TeachRule; p?: Project; gods: Pro
     setWhy(a.ok ? "" : a.why)
   }
   return <div className="tc-state" data-state={bad ?? "allow"}>
-    {bad === "unread" && <p>The list of models is not read yet.</p>}
     {bad === "gone" && <><p>No server has this model.</p>{pick && <ModelPick value="" placeholder="Choose another" label={`Choose another model for ${r.name}`} onPick={pick} tier="party" project={p?.id} small once />}</>}
     {bad === "server" && <p>No server can run it now. {serverReason(servers)}</p>}
-    {!!not.length && bad !== "unread" && bad !== "gone" && <>
+    {!!not.length && bad !== "gone" && <>
       <p className="ask">{p ? "Not allowed yet" : `Not allowed yet in ${not.length} of ${gods.length} ${gods.length === 1 ? "God" : "Gods"}`}</p>
       {model && <p><code>{model}</code>Party only · {p ? "this workspace only" : "all active workspaces"}</p>}
       {model && <Button size="sm" onClick={() => void allow()}>Allow it</Button>}

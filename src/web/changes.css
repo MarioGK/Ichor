@@ -89,6 +89,7 @@
 }
 
 .chg-totals {
+  font-family: var(--mono);
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -107,7 +108,7 @@
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
-  border-radius: 999px;
+  border-radius: var(--round);
   border: 1.5px dashed var(--ask);
   background: color-mix(in srgb, var(--ask) 12%, var(--plate));
   color: var(--ask);
@@ -589,7 +590,7 @@
   display: inline-flex;
   align-items: center;
   padding: var(--space-hair) var(--space-2);
-  border-radius: 999px;
+  border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--ground);
   font-size: var(--size-1);
@@ -629,8 +630,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
-  padding: var(--space-2);
-  background: var(--raise);
+  padding: var(--space-1) var(--space-2);
+  background: var(--plate-2);
   border-bottom: 1px solid var(--seam);
 }
 
@@ -872,6 +873,8 @@
     padding: var(--space-2);
     gap: var(--space-2);
   }
+
+  .chg-search input, .chg-tree-filter input { font-size: var(--size-4); }
 
   .chg-search {
     margin-left: 0;

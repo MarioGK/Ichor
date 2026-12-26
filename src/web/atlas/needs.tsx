@@ -132,7 +132,9 @@ export function NeedRow({
   const state = useConnectionState()
   const offline = state !== "open" && state !== "opening"
   const openHref = onOpenHref ?? go
-  return <article className="atlas-need" data-place={entry.id} data-needs="">
+  // A God question is already the title. A quest question lives in the action line.
+  const ask = entry.kind === "question" ? (entry.status ? "quest" : "god") : undefined
+  return <article className="atlas-need" data-place={entry.id} data-needs="" data-ask={ask}>
     <button
       type="button"
       className="atlas-need-open"

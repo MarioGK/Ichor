@@ -293,7 +293,12 @@ export const QuestCardView = memo(function QuestCardView({
               {isPushAsk ? pushMainLabel : primaryAct.label}
             </Button>
           ) : rowKind === "run" ? (
-            <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
+            <>
+              <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
+              <span className="gb-row-percent" title="Estimated quest progress">
+                {Math.round(glance.progress * 100)}%
+              </span>
+            </>
           ) : !isOpen ? (
             <Tag tone={rowTone} shape={showNeeds ? "bolt" : "dot"}>{glance.state}</Tag>
           ) : null}

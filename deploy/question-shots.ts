@@ -293,7 +293,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
         };
       })()`)
       need(!m.overflow && !m.cardOverflow, `${label}: wider than page (${m.scrollW} > ${m.innerW}, cardOverflow=${m.cardOverflow})`)
-      need(m.bg === "rgb(5, 6, 8)", `${label}: page must stay dark, got ${m.bg}`)
+      need(m.bg === "rgb(16, 13, 21)", `${label}: page must stay dark, got ${m.bg}`)
       need(m.badBtns === 0, `${label}: found ${m.badBtns} question buttons shorter than 44px`)
       need(m.badInputs === 0, `${label}: found ${m.badInputs} text inputs smaller than 16px`)
     }
@@ -535,6 +535,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       const layout = await cdp.eval(`(() => {
         const card = ${exportCard};
         const choices = [...card.querySelectorAll(".gask-choices button")].map(e => e.getBoundingClientRect());
+        const questions = [...document.querySelectorAll(".ib-item:not([data-decision])")].map(e => e.getBoundingClientRect());
         const decisions = [...document.querySelectorAll(".ib-item[data-decision] > article")].map(e => e.getBoundingClientRect());
         return {
           viewport: innerWidth,
@@ -543,12 +544,14 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
           fieldSize: parseFloat(getComputedStyle(card.querySelector("textarea")).fontSize),
           folded: !card.querySelector("details").open,
           choicesShareRow: choices.length === 2 && choices[0].top === choices[1].top,
+          questionsShareRow: questions.length >= 2 && questions[0].top === questions[1].top,
           decisionsShareRow: decisions.length >= 2 && decisions[0].top === decisions[1].top,
           decisions: decisions.length,
         }
       })()`)
       need(layout.viewport === width && layout.overflow === 0 && layout.buttonHeight >= 44 && layout.fieldSize >= 16 &&
-        layout.folded && layout.choicesShareRow && layout.decisions >= 2 && layout.decisionsShareRow === (width === 1440),
+        layout.folded && layout.choicesShareRow && layout.questionsShareRow === (width === 1440) &&
+        layout.decisions >= 2 && layout.decisionsShareRow === (width === 1440),
         `God question layout at ${width}px: ${JSON.stringify(layout)}`)
       console.log("Inbox God question layout", JSON.stringify(layout))
     }

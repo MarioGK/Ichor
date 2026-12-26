@@ -276,7 +276,7 @@ export function AtlasHead({
 }: {
   project: Project
   runningCount: number
-  progress?: { level?: number; specialty?: string; needs: number; waiting: number; today: number; open: () => void }
+  progress?: { level?: number; specialty?: string; delivered?: number; nextAt?: number; needs: number; waiting: number; today: number; open: () => void }
   pulse?: boolean
   onBack?: () => void
   onSetup?: () => void
@@ -300,7 +300,12 @@ export function AtlasHead({
       <div className="who">
         <div className="atlas-who-line">
           <h1>{project.name}</h1>
-          {progress?.level && <span className="atlas-level">Lv {progress.level}<span>{progress.specialty && " · " + progress.specialty}</span></span>}
+          {progress?.level && <span className="atlas-level">
+            Lv {progress.level}
+            {progress.nextAt && progress.delivered !== undefined &&
+              <progress aria-hidden="true" value={progress.delivered} max={progress.nextAt} />}
+            <span>{progress.specialty}</span>
+          </span>}
           {runningCount > 0 && (
             <Tag tone="run" size="sm" pulse={pulse}>
               {runningCount} running
@@ -777,7 +782,10 @@ export default function Atlas({ project }: { project: Project }) {
 
   return <main className="atlas" data-project={project.id} data-realm={realm.style} data-level={realm.level} data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
     <style>{css}{realmCss}</style>
-    <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : { level: realm.level, specialty: realm.specialty, needs: needsCount, waiting, today, open: selectCitadel }} pulse={!inCity && !pageHidden} />
+    <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : {
+      level: realm.level, specialty: realm.specialty, delivered: realm.delivered, nextAt: realm.nextAt,
+      needs: needsCount, waiting, today, open: selectCitadel,
+    }} pulse={!inCity && !pageHidden} />
 
     <NeedsStrip
       project={project}
@@ -800,6 +808,7 @@ export default function Atlas({ project }: { project: Project }) {
         /> : <p role="status">Opening city…</p>) : <WorldMap
           project={project}
           world={world}
+          realmStyle={realm.style}
           selectedId={sheetOpen ? activeSelectedId : null}
           announcement={announcement}
           onSelectCity={selectCity}
@@ -808,7 +817,7 @@ export default function Atlas({ project }: { project: Project }) {
         />}
 
         {!inCity && !project.archived && <QuestProgress key={project.id} model={model} select={selectQuest} />}
-        {unseen && <a className="atlas-reply" href={`#w/${project.id}/chat/${unseen.id}`}>
+        {unseen && unseen.id !== stripEntries[0]?.messageQuestion?.note.id && <a className="atlas-reply" href={`#w/${project.id}/chat/${unseen.id}`}>
           <Glyph name="chat" size={14} />
           <span className="atlas-reply-who">God</span>
           <span className="atlas-reply-text">{oneLineReply(unseen)}</span>
@@ -828,7 +837,7 @@ export default function Atlas({ project }: { project: Project }) {
           names={EMPTY_NAMES}
           speech={live.speech}
           open={live.state === "open"}
-          placeholder={`Write to ${project.name}`}
+          placeholder="Ask God to build or fix…"
         />}
       </div>
 

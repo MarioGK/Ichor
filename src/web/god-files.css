@@ -30,7 +30,7 @@
   display: grid;
   grid-template-columns: minmax(220px, .5fr) minmax(0, 1fr);
   align-items: start;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
 }
 .god-files-browser,
@@ -38,12 +38,12 @@
   display: grid;
   min-width: 0;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-2);
   background: var(--plate);
   border: 1px solid var(--seam);
 }
 .god-files-list-head { justify-content: space-between; flex-wrap: wrap; }
-.god-files h2 { margin: 0; font-size: var(--size-4); overflow-wrap: anywhere; }
+.god-files h2 { margin: 0; font: 600 var(--size-4)/1.25 var(--pixel); overflow-wrap: anywhere; }
 .god-file-editor-head { flex-wrap: wrap; }
 .god-file-editor-head h2 { flex: 1 1 9ch; min-width: 0; font-family: var(--mono); }
 .god-file-editor-head .god-file-back { display: none; }
@@ -95,6 +95,8 @@
 .god-file-tree summary {
   padding-inline: var(--space-2);
   font-weight: 650;
+  font-family: var(--mono);
+  font-size: var(--size-2);
 }
 .god-file-tree summary::-webkit-details-marker,
 .god-file-history summary::-webkit-details-marker { display: none; }
@@ -107,11 +109,12 @@
   min-height: var(--tap);
   box-shadow: none;
   letter-spacing: normal;
-  font: inherit;
+  font: var(--size-2)/1.45 var(--mono);
+  width: 100%;
 }
 .god-file-link .gk-btn-label { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .god-file-link small { margin-inline-start: var(--space-2); color: var(--ask); }
-.god-file-link[aria-current="true"] { background: var(--raise); border-color: var(--seam-2); }
+.god-file-link[aria-current="true"] { background: var(--mine); border-color: var(--mine-seam); box-shadow: inset 3px 0 var(--live); }
 .god-file-dirty { color: var(--ask); }
 .god-file-saved { color: var(--done-ink); margin: 0; }
 .god-files-notice,

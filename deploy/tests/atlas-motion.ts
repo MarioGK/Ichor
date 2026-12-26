@@ -23,6 +23,7 @@ const atlas = await startIchor({
 })
 const weather = 'document.querySelector(".atlas-weather")'
 const playing = `${weather}.getAnimations({ subtree: true }).some(animation => animation.playState === "running")`
+const partyMoves = 'document.querySelector(".atlas-journeys").getAnimations({subtree:true}).some(animation => animation.playState === "running")'
 const progress = 'document.querySelector(".atlas-focus-track i")'
 const progressMoves = `parseFloat(getComputedStyle(${progress}).transitionDuration) > 0`
 const particles = 'document.querySelector(".atlas-particles")'
@@ -100,39 +101,45 @@ try {
     need(await page.eval(`document.elementFromPoint(${spot.x}, ${spot.y})?.closest("button.atlas-city")?.dataset.place === ${JSON.stringify(spot.label)}`),
       "Scenery intercepts the city tap.")
 
-    const couriers = `[...document.querySelectorAll(".atlas-courier")].map(courier => {
+    const parties = `[...document.querySelectorAll(".atlas-journey")].map(party => {
       const map = document.querySelector(".atlas-stage").getBoundingClientRect()
-      const { x, y, width, height } = courier.getBoundingClientRect()
+      const { x, y, width, height } = party.getBoundingClientRect()
       if (width <= 0 || height <= 0 || x < map.left || x + width > map.right || y < map.top || y + height > map.bottom) return null
-      return getComputedStyle(courier).offsetDistance
+      return getComputedStyle(party).offsetDistance
     })`
-    await page.waitFor(`${couriers}.some(distance => distance !== null)`, { label: "a courier on a visible road" })
-    const distances = await page.eval<(string | null)[]>(couriers)
-    await page.waitFor(`${couriers}.some((distance, index) => {
-      const previous = ${JSON.stringify(distances)}[index]
-      return previous != null && distance !== null && distance !== previous
-    })`, { label: "a visible courier moves along the road" })
+    await page.waitFor(`${parties}.some(distance => distance !== null)`, { label: "a party on a visible road" })
+    need(await page.eval(`(async () => {
+      const image = new Image()
+      image.src = "/party-v1.png"
+      await image.decode()
+      const sprite = document.querySelector(".atlas-journey .atlas-traveler i")
+      return image.naturalWidth === 384 && image.naturalHeight === 384 && getComputedStyle(sprite).backgroundImage.includes("/party-v1.png")
+    })()`), "The walking party sprite did not decode.")
+    await page.waitFor(partyMoves, { label: "party at work" })
+    const distances = await page.eval<(string | null)[]>(parties)
+    await Bun.sleep(450)
+    need(await page.eval(`JSON.stringify(${parties}) === '${JSON.stringify(distances)}'`), "Parties changed position without new work.")
 
     await setHidden(page, true)
-    await page.waitFor(`document.querySelector("main.atlas[data-hidden]") && !(${playing}) && !${embersPlaying} && !(${progressMoves})`, { label: "motion paused on tab hide" })
+    await page.waitFor(`document.querySelector("main.atlas[data-hidden]") && !(${playing}) && !${embersPlaying} && !(${progressMoves}) && !(${partyMoves})`, { label: "motion paused on tab hide" })
     await setHidden(page, false)
-    await page.waitFor(playing, { label: "motion resumed on tab show" })
+    await page.waitFor(`(${playing}) && (${partyMoves})`, { label: "motion resumed on tab show" })
 
     await look(page, true)
-    await page.waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches && !(${playing}) && !${embersPlaying} && !(${progressMoves})`, { label: "no motion with reduced motion" })
+    await page.waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches && !(${playing}) && !${embersPlaying} && !(${progressMoves}) && !(${partyMoves})`, { label: "no motion with reduced motion" })
     await look(page, false)
-    await page.waitFor(playing, { label: "motion resumed after reduced motion" })
+    await page.waitFor(`(${playing}) && (${partyMoves})`, { label: "motion resumed after reduced motion" })
 
     await setStrength(page, "none")
-    await page.waitFor(`!(${playing}) && !${particles} && !(${progressMoves})`, { label: "no motion with Effects set to None" })
+    await page.waitFor(`!(${playing}) && !${particles} && !(${progressMoves}) && !(${partyMoves})`, { label: "no motion with Effects set to None" })
     await setStrength(page, "strong")
-    await page.waitFor(playing, { label: "motion resumed with Effects set to Strong" })
+    await page.waitFor(`(${playing}) && (${partyMoves})`, { label: "motion resumed with Effects set to Strong" })
 
     await page.tap(spot)
     await page.waitFor(`document.querySelector(".atlas-city-view h1")?.textContent === ${JSON.stringify(leaders[0]!.field)} && !${weather}`,
       { label: "touch opened the city and removed the animated map" })
   })
-  console.log("Atlas motion at 390 px passed. Scenery and map embers move, city pins stay tappable, and motion stops when hidden, reduced, switched off or inside a city.")
+  console.log("Atlas motion at 390 px passed. Scenery, workers and map embers move, city pins stay tappable, and motion stops when hidden, reduced, switched off or inside a city.")
 } finally {
   await atlas.close()
 }

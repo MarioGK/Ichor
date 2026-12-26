@@ -6,12 +6,20 @@
   overflow-wrap: anywhere;
 }
 .qp-proof-result h2 {
-  font-size: var(--size-5);
+  font-size: var(--size-4);
 }
 .qp-proof-result p {
   margin: 0;
   color: var(--text-2);
 }
+.qp-proof-meter {
+  display: flex;
+  gap: var(--space-half);
+  height: var(--space-1);
+}
+.qp-proof-meter span { background: var(--seam-2); }
+.qp-proof-meter [data-result="proven"] { background: var(--done); }
+.qp-proof-meter [data-result="failed"] { background: var(--bad); }
 .qp-proof-counts {
   display: flex;
   flex-wrap: wrap;
@@ -19,7 +27,7 @@
   padding: 0;
   margin: 0;
   list-style: none;
-  font-size: var(--size-3);
+  font: 550 var(--size-2)/1.4 var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--text-2);
 }

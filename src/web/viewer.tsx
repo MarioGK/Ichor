@@ -448,6 +448,7 @@ function TextView({
           {mono && (
             <Button size="sm"
               type="button"
+              feelKind="switch"
               className="vf-btn vf-wrap-btn"
               aria-pressed={wrap}
               onClick={() => setWrap(w => !w)}

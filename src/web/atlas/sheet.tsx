@@ -28,7 +28,7 @@ import { questSigil, type QuestState as SigilQuestState } from "../game/sigil/qu
 import type { Doing, QuestGlance, Stat, Tone } from "../game/types.ts"
 import { EtaLine, MainButton, NowNext } from "../now.tsx"
 import { Orders, questPath } from "../quest.tsx"
-import { clock } from "../ui.tsx"
+import { clock, Icon } from "../ui.tsx"
 import type { City, WorldModel } from "./cities.ts"
 import { PartyProgress } from "./party-progress.tsx"
 import { CityPanel } from "./city-panel.tsx"
@@ -501,6 +501,8 @@ export const AtlasSheetView = memo(function AtlasSheetView({
 
     <header className="atlas-sheet-head">
       <div className="atlas-sheet-meta">
+        {data.kind === "question" && owner &&
+          <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">Question from {data.workspace}</h2>}
         {data.kind === "city" && <>
           {cityCountLine && (
             <Tag tone={data.archived ? "calm" : data.city.tone} size="sm">
@@ -538,7 +540,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
             {wishPill(data.statusKind)}
           </Tag>
         )}
-        {data.kind === "citadel" && (
+        {data.kind === "citadel" && <>
           <Tag
             tone={data.stuck.length > 0 ? "you" : "run"}
             size="sm"
@@ -546,7 +548,11 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           >
             {data.stuck.length > 0 ? `${data.stuck.length} stuck` : `${data.delivered} delivered`}
           </Tag>
-        )}
+          {!data.archived && <span className="atlas-release" data-auto={data.project.push === "alone" || undefined}>
+            <Icon name="launch" size={14} />
+            {data.project.push !== "alone" ? "Ask before release" : data.project.live ? "Auto deploy" : "Auto merge"}
+          </span>}
+        </>}
         {data.kind === "needs" && (
           <span className="atlas-needs-lead">
             <Glyph name="you" size={13} />
@@ -571,10 +577,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     </header>
 
     <div key={placeId} className="atlas-sheet-body">
-      {data.kind === "question" && owner && <>
-        <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">Question from {data.workspace}</h2>
-        <GodQuestion note={data.note} connected={!offline} />
-      </>}
+      {data.kind === "question" && owner && <GodQuestion note={data.note} connected={!offline} />}
       {data.kind === "city" && <>
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.city.name}</h2>
         <CityPanel

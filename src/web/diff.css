@@ -2,13 +2,13 @@
 
 .ichor-diff {
   --diffs-font-family: var(--mono);
-  --diffs-header-font-family: var(--font-body);
+  --diffs-header-font-family: var(--mono);
   --diffs-font-size: var(--size-2);
   --diffs-line-height: 20px;
   --diffs-tab-size: 2;
   --diffs-bg-context-override: var(--plate);
-  --diffs-bg-context-gutter-override: var(--plate);
-  --diffs-bg-separator-override: var(--raise);
+  --diffs-bg-context-gutter-override: var(--ground);
+  --diffs-bg-separator-override: var(--plate-2);
   --diffs-bg-buffer-override: var(--seam);
   --diffs-addition-color-override: var(--done);
   --diffs-deletion-color-override: var(--bright);

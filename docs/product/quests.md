@@ -6,6 +6,8 @@
 
 Start with the status sentence. It tells you what is happening, what comes next and whether anyone needs to act. The saved state describes the stage. A wait inside a stage, such as a busy server, has its own reason.
 
+The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step and estimated progress. When a timeline is available, [active and delivered quests](../../deploy/tests/game-quest.ts) can show the latest three milestones with elapsed time. Open **Details** for the full timeline. The [Proof meter](../../src/web/game/quest/proof-overview.tsx) separates proven, failed and remaining checks.
+
 | Saved state | What happens next |
 | --- | --- |
 | `posted` | A wish is on the board. The engine can claim it when eligible. |

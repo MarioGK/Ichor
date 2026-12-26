@@ -1,49 +1,49 @@
-/* War Table. Shared by the page, the kit and standalone fixtures. */
+/* Blood Atlas. Shared by the page, the kit and standalone fixtures. */
 :root {
   color-scheme: dark;
-  --ground: #050608;
-  --plate: #0d0f14;
-  --plate-2: #141820;
-  --raise: #1c222d;
-  --seam: #282e3a;
-  --seam-2: #414a5c;
-  --text: #f2f5fa;
-  --text-2: #b4bece;
-  --dim: #94a0b5;
+  --ground: #100d15;
+  --plate: #19151e;
+  --plate-2: #241d29;
+  --raise: #362734;
+  --seam: #3d303f;
+  --seam-2: #594453;
+  --text: #fff4ee;
+  --text-2: #dfced7;
+  --dim: #b9aaba;
   --shadow: #0008;
   --scrim: #000b;
-  --road: #525e74;
+  --road: #8c6972;
   --silver-mid: var(--dim);
   --silver: var(--text-2);
   --silver-bright: var(--text);
 
   /* Only what waits for the owner. */
-  --gold: #f2b632;
-  --ask: #f2b632;
-  --gold-soft: #1b1507;
-  --gold-border: #b88922;
-  --gold-ink: #050608;
+  --gold: #ffcf84;
+  --ask: #ffcf84;
+  --gold-soft: #36241e;
+  --gold-border: #98653b;
+  --gold-ink: #21141b;
 
   /* Light text goes on blood. Live is only for lines and bars. */
-  --blood: #b81124;
-  --live: #e01b34;
-  --bright: #ff5c6c;
-  --blood-bright: #ff5c6c;
-  --blood-border: #a8182b;
-  --blood-soft: #1c0b10;
-  --blood-deep: #4c0610;
-  --blood-mid: #a00d20;
-  --mine: #2b070d;
-  --mine-seam: #6a111e;
+  --blood: #a71d3a;
+  --live: #e44360;
+  --bright: #ff8094;
+  --blood-bright: #ff8094;
+  --blood-border: #972e49;
+  --blood-soft: #351c28;
+  --blood-deep: #540e23;
+  --blood-mid: #861730;
+  --mine: #361b29;
+  --mine-seam: #733448;
 
-  --bad: #e05230;
-  --bad-bright: #ff7a59;
-  --bad-border: #b83b1d;
-  --bad-soft: #1f0e0a;
-  --done: #6ee7b7;
-  --done-ink: #6ee7b7;
-  --done-border: #2b7a5b;
-  --done-soft: #0c1b15;
+  --bad: #ff6279;
+  --bad-bright: #ff97a3;
+  --bad-border: #963648;
+  --bad-soft: #321922;
+  --done: #84edc9;
+  --done-ink: #93efd2;
+  --done-border: #366c5e;
+  --done-soft: #132923;
   --wait: var(--text-2);
   --wait-soft: var(--plate-2);
   --wait-border: var(--seam-2);
@@ -63,15 +63,16 @@
   --hist-other: #ab9e91;
   --hist-unknown: var(--seam-2);
 
-  --font-head: "Bahnschrift", "DIN Condensed", "Roboto Condensed", "Arial Narrow", "Liberation Sans Narrow", "DejaVu Sans Condensed", ui-sans-serif, system-ui, sans-serif;
+  --pixel: "Pixelify Sans", var(--font-body);
+  --font-head: var(--font-body);
   --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --size-1: 12px;
   --size-2: 13px;
   --size-3: 14px;
   --size-4: 16px;
-  --size-5: 20px;
-  --size-6: 28px;
+  --size-5: 18px;
+  --size-6: 24px;
   font: var(--size-4)/1.45 var(--font-body);
   font-variant-numeric: tabular-nums;
 

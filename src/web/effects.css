@@ -14,6 +14,7 @@
   left: 0;
   top: 0;
   will-change: transform;
+  image-rendering: pixelated;
 }
 
 #effect .effect-words {
@@ -23,13 +24,12 @@
   margin: 0;
   width: max-content;
   max-width: calc(100vw - 32px);
-  padding: var(--space-2) var(--space-3);
-  border-radius: 99px;
+  padding: var(--space-1) var(--space-2);
   background: color-mix(in srgb, var(--plate) 92%, transparent);
   color: var(--text);
   border: 1px solid var(--mine-seam);
-  box-shadow: 0 6px 24px var(--shadow), 0 0 22px -6px color-mix(in srgb, var(--blood) 70%, transparent);
-  font: 650 var(--size-3)/1.35 var(--font-body);
+  box-shadow: 0 2px 0 var(--shadow);
+  font: 650 var(--size-2)/1.35 var(--font-body);
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
@@ -39,7 +39,6 @@
 #effect[data-name="asks"] .effect-words,
 #effect[data-name="stuck"] .effect-words {
   border-color: color-mix(in srgb, var(--gold) 70%, transparent);
-  box-shadow: 0 6px 24px var(--shadow), 0 0 22px -6px color-mix(in srgb, var(--gold) 55%, transparent);
 }
 
 #effect[data-name="level"] .effect-words,
@@ -81,10 +80,9 @@
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3);
-  border-radius: var(--round);
   background: var(--plate);
   border: 1px solid color-mix(in srgb, var(--blood) 55%, var(--seam-2));
-  box-shadow: 0 14px 36px var(--shadow);
+  box-shadow: 0 4px 0 var(--shadow);
   color: var(--text);
 }
 
@@ -116,7 +114,7 @@
 }
 
 .effect-offer button {
-  min-height: 32px;
+  min-height: 44px;
   padding: var(--space-1) var(--space-3);
   font-size: var(--size-2);
 }
@@ -183,7 +181,6 @@
   gap: var(--space-3);
   padding: var(--space-4);
   min-height: 152px;
-  border-radius: var(--round);
   background: var(--plate);
   border: 1px solid var(--seam-2);
   overflow: hidden;
@@ -228,8 +225,7 @@
 }
 
 .sample-plate-way .way-line {
-  height: 2.5px;
-  border-radius: var(--round);
+  height: 2px;
   background: var(--seam-2);
 }
 
@@ -252,7 +248,7 @@
   max-width: none;
   min-height: 0;
   padding: 0;
-  border-radius: 50%;
+  border-radius: 0;
   display: grid;
   place-items: center;
   font-size: var(--size-1);
@@ -283,7 +279,6 @@
 .sample-plate-way .way-goal {
   width: 22px;
   height: 22px;
-  border-radius: var(--round);
   rotate: 45deg;
   background: var(--ground);
   border: 2px solid var(--seam-2);
@@ -296,12 +291,6 @@
   width: 7px;
   height: 7px;
   background: var(--blood);
-}
-
-@media (max-width: 759px), (pointer: coarse) {
-  .effect-offer button {
-    min-height: 44px;
-  }
 }
 
 /* When one comes back: a line of light around each card or city with news. Only its edge, so that every word stays readable. */

@@ -41,17 +41,22 @@ function QuestList({ cards, marked, onDependency, onVisitQuest, openId, onToggle
       const title = angelCopy(quest.title)
       return <li key={quest.id}>
         <a className="atlas-city-card" data-place={quest.id} data-group={group}
-          aria-label={`${title}. ${status} ${eta}`}
+          aria-label={`${title}. ${status} ${eta}${quest.n === undefined ? "" : `. Quest ${quest.n}`}`}
           aria-current={marked === quest.id ? "location" : undefined}
           href={`#${questPath(quest)}`}
           onClick={e => {
             if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) onVisitQuest?.(quest.id)
           }}>
-          <SheetQuestSigil id={quest.id} title={quest.title} state={sigilStateForQuest(quest)} size={56} />
+          <SheetQuestSigil id={quest.id} title={quest.title} state={sigilStateForQuest(quest)} size={40} />
           <span className="atlas-city-copy">
-            <strong className="atlas-city-title">{title}</strong>
-            <span className="atlas-city-status">{status}</span>
-            <span className="atlas-city-when gk-num">{eta}</span>
+            <span className="atlas-city-line">
+              {quest.n !== undefined && <span className="atlas-city-num gk-num">Q{quest.n}</span>}
+              <strong className="atlas-city-title">{title}</strong>
+            </span>
+            <span className="atlas-city-info">
+              <span className="atlas-city-status">{status}</span>
+              <span className="atlas-city-when gk-num">{eta}</span>
+            </span>
           </span>
         </a>
         {!!waits?.length && <CityDisclosure source={quest.id} title={title} waits={waits}

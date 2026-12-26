@@ -28,8 +28,8 @@
   gap: var(--space-half) var(--space-2);
   width: 100%;
   min-width: 0;
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
+  min-height: var(--tap);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--plate);
@@ -49,9 +49,11 @@
 
 .tray-status[data-wrong] {
   border-style: dashed;
+  background: var(--gold-soft);
 }
 
 .tray-status-name {
+  font-family: var(--mono);
   font-weight: 600;
   max-width: 100%;
   overflow: hidden;

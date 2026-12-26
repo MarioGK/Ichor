@@ -1,6 +1,6 @@
 /**
  * Gate title screen, first start, offline, new version, not found, empty scenes, Notices & Share.
- * Uses the night Citadel and empty scenes from src/web/game/sigil/world.ts and icons from icons.ts.
+ * The login and onboarding scenes use the same terrain and fort as the atlas.
  */
 import { useEffect, useRef, useState } from "react"
 import type { Project } from "../../types.ts"
@@ -9,12 +9,14 @@ import { feel } from "../effects/feel.ts"
 import { FileName } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, retryConnection, type State } from "../live.ts"
 import { shareReader, type Pending } from "../share-pending.ts"
-import { go, Icon, mark, short, size, Tile } from "../ui.tsx"
+import { go, Icon, short, size, Tile } from "../ui.tsx"
 import { signInHref } from "../where.ts"
 import { SvgArt } from "./art.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
-import { citadel, emptyScene, mapGround, type EmptySceneName } from "./sigil/world.ts"
+import { pixelFort } from "../atlas/pixel-fort.ts"
+import { PixelTerrain } from "../atlas/pixel-terrain.tsx"
+import { emptyScene, type EmptySceneName } from "./sigil/world.ts"
 import { ConnectionBar, connectionReason } from "./connection.tsx"
 import "./gate.css"
 
@@ -23,12 +25,21 @@ const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and li
 /** Ichor is always dark. */
 export const useArtTone = (): SigilTone => "dark"
 
+function WelcomeScene() {
+  return (
+    <div className="gt-citadel" aria-hidden="true">
+      <PixelTerrain width={412} height={180} seed="home" />
+      <SvgArt svg={pixelFort(-1, 5, "run")} />
+    </div>
+  )
+}
+
 function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
   return <div className="gt-scene" aria-hidden="true"><SvgArt svg={emptyScene(kind, { tone })} /></div>
 }
 
 // ==========================================================================
-// 1. GATE — Game title screen: night citadel, mark, one sentence, one button
+// 1. GATE — Game title screen: night citadel, one sentence, one button
 // ==========================================================================
 
 export function Gate({
@@ -47,20 +58,14 @@ export function Gate({
 
   return (
     <div className="gt-screen" data-gate={live.state}>
-      <div
-        className="gt-atlas-bg"
-        aria-hidden="true"><SvgArt svg={mapGround("rings", { tone })} /></div>
       <div className="gt-stage">
         {live.state === "closed" ? (
           <SceneArt kind="no-connection" tone={tone} />
         ) : (
-          <div
-            className="gt-citadel"
-            aria-hidden="true"><SvgArt svg={citadel(6, "night", { tone })} /></div>
+          <WelcomeScene />
         )}
 
         <div className="gt-brand">
-          <img src={mark} alt="" width={34} height={34} />
           <h1 className="gt-title">ICHOR</h1>
         </div>
 
@@ -170,7 +175,7 @@ export function Welcome({
   return (
     <div className="gt-inline-wrap">
       <div className="gt-stage">
-        <SceneArt kind="first-start" tone={tone} />
+        <WelcomeScene />
         <h2 className="gt-subtitle">Wake your first God</h2>
         <p className="gt-lead">{TITLE_SENTENCE}</p>
         <p className="gt-dim">A workspace is one repository and its God. Add a repository to start.</p>
