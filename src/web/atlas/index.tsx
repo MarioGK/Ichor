@@ -2,7 +2,7 @@
  * The Blood Atlas: start page of a God (kit.tsx head, needs strip, world map with cities and Citadel,
  * city pages, 1440px command panel / phone bottom sheet, clean unseen God reply, shared Composer).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { proposePlaces } from "../../city-places.ts"
 import type { Status, StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
@@ -471,6 +471,25 @@ export default function Atlas({ project }: { project: Project }) {
   )
 
   const overviewCity = wide && !selection ? city : undefined
+  const panelCity = wide ? city?.id : undefined
+  const [workersExpanded, setWorkersExpanded] = useState(false)
+  const panelOrigin = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    panelOrigin.current = undefined
+    setWorkersExpanded(false)
+  }, [route, panelCity])
+
+  // The overview buttons are new DOM nodes after either dismissal.
+  useLayoutEffect(() => {
+    const row = panelOrigin.current
+    if (!overviewCity || !row) return
+    panelOrigin.current = undefined
+    const button = sheetRef.current?.querySelector<HTMLButtonElement>(`button[data-panel-row="${CSS.escape(row)}"]`)
+    const target = button?.getClientRects().length ? button : headingRef.current
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [overviewCity])
+
   const { citadelOverview, runningCount } = useMemo(
     () => buildAtlasOverview(project, live, tasks, clockNow, model.byId, overviewCity),
     [project, live, tasks, clockNow, model.byId, overviewCity],
@@ -532,8 +551,11 @@ export default function Atlas({ project }: { project: Project }) {
     })
   }, [])
 
-  const openSelection = useCallback((next: Selection) => {
-    if (typeof document !== "undefined") {
+  const openSelection = useCallback((next: Selection, panelRow?: string) => {
+    panelOrigin.current = panelRow
+    if (panelRow) {
+      returnFocusRef.current = null
+    } else if (typeof document !== "undefined") {
       const active = document.activeElement
       if (active instanceof HTMLElement && !sheetRef.current?.contains(active)) {
         returnFocusRef.current = active
@@ -569,8 +591,8 @@ export default function Atlas({ project }: { project: Project }) {
     return () => document.removeEventListener("keydown", onKey)
   }, [selection, closeSheet])
 
-  const selectQuest = useCallback((questId: string) => {
-    openSelection({ kind: "quest", questId })
+  const selectQuest = useCallback((questId: string, panelRow?: string) => {
+    openSelection({ kind: "quest", questId }, panelRow)
   }, [openSelection])
 
   const selectCitadel = useCallback(() => {
@@ -772,6 +794,7 @@ export default function Atlas({ project }: { project: Project }) {
         onTell={onTell}
         onAct={onAct}
         onSelectQuest={selectQuest}
+        cityWorkers={{ expanded: workersExpanded, toggle: () => setWorkersExpanded(value => !value) }}
         onOpenHref={go}
         sheetRef={sheetRef}
         headingRef={headingRef}

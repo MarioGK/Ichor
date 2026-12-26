@@ -1,31 +1,23 @@
-// Parse the launcher without importing smoke.ts, which starts the suite at module load.
+// Run against the original launchers too, before loading any newly added helper.
 import assert from "node:assert/strict"
-import ts from "typescript"
 
-const source = await Bun.file(`${import.meta.dir}/../smoke.ts`).text()
-const file = ts.createSourceFile("smoke.ts", source, ts.ScriptTarget.Latest, true)
-const launcher = file.statements.filter(ts.isVariableStatement)
-  .flatMap(statement => [...statement.declarationList.declarations])
-  .find(declaration => declaration.name.getText() === "spawnApp")?.initializer
-
-assert(launcher && ts.isArrowFunction(launcher), "Expected spawnApp in deploy/smoke.ts")
-const call = launcher.body
-assert(ts.isCallExpression(call) && call.expression.getText() === "Bun.spawn", "Expected spawnApp to return Bun.spawn")
-const [command, options] = call.arguments
-assert(command && ts.isArrayLiteralExpression(command), "Expected a smoke server command")
-const entry = command.elements[1]
-assert(entry && ts.isStringLiteral(entry) && entry.text === "src/main.ts", "Expected spawnApp to launch src/main.ts")
-
-function property(object: ts.Expression | undefined, key: string) {
-  assert(object && ts.isObjectLiteralExpression(object), `Expected a literal object containing ${key}`)
-  let value: ts.Expression | undefined
-  for (const field of object.properties) {
-    assert(ts.isPropertyAssignment(field) && !ts.isComputedPropertyName(field.name), "Expected explicit smoke server options and environment")
-    if ((ts.isIdentifier(field.name) || ts.isStringLiteral(field.name)) && field.name.text === key) value = field.initializer
-  }
-  return value
+const read = (name: string) => Bun.file(`${import.meta.dir}/../${name}.ts`).text()
+const smoke = await read("smoke")
+const push = await read("push")
+for (const [name, source] of Object.entries({ smoke, push })) {
+  assert.doesNotMatch(source, /mkdtempSync\(\s*["'`]\/tmp\//, `${name} creates work in shared /tmp`)
+  assert.doesNotMatch(source, /\bHOME:\s*(?:home|subHome|tickHome)\b/, `${name} replaces the caller's HOME`)
+  assert.match(source, new RegExp(`await ownTmp\\(\\)[\\s\\S]*startupWork\\("${name}"\\)`))
+  assert.equal(source.match(/await spawnApp\(\)/g)?.length, 2, `${name} must start and restart`)
+  assert.match(source, /await work\.finish\(code\)/)
 }
+assert.equal(smoke.match(/\.\.\.childEnv\(home\), ICHOR_URL: url, ICHOR_KEY: key/g)?.length, 2)
+assert.match(smoke, /env: childEnv\(work\.other\)/)
+assert.match(push, /pushUnit\(unitHome\)/)
 
-const flag = property(property(options, "env"), "ICHOR_TEST")
-assert(flag && ts.isStringLiteral(flag) && flag.text === "1",
-  'deploy/smoke.ts spawnApp must explicitly set ICHOR_TEST: "1" in the src/main.ts child environment')
+const helper = await read("startup-work")
+assert.doesNotMatch(helper + smoke + push, /\.\.\.process\.env/)
+assert.match(helper, /entry = "src\/main.ts"/)
+assert.match(helper, /Bun\.spawn\(\[process\.execPath, entry\]/)
+assert.match(helper, /kind === "push" \? 90_000 : 60_000/)
+assert.match(helper, /await started\(/)
