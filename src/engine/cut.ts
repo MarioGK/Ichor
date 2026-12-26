@@ -1,14 +1,14 @@
 /** A wish that is too big is cut into several quests, and what is left of one becomes the next. */
 import { isOpenQuest } from "../absent.ts"
+import { deferred, extend, replayedMove, uniqueItems, type Deferred } from "../deferred.ts"
 import { orderShifts, splitChatMessage, type ParsedSplit } from "../campaign.ts"
 import { collect, leftGoal, leftTitle, leftWords, makesNone, takenBy, type Pick_ } from "../leftovers.ts"
 import { setField, speak } from "../leaders.ts"
-import * as prompts from "../prompts.ts"
 import { all, get, newId, save } from "../store.ts"
 import type { Project, Quest, Run } from "../types.ts"
 import { type Kept, clean, list, texts, fresh, sameNums } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
-import { oneLine, about } from "./say.ts"
+import { about } from "./say.ts"
 import { settle } from "./threads.ts"
 import { post } from "./orders.ts"
 import type { Plan } from "./plan.ts"
@@ -116,61 +116,33 @@ export function leftTick(p: Project) {
   if (from.length) makeLeft(p, from)
 }
 
-export type Cut = { rest: string; moved: number[]; wait: string }
-
-export function readCut(q: Kept, a: Plan): Cut | undefined {
+export function readCut(q: Kept, a: Plan): Deferred | undefined {
   const rest = clean(a.rest, 8_001), wait = clean(a.restWait, 1_001)
   if (rest.length > 8_000 || !/^\S[\s\S]*True when done:\s*\S/i.test(rest) ||
       typeof a.restWait !== "string" || wait.length > 1_000 || !Array.isArray(a.movedFindings)) return
+  if (replayedMove(q, rest, wait, a.movedFindings)) return { items: [rest], moved: [], wait }
   const open = new Set(q.findings?.filter(f => f.open && f.weight === "must").map(f => f.n))
   const moved: number[] = []
   for (const n of a.movedFindings) {
     if (!open.delete(n)) return
     moved.push(n)
   }
-  return { rest, moved, wait }
+  return { items: [rest], moved, wait }
 }
 
-export function applyCut(p: Project, q: Kept, cut: Cut, done: string[]) {
-  const pageOnly = makesNone(q)
-  const previous = q.rest
-  const what = previous?.quest || previous?.pageOnly ? previous.what : []
-  const added = !what.some(w => oneLine(w) === oneLine(cut.rest))
-  const rest: prompts.Rest = {
-    what: added ? [...what, cut.rest] : what,
-    omitted: previous?.quest || previous?.pageOnly ? previous.omitted : previous?.what,
-    movedFindings: [...new Set([...(previous?.movedFindings ?? []), ...cut.moved])],
-  }
-  if (pageOnly) {
-    rest.pageOnly = true
-    if (added) leaveOver(q, [cut.rest + (cut.wait ? `\nResume when: ${cut.wait}` : "")])
-  } else {
-    const child = previous?.quest === undefined
-      ? nextQuest(p, q, [cut.rest], done)
-      : all("quest").find(o => o.project === p.id && o.n === previous.quest && isOpenQuest(o))
-    if (!child) return false
-    rest.quest = child.n
-    const goal = previous?.quest && added ? `Additional work:\n${cut.rest}\n\n${child.goal}` : child.goal
-    const reason = `Resume when: ${cut.wait}`
-    const prior = child.state === "paused" ? child.why : undefined
-    const why = !prior ? reason : prior.includes(reason) ? prior : `${prior}\n${reason}`
-    save("quest", { ...child, goal, after: [...new Set([...(child.after ?? []), q.n])],
-      ...(cut.wait && { state: "paused" as const, before: "posted" as const, why }) })
-  }
-  const now = fresh(q) ?? q
-  const remaining = now.left?.findings.filter(n => !cut.moved.includes(n))
-  writeQuest(now, {
-    rest,
-    findings: now.findings?.map(f => cut.moved.includes(f.n) ? { ...f, open: false } : f),
-    left: remaining?.length ? { ...now.left, findings: remaining } : undefined,
-  })
-  return true
-}
-
-// --- The hour ---
-
-/** What a quest made of leftovers leaves over itself stands on its page, and becomes a quest only when the owner wants it. */
-export function leaveOver(q: Kept, left: string[]) {
-  const now = fresh(q) ?? q, n = Math.max(0, ...(now.findings ?? []).map(f => f.n))
-  save("quest", { ...now, findings: [...(now.findings ?? []), ...left.map((text, i) => ({ n: n + 1 + i, text: clean(text, 10_000), weight: "later" as const, rounds: [now.round], open: true }))] } as Kept)
+export function applyCut(p: Project, q: Kept, cut: Deferred, done: string[]) {
+  const now = fresh(q)
+  if (!now || now.project !== p.id) return
+  const link = now.rest?.quest
+  const page = makesNone(now) || now.rest?.pageOnly
+  const linked = link === undefined ? undefined
+    : all("quest").find(o => o.project === p.id && o.id !== now.id && o.n === link)
+  const existing = !page && linked && isOpenQuest(linked) ? linked : undefined
+  const child = !page && link === undefined ? nextQuest(p, now, uniqueItems(cut.items), done) : existing
+  const { parent, notice, added, newWait } = deferred(now, cut, child, linked)
+  if (!notice && !cut.moved.length && (!child || child.after?.includes(now.n))) return child
+  if (child) save("quest", extend(child, now.n, existing ? added : undefined, newWait))
+  if (notice) writeQuest(now, parent, { what: "step", step: "cut", why: notice })
+  else writeQuest(now, parent)
+  return child
 }

@@ -2,21 +2,22 @@
 import { nextOrder } from "../campaign.ts"
 import { asksOwner, HOUR, ownerTime, spent as minutesOf, stillWriting } from "../clock.ts"
 import { giveBack as giveTryBack } from "../tries.ts"
-import { makesNone } from "../leftovers.ts"
 import * as prompts from "../prompts.ts"
 import { olderScope, scopeChange } from "../proof-scope.ts"
 import { all, remove, save } from "../store.ts"
 import type { Project, Quest } from "../types.ts"
 import { reviewDecision } from "../review-only.ts"
-import { type Kept, type KeptTask, tasksOf, fresh, hasBegun } from "./kept.ts"
-import { writeQuest, move, record, closeWait } from "./record.ts"
-import { oneLine, about, stuck } from "./say.ts"
+import { type Kept, type KeptTask, clean, tasksOf, fresh, hasBegun } from "./kept.ts"
+import { writeQuest, move, closeWait } from "./record.ts"
+import { about, stuck } from "./say.ts"
 import { halt, over } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
 import { post } from "./orders.ts"
 import { lastTryBranch, leaveLane } from "./lane.ts"
 import { testing } from "./together.ts"
-import { leaveOver } from "./cut.ts"
+import { applyCut } from "./cut.ts"
+
+// --- The hour ---
 
 /** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
 export function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
@@ -34,12 +35,7 @@ export function nextQuest(p: Project, q: Kept, left: string[], done: string[]): 
     goal, after: [q.n],
   })
   // post caps ordinary goals. Keep the full deferred work and original context together.
-  const smaller = from.advice?.startsWith(prompts.SMALLER)
-  const child = smaller && made.goal !== goal ? save("quest", { ...made, goal }) : made
-  const previous = (fresh(q) ?? q).rest
-  const what = smaller ? left : left.map(l => oneLine(l).slice(0, 200))
-  move(q, { rest: { quest: made.n, what, omitted: previous?.what } })
-  return child
+  return made.goal !== goal ? save("quest", { ...made, goal }) : made
 }
 
 /** Keeps the hour: replaces nothing, but decides in time what goes live and what comes next. True when it changed the quest. */
@@ -87,15 +83,9 @@ export function keepHour(p: Project, q: Kept): boolean {
       taskWaits.delete(x.id)
       remove("task", x.id)
     }
-    if (makesNone(q)) {
-      leaveOver(q, open.map(x => `${x.title}: ${x.brief}`))
-      record(fresh(q) ?? q, { what: "step", step: "cut", why: `It goes live with what is finished. Left over: ${open.map(x => x.title).join("; ")}` })
-      return true
-    }
-    const made = nextQuest(p, q, open.map(x => `${x.title}: ${x.brief}`), done.map(x => x.title))
-    const now = fresh(q) ?? q
-    about(now, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
-    record(now, { what: "step", step: "cut", why: `The rest becomes quest ${made.n}: ${open.map(x => x.title).join("; ")}` })
+    const items = open.map(x => clean(`${x.title}: ${x.brief}`, x.title.length + x.brief.length + 2))
+    const made = applyCut(p, q, { items, moved: [], wait: "" }, done.map(x => x.title))
+    if (made) about(fresh(q) ?? q, "cut", `Quest ${q.n} goes live with what is finished. The rest comes right after as quest ${made.n}.`, String(made.n))
     return true
   }
   // A plan that has just come gets the time to be written: on 25 December 2026 one was ended two seconds after it was there.

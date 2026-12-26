@@ -202,7 +202,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
 // 3. Source scan: fail when ANY tellChat( or about( prefix in src/ is not in RULE.notice
 {
   const srcDir = join(root, "src")
-  const tsFiles = readdirSync(srcDir).filter(f => f.endsWith(".ts"))
+  const tsFiles = readdirSync(srcDir, { recursive: true }).filter(f => f.endsWith(".ts"))
   const found = new Set<string>()
   for (const file of tsFiles) {
     const code = readFileSync(join(srcDir, file), "utf8")
@@ -215,8 +215,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
       const beforeInterp = arg.split("${")[0]!.replace(/-$/, "")
       found.add(beforeInterp || prefix)
     }
-    // In src/quests.ts, scan about(q, "key", ...) calls
-    if (file === "quests.ts") {
+    // In the engine, scan about(q, "key", ...) calls
+    if (file === "quests.ts" || file.startsWith("engine/")) {
       for (const m of code.matchAll(/\babout\s*\([^,]+,\s*"([^"]+)"/g)) {
         found.add(m[1]!)
       }

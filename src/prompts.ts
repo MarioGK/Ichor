@@ -275,10 +275,26 @@ ${json(planJson(p, PLAN_JSON))}`
 }
 
 export const SMALLER = "\u0000whole-quest\n"
-export type Rest = NonNullable<Quest["rest"]> & { movedFindings?: number[]; pageOnly?: boolean; omitted?: string[] }
+export type Rest = NonNullable<Quest["rest"]> & {
+  movedFindings?: number[]
+  /** Original moves, indexed into what, for validating repeated Leader answers. */
+  moves?: { item: number; wait: string; numbers: number[] }[]
+  pageOnly?: boolean
+  omitted?: string[]
+  waits?: string[]
+  /** Prerequisites in the same order as what, including items with no wait. */
+  waitsByItem?: string[][]
+  /** The first items were delivered before further work was left on the page. */
+  delivered?: { quest: number; count: number }
+}
 
-function scope(rest?: Rest) {
+function scope(rest?: Rest): string {
   if (!rest) return ""
+  if (rest.delivered) {
+    const { quest, count } = rest.delivered
+    return scope({ quest, what: rest.what.slice(0, count) }) +
+      scope({ pageOnly: true, what: rest.what.slice(count), omitted: rest.omitted })
+  }
   const where = rest.quest ? `moved to quest ${rest.quest}` : rest.pageOnly ? "left on this quest's page for the owner" : ""
   const omitted = where ? rest.omitted : rest.what
   return (where ? `This was ${where} and is no fault here. This cut overrides the original wishes, tests and earlier findings ONLY for the work below. For a wholly moved wish use "there":true and "saw":"${where}". Prove every retained part, including mixed wishes, as strictly as before.
