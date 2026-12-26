@@ -5,7 +5,7 @@ import { MODEL_SPEC_RE, type Model, type ModelList, type ModelServer, type Serve
 import { historyLine, MIN_TASKS, modelHistory, recentModelHistory, type ModelReport, type ModelStats } from "../model-history.ts"
 import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts"
 import type { Settings, Tier } from "../types.ts"
-import { holds, order, useAllTasks, useLive } from "./live.ts"
+import { holds, liveSnapshot, onLive, order, useAllTasks, useLive } from "./live.ts"
 import { LevelColumn } from "./model-levels.tsx"
 import { findModels, HOME, listFor, markOf, railOf, startRail } from "./model-rail.ts"
 import "./models.css"
@@ -261,20 +261,36 @@ export function mergeModels(
   return { models, servers: list.servers ?? [], at: list.at ?? 0 }
 }
 
-/** Shared model list with live stars and limits. A guest never fetches; only the owner reads the servers again or sets stars. */
-export function useModels(): ModelsHook {
-  const snap = useSyncExternalStore(subscribeStore, () => store, () => INITIAL_STORE)
-  const live = useLive()
-  const sees = live.seen && !!live.me && live.me.role !== "guest" && live.state !== "locked" && live.state !== "nogod"
+const noSubscription = () => () => {}
+
+/** Ordinary quest cards need neither live updates nor a catalog request. */
+function useModelStore(enabled: boolean) {
+  const live = useSyncExternalStore(enabled ? onLive : noSubscription, liveSnapshot, liveSnapshot)
+  const sees = enabled && live.seen && !!live.me && live.me.role !== "guest" && live.state !== "locked" && live.state !== "nogod"
+
+  const snap = useSyncExternalStore(enabled ? subscribeStore : noSubscription, () => store, () => INITIAL_STORE)
 
   useEffect(() => {
+    if (!enabled) return
     ownerNow = sees
     if (!sees) return
     const reconnected = lastHello > 0 && live.hellos > lastHello
     lastHello = live.hellos
     const stale = snap.fetchedAt === 0 || Date.now() - snap.fetchedAt >= STALE_MS
     if (reconnected || stale) void loadModels()
-  }, [sees, live.hellos, snap.fetchedAt])
+  }, [enabled, sees, live.hellos, snap.fetchedAt])
+
+  return { live, snap, sees }
+}
+
+export function useModelNames(enabled: boolean) {
+  const { snap, sees } = useModelStore(enabled)
+  return sees ? snap.list?.models : undefined
+}
+
+/** Shared model list with live stars and limits. A guest never fetches; only the owner reads the servers again or sets stars. */
+export function useModels(): ModelsHook {
+  const { live, snap } = useModelStore(true)
 
   const settings = live.settings.find(s => s.id === "main")
   const merged = useMemo(() => mergeModels(snap.list, settings), [snap.list, settings])

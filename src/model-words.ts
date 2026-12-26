@@ -44,6 +44,17 @@ export function splitModel(value: unknown): { key: string; provider: string; id:
   return { key, provider: key.slice(0, keySlash), id: key.slice(keySlash + 1), ...(level && { level }) }
 }
 
+export type ModelNames = readonly Pick<Pickable, "key" | "name">[]
+
+/** The selector's model name, without the thinking level or provider. */
+export function modelName(raw: string, catalog?: ModelNames): string {
+  const { key, id } = splitModel(raw)
+  const name = catalog?.find(m => m.key === key)?.name.trim()
+  if (name) return name
+  if (key === "antigravity/gemini-4-neon") return "Gemini Neon"
+  return readableId(id || key)
+}
+
 const hasWord = (text: string, word: string) => new RegExp(`(?:^|[^a-z])${word}(?:$|[^a-z])`).test(text)
 
 /** Matches a model id (or key / Pickable) to a known family without listing every version. */
