@@ -38,9 +38,12 @@ function globalOwner(user: string) {
 }
 
 // Only uninterrupted membership carries a grant through a change of people.
+function continuingOwners(p: Project, members: string[]) {
+  return (p.owners ?? []).filter(id => p.members?.includes(id) && members.includes(id))
+}
+
 function changePeople(p: Project, members: string[], expected: string[]) {
-  const owners = (p.owners ?? []).filter(id => p.members?.includes(id) && members.includes(id))
-  savePeople(p.id, members, expected, owners, p.peopleRev ?? 0)
+  savePeople(p.id, members, expected, continuingOwners(p, members), p.peopleRev ?? 0)
 }
 
 export function setProjectRole(me: Me, project: string, user: string, role: "owner" | "member", peopleRev: number): void {
@@ -51,7 +54,8 @@ export function setProjectRole(me: Me, project: string, user: string, role: "own
   if (globalOwner(user)) throw new Error("The owner is always in.")
   if (!get("user", user) || !p.members?.includes(user)) throw new Error("Choose a current member.")
   if (!!p.owners?.includes(user) === (role === "owner")) return
-  const owners = role === "owner" ? [...(p.owners ?? []), user] : without(p.owners, user)
+  const current = continuingOwners(p, p.members)
+  const owners = role === "owner" ? [...current, user] : without(current, user)
   savePeople(p.id, p.members, p.expected ?? [], owners, peopleRev)
 }
 
