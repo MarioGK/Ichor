@@ -32,7 +32,7 @@ const docs: Record<string, any[]> = {
     { id: "h2", n: 2, project: "harbor", title: "Mine to go", goal: "g", state: "asking", by: "mem", round: 1, at: now, plan: { summary: "Paint", tests: [], risks: [], assumed: [] } },
     { id: "h3", n: 3, project: "harbor", title: "Told by another God", goal: "g", state: "delivered", by: "quarry", better: [{ at: 1, text: "Now blue", words: "blue", by: "quarry" }], round: 1, at: now },
     { id: "h4", n: 4, project: "harbor", title: "Passed", goal: "g", state: "push?", by: "mem", round: 1, at: now },
-    { id: "h5", n: 6, project: "harbor", title: "Taken out", goal: "g", state: "stopped", by: "mem", round: 1, at: now, undo: { state: "taken", at: 1, seen: true, back: "abc1234", why: "granite", words: "granite", found: { main: "abc1234", can: "yes", newer: [{ n: 5, title: "Blast granite" }], data: "no", payments: "no" } } },
+    { id: "h5", n: 6, project: "harbor", title: "Taken out", goal: "g", state: "stopped", by: "mem", round: 1, at: now, undo: { state: "taken", at: 1, seen: true, bad: true, back: "abc1234", why: "granite", words: "granite", found: { main: "abc1234", can: "yes", newer: [{ n: 5, title: "Blast granite" }], data: "no", payments: "no" } } },
     { id: "h6", n: 7, project: "harbor", title: "Asked about", goal: "g", state: "delivered", by: "mem", commit: "abc1234", round: 1, at: now, undo: { state: "asks", at: 1, found: { main: "abc1234", can: "yes", newer: [{ title: "granite" }], data: "yes", payments: "no" } } },
     { id: "q1", n: 5, project: "quarry", title: "Blast granite", goal: "granite", state: "asking", by: "owner", round: 1, at: now, leader: run("l2") }],
   task: [{ id: "th", quest: "h1", n: 1, title: "Brush", brief: "Brush it", after: [], state: "done", tries: 0, run: run("t1", "delta", { ended: 9 }), summary: "Brushed the pier" }, { id: "tq", quest: "q1", n: 1, title: "Drill granite", brief: "granite", after: [], state: "running", tries: 0, run: run("t2") }],
@@ -100,7 +100,7 @@ try {
   need(hello.docs.project[0].memory.length === 1 && hello.docs.quest.find((q: any) => q.id === "h3").by === undefined, "Another God shows through the memory or a quest")
 
   const [h5, h6] = ["h5", "h6"].map(id => hello.docs.quest.find((q: any) => q.id === id))
-  need(JSON.stringify(h5.undo) === '{"state":"taken","at":1,"seen":true}' && h6.undo === undefined, `A member sees more of a quest that is taken back than that it is out: ${JSON.stringify([h5.undo, h6.undo])}`)
+  need(JSON.stringify(h5.undo) === '{"state":"taken","at":1,"seen":true,"bad":true}' && h6.undo === undefined, `A member sees more of a quest that is taken back than that it is out: ${JSON.stringify([h5.undo, h6.undo])}`)
   need(!h5.may.includes("again") && !h5.may.includes("back"), `A member may start again what was taken back: ${h5.may}`)
 
   // 2. The servers page: exactly this, and nothing else.
