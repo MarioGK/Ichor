@@ -46,9 +46,10 @@ export default async ({ scenario, need, json, byRole, passCheck, finishFakeThrea
     })
   }
 
+  /** Makes it late: its hour and its plan began that long ago. A plan that has just come is not ended by the hour. */
   const late = (c: Ctx, id: string, minutes: number, again?: number) => {
-    const q = get(c, id)
-    c.store.save("quest", { ...q, clock: { ...q.clock!, from: Date.now() - minutes * MIN, ...(again && { again }) } })
+    const q = get(c, id), from = Date.now() - minutes * MIN
+    c.store.save("quest", { ...q, clock: { ...q.clock!, from, ...(again && { again }) }, events: q.events!.map(e => e.what === "planned" ? { ...e, at: from } : e) })
   }
 
   /** A quest whose builder is at work and whose hour ran out for the second time. */
