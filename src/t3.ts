@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
@@ -872,6 +873,7 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions }): Promise<Run> {
+  if (x.title.startsWith("[GOD] ") ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
   const free = reserve(s.id, x.title), begun = await wave(s.id)
@@ -917,7 +919,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
                   ...(x.sound.buildFallback && { buildFallback: async () => (await x.sound!.buildFallback!()) + suffix }),
                 }
               : undefined
-            await send(run, x.message + suffix, s, soundOpt)
+            await send(run, x.message + suffix, { god: true }, soundOpt)
             const d = await show(s, old.threadId)
             return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
           } catch (e) {
@@ -1035,6 +1037,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
 
 /** Starts a throwaway scratch thread with sound attachments through the exact same MCP upload + launch code (used for hearing probes). */
 export async function startScratch(s: Server, x: { title: string; message: string; model: string; attachments: SoundAttachment[] }): Promise<Run> {
+  if (!worker(s)) throw new Error("Hearing probes need a worker.")
   fits(x.message)
   const m = model(x.model)
   const opt = optionFor(s.id, x.model)
@@ -1121,6 +1124,7 @@ export class SendCancelled extends Error {
 }
 
 export type SendOpts = {
+  god?: boolean
   /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
   answers?: boolean
   /** Optional local-only guard invoked after show and before each sendCli dispatch including retries, with fresh runCount when known. */
@@ -1211,6 +1215,9 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
+  if (text !== STOP && (opts?.god ? !forGods(s) : !worker(s))) {
+    throw new Error(`This conversation cannot continue on ${s.id}.`)
+  }
   const plain = text
   text = tellShape(text)
   if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)

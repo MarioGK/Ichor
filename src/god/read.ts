@@ -1,3 +1,4 @@
+import { GOD_HOME } from "../server-role.ts"
 import { noteGodEnd } from "../agents.ts"
 import { citePreview } from "../cite.ts"
 import * as home from "../home.ts"
@@ -187,7 +188,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
       if (project(p.id)?.archived) { stopped = r; return }
       const clearedTurn: RunTurn = { ...turn, follow, pending: undefined }
       setTurn(afterRead, theirs, { ...r, link: link || r.link, told: run.told, heardNews: run.heardNews, heardMissed: run.heardMissed, turn: clearedTurn }, notesForPrompt.map(m => m.id), { lane, turn: clearedTurn })
-    })
+    }, { god: true })
     if (leftRun) { addLeaving(p.id, leftRun); return }
     if (stopped) await t3.stop(stopped).catch(() => {})
   } catch (e) {
@@ -240,6 +241,14 @@ async function reading(p: Kept) {
   const notes = run.turn ? rawNotes : rawNotes.filter(m => m.note === "open")
   if (!notes.length) return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
   const lane = turnLane(p, run.turn, (run.turn?.notes[0] ? (get("message", run.turn.notes[0]) as Note | undefined) : undefined) ?? notes[0]!)
+
+  // Never send a pending follow-up to a worker left over from an earlier deployment.
+  if (run.server !== GOD_HOME) {
+    const turn = run.turn && { ...run.turn, pending: undefined }
+    setTurn(p, theirs, undefined, undefined, { lane, turn })
+    addLeaving(p.id, run)
+    return
+  }
 
   let l: t3.Look & { lost?: boolean }
   if (run.turn?.pending) {

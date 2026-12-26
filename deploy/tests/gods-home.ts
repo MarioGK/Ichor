@@ -1,6 +1,6 @@
 /**
  * The server that is kept for the Gods, with a made-up T3 Code: all Gods work there and nothing else does, also when every other server
- * is full. A God moves there and back with its chat and memory, no message is lost on the way, and its token opens repositories only.
+ * is full. A God moves there with its chat and memory, no message is lost on the way, and its token opens repositories only.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -24,8 +24,8 @@ echo "$*" >> ${tmp}/asked
 case "$1 $2" in
   "thread start") n=$(( $(cat ${tmp}/n 2>/dev/null || echo 0) + 1 )); echo $n > ${tmp}/n; cat > ${tmp}/told-$n; [ -e ${tmp}/slow ] && sleep 1; [ -e ${tmp}/broken ] && { echo "it is broken" >&2; exit 1; }; echo "{\\"threadId\\":\\"t$n\\"}" ;;
   "thread send") cat > ${tmp}/sent-$3; echo '{}' ;;
-  "thread list") echo '[]' ;;
-  "thread show") echo '{"thread":{"status":"completed","link":"http://t3/x","branch":"b","updatedAt":"2026-01-01T00:00:00Z","runCount":1},"messages":[{"role":"assistant","text":"{\\"reply\\":\\"Yes.\\"}"}]}' ;;
+  "thread list") if [ -f ${tmp}/imports ]; then cat ${tmp}/imports; else echo '[]'; fi ;;
+  "thread show") if [ "$3" = thread:import:new ]; then echo '{"thread":{"status":"completed","branch":"ichor/god-moved","link":"new"},"messages":[]}'; exit 0; fi; echo '{"thread":{"status":"completed","link":"http://t3/x","branch":"b","updatedAt":"2026-01-01T00:00:00Z","runCount":1},"messages":[{"role":"assistant","text":"{\\"reply\\":\\"Yes.\\"}"}]}' ;;
   *) echo '{}' ;;
 esac
 `, { mode: 0o755 })
@@ -67,25 +67,46 @@ esac
 
   // --- Where a God goes ---
   gamma()
-  need(id(home.placeGod(p(), models.god, any)) === "gamma", "A God goes to a home that does not have its code yet, and waits for a clone.")
+  const waits = (why: string, can: (s: import("../../src/types.ts").Server) => boolean = any) => need("full" in home.placeGod(p(), models.god, can), `God escaped beta while ${why}`)
+  waits("preparing the repository")
+  for (const id of ["beta", "beta-gods"]) {
+    need(!servers.allowed({ ...p(), rule: "any" }, { id, ssh: null, on: true }), `Work can run on ${id} without its flag`)
+  }
+  const other = store.save("server", { id: "delta", ssh: null, on: true, only: "gods", load: big(30) })
+  need(!home.takesGod(p(), other), "An extra flag can redirect God threads away from beta.")
+  const t3 = await import("../../src/t3.ts")
+  const reserved = store.get("server", "beta-gods")!
+  const rejected = async (start: Promise<unknown>) => {
+    const reason = await start.then(() => "", e => String(e))
+    need(/cannot run|cannot continue|need a worker/.test(reason), `Missing T3 routing guard: ${reason}`)
+  }
+  const start = { title: "[GOD] Pallas", message: "test", model: models.god, base: "main", branch: "ichor/god-test" }
+  await rejected(t3.start(gamma(), p(), start))
+  await rejected(t3.start(reserved, p(), { ...start, title: "[CARE] Pallas" }))
+  await rejected(t3.startScratch(reserved, { ...start, attachments: [] }))
+  const run = { server: "gamma", thread: "old", model: models.god, link: "", started: 0 }
+  await rejected(t3.send(run, "God follow-up", { god: true }))
+  await rejected(t3.send({ ...run, server: reserved.id }, "Quest follow-up"))
+  need(!servers.allowed({ ...p(), rule: "any" }, { id: "alias", on: true, ssh: "user@beta" }), "An alias sent work to beta.")
+  need(!home.takesGod(p(), { ...reserved, ssh: "gamma" }), "A renamed worker took God threads.")
+  console.log("T3 blocked misplaced starts, probes and follow-ups in both directions.")
   await home.prepare(store.get("server", "beta-gods")!)
   need(!store.get("server", "beta-gods")!.proxied, "A home with logins of its own is taken for one without.")
   need(existsSync(`${tmp}/ichor/projects/p/.git`), "The home does not get the code before it is needed.")
   need(id(home.placeGod(p(), models.god, any)) === "beta-gods", "A God does not go to its home, whatever the rule for other work says.")
   need(!home.staysAt(p(), store.get("server", "gamma")!, any), "A God stays on another server although its home is ready.")
   need(home.staysAt(p(), store.get("server", "beta-gods")!, any), "A God does not stay at home.")
-  need(id(home.placeGod(p(), models.god, s => s.id !== "beta-gods")) === "gamma", "A God goes home although its model is not there.")
+  waits("the model is missing", s => s.id !== "beta-gods")
   beta(0.5)
-  need(id(home.placeGod(p(), models.god, any)) === "gamma" && !home.staysAt(p(), store.get("server", "beta-gods")!, any), "A God stays at a home without memory.")
+  waits("out of memory")
   gamma(1)
-  need(home.staysAt(p(), store.get("server", "beta-gods")!, any), "A God leaves a full home although there is no other place.")
+  waits("all servers are full")
   gamma(); beta(3.5, true, false)
-  need(id(home.placeGod(p(), models.god, any)) === "gamma", "A God goes to a home that is switched off.")
+  waits("disabled")
   beta(3.5, false)
-  need(home.soonHome(p(), any, "beta-gods") && !home.soonHome(p(), any, "gamma"), "Only a God that lives there waits for a home that is away for a moment.")
-  home.homeTiming.waitMs = 0
-  need(!home.soonHome(p(), any, "beta-gods") && id(home.placeGod(p(), models.god, any)) === "gamma", "A God waits for ever for a home that is away.")
-  home.homeTiming.waitMs = 20_000
+  waits("offline")
+  need(!home.staysAt(p(), gamma(), any), "God reused a worker during an outage.")
+  console.log("Gods wait for beta during preparation, missing model, memory pressure, disablement and outage.")
 
   // --- A God moves home, with everything ---
   beta()
@@ -136,6 +157,15 @@ esac
   say("new4", "And with Neon?")
   await god.godStep(p())
   need(p().god?.server === "beta-gods" && readFileSync(`${tmp}/asked`, "utf8").includes("--provider opencode --model cliproxy/gemini-4-neon-high"), "A God with Neon does not begin at home under the name that is known there.")
+
+  // A T3 move changes the ID. Only the matching branch can replace the old reference.
+  const { adoptGodHandoff } = await import("../../src/god-handoff.ts")
+  const moved = { ...p().god!, server: "gamma", thread: "old", ended: Date.now(), branch: "ichor/god-moved" }
+  store.save("project", { ...p(), reading: undefined, god: moved, memberGod: { ...moved, thread: "member", branch: "ichor/god-member" } })
+  writeFileSync(`${tmp}/imports`, JSON.stringify([{ threadId: "thread:import:new", title: "[GOD] Pallas", link: "new" }]))
+  await adoptGodHandoff(beta(), p())
+  need(p().god?.thread === "thread:import:new" && p().god?.server === "beta-gods" && p().memberGod?.thread === "member", "Handoff did not preserve separate conversations.")
+  console.log("Native handoff matched the original branch and preserved the other conversation.")
 
   // --- Its token: repositories only, and only while it is a home ---
   const key = relay.homeKey(store.get("server", "beta-gods")!), token = relay.issue(key, "git", 60_000)

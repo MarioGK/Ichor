@@ -42,10 +42,10 @@ async function catalog(available = true) {
       models: listed ? [...p.models, { id: "deepseek/deepseek-v4-flash", label: "DeepSeek V4 Flash" }] : p.models,
     }),
   })
-  world.serverCapabilities = { alpha: server(false), beta: server(available) }
+  world.serverCapabilities = { alpha: server(false), delta: server(available) }
   const list = await catalogMod.refreshModels()
   const hosts = list.models.find(m => m.key === cheap)?.servers.filter(s => s.listed && s.can).map(s => s.id) ?? []
-  need(hosts.join() === (available ? "beta" : ""), JSON.stringify(list))
+  need(hosts.join() === (available ? "delta" : ""), JSON.stringify(list))
 }
 
 await scenario("DeepSeek routing follows the chosen builder and allows the same Angel", async c => {
@@ -59,7 +59,7 @@ await scenario("DeepSeek routing follows the chosen builder and allows the same 
     const done = await c.waitFor(q.id, delivered)
     const task = c.tasks(q.id)[0]!
     need(task.run?.model === party && task.tries === 1, JSON.stringify(task))
-    if (party === cheap) need(task.run.server === "beta", "Only beta lists DeepSeek.")
+    if (party === cheap) need(task.run.server === "delta", "Only delta lists DeepSeek.")
     need(done.judge?.model === judge && task.run.thread !== done.judge.thread, JSON.stringify(done.judge))
     need(c.mainFile(p, "copy.txt") === "Hello\n", "The selected builder's change was lost.")
   }
@@ -77,7 +77,7 @@ await scenario("DeepSeek routing waits for listed capacity and sends a spelling 
   await catalog()
   const done = await c.waitFor(q.id, delivered)
   const task = c.tasks(q.id)[0]!
-  need(task.run?.model === cheap && task.run.server === "beta" && task.tries === 1, JSON.stringify(task))
+  need(task.run?.model === cheap && task.run.server === "delta" && task.tries === 1, JSON.stringify(task))
   need(done.judge?.model === defaultModels.judge && done.judge.thread !== task.run.thread, JSON.stringify(done.judge))
   need(c.mainFile(p, "copy.txt") === "Hello\n", "The spelling correction was lost.")
 })

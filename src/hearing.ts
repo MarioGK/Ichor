@@ -9,6 +9,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { makerOf, splitModel, type ModelSound } from "./model-list.ts"
 import { LIMIT, limitHit, limitSaid, spent } from "./models.ts"
+import { worker } from "./server-role.ts"
 import { run } from "./servers.ts"
 import { all, home } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -421,6 +422,7 @@ export type ProbeOptions = {
 
 /** Runs one real hearing probe for `modelStr` on server `s`, serialized one at a time. */
 export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {}): Promise<HearingRecord> {
+  if (!worker(s)) return Promise.resolve({ real: "unknown" })
   const key = splitModel(modelStr.trim()).key
   const id = `${s.id} ${key}`
   const task = probeQueue.catch(() => {}).then(async (): Promise<HearingRecord> => {
@@ -557,7 +559,7 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
 
 /** Triggers a background probe for `modelStr` on `s` if needed and not already queued. Respects ICHOR_EMPTY. */
 export function scheduleProbe(s: Server | undefined, modelStr: string, opts: { force?: boolean; allowEmpty?: boolean } = {}) {
-  if (!s || !s.on || (s.rented && s.rented.state !== "awake")) return
+  if (!s || !worker(s) || !s.on || (s.rented && s.rented.state !== "awake")) return
   if (s.load && !s.load.online) return
   if (process.env.ICHOR_EMPTY && !opts.allowEmpty) return
   const key = splitModel(modelStr.trim()).key
@@ -574,7 +576,7 @@ export async function forceHear(modelStr: string, canRunFn?: (serverId: string, 
   if (!key) return false
   if (process.env.ICHOR_EMPTY) return false
   const candidates = all("server").filter(s =>
-    s.on
+    worker(s) && s.on
     && (!s.rented || s.rented.state === "awake")
     && (!s.load || s.load.online)
     && (!canRunFn || canRunFn(s.id, key)),
@@ -599,7 +601,7 @@ export async function watchHearing(canRunFn?: (serverId: string, model: string) 
   for (;;) {
     if (!process.env.ICHOR_EMPTY) {
       const used = modelsInUse()
-      const servers = all("server").filter(s => s.on && (!s.rented || s.rented.state === "awake") && !!s.load?.online)
+      const servers = all("server").filter(s => worker(s) && s.on && (!s.rented || s.rented.state === "awake") && !!s.load?.online)
       for (const key of used) {
         for (const s of servers) {
           if (canRunFn && !canRunFn(s.id, key)) continue

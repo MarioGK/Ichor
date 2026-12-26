@@ -3,6 +3,7 @@
  * No new collection: each suggestion is a God message in the workspace's chat, for the owner only, with `asks: false`.
  * Suggestions never apply by themselves, are checked again when approved, and refused ones never come back.
  */
+import { worker } from "./server-role.ts"
 import { godModelChanged, wish } from "./god.ts"
 import * as home from "./home.ts"
 import { alike, block, line, looksSecret, NOTE } from "./leaders.ts"
@@ -61,7 +62,7 @@ export function knownModels(): string[] {
 }
 
 /** Own (non-rented) servers in sorted order, without those that only Gods use. */
-export const ownServers = () => all("server").filter(s => !s.rented && !s.only).sort((a, b) => a.id.localeCompare(b.id))
+export const ownServers = () => all("server").filter(s => !s.rented && worker(s)).sort((a, b) => a.id.localeCompare(b.id))
 
 export function describeServers(rule: Project["rule"], servers: readonly string[]): string {
   const sorted = [...new Set(servers)].sort()

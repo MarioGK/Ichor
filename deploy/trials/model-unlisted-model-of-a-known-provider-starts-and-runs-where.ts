@@ -19,7 +19,7 @@ await scenario("model: unlisted model of a known provider starts and runs where 
         { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: false, constraints: ["Codex CLI is not signed in."], models: [] },
       ],
     },
-    beta: {
+    delta: {
       providers: [
         { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: [
           { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high"], default: "medium" }] },
@@ -33,11 +33,11 @@ await scenario("model: unlisted model of a known provider starts and runs where 
   await catalogMod.refreshModels()
   const unlistedClaude = "claudeAgent/haiku"
   const unlistedCodex = "codex/gpt-old-alias:high"
-  need(catalogMod.canRun("alpha", unlistedClaude) && catalogMod.canRun("beta", unlistedClaude),
+  need(catalogMod.canRun("alpha", unlistedClaude) && catalogMod.canRun("delta", unlistedClaude),
     "Unlisted claudeAgent/haiku must be allowed on every server where claudeAgent can run.")
-  need(!catalogMod.canRun("alpha", unlistedCodex) && catalogMod.canRun("beta", unlistedCodex),
-    "Unlisted codex model must run only where codex can run (beta), not where codex is signed out (alpha).")
-  need(catalogMod.canRun("alpha", "claudeAgent/claude-haiku-5-5:low") && !catalogMod.canRun("beta", "claudeAgent/claude-haiku-5-5:low"),
+  need(!catalogMod.canRun("alpha", unlistedCodex) && catalogMod.canRun("delta", unlistedCodex),
+    "Unlisted codex model must run only where codex can run (delta), not where codex is signed out (alpha).")
+  need(catalogMod.canRun("alpha", "claudeAgent/claude-haiku-5-5:low") && !catalogMod.canRun("delta", "claudeAgent/claude-haiku-5-5:low"),
     "Server with complete list lacking a model listed on another server must still be ruled out.")
 
   const p = c.project({
@@ -85,8 +85,8 @@ await scenario("model: unlisted model of a known provider starts and runs where 
   const q = c.post(p, { title: "Unlisted known provider", goal: "haiku.txt exists" })
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
   const tasks = c.tasks(q.id)
-  need(tasks[0]?.run?.server === "beta" && tasks[0]?.run?.model === unlistedCodex,
-    `Unlisted codex model must route to beta, got ${JSON.stringify(tasks[0]?.run)}`)
+  need(tasks[0]?.run?.server === "delta" && tasks[0]?.run?.model === unlistedCodex,
+    `Unlisted codex model must route to delta, got ${JSON.stringify(tasks[0]?.run)}`)
   need(done.judge?.model === unlistedClaude, `Judge model mismatch: ${JSON.stringify(done.judge)}`)
   need(seen.includes(`god:${unlistedClaude}`) && seen.includes(`leader:${unlistedClaude}`) && seen.includes(`party:${unlistedCodex}`) && seen.includes(`judge:${unlistedClaude}`),
     `Unlisted models of known providers must run intact, got ${JSON.stringify(seen)}`)

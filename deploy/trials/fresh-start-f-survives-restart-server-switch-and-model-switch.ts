@@ -1,7 +1,7 @@
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import type { Project } from "../../src/types.ts"
 import { need } from "../trial-root.ts"
-import { ichorHome, god, t3, readFakeThread, scenario } from "../trial-kit.ts"
+import { god, t3, readFakeThread, scenario } from "../trial-kit.ts"
 import { json, byRole } from "../trial-t3.ts"
 
 await scenario("fresh start f: survives restart, server switch and model switch, and finishes leaving threads", async c => {
@@ -22,20 +22,28 @@ await scenario("fresh start f: survives restart, server switch and model switch,
   const line = god.startFresh({ project: p.id, after: "" })!
   need(c.store.get("project", p.id)?.leaving?.some(r => r.thread === oldRun.thread), "leaving must persist old thread.")
 
-  // Verify both fresh and leaving are persisted in SQLite on disk.
-  const { Database } = await import("bun:sqlite")
-  const db = new Database(`${ichorHome}/ichor.db`, { readonly: true })
-  const row = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(p.id)!
-  db.close()
-  const onDisk = JSON.parse(row.json) as Project
-  need(onDisk.fresh?.some(f => f.id === line.id) && onDisk.leaving?.some(r => r.thread === oldRun.thread),
-    "Project.fresh and Project.leaving must be stored on disk.")
+  // Round-trip the project through the same storage adapter as the live app.
+  const ts = (await import("../fake-ts.ts")).fakeTs()
+  try {
+    const write = Bun.spawn([process.execPath, "-e", `
+      import { openStore, save, settled } from "./src/store.ts"
+      await openStore()
+      save("project", await Bun.stdin.json())
+      await settled()
+      process.exit(0)
+    `], { env: { ...process.env, ...ts.env }, stdin: new Blob([JSON.stringify(c.store.get("project", p.id))]), stderr: "inherit" })
+    need(await write.exited === 0, "Could not persist the project.")
+    const saved = ts.get<Project>("project", p.id)
+    need(saved?.fresh?.some(f => f.id === line.id) && saved.leaving?.some(r => r.thread === oldRun.thread),
+      "Project.fresh and Project.leaving must survive storage.")
+    c.store.save("project", saved!)
+  } finally { await ts.close() }
 
-  // Switch to another server ("beta") and another model, then send a new message.
+  // Switch to another server ("delta") and another model, then send a new message.
   const switched = c.store.save("project", {
     ...c.store.get("project", p.id)!,
     rule: "only",
-    servers: ["beta"],
+    servers: ["delta"],
     models: { ...p.models, god: "claudeAgent/claude-sonnet-4-5:medium" },
   })
   const m2 = god.wish(switched, { text: "AFTER_SERVER_MODEL_SWITCH" })
@@ -46,7 +54,7 @@ await scenario("fresh start f: survives restart, server switch and model switch,
 
   const switchedTurn = c.turns.at(-1)!
   need(switchedTurn.model === "claudeAgent/claude-sonnet-4-5:medium", `Expected new model, got ${switchedTurn.model}`)
-  need(c.store.get("project", p.id)?.god?.server === "beta", `Expected new server beta, got ${c.store.get("project", p.id)?.god?.server}`)
+  need(c.store.get("project", p.id)?.god?.server === "beta-gods", `Expected the God to remain on beta-gods, got ${c.store.get("project", p.id)?.god?.server}`)
   need(!switchedTurn.message.includes("PRE_RESTART_SECRET"),
     `After server/model switch, first turn leaked pre-line history:\n${switchedTurn.message}`)
 })

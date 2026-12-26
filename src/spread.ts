@@ -5,6 +5,7 @@
  * T3 Code cannot end a running turn from outside, so a part that is being written is never torn away: it would be written
  * twice. It moves before it begins, between two turns, or when its server is lost.
  */
+import { worker } from "./server-role.ts"
 import { crowd, place, room, tight } from "./servers.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server, Task } from "./types.ts"
@@ -46,7 +47,7 @@ const whole = (n: number) => Math.max(0, Math.round(n))
 export function whyHere(s: Server): string {
   const l = s.load
   if (!l) return ""
-  const others = all("server").filter(o => o.id !== s.id && o.on && !o.only && room(o) > 0).length
+  const others = all("server").filter(o => o.id !== s.id && o.on && worker(o) && room(o) > 0).length
   const cores = whole(l.cores - l.load1)
   if (!cores) return others ? `All servers were busy. This one had the most room for its size, with ${whole(l.freeGb)} GB of memory free.` : `Only this server had room: it was busy, but ${whole(l.freeGb)} GB of memory were free.`
   const free = `${cores} of ${l.cores} cores and ${whole(l.freeGb)} GB were free`

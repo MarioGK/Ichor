@@ -3,6 +3,7 @@
  * Projects always require a fresh fetch; the God's own folder can still read its last known state when offline.
  * Read-only inspection uses `gitRead()` on the same clone without taking the lock or fetching unless a needed commit is missing.
  */
+import { worker } from "./server-role.ts"
 import { createHash } from "node:crypto"
 import { allowed, run, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
@@ -123,7 +124,7 @@ export const homeDirId = (url: string) =>
   `home-${createHash("sha256").update(url).digest("hex").slice(0, 16)}`
 
 function pickOwnServer(key: string, filter?: (s: Server) => boolean): { server: Server } | { err: string } {
-  const own = all("server").filter(s => s.on && !s.rented && !s.only && (!filter || filter(s)))
+  const own = all("server").filter(s => s.on && !s.rented && worker(s) && (!filter || filter(s)))
   const may = own.filter(s => s.load?.online).sort((a, b) => a.id.localeCompare(b.id))
   const s = may.find(s => s.id === cloned.get(key)) ?? may[0]
   if (s) return { server: s }

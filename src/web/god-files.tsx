@@ -47,6 +47,8 @@ function folders(paths: string[]): Tree {
     }
     branch.files.push({ path, name: parts.slice(depth).join("/") })
   }
+  // Show delivered quests in descending number order, including across 9/10 and 99/100.
+  root.folders.get("plans")?.files.sort((a, b) => (parseInt(b.name, 10) || 0) - (parseInt(a.name, 10) || 0))
   return root
 }
 
@@ -54,10 +56,6 @@ function FileTree({ tree, active, select, edits, filtering, prefix = "" }: {
   tree: Tree; active: string; select: (path: string) => void; edits: Map<string, Edit>; filtering: boolean; prefix?: string
 }) {
   return <ul className="god-file-tree">
-    {[...tree.folders].map(([name, node]) => <li key={name}><details open={filtering || active.startsWith(prefix + name + "/") || undefined}>
-      <summary><Icon name="down" size={14} /><span>{name} <small>({node.files.length + node.folders.size})</small></span></summary>
-      <FileTree tree={node} active={active} select={select} edits={edits} filtering={filtering} prefix={prefix + name + "/"} />
-    </details></li>)}
     {tree.files.map(({ path, name }) => {
       const edit = edits.get(path)
       const changed = edit && (!edit.base || edit.saved !== edit.text)
@@ -67,6 +65,10 @@ function FileTree({ tree, active, select, edits, filtering, prefix = "" }: {
         {name}{changed && <small>Draft</small>}
       </Button></li>
     })}
+    {[...tree.folders].map(([name, node]) => <li key={name}><details open={(!prefix && name === "plans") || filtering || active.startsWith(prefix + name + "/") || undefined}>
+      <summary><Icon name="down" size={14} /><span>{name} <small>({node.files.length + node.folders.size})</small></span></summary>
+      <FileTree tree={node} active={active} select={select} edits={edits} filtering={filtering} prefix={prefix + name + "/"} />
+    </details></li>)}
   </ul>
 }
 
@@ -148,6 +150,24 @@ function Repository({ project, projects, onProject, connected }: Props) {
     return () => { current = false }
   }, [active, cache, connected, project.id, refresh])
 
+  function newFile(name: string) {
+    if (!files.includes(name) && !cache.edits.has(name)) patch(name, { text: "", saved: "", base: "" })
+    setPath("")
+    choose(name)
+  }
+
+  function discard() {
+    cache.edits.delete(active)
+    cache.active = ""
+    request.current++
+    setActive("")
+    setEditor(false)
+    setStatus("")
+    setIssue("")
+    setCompare(null)
+    requestAnimationFrame(() => browserHeading.current?.focus({ preventScroll: true }))
+  }
+
   async function save() {
     if (!connected || !edit || !dirty || tooLong || saving) return
     const serial = request.current
@@ -225,15 +245,15 @@ function Repository({ project, projects, onProject, connected }: Props) {
           event.preventDefault()
           const name = path.trim()
           if (!name) return
-          if (files.includes(name) || cache.edits.has(name)) { choose(name); return }
-          patch(name, { text: "", saved: "", base: "" })
-          setPath("")
-          choose(name)
+          newFile(name)
         }}>
           <Field label="File path" hint="Use / for folders or INSTRUCTIONS.md for this God’s instructions."><input value={path} maxLength={240} required
             placeholder="INSTRUCTIONS.md" onChange={event => setPath(event.currentTarget.value)} /></Field>
           <Button size="sm" kind="main" type="submit">Create draft</Button>
         </form>}
+        {!create && cache.loaded && !files.includes(instructions) && !cache.edits.has(instructions) &&
+          <Button size="sm" className="god-file-instructions" icon={<Icon name="file" size={16} />}
+            onClick={() => newFile(instructions)}>Add God instructions</Button>}
         <Field label="Find a file"><input type="search" value={filter} onChange={event => setFilter(event.currentTarget.value)} /></Field>
         {loadError ? <div className="god-files-notice" role="alert">{loadError} <Button size="sm" onClick={() => setRefresh(n => n + 1)}>Try again</Button></div> : null}
         {visible.length ? <div className="god-file-tree-scroll"><FileTree tree={folders(visible)} active={active} select={choose} edits={cache.edits} filtering={!!filter.trim()} /></div> :
@@ -268,6 +288,8 @@ function Repository({ project, projects, onProject, connected }: Props) {
                 }
               }} /></Field>
             {dirty && issue && <Button size="sm" disabled={!connected} onClick={() => void savedVersion()}>Show saved version</Button>}
+            {dirty && <Button size="sm" className="god-file-discard" disabled={saving} asksFirst={!!edit.text || !!edit.base}
+              confirmLabel="Discard this draft?" onClick={discard}>Discard draft</Button>}
             {compare && <div className="god-file-version">
               <strong>Current saved version</strong>
               <pre>{compare.text}</pre>

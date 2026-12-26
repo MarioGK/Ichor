@@ -115,6 +115,10 @@ try {
     await page.waitFor(`!!${query(".god-files-browser .gk-empty")}`, { label: "The second God has an independently loaded file list" })
     assert.equal(await page.eval(`!!${query(open)}`), false, "The other God cannot see the file")
     assert.equal(git(other.id, "remote"), "")
+    await press(page, ".god-file-instructions", false)
+    await page.waitFor(`${field}?.value === "" && document.querySelector(".god-file-editor-head h2").innerText === "INSTRUCTIONS.md"`, { label: "New instructions draft" })
+    await press(page, ".god-file-discard", false)
+    await page.waitFor(`!!${query(".god-file-instructions")} && !${field}`, { label: "Unwritten draft dismissed without a commit" })
     await selectGod(page, project.id)
     await page.waitFor(`${field}?.value === ${JSON.stringify(draft)}`, { label: "Draft survives switching Gods" })
 
