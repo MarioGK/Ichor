@@ -1,5 +1,6 @@
+import { singleQuest, SPLIT_MAX } from "../campaign.ts"
 import { overAt } from "../clock.ts"
-import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerTurn, OWNER_ONLY } from "../decide.ts"
+import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerTurn, OWNER_ONLY, parseAnswers } from "../decide.ts"
 import { canMarkFirst, directDeps, isOpenDep } from "../first.ts"
 import { alike } from "../leaders.ts"
 import { canCopyQuest, ownerOnlyMessage, publicQuest } from "../member.ts"
@@ -18,6 +19,14 @@ import {
   OWNER_ONLY_FIRST,
   type Note,
 } from "./shared.ts"
+
+// A campaign name comes from the model. Require evidence of separate work in the source note too.
+function requestedParts(text: string): number {
+  if (singleQuest(text)) return 1
+  if (/\b(?:split|campaign|independent parts|separate quests|campanha|divida|partes independentes)\b/i.test(text)) return SPLIT_MAX
+  const parts = text.split(/(?:\s+(?:and|plus|also|e|também)\s+|[;\n]+|,\s+|[.!?]\s+)/i).filter(s => s.trim())
+  return Math.min(SPLIT_MAX, Math.max(1, parts.length))
+}
 
 export type SaidEntry = { m: Note; kind: string; quest: number; why: string }
 export type FirstResult = { ok: boolean; text: string; quest?: number }
@@ -145,6 +154,7 @@ export function applyQuestsAndSteers(x: {
   // 1. Apply quests at once and guard against duplicates across steps.
   let questFirstUsed = (turn.done.steers ?? []).some(ds => ds.do === "first")
   const newQuests: Quest[] = []
+  const answerNotes = new Set(parseAnswers(rawAnswer).flatMap(a => noteOf(a.note)?.id ?? []))
   const claimed = new Set(wanted.flatMap(x => list(x?.notes, 100).flatMap(id => noteOf(id)?.id ?? [])))
   type ParsedQuestEntry = {
     place: number
@@ -174,13 +184,16 @@ export function applyQuestsAndSteers(x: {
       // Only a still-pending clarification from this turn may use it again.
       if (preClosed.has(m.id) && !anotherWish(m, title)) return false
       const dispositions = said.filter(s => s.m === m)
-      const wishes = dispositions.filter(s => s.kind === "quest").length
-      if (dispositions.length && !wishes) return false
+      if (answerNotes.has(m.id) || (dispositions.length && !dispositions.some(s => s.kind === "quest"))) return false
       const previous = parsedQuests.filter(entry => entry.from.includes(m))
-      if (previous.length < Math.max(1, wishes)) return true
-      if (campaignName && previous.some(entry => entry.campaignName === campaignName)) return true
-      // A separate, explicitly named request can share the same message.
-      if (title.length >= 4 && m.text.toLowerCase().includes(title.toLowerCase())) return true
+      const lowerTitle = title.toLowerCase()
+      if (previous.some(entry => entry.title.toLowerCase() === lowerTitle || entry.goal === goal)) return false
+      if (!previous.length) return true
+      // Separate, explicitly named requests can share a message. A model's repeated
+      // classifications are not independent permission to start more work.
+      if (requestedParts(m.text) > 1 && title.length >= 4 && m.text.toLowerCase().includes(lowerTitle)) return true
+      if (previous.length < requestedParts(m.text) && campaignName &&
+          previous.every(entry => entry.campaignName.toLowerCase() === campaignName.toLowerCase())) return true
       if (title && goal) unstarted.add(hide(title))
       return false
     })
@@ -487,7 +500,7 @@ export function applyQuestsAndSteers(x: {
   // The same as a quest that is there. A quest that nobody does is no answer: then it is asked once more, and after that made.
   // Its reply says that somebody does it, and that is untrue: then Ichor says what is.
   let instead: string | undefined
-  for (const s of said) if (s.kind === "same") {
+  for (const s of said) if (s.kind === "same" && !answerNotes.has(s.m.id) && !ansRes.touchedNotes.has(s.m.id)) {
     const q = byNumber(s.quest)
     if (q && q.state !== "stopped" && !(over(q) && askable)) {
       doneNote(s.m, "same", q)

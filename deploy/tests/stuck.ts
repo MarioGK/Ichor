@@ -272,7 +272,7 @@ try {
   need(sWaitT.now === "Waits 15 minutes, then goes on by itself.", `Unexpected wait-time now: ${sWaitT.now}`)
 
   const sAsked = status.say(qAsked, [])
-  need(sAsked.needs && sAsked.group === "you" && sAsked.act?.what === "again", `Asked must need owner with Try again act: ${JSON.stringify(sAsked)}`)
+  need(sAsked.needs && sAsked.group === "you" && !sAsked.act && sAsked.you.includes("Inbox"), `Asked must direct the owner to answer: ${JSON.stringify(sAsked)}`)
   need(sAsked.now.length <= 160 && sAsked.next.length <= 160 && sAsked.you.length <= 160,
     `All status sentences must stay <= 160 chars: ${JSON.stringify(sAsked)}`)
   need(status.needsYou(qAsked), "needsYou must be true when asked.")
@@ -297,7 +297,7 @@ try {
   need(glWaitT.state === "Waiting" && glWaitT.tone === "wait" && !glWaitT.you && glWaitT.why === "Waits 15 minutes, then goes on by itself.",
     `Unexpected wait-time glance: ${JSON.stringify({ state: glWaitT.state, tone: glWaitT.tone, you: glWaitT.you, why: glWaitT.why })}`)
   const glAsked = glance.questGlance(qAsked, { tasks: [], project: p, now: 100_000 })
-  need(glAsked.state === "Stuck" && !!glAsked.you && glAsked.you.moves.some(m => m.id === "again"),
+  need(glAsked.state === "Stuck" && !!glAsked.you && glAsked.you.moves.some(m => m.id === "open" && m.say === "Answer") && !glAsked.you.moves.some(m => m.id === "again"),
     `Unexpected asked glance: ${JSON.stringify({ state: glAsked.state, tone: glAsked.tone, you: glAsked.you })}`)
   for (const sample of [qLooking, qWaitQuest, qWaitTime, qAsked]) {
     const glGuest = glance.questGlance(sample, { tasks: [], project: p, now: 100_000, guest: true })

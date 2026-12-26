@@ -84,7 +84,7 @@ function patchSchedule(id: ScheduleId, fn: (cur: Schedule) => Schedule): Schedul
   return saveIfChanged(cur, fn(cur))
 }
 
-/** Creates the three built-in schedules once when missing. Never overwrites existing ones. */
+/** Missing schedules start paused. Only an explicit opt-in schedules a run. Never overwrites existing ones. */
 export function ensureDefaults(now = Date.now()): Schedule[] {
   const tz = defaultZone()
   const out: Schedule[] = []
@@ -94,11 +94,10 @@ export function ensureDefaults(now = Date.now()): Schedule[] {
     const when = DEFAULT_WHEN[id]
     out.push(save("schedule", {
       id,
-      on: true,
+      on: false,
       tz,
       when,
       from: now,
-      next: nextRun(when, tz, now),
     }))
   }
   return out

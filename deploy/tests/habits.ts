@@ -4,6 +4,7 @@
  * guest/room/habit-origin guards, secrets, and workspace limit.
  */
 import { mkdtempSync, rmSync } from "node:fs"
+import { fakeTs } from "../fake-ts.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -17,18 +18,18 @@ function sameArr(a: readonly number[], b: readonly number[]) {
 const mode = process.argv.find(a => a.startsWith("--sigkill="))?.split("=")[1]
 if (mode === "crash" || mode === "recover") {
   const { habitsDue, habitMessageId } = await import("../../src/habits.ts")
-  const { all, get, listen } = await import("../../src/store.ts")
+  const { all, get, openStore, settled } = await import("../../src/store.ts")
+  await openStore()
   const habitId = process.env.ICHOR_TEST_HABIT!
   const due = Number(process.env.ICHOR_TEST_DUE!)
   if (mode === "crash") {
-    listen(c => {
-      if (c.kind === "message" && "doc" in c && c.doc.habit === habitId) {
-        // Die immediately after wish() writes the message to SQLite and before habitsDue() saves the habit.
-        process.kill(process.pid, "SIGKILL")
-      }
-    })
-    habitsDue(due)
-    throw new Error("Child should have been killed by SIGKILL before reaching here.")
+    const { wish } = await import("../../src/god.ts")
+    const habit = get("habit", habitId)!
+    const project = get("project", habit.project)!
+    // Stop at the persisted boundary between dispatch and advancing the schedule.
+    wish(project, { id: habitMessageId(habit.id, due), text: habit.text, by: habit.by, habit: habit.id })
+    await settled()
+    process.kill(process.pid, "SIGKILL")
   } else {
     // Verify the crash left the message persisted and the habit un-updated.
     const msgId = habitMessageId(habitId, due)
@@ -42,6 +43,7 @@ if (mode === "crash" || mode === "recover") {
     const after = get("habit", habitId)!
     need(after.last === due && after.next !== undefined && after.next > due, "Habit last/next did not advance on recovery.")
     need(!after.skipped, `Habit should not be marked skipped after crash recovery, got: ${after.skipped}`)
+    await settled()
     process.exit(0)
   }
 }
@@ -304,14 +306,22 @@ try {
   // 12. Real SIGKILL between sending (wish) and saving (habit) in a separate process!
   const sigHabit = setHabit({ project: p.id, text: "Crash recovery check", tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "10:00" } }, "owner-1", Date.parse("2026-05-01T09:00:00Z"))
   const sigDue = sigHabit.next!
-  const env = { ...process.env, ICHOR_HOME: tmp, ICHOR_TEST_HABIT: sigHabit.id, ICHOR_TEST_DUE: String(sigDue) }
-  const crashProc = Bun.spawn([process.execPath, import.meta.path, "--sigkill=crash"], { env, stdout: "inherit", stderr: "inherit" })
-  await crashProc.exited
-  need(crashProc.signalCode === "SIGKILL", `Expected crash child to die with SIGKILL, got exit=${crashProc.exitCode} signal=${crashProc.signalCode}`)
+  // Keyless documents now live in memory. Give both subprocesses the same test store.
+  const ts = fakeTs()
+  try {
+    ts.seed("project", p)
+    ts.seed("habit", sigHabit)
+    const env = { ...process.env, ...ts.env, ICHOR_HOME: tmp, ICHOR_TEST_HABIT: sigHabit.id, ICHOR_TEST_DUE: String(sigDue) }
+    const crashProc = Bun.spawn([process.execPath, import.meta.path, "--sigkill=crash"], { env, stdout: "inherit", stderr: "inherit" })
+    await crashProc.exited
+    need(crashProc.signalCode === "SIGKILL", `Expected crash child to die with SIGKILL, got exit=${crashProc.exitCode} signal=${crashProc.signalCode}`)
 
-  const recoverProc = Bun.spawn([process.execPath, import.meta.path, "--sigkill=recover"], { env, stdout: "inherit", stderr: "inherit" })
-  const recoverExit = await recoverProc.exited
-  need(recoverExit === 0, `Recovery child failed with exit code ${recoverExit}`)
+    const recoverProc = Bun.spawn([process.execPath, import.meta.path, "--sigkill=recover"], { env, stdout: "inherit", stderr: "inherit" })
+    const recoverExit = await recoverProc.exited
+    need(recoverExit === 0, `Recovery child failed with exit code ${recoverExit}.`)
+  } finally {
+    await ts.close()
+  }
   removeHabit(sigHabit.id)
 
   // 13. God apply(): owner note makes habit (using newest zone), member/habit-origin makes none, bad/too-often replies in chat.
@@ -349,7 +359,7 @@ try {
 
   // Unparseable & too-often from God -> plain lines in chat, no new habits.
   const beforeCount = all("habit").length
-  const badMsg = wish(p, { text: "Sometimes check things", by: "owner-1" })
+  const badMsg = wish(p, { text: "Add a routine to sometimes check things", by: "owner-1" })
   apply(p, [badMsg], {
     reply: "Okay.",
     notes: [{ id: badMsg.id.slice(-6), became: "answer" }],

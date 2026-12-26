@@ -44,7 +44,7 @@ if (!pass) {
   schedules.ensureDefaults(now - 1000)
   schedules.setSchedule({ id: "memory", on: false })
   schedules.setSchedule({ id: "learn", on: false })
-  schedules.setSchedule({ id: "threads", tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "06:00" } }, now - 1000)
+  schedules.setSchedule({ id: "threads", on: true, tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "06:00" } }, now - 1000)
 }
 care()
 const before = history().length

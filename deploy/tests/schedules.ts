@@ -1,6 +1,6 @@
 /**
  * Checks for built-in schedules (src/schedules.ts, src/care.ts, src/threads.ts, src/suggest.ts, src/main.ts):
- * - defaults made once when missing (memory 03:00, learn 03:30, threads every 360m, all on)
+ * - defaults made once when missing (memory 03:00, learn 03:30, threads every 360m, all off)
  * - zones and DST clock changes (America/Sao_Paulo, Europe/Berlin spring forward & fall back)
  * - change of time updates `from` so earlier slots never fire immediately
  * - off/on behavior and saving only when something changed
@@ -73,6 +73,10 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
 
   const defs = schedules.ensureDefaults(t0)
   need(defs.length === 3, `Expected 3 defaults, got ${defs.length}`)
+  need(defs.every(s => !s.on && s.next === undefined && s.slot === undefined), "Missing schedules must stay off until the owner opts in")
+  await schedules.look(t0 + 86_400_000)
+  need(!all("routine").length && all("schedule").every(s => !s.on && s.next === undefined), "An empty store scheduled automatic work")
+  for (const s of defs) schedules.setSchedule({ id: s.id, on: true }, t0)
   const mem = get("schedule", "memory")!
   const lrn = get("schedule", "learn")!
   const thr = get("schedule", "threads")!

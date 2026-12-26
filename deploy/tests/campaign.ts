@@ -16,6 +16,7 @@ import {
   SPLIT_MAX,
   SPLIT_MIN,
   splitChatMessage,
+  splitLimit,
   tooBig,
 } from "../../src/campaign.ts"
 import * as prompts from "../../src/prompts.ts"
@@ -28,7 +29,7 @@ function need(ok: unknown, what: string): asserts ok {
 }
 
 // 1. Limits & tooBig
-need(PARTS_MOST === 3 && FILES_MOST === 15, `Unexpected limits: PARTS_MOST=${PARTS_MOST}, FILES_MOST=${FILES_MOST}`)
+need(PARTS_MOST === 4 && FILES_MOST === 15, `Unexpected limits: PARTS_MOST=${PARTS_MOST}, FILES_MOST=${FILES_MOST}`)
 need(SPLIT_MIN === 2 && SPLIT_MAX === 5 && SPLIT_GOAL_MAX === 8_000, "Unexpected split limits")
 
 const mkFiles = (n: number, prefix = "src/f") => Array.from({ length: n }, (_, i) => `${prefix}${i}.ts`)
@@ -43,9 +44,10 @@ const dupFiles = [
 need(distinctFiles(dupFiles).length === 15, `Expected 15 distinct files, got ${distinctFiles(dupFiles).length}`)
 need(tooBig(dupFiles) === undefined, "Duplicate paths across tasks must count as 15 distinct files, not >15")
 
-const bigTasks = tooBig([{ files: ["a.ts"] }, { files: ["b.ts"] }, { files: ["c.ts"] }, { files: ["d.ts"] }])
-need(bigTasks && bigTasks.tasks === 4 && bigTasks.reasons.length === 1 && bigTasks.reasons[0]!.includes("4 tasks"),
-  `Expected 4 tasks to be tooBig: ${JSON.stringify(bigTasks)}`)
+need(!tooBig(mkFiles(4).map(file => ({ files: [file] }))), "Four tasks can share one plan and Angel")
+const bigTasks = tooBig(mkFiles(5).map(file => ({ files: [file] })))
+need(bigTasks && bigTasks.tasks === 5 && bigTasks.reasons.length === 1 && bigTasks.reasons[0]!.includes("5 tasks"),
+  `Expected 5 tasks to be tooBig: ${JSON.stringify(bigTasks)}`)
 
 const bigFiles = tooBig([{ files: mkFiles(16) }])
 need(bigFiles && bigFiles.files === 16 && bigFiles.reasons.length === 1 && bigFiles.reasons[0]!.includes("16 different files"),
@@ -55,17 +57,24 @@ const bigBoth = tooBig([
   { files: mkFiles(6, "a/") },
   { files: mkFiles(6, "b/") },
   { files: mkFiles(6, "c/") },
-  { files: mkFiles(2, "d/") },
+  { files: mkFiles(1, "d/") },
+  { files: mkFiles(1, "e/") },
 ])
-need(bigBoth && bigBoth.tasks === 4 && bigBoth.files === 20 && bigBoth.reasons.length === 2,
+need(bigBoth && bigBoth.tasks === 5 && bigBoth.files === 20 && bigBoth.reasons.length === 2,
   `Expected both task and file reasons: ${JSON.stringify(bigBoth)}`)
 
 // 2. canCut
+need(!canCut({ words: ["One quest: save and undo"] }), "Leader must respect the owner's single quest request")
+need(!canCut({ words: ["Não divida a tarefa"] }), "Do not split also applies to the Leader in Portuguese")
 need(canCut({}), "Fresh quest must allow cutting")
 need(canCut({ part: undefined, replanned: undefined }, 0), "Fresh quest in a God campaign must allow cutting")
 need(!canCut({ part: { from: "q1", goal: "whole", words: 1 } }), "A part must never be cut again")
 need(!canCut({ replanned: "try 1 failed" }), "A replanned quest must not allow cutting")
 need(!canCut({}, 1), "A quest with done tasks must not allow cutting")
+
+need(splitLimit("q1", [{}, {}, {}, {}]) === 1, "A campaign with five quests has no more room")
+need(splitLimit("q1", [{}, {}, {}, { part: { from: "q1", goal: "whole", words: 1 } }]) === 2, "A restart reuses an existing part")
+need(!readSplit({split: [1,2,3].map(n => ({n, title: "Part " + n, goal: "Goal " + n, after: []}))}, "Campaign", 2).ok, "A Leader cannot multiply an existing campaign beyond five")
 
 // 3. hasSplit & readSplit
 need(!hasSplit(undefined) && !hasSplit({ tasks: [{ n: 1 }] }), "Normal plan must not be detected as split")
@@ -246,7 +255,7 @@ const task: Task = {
 
 const plainLeader = prompts.leader(proj, plainQuest, { brief: "Leader", tavern: "", files: "" })
 const plainReplan = prompts.replan(proj, plainQuest, { brief: "Leader", tavern: "", files: "", questBranch: "ichor/q10", done: [], failed: [], left: [], startAt: 1 })
-need(plainLeader.includes('"split":[') && plainLeader.includes("more than three tasks") && plainLeader.includes('never as "quest 1"'),
+need(plainLeader.includes('"split":[') && plainLeader.includes("up to 4 tasks") && plainLeader.includes('never as "quest 1"'),
   `Normal leader prompt must include cut rule:\n${plainLeader}`)
 need(!plainReplan.includes('"split":['), "replan prompt must NEVER include cut rule")
 

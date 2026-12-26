@@ -6,6 +6,7 @@
 import { worker } from "./server-role.ts"
 import { godModelChanged, wish } from "./god.ts"
 import * as home from "./home.ts"
+import { FLASH_ANGEL } from "./model-sets.ts"
 import { alike, block, line, looksSecret, NOTE } from "./leaders.ts"
 import { allowed } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
@@ -263,7 +264,7 @@ export function prepare(p: Project, raw: any, batch: readonly Suggest[] = [], ro
   if (raw.kind === "model") {
     const tier = TIERS.includes(raw.tier) ? (raw.tier as Tier) : undefined
     const model = line(raw.model, 120)
-    if (!tier || !model) return undefined
+    if (!tier || !model || (tier === "judge" && p.models.judge === FLASH_ANGEL)) return undefined
     if (!knownModels().includes(model)) return undefined
     const was = p.models[tier] ?? ""
     if (was === model) return undefined
@@ -566,6 +567,7 @@ export function answer(id: string, what: "do" | "no"): Message {
   let result: string
   if (s.kind === "model") {
     if (!TIERS.includes(s.tier)) throw new Error("That tier does not exist.")
+    if (s.tier === "judge" && p.models.judge === FLASH_ANGEL) throw new Error("The Angel uses only DeepSeek Flash via OpenCode Go and CLI Proxy.")
     if (!knownModels().includes(s.model)) throw new Error(`The model ${s.model} is not used or allowed in any workspace anymore.`)
     const oldModel = p.models[s.tier] ?? ""
     const saved = save("project", { ...p, models: { ...p.models, [s.tier]: s.model } })

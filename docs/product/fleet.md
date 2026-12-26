@@ -11,9 +11,9 @@
 | Leaders, builders, scouts, helpers, merges, test commands, care and model probes | Eligible workers such as gamma and delta, plus permitted rentals where supported |
 | Ichor application, deployment follower and resource reporting | Application container on beta |
 
-The role of the work decides placement. A merge using the Angel’s model still belongs on a worker. A review can use evidence produced by worker commands. If beta’s dedicated environment is full, offline, disabled, preparing the project or missing a permitted provider, the God or Angel waits. Adding a worker cannot clear that restriction.
+The role of the work decides placement. A worker uses the Leader’s model for merge repairs. The Angel only verifies the result. A review can use evidence produced by worker commands. If beta’s dedicated environment is full, offline, disabled, preparing the project or missing a permitted provider, the God or Angel waits. Adding a worker cannot clear that restriction.
 
-Check **Servers** for load, disk, memory and availability, then the workspace’s allowed machines. Writing agents start in waves. Heavy commands have a separate [workshop queue](delivery.md). The application’s own load on the page is informational.
+Check **Servers** for load, disk, memory and availability, then the workspace’s allowed machines. Writing agents start in waves. Each [placement decision](../../src/servers.ts) counts active agents and reservations once across eligible servers. The [worker capacity check](../../deploy/tests/worker-placement.ts) exercises one and three servers. Heavy commands have a separate [workshop queue](delivery.md). The application’s own load on the page is informational.
 
 ## Thread continuity
 

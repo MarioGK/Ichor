@@ -215,13 +215,18 @@ export const agentServer = Bun.serve({
           ? readdirSync(sd).filter(f => f.endsWith(".json")).flatMap(f => { try { return [JSON.parse(readFileSync(`${sd}/${f}`, "utf8"))] } catch { return [] } })
           : []
         if (!sessions.some(s => s.token === tok && s.subject === "mcp-client")) return new Response("Unauthorized", { status: 401 })
-        const rpc = await r.json() as { id?: unknown; method?: string; params?: { name?: string } }
+        const rpc = await r.json() as { id?: unknown; method?: string; params?: { name?: string; arguments?: { threadId?: string } } }
         if (rpc.method === "initialize") return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": "trial-mcp-1" } })
         if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 })
         if (rpc.method === "tools/call" && rpc.params?.name === "orchestrator_capabilities") {
           const srv = reqUrl.searchParams.get("server") ?? ""
           const caps = (srv && serverCapabilities[srv]) || TRIAL_CAPABILITIES
           return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(caps) }] } })
+        }
+        if (rpc.method === "tools/call" && rpc.params?.name === "t3_thread_interrupt") {
+          const threadId = rpc.params.arguments?.threadId
+          if (threadId) finishFakeThread(threadId, "")
+          return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify({ threadId, status: "interrupted" }) }] } })
         }
         return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Unknown method" } })
       }

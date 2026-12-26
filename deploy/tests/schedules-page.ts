@@ -1057,6 +1057,7 @@ try {
           branch: "main", rule: "any", servers: [], push: "alone", models,
         } satisfies Project)
         put("schedule", fixture.schedule)
+        if (state === "independent") put("schedule", { ...fixture.schedule, id: "learn", on: true, last: undefined, said: undefined })
         for (const r of fixture.routines) put("routine", r)
       })
       await browser.clearCookies()

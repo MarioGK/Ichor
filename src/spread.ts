@@ -22,23 +22,23 @@ export const spreadTiming = { shortMs: 60_000 }
 
 type Pressure = { cpu: number; memory: number }
 /** How hard a server would work with one more agent. 1 is all of it. */
-export function pressure(s: Server, quest?: string): Pressure & { siblings: number; agents: number } {
-  const l = s.load!, c = crowd(s.id, quest)
+export function pressure(s: Server, quest?: string, c = crowd(s.id, quest)): Pressure & { siblings: number; agents: number } {
+  const l = s.load!
   // What has just begun is not in the numbers yet, and a writer that waits for its model needs its cores a moment later.
   const cpu = (Math.max(l.load1, c.agents * AGENT_CORES) + (c.fresh + 1) * AGENT_CORES) / Math.max(1, l.cores)
   const memory = 1 - (l.freeGb - (c.fresh + 1) * AGENT_GB) / Math.max(1, l.totalGb)
   return { cpu, memory, siblings: c.siblings, agents: c.agents }
 }
 
-const score = (s: Server, quest?: string) => {
-  const p = pressure(s, quest)
+const score = (s: Server, quest?: string, occupancy?: ReturnType<typeof crowd>) => {
+  const p = pressure(s, quest, occupancy)
   // Parts of one quest go to different servers, so that a lost one does not stop all of it.
   return 1 - Math.max(p.cpu, p.memory) - p.siblings * 0.15
 }
 
 /** The best of the servers that have room (`r` above 0). Own ones come first, a rented one when they are all fully at work. */
-export function best<T extends { s: Server; r: number }>(list: T[], quest?: string): T | undefined {
-  const free = list.filter(x => x.r > 0 && x.s.load).map(x => ({ x, v: score(x.s, quest) })).sort((a, b) => b.v - a.v)
+export function best<T extends { s: Server; r: number; occupancy?: ReturnType<typeof crowd> }>(list: T[], quest?: string): T | undefined {
+  const free = list.filter(x => x.r > 0 && x.s.load).map(x => ({ x, v: score(x.s, quest, x.occupancy) })).sort((a, b) => b.v - a.v)
   const own = free.find(f => !f.x.s.rented)
   const paid = free.find(f => f.x.s.rented && !f.x.s.rented.drain && f.x.s.rented.state === "awake")
   // Only use paid capacity already running, and avoid a slower or memory-starved machine.

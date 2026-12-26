@@ -42,8 +42,14 @@ const button = (words: string, inside = "body") => `[...document.querySelectorAl
 type Way = { press(page: Page, element: string): Promise<void>; write(page: Page, element: string, words: string): Promise<void> }
 const touch: Way = {
   async press(page, element) {
-    await page.waitFor(`!!(${element})`, { label: element })
-    const at = await page.eval<[number, number]>(`(() => { const e = ${element}; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`)
+    const at = await page.waitFor<[number, number]>(`(() => {
+      const field = ${element};
+      if (!field) return false;
+      field.scrollIntoView({ block: "center", behavior: "instant" })
+      const r = field.getBoundingClientRect();
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      return field.contains(document.elementFromPoint(x, y)) && [x, y];
+    })()`, { label: element })
     await page.tap(at)
   },
   async write(page, element, words) {
@@ -162,10 +168,17 @@ async function rest() {
       await ready(page, 390)
       await enter(page, ichor.url, "owner", "settings/teach")
       await shown(page)
-      const first = (await cards(page))[0]!, purpose = `document.querySelector(${q(`${card(first)} textarea[data-field="for"]`)})`
-      await touch.press(page, `document.querySelector(${q(`${card(first)} .tc-head`)})`)
+      const first = (await cards(page))[0]!, purpose = element(card(first) + ' textarea[data-field="for"]')
+      const openFirst = async () => {
+        if (!await page.eval(`!!${purpose}`)) await touch.press(page, element(card(first) + " .tc-head"))
+        await page.waitFor(`!!${purpose}`, { label: "the purpose field in " + await page.eval("location.pathname") })
+      }
 
-      await page.setNetwork("offline"); await page.eval(`dispatchEvent(new Event("offline"))`)
+      await page.setNetwork("offline")
+      await page.eval(`dispatchEvent(new Event("offline"))`)
+      // The offline banner moves the page down. Wait for it before tapping the card or field.
+      await page.waitFor(`document.querySelector(".gt-connection")?.innerText.includes("This device is offline.")`, { label: "the offline banner" })
+      await openFirst()
       await touch.write(page, purpose, "Written at sea")
       await page.waitFor(`["saving", "waiting"].includes(document.querySelector(".tc-status").dataset.state)`, { label: "it waits" })
       need(!rulesOf(ichor)?.some(r => r.for === "Written at sea"), "It is stored without a connection.")
@@ -179,7 +192,7 @@ async function rest() {
       await touch.press(page, button("Let this God differ", ".tc"))
       await until("its own rules", () => rulesOf(ichor, "cinder")?.length === 5)
       await page.waitFor(`!!document.querySelector(".tc-add")`, { label: "its own cards" })
-      await touch.press(page, `document.querySelector(${q(`${card(first)} .tc-head`)})`)
+      await openFirst()
       await touch.write(page, purpose, "Cinder differs")
       await until("the God's purpose", () => rulesOf(ichor, "cinder")?.[0]?.for === "Cinder differs")
       need(rulesOf(ichor)![0].for === "Written at sea", "A God changed the rules of all.")
@@ -189,10 +202,10 @@ async function rest() {
       await until("its own rules back", () => rulesOf(ichor, "cinder")?.[0]?.for === "Cinder differs")
 
       // Very long words, and a picture of one open card at each width.
-      await page.eval(`location.hash = "settings/teach"`); await shown(page)
+      await page.eval(`location.hash = "settings/teach"`)
+      await page.waitFor(`!!document.querySelector(".tc-card") && !document.querySelector(".tc-whose")`, { label: "the rules for all Gods" })
       const long = "Benchmarks, timing and every comparison of two ways with a very long explanation ".repeat(3).trim(), word = "Supercalifragilistic".repeat(5)
-      // The page was left and opened again, so that no card is open.
-      await touch.press(page, `document.querySelector(${q(`${card(first)} .tc-head`)})`)
+      await openFirst()
       await touch.write(page, purpose, long)
       await until("a long purpose", () => rulesOf(ichor)?.[0]?.for === long)
       await touch.press(page, button("Add an example", card(first)))
@@ -202,8 +215,7 @@ async function rest() {
       for (const width of [360, 390, 1440]) {
         await size(page, width)
         await page.reload(); await shown(page)
-        await page.eval(`document.querySelector(${q(`${card(first)} .tc-head`)}).click()`)
-        await page.waitFor(`!!(${purpose})`, { label: "an open card" })
+        await openFirst()
         await Bun.sleep(200)
         const bad = await page.eval<string[]>(AUDIT)
         need(!bad.length, `At ${width} px: ${bad.slice(0, 6).join("; ")}`)
@@ -470,12 +482,22 @@ async function microphones(page: Page, ichor: Ichor, speech: { text: string; cal
   const say = async (field: string, words: string) => {
     const box = field === wish ? element(".teach-try-form") : `${field}.closest(".tc-field")`
     const mic = `${box}.querySelector(".dictation")`
+    const button = `${mic}.querySelector(".voice-btn")`
+    const checkButton = async () => {
+      need(await page.eval(`(() => {
+        const button = ${button}, style = getComputedStyle(button), bounds = button.getBoundingClientRect();
+        return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.borderTopWidth === "0px"
+          && style.boxShadow === "none" && bounds.width >= 44 && bounds.height >= 44;
+      })()`), "Dictation needs an unframed, 44px control in " + field)
+    }
+    await checkButton()
     const calls = speech.calls
     speech.text = words
-    await touch.press(page, `${box}.querySelector(".voice-btn")`)
+    await touch.press(page, button)
     await page.waitFor(`${mic}?.dataset.state === "on"`, { label: "recording in " + field })
+    await checkButton()
     await Bun.sleep(1700)
-    await touch.press(page, `${box}.querySelector(".voice-stop")`)
+    await touch.press(page, button)
     await page.waitFor(`${mic}?.dataset.state === "done" && !${mic}.innerText.includes("Tidying up")`, { label: "finished recording in " + field })
     need(speech.calls > calls, "No audio reached local speech for " + field)
   }

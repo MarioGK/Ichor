@@ -27,12 +27,10 @@ export function setProject(x: Record<string, unknown>) {
   if (x.fallback !== undefined && x.fallback !== null) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
-  if (!old || archived === false || old.models.judge === FLASH_ANGEL || chosen?.judge === FLASH_ANGEL) {
-    if (chosen?.judge && chosen.judge !== FLASH_ANGEL) no("The Angel uses only DeepSeek Flash via OpenCode Go and CLI Proxy.")
-    if (change.allowed?.judge || old?.allowed?.judge?.length) change.allowed = { ...old?.allowed, ...change.allowed, judge: [] }
-  }
+  if (chosen?.judge && chosen.judge !== FLASH_ANGEL) no("The Angel uses only DeepSeek Flash via OpenCode Go and CLI Proxy.")
+  if (change.allowed?.judge || old?.allowed?.judge?.length) change.allowed = { ...old?.allowed, ...change.allowed, judge: [] }
   if (old) {
-    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, ...chosen, ...(archived === false && { judge: FLASH_ANGEL }) }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, ...chosen, judge: FLASH_ANGEL }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
     if (x.fallback === null) delete next.fallback
     if (archived === true) { archiveProject(next); return next }
     const saved = save("project", next)

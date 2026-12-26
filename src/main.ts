@@ -5,6 +5,7 @@ import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
+import { pinAngelModels } from "./angel-model.ts"
 import * as add from "./add.ts"
 import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
 import { forOwnerApi } from "./owner-view.ts"
@@ -623,6 +624,7 @@ restoreLoads()
 agents.onStart()
 checkOwner()
 if (!automationPaused) {
+  if (!process.env.ICHOR_EMPTY) pinAngelModels()
   moveRooms()
   moveProofs()
   await push.start()

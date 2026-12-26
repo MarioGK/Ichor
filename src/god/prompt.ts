@@ -88,9 +88,10 @@ function questEntries(p: Project, member: boolean) {
       if (q.campaign?.id) campaignTotals.set(q.campaign.id, (campaignTotals.get(q.campaign.id) ?? 0) + 1)
     }
   }
-  const tasks = all("task")
+  const tasksByQuest = Map.groupBy(all("task"), t => t.quest)
   const list = [...open.slice(0, 40), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
+      const tasks = tasksByQuest.get(q.id) ?? []
       const status = statusLine(say(member ? publicQuest(q) : q, tasks, {
         ask: p.push === "ask",
         live: !!p.live,
@@ -100,7 +101,7 @@ function questEntries(p: Project, member: boolean) {
       const detail = q.state === "asking" ? oneLine(q.plan?.summary)
         : ["push?", "going", "delivered"].includes(q.state) ? oneLine(q.built) : ""
       const proof = ["delivered", "going", "push?", "judging"].includes(q.state)
-        ? proofLine(q, tasks.filter(t => t.quest === q.id))
+        ? proofLine(q, tasks)
         : ""
       const suggests = q.report?.suggests.map((s, i) => `${i + 1}. ${s.title.slice(0, 60)}${s.quest ? ` (quest ${s.quest})` : ""}`).join("; ")
       const camp = !member && q.campaign?.id
@@ -209,8 +210,21 @@ export function buildTurn(
   wakeDir?: string,
   now = todoClock.now(),
 ): BuiltTurn {
-  const wakeTurn = notes.length === 1 && !!notes[0]!.wake
-  const theirs = !wakeTurn && ofMembers(notes)
+  // A recovery has its own files, rules and reply format. Nothing on the ordinary
+  // board has been sent, so the next owner turn still needs every pending change.
+  if (notes.length === 1 && notes[0]!.wake) {
+    const message = [
+      prompts.FIX,
+      `Ichor: ${formatWakeNote(notes[0]!, wakeDir)}`,
+      formatTurnCarry(carry),
+    ].filter(Boolean).join("\n")
+    return {
+      full: !prevTold, message,
+      told: prevTold ?? { recoveryOnly: true, abilities: [], quests: {}, memory: {}, routines: {}, leaders: {}, gods: {}, routing: "", folder: "" },
+    }
+  }
+  if (prevTold?.recoveryOnly) prevTold = undefined
+  const theirs = ofMembers(notes)
   // A member may read out of the God whatever it knows.
   const safe = <T>(v: T): T => theirs ? onlyOf(p, v) : v
   const qInfo = safe(questEntries(p, theirs))
@@ -246,12 +260,12 @@ export function buildTurn(
   const godMap: Record<string, string> = {}
   if (!theirs) for (const o of others) godMap[o.id] = o.name
 
-  const folderOn = !wakeTurn && folder.on
-  const instructions = !wakeTurn && (folderOn || folder.local !== undefined) ? prompts.formatFolder(folder) : ""
+  const folderOn = folder.on
+  const instructions = (folderOn || folder.local !== undefined) ? prompts.formatFolder(folder) : ""
   const folderHash = instructions ? shortHash(instructions) : ""
 
   // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
-  const showTodos = !wakeTurn && !theirs
+  const showTodos = !theirs
   const ownerId = notes.find(m => m.by && !project(m.by))?.by ?? all("user").find(u => u.role === "owner")?.id
   const tz = defaultZone(ownerId)
   const todoState = showTodos ? buildTodoState(p, tz) : undefined
@@ -260,35 +274,33 @@ export function buildTurn(
   const heardNews = todoState && Object.keys(todoState.heardNews).length ? todoState.heardNews : undefined
   const heardMissed = todoState?.heardMissed.length ? todoState.heardMissed : undefined
 
-  const noSave = wakeTurn ? undefined : noSavePromptLine(notes, folder.on)
+  const noSave = noSavePromptLine(notes, folder.on)
   const maySave = !noSave
-  const mayRead = !wakeTurn && folderOn && !readForbiddenWhy(notes, folder.on)
+  const mayRead = folderOn && !readForbiddenWhy(notes, folder.on)
   const hasCutSkill = mayRead && folder.skills.some(s => s.name === "cut-a-wish")
   const possible: AbilityKey[] = []
-  if (!wakeTurn) {
-    if (qInfo.hasOpen) possible.push("steer")
-    if (activeLeaders.length > 0) possible.push("leader")
-    possible.push("small")
-    if (Object.keys(godMap).length > 0) possible.push("tell")
-    if (canChangeSchedules(notes)) possible.push("routines")
-    if (!theirs) possible.push("remember")
-    if (maySave) possible.push("folder")
-    if (hasCutSkill) possible.push("cut")
-    if (showTodos) possible.push("todo")
-    if (isShared(p)) possible.push("shared")
-  }
+  if (qInfo.hasOpen) possible.push("steer")
+  if (activeLeaders.length > 0) possible.push("leader")
+  possible.push("small")
+  if (Object.keys(godMap).length > 0) possible.push("tell")
+  if (canChangeSchedules(notes)) possible.push("routines")
+  if (!theirs) possible.push("remember")
+  if (maySave) possible.push("folder")
+  if (hasCutSkill) possible.push("cut")
+  if (showTodos) possible.push("todo")
+  if (isShared(p)) possible.push("shared")
 
-  const dec = wakeTurn ? {} : decidePromptData(p, notes, qInfo.hasOpen)
+  const dec = decidePromptData(p, notes, qInfo.hasOpen)
   const noteLines = formatNotes(p, notes, wakeDir)
-  const examples = theirs || wakeTurn ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
-  const near = safe(wakeTurn ? [] : nearLines(p, notes))
+  const examples = theirs ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
+  const near = safe(nearLines(p, notes))
   const rules = shortHash(prompts.GOD_RULES), lines = shortHash(prompts.abilitiesText(prompts.ABILITIES_ORDER))
 
   if (!prevTold) {
     const chat = chatOf(p, theirs, notes)
     const told: RunTold = {
       rules, lines,
-      abilities: wakeTurn ? [] : [...possible],
+      abilities: [...possible],
       quests: questMap,
       memory: memMap,
       routines: routineMap,
@@ -297,17 +309,16 @@ export function buildTurn(
       todos: todoMap,
       routing: routingHash,
       teach: teachHash,
-      folder: wakeTurn ? "" : folderHash,
+      folder: folderHash,
       chat: chat.last,
     }
     const message = prompts.god({
       name: p.name, url: p.url, branch: p.branch,
       folder: folderOn ? folder.folder : undefined,
-      abilities: wakeTurn ? undefined : possible,
+      abilities: possible,
       decide: dec.decide,
       waiting: dec.waiting,
       noDecide: dec.noDecide,
-      fix: wakeTurn ? prompts.FIX : undefined,
       instructions: instructions || undefined,
       notes: noteLines,
       near,
@@ -329,9 +340,9 @@ export function buildTurn(
   }
 
   // A thread keeps the words it began with. When they are other ones now, it gets the new ones once, with its next message.
-  const newRules = !wakeTurn && prevTold.rules !== rules, newLines = !wakeTurn && prevTold.lines !== lines
+  const newRules = prevTold.rules !== rules, newLines = prevTold.lines !== lines
   const prevAbilities = new Set(newLines ? [] : prevTold.abilities)
-  const newAbilities = wakeTurn ? [] : possible.filter(k => !prevAbilities.has(k))
+  const newAbilities = possible.filter(k => !prevAbilities.has(k))
   const nextAbilities: AbilityKey[] = [...new Set([...prevTold.abilities, ...newAbilities])]
 
   const changedQuests: string[] = []
@@ -394,7 +405,7 @@ export function buildTurn(
     if (!(id in godMap)) changedGods.push(`Removed: ${oldName}`)
   }
 
-  const changedInstructions = !wakeTurn && folderHash !== prevTold.folder
+  const changedInstructions = folderHash !== prevTold.folder
     ? (instructions || "(none — instructions cleared or folder turned off)")
     : undefined
 
@@ -413,7 +424,7 @@ export function buildTurn(
     todos: showTodos ? todoMap : (prevTold.todos ?? {}),
     routing: routingHash,
     teach: teachHash,
-    folder: wakeTurn ? prevTold.folder : folderHash,
+    folder: folderHash,
     chat: Math.max(since?.last ?? 0, prevTold.chat ?? 0, ...notes.map(m => m.at)),
   }
 
@@ -421,7 +432,6 @@ export function buildTurn(
     rules: newRules ? prompts.GOD_RULES : undefined,
     near,
     abilities: newAbilities.length ? newAbilities : undefined,
-    fix: wakeTurn ? prompts.FIX : undefined,
     decide: dec.decide,
     waiting: dec.waiting,
     instructions: changedInstructions,

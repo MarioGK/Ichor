@@ -15,6 +15,7 @@ import { taskWaits, wait, gitWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
 import { addTask } from "./orders.ts"
 import { describeTried } from "./plan.ts"
+import { readyTasks } from "./ready-tasks.ts"
 import { taskStep } from "./part.ts"
 import { deliver } from "./land.ts"
 import { busy, once } from "../quests.ts"
@@ -132,9 +133,9 @@ export async function working(p: Project, q: Kept) {
     if (!cleared) return
     q = cleared
   }
-  const done = (n: number) => cur.find(t => t.n === n)?.state === "done"
   const pendingSmaller = q.help?.case?.what === "twice" && q.help.pending?.do === "smaller"
-  for (const t of cur) if (t.state === "running" || (!pendingSmaller && t.state === "waiting" && t.after.every(done))) startTask(q.id, t.id)
+  for (const t of cur) if (t.state === "running") startTask(q.id, t.id)
+  if (!pendingSmaller) for (const t of readyTasks(cur)) startTask(q.id, t.id)
   const now = tasksOf(q)
   if (now.every(t => t.state === "done")) {
     const curQ = fresh(q) ?? q

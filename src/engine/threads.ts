@@ -1,4 +1,5 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
+import { flashReviewRun } from "../angel-review.ts"
 import { hasUnreadAsk } from "../ask.ts"
 import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
@@ -275,7 +276,7 @@ export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", mode
 }
 
 export const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
-  t.merge ? routeAngel(p, q, builtWith(q.id)) : dispatchTask(p, t, q)
+  t.merge ? pickFor(p, "leader", q) : dispatchTask(p, t, q)
 
 /** Puts the history of this workspace's quests on a scout's server, and says where. */
 export async function bringHistory(s: Server, q: Quest): Promise<string> {
@@ -317,7 +318,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     return pickFor(project, tier, now, x.model, x.instead, x.fit, x.avoid, skip)
   }
   const supports = x.task || tier === "judge" ? supportsTask : canRun
-  // Merge tasks use the Angel model, but their edits and pushes belong on workers.
+  // Merge repairs use the Leader model on workers.
   if (tier !== "judge" || x.task) {
     const m = decide()
     if ("wait" in m) return m
@@ -415,6 +416,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
 
 /** Writes added words into a thread that no step of its own feeds, which is the Angel. */
 export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => void) {
+  if (get("project", q.project)?.models.judge === FLASH_ANGEL && !flashReviewRun(r)) return
   tellRun(r, async () => {
     if (!q.media?.length) return prompts.steer(text, "")
     const brought = await bringWithSound(serverOf(r), q.media, { model: r.model, noteText: text })

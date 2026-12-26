@@ -1074,6 +1074,11 @@ button.gq-line:hover {
     font-size: var(--size-2);
   }
 
+  /* Keep the destination label legible even for a large diff. Counts are in Changes. */
+  .gq-page .qp-tabs .chg-count {
+    display: none;
+  }
+
   .gq-page > .qp-tabs-bar + .gq-scroll {
     padding-top: var(--space-2);
   }
