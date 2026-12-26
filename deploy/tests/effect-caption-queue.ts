@@ -1,5 +1,10 @@
 import assert from "node:assert/strict"
-import { captionQueue, type CaptionClock } from "../../src/web/effects/caption-clock.ts"
+import type { CaptionClock } from "../../src/web/effects/caption-clock.ts"
+
+// Check the shared entry point before loading the clock introduced with captions.
+const effects = await Bun.file(new URL("../../src/web/effects.tsx", import.meta.url)).text()
+assert.ok(/\bmountCaptions\s*\(/.test(effects), "Effects must mount the caption queue for overlapping events")
+const { captionQueue } = await import("../../src/web/effects/caption-clock.ts")
 
 let now = 0
 const timers = new Map<() => void, number>()
