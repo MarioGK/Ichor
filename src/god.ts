@@ -5,7 +5,7 @@
 import { canRun } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
-import { onlyOf } from "./member.ts"
+import { onlyOf, ownerOnlyMessage } from "./member.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
@@ -525,7 +525,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
   const list = all("message")
     .filter(m => !m.wake && m.project === p.id && m.at >= from && !notes.some(n => n.id === m.id)
       && (m.note !== "open" || (shared && guest(m) !== theirs))
-      && (!theirs || (!m.other && !m.suggest))
+      && (!theirs || (!m.other && !m.suggest && !ownerOnlyMessage(m)))
       && (after === undefined || (m.at > after && !m.quest && (m.from === "god" ? answeredMembers(m) !== theirs : guest(m) !== theirs))))
     .sort(inOrder).slice(-30)
   return { lines: list.map(m => `${who(m)}${reHint(p, m)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }

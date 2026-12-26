@@ -163,6 +163,23 @@ const names = (s: Seen, text: string) => !!s.unnamed && text.search(s.unnamed) >
 /** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
 
+const isPrivateSuggest = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill"
+
+/** True for owner-only care cards (rule, skill) and any reply chain that quotes one. */
+export function ownerOnlyMessage(m: Message): boolean {
+  if (isPrivateSuggest(m)) return true
+  const visited = new Set<string>([m.id])
+  let ref = m.re?.message
+  while (ref && !visited.has(ref)) {
+    visited.add(ref)
+    const target = get("message", ref)
+    if (!target) break
+    if (isPrivateSuggest(target)) return true
+    ref = target.re?.message
+  }
+  return false
+}
+
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 const messageOf = (m: Message): Message => ({
   ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
@@ -212,7 +229,8 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     case "message": {
       const m = doc as Message
       // What two Gods say to each other is only for who belongs to both. What Ichor tells the God about a stuck quest never leaves the server.
-      if (!s.gods.has(m.project) || m.wake || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
+      // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
+      if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
       return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
     }

@@ -42,6 +42,8 @@ const schedules = await import("../../src/schedules.ts")
 const habits = await import("../../src/habits.ts")
 const suggest = await import("../../src/suggest.ts")
 const memberMod = await import("../../src/member.ts")
+const searchMod = await import("../../src/search.ts")
+const sharedMod = await import("../../src/shared.ts")
 import type { Project, Routine } from "../../src/types.ts"
 
 const { all, get, listen, newId, remove, save, savePeople, show } = store
@@ -416,6 +418,86 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     }) === undefined,
     "member() must never expose habits to members.",
   )
+  const ruleOpen = save("message", {
+    id: "m-member-rule-open",
+    project: "p-main",
+    from: "god",
+    asks: false,
+    at: 10,
+    text: 'Suggestion: change rule in god/INSTRUCTIONS.md from "Never tell guests that the client Acme is SECRETRULE_OPEN late." by removing it. Duplicate rule.',
+    suggest: {
+      key: "rule:god/INSTRUCTIONS.md:acme-open",
+      kind: "rule",
+      place: "god/INSTRUCTIONS.md",
+      old: "Never tell guests that the client Acme is SECRETRULE_OPEN late.",
+      why: "Duplicate rule",
+      state: "open",
+    },
+  })
+  const ruleDone = save("message", {
+    id: "m-member-rule-done",
+    project: "p-main",
+    from: "god",
+    asks: false,
+    at: 11,
+    text: 'Suggestion: change rule in god/p-main/INSTRUCTIONS.md from "Never share internal margins SECRETRULE_DONE." to "Keep margins private.". Old rule.',
+    suggest: {
+      key: "rule:god/p-main/INSTRUCTIONS.md:acme-done",
+      kind: "rule",
+      place: "god/p-main/INSTRUCTIONS.md",
+      old: "Never share internal margins SECRETRULE_DONE.",
+      text: "Keep margins private.",
+      why: "Old rule",
+      state: "done",
+      at: 12,
+      result: "Updated rule in god/p-main/INSTRUCTIONS.md.",
+    },
+  })
+  const skillOpen = save("message", {
+    id: "m-member-skill-open",
+    project: "p-main",
+    from: "god",
+    asks: false,
+    at: 13,
+    text: 'Suggestion: add skill "acme-audit" (Private audit SECRETSKILL_OPEN). Proved twice.',
+    suggest: {
+      key: "skill:acme-audit",
+      kind: "skill",
+      name: "acme-audit",
+      description: "Private audit SECRETSKILL_OPEN",
+      text: "Run private checks SECRETSKILL_OPEN.",
+      from: ["Q1"],
+      why: "Proved twice",
+      state: "open",
+    },
+  })
+  const ruleReply = save("message", {
+    id: "m-member-rule-reply",
+    project: "p-main",
+    from: "you",
+    by: "owner-1",
+    at: 14,
+    text: "Good catch, keep that rule private.",
+    re: {
+      message: ruleOpen.id,
+      project: "p-main",
+      from: "god",
+      text: 'Suggestion: change rule in god/INSTRUCTIONS.md from "Never tell guests that the client Acme is SECRETRULE_OPEN late."',
+    },
+  })
+  need(memberMod.member(memberSeen, "message", ruleOpen) === undefined, "member() must never expose open rule cards to members.")
+  need(memberMod.member(memberSeen, "message", ruleDone) === undefined, "member() must never expose answered rule cards to members.")
+  need(memberMod.member(memberSeen, "message", skillOpen) === undefined, "member() must never expose skill cards to members.")
+  need(memberMod.member(memberSeen, "message", ruleReply) === undefined, "member() must never expose replies quoting rule cards to members.")
+  const guestMe = { id: "u-guest", owner: false, session: "" }
+  for (const term of ["SECRETRULE_OPEN", "SECRETRULE_DONE", "SECRETSKILL_OPEN", "keep that rule private"]) {
+    const hits = searchMod.search(guestMe, { project: "p-main", text: term })
+    need(hits.length === 0, `search() leaked "${term}" to member: ${JSON.stringify(hits)}`)
+  }
+  let replyErr = ""
+  try { sharedMod.resolveReply(guestMe, { message: ruleOpen.id }, "p-main") } catch (e) { replyErr = e instanceof Error ? e.message : String(e) }
+  need(replyErr === sharedMod.BAD_REPLY, `resolveReply must refuse member replying to rule card, got: ${replyErr}`)
+  for (const mid of [ruleOpen.id, ruleDone.id, skillOpen.id, ruleReply.id]) remove("message", mid)
   savePeople("p-main", pMain.members ?? [], pMain.expected ?? [])
 
   const liveTmp = mkdtempSync("/tmp/ichor-sched-live-")
@@ -471,6 +553,32 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
       id: "h-shared-1", project: "p-shared", text: "Check Acme invoice every Monday",
       by: "owner", on: true, tz: "UTC", when: { days: [1], at: "08:00" }, at: 1, next: Date.now() + 86_400_000,
     })
+    save("message", {
+      id: "suggest-r-rule-open", project: "p-shared", from: "god", asks: false, at: 10,
+      text: 'Suggestion: change rule in god/INSTRUCTIONS.md from "Never tell guests that the client Acme is SECRETRULE_OPEN late." by removing it. Duplicate rule.',
+      suggest: {
+        key: "rule:god/INSTRUCTIONS.md:acme-open", kind: "rule", place: "god/INSTRUCTIONS.md",
+        old: "Never tell guests that the client Acme is SECRETRULE_OPEN late.", why: "Duplicate rule", state: "open",
+      },
+    })
+    save("message", {
+      id: "suggest-r-rule-done", project: "p-shared", from: "god", asks: false, at: 11,
+      text: 'Suggestion: change rule in god/p-shared/INSTRUCTIONS.md from "Never share internal margins SECRETRULE_DONE." to "Keep margins private.". Old rule.',
+      suggest: {
+        key: "rule:god/p-shared/INSTRUCTIONS.md:acme-done", kind: "rule", place: "god/p-shared/INSTRUCTIONS.md",
+        old: "Never share internal margins SECRETRULE_DONE.", text: "Keep margins private.",
+        why: "Old rule", state: "done", at: 12, result: "Updated rule in god/p-shared/INSTRUCTIONS.md.",
+      },
+    })
+    save("message", {
+      id: "suggest-r-skill-open", project: "p-shared", from: "god", asks: false, at: 13,
+      text: 'Suggestion: add skill "acme-audit" (Private audit SECRETSKILL_OPEN). Proved twice.',
+      suggest: {
+        key: "skill:acme-audit", kind: "skill", name: "acme-audit",
+        description: "Private audit SECRETSKILL_OPEN", text: "Run private checks SECRETSKILL_OPEN.",
+        from: ["Q1"], why: "Proved twice", state: "open",
+      },
+    })
   `], { cwd, env: liveEnv, stdout: "pipe", stderr: "pipe" })
   need(seedRun.exitCode === 0, `Seed failed: ${new TextDecoder().decode(seedRun.stderr)}`)
 
@@ -505,6 +613,12 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     const ownerWs = openWs(ownerCookie)
     const ownerHello = await ownerWs.until("Owner hello", m => m.docs && m)
     need(ownerHello.docs.schedule?.length === 3, `Owner should see 3 default schedules, got ${ownerHello.docs.schedule?.length}`)
+    need(
+      ownerHello.docs.message.some((m: any) => m.id === "suggest-r-rule-open")
+      && ownerHello.docs.message.some((m: any) => m.id === "suggest-r-rule-done")
+      && ownerHello.docs.message.some((m: any) => m.id === "suggest-r-skill-open"),
+      "Owner must receive seeded rule and skill cards.",
+    )
 
     ownerWs.order("project", { url: "https://example.invalid/live-sched.git" })
     const proj = await ownerWs.until("Project created", m => m.kind === "project" && m.doc?.url === "https://example.invalid/live-sched.git" && m.doc)
@@ -529,7 +643,15 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     need(Array.isArray(guestHello.docs.routine) && guestHello.docs.routine.length === 0, `Guest must receive 0 routines, got ${JSON.stringify(guestHello.docs.routine)}`)
     need(Array.isArray(guestHello.docs.habit) && guestHello.docs.habit.length === 0, `Guest must receive 0 habits, got ${JSON.stringify(guestHello.docs.habit)}`)
     const helloDump = JSON.stringify(guestHello)
-    need(!helloDump.includes("Acme pays late") && !helloDump.includes("Check Acme invoice"), `Guest hello leaked schedule/care/habit text: ${helloDump}`)
+    need(
+      !helloDump.includes("Acme pays late")
+      && !helloDump.includes("Check Acme invoice")
+      && !helloDump.includes("SECRETRULE_OPEN")
+      && !helloDump.includes("SECRETRULE_DONE")
+      && !helloDump.includes("SECRETSKILL_OPEN")
+      && !guestHello.docs.message.some((m: any) => m.id === "suggest-r-rule-open" || m.id === "suggest-r-rule-done" || m.id === "suggest-r-skill-open"),
+      `Guest hello leaked schedule/care/habit/rule/skill text: ${helloDump}`,
+    )
 
     // Guest refused all schedule, routine, habit and quiet-threads orders.
     const guestOrders: [string, object][] = [
@@ -561,6 +683,35 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     const thrRoutine = await ownerWs.until("Threads routine ran", m => m.kind === "routine" && m.doc?.kind === "threads" && m.doc?.state === "done" && m.doc)
     need(thrRoutine.project === "", `Threads routine project should be "", got ${JSON.stringify(thrRoutine.project)}`)
 
+    // Owner answers open rule card and replies quoting it -> owner sees both live, member sees neither via live updates, search, older, or replies.
+    ownerWs.order("suggestion", { id: "suggest-r-rule-open", what: "no" })
+    await ownerWs.until("Owner saw declined rule card", m => m.kind === "message" && m.doc?.id === "suggest-r-rule-open" && m.doc?.suggest?.state === "no")
+
+    const ownerRuleReplyId = "c".repeat(24)
+    ownerWs.order("say", { id: ownerRuleReplyId, project: "p-shared", text: "Keeping that rule private.", re: { message: "suggest-r-rule-open" } })
+    await ownerWs.until("Owner saw reply to rule card", m => m.kind === "message" && m.doc?.id === ownerRuleReplyId)
+
+    for (const [ask, q] of [[91, "SECRETRULE_OPEN"], [92, "SECRETRULE_DONE"], [93, "SECRETSKILL_OPEN"], [94, "Keeping that rule private"]] as const) {
+      guestWs.order("search", { ask, project: "p-shared", text: q })
+      const found = await guestWs.until(`Guest search ${ask}`, m => m.found?.ask === ask && m.found)
+      need(found.hits.length === 0, `Guest search for "${q}" leaked hidden card or reply: ${JSON.stringify(found.hits)}`)
+    }
+
+    guestWs.order("older", { project: "p-shared", before: Date.now() + 60_000 })
+    const olderRes = await guestWs.until("Guest older reply", m => Array.isArray(m.older) && m)
+    const olderDump = JSON.stringify(olderRes.older)
+    need(
+      !olderDump.includes("SECRETRULE_OPEN")
+      && !olderDump.includes("SECRETRULE_DONE")
+      && !olderDump.includes("SECRETSKILL_OPEN")
+      && !olderDump.includes("Keeping that rule private"),
+      `Guest older leaked hidden card or reply: ${olderDump}`,
+    )
+
+    const probeReplyId = "d".repeat(24)
+    guestWs.order("say", { id: probeReplyId, project: "p-shared", text: "Probing rule card", re: { message: "suggest-r-rule-open" } })
+    await guestWs.until("Guest reply to rule card refused", m => m.id === probeReplyId && m.wrong === "What you replied to is not here.")
+
     // Flush the live socket with a visible project rename so any leaked updates would already have arrived.
     ownerWs.order("project", { id: proj.id, name: "Live Sync" })
     await guestWs.until("Guest saw project rename sync", m => m.kind === "project" && m.doc?.id === proj.id && m.doc?.name === "Live Sync")
@@ -568,7 +719,10 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
       !guestWs.told.some(m => m.kind === "schedule" || m.kind === "routine" || m.kind === "habit"),
       `Guest received a live schedule, routine or habit update: ${JSON.stringify(guestWs.told.filter(m => m.kind === "schedule" || m.kind === "routine" || m.kind === "habit"))}`,
     )
-    need(!JSON.stringify(guestWs.told).includes("Owner secret habit"), "Guest received owner habit text over the socket.")
+    const guestWire = JSON.stringify(guestWs.told)
+    for (const secret of ["Owner secret habit", "SECRETRULE_OPEN", "SECRETRULE_DONE", "SECRETSKILL_OPEN", "Keeping that rule private", "suggest-r-rule-open", "suggest-r-rule-done", "suggest-r-skill-open", ownerRuleReplyId]) {
+      need(!guestWire.includes(secret), `Guest received private text "${secret}" over the socket.`)
+    }
 
     // Owner server.quiet: valid works, missing `on` defaults to off, days out of 1-365 / bad `on` / rented server refused.
     ownerWs.order("server.quiet", { id: "gamma", on: true, days: 14 })
