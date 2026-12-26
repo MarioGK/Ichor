@@ -81,12 +81,16 @@ printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | he
 
 /** The same words about one quest as it is, without joining anything. Its old code is where it began. */
 export const OWN = `git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
-for f in deploy/starts.ts scripts/starts.sh; do if git cat-file -e "$COMMIT:$f" 2>/dev/null; then echo "@starts $f"; break; fi; done
+for f in deploy/starts.ts scripts/starts.sh; do
+  if git cat-file -e "$COMMIT:$f" 2>/dev/null; then echo "@starts $f"; break; fi
+  # A quest from before there was a start test. The whole check is still not its business: it runs when it is live.
+  if git cat-file -e "origin/$MAIN:$f" 2>/dev/null; then echo "@older"; break; fi
+done
 echo "@in $N"
 echo "@main $(git merge-base "origin/$MAIN" "$COMMIT")"
 echo "@head $COMMIT $(git rev-parse "$COMMIT^{tree}") "`
 
-export type Joined = { head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
+export type Joined = { head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
   const head = /^@head ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ?(\S*)$/m.exec(out)
@@ -100,5 +104,5 @@ export function readJoin(out: string): Joined | undefined {
   const clash = lists("with")
   const starts = /^@starts (\S+)$/m.exec(out)?.[1]
   for (const n of nums("clash")) if (!clash.has(n)) clash.set(n, [])
-  return { head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
+  return { head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
 }
