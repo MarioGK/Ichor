@@ -104,6 +104,7 @@ await scenario("a plan on files that are not live cannot wait", async c => {
     let releaseA!: () => void
     const gateA = new Promise<void>(r => { releaseA = r })
     let aTask1Done = false, bTask1Done = false, bCycleMsg = "", bReplanTurns = 0
+    let bReplanThread = ""
 
     c.agent(byRole({
       leader: t => {
@@ -119,7 +120,7 @@ await scenario("a plan on files that are not live cannot wait", async c => {
             ask: false,
           })
         }
-        if (t.title.includes("Circle B") && !t.message.includes("Plan ONLY what is left")) {
+        if (t.title.includes("Circle B") && t.thread !== bReplanThread && !t.message.includes("Plan ONLY what is left")) {
           return json({
             summary: "B writes only-b then fails task 2.",
             hard: 1,
@@ -144,6 +145,7 @@ await scenario("a plan on files that are not live cannot wait", async c => {
         // Replan B: turn 1 asks for only-a.ts (which would cycle with A waiting for B!) -> gets 1 message -> turn 2 plans without only-a.ts!
         bReplanTurns = t.turn
         if (t.turn === 1) {
+          bReplanThread = t.thread
           return json({
             summary: "B tries only-a.ts.",
             hard: 1,

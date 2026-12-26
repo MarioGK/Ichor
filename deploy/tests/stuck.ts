@@ -388,6 +388,162 @@ try {
     `Expected a single need key in the push payload, got ${JSON.stringify(firstPush)}`)
 
   push.stop()
+
+  // 7. Campaign vs ordinary goal.md word separation in buildWakeFiles (skipRemote: true).
+  const countOf = (text: string, needle: string): number => (needle ? text.split(needle).length - 1 : 0)
+  const parseSections = (md: string): Map<string, string> => {
+    const sections = new Map<string, string>()
+    let current: string | undefined
+    let buf: string[] = []
+    for (const line of md.split("\n")) {
+      if (line.startsWith("## ")) {
+        if (current !== undefined) sections.set(current, buf.join("\n").trim())
+        current = line.slice(3)
+        buf = []
+      } else if (current !== undefined) {
+        buf.push(line)
+      }
+    }
+    if (current !== undefined) sections.set(current, buf.join("\n").trim())
+    return sections
+  }
+  const wakeGoalMd = async (q: Quest, noteId: string): Promise<string> => {
+    const files = await stuck.buildWakeFiles(p, q, noteId, { skipRemote: true })
+    const file = files.find(f => f.rel === "goal.md")
+    need(file, `buildWakeFiles must return goal.md for ${noteId}`)
+    return file.content
+  }
+  const campaignScopeLine = "For orientation only. Repair only this quest's goal. Do not repair other parts of the campaign."
+
+  // 7a. Campaign quest with distinct shared and local passages.
+  const sharedOne = "SHARED_CAMPAIGN_ONE: update map waiting label in another part."
+  const sharedTwo = `SHARED_CAMPAIGN_TWO: check phone bundle weight without leaking ${secretKey}.`
+  const sharedTwoHidden = "SHARED_CAMPAIGN_TWO: check phone bundle weight without leaking (hidden)."
+  const localOne = "LOCAL_QUEST_ONE: keep stuck repair words scoped to this quest."
+  const localTwo = "LOCAL_QUEST_TWO: start local numbering at one after shared words."
+  const qCampMixed: Quest = {
+    ...qStuck,
+    id: "q-camp-mixed",
+    n: 101,
+    title: "Campaign mixed words",
+    goal: "Separate shared campaign context from local repair words.",
+    words: [sharedOne, sharedTwo, localOne, localTwo],
+    whole: 2,
+    campaign: { id: "camp-stuck-1", name: "Clear waits", order: 3 },
+  }
+  const mixedGoalMd = await wakeGoalMd(qCampMixed, "wake-q-camp-mixed-1")
+  const mixedSections = parseSections(mixedGoalMd)
+  need(!mixedGoalMd.includes(secretKey), "Campaign goal.md must still hide secrets in shared passages.")
+  need(countOf(mixedGoalMd, "## Person's words") === 1, `Mixed campaign must have one Person's words section:\n${mixedGoalMd}`)
+  need(countOf(mixedGoalMd, "## Whole campaign wish") === 1, `Mixed campaign must have one Whole campaign wish section:\n${mixedGoalMd}`)
+  need(
+    [...mixedSections.keys()].join("|") === "Goal|Person's words|Whole campaign wish|Plan summary|Plan tests|Assumed",
+    `Unexpected sections for mixed campaign: ${[...mixedSections.keys()].join("|")}`,
+  )
+  need(
+    mixedSections.get("Goal") === qCampMixed.goal,
+    `Mixed campaign goal mismatch: ${mixedSections.get("Goal")}`,
+  )
+  need(
+    mixedSections.get("Person's words") === `1. ${localOne}\n2. ${localTwo}`,
+    `Mixed campaign Person's words must number only ownWords starting at 1:\n${mixedSections.get("Person's words")}`,
+  )
+  need(
+    mixedSections.get("Whole campaign wish") === `${campaignScopeLine}\n- ${sharedOne}\n- ${sharedTwoHidden}`,
+    `Mixed campaign Whole campaign wish must show scope line and shared passages in order:\n${mixedSections.get("Whole campaign wish")}`,
+  )
+  need(
+    mixedSections.get("Plan summary") === "Fix parser"
+      && mixedSections.get("Plan tests") === "- bun test"
+      && mixedSections.get("Assumed") === "- UTF-8 input",
+    `Mixed campaign must preserve plan sections:\n${mixedGoalMd}`,
+  )
+  for (const passage of [sharedOne, sharedTwoHidden, localOne, localTwo]) {
+    need(countOf(mixedGoalMd, passage) === 1, `Expected passage once in mixed campaign goal.md: ${passage}`)
+  }
+
+  // 7b. Campaign quest with only shared passages (omits Person's words).
+  const sharedOnlyOne = "SHARED_ONLY_ONE: first shared campaign wish passage."
+  const sharedOnlyTwo = "SHARED_ONLY_TWO: second shared campaign wish passage."
+  const qCampSharedOnly: Quest = {
+    ...qStuck,
+    id: "q-camp-shared-only",
+    n: 102,
+    title: "Campaign shared only",
+    goal: "Repair only this part using shared orientation.",
+    words: [sharedOnlyOne, sharedOnlyTwo],
+    whole: 2,
+    campaign: { id: "camp-stuck-2", name: "Clear waits", order: 4 },
+    plan: undefined,
+  }
+  const sharedOnlyGoalMd = await wakeGoalMd(qCampSharedOnly, "wake-q-camp-shared-only-1")
+  const sharedOnlySections = parseSections(sharedOnlyGoalMd)
+  need(countOf(sharedOnlyGoalMd, "## Person's words") === 0, `Shared-only campaign must omit Person's words:\n${sharedOnlyGoalMd}`)
+  need(countOf(sharedOnlyGoalMd, "## Whole campaign wish") === 1, `Shared-only campaign must include Whole campaign wish:\n${sharedOnlyGoalMd}`)
+  need(
+    [...sharedOnlySections.keys()].join("|") === "Goal|Whole campaign wish",
+    `Unexpected sections for shared-only campaign: ${[...sharedOnlySections.keys()].join("|")}`,
+  )
+  need(
+    sharedOnlySections.get("Whole campaign wish") === `${campaignScopeLine}\n- ${sharedOnlyOne}\n- ${sharedOnlyTwo}`,
+    `Shared-only Whole campaign wish mismatch:\n${sharedOnlySections.get("Whole campaign wish")}`,
+  )
+  for (const passage of [sharedOnlyOne, sharedOnlyTwo]) {
+    need(countOf(sharedOnlyGoalMd, passage) === 1, `Expected passage once in shared-only goal.md: ${passage}`)
+  }
+
+  // 7c. Ordinary quest preserves exact existing wording and has no campaign section.
+  const ordOne = "ORDINARY_WORD_ONE: keep ordinary quest repair wording unchanged."
+  const ordTwo = "ORDINARY_WORD_TWO: keep second ordinary passage numbered at two."
+  const qOrdinary: Quest = {
+    ...qStuck,
+    id: "q-ordinary-words",
+    n: 103,
+    title: "Ordinary repair",
+    goal: "Fix the normal parser bug.",
+    words: [ordOne, ordTwo],
+  }
+  const ordinaryGoalMd = await wakeGoalMd(qOrdinary, "wake-q-ordinary-1")
+  const expectedOrdinaryGoalMd = [
+    "# Quest 103: Ordinary repair",
+    "",
+    "## Goal",
+    "Fix the normal parser bug.",
+    "",
+    "## Person's words",
+    `1. ${ordOne}`,
+    `2. ${ordTwo}`,
+    "",
+    "## Plan summary",
+    "Fix parser",
+    "",
+    "## Plan tests",
+    "- bun test",
+    "",
+    "## Assumed",
+    "- UTF-8 input",
+    "",
+  ].join("\n")
+  need(ordinaryGoalMd === expectedOrdinaryGoalMd, `Ordinary quest goal.md wording changed:\n--- got ---\n${ordinaryGoalMd}\n--- expected ---\n${expectedOrdinaryGoalMd}`)
+  need(countOf(ordinaryGoalMd, "## Whole campaign wish") === 0, "Ordinary quest must have no Whole campaign wish section.")
+  need(countOf(ordinaryGoalMd, ordOne) === 1 && countOf(ordinaryGoalMd, ordTwo) === 1, "Ordinary quest passages must each appear once.")
+
+  // 7d. Ordinary quest without words omits both words sections.
+  const qNoWords: Quest = {
+    ...qStuck,
+    id: "q-ordinary-empty",
+    n: 104,
+    title: "Ordinary without words",
+    goal: "Fix empty words handling.",
+    words: [],
+    plan: undefined,
+  }
+  const noWordsGoalMd = await wakeGoalMd(qNoWords, "wake-q-ordinary-empty-1")
+  need(noWordsGoalMd === "# Quest 104: Ordinary without words\n\n## Goal\nFix empty words handling.\n",
+    `Ordinary quest without words must omit empty words sections:\n${noWordsGoalMd}`)
+  need(countOf(noWordsGoalMd, "## Person's words") === 0 && countOf(noWordsGoalMd, "## Whole campaign wish") === 0,
+    "Quest without words must omit both words sections.")
+
   console.log("PASS deploy/tests/stuck.ts")
 } catch (e) {
   console.error("FAIL deploy/tests/stuck.ts:", e)

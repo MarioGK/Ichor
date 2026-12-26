@@ -17,10 +17,10 @@ await scenario("cited passages with comments reach the God, Leader and builder",
     id: "q-cite-trial-1-3", quest: prevQ.id, n: 3, title: "Update header CSS",
     brief: "Set heading font-size to 20px.", after: [], state: "done", tries: 1,
   })
-  const resolved = sharedMod.resolveCites({ id: "owner", owner: true, session: "" }, [
+  const resolved = (await sharedMod.resolveCites({ id: "owner", owner: true, session: "" }, [
     { message: prevMsg.id, text: "Current heading size is 14px.", note: "Make this 24px." },
     { quest: prevQ.id, task: prevTask.id, text: "Set heading font-size to 20px.", note: "Also update line-height." },
-  ], p.id)!
+  ], p.id))!
   const changeCite = {
     quest: prevQ.id,
     project: p.id,
