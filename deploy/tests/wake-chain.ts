@@ -606,6 +606,97 @@ try {
       `accepting slow pending decision must remove blocked: ${JSON.stringify(savedSlowPending?.help)}`)
   }
 
+  // 11. do:"ichor" reusing an existing urgent fault quest must reject rings (same-project and cross-project)
+  //     and still allow legitimate non-cyclic reuse.
+  {
+    const prevIchorRepo = process.env.ICHOR_REPO
+    process.env.ICHOR_REPO = pIchor.url
+    try {
+      // 11a. Same-project ring (A -> B -> C -> A where B is marked as A's fault quest in Ichor workspace):
+      //      both do:"wait" after B and do:"ichor" reusing B must be rejected without persisting any wait.
+      const qSameA = mkQuest("q-ichor-reuse-same-a", 90, { project: pIchor.id, help: lookingHelp(1) })
+      const qSameC = mkQuest("q-ichor-reuse-same-c", 92, {
+        project: pIchor.id,
+        help: waitingHelp(1, { after: qSameA.n, afterId: qSameA.id }),
+      })
+      const qSameB = mkQuest("q-ichor-reuse-same-b", 91, {
+        project: pIchor.id,
+        fault: qSameA.id,
+        help: waitingHelp(1, { after: qSameC.n, afterId: qSameC.id }),
+      })
+      const noteSameA = mkWake(qSameA, 1)
+
+      const resWaitSame = stuck.applyWakeAnswer(pIchor, noteSameA, {
+        fix: { do: "wait", after: qSameB.n },
+        reply: "Waiting for quest 91.",
+      })
+      assertRejectedCleanly("ichor-same-project-wait-ring", resWaitSame, qSameA, 1)
+
+      const resIchorSame = stuck.applyWakeAnswer(pIchor, noteSameA, {
+        fix: { do: "ichor", text: "Ichor fault already tracked in quest 91" },
+        reply: "Waiting for urgent Ichor quest 91.",
+      })
+      assertRejectedCleanly("ichor-reuse-same-project-ring", resIchorSame, qSameA, 1)
+      need(/circular/i.test(resIchorSame.ok ? "" : resIchorSame.why),
+        `ichor-reuse same-project rejection should mention circular wait: ${!resIchorSame.ok && resIchorSame.why}`)
+
+      // 11b. Cross-project ring (A in pMain, B in pIchor marked as A's fault quest, B -> C -> A):
+      //      do:"ichor" reusing B must be rejected without persisting A->B->C->A or creating a duplicate quest.
+      const beforeCount = store.all("quest").filter(o => o.project === pIchor.id).length
+      const qCrossA = mkQuest("q-ichor-reuse-cross-a", 93, { project: pMain.id, help: lookingHelp(1) })
+      const qCrossC = mkQuest("q-ichor-reuse-cross-c", 95, {
+        project: pMain.id,
+        help: waitingHelp(1, { after: qCrossA.n, afterId: qCrossA.id }),
+      })
+      mkQuest("q-ichor-reuse-cross-b", 94, {
+        project: pIchor.id,
+        fault: qCrossA.id,
+        help: waitingHelp(1, { after: qCrossC.n, afterId: qCrossC.id }),
+      })
+      const noteCrossA = mkWake(qCrossA, 1)
+      const resIchorCross = stuck.applyWakeAnswer(pMain, noteCrossA, {
+        fix: { do: "ichor", text: "Cross-project Ichor fault loop" },
+        reply: "Waiting for urgent Ichor quest.",
+      })
+      assertRejectedCleanly("ichor-reuse-cross-project-ring", resIchorCross, qCrossA, 1)
+      const afterCount = store.all("quest").filter(o => o.project === pIchor.id).length
+      need(afterCount === beforeCount + 1, "rejected cyclic ichor reuse must not create another urgent quest")
+
+      // 11c. Valid non-cyclic reuse of existing urgent fault quest still succeeds and clears blocked.
+      const qOkA = mkQuest("q-ichor-reuse-ok-a", 96, {
+        project: pMain.id,
+        help: lookingHelp(1, {
+          blocked: { n: 1, since: Date.now() - 10_000, ticks: 2, why: "Temporary pause" },
+        }),
+      })
+      const qOkUrgent = mkQuest("q-ichor-reuse-ok-b", 97, {
+        project: pIchor.id,
+        state: "working",
+        fault: qOkA.id,
+        help: undefined,
+      })
+      const noteOkA = mkWake(qOkA, 1)
+      const resIchorOk = stuck.applyWakeAnswer(pMain, noteOkA, {
+        fix: { do: "ichor", text: "Reuse active urgent Ichor quest" },
+        reply: "Waiting for urgent quest 97.",
+      })
+      need(resIchorOk.ok, `valid non-cyclic ichor reuse should succeed: ${!resIchorOk.ok && resIchorOk.why}`)
+      const savedOkA = store.get("quest", qOkA.id)
+      need(
+        savedOkA?.help?.state === "waiting"
+          && savedOkA.help.after === qOkUrgent.n
+          && savedOkA.help.afterId === qOkUrgent.id
+          && savedOkA.help.forIchor === true
+          && savedOkA.help.blocked === undefined,
+        `valid ichor reuse state mismatch: ${JSON.stringify(savedOkA?.help)}`,
+      )
+      need(store.get("message", noteOkA.id)?.note === "done", "valid ichor reuse must close wake note")
+    } finally {
+      if (prevIchorRepo === undefined) delete process.env.ICHOR_REPO
+      else process.env.ICHOR_REPO = prevIchorRepo
+    }
+  }
+
   console.log("PASS deploy/tests/wake-chain.ts")
 } catch (e) {
   console.error("FAIL deploy/tests/wake-chain.ts:", e)
