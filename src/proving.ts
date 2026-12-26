@@ -88,7 +88,8 @@ function drainServerSlot(serverId: string, slot: ServerSlot) {
   }
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false): Promise<T> {
+async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false, free = false): Promise<T> {
+  if (free) return await fn()
   let slot = serverSlots.get(serverId)
   if (!slot) {
     slot = { active: 0, exclusive: false, queue: [] }
@@ -669,7 +670,7 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun }
-  }, alone)
+  }, alone && !beside, job === "light")
 }
 
 function runOrReuse(
@@ -724,7 +725,9 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
 }
 
 const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
-  const server = shopServers(p)[0]
+  // It takes seconds and somebody waits for it, so it goes where the least is going on, rented or not.
+  const part = (s: Server) => (s.load?.load1 ?? 0) / Math.max(1, s.load?.cores ?? 1)
+  const server = shopServers(p).sort((a, b) => part(a) - part(b))[0]
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
@@ -770,7 +773,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -976,7 +979,7 @@ export async function prove(
     const alike = !!server.rented?.from && server.rented.from !== "agent37-base"
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
     const long_ = server.rented && !x.stay && !alike ? retries.filter(slow) : []
-    const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before
+    const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
     const onMain = (at: Server, tree: string, r: RetrySpec, alone: boolean, beside: boolean) =>
       executeRun(at, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])), checkout: main!, tree, newCommit: main!, files: [] }, job, alone, false, beside)
     /** On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026). */

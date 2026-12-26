@@ -36,8 +36,6 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
   const stale = age > STALE_MS
   const cpuRatio = data.busy !== undefined && data.cores > 0 ? data.busy / data.cores : 0
   const memRatio = data.maxBytes > 0 ? data.usedBytes / data.maxBytes : 0
-  const cacheBytes = Math.max(0, data.usedBytes - data.fixedBytes)
-  const bigCache = cacheBytes > 0 && (cacheBytes >= data.maxBytes * 0.15 || cacheBytes >= data.usedBytes * 0.3)
   const leftBytes = Math.max(0, data.maxBytes - data.fixedBytes)
 
   return (
@@ -104,12 +102,6 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
       {!stale && data.short && (
         <p className="sv-m-error" role="alert">
           Ichor's memory is short: {formatBytes(leftBytes)} left. When it is full, Ichor stops and starts again.
-        </p>
-      )}
-
-      {!stale && bigCache && (
-        <p className="sv-m-meta">
-          Includes {formatBytes(cacheBytes)} of cache, freed when needed.
         </p>
       )}
 

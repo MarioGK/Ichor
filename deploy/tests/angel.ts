@@ -54,6 +54,11 @@ const ALLOWED: readonly Allowed[] = [
   },
   {
     file: "src/prompts.ts",
+    match: t => t.includes('Leave "judge" empty for the usual Angel'),
+    reason: "the rules for models name the JSON field judge of the plan",
+  },
+  {
+    file: "src/prompts.ts",
     match: t => t.includes('"tier":"party|judge"') && t.includes('"fix":{'),
     reason: "FIX wire schema keeps the JSON tier value judge",
   },
