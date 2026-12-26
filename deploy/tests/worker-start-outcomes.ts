@@ -1,0 +1,129 @@
+/** No real SSH, repository, T3 session or provider. Count launches at the command boundary. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { Project, Server } from "../../src/types.ts"
+
+const home = mkdtempSync("/tmp/ichor-worker-start-")
+process.env.ICHOR_HOME = home
+process.env.ICHOR_TEST = "1"
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+try {
+  await import("../../src/quests.ts")
+  const { byAgent, crowd } = await import("../../src/servers.ts")
+  const { BranchTaken, WorkerStartRefused, WorkerStartUnknown, SendCancelled, start, findWorkerStart } = await import("../../src/t3.ts")
+  const s: Server = { id: "fake", ssh: "fake.invalid", on: true }
+  const model = "codex/gpt-6.3-astra:medium"
+  const p: Project = {
+    id: "isolated", name: "Isolated", url: "https://example.invalid/repo", branch: "main", push: "ask",
+    rule: "any", servers: [], fallback: "auto",
+    models: { god: model, leader: model, party: model, judge: model, helper: model },
+  }
+  const events: string[] = []
+  const x = { title: "[Q19][T2][BUILDER] Launch", branch: "work-19", base: "origin/main", message: "Work", model,
+    beforeSubmit: async () => { events.push("persist") } }
+  const row = { title: x.title, threadId: "accepted", projectId: "t3-uuid", status: "running" }
+  const detail = { ...row, branch: x.branch, link: "fake-link" }
+  const identity = { instanceId: "codex", model: "gpt-6.3-astra" }
+  const ok = (value: unknown) => ({ ok: true, out: JSON.stringify(value), err: "" })
+  const fail = (err: string, out = "") => ({ ok: false, out, err })
+  let prepare = false, visible = Infinity
+  let listing: unknown = [], shown = detail, config = identity
+  let reply = fail("connection reset")
+  const unexpected: string[] = []
+  byAgent.run = async (_, script, env, input) => {
+    if (script.includes("git clone")) {
+      events.push("ready")
+      return prepare ? ok({}) : fail("connection refused")
+    }
+    if (script.includes("thread list") && script.includes('--project "$d"') && env.ID === p.id) {
+      events.push("list")
+      return ok(--visible <= 0 ? [row] : listing)
+    }
+    if (script.includes("thread show") && env.ID === row.threadId) return ok({ thread: shown })
+    if (script.includes("thread configure") && !script.includes("--model") && env.ID === row.threadId) return ok(config)
+    if (script.includes("thread start") && env.BRANCH === x.branch) {
+      events.push("cli")
+      return reply
+    }
+    if (script.includes("@ichor-mcp-ok") && JSON.parse(input).mode === "launch") {
+      events.push("sound")
+      return reply
+    }
+    unexpected.push(script)
+    return fail("unexpected command")
+  }
+  const launches = () => events.filter(e => ["persist", "cli", "sound"].includes(e))
+  const pending = start(s, p, x)
+  assert.equal(crowd(s.id).agents, 1)
+  await assert.rejects(pending, WorkerStartRefused)
+  assert.deepEqual(events, ["ready"])
+  prepare = true
+  for (const stop of [1, 2, 3, 4]) {
+    let checks = 0
+    events.length = 0
+    await assert.rejects(start(s, p, { ...x, guard: () => ++checks !== stop }), SendCancelled)
+    assert.deepEqual(launches(), stop === 4 ? ["persist"] : [])
+  }
+  events.length = 0
+  await assert.rejects(start(s, p, { ...x, beforeSubmit: async () => { throw Error("storage failed") } }), /storage failed/)
+  assert.deepEqual(launches(), [])
+  console.log("Preparation refusal, guard cancellation and failed persistence sent zero launches")
+
+  const sound = { attachments: [{ name: "test.wav", path: "/fake", sizeBytes: 1, mimeType: "audio/wav" }],
+    buildFallback: async () => { events.push("words"); return "Words" } }
+  for (const mode of ["cli", "sound"]) {
+    events.length = 0
+    visible = 3 // empty before launch and again immediately after the lost reply
+    const run = await start(s, p, { ...x, sound: mode === "sound" ? sound : undefined })
+    assert.equal(run.thread, row.threadId)
+    assert.equal(run.model, model)
+    assert.deepEqual(launches(), ["persist", mode])
+    assert.ok(!events.includes("words"))
+    console.log(mode, "delayed visibility recovered", run.thread, launches())
+  }
+  visible = Infinity
+  events.length = 0
+  await assert.rejects(start(s, p, x), WorkerStartUnknown)
+  assert.deepEqual(launches(), ["persist", "cli"])
+  reply = fail("No thread was created.")
+  await assert.rejects(start(s, p, x), WorkerStartRefused)
+  reply = fail(`Branch "${x.branch}" already exists in project "Ichor". No thread was created. Pass a branch name that does not exist yet, or omit branch to get a generated name.`)
+  await assert.rejects(start(s, p, x), BranchTaken)
+  reply = fail("Codex usage limit reached")
+  await assert.rejects(start(s, p, x), /usage limit reached/)
+  assert.equal(events.filter(e => e === "cli").length, 4)
+
+  events.length = 0
+  reply = fail("", "@err upload")
+  visible = 3
+  const fallback = await start(s, p, { ...x, sound })
+  assert.equal(fallback.thread, row.threadId)
+  assert.deepEqual(events.filter(e => e !== "list" && e !== "ready"), ["persist", "sound", "words", "cli"])
+  visible = Infinity
+  events.length = 0
+  assert.equal(await findWorkerStart(s, p, x), null)
+  for (listing of [{}, [{}], [row, { ...row, threadId: "second" }], [{ ...row, status: "preparing" }]]) {
+    assert.equal(await findWorkerStart(s, p, x), undefined)
+    await assert.rejects(start(s, p, x), WorkerStartUnknown)
+  }
+  listing = [row]
+  for (shown of [{ ...detail, branch: "" }, { ...detail, branch: "elsewhere" }, { ...detail, projectId: "other" },
+    { ...detail, title: "other" }, { ...detail, status: "preparing" }]) {
+    assert.equal(await findWorkerStart(s, p, x), undefined)
+  }
+  shown = detail
+  for (config of [{ ...identity, model: "other" }, { ...identity, instanceId: "other" }]) {
+    assert.equal(await findWorkerStart(s, p, x), undefined)
+  }
+  config = { instanceId: "opencode", model: "cliproxy/gemini-4-neon-high" }
+  const rented = { ...s, rented: { instance: "fake", state: "awake" as const, project: p.id, made: 1 } }
+  const alias = "antigravity/gemini-4-neon:high"
+  assert.equal((await findWorkerStart(rented, p, { ...x, model: alias }))?.model, alias)
+  assert.deepEqual(launches(), [])
+  assert.deepEqual(unexpected, [])
+  assert.equal(crowd(s.id).agents, 0)
+  console.log("Lost reply stayed unknown, branch collision preserved, conflicting evidence rejected, rental alias verified")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
