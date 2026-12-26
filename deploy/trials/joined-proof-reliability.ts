@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import type { Project, Proof, Prove } from "../../src/types.ts"
-import { gitCmd, scenario, type ScenarioContext } from "../trial-kit.ts"
+import { gitCmd, provingMod, scenario, type ScenarioContext } from "../trial-kit.ts"
 import { need, root } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
 
@@ -136,6 +136,22 @@ await scenario("joined proof reliability a fix must fail on old code with the su
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
   const got = done.proofs?.find(pr => pr.what.run === "bash regression.sh")
   need(got?.what.before && got.what.files?.[0] === "regression.sh" && got.before?.code === 1 && got.now?.code === 0 && got.now.tree === tree(p), JSON.stringify(got))
+})
+
+await scenario("joined proof reliability a bounded baseline timeout cannot prove a fix or suppress the next run", async c => {
+  const p = c.project()
+  const base = c.mainCommit(p)
+  advance(p)
+  const run = `if test ! -f newer; then echo base >> ${log}; if test "$(wc -l < ${log})" = 1; then sleep 30; fi; fi`
+  const on = c.store.get("server", "alpha")!
+  const proof = { on, commit: c.mainCommit(p), base, most: 2, wants: [{ run, before: true }] }
+  const first = await provingMod.prove(p, proof)
+  const second = await provingMod.prove(p, proof)
+  need("proofs" in first && "proofs" in second, JSON.stringify({ first, second }))
+  const cut = first.proofs[0]!, fresh = second.proofs[0]!
+  need(runs().join() === "base,base", `The same baseline must execute twice: ${runs()}`)
+  need(cut.now?.code === 0 && cut.before?.late && cut.state === "none", JSON.stringify(cut))
+  need(fresh.now?.code === 0 && fresh.before?.code === 0 && fresh.state === "bad" && fresh.why?.includes("also passes"), JSON.stringify(fresh))
 })
 
 await scenario("joined proof reliability only completed matching now evidence covers a tree", async () => {

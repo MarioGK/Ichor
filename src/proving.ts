@@ -884,6 +884,11 @@ export async function prove(
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
     const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
+    // A workshop cutoff cannot establish that the old code fails, even if a retry now passes.
+    const assess = (what: Prove, now: ProofRun, before?: ProofRun) =>
+      !nowFailed(what, now) && tooLong(what, before)
+        ? { state: "none" as const, why: "Not proven: the workshop stopped the check on the code from before." }
+        : verdict(what, now, before)
     const long = (i: number, what: Prove, now: ProofRun, before?: ProofRun): EntryResult => {
       const mins = Math.max(1, Math.round(x.most! / 60)), proof: Proof = { id: idOf(i), ...taskN, what, state: "none", now, ...(before && { before }), why: `Not proven: it takes longer than ${mins} ${mins === 1 ? "minute" : "minutes"}, and that holds up no quest.` }
       publish(i, proof)
@@ -930,7 +935,8 @@ export async function prove(
 
           const [nowRes, beforeRes] = await Promise.all([
             runOrReuse(server, p, nowSpec, job, expected),
-            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim, expected, ...(bounded ? { bounded: true } : {}) }, job, expected),
+            // Only the current version may reuse a workshop cutoff. A baseline needs a fresh answer.
+            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim, expected }, job, expected),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
@@ -946,7 +952,7 @@ export async function prove(
           }
 
           if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run, beforeRes.run)
-          const v = verdict(what, nowRes.run, beforeRes.run)
+          const v = assess(what, nowRes.run, beforeRes.run)
           const proof: Proof = {
             id,
             ...taskN,
@@ -1038,7 +1044,7 @@ export async function prove(
           sure.add(r)
           if (asksMain(r, tree) && await alsoOnMain(r, res.run, there ?? onMain(server, tree!, r, false, false))) continue
         }
-        const v = verdict(r.what, res.run, r.before)
+        const v = assess(r.what, res.run, r.before)
         proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
         publish(r.index, proofs[r.index]!)
       }
@@ -1077,7 +1083,7 @@ export async function prove(
       }
       if (tooLong(r.what, retryRes.run)) { proofs[r.index] = (long(r.index, r.what, retryRes.run, r.before) as { proof: Proof }).proof; return }
       if (asks && nowFailed(r.what, retryRes.run) && await alsoOnMain(r, retryRes.run, early ?? onMain(second, mainTree!, r, alone, !!again))) return
-      const v = verdict(r.what, retryRes.run, r.before)
+      const v = assess(r.what, retryRes.run, r.before)
       const proof: Proof = {
         id: r.id,
         ...taskN,
