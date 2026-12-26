@@ -5,6 +5,7 @@
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 import { bar, causeWords, history, inferCause, partialNote, PARTS, partMarks, partWords, past, tell, type Part } from "../../src/history.ts"
 import type { Happened, Quest, Task } from "../../src/types.ts"
@@ -719,7 +720,9 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
   const port = freePort()
   const url = `http://127.0.0.1:${port}`
   const cwd = join(import.meta.dir, "../..")
+  const ts = fakeTs()
   const env = {
+    ...ts.env,
     PATH: process.env.PATH!,
     HOME: tmp,
     ICHOR_HOME: tmp,
@@ -730,40 +733,35 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
     ICHOR_EMPTY: "1",
   }
 
-  // Seed a project and two finished quests (one with full events, one old without events) into the local SQLite store before starting main.ts.
-  const seed = Bun.spawnSync([process.execPath, "-e", `
-    import { openStore, save } from "./src/store.ts"
-    await openStore()
-    const T = Date.parse("2026-06-01T12:00:00Z"), M = 60_000
-    save("project", {
-      id: "demo", name: "Demo", url: "https://example.invalid/demo.git", branch: "main",
-      rule: "any", servers: [], push: "alone",
-      models: { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" },
-    })
-    save("quest", {
-      id: "q1", n: 1, project: "demo", title: "Old quest", goal: "g1", state: "delivered", round: 1,
-      at: T, ended: T + 30 * M,
-      leader: { server: "gamma", thread: "t1", link: "", model: "a/b:low", started: T + 5 * M, ended: T + 10 * M },
-    })
-    save("quest", {
-      id: "q2", n: 2, project: "demo", title: "New quest", goal: "g2", state: "delivered", round: 1,
-      at: T + 40 * M, ended: T + 55 * M,
-      events: [
-        { at: T + 40 * M, what: "posted" },
-        { at: T + 40 * M, what: "leader", who: "h1", server: "gamma", model: "a/b:low" },
-        { at: T + 43 * M, what: "planned" },
-        { at: T + 43 * M, what: "begun", n: 1, server: "gamma", model: "a/b:low" },
-        { at: T + 48 * M, what: "again", n: 1, server: "gamma", model: "a/b:low", cause: "fault", why: "Broken test" },
-        { at: T + 48 * M, what: "begun", n: 1, server: "gamma", model: "a/b:low" },
-        { at: T + 52 * M, what: "done", n: 1, server: "gamma" },
-        { at: T + 52 * M, what: "judge", n: 1, server: "delta", model: "a/b:low" },
-        { at: T + 54 * M, what: "passed", n: 1, server: "delta", model: "a/b:low" },
-        { at: T + 54 * M, what: "pushing" },
-        { at: T + 55 * M, what: "delivered" },
-      ],
-    })
-  `], { cwd, env, stdout: "pipe", stderr: "pipe" })
-  need(seed.exitCode === 0, `Seeding local store failed: ${new TextDecoder().decode(seed.stderr)}`)
+  // Seed a project and two finished quests (one with full events, one old without events) into the fake TerraScale store before starting main.ts.
+  const T = Date.parse("2026-06-01T12:00:00Z"), M = 60_000
+  ts.seed("project", {
+    id: "demo", name: "Demo", url: "https://example.invalid/demo.git", branch: "main",
+    rule: "any", servers: [], push: "alone",
+    models: { god: "a/b:low", leader: "a/b:low", party: "a/b:low", judge: "a/b:low", helper: "a/b:low" },
+  })
+  ts.seed("quest", {
+    id: "q1", n: 1, project: "demo", title: "Old quest", goal: "g1", state: "delivered", round: 1,
+    at: T, ended: T + 30 * M,
+    leader: { server: "gamma", thread: "t1", link: "", model: "a/b:low", started: T + 5 * M, ended: T + 10 * M },
+  })
+  ts.seed("quest", {
+    id: "q2", n: 2, project: "demo", title: "New quest", goal: "g2", state: "delivered", round: 1,
+    at: T + 40 * M, ended: T + 55 * M,
+    events: [
+      { at: T + 40 * M, what: "posted" },
+      { at: T + 40 * M, what: "leader", who: "h1", server: "gamma", model: "a/b:low" },
+      { at: T + 43 * M, what: "planned" },
+      { at: T + 43 * M, what: "begun", n: 1, server: "gamma", model: "a/b:low" },
+      { at: T + 48 * M, what: "again", n: 1, server: "gamma", model: "a/b:low", cause: "fault", why: "Broken test" },
+      { at: T + 48 * M, what: "begun", n: 1, server: "gamma", model: "a/b:low" },
+      { at: T + 52 * M, what: "done", n: 1, server: "gamma" },
+      { at: T + 52 * M, what: "judge", n: 1, server: "delta", model: "a/b:low" },
+      { at: T + 54 * M, what: "passed", n: 1, server: "delta", model: "a/b:low" },
+      { at: T + 54 * M, what: "pushing" },
+      { at: T + 55 * M, what: "delivered" },
+    ],
+  })
 
   const app = Bun.spawn([process.execPath, "src/main.ts"], { cwd, env, stdout: "pipe", stderr: "pipe" })
   try {
@@ -803,6 +801,7 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
   } finally {
     app.kill()
     await app.exited
+    await ts.close()
     rmSync(tmp, { recursive: true, force: true })
   }
 }

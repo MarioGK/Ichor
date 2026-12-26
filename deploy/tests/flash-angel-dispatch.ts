@@ -19,6 +19,7 @@ try {
     }],
   })) }))
   await import("../../src/quests.ts")
+  const { send } = await import("../../src/t3.ts")
   const { agent } = await import("../../src/engine/threads.ts")
   const { byAgent, crowd, wanting } = await import("../../src/servers.ts")
   const { get, save } = await import("../../src/store.ts")
@@ -54,6 +55,10 @@ try {
     }
     if (script.includes("thread list")) return ok("[]")
     if (script.includes("thread show")) return ok(JSON.stringify({ thread: { link: "fake-link" } }))
+    if (script.includes("thread send")) {
+      calls.push("send")
+      return ok()
+    }
     if (script.includes("thread start")) {
       starts.push(`${env.PROVIDER}/${env.MODEL}`)
       if (lateRefusal) return { ok: false, out: "", err: 'Provider instance "opencode" is disabled for project ed11a714-c74e-4323-b89a-6db228fdb295.' }
@@ -90,6 +95,9 @@ try {
   assert.deepEqual(calls.slice(0, 3), ["unknown", "ready", "enabled"])
   assert.deepEqual(starts, [FLASH_ANGEL])
 
+  await send(prepared, "Check the updated wish.")
+  assert.equal(calls.filter(c => c === "send").length, 1, "Forward follow-ups to the Flash review once.")
+  await assert.rejects(send(prepared, "Wrong server", get("server", "worker")!), /cannot continue/)
   lateRefusal = true
   const refused = await run()
   assert.ok("wait" in refused && /provider access/.test(refused.wait))

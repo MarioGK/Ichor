@@ -240,6 +240,7 @@ async function drawOnOpenMark(page: Page, opts?: { touch?: boolean }) {
 }
 
 const messageShot = ".md-pictures .shot-open"
+const picturesFold = '[data-tab="proof"] details.gq-fold:has([data-target="shots"])'
 const plateShot = '[data-tab="proof"] [data-target="shots"] .jf-shot-btn'
 const markButton = '.pic-dialog[open] button[aria-label="Mark picture"]'
 const closePicture = '.pic-dialog[open] button[aria-label="Close picture"]'
@@ -263,7 +264,14 @@ async function clearDraft(page: Page) {
 async function openQuestPicture(page: Page, quest: Quest, selector: string) {
   const path = selector === plateShot ? `quest/${quest.id}/proof` : "chat"
   const hash = `#w/${quest.project}/${path}`
-  if (selector === plateShot) await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+  if (selector === plateShot) {
+    await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+    const fold = `document.querySelector(${JSON.stringify(picturesFold)})`
+    await page.waitFor(`!!${fold}`, { label: `${hash} has a Pictures disclosure` })
+    need(!await page.eval<boolean>(`${fold}.open`), `${hash} Pictures must be collapsed on arrival`)
+    await clickCenter(page, picturesFold + " > summary", { touch: true })
+    await page.waitFor(`${fold}?.open`, { label: `${hash} Pictures opened on tap` })
+  }
   const shot = quest.shots![0]!
   await page.waitFor(`document.querySelector(${JSON.stringify(selector + " img")})?.getAttribute("src") === "/media/${shot.id}"`,
     { label: `${hash} shows ${shot.id} in ${selector}` })

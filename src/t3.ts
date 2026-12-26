@@ -1347,7 +1347,7 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
-  const review = /^ichor\/q\d+-judge-\d+$/.test(r.branch ?? "")
+  const review = /^ichor\/q\d+-judge-(?:flash-)?\d+$/.test(r.branch ?? "")
   if (text !== STOP && ((opts?.god || review) ? !forGods(s) : !worker(s))) {
     throw new Error(`This conversation cannot continue on ${s.id}.`)
   }

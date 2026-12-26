@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { BALANCED } from "../../src/model-sets.ts"
 import { rulesFor } from "../../src/teach.ts"
 import type { Project, Server } from "../../src/types.ts"
-import { liveSnapshot } from "../../src/web/live.ts"
+import { useLiveStore } from "../../src/web/live.ts"
 import type { ModelsHook } from "../../src/web/models.tsx"
 import { DeepSeek } from "../../src/web/teach/deepseek.tsx"
 
@@ -25,6 +25,7 @@ function OpenOffers({ cat }: { cat: ModelsHook }) {
 }
 
 const home = mkdtempSync("/tmp/ichor-deepseek-memory-")
+const previousServers = useLiveStore.getState().server
 try {
   process.env.ICHOR_HOME = home
   process.env.ICHOR_TEST = "1"
@@ -39,7 +40,7 @@ try {
     }
     equal(crowd(id).agents, 0)
     const score = room(server)
-    liveSnapshot().server = [server]
+    useLiveStore.setState({ server: [server] })
     const cat: ModelsHook = {
       at, list: undefined, loading: false, refreshing: false, error: "",
       servers: [{ id, at, goodAt: at, ok: true, more: 0 }],
@@ -56,6 +57,7 @@ try {
     else equal(score, 0)
     equal(label, available ? "Available" : "Low memory or disk")
     equal(action, available ? "Use in rule 5" : undefined)
+    equal(crowd(id).agents, 0, "Opening the offers must not reserve an agent slot.")
     if (!available) ok(!offer.includes("Available") && !offer.includes("Use in rule 5"))
   }
 
@@ -65,5 +67,6 @@ try {
   check(10, 2.7, 8, true)
   check(62, 4.7, 7, false)
 } finally {
+  useLiveStore.setState({ server: previousServers })
   rmSync(home, { recursive: true, force: true })
 }

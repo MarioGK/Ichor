@@ -170,8 +170,6 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 }
 .st-console { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere }
 .st-console .fold-sum { min-height: var(--tap); display: flex; align-items: center }
-.st-console .fold-sum::before { content: "+"; margin-right: var(--space-2) }
-.st-console[open] > .fold-sum::before, .st-console details[open] > .fold-sum::before { content: "−" }
 .st-console textarea, .st-console pre { box-sizing: border-box; width: 100%; min-width: 0; background: var(--plate-2); color: var(--text); padding: var(--space-2); border: 1px solid var(--seam-2); font-family: var(--mono); font-size: var(--size-4) }
 .st-console pre { white-space: pre-wrap; max-height: 40vh; overflow: auto; font-size: var(--size-3) }
 .st-console .orders { margin-block: var(--space-2) }

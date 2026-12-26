@@ -305,7 +305,7 @@ function Repository({ project, projects, onProject, connected }: Props) {
             : connected ? <p role="status">Loading file…</p> : null}
           {edit?.base && <details className="god-file-history" open={historyOpen}
             onToggle={event => { setHistoryOpen(event.currentTarget.open); if (event.currentTarget.open) void readHistory() }}>
-            <summary><Icon name="history" size={16} /> Git history</summary>
+            <summary className="fold-sum"><Icon name="down" size={14} />Git history</summary>
             {history === null ? <p>{connected ? "Loading history…" : "Reconnect to load history."}</p> : history.length === 0 ? <p>No commits for this file.</p> :
               <ul>{history.map(entry => <li key={entry.commit}>
                 <Button size="sm" disabled={!connected} onClick={() => void viewVersion(entry.commit)} title={entry.commit}>{entry.commit.slice(0, 7)}</Button>

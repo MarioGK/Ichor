@@ -22,3 +22,5 @@
 .help-answer-recommended strong { color: var(--ask); }
 .help-answer textarea { font-size: var(--size-4); }
 .help-answer .gk-btn { justify-self: start; }
+
+.help-answer-reason p { white-space: pre-wrap; }

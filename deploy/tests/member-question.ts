@@ -203,7 +203,7 @@ function assertNoHelpLeak(label: string, view: Quest | undefined, secrets: strin
     const oGlance = glance.questGlance(qSlow, { tasks, project: proj, now: T0 + 5 * MIN })
     need(oGlance.why === slowQuestion && oGlance.state === "Needs you" && oGlance.tone === "you",
       `slow ${stName}: owner glance mismatch: ${JSON.stringify({ why: oGlance.why, state: oGlance.state, tone: oGlance.tone })}`)
-    need(oGlance.you?.text === slowQuestion && oGlance.you.moves.some(m => m.id === "say" && m.say === "Answer"),
+    need(oGlance.you?.text === slowQuestion && oGlance.you.moves.some(m => m.id === "open" && m.say === "Answer"),
       `slow ${stName}: owner must still see question and Answer button: ${JSON.stringify(oGlance.you)}`)
     need(status.badge(qSlow) === "Needs you", `slow ${stName}: owner badge must be Needs you, got ${status.badge(qSlow)}`)
   }
@@ -294,7 +294,7 @@ function assertNoHelpLeak(label: string, view: Quest | undefined, secrets: strin
   const oGlance = glance.questGlance(qTwice, { tasks: [tTwice], project: proj, now: T0 + 5 * MIN })
   need(oGlance.why === twiceQuestion && oGlance.state === "Needs you" && oGlance.tone === "you",
     `twice: owner glance mismatch: ${JSON.stringify({ why: oGlance.why, state: oGlance.state, tone: oGlance.tone })}`)
-  need(oGlance.you?.text === twiceQuestion && oGlance.you.moves.some(m => m.id === "say" && m.say === "Answer"),
+  need(oGlance.you?.text === twiceQuestion && oGlance.you.moves.some(m => m.id === "open" && m.say === "Answer"),
     `twice: owner must still see question and Answer button: ${JSON.stringify(oGlance.you)}`)
   need(status.badge(qTwice) === "Needs you", `twice: owner badge must be Needs you, got ${status.badge(qTwice)}`)
 }
@@ -348,15 +348,15 @@ function assertNoHelpLeak(label: string, view: Quest | undefined, secrets: strin
   const mGlance = glance.questGlance(mStuck, { tasks: [], project: proj, now: T0 + 5 * MIN })
   need(mGlance.why === "Two plans failed, so the quest stopped." && !mGlance.why.includes("migration"),
     `stuck: member glance.why must show usual stuck sentence without question: ${JSON.stringify(mGlance.why)}`)
-  need(mGlance.state === "Stuck" && !!mGlance.you && !mGlance.you.text.includes("migration") && !mGlance.you.moves.some(m => m.id === "say"),
+  need(mGlance.state === "Stuck" && !!mGlance.you && !mGlance.you.text.includes("migration") && !mGlance.you.moves.some(m => m.id === "say" || m.say === "Answer"),
     `stuck: member glance.you must hide question and have no Answer button: ${JSON.stringify(mGlance.you)}`)
 
-  // Owner view is unchanged: still sees the question and Try again.
+  // The owner opens the question before choosing a retry or a custom answer.
   const oSay = status.say(qStuck, [])
-  need(oSay.now === stuckQuestion && oSay.needs && oSay.group === "you" && oSay.act?.what === "again",
+  need(oSay.now === stuckQuestion && oSay.needs && oSay.group === "you" && !oSay.act && oSay.you?.includes("Inbox"),
     `stuck: owner say() mismatch: ${JSON.stringify(oSay)}`)
   const oGlance = glance.questGlance(qStuck, { tasks: [], project: proj, now: T0 + 5 * MIN })
-  need(oGlance.why === stuckQuestion && oGlance.you?.text === stuckQuestion && oGlance.you.moves.some(m => m.id === "again"),
+  need(oGlance.why === stuckQuestion && oGlance.you?.text === stuckQuestion && oGlance.you.moves.some(m => m.id === "open" && m.say === "Answer") && !oGlance.you.moves.some(m => m.id === "again"),
     `stuck: owner glance mismatch: ${JSON.stringify({ why: oGlance.why, you: oGlance.you })}`)
 }
 

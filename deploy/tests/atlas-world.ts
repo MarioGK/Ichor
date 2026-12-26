@@ -258,7 +258,7 @@ for (const cities of CITY_COUNTS) {
         need(readAttr(openTag, "data-holds") === city.holds.join(" "), `${label}: city ${city.id} holds mismatch`)
 
         const words = placeWords(city).trim()
-        const expectedAria = words ? `${city.name}. ${words}` : `${city.name}.`
+        const expectedAria = [`${city.name}.`, words, `Level ${city.stage}.`].filter(Boolean).join(" ")
         need(readAttr(openTag, "aria-label") === expectedAria, `${label}: city ${city.id} aria-label mismatch: got "${readAttr(openTag, "aria-label")}", want "${expectedAria}"`)
 
         // Full city name visible across its .atlas-city-line spans

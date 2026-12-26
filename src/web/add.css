@@ -1,4 +1,4 @@
-/* Add a workspace content inside shared game-kit Sheet, plus first-wish buttons in chat. */
+/* Add a workspace content inside the shared game-kit Sheet. */
 
 .add-field {
   display: grid;
@@ -343,78 +343,6 @@
   min-width: 108px;
 }
 
-/* First wishes under a new God's hello message */
-
-.gchat-msg[data-from="god"]:has(.first-wishes) {
-  width: min(100%, 640px);
-}
-
-.first-wishes {
-  display: grid;
-  gap: var(--space-2);
-  width: 100%;
-  min-width: 0;
-  padding-left: var(--space-5);
-  margin-top: var(--space-2);
-}
-
-.wish-btn {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-2);
-  text-align: left;
-  background: var(--plate);
-  border: 1px solid var(--seam-2);
-  border-radius: var(--round);
-  color: var(--text);
-  font-size: var(--size-3);
-  font-weight: 500;
-  line-height: 1.38;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.wish-btn:hover:not(:disabled):not([aria-disabled="true"]) {
-  background: var(--raise);
-  border-color: var(--blood);
-}
-
-.wish-btn[aria-disabled="true"] {
-  opacity: 0.65;
-  cursor: default;
-}
-
-.wish-btn[data-sent] {
-  background: var(--plate);
-  border-color: color-mix(in srgb, var(--done) 42%, var(--seam));
-  color: var(--dim);
-}
-
-.wish-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.wish-sent {
-  flex: none;
-  font-size: var(--size-1);
-  font-weight: 650;
-  color: var(--done);
-  white-space: nowrap;
-}
-
-/* Search dialog "Add a workspace" action row */
-
-.search-add-row {
-  margin-top: var(--space-1);
-  border-top: 1px solid var(--seam);
-  padding-top: var(--space-2);
-}
-
 /* Phone & touch overrides */
 
 @media (max-width: 760px) {
@@ -430,10 +358,6 @@
 
   .add-repos {
     max-height: 210px;
-  }
-
-  .first-wishes {
-    padding-left: 0;
   }
 }
 

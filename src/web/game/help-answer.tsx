@@ -1,9 +1,9 @@
 import { useState } from "react"
 import { asksForSecret } from "../../ask-risk.ts"
-import { oneLine } from "../../needs-words.ts"
 import { isOwner } from "../../rights.ts"
 import { looksSecret } from "../../secret.ts"
 import type { Quest, QuestState } from "../../types.ts"
+import { Icon } from "../icons.tsx"
 import { change, liveSnapshot, useLiveSlice } from "../live.ts"
 import { Button, Field } from "./kit.tsx"
 import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
@@ -34,10 +34,8 @@ function HelpReply({ quest }: { quest: Quest }) {
   }))
   const canRetry = quest.state === "stuck" && !quest.undo && !quest.pushed && retryQuestion.test(question)
   const needsCredentials = asksForSecret(question)
-  const reason = oneLine(help.case?.line || quest.why || "")
+  const reason = (help.case?.line || quest.why || "").trim()
   const detail = looksSecret(reason) ? "" : reason
-  const blocker = detail.split("Still wrong: ").at(-1) ?? ""
-  const context = blocker.length > 230 ? blocker.slice(0, 227).trimEnd() + "…" : blocker
   const guidedRetry = canRetry && (help.mustAsk || help.total > 1)
   const suggestion = guidedRetry
     ? "Retry the quest. Reproduce the remaining blocker first, then fix it and run the checks that cover it."
@@ -88,8 +86,6 @@ function HelpReply({ quest }: { quest: Quest }) {
   return <section className="help-answer" aria-label="Answer the quest question">
     <style>{css}</style>
     <h3>{question}</h3>
-    {context && context !== question && <p>{context}</p>}
-    {detail !== context && <details><summary>Why it stopped</summary><p>{detail}</p></details>}
     {!connected && <p role="status">Reconnect to send an answer.</p>}
     {needsCredentials ? <>
       <p>Use Settings to provide credentials.</p>
@@ -101,7 +97,7 @@ function HelpReply({ quest }: { quest: Quest }) {
           onClick={() => void send(suggestion)}>{suggestion ? "Retry with this plan" : "Try again"}</Button>
       </div>}
       <details open={canRetry ? undefined : true}>
-        <summary>{canRetry ? "Write a different answer" : "Write an answer"}</summary>
+        <summary className="fold-sum"><Icon name="down" size={14} />{canRetry ? "Write a different answer" : "Write an answer"}</summary>
         <form onSubmit={e => { e.preventDefault(); void send(draft) }}>
           <Field label="Your answer">
             <textarea rows={2} maxLength={20000} value={draft} disabled={pending} onChange={e => {
@@ -116,5 +112,9 @@ function HelpReply({ quest }: { quest: Quest }) {
     </>}
     {pending && <p role="status">Sending…</p>}
     {error && <p role="alert">{error}</p>}
+    {detail && detail !== question && <details className="help-answer-reason">
+      <summary className="fold-sum"><Icon name="down" size={14} />Why it stopped</summary>
+      <p>{detail}</p>
+    </details>}
   </section>
 }

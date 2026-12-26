@@ -44,10 +44,17 @@ try {
         const button = panel.querySelector("button")
         const r = button.getBoundingClientRect()
         return panel.textContent.includes("Retry?") && panel.textContent.includes("Recommended")
-          && panel.textContent.includes("Public titles are hidden")
+          && !panel.innerText.includes("Public titles are hidden")
+          && r.bottom <= innerHeight && r.top >= 0
+          && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          && r.bottom <= panel.querySelector(".help-answer-reason").getBoundingClientRect().top
           && r.width >= 44 && r.height >= 44 && document.documentElement.scrollWidth === innerWidth
       })()`), true)
     }
+    const reason = `(${panel(142)}).querySelector(".help-answer-reason")`
+    await page.eval(`${reason}.querySelector("summary").click()`)
+    assert.ok(await page.eval(`${reason}.open && (${panel(142)}).innerText.includes("Public titles are hidden")`))
+    await page.eval(`${reason}.querySelector("summary").click()`)
     const replyFromSocket = (q: Quest, wake: number) => page.eval<{ wrong?: string }>(`new Promise((resolve, reject) => {
       const live = new WebSocket(location.origin.replace(/^http/, "ws") + "/live")
       const timeout = setTimeout(() => { live.close(); reject(new Error("No acknowledgement")) }, 4000)
@@ -65,11 +72,15 @@ try {
       }
     })`)
     assert.ok((await replyFromSocket(blocked, 8)).wrong, "An answer from a previous question must be refused.")
-    await page.setViewport("phone")
-    await page.eval(`(${panel(142)}).querySelector("button").click()`)
+    await page.setViewport({ width: 360, height: 844, scale: 1, mobile: true, touch: true })
+    const retryAt = await page.eval<[number, number]>(`(() => {
+      const r = (${panel(142)}).querySelector(".help-answer-recommended button").getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    })()`)
+    await page.tap(retryAt)
     await page.waitFor(`!(${panel(142)})`, { label: "answered retry removed from Inbox" })
     assert.ok((await replyFromSocket(blocked, 9)).wrong, "A duplicate answer must be refused.")
-    await page.eval(`(${panel(143)}).querySelector("details:last-of-type").open = true`)
+    await page.eval(`(${panel(143)}).querySelector("details:has(form)").open = true`)
     await page.eval(`(${panel(143)}).querySelector("textarea").focus()`)
     await page.keys("Prioritize the shared search regression.")
     await page.waitFor(`!(${panel(143)}).querySelector('button[type="submit"]').disabled`)

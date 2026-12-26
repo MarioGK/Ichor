@@ -84,6 +84,7 @@ assert.equal(say(asked).needs, true)
 const askView = questGlance(asked, ctx)
 assert.equal(askView.why, question)
 assert.equal(askView.you?.text, question)
-assert.ok(askView.you?.moves.some(move => move.id === "again"))
+assert.ok(askView.you?.moves.some(move => move.id === "open" && move.say === "Answer"))
+assert.ok(!askView.you?.moves.some(move => move.id === "again"))
 
 console.log("Wake delays, recovery, owner questions and guest views passed.")
