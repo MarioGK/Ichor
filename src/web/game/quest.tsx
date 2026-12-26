@@ -2017,6 +2017,10 @@ export function QuestPageView({
       setComposerMode(cur => (cur === "change" ? null : "change"))
       return
     }
+    if (m.id === "say") {
+      setComposerMode(cur => (cur === "add" ? null : "add"))
+      return
+    }
     if (m.id.startsWith("model:")) {
       const modelId = m.id.slice(6)
       if (tell("model", modelId)) pushToast(`Switched to ${m.say}.`, { tone: "run" })

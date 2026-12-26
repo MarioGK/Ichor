@@ -1343,6 +1343,11 @@ export const QuestCardView = memo(function QuestCardView({
     setExpanded(next)
   }
 
+  const helpView = owner && (
+    (q.state === "stuck" && (q.help?.state === "looking" || q.help?.state === "asked"))
+    || (q.state !== "stuck" && !!q.help?.case && (q.help.state === "looking" || q.help.state === "asked"))
+  ) ? q.help!.state : undefined
+
   const rowSummary = (
     <>
       <div className="gb-row-head">
@@ -1350,7 +1355,7 @@ export const QuestCardView = memo(function QuestCardView({
         <span className="gb-row-title">{q.title}</span>
       </div>
 
-      {rowKind === "run" ? (
+      {rowKind === "run" && !helpView ? (
         <RunningPartySummary
           hero={owner ? hero : undefined}
           workers={owner ? glance.now : []}
@@ -1374,6 +1379,7 @@ export const QuestCardView = memo(function QuestCardView({
       data-group={status.group}
       data-row={rowKind}
       data-needs={showNeeds || undefined}
+      data-help={helpView}
       data-full={full || undefined}
       data-chosen={chosen || undefined}
       data-selected={selected || chosen || undefined}
