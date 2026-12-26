@@ -260,7 +260,6 @@
 
 .add-more > summary {
   cursor: pointer;
-  display: list-item;
   padding: 10px 0;
   font-size: 13.5px;
   color: var(--text);
@@ -268,11 +267,14 @@
 }
 
 .add-more-title {
+  flex: none;
+  white-space: nowrap;
   font-weight: 600;
-  margin-right: 8px;
 }
 
 .add-more-summary {
+  flex: 1;
+  min-width: 0;
   font-size: 12.5px;
   color: var(--dim);
   overflow-wrap: anywhere;

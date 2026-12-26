@@ -1742,6 +1742,8 @@ export function You({ text, moves, onMove, title = "Needs you", busyId, disabled
 export type NowProps = {
   items: readonly Doing[]
   label?: string
+  /** Optional total count when `items` is a truncated preview slice. */
+  count?: number
   now?: number
   onSelect?: (doing: Doing) => void
   className?: string
@@ -1763,15 +1765,16 @@ function roleLabel(kind: Doing["kind"]): string {
 }
 
 /** Flat engraved rows on the ground showing who is at work, with live being portraits and elapsed time. */
-export function Now({ items, label = "Now", now: overrideNow, onSelect, className }: NowProps) {
+export function Now({ items, label = "Now", count, now: overrideNow, onSelect, className }: NowProps) {
   const now = useClock(overrideNow)
   if (!items.length) return null
+  const total = count ?? items.length
 
   return (
     <section className={`gk-now${className ? ` ${className}` : ""}`} aria-label={label}>
       <div className="gk-section-head">
         <span>{label}</span>
-        <span className="gk-num">{items.length} active</span>
+        <span className="gk-num">{total === 1 ? "1 agent" : `${total} agents`}</span>
       </div>
       <div className="gk-now-list">
         {items.map(d => {

@@ -121,15 +121,19 @@ const mkMsg = (id: string, project: string, at: number, over: Partial<Message> =
   const qBusy1 = mkQuest("q8", "p1", "working", { title: "Build sidebar" })
   eq(spaceLine({ quests: [qBusy1, qAsk], now: T0 })?.text, "Waits for your Go: Make the font larger", "urgent beats working")
 
-  // Work running: 1 quest vs multiple quests vs God reading
+  // Work running: 1 quest vs multiple quests vs God reading vs waiting-only
   const slOne = spaceLine({ quests: [qBusy1], now: T0 })
-  eq(slOne?.text, "1 quest is under way: Build sidebar", "1 busy quest")
+  eq(slOne?.text, "1 running: Build sidebar", "1 busy quest")
   eq(slOne?.ask, false, "1 busy quest not ask")
   const qBusy2 = mkQuest("q9", "p1", "planning", { title: "Plan layout" })
   const qBusy3 = mkQuest("q10", "p1", "judging", { title: "Check layout" })
-  eq(spaceLine({ quests: [qBusy1, qBusy2], now: T0 })?.text, "2 quests are under way", "2 busy quests")
-  eq(spaceLine({ quests: [qBusy1, qBusy2, qBusy3], now: T0 })?.text, "3 quests are under way", "3 busy quests")
+  eq(spaceLine({ quests: [qBusy1, qBusy2], now: T0 })?.text, "2 running", "2 busy quests")
+  eq(spaceLine({ quests: [qBusy1, qBusy2, qBusy3], now: T0 })?.text, "3 running", "3 busy quests")
   eq(spaceLine({ quests: [], reading: true, now: T0 })?.text, "The God is reading", "God reading")
+  const qWaitBehind = mkQuest("qw1", "p1", "working", { title: "Behind another", behind: [1] })
+  const qWaitPaused = mkQuest("qw2", "p1", "paused", { title: "Paused work" })
+  eq(spaceLine({ quests: [qWaitBehind], now: T0 })?.text, "1 waiting", "1 waiting quest behind another")
+  eq(spaceLine({ quests: [qWaitBehind, qWaitPaused], now: T0 })?.text, "2 waiting", "2 waiting quests")
 
   // Delivered within 24h: just now, min ago, h ago; ignores state lines; hidden when someone wrote since
   const qDelNow = mkQuest("qd1", "p1", "delivered", { title: "Polish header", ended: T0 - 20_000 })
@@ -170,8 +174,8 @@ const mkMsg = (id: string, project: string, at: number, over: Partial<Message> =
 
   // Guest privacy: never mentions asking/push?/stuck/wants, still sees work and recent delivery
   eq(spaceLine({ quests: [qAsk, qPush, qStuck], guest: true, now: T0 }), undefined, "guest sees nothing for urgent-only quests")
-  eq(spaceLine({ quests: [qWants], guest: true, now: T0 })?.text, "1 quest is under way: Rewrite the search bar", "guest sees working quest without model choice")
-  eq(spaceLine({ quests: [qAsk, qBusy1, qBusy2], guest: true, now: T0 })?.text, "2 quests are under way", "guest sees working quests ignoring asking")
+  eq(spaceLine({ quests: [qWants], guest: true, now: T0 })?.text, "1 running: Rewrite the search bar", "guest sees working quest without model choice")
+  eq(spaceLine({ quests: [qAsk, qBusy1, qBusy2], guest: true, now: T0 })?.text, "2 running", "guest sees working quests ignoring asking")
   eq(spaceLine({ quests: [qAsk, qDelMin], guest: true, now: T0 })?.text, "Delivered 12 min ago: Polish header", "guest sees recent delivery ignoring asking")
 
   // Archived workspace or quest ignored
@@ -570,13 +574,12 @@ try {
     need(r.gods[0]!.line.startsWith("Waits for your Go: Make the font larger") && r.gods[0]!.line.includes("and 2 more"),
       `Lantern line wrong: ${r.gods[0]!.line}`)
     eq(r.gods[0]!.ask, true, "Lantern is gold")
-    eq(r.gods[1]!.line, "3 quests are under way", "Bramble working line ")
+    eq(r.gods[1]!.line, "3 running", "Bramble working line")
     eq(r.gods[1]!.ask, false, "Bramble is not gold")
-    need(/^Delivered \d+ min ago: Export plain text$/.test(r.gods[2]!.line), `Cinder delivered line wrong: ${r.gods[2]!.line}`)
+    eq(r.gods[2]!.line, "1 waiting", "Cinder waiting line (paused quest)")
     eq(r.gods[2]!.ask, false, "Cinder is not gold")
-    eq(r.gods[3]!.line, "You: Keep ledger numbers crisp", "Quill falls back to last snippet")
+    eq(r.gods[3]!.line, "1 waiting", "Quill waiting line (paused quest)")
     eq(r.gods[3]!.ask, false, "Quill is not gold")
-
 
     // Desktop mouse shows 1..4 on Gods with aria-keyshortcuts
     eq(r.gods.map(x => x.key).join(","), "1,2,3,4", "desktop Gods show 1..4")
@@ -807,7 +810,7 @@ try {
     // Gold means only what they may do themselves: a stuck quest they can try again, never the owner's Go.
     need(guestRail.gods.find(r => r.name === "Lantern")!.line.startsWith("Stuck, needs you:"), `gold for a member: ${JSON.stringify(guestRail.gods)}`)
     eq(guestRail.gods.map(r => r.name).sort().join(","), "Bramble,Lantern", "a member sees the Gods they share and no other")
-    eq(guestRail.gods.find(r => r.name === "Bramble")!.line, "3 quests are under way", "a member sees what is under way")
+    eq(guestRail.gods.find(r => r.name === "Bramble")!.line, "3 running", "a member sees what is under way")
     need(!guestRail.gods.find(r => r.name === "Lantern")!.line.includes("your Go"), `a member is asked for the owner's Go: ${JSON.stringify(guestRail.gods)}`)
   }
 

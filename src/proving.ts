@@ -2,8 +2,9 @@
 import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
-import { run } from "./servers.ts"
+import { run, takes } from "./servers.ts"
 import { shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
+import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
@@ -278,7 +279,7 @@ root="$HOME/ichor/proofs"
 mkdir -p "$root"
 d="$root/\${ID:?}.git"
 # The number of this process is in the name: what a killed run left behind goes with the next one.
-for f in "$root"/wt-*-* "$root"/tmp-*-*; do
+for f in "$root"/wt-*-* "$root"/tmp-*-* "$root"/home-*-*; do
   [ -d "$f" ] || continue
   o=\${f##*/}; o=\${o#*-}; o=\${o%%-*}
   case "$o" in ''|*[!0-9]*) continue ;; esac
@@ -354,6 +355,7 @@ cleanup() {
     rm -rf -- "$wt" 2>/dev/null || true
   fi
   [ -z "\${td:-}" ] || rm -rf -- "$td" 2>/dev/null || true
+  [ -z "\${hd:-}" ] || rm -rf -- "$hd" 2>/dev/null || true
   rm -f -- "\${out:-}" "\${rcf:-}" "\${hf:-}" "\${tf:-}" "\${tf2:-}" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -396,11 +398,21 @@ packages() {
 }
 ( cd "$wt" && packages ) || true
 
+# A home of its own for each run: nothing of another run is read there, and nothing is written into the real one. Tools and what they have
+# fetched are still found where they are.
+hd=$(mktemp -d "$root/home-$$-XXXXXX")
+real="$HOME"
+keep=("HOME=$hd")
+set_if() { [ -n "\${!1:-}" ] || [ ! -e "$2" ] || keep+=("$1=$2"); }
+set_if MISE_DATA_DIR "$real/.local/share/mise"; set_if MISE_CONFIG_DIR "$real/.config/mise"; set_if MISE_CACHE_DIR "$real/.cache/mise"; set_if MISE_STATE_DIR "$real/.local/state/mise"
+set_if PLAYWRIGHT_BROWSERS_PATH "$real/.cache/ms-playwright"; set_if BUN_INSTALL_CACHE_DIR "$real/.bun/install/cache"; set_if npm_config_cache "$real/.npm"
+set_if NUGET_PACKAGES "$real/.nuget/packages"; set_if CARGO_HOME "$real/.cargo"; set_if RUSTUP_HOME "$real/.rustup"; set_if GOMODCACHE "$real/go/pkg/mod"
+set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"
 t0=$(date +%s%3N)
 set +e
 (
   cd "$wt"
-  own env CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null >"$out" 2>&1
+  own env CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" "\${keep[@]}" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null >"$out" 2>&1
 )
 trc=$?
 set -e
@@ -667,11 +679,11 @@ const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
 }
 
 /** Waits for a free workshop. */
-async function shopFor(p: Project, what: string): Promise<Shop | { wait: string; cause?: WaitCause }> {
+async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
-    const shop = takeShop(p, what)
+    const shop = takeShop(p, what, own)
     if (shop) return shop
-    const w = shopWait(p)
+    const w = own ? { wait: WAIT_SHOP, cause: "room" as const } : shopWait(p)
     if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
     await Bun.sleep(timing.shopMs)
   }
@@ -873,8 +885,17 @@ export async function prove(
       .filter((r): r is RetrySpec => !!r)
 
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
+    // A rented machine is not quite like our servers (its fonts, its speed), so what fails there counts only when an own server says the same.
+    const again = retries.length && server.rented && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
+    if (again && "wait" in again) return again
+    const second = again?.server ?? server
+    try {
+    if (again) {
+      const ready = await prepRepo(second, p, x.commit, [], [])
+      if ("wait" in ready) return ready
+    }
     for (const r of retries) {
-      const retryRes = await executeRun(server, p, r.spec, job, true)
+      const retryRes = await executeRun(second, p, r.spec, job, true)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -902,6 +923,7 @@ export async function prove(
       proofs[r.index] = proof
       publish(r.index, proof)
     }
+    } finally { again?.leave() }
     if (part.some(i => proofs[i]!.state === "bad")) break
     }
 

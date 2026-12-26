@@ -7,21 +7,27 @@
 import { inferCause } from "../../history.ts"
 import { levelOf } from "../../level.ts"
 import { can } from "../../rights.ts"
+import { caseLookingLine } from "../../slow-words.ts"
 import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
 import type { ActionWhat } from "../../status.ts"
 import type {
   Finding,
   Happened,
   Leader,
+  Message,
   Project,
   Quest,
   QuestState,
+  Routine,
   Run,
   Server,
+  Settings,
   StuckCause,
   Task,
+  User,
   WaitCause,
 } from "../../types.ts"
+import { counts, formatCountLine, type ScopeCounts } from "../counts.ts"
 import type {
   Doing,
   Eta,
@@ -68,10 +74,17 @@ export type QuestGlanceCtx = {
 export type GodGlanceCtx = {
   quests: readonly Quest[]
   tasks: readonly Task[]
+  projects?: readonly Project[]
+  messages?: readonly Message[]
+  users?: readonly User[]
   leaders?: readonly Leader[]
   servers?: readonly Server[]
+  routines?: readonly Routine[]
+  settings?: Settings
   now?: number
   guest?: boolean
+  owner?: boolean
+  member?: string
 }
 
 export type LeaderGlanceCtx = {
@@ -85,6 +98,7 @@ export type ServerGlanceCtx = {
   tasks: readonly Task[]
   projects?: readonly Project[]
   leaders?: readonly Leader[]
+  routines?: readonly Routine[]
   now?: number
 }
 
@@ -1699,6 +1713,13 @@ function campaignWaitingWhy(
   return `Next in ${name}.`
 }
 
+const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
+
+function questionLine(raw: string): string {
+  const s = oneLine(raw)
+  return s.length <= 160 ? s : `${s.slice(0, 159).trimEnd()}…`
+}
+
 function buildWhy(
   q: Quest,
   an: QuestAnalysis,
@@ -1747,9 +1768,14 @@ function buildWhy(
       return "Waits a moment, then goes on by itself."
     }
     if (q.help?.state === "asked" && q.help.question) {
-      return fitCompleteSentence(q.help.question, MAX_LINE, true, true) || STUCK_WHY[inferStuckCause(q)]
+      return questionLine(q.help.question) || STUCK_WHY[inferStuckCause(q)]
     }
     return STUCK_WHY[inferStuckCause(q)]
+  }
+
+  if (CASE_STATES.has(q.state) && q.help?.case) {
+    if (q.help.state === "looking") return caseLookingLine(q.help.case)
+    if (q.help.state === "asked" && q.help.question) return questionLine(q.help.question)
   }
 
   const campName = campaignNameOf(q)
@@ -1833,6 +1859,10 @@ function buildStateLabel(
   if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
     // With every model at its limit there is nothing to choose: it goes on by itself.
     return needsYou(q) ? { state: "Choose model", tone: "you" } : { state: "Waiting", tone: "wait" }
+  }
+  if (!opts.guest && CASE_STATES.has(q.state) && q.help?.case) {
+    if (q.help.state === "looking") return { state: "Looking", tone: "run" }
+    if (q.help.state === "asked") return needsYou(q) ? { state: "Needs you", tone: "you" } : { state: "Waiting", tone: "wait" }
   }
   switch (q.state) {
     case "posted":
@@ -2372,13 +2402,24 @@ function allYou(
 
   if (q.state === "stuck") {
     const text = q.help?.state === "asked" && q.help.question
-      ? (fitCompleteSentence(q.help.question, MAX_LINE, true, true) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
+      ? (questionLine(q.help.question) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
       : `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`
     return {
       text,
       moves: [
         { id: "again", say: "Try again", tip: "Restart from where it stopped with fresh tries.", main: true },
         { id: "stop", say: "Stop", tip: "Close this quest without trying again.", asksFirst: true },
+      ],
+    }
+  }
+
+  if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
+    const text = q.help.question ? questionLine(q.help.question) : "The God has a question for you."
+    return {
+      text,
+      moves: [
+        { id: "say", say: "Answer", tip: "Answer the God's question for this quest.", main: true },
+        { id: "stop", say: "Stop", tip: "Stop this quest.", asksFirst: true },
       ],
     }
   }
@@ -2789,12 +2830,23 @@ export function questGlance(q: Quest, ctx: QuestGlanceCtx): QuestGlance {
 
 // --- GodGlance ---
 
+const EMPTY_MESSAGES: readonly Message[] = []
+const EMPTY_USERS: readonly User[] = []
+const EMPTY_ROUTINES: readonly Routine[] = []
+
 type GodCacheEntry = {
   quests: readonly Quest[]
   tasks: readonly Task[]
+  projects: readonly Project[] | undefined
+  messages: readonly Message[]
+  users: readonly User[]
   leaders: readonly Leader[]
   servers: readonly Server[]
+  routines: readonly Routine[]
+  settings: Settings | undefined
   guest: boolean
+  owner: boolean
+  member: string | undefined
   bucket: number
   value: GodGlance
 }
@@ -2802,26 +2854,13 @@ const godCache = new WeakMap<Project, GodCacheEntry>()
 
 function buildGodLine(
   project: Project,
-  youCount: number,
-  runCount: number,
-  waitCount: number,
+  scope: ScopeCounts,
   deliveredCount: number,
   guest: boolean,
 ): string {
   if (project.archived) return "This workspace is archived."
-  const parts: string[] = []
-  if (runCount > 0) parts.push(`${plural(runCount, "quest")} ${runCount === 1 ? "is" : "are"} running`)
-  if (youCount > 0) {
-    const label = guest
-      ? `${youCount} ${youCount === 1 ? "waits" : "wait"} for the owner`
-      : `${youCount} ${youCount === 1 ? "needs" : "need"} you`
-    parts.push(label)
-  }
-  if (waitCount > 0) parts.push(`${waitCount} ${waitCount === 1 ? "is" : "are"} waiting`)
-  if (parts.length) {
-    const raw = `${parts.join(", ")}.`
-    return raw[0]!.toUpperCase() + raw.slice(1)
-  }
+  const summary = formatCountLine(scope, { guest })
+  if (summary) return summary
   if (deliveredCount > 0) return `All quiet. ${plural(deliveredCount, "quest")} delivered.`
   return "All quiet. No quests yet."
 }
@@ -2830,22 +2869,51 @@ function buildGodLine(
 export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const now = ctx.now ?? Date.now()
   const guest = !!ctx.guest
+  const owner = ctx.owner !== false
+  const member = !guest && !owner ? ctx.member : undefined
   const leaders = ctx.leaders ?? []
   const servers = ctx.servers ?? []
+  const messages = ctx.messages ?? EMPTY_MESSAGES
+  const users = ctx.users ?? EMPTY_USERS
+  const routines = ctx.routines ?? EMPTY_ROUTINES
+  const settings = ctx.settings
   const bucket = Math.floor(now / TIME_BUCKET_MS)
 
   const hit = godCache.get(project)
   if (
     hit
     && hit.guest === guest
+    && hit.owner === owner
+    && hit.member === member
     && hit.bucket === bucket
+    && hit.settings === settings
+    && (hit.projects === ctx.projects || (!!hit.projects && !!ctx.projects && sameArray(hit.projects, ctx.projects)))
     && sameArray(hit.quests, ctx.quests)
     && sameArray(hit.tasks, ctx.tasks)
+    && sameArray(hit.messages, messages)
+    && sameArray(hit.users, users)
     && sameArray(hit.leaders, leaders)
     && sameArray(hit.servers, servers)
+    && sameArray(hit.routines, routines)
   ) {
     return hit.value
   }
+
+  const allCounts = counts({
+    projects: ctx.projects ?? [project],
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    messages,
+    users,
+    leaders,
+    routines,
+    settings,
+    guest,
+    owner,
+    ...(member ? { member } : {}),
+    now,
+  })
+  const scope = allCounts.forProject(project.id)
 
   const pQuests: Quest[] = []
   const questByN = new Map<number, Quest>()
@@ -2885,7 +2953,6 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const waiting: QuestGlance[] = []
   const lately: QuestGlance[] = []
 
-  let activeAgents = project.god && !project.god.ended ? 1 : 0
   let deliveredCount = 0
 
   for (let i = 0; i < pQuests.length; i++) {
@@ -2893,26 +2960,31 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const leader = q.hero ? leaderById.get(q.hero) : undefined
     const g = questGlanceInternal(q, qTasks, project, leader, questByN, tasksByQuest, model, slots, now, guest)
-    for (let j = 0; j < g.now.length; j++) if (g.now[j]!.kind !== "ichor") activeAgents++
+    const group = allCounts.questGroup.get(q.id)
 
-    if (q.state === "delivered" || q.state === "stopped") {
+    if (q.state === "delivered" || q.state === "stopped" || group === "done") {
       if (q.state === "delivered") deliveredCount++
       lately.push(g)
-    } else if (g.you || (guest && (q.state === "asking" || q.state === "push?" || q.state === "stuck"))) {
+    } else if (group === "you") {
       you.push(g)
-    } else if (g.tone === "run") {
+    } else if (group === "run") {
       running.push(g)
     } else {
       waiting.push(g)
     }
   }
 
+  const youCount = guest ? scope.forOwner : scope.needsYou
+  const runCount = scope.running
+  const waitCount = scope.waiting
+  const activeAgents = scope.agentsCount
+
   let tone: Tone
   if (project.archived) tone = "calm"
   else if (you.some(g => g.tone === "bad")) tone = "bad"
-  else if (you.length > 0) tone = "you"
-  else if (running.length > 0) tone = "run"
-  else if (waiting.length > 0) tone = "wait"
+  else if (youCount > 0) tone = "you"
+  else if (runCount > 0) tone = "run"
+  else if (waitCount > 0) tone = "wait"
   else if (deliveredCount > 0) tone = "done"
   else tone = "calm"
 
@@ -2923,15 +2995,17 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
       name: "Open",
       value: String(openTotal),
       tip: `${plural(openTotal, "open quest")} in ${project.name}.`,
-      ...(openTotal > 0 && { tone: you.length ? "you" : "run" }),
+      ...(openTotal > 0 && { tone: youCount ? "you" : runCount ? "run" : "wait" }),
     },
-    {
-      key: "agents",
-      name: "Agents",
-      value: String(activeAgents),
-      tip: `${plural(activeAgents, "agent")} working in ${project.name} right now.`,
-      ...(activeAgents > 0 && { tone: "run" }),
-    },
+    ...(!guest
+      ? [{
+          key: "agents",
+          name: "Agents",
+          value: String(activeAgents),
+          tip: `${plural(activeAgents, "agent")} working in ${project.name} right now.`,
+          ...(activeAgents > 0 && { tone: "run" as Tone }),
+        }]
+      : []),
     {
       key: "delivered",
       name: "Delivered",
@@ -2973,7 +3047,7 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     id: project.id,
     name: project.name,
     tone,
-    line: buildGodLine(project, you.length, running.length, waiting.length, deliveredCount, guest),
+    line: buildGodLine(project, scope, deliveredCount, guest),
     you,
     running,
     waiting,
@@ -2981,7 +3055,22 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     stats,
   }
 
-  godCache.set(project, { quests: ctx.quests, tasks: ctx.tasks, leaders, servers, guest, bucket, value })
+  godCache.set(project, {
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    projects: ctx.projects,
+    messages,
+    users,
+    leaders,
+    servers,
+    routines,
+    settings,
+    guest,
+    owner,
+    member,
+    bucket,
+    value,
+  })
   return value
 }
 
@@ -3119,18 +3208,18 @@ type ServerCacheEntry = {
   tasks: readonly Task[]
   projects: readonly Project[]
   leaders: readonly Leader[]
+  routines: readonly Routine[]
   bucket: number
   value: ServerGlance
 }
 const serverCache = new WeakMap<Server, ServerCacheEntry>()
-
-const OVER_STATES: readonly QuestState[] = ["delivered", "stopped", "stuck", "paused", "going"]
 
 /** Projects one Server into a ServerGlance (what runs now, what finished recently, load numbers). */
 export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance {
   const now = ctx.now ?? Date.now()
   const projects = ctx.projects ?? []
   const leaders = ctx.leaders ?? []
+  const routines = ctx.routines ?? EMPTY_ROUTINES
   const bucket = Math.floor(now / TIME_BUCKET_MS)
 
   const hit = serverCache.get(server)
@@ -3141,149 +3230,88 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     && sameArray(hit.tasks, ctx.tasks)
     && sameArray(hit.projects, projects)
     && sameArray(hit.leaders, leaders)
+    && sameArray(hit.routines, routines)
   ) {
     return hit.value
   }
 
-  const questById = new Map<string, Quest>()
-  for (let i = 0; i < ctx.quests.length; i++) questById.set(ctx.quests[i]!.id, ctx.quests[i]!)
+  const allCounts = counts({
+    projects,
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    leaders,
+    routines,
+    guest: false,
+    now,
+  })
+  const running: Doing[] = allCounts.all.agents.filter(a => a.server === server.id)
+
   const leaderById = new Map<string, Leader>()
   for (let i = 0; i < leaders.length; i++) leaderById.set(leaders[i]!.id, leaders[i]!)
 
-  const running: Doing[] = []
   const finishedRuns: { at: number; line: Line }[] = []
-
-  for (let i = 0; i < projects.length; i++) {
-    const p = projects[i]!
-    if (p.god && !p.god.ended && p.god.server === server.id) {
-      running.push({
-        key: `god-${p.id}`,
-        who: p.name,
-        kind: "ichor",
-        does: `${p.name}'s God is answering`,
-        since: p.god.started,
-        ...(shortModel(p.god.model) && { model: shortModel(p.god.model) }),
-        server: server.id,
-      })
-    }
-  }
 
   for (let i = 0; i < ctx.quests.length; i++) {
     const q = ctx.quests[i]!
-    const open = !OVER_STATES.includes(q.state)
     const leader = q.hero ? leaderById.get(q.hero) : undefined
     const lName = leader?.name || "Leader"
-    if (q.leader && q.leader.server === server.id) {
-      if (open && !q.leader.ended) {
-        running.push({
-          key: `plan-${q.id}`,
-          who: lName,
-          ...(leader && { sigil: leader.avatar }),
-          kind: "leader",
-          does: `${lName} plans Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 14)) || `Quest ${q.n}`}`,
-          since: q.leader.started,
-          ...(shortModel(q.leader.model) && { model: shortModel(q.leader.model) }),
-          server: server.id,
-        })
-      } else if (q.leader.ended) {
-        finishedRuns.push({
-          at: q.leader.ended,
-          line: {
-            key: `did-plan-${q.id}`,
-            text: `${lName} planned Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 17)) || `Quest ${q.n}`}.`,
-            state: "done",
-            ms: Math.max(0, q.leader.ended - q.leader.started),
-          },
-        })
-      }
+    if (q.leader && q.leader.server === server.id && q.leader.ended) {
+      finishedRuns.push({
+        at: q.leader.ended,
+        line: {
+          key: `did-plan-${q.id}`,
+          text: `${lName} planned Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 17)) || `Quest ${q.n}`}.`,
+          state: "done",
+          ms: Math.max(0, q.leader.ended - q.leader.started),
+        },
+      })
     }
-    if (q.judge && q.judge.server === server.id) {
-      if (open && !q.judge.ended) {
-        running.push({
-          key: `judge-${q.id}`,
-          who: q.short ? "Checker" : "Angel",
-          kind: q.short ? "checker" : "judge",
-          does: q.short
-            ? `Quick check on Quest ${q.n}`
-            : q.round > 1 ? `The Angel tries Quest ${q.n}, round ${q.round}` : `The Angel tries Quest ${q.n}`,
-          since: q.judge.started,
-          ...(shortModel(q.judge.model) && { model: shortModel(q.judge.model) }),
-          server: server.id,
-        })
-      } else if (q.judge.ended) {
-        finishedRuns.push({
-          at: q.judge.ended,
-          line: {
-            key: `did-judge-${q.id}`,
-            text: `Angel checked Q${q.n}: ${fitLabel(q.title, MAX_LINE - 19) || `Quest ${q.n}`}.`,
-            state: "done",
-            ms: Math.max(0, q.judge.ended - q.judge.started),
-          },
-        })
-      }
+    if (q.judge && q.judge.server === server.id && q.judge.ended) {
+      finishedRuns.push({
+        at: q.judge.ended,
+        line: {
+          key: `did-judge-${q.id}`,
+          text: `Angel checked Q${q.n}: ${fitLabel(q.title, MAX_LINE - 19) || `Quest ${q.n}`}.`,
+          state: "done",
+          ms: Math.max(0, q.judge.ended - q.judge.started),
+        },
+      })
     }
   }
 
   for (let i = 0; i < ctx.tasks.length; i++) {
     const t = ctx.tasks[i]!
-    const q = questById.get(t.quest)
-    const open = q ? !OVER_STATES.includes(q.state) : false
-    if (t.check && t.check.server === server.id) {
-      if (open && t.state === "running" && !t.check.ended) {
-        running.push({
-          key: `check-${t.id}`,
-          who: "Checker",
-          kind: "checker",
-          does: `Checks: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}`,
-          since: t.check.started,
-          ...(shortModel(t.check.model) && { model: shortModel(t.check.model) }),
-          server: server.id,
-        })
-      } else if (t.check.ended) {
-        finishedRuns.push({
-          at: t.check.ended,
-          line: {
-            key: `did-check-${t.id}`,
-            text: `Verified: ${fitLabel(t.title, MAX_LINE - 11) || `Part ${t.n}`}.`,
-            state: "done",
-            ms: Math.max(0, t.check.ended - t.check.started),
-          },
-        })
-      }
+    if (t.check && t.check.server === server.id && t.check.ended) {
+      finishedRuns.push({
+        at: t.check.ended,
+        line: {
+          key: `did-check-${t.id}`,
+          text: `Verified: ${fitLabel(t.title, MAX_LINE - 11) || `Part ${t.n}`}.`,
+          state: "done",
+          ms: Math.max(0, t.check.ended - t.check.started),
+        },
+      })
     }
-    if (t.run && t.run.server === server.id) {
-      if (open && t.state === "running" && !t.run.ended) {
-        running.push({
-          key: `task-${t.id}`,
-          who: t.role === "scout" ? "Scout" : t.role === "tester" ? "Tester" : "Builder",
-          kind: "builder",
-          does: fitLabel(t.title, MAX_LINE) || `Part ${t.n}`,
-          since: t.run.started,
-          ...(shortModel(t.run.model) && { model: shortModel(t.run.model) }),
-          server: server.id,
-        })
-      } else if (t.run.ended) {
-        finishedRuns.push({
-          at: t.run.ended,
-          line: {
-            key: `did-task-${t.id}`,
-            text: `Built: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}.`,
-            state: "done",
-            ms: Math.max(0, t.run.ended - t.run.started),
-          },
-        })
-      }
+    if (t.run && t.run.server === server.id && t.run.ended) {
+      finishedRuns.push({
+        at: t.run.ended,
+        line: {
+          key: `did-task-${t.id}`,
+          text: `Built: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}.`,
+          state: "done",
+          ms: Math.max(0, t.run.ended - t.run.started),
+        },
+      })
     }
   }
 
-  running.sort((a, b) => a.since - b.since)
   finishedRuns.sort((a, b) => b.at - a.at)
   const did = finishedRuns.slice(0, 10).map(x => x.line)
 
   const l = server.load
   const r = server.rented
   const stale = !!l && now - l.at > STALE_MS
-  const activeCount = l?.turns ?? running.length
+  const activeCount = running.length
 
   let tone: Tone
   let state: string
@@ -3366,7 +3394,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     did,
     stats,
   }
-  serverCache.set(server, { quests: ctx.quests, tasks: ctx.tasks, projects, leaders, bucket, value })
+  serverCache.set(server, { quests: ctx.quests, tasks: ctx.tasks, projects, leaders, routines, bucket, value })
   return value
 }
 
