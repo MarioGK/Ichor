@@ -331,6 +331,28 @@ const badHomeCmds = [
   "unshare --user grep -n 'HOME=' src/a.ts",
   "sudo grep -n 'HOME=' src/a.ts",
   "systemd-run --user --scope grep -n 'HOME=' src/a.ts",
+  "unset 'HOME'",
+  'unset "HOME"',
+  "unset -- 'HOME'",
+  "unset -v 'HOME'",
+  "unset 'FOO' 'HOME'",
+  "unset H'O'ME",
+  "env -u 'HOME' printenv HOME",
+  'env -u "HOME" printenv HOME',
+  "env '-u' 'HOME' printenv HOME",
+  "env '-uHOME' printenv HOME",
+  "env '--unset=HOME' printenv HOME",
+  "env --unset='HOME' printenv HOME",
+  "env '--unset' 'HOME' printenv HOME",
+  "env '-i' printenv HOME",
+  'env "-i" printenv HOME',
+  "env '-' bun x",
+  'env "-" bun x',
+  "env '--ignore-environment' bun x",
+  "env -u 'FOO' '-' bun x",
+  "env -C '/tmp/a b' '-i' printenv HOME",
+  `bash -c "unset 'HOME'; printenv HOME"`,
+  `bash -c 'env "-i" printenv HOME'`,
 ]
 
 const grepSearches = [
@@ -347,6 +369,12 @@ const plainSearches = [
   "rg 'HOME=' src/a.ts",
   "git grep 'HOME=' src/a.ts",
   "grep -n 'HOME=' src/a.ts | wc -l",
+  "grep -q 'HOME' src/proving.ts",
+  'grep -q "HOME" src/proving.ts',
+  "grep -q 'HOME' src/proving.ts && bun test",
+  "grep -q 'HOME' src/proving.ts && ICHOR_HOME=/tmp/x bun test",
+  "bun test && grep -q 'HOME' src/proving.ts",
+  "rg 'HOME' src/proving.ts",
 ]
 for (const sep of [" && ", " || ", "; ", " | ", "\n"]) {
   for (const search of grepSearches) {
@@ -368,6 +396,25 @@ for (const sep of [" && ", " || ", "; ", " | ", "\n"]) {
         `unset ${home}`,
         `echo ${home}`,
         `echo ${quote}unset${quote}`,
+      ]) {
+        badHomeCmds.push(search + sep + other, other + sep + search)
+      }
+    }
+  }
+  // Harmless search patterns (no HOME= in the search literal) must not hide quoted HOME changes.
+  for (const literal of ["'HOME'", '"HOME"']) {
+    const search = `grep -q ${literal} src/proving.ts`
+    for (const quote of ["'", '"']) {
+      const home = `${quote}HOME${quote}`
+      const ignore = `${quote}-i${quote}`
+      const dash = `${quote}-${quote}`
+      for (const other of [
+        `unset ${home}; printenv HOME`,
+        `env -u ${home} printenv HOME`,
+        `env ${ignore} printenv HOME`,
+        `env ${dash} bun x`,
+        `env ${ignore} bun x`,
+        `unset ${home}`,
       ]) {
         badHomeCmds.push(search + sep + other, other + sep + search)
       }
