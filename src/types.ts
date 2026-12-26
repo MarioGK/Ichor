@@ -129,6 +129,10 @@ export type Project = {
   leaving?: Run[]
   /** Who may use this God besides the owner: ids of users. Only `access.ts` reads and changes it. */
   members?: string[]
+  /** Unique member ids granted ownership here. The global owner is implicit. */
+  owners?: string[]
+  /** Revision of members, owners and invitations together. Absent means zero. */
+  peopleRev?: number
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
