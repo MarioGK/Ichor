@@ -21,6 +21,8 @@ The [quest creation animation](../../src/web/effects/posted.ts) plays when [new 
 
 Every animation on the map, quest cards, deliveries, progress, Angel reviews, failures and rewards shows a visible plain-language [caption](../../src/web/effects/captions.ts) saying what happened, who was involved and the quest number and title where there is one. [Queued captions](../../src/web/effects/caption-queue.ts) keep simultaneous and replayed events in view long enough to read, and an offscreen event shows its caption in a visible fallback instead of at the hidden target. The 700 ms replay spacing is only the wait between scene starts and is separate from caption reading time, so a caption stays after the next animation starts. With reduced motion, scenes stand still and their captions remain. The [caption browser check](../../deploy/tests/effect-caption-page.ts) covers the whole catalogue in Chromium and WebKit at 360, 390 and 1440 px.
 
+With effects enabled, [captions](../../src/web/effects/caption-queue.ts) explain quest events even when the card is offscreen or motion is reduced. If several happen together, [each gets time to read](../../deploy/tests/effect-caption-queue.ts) while Ichor is in front. You can keep working as the next animation starts.
+
 ## Quick actions
 
 Right-click a party or quest to open it, view proof or copy its link. [Actions](../../src/web/game/context-menu.tsx) depend on the item and your access. Hold a party, city or navigation item on a phone, or press Shift+F10 on a focused item. Shift+right-click keeps the browser menu. [Text selections and input fields](../../deploy/tests/context-menu.ts) keep their usual menus. The [icon guide](../sigils/icons.md) lists the [tested command icons](../../deploy/tests/icons.ts).

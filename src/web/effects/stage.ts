@@ -1,4 +1,5 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
+import { captionMoment } from "./caption-queue.ts"
 import { vibrateMoment } from "./feel.ts"
 import { mapOpen } from "./map-place.ts"
 import { bloom, combineMap, edgeRect, glow, mapDuration, mapWords, volume, type MapBox } from "./map-stage.ts"
@@ -711,9 +712,35 @@ function clearSoundOnly(fade = false) {
   }
 }
 
+// The stage may change counts and IDs in place. Preserve the individual
+// events until the combined scene starts or loses its place.
+const explained = new WeakSet<MomentDetail>()
+// A cancelled Atlas delivery is still pending in effects.tsx. Elsewhere
+// deliveries were already accepted, so cancellation needs a fallback.
+const deferred = new WeakSet<MomentDetail>()
+const originals = new WeakMap<MomentDetail, MomentDetail[]>()
+function combineCaptions(target: MomentDetail, a: MomentDetail, b: MomentDetail) {
+  if (deferred.has(a)) {
+    deferred.add(target)
+    return // acceptDelivery supplies the final batch at launch
+  }
+  originals.set(target, [...(originals.get(a) ?? [{ ...a }]), ...(originals.get(b) ?? [{ ...b }])])
+}
+function explain(detail: MomentDetail) {
+  if (explained.has(detail)) return true
+  let covered = false
+  for (const event of originals.get(detail) ?? [detail]) if (captionMoment(event)) covered = true
+  if (covered) explained.add(detail)
+  originals.delete(detail)
+  return covered
+}
+
 /** Counts moments that are taken out of the queue without having been seen. */
 function dropped(list: MomentDetail[], why: Missed) {
-  for (const d of list) if (!d.sample) metMoment(d.name, why)
+  for (const d of list) {
+    if (!d.sample) metMoment(d.name, why)
+    if (!deferred.has(d) || why === "away") explain(d)
+  }
 }
 
 function enqueue(detail: MomentDetail) {
@@ -728,9 +755,11 @@ function enqueue(detail: MomentDetail) {
   ) {
     const existing = queue.find(q => q.name === detail.name)
     if (existing) {
+      combineCaptions(existing, existing, detail)
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
       for (const id of detail.questIds ?? (detail.questId ? [detail.questId] : [])) ids.add(id)
       existing.questIds = [...ids]
+      existing.report = (existing.report === true && detail.report === true) || undefined
       existing.silent ||= detail.silent
       existing.count = Math.max((existing.count ?? 1) + (detail.count ?? 1), ids.size)
       existing.ended = Math.max(existing.ended ?? 0, detail.ended ?? 0)
@@ -818,9 +847,11 @@ function launch(detail: MomentDetail, place: Place) {
     return
   }
 
+  const covered = explain(detail)
   const stage = new Stage(detail, place, reduced, () => finishCurrent(detail))
+  if (covered) stage.words?.setAttribute("aria-hidden", "true")
   if (stage.ended) {
-    dropped([detail], "away")
+    if (!detail.sample) metMoment(detail.name, "away")
     finishCurrent(detail)
     return
   }
@@ -890,6 +921,7 @@ function pump() {
 export function triggerMoment(detail: MomentDetail) {
   if (document.hidden) return dropped([detail], "hidden")
   if (mapOpen(detail.project)) {
+    if (detail.delivery) deferred.add(detail)
     // A lookup is still waiting for React. It can be replaced just like the queue head.
     if (looking && mapOpen(looking.project)) {
       queue.unshift(looking)
@@ -899,6 +931,7 @@ export function triggerMoment(detail: MomentDetail) {
     for (const prior of queue.splice(0)) {
       const chosen = combineMap(prior, detail)
       if (chosen === prior || chosen === detail) dropped([chosen === prior ? detail : prior], "newer")
+      else combineCaptions(chosen, prior, detail)
       detail = chosen
     }
     queue.push(detail)
@@ -929,7 +962,7 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
     sample: el,
   }
   const place = findPlace(sampleDetail)
-  if (!place) return 0
+  if (!place) { captionMoment(sampleDetail); return 0 }
   busy = true
   launch(sampleDetail, place)
   return POWER[prefs().strength] === 0 ? SOUND_LENGTH[name] * 1000 + 200 : reducedMotion() ? 3100 : SCENES[name].length * 1000 + 200
@@ -938,6 +971,7 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
 export function cancelActive() {
   cancelAnimationFrame(batch)
   batch = 0
+  for (const d of [...(looking ? [looking] : []), ...queue]) if (!deferred.has(d)) explain(d)
   queue.length = 0
   clearPendingLookup()
   clearSoundOnly(true)
@@ -957,6 +991,7 @@ if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       dropped([...(looking ? [looking] : []), ...queue.splice(0)], "hidden")
+      clearPendingLookup()
       cancelActive()
     }
   })
@@ -966,6 +1001,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("pagehide", cancelActive)
   window.addEventListener("hashchange", () => {
     dropped([...(looking ? [looking] : []), ...queue.splice(0)], "left")
+    clearPendingLookup()
     cancelActive()
   })
 }

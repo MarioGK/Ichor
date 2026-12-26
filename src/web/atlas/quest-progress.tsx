@@ -24,7 +24,10 @@ export function QuestProgress({ model, select }: { model: AtlasModel; select: (i
       {party ? <Traveler role={current.state === "judging" ? "angel" : leader ? "leader" : "builder"} avatar={leader?.sigil} />
         : <Icon name="quests" size={18} />}
       <span className="atlas-focus-title"><b>#{n} {title}</b><small>{sub}</small></span>
-      <span className="atlas-focus-party" aria-label={party + " active party members"}><Icon name="heroes" size={16} />{party}</span>
+      <span className="atlas-focus-party" data-motion-caption="progress" data-quest={id}>
+        <Icon name="heroes" size={16} />
+        {party > 0 ? `${party} working` : "Waiting"}
+      </span>
       <strong>{percent}%</strong>
       <span className="atlas-focus-track" aria-hidden="true"><i key={id} style={{transform: 'scaleX(' + glance.progress + ')'}} /></span>
     </button>

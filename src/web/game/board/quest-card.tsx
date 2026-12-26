@@ -305,9 +305,19 @@ export const QuestCardView = memo(function QuestCardView({
       </div>
 
       {rowKind !== "done" && (
-        <div className="gb-row-bar">
+        <div className="gb-row-bar" data-motion-caption="progress" data-quest={q.id}>
           <Meter value={glance.progress} parts={parts} tone={rowTone} size="sm" />
         </div>
+      )}
+
+      {(changed || partDone) && (
+        <span
+          className="gb-row-state-note"
+          data-motion-caption={partDone ? "part-done" : "flash"}
+          data-quest={q.id}
+        >
+          {q.n !== undefined ? `#${q.n} ` : ""}{partDone ? "part done" : "updated"}
+        </span>
       )}
 
       {isOpen && (

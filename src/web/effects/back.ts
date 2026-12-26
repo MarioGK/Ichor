@@ -5,6 +5,7 @@
  */
 import type { Quest } from "../../types.ts"
 import { onHello, onMoment } from "../live.ts"
+import { captionNews } from "./caption-queue.ts"
 import { newsSince, type News } from "./happened.ts"
 import { mapOpen } from "./map-place.ts"
 import { metMoment } from "./met.ts"
@@ -118,19 +119,22 @@ function play(lights: Light[], silent: boolean) {
 /** Looks for the places of what is waiting, for a moment, because the page may still be drawing itself. */
 function look(ms = 4000) {
   clearTimeout(looking)
-  if (!waiting.length || quiet()) return
+  if (!waiting.length || document.hidden) return
+  if (!POWER[prefs().strength]) return
   const until = performance.now() + ms
   let before = -1
   const again = () => {
     looking = undefined
-    if (quiet() || !waiting.length) return
+    if (document.hidden || !waiting.length) return
     if (document.querySelector('.app[data-view="atlas"]') || mapOpen()) {
       waiting = waiting.filter(n => n.kind === "live" && !mapOpen(n.project))
       return
     }
+    if (quiet()) { waiting.forEach(captionNews); return }
     const { lights, found } = places(waiting)
     // Twice the same: the page stands.
     if (lights.length && lights.length === before) {
+      waiting.forEach(captionNews)
       for (const n of waiting) if (found.has(n.quest) && n.kind === "live") { lit.add(n.quest); metMoment("delivered", "seen") }
       // What is not on this page lights up when one comes to a page that shows it. What is no news any more does not.
       const silent = waiting.some(n => found.has(n.quest) && n.kind === "live" && n.silent)
@@ -140,7 +144,7 @@ function look(ms = 4000) {
     }
     before = lights.length
     if (performance.now() < until) looking = setTimeout(again, 160)
-    else waiting = waiting.filter(n => n.kind === "live")
+    else { waiting.forEach(captionNews); waiting = waiting.filter(n => n.kind === "live") }
   }
   looking = setTimeout(again, 240)
 }

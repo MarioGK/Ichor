@@ -1,5 +1,5 @@
 /** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
-import { useEffect, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { Button } from "./game/kit.tsx"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
@@ -7,6 +7,7 @@ import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { mapCityLeaders, mapOpen } from "./effects/map-place.ts"
+import { captionMoment, mountCaptions } from "./effects/caption-queue.ts"
 import { claimedByMap, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
@@ -50,13 +51,13 @@ export function loadStage(): Promise<void> {
 export function triggerMoment(m: MomentDetail) {
   if (!soundEligible()) m = { ...m, silent: true }
   if (stage) return stage.triggerMoment(m)
-  if (document.hidden) return metMoment(m.name, "hidden")
-  void loadStage().then(() => stage?.triggerMoment(m))
+  if (document.hidden) { captionMoment(m); return metMoment(m.name, "hidden") }
+  void loadStage().then(() => stage ? stage.triggerMoment(m) : captionMoment(m))
 }
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
+type PendingDelivery = { deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number; report?: boolean }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -101,7 +102,7 @@ function restoreDeliveries() {
       if (saved?.through === localFeast) {
         for (const q of quest) {
           if (q.state !== "delivered" || q.ended === undefined || saved.ended?.[q.id] !== q.ended) continue
-          addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended,
+          addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report,
             deferredThrough: localFeast, silent: true, past: true })
         }
       }
@@ -150,6 +151,8 @@ function acceptDelivery(detail: MomentDetail) {
   pendingDeliveries = pendingDeliveries.filter(d => !accepted.has(d))
   detail.questIds = batch.map(d => d.id)
   detail.count = batch.length
+  if (batch.every(d => d.report)) detail.report = true
+  else delete detail.report
   detail.silent ||= batch.some(d => d.silent)
   claimedByMap(detail.questIds)
   markSeen(batch)
@@ -233,6 +236,7 @@ function flushDeliveries() {
     questTitle: primary.title,
     ended: primary.ended,
     count: here.length,
+    ...(primary.report ? { report: true } : {}),
     delivery: true,
   }
   // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
@@ -242,7 +246,7 @@ function flushDeliveries() {
   }
   if (!atlas && reducedMotion()) {
     for (const _ of list) metMoment("delivered", "off")
-    announceQuiet(wordsFor(detail))
+    if (!captionMoment(detail)) announceQuiet(wordsFor(detail))
     return
   }
   triggerMoment(detail)
@@ -263,12 +267,12 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
   const unseen = delivered.filter(
     (q: Quest) => typeof q.ended === "number" && q.ended > cutoff && !bloomedIds.has(q.id),
   )
-  for (const q of unseen) addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
+  for (const q of unseen) addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
 
   if (reconnect) {
     for (const q of newlyDelivered) {
       if (!bloomedIds.has(q.id) && (typeof q.ended !== "number" || q.ended > cutoff)) {
-        addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
+        addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
       }
     }
   }
@@ -290,7 +294,7 @@ onMoment((m: MomentDetail) => {
     const cutoff = Math.max(f ?? -1, localFeast)
     if (bloomedIds.has(id)) return
     if (typeof m.ended === "number" && m.ended <= cutoff) return
-    addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended })
+    addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended, report: !!m.report })
     flushDeliveries()
     return
   }
@@ -339,10 +343,13 @@ if (typeof window !== "undefined") {
 
 /** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
+  const captions = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => mountCaptions(captions.current!), [])
   useEffect(restoreDeliveries, [])
   const ui = useSyncExternalStore(subscribeFeastUi, feastUiSnapshot)
   return (
     <>
+      <div ref={captions} className="effect-captions" role="log" aria-live="polite" aria-relevant="additions" />
       <div className="effect-live-status" role="status" aria-live="polite" aria-atomic="true">
         {ui.status?.text ?? ""}
       </div>
