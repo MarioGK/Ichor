@@ -22,7 +22,7 @@
  *    - Jump to original: tap & Enter on reply line center & flash loaded message, message >300 old,
  *      old state line (re.message) vs old quest card (re.quest only) including quest posted before first message,
  *      same line twice, original gone sentence without moving scroll, offline says no connection without waiting,
- *      button to end + incoming messages don't pull reader away, touch tap vs hold on 44px reply line at 390px,
+ *      manual return and automatic return on arrival, touch tap vs hold on 44px reply line at 390px,
  *      guest in a >300-message room, search jump by address still works, Back still works
  */
 import { defaults as rentDefaults } from "../../src/elastic.ts"
@@ -987,7 +987,7 @@ try {
   }
 
   // --- J. Jump to original: loaded, >300 old message, old state line vs old quest card, before-first-message quest trap,
-  //        same line twice, gone original, offline, button to end + new messages don't pull away, touch 390px tap vs hold,
+  //        same line twice, gone original, offline, manual return and automatic return on arrival, touch 390px tap vs hold,
   //        keyboard 1440px Enter, search jump by address, Back, and guest in >300-message room ---
   {
     const inViewScript = (itemKey: string) => `(() => {
@@ -1165,7 +1165,7 @@ try {
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "phone To the end button visible after tap jump")
 
     // 11. Guest in a >300-message room: jump to quest before first message, jump to old >300 message,
-    //     new live message from owner does NOT pull guest away, and gone original says so!
+    //     follow a new owner message, return manually, and keep missing sources private.
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
     await ownerPage.eval(`location.hash = "#w/west/chat"`)
     await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "West Hall"`, "owner in West Hall")
@@ -1202,23 +1202,36 @@ try {
     await guestDeep.waitFor(`document.querySelector('.gchat-item[data-item="m-rdeep-004"][data-flash]')`, "guest jumped to old >300 room message")
     await guestDeep.waitFor(`document.querySelector(".fresh")`, "guest To the end button visible")
 
-    // While guest is reading m-rdeep-004, owner sends a live message in Deep Hall -> guest MUST NOT be pulled away!
+    // The quote must survive a layout pass before the owner sends anything.
     const guestScrollAtOld = await guestDeep.eval<number>(`Math.round(document.querySelector(".chat").scrollTop)`)
+    await guestDeep.eval(`window.dispatchEvent(new Event("resize"))`)
     await ownerPage.eval(`document.querySelector(".say textarea").focus()`)
-    await ownerPage.type("Live message arriving while guest reads old note.")
-    await ownerPage.key("Enter")
-    await guestDeep.waitFor(`document.querySelector(".fresh")?.textContent?.includes("New messages")`, "guest saw New messages button without jumping away")
-    const guestScrollAfterNew = await guestDeep.eval<{ top: number; oldVisible: boolean }>(`(() => {
+    const incoming = "Live message arriving while guest reads old note."
+    await ownerPage.type(incoming)
+    await guestDeep.waitFor(`(() => {
       const chat = document.querySelector(".chat");
-      const el = document.querySelector('.gchat-item[data-item="m-rdeep-004"]');
-      const cr = chat.getBoundingClientRect(), er = el.getBoundingClientRect();
-      return { top: Math.round(chat.scrollTop), oldVisible: er.bottom > cr.top && er.top < cr.bottom };
-    })()`)
-    need(guestScrollAfterNew.oldVisible && Math.abs(guestScrollAfterNew.top - guestScrollAtOld) <= 8, `incoming message pulled guest away from old note: before=${guestScrollAtOld}, after=${JSON.stringify(guestScrollAfterNew)}`)
+      const cr = chat.getBoundingClientRect();
+      const er = chat.querySelector('[data-item="m-rdeep-004"]').getBoundingClientRect();
+      return er.bottom > cr.top && er.top < cr.bottom && Math.abs(chat.scrollTop - ${guestScrollAtOld}) <= 8
+        && !chat.textContent.includes(${JSON.stringify(incoming)});
+    })()`, "guest stayed at the quoted note before arrival")
+    await ownerPage.key("Enter")
+    const visibleEnd = `(() => {
+      const chat = document.querySelector(".chat");
+      const row = [...chat.querySelectorAll(".gchat-item[data-msg]")].find(el => el.textContent.includes(${JSON.stringify(incoming)}));
+      if (!row || document.querySelector(".fresh")) return false;
+      const cr = chat.getBoundingClientRect(), er = row.getBoundingClientRect();
+      return chat.scrollHeight - chat.clientHeight - chat.scrollTop <= 2 &&
+        er.top >= cr.top - 1 && er.bottom <= Math.min(cr.bottom, innerHeight) + 1;
+    })()`
+    await guestDeep.waitFor(visibleEnd, "new owner message visible at the end after guest quote jump")
+
+    await guestDeep.eval(`document.querySelector(".chat").scrollTop -= 500`)
+    await guestDeep.waitFor(`document.querySelector(".fresh")?.textContent.includes("To the end")`, "guest browsed up again")
+    await guestDeep.eval(`document.querySelector(".fresh").click()`)
+    await guestDeep.waitFor(visibleEnd, "guest returned manually to the latest message")
 
     // Missing sources cannot establish that an old owner quote was shared.
-    await guestDeep.eval(`document.querySelector(".fresh").click()`)
-    await guestDeep.waitFor(`!document.querySelector(".fresh")`, "guest returned to end")
     eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-msg="m-rdeep-reply-gone"]'))`), false, "guest cannot read a reply quoting a missing owner note")
     eq(await guestDeep.eval<boolean>(`document.body.textContent.includes("Vanished note")`), false, "missing source text remains private")
 
