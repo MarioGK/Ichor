@@ -420,7 +420,7 @@ export function systemPage(
       `<span class="ch-eyebrow">Movement</span>` +
       `<span class="ch-margin-note">Slow ink that appears, never bouncing. Only opacity and transform move.</span>`,
     body:
-      `<p class="ch-plain ch-ink-enter" data-ink-demo>Ink settles in 280 ms along a calm curve. Under reduced motion, nothing moves and nothing disappears.</p>` +
+      `<p class="ch-plain" data-ink-demo>Ink settles in 280 ms along a calm curve. Under reduced motion, nothing moves and nothing disappears.</p>` +
       `<div class="ch-actions">` +
         `<button type="button" class="ch-btn ch-btn-quiet" data-replay-ink>${icon("refresh", 16)}<span>Replay slow ink</span></button>` +
       `</div>`,
