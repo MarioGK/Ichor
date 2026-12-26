@@ -702,6 +702,34 @@ try {
   need(!quotedNear.includes(QUOTED_FU_ORIG) && !quotedNear.includes(QUOTED_FU_TODO),
     `member nearLines leaked stored follow-up markers after public steer: ${quotedNear}`)
 
+  // Capture the authenticated socket feed before the first save, including patches superseded by later saves.
+  const target = quests.post(pShared, { title: "Toolbar layout", goal: "Group the toolbar actions.", by: guest.id })
+  const auth = await import("../../src/auth.ts")
+  const hash = auth.sha(auth.token())
+  auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [hash, guest.id, guest.email, Date.now() + 60_000])
+  const signedIn = auth.live(hash)
+  need(signedIn && !signedIn.owner && signedIn.id === guest.id, "join feed requires a signed-in member")
+  const frames: string[] = []
+  const socket = shared.connect(signedIn, text => frames.push(text), () => {}, "")
+  need(same.joinInto(qQuotedAfterPublic, target, q => quests.act(q, "stop")), "join the improved quoted follow-up")
+  socket.off()
+  const markers = [QUOTED_FU_ORIG, QUOTED_FU_TODO]
+  const edit = "Add a public date column."
+  for (const [i, frame] of frames.entries()) {
+    for (const marker of markers) need(!frame.includes(marker), `join frame ${i} leaked ${marker}: ${frame}`)
+  }
+  need(frames.some(frame => frame.includes(target.id) && frame.includes(edit)), "member received the joined public edit")
+  const joined = store.get("quest", target.id)!
+  const ownerJoin = shared.view(ownerMe, "quest", joined)!
+  need(ownerJoin.goal.includes(qQuotedAfterPublic.goal) && ownerJoin.better?.some(b => b.words.includes(quotedFuWords)),
+    "owner keeps the full joined goal and original private words")
+  const { mQuest: visibleJoin } = await assertHiddenFromMember(joined, markers, "joined quoted follow-up")
+  need(visibleJoin.goal.includes(target.goal) && visibleJoin.goal.includes(quotedFuCleanRef)
+    && visibleJoin.better?.some(b => b.text.includes(edit)), "member keeps both public goals and the edit")
+  need(searchMod.search(guestMe, { project: pShared.id, text: edit }).some(h => h.id === target.id), "member finds joined edit")
+  const joinedCite = await shared.resolveCites(guestMe, [{ quest: target.id, part: "asked", text: edit }], pShared.id)
+  eq(joinedCite?.length, 1, "member can cite the joined edit")
+
   // 6d. Positive control: ordinary public steer without explicit steer text still shows its text to members.
   const PUB_IMPLICIT_MARKER = "PUBLIC_IMPLICIT_STEER_999"
   const mPubImplicitSteer = god.wish(store.get("project", pShared.id)!, {

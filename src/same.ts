@@ -4,7 +4,7 @@
  */
 import { nextCampaign } from "./additions.ts"
 import { overAt } from "./clock.ts"
-import { publicQuest } from "./member.ts"
+import { joinedGoal, publicQuest } from "./member.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
@@ -137,9 +137,11 @@ export function alsoFor(q: Quest, by: string | undefined) {
 /** Puts everything of `from` into `into`. `from` ends as joined, not as failed, and `apart` takes it out again. */
 export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): boolean {
   if (from.id === into.id || from.project !== into.project || stage(from) !== "open" || stage(into) !== "open") return false
-  improve(into, { text: (from.words?.length ? from.words : [from.goal]).join("\n\n"), change: `Quest ${from.n} ("${from.title}") is now part of this one. It wants: ${short(from.goal, 6_000)}`, media: from.media, by: from.by, from: from.id })
+  // improve publishes immediately, so shorten only the member-visible goal.
+  const change = joinedGoal(from, short(publicQuest(from).goal, 6_000))
+  improve(into, { text: (from.words?.length ? from.words : [from.goal]).join("\n\n"), change, media: from.media, by: from.by, from: from.id })
   // What it wants is read in full by everybody who works on the quest.
-  const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: `Quest ${from.n} ("${from.title}") is now part of this one. It wants:\n${from.goal}` } : b)
+  const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: joinedGoal(from, from.goal) } : b)
   save("quest", { ...now, better, goal: whole(now.wish!, better) })
   stop(from)
   save("quest", { ...get("quest", from.id)!, joined: into.n, why: `Joined with quest ${into.n}.` })

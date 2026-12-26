@@ -128,6 +128,9 @@ function visibleBetter(q: Quest, hideSource: boolean): BetterEntry[] | undefined
   return q.better.filter(b => !isPrivateBetterText(b, true))
 }
 
+export const joinedGoal = (src: Quest, goal: string) =>
+  `Quest ${src.n} ("${src.title}") is now part of this one. It wants:\n${goal}`
+
 function safeGoalParts(
   q: Quest,
   hideSource: boolean,
@@ -152,10 +155,9 @@ function safeGoalParts(
         const nextVisited = new Set(visited)
         nextVisited.add(q.id)
         const srcSafe = safeGoalParts(src, true, visibleBetter(src, true), nextVisited).goal
-        if (srcSafe !== src.goal && text.includes(src.goal)) {
-          text = text.replace(src.goal, srcSafe)
-          changedText = true
-        }
+        // A saved join may contain a shortened, whitespace-collapsed copy of the owner's goal.
+        text = joinedGoal(src, srcSafe)
+        if (text !== b.text) changedText = true
       }
     }
     return {
