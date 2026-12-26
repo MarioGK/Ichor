@@ -126,12 +126,18 @@ export function teachText(rules: readonly TeachRule[], list: readonly Pickable[]
 
 // --- The model of one task ---
 
-const markOf = ({ id, name, for: what }: TeachRule): RuleMark => ({ id, name, for: what })
+export const markOf = ({ id, name, for: what }: TeachRule): RuleMark => ({ id, name, for: what })
 
 /** The rule that a Leader named: "R2", "r2" or 2. */
 function namedRule(rules: readonly TeachRule[], said: unknown): TeachRule | undefined {
   const n = typeof said === "number" ? said : typeof said === "string" ? Number(/^\s*r?(\d+)\s*$/i.exec(said)?.[1]) : NaN
   return Number.isInteger(n) ? rules[n - 1] : undefined
+}
+
+/** Keep a stable card ID, never an arbitrary model from a plan. */
+export function plannedRule(rules: readonly TeachRule[], said: unknown): RuleMark | undefined {
+  const rule = namedRule(rules, said)
+  return rule?.model && rule.id !== "everyday" ? markOf(rule) : undefined
 }
 
 /** The model of a task, from what the Leader said and the owner's rules. `said.model` is already checked as allowed. */

@@ -24,6 +24,7 @@ import { writeQuest, move, stepEvent, alreadyTaken, closeWait, planned, withThre
 import { short, plainLine } from "./say.ts"
 import { tellChat } from "../waits.ts"
 import { readSigil, type Plan, planLimits, readTasks } from "./plan.ts"
+import { ownerPlanFitsWorkers } from "./plan-parallel.ts"
 import { sending, pauseTiming, looks, limitReason, runSince, tellRun, settle, halt, over, agent, unusable } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
 import { attend, keepSlot, handleToolAsk, handleShorterAsking } from "./turn.ts"
@@ -274,7 +275,8 @@ fi`
   if (!tasks.length && !(cut && doneTasks.some(t => t.role === "builder" || (t.role === "repair" && !(t as KeptTask).merge))))
     return unusable(now, "leader", r, l, "The Leader made no plan")
   const big = allowCut && !now.cutAsked && !lookOnly(tasks) ? tooBig(tasks) : undefined
-  if (big) {
+  const parallel = big && a.ask !== true && ownerPlanFitsWorkers(p, now, tasks)
+  if (big && !parallel) {
     const marked = move(now, { cutAsked: true })
     if (!marked) return
     try {

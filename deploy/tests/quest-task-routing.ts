@@ -11,6 +11,7 @@ delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 
 try {
+  const { workerModels: m, workerRules } = await import("../../src/worker-rules.ts")
   const cheap = "opencode/deepseek/deepseek-v4-flash"
   const astra = "codex/gpt-6.3-astra:medium"
   const stalePro = "opencode/deepseek/deepseek-v4-pro"
@@ -25,7 +26,7 @@ try {
   }
   writeFileSync(join(home, "models.json"), JSON.stringify({ v: 1, servers: [
     { id: "stale", at: now - 3_600_000, ok: true, more: 0, providers: [row(stalePro, "DeepSeek")] },
-    { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(strong, "Anthropic"), row(astra, "OpenAI")] },
+    { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(m.flash, "DeepSeek"), row(m.helium, "Google"), row(m.neon, "Google"), row(strong, "Anthropic"), row(astra, "OpenAI")] },
   ] }))
   const store = await import("../../src/store.ts")
   // Exercise the shared model policy before loading the newer dispatch helpers.
@@ -101,6 +102,38 @@ try {
   clearLimits()
   const back = dispatchTask(roles, task, small)
   assert("model" in back && back.model === strong && !back.stands)
+  const configured = { ...p, teach: workerRules, models: { ...p.models, party: astra, judge: m.flash },
+    allowed: { party: [m.flash, m.helium, m.neon] } }
+  const planned = (rule: unknown, files = ["src/format.ts"]) =>
+    readTasks([{ ...task, n: 1, files, model: "untrusted/model", rule }], configured)[0]!
+  const routed = (project: Project, part: ReturnType<typeof planned>, quest = q) => {
+    const result = dispatchTask(project, part, quest)
+    assert("model" in result, JSON.stringify(result))
+    return result
+  }
+  for (const [i, expected] of [m.flash, m.helium, m.neon, astra].entries()) {
+    const part = planned("R" + (i + 1))
+    const actual = routed(configured, part, { ...q, files: ["src/auth.ts", ...part.files] })
+    assert.equal(actual.model, expected)
+    assert.equal(actual.rule?.id, workerRules[i]!.id)
+    assert.equal(actual.modelSource, "rule")
+    assert.equal(routed({ ...configured, teach: [...workerRules].reverse() }, part).model, expected)
+    const preview = readTryOutcome(configured, "", JSON.stringify({ parts: [{ what: "Edit", rule: i + 1, files: part.files }] }))
+    assert(preview.kind === "done" && preview.parts[0]?.model === expected)
+  }
+  for (const part of [planned("R1", []), planned("R1", ["src/auth.ts"]), planned("R5"), planned("R50"), planned(m.flash)])
+    assert.equal(routed(configured, part).model, astra)
+  assert.equal(routed({ ...configured, teach: [] }, planned("R2")).model, astra)
+  assert.equal(routed({ ...configured, allowed: {} }, planned("R2")).model, astra)
+  assert.equal(routed(configured, planned("R1"), { ...q, own: { party: m.neon } }).model, m.neon)
+  assert.equal(routed(configured, planned("R2"), small).model, m.flash)
+  assert.equal(routed(configured, { ...planned("R1"), role: "scout" }).model, astra)
+  assert("wait" in pick(configured, "party", { wanted: m.flash }))
+  spent(m.flash, "429")
+  assert.equal(routed(configured, planned("R1")).stands?.why, "limit")
+  assert("wait" in pick(configured, "judge"))
+  clearLimits()
+  console.log("Four planned routes match Teach, including permission, path, override and Flash limit checks.")
   console.log("Role choices, everyday opt-in, Teach, server availability and provider limits agree.")
 } finally {
   rmSync(home, { recursive: true, force: true })

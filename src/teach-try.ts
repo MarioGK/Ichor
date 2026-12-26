@@ -10,6 +10,8 @@ import { hide } from "./secret.ts"
 import { allowed, place, room, run as onServer } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
+import { plannedRule } from "./teach.ts"
+import { rulesOf } from "./taught.ts"
 import { routeTask } from "./task-routing.ts"
 import type { Project, Run, Server, TeachPart, TeachTry } from "./types.ts"
 
@@ -33,7 +35,7 @@ Allowed models:
 ${models}
 
 End with one \`\`\`json block, exact shape, nothing after:
-{"small":false,"parts":[{"what":""}]}`
+{"small":false,"parts":[{"what":"","files":[],"rule":""}]}`
 }
 
 /** The parts of an answer with their models, or nothing when it cannot be read. */
@@ -49,11 +51,13 @@ export function readTryOutcome(p: Project, _wish: string, text: string):
   if (!Array.isArray(said)) return { kind: "invalid" }
   const small = answer?.small === true && said.length === 1
   const parts: TeachPart[] = []
-  for (const x of said as ({ what?: unknown } | null)[]) {
+  const rules = rulesOf(p)
+  for (const x of said as ({ what?: unknown; rule?: unknown; files?: unknown } | null)[]) {
     if (parts.length >= MOST_PARTS) break
     const what = typeof x?.what === "string" ? hide(x.what.replace(/\s+/g, " ").trim()).slice(0, MOST_WHAT) : ""
     if (!what) continue
-    const result = routeTask(p, {}, { small })
+    const files = Array.isArray(x?.files) ? x.files.filter((f): f is string => typeof f === "string").slice(0, 200) : []
+    const result = routeTask(p, { role: "builder", files, rule: plannedRule(rules, x?.rule) }, { small })
     if ("wait" in result) return { kind: "wait", wait: result }
     parts.push({ what, model: result.model, rule: result.rule, stands: result.stands })
   }

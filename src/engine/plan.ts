@@ -1,6 +1,8 @@
 /** Reads what the Leader planned, and says what is wrong with it. */
 import { cleanPath, touches } from "../leaders.ts"
 import { readProve } from "../proving.ts"
+import { rulesOf } from "../taught.ts"
+import { plannedRule } from "../teach.ts"
 import { hide } from "../secret.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest } from "../types.ts"
@@ -78,7 +80,8 @@ export function planLimits(a: Plan | undefined): string[] {
 }
 
 /** The tasks of a plan, numbered anew (after `after`, keeping `done` numbers valid in `after`), without waits that could never end, ordered when they share a file. */
-export function readTasks(x: unknown, _p?: Project, x2: { after?: number; done?: number[] } = {}) {
+export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: number[] } = {}) {
+  const rules = p ? rulesOf(p) : []
   const offset = x2.after ?? 0
   const done = new Set(x2.done ?? [])
   const raw = list(x, PLAN_TASKS_MAX).flatMap(t => { const title = clean(t?.title, 120), brief = clean(t?.brief, FINDING_MAX); return title && brief ? [{ t, title, brief }] : [] })
@@ -87,9 +90,11 @@ export function readTasks(x: unknown, _p?: Project, x2: { after?: number; done?:
     const n = offset + i + 1
     const plain = plainLine(t.plain)
     const prove = readProve(t.proof)
+    const rule = plannedRule(rules, t.rule)
     return {
       n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder" as const,
       done_means: clean(t.done_means, FINDING_MAX) || "The brief is met and the checks of the repository pass.",
+      ...(rule && { rule }),
       ...(prove.length && { prove }),
       files: texts(t.files, 200, 200),
       after: [...new Set(list(t.after, 20).map(a => { const k = Number(a); return done.has(k) ? k : number.get(k) }))].filter((a): a is number => !!a && a !== n),

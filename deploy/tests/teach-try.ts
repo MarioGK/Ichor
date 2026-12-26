@@ -35,13 +35,13 @@ const answer = (parts: unknown) => `Here it is.\n\`\`\`json\n${JSON.stringify({ 
 
 // 1. The question.
 const q = tryAsk(p, "Make the intro video smaller")
-for (const text of ["only a trial", "use no tool", "change nothing", "Make the intro video smaller", "Allowed models:", "Encoding of media", sonnet, `{"small":false,"parts":[{"what":""}]}`])
+for (const text of ["only a trial", "use no tool", "change nothing", "Make the intro video smaller", "Allowed models:", "Encoding of media", sonnet, `{"small":false,"parts":[{"what":"","files":[],"rule":""}]}`])
   need(q.includes(text), `The question must hold "${text}":\n${q}`)
 
 // 2. Good, broken and foreign answers.
 const wish = "Make the intro video smaller"
 const good = readTry(p, wish, answer([{ what: "Encode the video", model: sonnet, rule: "R1" }]))
-need(good?.length === 1 && good[0]!.model === opus && !good[0]!.rule && !good[0]!.stands, `A good answer: ${JSON.stringify(good)}`)
+need(good?.length === 1 && good[0]!.model === sonnet && good[0]!.rule?.id === "media" && !good[0]!.stands, `A good answer: ${JSON.stringify(good)}`)
 for (const broken of ["I cannot say.", "```json\n{\"parts\":\n```", answer("all of it"), answer([]), answer([null, { model: sonnet }])])
   need(readTry(p, wish, broken) === undefined, `Nothing can be read from ${broken}`)
 const foreign = readTry(p, "Zzz", answer([{ what: "Qqq", model: "evil/model", rule: "R99" }]))
@@ -92,7 +92,7 @@ async function finish(look: Look, o: { started?: number; current?: string } = {}
   return { now: get("settings", "main")!.teachTry!, did }
 }
 const done = await finish({ state: "done", text: answer([{ what: "Encode the video", model: sonnet, rule: "R1" }]), link: "" })
-need(done.now.state === "done" && done.now.by === opus && done.now.parts?.[0]!.model === opus, `Done: ${JSON.stringify(done.now)}`)
+need(done.now.state === "done" && done.now.by === opus && done.now.parts?.[0]!.model === sonnet, `Done: ${JSON.stringify(done.now)}`)
 need(done.did.join() === "settle,tidy", `Settled and tidied: ${done.did}`)
 const other = await finish({ state: "done", text: answer([{ what: "Encode", model: sonnet }]), link: "" }, { current: "b" })
 need(other.now.state === "asking" && !other.now.parts, "An old try never writes over a newer one")

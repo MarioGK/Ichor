@@ -219,7 +219,7 @@ export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; caus
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { small?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: { small?: boolean; plannedFlash?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   // A plan and a quest override may predate the owner's change. Never borrow another
@@ -234,8 +234,9 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; wanted?: stri
   const own = x.own?.[tier]?.trim() || undefined
   const want = own ?? allow(p, tier, x.wanted) ?? first
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
-  if (deepSeek(want) && !(tier === "party" && x.small === true))
-    return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek is only for small everyday quests.`, cause: "owner", owner: true }
+  const plannedFlash = x.plannedFlash && want === FLASH_ANGEL && allow(p, tier, want) === want
+  if (deepSeek(want) && !(tier === "party" && (x.small === true || plannedFlash)))
+    return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek needs a small everyday quest or an allowed Flash implementation card.`, cause: "owner", owner: true }
   const until = (m: string) => limitUntil(m, now)
   const permitted = (m: string) => !x.skip?.has(m) && (!x.eligible || x.eligible(m))
   const free = (m: string) => !until(m) && permitted(m)

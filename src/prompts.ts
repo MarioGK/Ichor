@@ -6,7 +6,7 @@ export { answeredQuestions }
 import { campaignContext, canCut, FILES_MOST, PARTS_MOST, SPLIT_MAX, type TooBig } from "./campaign.ts"
 import { finishedChecks, KEEP_RULE } from "./proof-scope.ts"
 import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, type CampaignPeer } from "./cut.ts"
-import { allowedFor } from "./models.ts"
+import { allow, allowedFor, deepSeek } from "./models.ts"
 import { clip as oneLine } from "./proven.ts"
 import { formatProveList } from "./proving.ts"
 import { parkedRef } from "./t3.ts"
@@ -209,7 +209,15 @@ ${part("Open notes (handle every one):", notes.join("\n"))}`
 export const modelGuide = (p: Project, wish = "") => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
   const tiers = `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n`
-  const rules = teachText(rulesOf(p), modelList().models, partyModels, wish)
+  const cards = rulesOf(p)
+  const rules = teachText(cards, modelList().models, partyModels, wish)
+  const choices = cards.flatMap((card, i) => {
+    const model = allow(p, "party", card.model)
+    return card.id !== "everyday" && model && (!deepSeek(model) || model === FLASH_ANGEL) ? [`R${i + 1}`] : []
+  })
+  if (rules && choices.length) return `${tiers}The owner's Teach cards:
+${rules}
+For each builder list exact files and set "rule" to the best usable card (${choices.join(", ")}), empty if none fits. Leave "model" empty. Leave "judge" empty for the usual Angel.`
   if (rules) return `${tiers}The owner's Teach cards:
 ${rules}
 Leave "model" and "rule" empty for builders. The selected builder stays until its provider reports a limit. Only a quest marked small by the God can use the owner's everyday DeepSeek choice. Leave "judge" empty for the usual Angel. The same model can check in a separate thread.`
@@ -220,7 +228,7 @@ Leave "model" and "rule" empty for builders. The selected builder stays until it
 
 const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","rule":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 const SPLIT_JSON = `{"campaign":"short name","split":[{"n":1,"title":"short","goal":"complete goal with its own 'True when done'","after":[]}],"tavern":[],"helped":[]}`
-const splitRule = (maxParts: number = SPLIT_MAX) => `Keep one quest for up to ${PARTS_MOST} tasks and ${FILES_MOST} files. Use parallel builders for independent edits. Only beyond those limits, split into 2 to ${maxParts} independently useful goals when possible. Cover the wish exactly, with no extras. Deliver useful results first. Use "after" only for required earlier parts. Refer to parts by title, never as "quest 1". Cut JSON (instead of the plan JSON):
+const splitRule = (maxParts: number = SPLIT_MAX) => `Keep one quest for up to ${PARTS_MOST} tasks and ${FILES_MOST} files. For one goal, also keep ${PARTS_MOST + 1}–8 builders together when files are disjoint (at most ${FILES_MOST} total) and dependencies fit two waves. Honor explicit split requests. Otherwise, beyond those limits, split into 2 to ${maxParts} independently useful goals when possible. Cover the wish exactly, with no extras. Deliver useful results first. Use "after" only for required earlier parts. Refer to parts by title, never as "quest 1". Cut JSON (instead of the plan JSON):
 ${SPLIT_JSON}`
 
 type CampaignSibling = Pick<Quest, "id" | "n" | "title" | "state" | "campaign">
@@ -234,12 +242,12 @@ const ownWordsOf = (q: Pick<Quest, "words" | "part" | "whole">): string[] | unde
   return rest.length ? rest : undefined
 }
 
-const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. A model the person names: set the allowed one in "model", else say so in "assumed"; never pretend.
-Builders only write, all at the same time: nobody compiles or tests a single task. Ichor puts all tasks together and then compiles and tests everything once. Use one builder per independent edit, each with its own files. Combine tiny related edits. Start the longest dependency chain first.
+const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. For a requested model use its permitted card if available. Report any mismatch in "assumed".
+Builders only write. Ichor compiles and tests once after joining. Assign independent files in parallel, combine tiny edits and start the longest dependency chain first.
 "after" only where a task truly cannot be written without the other's code. What tasks share (types, names, formats, texts) you fix word for word in each brief, so that nobody waits for it. List edited files; tasks with a shared file run one after the other, so group per file and put new code in new files.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan. Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
-A check of the whole project (such as bun run check) is named once, in the last task. A task's own proof is the one fast test of what it changes; its builder writes that test and Ichor runs it.
+Name whole-project checks once in the last task. Each builder writes a focused test, ideally under 30 seconds. For requested benchmarks assign the benchmark code and a repeatable check.
 No task that only measures, tests, tries out or takes pictures: Ichor tests, the Angel tries, and measuring never holds up a quest; never tell a builder to merge the main branch (Ichor does it).
 "role": scout|builder. "after": prior #s. "hard": 1-5.
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
@@ -279,7 +287,7 @@ export const badSplit = (problems: string[]) =>
   `Your cut cannot be used:\n${problems.map(l => `- ${l}`).join("\n")}\n\nFix these and send the cut again in the same JSON block as before:\n${SPLIT_JSON}`
 
 /** On 25 December 2026 two Leaders after each other built a large project three times and ran its whole test suite, for half an hour. */
-const NEVER_TRY = "Never build, start or test anything, not even in a copy: reading is enough, and Ichor compiles and tests everything after it is written. What you cannot be sure of goes into \"risks\". The plan is there within 5 minutes."
+const NEVER_TRY = "Never build, start or test anything, not even in a copy: reading is enough, and Ichor compiles and tests everything after it is written. What you cannot be sure of goes into \"risks\". Aim for one planning turn in under a minute."
 
 export const leader = (p: Project, q: Quest, x: { earlier?: string; brief: string; tavern: string; files: string; remembered?: string; godNote?: string; on?: Quest[]; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; canCut?: boolean; maxParts?: number }) => {
   const allowCut = x.canCut ?? canCut(q)
@@ -295,7 +303,7 @@ ${q.goal}
 ${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part(q.campaign && !q.part ? "The person's own words:" : "Words:", bullets(ownWordsOf(q)))}${part("Questions already answered:", answeredQuestions(q))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true })) : part("Campaign:", campaignForLeader(q, peersOf(x)))}${part("The God says:", x.godNote)}${part("Left the fast lane:", fromSmall)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p, wishText(q)))}${part("Files:", x.files)}
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
-` : ""}Plan so that the quest is live within 60 minutes of being posted: 5 for the plan, about 15 of writing, then test, Angel, repair.
+` : ""}Aim to go live in under 10 minutes from the wish. Budget 4 minutes for parallel edits, leaving time for combined proof, Angel, fixes and release. Keep the full scope and every required check.
 1 task if small, else as many side by side as the files allow; each brief self-contained.
 ${PLAN_RULES}${allowCut ? `\n${splitRule(x.maxParts)}` : ""}
 ${ASK_RULE}
@@ -361,7 +369,7 @@ ${scope(q.rest)}${requestedCut && !smaller ? "Keep the full remaining scope here
 ${part("Checks of finished tasks:", finishedChecks(x.done))}
 ${part("Open findings:", q.findings?.filter(f => f.open).map(f => `#${f.n} [${f.weight}] ${f.text}`).join("\n"))}
 Account for every deferred obligation in "rest": a standalone goal followed by "True when done:" and concrete acceptance criteria (8000 characters total). Give only additional work on a further cut, or repeat the same text unchanged. Keep all retained checks in tests. ${KEEP_RULE} "movedFindings" lists only open must numbers exclusively about that work. Mixed or retained faults stay here. "restWait" is the exact unmet external prerequisite for resuming (1000 characters max), or "" when the rest can start after delivery.
-` : q.clock?.again && allowAutoRest ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 15 minutes by a few side by side. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
+` : q.clock?.again && allowAutoRest ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 4 minutes by parallel builders. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
 ` : q.clock?.again ? `This quest had its hour and was not done. Do not drop any part of the wish or put remaining work into "rest" (automatic follow-up quests are off). Plan the remaining work in smaller parallel tasks so it can finish quickly, or fail honestly if it cannot fit.
 ` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
 ${PLAN_RULES}
@@ -401,7 +409,7 @@ Done means: ${t.done_means}
 ${part("Proof Ichor will run, once all tasks are together:", proveList)}${part("Changed since plan:", changed)}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why && !t.brief.includes(t.why) ? t.why : undefined)}
 ${t.role === "scout" ? `Edit and push nothing; put all findings (file:line or command+output) in summary. "suggests": up to 8 things worth doing, each its own quest; [] when none.${x.history ?? ""}`
       : `${ONLY_WRITE}
-  Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).
+  Aim for two minutes per edit. Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).
   If you cannot go on without work that is live on ${p.branch} but not on your branch: push what you have and answer {"done":false,"needs_main":"what is missing"}; Ichor brings it. Never merge ${p.branch} yourself.${proofRule}`}
 ${ASK_RULE}
 
