@@ -84,7 +84,7 @@ import { questPath } from "../ui.tsx"
 import { where } from "../where.ts"
 import { summarizeTodoLines, todoLineLabel, wakeTodoTitle } from "../todo.tsx"
 import { useJumpSeq } from "./search.tsx"
-import { ChatModels, LimitModels } from "../model-places.tsx"
+import { ChatModels, LimitModels, useLimitNames } from "../model-places.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
 import {
   busy,
@@ -1775,6 +1775,7 @@ export const StateLine = memo(function StateLine({
         from: "god",
       })
     : {}
+  const modelNames = useLimitNames(q, isLatest && !guest && !project?.archived)
   const twoLines = isLatest && kind === "done" && q?.state === "delivered" ? deliveryLinesOf(m) : undefined
   if (twoLines) {
     return (
@@ -1791,6 +1792,7 @@ export const StateLine = memo(function StateLine({
   const words = isLatest && q
     ? asAngel(line(
         say(q, tasks, {
+          modelNames,
           guest,
           ask: project ? project.push === "ask" : undefined,
           live: !!project?.live,
@@ -1973,10 +1975,12 @@ export const QuestLineView = memo(function QuestLineView({
 
   const isLiveRow = !(canAct && needs(q)) && (q.state === "delivered" || q.state === "stopped")
 
+  const modelNames = useLimitNames(q, canAct)
   // Skip say() completely on collapsed Tier-1 live/stopped rows so 60 live quests cost zero CPU during scroll.
   const status: Status | undefined = useMemo(() => {
     if (isLiveRow && !isUnfolded) return undefined
     return say(q, tasks, {
+      modelNames,
       guest: !owner,
       ask: project ? project.push === "ask" : undefined,
       live: !!project?.live,
@@ -1984,7 +1988,7 @@ export const QuestLineView = memo(function QuestLineView({
       title: titleOf,
       now,
     })
-  }, [isLiveRow, isUnfolded, q, tasks, owner, project?.push, project?.live, locked, titleOf, now])
+  }, [isLiveRow, isUnfolded, q, tasks, modelNames, owner, project?.push, project?.live, locked, titleOf, now])
 
   const isGoldCard = canAct && (!!status?.needs || needs(q))
   const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q))

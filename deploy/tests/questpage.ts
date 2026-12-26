@@ -396,7 +396,7 @@ for (const q of quests) {
   need(planBehindHtml.includes("quest 14") && /stuck/i.test(planBehindHtml), "planning behind: must say quest 14 is stuck")
 
   const wantsHtml = renderPage(byKey.working_wants)
-  need(wantsHtml.includes("anvil (high)") && wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"),
+  need(wantsHtml.includes(">Anvil<") && wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"),
     "working_wants: missing model pick or Other models")
   need(countMatches(wantsHtml, />Pause</g) <= 2, "working_wants: Pause offered twice")
 
