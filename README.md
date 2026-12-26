@@ -15,10 +15,10 @@ bun run phone                   # phone audit across Chromium + WebKit (on gamma
 bun run ship "what changed"     # check, commit, push; main goes live on beta by itself, in seconds
 bun deploy/ichor.ts help        # Ichor on the command line
 bun deploy/shots.ts             # before/after sheets and browser checks (needs Chromium)
-bun deploy/atlas-shots.ts       # Blood Atlas browser checks, 4x CPU measurements and pictures (needs Chromium)
+bun deploy/atlas-shots.ts       # Blood Atlas world browser checks and pictures (needs Chromium)
 ```
 
-- **The Blood Atlas map is the start page of a God**, showing what runs, what is stuck and what needs you at a glance, with the God's chat and the List one tap away.
+- **The Blood Atlas map is the start page of a God:** a world with the citadel in the middle and a city for each field of work, where one tap shows its quests, with the God's chat and the List one tap away.
 - **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
 - **Delivered means live** when a workspace sets its live address: after pushing to `main`, Ichor watches that address until the pushed commit (or a later one on `main`) is running, and marks the quest stuck after 30 minutes if it is not. On a live quest the owner can **Take it back**: Ichor first says whether newer work is built on it or stored data was changed, asks, and only then takes it out with a new commit (never a forced push; changed data stays as it is), after which it can be repaired. A quest that went live together with others is taken out alone when its own changes fit; else Ichor names the others and offers a quest that takes it out and keeps them.
 - **Written side by side, tested once together.** A quest is cut into parts that are written at the same time. Nobody compiles or tests a single part: a builder writes, reads its own diff and pushes. When all parts are there, Ichor joins them with the newest `main` and compiles and tests everything once. Each failure goes back to the one who wrote that part, in the same thread, all at the same time. Then the Angel tries it.
