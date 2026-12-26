@@ -2,7 +2,7 @@
  *  v2 prefs, guest limits, visibility ("looking"), quiet hours, retries, 410 removal, sign-out, restart,
  *  quick answer route and zero secret leaks. */
 import { createDecipheriv, createHash, createHmac } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { Database } from "bun:sqlite"
 import { waitForEvent } from "./pace.ts"
 import { ownTmp } from "./own-tmp.ts"
@@ -103,7 +103,8 @@ try {
   need(prompts.GOD.includes('"asks":false'), "GOD prompt misses asks field.")
 
   const webpush = await import("../src/webpush.ts")
-  const askMod = await import("../src/ask.ts")
+  const askPath = `${import.meta.dir}/../src/ask.ts`
+  const askMod = existsSync(askPath) ? await import("../src/ask.ts") : undefined
   const auth = await import("../src/auth.ts")
   const store = await import("../src/store.ts")
   const god = await import("../src/god.ts")
@@ -390,16 +391,49 @@ try {
     round: 1,
     at: clock,
   })
-  const recWs = askMod.recordQuestion(qAgentWs, {
-    who: "task",
-    task: 1,
-    run: { server: "s1", thread: "thr-ask-ws", link: "", model: "a/b", started: clock },
-    parts: [{ text: "Which columns should appear in the export?", choices: ["All", "Summary"] }],
-    about: "other",
-    kind: "asked",
-  })
-  need(store.get("message", `ask-${recWs.question.id}`), "ask-... conversation mirror message was not saved.")
-  const wsNeedsForQ = push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${recWs.question.id}`)
+  let askQId = `${qAgentWs.id}-q1`
+  if (askMod) {
+    const recWs = askMod.recordQuestion(qAgentWs, {
+      who: "task",
+      task: 1,
+      run: { server: "s1", thread: "thr-ask-ws", link: "", model: "a/b", started: clock },
+      parts: [{ text: "Which columns should appear in the export?", choices: ["All", "Summary"] }],
+      about: "other",
+      kind: "asked",
+    })
+    askQId = recWs.question.id
+  } else {
+    // On base code before src/ask.ts existed, seed the quest question and ask-... message directly so
+    // openNeeds and push delivery run and fail on the missing feature instead of failing to import.
+    store.save("quest", {
+      ...qAgentWs,
+      questions: [{
+        id: askQId,
+        n: 1,
+        who: "task",
+        task: 1,
+        thread: "thr-ask-ws",
+        server: "s1",
+        at: clock,
+        parts: [{ text: "Which columns should appear in the export?", choices: ["All", "Summary"] }],
+        about: "other",
+        kind: "asked",
+        state: "open",
+      }],
+    })
+    store.save("message", {
+      id: `ask-${askQId}`,
+      project: oldProject.id,
+      from: "god",
+      text: "Quest 41: Choose export layout — The builder of task 1 asks:\nWhich columns should appear in the export?\n- All\n- Summary",
+      asks: true,
+      quest: qAgentWs.id,
+      question: askQId,
+      at: clock,
+    })
+  }
+  need(store.get("message", `ask-${askQId}`), "ask-... conversation mirror message was not saved.")
+  const wsNeedsForQ = push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${askQId}`)
   need(
     wsNeedsForQ.length === 1
     && wsNeedsForQ[0]!.kind === "question"
@@ -422,9 +456,10 @@ try {
   sent.length = 0
 
   // Answering the question closes the notification on every device (server close push + client shouldCloseNotification).
-  const ansWs = askMod.answerQuestion(qAgentWs.id, recWs.question.id, "Summary", "owner")
+  if (!askMod) throw new Error("Agent question module src/ask.ts is missing.")
+  const ansWs = askMod.answerQuestion(qAgentWs.id, askQId, "Summary", "owner")
   need(ansWs.ok, `answerQuestion failed: ${ansWs.why}`)
-  need(push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${recWs.question.id}`).length === 0,
+  need(push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${askQId}`).length === 0,
     "Answered agent question must leave zero open needs.")
   need(
     notifyMod.shouldCloseNotification(

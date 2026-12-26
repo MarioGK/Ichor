@@ -12,7 +12,7 @@
  */
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
@@ -42,19 +42,11 @@ if (!process.env.ICHOR_QUESTIONS_CHILD) {
 const REPO = resolve(import.meta.dir, "../..")
 const home = process.env.ICHOR_HOME!
 
-const { formatAnswerForAgent } = await import("../../src/ask.ts")
 const { openNeeds } = await import("../../src/needs.ts")
 const { QuestCardView } = await import("../../src/web/game/board.tsx")
 const { buildChatStream, collectGoldItems, Message } = await import("../../src/web/game/chat.tsx")
 const { questGlance } = await import("../../src/web/game/glance.ts")
 const { QuestPageView } = await import("../../src/web/game/quest.tsx")
-const {
-  formatMultiAnswer,
-  QuestionCard,
-  SECRET_CHOICES,
-  SECRET_NOTICE,
-  TRY_AGAIN,
-} = await import("../../src/web/game/question.tsx")
 const { freePort } = await import("../side.ts")
 const madeUp = await import("../made-up.ts")
 import type { Message as MessageDoc, Project, Quest, Question, User } from "../../src/types.ts"
@@ -91,10 +83,131 @@ function assertNoLeak(html: string, label: string) {
 }
 
 const NOW = madeUp.NOW
-const baseQuest = madeUp.byKey.question_choices!
+const fallbackOpenQuest: Quest = {
+  id: "q-question-choices",
+  n: 67,
+  project: madeUp.project.id,
+  title: "Add gentle reminders when a reading session ends",
+  goal: "Add gentle reminders",
+  state: "working",
+  round: 1,
+  at: NOW - 22 * 60_000,
+  questions: [
+    {
+      id: "q-question-choices-q1",
+      n: 1,
+      who: "task",
+      task: 1,
+      thread: "th-qc-1",
+      server: "north",
+      at: NOW - 6 * 60_000,
+      parts: [
+        {
+          text: "How should reading reminders appear when a study session finishes?",
+          choices: [
+            "Banner at the top of the page",
+            "Quiet note in the God's conversation",
+          ],
+        },
+      ],
+      about: "other",
+      kind: "asked",
+      state: "open",
+    },
+  ],
+}
+const baseQuest = madeUp.byKey.question_choices ?? fallbackOpenQuest
 const baseTasks = madeUp.tasks.filter(t => t.quest === baseQuest.id)
 const noopAnswer = () => true
 const noopTell = () => true
+
+// =========================================================================
+// 1. Counters: run first using modules present on base so before-checks
+//    exercise real behavior rather than failing to import brand-new files.
+// =========================================================================
+{
+  const qOpen = baseQuest
+  const askMsg: MessageDoc = {
+    id: `ask-${qOpen.questions![0]!.id}`,
+    project: madeUp.project.id,
+    from: "god",
+    text: "Quest 67 asks...",
+    asks: true,
+    quest: qOpen.id,
+    question: qOpen.questions![0]!.id,
+    at: NOW - 5 * 60_000,
+  }
+  const goldOpen = collectGoldItems({
+    messages: [askMsg],
+    quests: [qOpen],
+    projects: [madeUp.project],
+    guest: false,
+    meId: "owner",
+  })
+  eq(goldOpen.length, 1, "collectGoldItems must emit exactly 1 entry for 1 open question (not 2)")
+  need(!goldOpen[0]!.detail.includes("Stuck, needs a decision"), `collectGoldItems wrong wording: ${goldOpen[0]!.detail}`)
+  need(goldOpen[0]!.detail.includes("The builder of task 1 asks"), `collectGoldItems expected question wording: ${goldOpen[0]!.detail}`)
+
+  const glOpen = questGlance(qOpen, { tasks: baseTasks, project: madeUp.project, now: NOW })
+  eq(glOpen.state, "Question", "questGlance state must be Question")
+  need(glOpen.you && glOpen.you.moves.length > 0, "questGlance buildYou must populate you for open question")
+
+  const needsOpen = openNeeds({
+    quests: [qOpen],
+    tasks: baseTasks,
+    messages: [askMsg],
+    projects: [madeUp.project],
+    users: [],
+  })
+  eq(needsOpen.length, 1, "openNeeds must emit 1 need for quest + ask-... message")
+  eq(needsOpen[0]!.url, `/#w/${madeUp.project.id}/quest/${qOpen.id}`, "openNeeds url must point to quest page")
+
+  // Answer with a button (no new user chat message written after askMsg): waiting counts must drop to 0!
+  const qAnswered: Quest = {
+    ...qOpen,
+    questions: qOpen.questions!.map(x => ({ ...x, state: "answered" as const, answer: "Top banner", by: "owner" as const, ended: NOW })),
+  }
+  const goldAnswered = collectGoldItems({
+    messages: [askMsg],
+    quests: [qAnswered],
+    projects: [madeUp.project],
+    guest: false,
+    meId: "owner",
+  })
+  eq(goldAnswered.length, 0, "answered ask message must no longer count as waiting in collectGoldItems")
+
+  const streamAnswered = buildChatStream({
+    messages: [askMsg],
+    quests: [qAnswered],
+    projects: [madeUp.project],
+    guest: false,
+    meId: "owner",
+  })
+  const msgEntry = streamAnswered.stream.find(e => e.kind === "msg" && e.message.id === askMsg.id)
+  need(msgEntry && msgEntry.kind === "msg" && msgEntry.needsAnswer === false,
+    "answered ask message must have needsAnswer=false in buildChatStream")
+
+  const needsAnswered = openNeeds({
+    quests: [qAnswered],
+    tasks: baseTasks,
+    messages: [askMsg],
+    projects: [madeUp.project],
+    users: [],
+  })
+  eq(needsAnswered.length, 0, "openNeeds must drop to 0 once question is answered")
+}
+
+need(madeUp.byKey.question_choices && madeUp.byKey.question_answered, "deploy/made-up.ts must include question_choices and question_answered fixtures")
+need(existsSync(join(REPO, "src/ask.ts")), "Missing agent question module src/ask.ts")
+need(existsSync(join(REPO, "src/web/game/question.tsx")), "Missing question UI component src/web/game/question.tsx")
+const { formatAnswerForAgent } = await import("../../src/ask.ts")
+const {
+  formatMultiAnswer,
+  QuestionCard,
+  SECRET_CHOICES,
+  SECRET_NOTICE,
+  TRY_AGAIN,
+} = await import("../../src/web/game/question.tsx")
 
 function mkQ(over: Partial<Question>): Question {
   return {
@@ -126,7 +239,7 @@ function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): strin
 }
 
 // =========================================================================
-// 1. SSR views: all 11 states + Message (loaded/unloaded) + Card + QuestPage
+// 2. SSR views: all 11 states + Message (loaded/unloaded) + Card + QuestPage
 // =========================================================================
 
 // 1a. Choices (single part)
@@ -415,81 +528,6 @@ need(/\.gask-quest\s*\{[^}]*min-height:\s*44px/.test(css), "The full quest ancho
   assertNoLeak(pageOpen, "questpage-open")
   need(pageOpen.includes(`data-question="${qOpen.questions![0]!.id}"`), "questpage-open: must show QuestionCard at top")
   need(!pageOpen.includes("gk-you"), "questpage-open: must not duplicate generic You plate beside QuestionCard")
-}
-
-// =========================================================================
-// 2. Counters: one entry per question, right words, clears on button answer
-// =========================================================================
-{
-  const qOpen = madeUp.byKey.question_choices!
-  const askMsg: MessageDoc = {
-    id: `ask-${qOpen.questions![0]!.id}`,
-    project: madeUp.project.id,
-    from: "god",
-    text: "Quest 67 asks...",
-    asks: true,
-    quest: qOpen.id,
-    question: qOpen.questions![0]!.id,
-    at: NOW - 5 * 60_000,
-  }
-  const goldOpen = collectGoldItems({
-    messages: [askMsg],
-    quests: [qOpen],
-    projects: [madeUp.project],
-    guest: false,
-    meId: "owner",
-  })
-  eq(goldOpen.length, 1, "collectGoldItems must emit exactly 1 entry for 1 open question (not 2)")
-  need(!goldOpen[0]!.detail.includes("Stuck, needs a decision"), `collectGoldItems wrong wording: ${goldOpen[0]!.detail}`)
-  need(goldOpen[0]!.detail.includes("The builder of task 1 asks"), `collectGoldItems expected question wording: ${goldOpen[0]!.detail}`)
-
-  const glOpen = questGlance(qOpen, { tasks: baseTasks, project: madeUp.project, now: NOW })
-  eq(glOpen.state, "Question", "questGlance state must be Question")
-  need(glOpen.you && glOpen.you.moves.length > 0, "questGlance buildYou must populate you for open question")
-
-  const needsOpen = openNeeds({
-    quests: [qOpen],
-    tasks: baseTasks,
-    messages: [askMsg],
-    projects: [madeUp.project],
-    users: [],
-  })
-  eq(needsOpen.length, 1, "openNeeds must emit 1 need for quest + ask-... message")
-  eq(needsOpen[0]!.url, `/#w/${madeUp.project.id}/quest/${qOpen.id}`, "openNeeds url must point to quest page")
-
-  // Answer with a button (no new user chat message written after askMsg): waiting counts must drop to 0!
-  const qAnswered: Quest = {
-    ...qOpen,
-    questions: qOpen.questions!.map(x => ({ ...x, state: "answered" as const, answer: "Top banner", by: "owner" as const, ended: NOW })),
-  }
-  const goldAnswered = collectGoldItems({
-    messages: [askMsg],
-    quests: [qAnswered],
-    projects: [madeUp.project],
-    guest: false,
-    meId: "owner",
-  })
-  eq(goldAnswered.length, 0, "answered ask message must no longer count as waiting in collectGoldItems")
-
-  const streamAnswered = buildChatStream({
-    messages: [askMsg],
-    quests: [qAnswered],
-    projects: [madeUp.project],
-    guest: false,
-    meId: "owner",
-  })
-  const msgEntry = streamAnswered.stream.find(e => e.kind === "msg" && e.message.id === askMsg.id)
-  need(msgEntry && msgEntry.kind === "msg" && msgEntry.needsAnswer === false,
-    "answered ask message must have needsAnswer=false in buildChatStream")
-
-  const needsAnswered = openNeeds({
-    quests: [qAnswered],
-    tasks: baseTasks,
-    messages: [askMsg],
-    projects: [madeUp.project],
-    users: [],
-  })
-  eq(needsAnswered.length, 0, "openNeeds must drop to 0 once question is answered")
 }
 
 // =========================================================================
