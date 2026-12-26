@@ -2,15 +2,56 @@ import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Message, Quest } from "../../src/types.ts"
-import { messageProgress } from "../../src/web/atlas/message-progress.ts"
 import {
-  attach, enqueue, onClose, onGot, onHello, onRefused, removeQueued, useSendingId, type OutboxItem,
+  attach, enqueue, onClose, onGot, onHello, onRefused, removeQueued, type OutboxItem,
 } from "../../src/web/outbox.ts"
 import { project, quests } from "../made-up.ts"
 
 const person = "writer"
 const target = { project: project.id }
 const text = "Same words"
+
+// Observe the real outbox at its socket boundary, including changes without a storage write.
+const { useSendingId } = await import("../../src/web/outbox.ts")
+function Sending() { return useSendingId?.() ?? null }
+const sending = () => renderToStaticMarkup(createElement(Sending))
+const sent: string[] = []
+attach(payload => { sent.push((payload as { id: string }).id); return true }, () => {})
+onHello(person)
+try {
+  const input = { person, chat: project.id, target: () => target, text, files: [] }
+  assert.ok(enqueue(input).ok)
+  const id = sent[0]!
+  assert.ok(id)
+  assert.equal(sending(), id, "The map must identify the message actually sent to the socket")
+  onRefused(id, "busy", true)
+  assert.equal(sending(), "")
+  onHello(person)
+  assert.equal(sending(), id)
+  onClose()
+  assert.equal(sending(), "")
+  onHello("someone")
+  assert.equal(sending(), "")
+  onHello(person)
+  assert.equal(sending(), id)
+  onRefused(id, "refused", false)
+  assert.equal(sending(), "")
+  removeQueued(id)
+  assert.ok(enqueue(input).ok)
+  const next = sent.at(-1)!
+  assert.equal(sending(), next)
+  onGot(id)
+  assert.equal(sending(), next)
+  onGot(next)
+  assert.equal(sending(), "")
+  assert.ok(enqueue(input).ok)
+  removeQueued(sent.at(-1)!)
+  assert.equal(sending(), "")
+} finally {
+  onClose()
+}
+
+const { messageProgress } = await import("../../src/web/atlas/message-progress.ts")
 const first: OutboxItem = { id: "a", person, chat: project.id, target, text, at: 1 }
 const second = { ...first, id: "b", at: 2 }
 const note: Message = { id: first.id, project: project.id, from: "you", by: person, text, at: 3, note: "open" }
@@ -91,42 +132,4 @@ const cite = { ...second, text: "", cites: [{ key: "private", where: "private pa
 assert.deepEqual(rows({ outbox: [file, cite] }).map(r => r.preview), ["Attachment", "Citation"])
 assert.doesNotMatch(rows({ messages: [{ ...note, text: "token=secret1234" }] })[0]!.preview, /secret1234/)
 
-// Observe the real outbox at its socket boundary, including changes without a storage write.
-function Sending() { return useSendingId() ?? null }
-const sending = () => renderToStaticMarkup(createElement(Sending))
-const sent: string[] = []
-attach(payload => { sent.push((payload as { id: string }).id); return true }, () => {})
-onHello(person)
-try {
-  const input = { person, chat: project.id, target: () => target, text, files: [] }
-  assert.ok(enqueue(input).ok)
-  const id = sent[0]!
-  assert.ok(id)
-  assert.equal(sending(), id)
-  onRefused(id, "busy", true)
-  assert.equal(sending(), "")
-  onHello(person)
-  assert.equal(sending(), id)
-  onClose()
-  assert.equal(sending(), "")
-  onHello("someone")
-  assert.equal(sending(), "")
-  onHello(person)
-  assert.equal(sending(), id)
-  onRefused(id, "refused", false)
-  assert.equal(sending(), "")
-  removeQueued(id)
-  assert.ok(enqueue(input).ok)
-  const next = sent.at(-1)!
-  assert.equal(sending(), next)
-  onGot(id)
-  assert.equal(sending(), next)
-  onGot(next)
-  assert.equal(sending(), "")
-  assert.ok(enqueue(input).ok)
-  removeQueued(sent.at(-1)!)
-  assert.equal(sending(), "")
-} finally {
-  onClose()
-}
 console.log("Message progress, replay, privacy and outbox transitions passed")
