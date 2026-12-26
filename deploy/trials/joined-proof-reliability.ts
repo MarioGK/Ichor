@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import type { Project, Proof, Prove } from "../../src/types.ts"
 import { gitCmd, scenario, type ScenarioContext } from "../trial-kit.ts"
 import { need, root } from "../trial-root.ts"
@@ -55,7 +55,7 @@ async function joined(c: ScenarioContext, proof: Prove[], seed: Record<string, s
   }))
   const q = c.post(p, { title: "Update value", goal: "Value is compatible with main" })
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
-  need(looks === (broken ? 2 : 1) && repairs === Number(broken), `Looks ${looks}, repairs ${repairs}`)
+  need(looks === (broken ? 2 : 1) && repairs === Number(broken), `Looks ${looks}, repairs ${repairs}, runs ${runs()}, proofs ${JSON.stringify(done.proofs)}`)
   need(c.mainFile(p, "newer") === "main\n" && c.mainFile(p, "value.txt") === (broken ? "fixed\n" : "new\n"), "Wrong version delivered.")
   need(!c.tasks(q.id).some(t => t.role === "repair" && t.prove?.some(w => w.before)), "Repair invented a baseline.")
   return { p, done }
@@ -69,6 +69,9 @@ await scenario("joined proof reliability retries a transient failure exactly onc
 })
 
 await scenario("joined proof reliability a new repository check blocks push with starts and no named command", async c => {
+  // Proofs run under a fresh HOME where the host's Bun version manager may have no selected version.
+  symlinkSync(process.execPath, `${root}/bin/bun`)
+  writeFileSync(`${root}/.bash_profile`, 'export PATH="$HOME/bin:$PATH"\n')
   const check = `if grep -q old value.txt; then echo passed >> ${root}/base; exit 0; fi
 git rev-parse HEAD^{tree} >> ${log}
 grep -q fixed value.txt || { echo 'error: incompatible value.txt'; exit 1; }`
