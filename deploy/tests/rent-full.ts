@@ -144,6 +144,24 @@ try {
   home.leave()
   await until("The old one is not given back.", () => !store.get("server", before))
 
+  // --- Two from before a newer image: only one is emptied at a time, and a sleeping old one is not woken for new work ---
+  const home3 = shop.takeShop(p, "at home", "own")!
+  wants = ["old one"]
+  await until("No machine for the first old one.", () => where("old one"))
+  loads[where("old one")!] = 7.5
+  wants = ["old one", "old two"]
+  await until("No machine for the second old one.", () => where("old two"))
+  const olds = [where("old one")!, where("old two")!]
+  need(olds[0] !== olds[1], "Both are on one machine already.")
+  store.save("settings", { ...store.get("settings", "main")!, rent_images: { shared: { use: "ichor-tools@3", mark: "n", at: Date.now(), tested: Date.now(), tried: Date.now() } } })
+  await until("No old one is emptied.", () => olds.some(o => store.get("server", o)!.rented!.drain))
+  await Bun.sleep(200)
+  need(olds.filter(o => store.get("server", o)!.rented!.drain).length === 1, "Both are emptied at once, and the tests have no place.")
+  wants = []
+  for (const s of got.values()) s.leave()
+  got.clear(); home3.leave()
+  await until("The old ones stay.", () => olds.every(o => !store.get("server", o)))
+
   // --- Two that share what fits into one: the emptier one finishes its test, takes nothing new, and sleeps ---
   const home2 = shop.takeShop(p, "at home", "own")!
   wants = ["left"]
