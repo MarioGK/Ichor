@@ -1,0 +1,161 @@
+/**
+ * When one comes back: what happened meanwhile plays in short, each on its own card or city.
+ * A few seconds together, once for each person, ended by any tap, and never in the way of what one reads:
+ * a line of light around the card, with nothing over its words. The words themselves are told elsewhere.
+ */
+import type { Quest } from "../../types.ts"
+import { onHello, onMoment } from "../live.ts"
+import { newsSince, type News } from "./happened.ts"
+import { metMoment } from "./met.ts"
+import { questPlace, visibleBox } from "./places.ts"
+import { POWER, prefs, reducedMotion } from "./prefs.ts"
+import { playMomentSound } from "./sound.ts"
+
+const KEY = "effects-here", AWAY = 60_000, STEP = 380, LONG = 1100, MOST = 5
+const quiet = () => document.hidden || reducedMotion() || POWER[prefs().strength] === 0
+
+let waiting: News[] = []
+let looking: ReturnType<typeof setTimeout> | undefined
+let ending: (() => void) | undefined
+const lit = new Set<string>()
+
+/** When Ichor was last in front of this person on this device. */
+const here = () => { try { return Number(localStorage.getItem(KEY)) || undefined } catch { return undefined } }
+const stay = () => { if (!document.hidden) try { localStorage.setItem(KEY, String(Date.now())) } catch {} }
+
+type Light = { el: Element; again: () => Element | null; live: number; you: number; part: number; city: boolean }
+
+/** Where each piece of news is seen right now. Several in one city are one light with a number. */
+function places(list: readonly News[]): { lights: Light[]; found: Set<string> } {
+  const lights = new Map<Element, Light>(), found = new Set<string>()
+  for (const n of list) {
+    const p = questPlace(n.quest, n.project)
+    if (!p || (p.city && n.kind === "part")) continue
+    found.add(n.quest)
+    const l = lights.get(p.el) ?? { el: p.el, again: () => questPlace(n.quest, n.project)?.el ?? null, live: 0, you: 0, part: 0, city: p.city }
+    l[n.kind]++
+    lights.set(p.el, l)
+  }
+  return { lights: [...lights.values()], found }
+}
+
+function play(lights: Light[]) {
+  ending?.()
+  const live = lights.filter(l => l.live).slice(0, MOST), rest = lights.filter(l => !l.live).slice(0, 4)
+  const box = document.createElement("div"), strength = prefs().strength
+  box.className = "back-lights"
+  box.setAttribute("aria-hidden", "true")
+  document.documentElement.append(box)
+  const shown: { node: HTMLElement; light: Light }[] = []
+  let frame = 0, over: ReturnType<typeof setTimeout> | undefined
+
+  const follow = () => {
+    for (const s of shown) {
+      if (!s.light.el.isConnected) s.light.el = s.light.again() ?? s.light.el
+      const b = visibleBox(s.light.el)
+      s.node.style.visibility = b ? "visible" : "hidden"
+      if (!b) continue
+      const w = Math.round(b.visible.width), h = Math.round(b.visible.height)
+      if (s.node.dataset.size !== `${w}x${h}`) { s.node.dataset.size = `${w}x${h}`; s.node.style.width = `${w}px`; s.node.style.height = `${h}px` }
+      s.node.style.transform = `translate(${b.visible.left}px, ${b.visible.top}px)`
+    }
+    frame = requestAnimationFrame(follow)
+  }
+  const add = (light: Light, delay: number) => {
+    const node = document.createElement("div"), tone = light.live ? "live" : light.you ? "you" : "part"
+    node.className = "back-light"
+    node.dataset.tone = tone
+    const ring = node.appendChild(document.createElement("i")), shine = node.appendChild(document.createElement("b"))
+    const full = tone === "part" ? .6 : strength === "calm" ? .7 : 1, wide = strength === "wild" ? 1.05 : 1.02
+    const time = { delay, duration: LONG, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "both" as const }
+    ring.animate([{ opacity: 0, transform: `scale(${wide})` }, { opacity: full, transform: "scale(1)", offset: .22 }, { opacity: full, transform: "scale(1)", offset: .6 }, { opacity: 0, transform: "scale(1)" }], time)
+    if (tone === "part") shine.remove()
+    else shine.animate([{ opacity: 0, transform: "translateX(-100%)" }, { opacity: full, transform: "translateX(-40%)", offset: .2 }, { opacity: 0, transform: "translateX(110%)", offset: .75 }, { opacity: 0, transform: "translateX(110%)" }], time)
+    if (light.city) {
+      const says = node.appendChild(document.createElement("span"))
+      says.textContent = light.live ? `+${light.live} live` : light.you === 1 ? "1 needs you" : `${light.you} need you`
+      says.animate([{ opacity: 0, transform: "translate(-50%, 8px)" }, { opacity: 1, transform: "translate(-50%, 0)", offset: .2 }, { opacity: 1, transform: "translate(-50%, 0)", offset: .8 }, { opacity: 0, transform: "translate(-50%, -4px)" }], { ...time, duration: LONG * 1.6 })
+    }
+    box.append(node)
+    shown.push({ node, light })
+  }
+  live.forEach((l, i) => add(l, i * STEP))
+  for (const l of rest) add(l, live.length * STEP)
+  follow()
+  if (live.length) playMomentSound("live", .5)
+
+  const end = () => {
+    if (ending !== end) return
+    ending = undefined
+    cancelAnimationFrame(frame)
+    clearTimeout(over)
+    for (const e of ["pointerdown", "wheel", "keydown", "hashchange"]) removeEventListener(e, end, true)
+    box.remove()
+  }
+  ending = end
+  for (const e of ["pointerdown", "wheel", "keydown", "hashchange"]) addEventListener(e, end, { capture: true, passive: true })
+  over = setTimeout(end, live.length * STEP + LONG * 1.6 + 80)
+}
+
+/** Looks for the places of what is waiting, for a moment, because the page may still be drawing itself. */
+function look(ms = 4000) {
+  clearTimeout(looking)
+  if (!waiting.length || quiet()) return
+  const until = performance.now() + ms
+  let before = -1
+  const again = () => {
+    looking = undefined
+    if (quiet()) return
+    const { lights, found } = places(waiting)
+    // Twice the same: the page stands.
+    if (lights.length && lights.length === before) {
+      for (const n of waiting) if (found.has(n.quest) && n.kind === "live") { lit.add(n.quest); metMoment("delivered", "seen") }
+      // What is not on this page lights up when one comes to a page that shows it. What is no news any more does not.
+      waiting = waiting.filter(n => n.kind === "live" && !found.has(n.quest))
+      play(lights)
+      return
+    }
+    before = lights.length
+    if (performance.now() < until) looking = setTimeout(again, 160)
+    else waiting = waiting.filter(n => n.kind === "live")
+  }
+  looking = setTimeout(again, 240)
+}
+
+let quests: () => Iterable<Quest> = () => []
+/** Called once by effects.tsx. `all` gives the quests as they are now. */
+export function playWhenBack(all: () => Iterable<Quest>) {
+  quests = all
+  let first = true
+  onHello(h => {
+    const last = here(), away = last !== undefined && Date.now() - last > AWAY
+    // After a short break of the connection only what went live is news.
+    const list = newsSince(quests(), h.feast, away ? last : undefined).filter(n => !lit.has(n.quest) && !waiting.some(w => w.quest === n.quest))
+    if (first || h.reconnect) waiting.push(...list)
+    first = false
+    // On a slow phone the page takes long to stand.
+    if (!document.hidden) { stay(); look(15_000) }
+  })
+  // Went live while the page lay in the background, still connected.
+  onMoment(m => {
+    if (m.name === "delivered" && m.questId && m.project && document.hidden && !lit.has(m.questId)) waiting.push({ quest: m.questId, project: m.project, kind: "live", at: m.ended ?? Date.now() })
+  })
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { ending?.(); try { localStorage.setItem(KEY, String(Date.now())) } catch {}; return }
+    const last = here()
+    if (last !== undefined && Date.now() - last > AWAY)
+      waiting.push(...newsSince(quests(), undefined, last).filter(n => !waiting.some(w => w.quest === n.quest)))
+    stay()
+    look()
+  })
+  addEventListener("hashchange", () => { if (waiting.length) look(1500) })
+  // Further down on the page it lights up when one gets there.
+  let still: ReturnType<typeof setTimeout> | undefined
+  addEventListener("scroll", () => {
+    if (!waiting.length) return
+    clearTimeout(still)
+    still = setTimeout(() => look(600), 120)
+  }, { capture: true, passive: true })
+  addEventListener("pagehide", stay)
+  setInterval(stay, 30_000)
+}

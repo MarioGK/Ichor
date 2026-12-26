@@ -101,6 +101,10 @@ export const RULE = {
     asking: { yes: false, why: "Chat mirror of plan review; the quest itself creates the plan need." },
     push: { yes: false, why: "Chat mirror of ready-to-finish; the quest itself creates the ready need." },
     done: { yes: false, why: "Delivery notice; stands in chat." },
+    cut: { yes: false, why: "Says that the finished part goes live and the rest is the next quest; stands in chat." },
+    late: { yes: false, why: "Says that a quest starts again smaller after its hour; stands in chat." },
+    takeback: { yes: false, why: "Says that a quest broke the live page and was taken back; it is open again by itself." },
+    "backs-ask": { yes: true, why: "Two in a row broke the live page, so nothing goes live by itself until the owner says so." },
     told: { yes: false, why: "Cross-workspace delivery notice; stands in chat." },
     waits: { yes: true, why: "Needs the owner when saved with asks:true and about for an owner-blocked note; otherwise waits on its own." },
     missed: { yes: false, why: "Chat notice for a failed note; the failed note itself creates the unread need." },
@@ -161,7 +165,9 @@ function noticeEntry(id: string): RuleEntry | undefined {
   return undefined
 }
 
-type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner"
+const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
+
+type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "question"
 
 function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help">>): QuestNeedKind | undefined {
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
@@ -176,6 +182,9 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
   if (q.wants) {
     return q.wants.models.some(m => m.until === undefined) ? "model" : undefined
   }
+  if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
+    return "question"
+  }
   const w = openWait({ events: q.events })
   if (w.open && w.cause && RULE.waitCause[w.cause].yes) return "owner"
   return undefined
@@ -185,7 +194,7 @@ const NEEDED = { plan: "go", ready: "push", stuck: "again", model: "model" } as 
 /** Whether this quest waits for the one who looks: for the owner, or for a member only when they may do what it waits for. */
 export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "may">>): boolean {
   const kind = questNeedKind(q)
-  return kind !== undefined && (!q.may || (kind !== "owner" && can(q, NEEDED[kind])))
+  return kind !== undefined && (!q.may || (kind !== "owner" && kind !== "question" && can(q, NEEDED[kind])))
 }
 
 function personAt(q: Quest): number {
@@ -198,7 +207,11 @@ function personAt(q: Quest): number {
   return best >= 0 ? best : q.at
 }
 
-function questNeedAt(q: Quest, kind: QuestNeedKind): number {
+function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Message>): number {
+  if (kind === "question") {
+    const msg = q.help ? messageById?.get(`fix-${q.id}-${q.help.n}`) : undefined
+    return msg?.at ?? q.help?.case?.since ?? q.at
+  }
   const events = q.events ?? []
   const want = kind === "plan" ? "planned" : kind === "ready" ? "passed" : kind === "stuck" ? "stuck" : "waits"
   for (let i = events.length - 1; i >= 0; i--) {
@@ -254,6 +267,10 @@ function questTitle(ws: string, q: Quest, kind: QuestNeedKind, live: boolean): s
   if (kind === "ready") return live ? framedTitle(`${ws}: put '`, qt, "' live?") : framedTitle(`${ws}: add '`, qt, "' to the project?")
   if (kind === "stuck") return framedTitle(`${ws}: '`, qt, "' is stuck. Try again?")
   if (kind === "model") return framedTitle(`${ws}: which model goes on with '`, qt, "'?")
+  if (kind === "question") {
+    const qText = oneLine(q.help?.question ?? "")
+    return qText ? clipWord(`${ws}: ${qText}`, TITLE_MAX) : framedTitle(`${ws}: question on '`, qt, "'")
+  }
   return ownerWaitTitle(ws, q)
 }
 
@@ -361,7 +378,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       }
 
       const kind = questNeedKind(q)
-      if (!kind || !needsYou(q)) continue
+      if (!kind || !needsYou(q) || (x.member && kind === "question")) continue
       const p = projectById.get(q.project)
       const ws = wsName(q.project)
       const qTasks = tasksByQuest.get(q.id) ?? []
@@ -376,7 +393,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         ? `${q.wants.tier}/${q.wants.model}`
         : kind === "owner"
           ? ownerWaitKind(q)
-          : ""
+          : kind === "question"
+            ? String(q.help?.n ?? 0)
+            : ""
       const key = `${q.id}:${kind}:${detail}:${personAt(q)}`
       const title = questTitle(ws, q, kind, !!p?.live)
       const bodyRaw = kind === "plan"
@@ -385,7 +404,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
           ? (oneLine(q.built ?? "") || st.now)
           : kind === "owner"
             ? `${st.now} ${st.you}`
-            : st.now
+            : kind === "question"
+              ? (oneLine(q.help?.question ?? "") || st.now)
+              : st.now
       const body = clipWord(bodyRaw, BODY_MAX)
       const url = `/#w/${q.project}/quest/${q.id}`
       const answers: NeedAnswer[] = kind === "stuck"
@@ -399,7 +420,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       out.push({
         key,
         kind,
-        at: questNeedAt(q, kind),
+        at: questNeedAt(q, kind, messageById),
         project: q.project,
         quest: q.id,
         title,

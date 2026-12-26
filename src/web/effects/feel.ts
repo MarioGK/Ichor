@@ -1,7 +1,8 @@
-/** Small tactile answers (sound + phone vibration + micro-impulse) and moment haptics.
+/** Small tactile answers (sound + phone vibration + a movement, see answer.ts) and moment haptics.
  * All obey prefs().strength (none/calm/strong/wild), prefs().sound, reducedMotion(), and document.hidden.
  * Coalesced per kind so ten simultaneous triggers sound and feel like one.
  */
+import { answer, tapped } from "./answer.ts"
 import { metMove } from "./met.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
 import { noteUserGesture, playMoveSound } from "./sound.ts"
@@ -105,28 +106,8 @@ export function feel(
     vibrate(MOVE_VIBRATE[kind])
   }
 
-  // Optional subtle transform-only micro-impulse on the touched element (never in reducedMotion or strength=none).
-  const el = opts?.el
-  if (el && power > 0 && !reducedMotion() && typeof el.animate === "function") {
-    const s = p.strength === "wild" ? 0.96 : p.strength === "calm" ? 0.988 : 0.975
-    if (kind === "press" || kind === "send" || kind === "tick") {
-      el.animate(
-        [{ transform: "scale(1)" }, { transform: `scale(${s})` }, { transform: "scale(1)" }],
-        { duration: 110, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
-      )
-    } else if (kind === "arm") {
-      const dx = p.strength === "wild" ? 4 : 2.5
-      el.animate(
-        [
-          { transform: "translateX(0)" },
-          { transform: `translateX(${-dx}px)` },
-          { transform: `translateX(${dx}px)` },
-          { transform: "translateX(0)" },
-        ],
-        { duration: 160, easing: "ease-out" },
-      )
-    }
-  }
+  // To the eye: on what was named, else on what was tapped. What Ichor does by itself has no finger to answer.
+  answer(kind, opts?.el ?? (opts?.gesture === false ? null : tapped()))
   return true
 }
 

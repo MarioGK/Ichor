@@ -6,23 +6,23 @@
  * active agents form a quiet strip of beings.
  */
 import { useEffect, useMemo, useState } from "react"
-import { needsYou } from "../../status.ts"
+import type { Need } from "../../needs.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add.tsx"
+import { agentsLabel, liveCounts, needsLabel, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
-import { shortModel } from "../promises.tsx"
-import { go, over, questPath } from "../ui.tsx"
+import { go, questPath } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone, Welcome } from "./gate.tsx"
-import { godGlance as makeGodGlance, questGlance as makeQuestGlance } from "./glance.ts"
+import { godGlance as makeGodGlance } from "./glance.ts"
 import {
+  CountUp,
   Button,
   formatSince,
   pushToast,
   useClock,
-  type Doing,
   type GodGlance,
   type Move,
   type QuestGlance,
@@ -95,13 +95,22 @@ function angelQuestGlance(q: QuestGlance): QuestGlance {
 }
 
 export function projectGodGlance(p: Project, live: State, tasks: readonly Task[], now: number): GodGlance {
+  const guest = live.me?.role === "guest"
+  const owner = isOwner(live.me)
   const g = makeGodGlance(p, {
+    projects: live.project,
     quests: live.quest,
     tasks,
+    messages: live.message,
+    users: live.user,
     leaders: live.leader,
     servers: live.server,
+    routines: live.routine,
+    settings: live.settings[0],
     now,
-    guest: live.me?.role === "guest",
+    guest,
+    owner,
+    ...(!guest && !owner && live.me?.id ? { member: live.me.id } : {}),
   })
   return {
     ...g,
@@ -114,104 +123,18 @@ export function projectGodGlance(p: Project, live: State, tasks: readonly Task[]
   }
 }
 
-export type ActiveDoingEntry = Doing & {
-  projectId: string
-  projectName: string
-  questId?: string
-  questN?: number
-  level?: number
-  href: string
-}
-
-/** Every live agent across all active Gods, quests, and tasks. */
-export function activeDoingAll(live: State, tasks: readonly Task[], now = Date.now()): ActiveDoingEntry[] {
-  const out: ActiveDoingEntry[] = []
-  const projectMap = new Map(live.project.map(p => [p.id, p]))
-  const leaderMap = new Map(live.leader.map(l => [l.id, l]))
-  const activeProjects = live.project.filter(p => !p.archived)
-
-  for (const p of activeProjects) {
-    if (p.god && !p.god.ended) {
-      out.push({
-        key: `god:${p.id}`,
-        who: p.name,
-        sigil: godSigilNumber(p.id),
-        kind: "ichor",
-        does: `${p.name}'s God is answering`,
-        since: p.god.started,
-        model: shortModel(p.god.model),
-        server: p.god.server,
-        projectId: p.id,
-        projectName: p.name,
-        level: 5,
-        href: `w/${p.id}`,
-      })
-    }
-    if (p.memberGod && !p.memberGod.ended) {
-      out.push({
-        key: `god:${p.id}:members`,
-        who: p.name,
-        sigil: godSigilNumber(p.id),
-        kind: "ichor",
-        does: `${p.name}'s God is answering`,
-        since: p.memberGod.started,
-        model: shortModel(p.memberGod.model),
-        server: p.memberGod.server,
-        projectId: p.id,
-        projectName: p.name,
-        level: 5,
-        href: `w/${p.id}`,
-      })
-    }
-  }
-
-  const tasksByQuest = new Map<string, Task[]>()
-  for (const t of tasks) {
-    let arr = tasksByQuest.get(t.quest)
-    if (!arr) tasksByQuest.set(t.quest, arr = [])
-    arr.push(t)
-  }
-
-  for (const q of live.quest) {
-    const p = projectMap.get(q.project)
-    if (!p || p.archived || over(q)) continue
-    const qTasks = tasksByQuest.get(q.id) ?? []
-    const g = makeQuestGlance(q, {
-      tasks: qTasks,
-      project: p,
-      quests: live.quest,
-      leaders: live.leader,
-      servers: live.server,
-      now,
-      guest: live.me?.role === "guest",
-    })
-    if (!g.now.length) continue
-    const href = questPath(q)
-    const hero = q.hero ? leaderMap.get(q.hero) : undefined
-    for (const d of g.now) {
-      out.push({
-        ...d,
-        who: angelWords(d.who),
-        does: angelWords(d.does),
-        projectId: p.id,
-        projectName: p.name,
-        questId: q.id,
-        questN: q.n,
-        level: hero?.level ?? 1,
-        href,
-      })
-    }
-  }
-
-  return out.sort((a, b) => a.since - b.since)
-}
-
-export function sortGods(gods: readonly GodGlance[]): GodGlance[] {
+export function sortGods(gods: readonly GodGlance[], allCounts?: Counts): GodGlance[] {
   return [...gods].sort((a, b) => {
-    if ((b.you.length > 0 ? 1 : 0) !== (a.you.length > 0 ? 1 : 0)) return b.you.length - a.you.length
-    if (b.you.length !== a.you.length) return b.you.length - a.you.length
-    if (b.running.length !== a.running.length) return b.running.length - a.running.length
-    if (b.waiting.length !== a.waiting.length) return b.waiting.length - a.waiting.length
+    const ay = allCounts ? allCounts.forProject(a.id).needsYou : a.you.length
+    const by = allCounts ? allCounts.forProject(b.id).needsYou : b.you.length
+    if ((by > 0 ? 1 : 0) !== (ay > 0 ? 1 : 0)) return by - ay
+    if (by !== ay) return by - ay
+    const ar = allCounts ? allCounts.forProject(a.id).running : a.running.length
+    const br = allCounts ? allCounts.forProject(b.id).running : b.running.length
+    if (br !== ar) return br - ar
+    const aw = allCounts ? allCounts.forProject(a.id).waiting : a.waiting.length
+    const bw = allCounts ? allCounts.forProject(b.id).waiting : b.waiting.length
+    if (bw !== aw) return bw - aw
     return a.name.localeCompare(b.name)
   })
 }
@@ -271,6 +194,8 @@ export type WorldProps = {
   tasks?: Task[]
   now?: number
   autoRedirectSingle?: boolean
+  initialShowAllYou?: boolean
+  initialShowAllAgents?: boolean
   onOpenGod?: (god: GodGlance) => void
   onOpenQuest?: (quest: QuestGlance, projectId: string) => void
   onMove?: (move: Move, quest: QuestGlance) => void
@@ -278,11 +203,27 @@ export type WorldProps = {
   onAddWorkspace?: () => void
 }
 
+type WorldNeedRow =
+  | { kind: "quest"; need: Need; god: GodGlance; quest: QuestGlance; raw?: Quest }
+  | { kind: "other"; need: Need; godName: string; title: string; tag: string; actionLabel: string }
+
+function cleanNeedTitle(title: string, godName: string): string {
+  const prefix = `${godName}: `
+  return godName && title.startsWith(prefix) ? title.slice(prefix.length) : title
+}
+
+function needRoutePath(url: string): string {
+  const hash = url.indexOf("#")
+  return hash >= 0 ? url.slice(hash + 1) : url.replace(/^\/+/, "")
+}
+
 export function World({
   live: propLive,
   tasks: propTasks,
   now: propNow,
   autoRedirectSingle = true,
+  initialShowAllYou = false,
+  initialShowAllAgents = false,
   onOpenGod,
   onOpenQuest,
   onMove,
@@ -297,8 +238,10 @@ export function World({
   const tone = useArtTone()
   const guest = live.me?.role === "guest"
 
-  const [showAllYou, setShowAllYou] = useState(false)
-  const [showAllAgents, setShowAllAgents] = useState(false)
+  const [showAllYou, setShowAllYou] = useState(initialShowAllYou)
+  const [showAllAgents, setShowAllAgents] = useState(initialShowAllAgents)
+
+  const allCounts = liveCounts(live, tasks, now)
 
   const activeProjects = useMemo(
     () => (guest ? [] : live.project.filter(p => !p.archived)),
@@ -309,8 +252,8 @@ export function World({
     [guest, live.project],
   )
   const gods = useMemo(
-    () => sortGods(activeProjects.map(p => projectGodGlance(p, live, tasks, now))),
-    [activeProjects, live, tasks, now],
+    () => sortGods(activeProjects.map(p => projectGodGlance(p, live, tasks, now)), allCounts),
+    [activeProjects, live, tasks, now, allCounts],
   )
 
   // Single God: lead straight there without an extra tap.
@@ -326,21 +269,45 @@ export function World({
   const questById = useMemo(() => new Map(live.quest.map(q => [q.id, q])), [live.quest])
   const projectById = useMemo(() => new Map(activeProjects.map(p => [p.id, p])), [activeProjects])
 
-  const allYou = useMemo(() => {
-    const items: { god: GodGlance; quest: QuestGlance; raw?: Quest }[] = []
+  const allYou = useMemo<WorldNeedRow[]>(() => {
+    const godById = new Map(gods.map(g => [g.id, g]))
+    const questGlanceById = new Map<string, { god: GodGlance; quest: QuestGlance }>()
     for (const g of gods) {
-      for (const q of g.you) items.push({ god: g, quest: q, raw: questById.get(q.id) })
+      for (const q of g.you) questGlanceById.set(q.id, { god: g, quest: q })
+    }
+    const items: WorldNeedRow[] = []
+    for (const n of allCounts.all.needs) {
+      if (n.quest) {
+        const hit = questGlanceById.get(n.quest)
+        if (hit) {
+          items.push({ kind: "quest", need: n, god: hit.god, quest: hit.quest, raw: questById.get(n.quest) })
+          continue
+        }
+      }
+      const godName = n.project ? (godById.get(n.project)?.name ?? projectById.get(n.project)?.name ?? "Ichor") : "Ichor"
+      const tag = n.kind === "question" ? "Ask" : n.kind === "unread" ? "Note" : "Servers"
+      const actionLabel = n.kind === "question" ? "Answer" : n.kind === "money" ? "Servers" : "Open"
+      items.push({
+        kind: "other",
+        need: n,
+        godName,
+        title: cleanNeedTitle(n.title, godName),
+        tag,
+        actionLabel,
+      })
     }
     return items
-  }, [gods, questById])
+  }, [gods, allCounts.all.needs, questById, projectById])
 
-  const allDoing = useMemo(() => activeDoingAll(live, tasks, now), [live, tasks, now])
+  const allDoing = allCounts.all.agents
 
   if (!activeProjects.length) {
     return <Welcome archived={archivedProjects} />
   }
 
-  const totalRunning = gods.reduce((n, g) => n + g.running.length, 0)
+  const totalNeeds = allCounts.all.needsYou
+  const totalRunning = allCounts.all.running
+  const totalWaiting = allCounts.all.waiting
 
   const openGod = (g: GodGlance) => {
     if (onOpenGod) onOpenGod(g)
@@ -354,6 +321,12 @@ export function World({
     }
     const raw = questById.get(q.id)
     go(raw ? questPath(raw) : `w/${projectId}/quest/${q.id}`)
+  }
+
+  const openNeedUrl = (url: string) => {
+    const path = needRoutePath(url)
+    if (path === "servers" && onOpenServers) onOpenServers()
+    else go(path)
   }
 
   const handleMove = (m: Move, q: QuestGlance) => {
@@ -372,8 +345,9 @@ export function World({
           <h1 className="wd-head-title">All Gods</h1>
           <span className="wd-head-summary">
             {gods.length} Gods
-            {allYou.length > 0 && <> · <span className="wd-head-gold">{allYou.length} need you</span></>}
-            {totalRunning > 0 && <> · <span className="wd-head-live">{totalRunning} building</span></>}
+            {totalNeeds > 0 && <> · <span className="wd-head-gold">{needsLabel(totalNeeds)}</span></>}
+            {totalRunning > 0 && <> · <span className="wd-head-live">{totalRunning} running</span></>}
+            {totalWaiting > 0 && <> · <span>{totalWaiting} waiting</span></>}
           </span>
         </div>
         <div className="wd-head-actions">
@@ -414,7 +388,7 @@ export function World({
             <div className="wd-sec-head">
               <span className="wd-sec-label">
                 <span>Needs you</span>
-                <span className="wd-sec-count" data-tone="you">{allYou.length}</span>
+                <span className="wd-sec-count" data-tone="you">{totalNeeds}</span>
               </span>
               {allYou.length > 3 && (
                 <Button kind="quiet" size="sm" onClick={() => setShowAllYou(v => !v)}>
@@ -423,41 +397,87 @@ export function World({
               )}
             </div>
             <div className="wd-needs">
-              {visibleYou.map(({ god, quest, raw }) => {
-                const move = primaryNeedMove(quest, raw)
+              {visibleYou.map(item => {
+                if (item.kind === "quest") {
+                  const { god, quest, raw } = item
+                  const move = primaryNeedMove(quest, raw)
+                  return (
+                    <div
+                      key={item.need.key}
+                      className="wd-need-row"
+                      data-need-kind={item.need.kind}
+                      role="button"
+                      tabIndex={0}
+                      onClick={e => {
+                        if ((e.target as Element)?.closest("button")) return
+                        feel("open")
+                        openQuest(quest, god.id)
+                      }}
+                      onKeyDown={e => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault()
+                          feel("open")
+                          openQuest(quest, god.id)
+                        }
+                      }}
+                    >
+                      <span className="wd-need-num">#{quest.n}</span>
+                      <span className="wd-need-main">
+                        <span className="wd-need-god">{god.name}</span>
+                        <span className="wd-need-title">{quest.title}</span>
+                        {quest.you?.text && <span className="wd-need-why">{quest.you.text}</span>}
+                      </span>
+                      <span className="wd-need-act">
+                        <Button
+                          kind="you"
+                          size="sm"
+                          tip={move.tip}
+                          onClick={() => handleMove(move, quest)}
+                        >
+                          {move.say}
+                        </Button>
+                      </span>
+                    </div>
+                  )
+                }
                 return (
                   <div
-                    key={quest.id}
+                    key={item.need.key}
                     className="wd-need-row"
+                    data-need-kind={item.need.kind}
+                    data-need-url={item.need.url}
                     role="button"
                     tabIndex={0}
                     onClick={e => {
                       if ((e.target as Element)?.closest("button")) return
                       feel("open")
-                      openQuest(quest, god.id)
+                      openNeedUrl(item.need.url)
                     }}
                     onKeyDown={e => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault()
                         feel("open")
-                        openQuest(quest, god.id)
+                        openNeedUrl(item.need.url)
                       }
                     }}
                   >
-                    <span className="wd-need-num">#{quest.n}</span>
+                    <span className="wd-need-num">{item.tag}</span>
                     <span className="wd-need-main">
-                      <span className="wd-need-god">{god.name}</span>
-                      <span className="wd-need-title">{quest.title}</span>
-                      {quest.you?.text && <span className="wd-need-why">{quest.you.text}</span>}
+                      <span className="wd-need-god">{item.godName}</span>
+                      <span className="wd-need-title">{item.title}</span>
+                      {item.need.body && <span className="wd-need-why">{item.need.body}</span>}
                     </span>
                     <span className="wd-need-act">
                       <Button
                         kind="you"
                         size="sm"
-                        tip={move.tip}
-                        onClick={() => handleMove(move, quest)}
+                        tip={item.need.body || item.need.title}
+                        onClick={() => {
+                          feel("open")
+                          openNeedUrl(item.need.url)
+                        }}
                       >
-                        {move.say}
+                        {item.actionLabel}
                       </Button>
                     </span>
                   </div>
@@ -486,19 +506,21 @@ export function World({
 
             <div className="wd-citadels">
               {gods.map(g => {
-                const proj = projectById.get(g.id)
+                const pc = allCounts.forProject(g.id)
                 const godQuests = live.quest.filter(q => q.project === g.id)
                 const deliveredCount = godQuests.filter(q => q.state === "delivered").length
                 const hasStuck = godQuests.some(q => q.state === "stuck")
-                const isWorking = g.running.length > 0 || !!(proj?.god && !proj.god.ended)
+                const isWorking = pc.running > 0 || pc.agentsCount > 0
                 const stage = citadelStageFor(deliveredCount)
                 const cState: CitadelState = hasStuck ? "cracked" : isWorking ? "night" : "whole"
-                const needsCount = g.you.length
+                const needsCount = pc.needsYou
                 return (
                   <button
                     key={g.id}
                     type="button"
                     className="wd-place"
+                    data-god={g.id}
+                    data-city={g.id}
                     data-cracked={hasStuck || undefined}
                     onClick={() => {
                       feel("open")
@@ -510,12 +532,12 @@ export function World({
                         style={{ width: "100%", height: "100%" }}
                         aria-hidden="true"><SvgArt svg={citadel(stage, cState, { tone })} /></div>
                       {needsCount > 0 ? (
-                        <span className="wd-place-badge" data-tone="you" aria-label={`${needsCount} need you`}>
-                          {needsCount}
+                        <span className="wd-place-badge" data-tone="you" aria-label={needsLabel(needsCount)}>
+                          <CountUp value={needsCount} />
                         </span>
-                      ) : g.running.length > 0 ? (
-                        <span className="wd-place-badge" data-tone="run" aria-label={`${g.running.length} running`}>
-                          {g.running.length}
+                      ) : pc.running > 0 ? (
+                        <span className="wd-place-badge" data-tone="run" aria-label={`${pc.running} running`}>
+                          <CountUp value={pc.running} />
                         </span>
                       ) : null}
                     </div>
@@ -523,8 +545,8 @@ export function World({
                     <span className="wd-place-line">{g.line}</span>
                     <span className="wd-place-meta">
                       {isWorking && <span className="wd-live-spark" aria-hidden="true" />}
-                      <span>{deliveredCount} live</span>
-                      {g.running.length > 0 && <span>· {g.running.length} building</span>}
+                      <span><CountUp value={deliveredCount} /> live</span>
+                      {pc.agentsCount > 0 && <span>· {agentsLabel(pc.agentsCount)}</span>}
                     </span>
                   </button>
                 )
@@ -578,7 +600,6 @@ export function World({
             )}
           </section>
         </div>
-
       </div>
     </div>
   )

@@ -11,7 +11,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react"
 import type { Finding, Project, Quest, Run, Shot, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
-import { triggerMoment } from "../effects/stage.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { Markdown } from "../markdown.tsx"
 import { agentHref, type PlaceFn, type PlaceScope } from "../places.ts"
@@ -29,6 +28,7 @@ import {
   type QuestState as SigilQuestState,
   type SubjectId,
 } from "./sigil/quest.ts"
+import { Icon } from "../icons.tsx"
 import { judge, type JudgeState } from "./sigil/world.ts"
 import type { Tone } from "./types.ts"
 
@@ -247,20 +247,9 @@ export function shouldShowJudgeFight(q: Quest): boolean {
   return false
 }
 
-/** Forged red-with-stitch SVG glyph used for repairs (never gold). */
+/** Forged repair icon from the shared icon set (never gold). */
 export function StitchMark({ size = 14, className }: { size?: number; className?: string }) {
-  return (
-    <svg
-      className={`jf-stitch-icon${className ? ` ${className}` : ""}`}
-      width={size}
-      height={size}
-      viewBox="0 0 18 18"
-      aria-hidden="true"
-    >
-      <path d="M3 15L15 3" stroke="var(--blood-bright)" strokeWidth="2.1" strokeLinecap="square" />
-      <path d="M5 7L11 13 M7.8 4.2L13.8 10.2 M4.2 10.2L7.8 13.8" stroke="var(--silver-bright)" strokeWidth="1.5" strokeLinecap="square" />
-    </svg>
-  )
+  return <Icon name="repair" size={size} className={`jf-stitch-icon${className ? ` ${className}` : ""}`} />
 }
 
 function RunElapsed({ run, now }: { run: Run; now?: number }) {
@@ -909,58 +898,6 @@ export const JudgeFight = memo(function JudgeFight({
       setProofOpen(true)
     }
   }, [flashed])
-
-  // Real-event moments & sounds: round begins, round ends (back or passed), wound opens/heals, goes live
-  const prevRef = useRef<{
-    id: string
-    openCount: number
-    healedCount: number
-    backCount: number
-    passed: boolean
-    live: boolean
-    judging: boolean
-  } | null>(null)
-
-  useEffect(() => {
-    const cur = {
-      id: q.id,
-      openCount: openMust.length,
-      healedCount: healedMust.length,
-      backCount,
-      passed,
-      live: q.state === "delivered",
-      judging,
-    }
-    const prev = prevRef.current
-    prevRef.current = cur
-    if (!prev || prev.id !== cur.id) return
-
-    if (cur.live && !prev.live) {
-      triggerMoment({ name: "live", questId: q.id, questN: q.n, questTitle: q.title })
-    } else if (cur.passed && !prev.passed) {
-      triggerMoment({ name: "passed", questId: q.id, questN: q.n, questTitle: q.title })
-    } else if (cur.backCount > prev.backCount) {
-      triggerMoment({ name: "back", questId: q.id, questN: q.n, questTitle: q.title })
-    } else if (cur.judging && !prev.judging) {
-      triggerMoment({ name: "judge", questId: q.id, questN: q.n, questTitle: q.title })
-    } else if (cur.healedCount > prev.healedCount) {
-      triggerMoment({
-        name: "healed",
-        questId: q.id,
-        questN: q.n,
-        questTitle: q.title,
-        count: cur.healedCount - prev.healedCount,
-      })
-    } else if (cur.openCount > prev.openCount) {
-      triggerMoment({
-        name: "wound",
-        questId: q.id,
-        questN: q.n,
-        questTitle: q.title,
-        count: cur.openCount - prev.openCount,
-      })
-    }
-  }, [q.id, q.n, q.title, q.state, openMust.length, healedMust.length, backCount, passed, judging])
 
   if (!shouldShowJudgeFight(q)) return null
 

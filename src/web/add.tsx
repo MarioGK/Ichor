@@ -891,7 +891,8 @@ export function AddWorkspace() {
     )}
 
     <details className="add-more">
-      <summary>
+      <summary className="fold-sum">
+        <Icon name="down" size={14} />
         <span className="add-more-title">More choices</span>
         <span className="add-more-summary">{moreSummary}</span>
       </summary>

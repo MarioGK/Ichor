@@ -3,10 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { Account, Row, State } from "../../github-app.ts"
 import { Button } from "./kit.tsx"
 import "./github.css"
+import { Icon as MarkIcon } from "../icons.tsx"
 
 /** A yes and a no are told by shape and word, not by colour. */
 const Mark = ({ ok }: { ok: boolean }) =>
-  <svg className="gh-mark" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d={ok ? "M4 10.5l4 4 8-9" : "M10 4v7.5M10 14.5v1.5"} /></svg>
+  <MarkIcon name={ok ? "check" : "alert"} size={18} className="gh-mark" />
 
 const Works = ({ ok, unknown }: { ok: boolean; unknown?: boolean }) => <small className="gh-state">{ok ? "Works" : unknown ? "Not known right now" : "Not yet"}</small>
 
