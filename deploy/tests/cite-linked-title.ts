@@ -1,5 +1,6 @@
 import type { DraftCite } from "../../src/web/outbox.ts"
 import { eq, need } from "../cite-helpers.ts"
+import { tapVisible } from "../cite-touch.ts"
 import { byKey, project } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type BrowserPage } from "../page.ts"
 
@@ -23,8 +24,6 @@ async function openChat(page: BrowserPage) {
   for (const q of cases) {
     await page.waitFor(`document.querySelector('${link(q)} .gchat-qtitle-text')`, q.kind)
   }
-  // usePageGlide translates the whole chat after navigation, including the measured glyphs.
-  await page.waitFor('document.querySelector(".app > main.gchat")?.getAnimations().length === 0', "chat slide finished")
   await page.eval("document.fonts.ready.then(() => true)")
   // Returning from a quest slides chat horizontally, moving both drag endpoints.
   await page.waitFor('document.querySelector(".app > main")?.getAnimations().length === 0', "chat slide finished")
@@ -92,7 +91,7 @@ async function opened(page: BrowserPage, q: Case, action: string) {
   console.log(action, await page.eval("location.pathname"))
 }
 
-async function exercise(page: BrowserPage) {
+async function exerciseDesktop(page: BrowserPage) {
   await openChat(page)
   await page.eval(`document.addEventListener("dragstart", () => document.body.dataset.dragged = "yes", { once: true })`)
   for (const q of cases) await cite(page, q)
@@ -114,14 +113,6 @@ async function exercise(page: BrowserPage) {
     await opened(page, q, "Enter after selection")
     await openChat(page)
   }
-  for (const [i, width] of [360, 390].entries()) {
-    const q = cases[i]!
-    await page.setViewport({ width, height: 844, mobile: true })
-    const { x, y } = await measure(page, q)
-    await page.touchTap(x, y)
-    await opened(page, q, `tap at ${width}px`)
-    await openChat(page)
-  }
 }
 
 const at = Date.now() - 60_000
@@ -139,13 +130,24 @@ const ichor = await startIchor({ docs: [
 try {
   const browser = await startBrowser({ chromeBin })
   try {
-    const page = await browser.newPage({ width: 1440, height: 900, mobile: false, isolated: true })
-    try {
-      await page.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
-      await page.waitFor('document.querySelector(".mn-scroll .mn-row")', "owner ready")
-      await exercise(page)
-    } finally {
-      await page.close()
+    // Start each phone at its native width, without the desktop selection and draft tray.
+    for (const width of [1440, 360, 390]) {
+      const mobile = width !== 1440
+      const page = await browser.newPage({ width, height: mobile ? 844 : 900, mobile, isolated: true })
+      try {
+        await page.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
+        await page.waitFor('document.querySelector(".mn-scroll .mn-row")', "owner ready")
+        if (!mobile) {
+          await exerciseDesktop(page)
+          continue
+        }
+        const q = width === 360 ? card : row
+        await openChat(page)
+        await tapVisible(page, `${link(q)} .gchat-qtitle-text`, `tap ${q.kind} at ${width}px`)
+        await opened(page, q, `tap at ${width}px`)
+      } finally {
+        await page.close()
+      }
     }
   } finally {
     await browser.close()
