@@ -39,7 +39,7 @@ export function ownerOnlyMessage(m: Message): boolean {
 type SharedText = Pick<Quest, "title" | "goal" | "wish" | "words" | "notes" | "better" | "events">
 let projected = new WeakMap<Quest, SharedText>()
 let targets: Map<string, Set<string>> | undefined
-let numbers: Map<number, Quest> | undefined
+let numbers: Map<string, Quest | null> | undefined
 const copied = new Map<string, RegExp | undefined>()
 
 export function clearPrivacyCache(kind: "message" | "quest") {
@@ -50,9 +50,14 @@ export function clearPrivacyCache(kind: "message" | "quest") {
 }
 
 function parent(q: Quest, n: string) {
-  numbers ??= new Map(all("quest").map(o => [o.n, o]))
-  const other = numbers.get(Number(n))
-  return other?.project === q.project ? other : undefined
+  if (!numbers) {
+    numbers = new Map()
+    for (const o of all("quest")) {
+      const key = o.project + ":" + o.n
+      numbers.set(key, numbers.has(key) ? null : o)
+    }
+  }
+  return numbers.get(q.project + ":" + Number(n)) ?? undefined
 }
 
 // Older steers recorded the link on the message alone.

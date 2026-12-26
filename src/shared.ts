@@ -1,6 +1,7 @@
 /** The chat of each God, shared by all who belong to it: what each of them sees, who is here, who writes, and the live connection. */
 // The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a member's token could
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
+import { localOutcomes } from "./conversation-target.ts"
 import { belongs, myGod } from "./access.ts"
 import { agentsOfQuest, turnsOfProject } from "./agents.ts"
 import type { Me } from "./auth.ts"
@@ -18,7 +19,6 @@ import { matchesProof } from "./proof-passages.ts"
 import { matchesTimeline } from "./quest-timeline.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
-import { isStateLine } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import { kinds } from "./schema.ts"
 import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, Message, Quest, ReplyRef, Task, User } from "./types.ts"
@@ -243,8 +243,8 @@ export function resolveTarget(me: Me, input: ReplyInput, project: string, badErr
   if (input.message !== undefined) {
     const m = get("message", input.message)
     const visible = m && !m.wake && m.project === project ? (s ? partOf(s, "message", m) as Message | undefined : m) : undefined
-    if (!m || !visible) throw new Error(badError)
-    const q = isStateLine(m) && m.quest ? get("quest", m.quest) : undefined
+    if (!m || !visible || input.quest !== undefined || !localOutcomes(m)) throw new Error(badError)
+    const q = m.quest && !m.became?.also?.length ? get("quest", m.quest) : undefined
     return { kind: "message", message: m, visible, questId: q?.project === project ? q.id : undefined, project: m.project, from: m.from, by: m.by }
   }
   const q = get("quest", input.quest!)
@@ -264,7 +264,7 @@ export function resolveReply(me: Me, input: ReplyInput | undefined, project: str
       project: t.project,
       from: t.from,
       ...(t.by && { by: t.by }),
-      text: snippet(t.message.text),
+      text: snippet(t.visible.text),
       ...(t.message.media?.length && { files: t.message.media.length }),
     }
   }

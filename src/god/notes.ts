@@ -1,5 +1,6 @@
 import { applySettledCorrection, hideSecretReply } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
+import { validSource } from "./targets.ts"
 import { directStatus } from "../direct-status.ts"
 import { freshNote } from "../fresh-notes.ts"
 import { wakeEngine } from "../hear.ts"
@@ -12,7 +13,7 @@ import { hide } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
 import { dropQuestCase, fallbackAsk, isWakeActive } from "../stuck.ts"
 import * as t3 from "../t3.ts"
-import type { Cite, Fresh, Message, Project, Quest, ReplyRef, Run, Went } from "../types.ts"
+import type { Cite, Fresh, Message, Project, ReplyRef, Run, Went } from "../types.ts"
 import {
   aboutQuestOf,
   aboutTiming,
@@ -165,6 +166,7 @@ export function startFresh(x: { project: string; after: string; drop?: string[];
 
 export function wish(p: Project, m: { id?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; about?: string; hops?: number; back?: boolean; habit?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
   const old = m.id ? get("message", m.id) : undefined
+  if (old && old.project !== p.id) throw new Error("That message is not here.")
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   const hidden = hideSecretReply(p.id, m.text, m.re?.message)
@@ -178,7 +180,7 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about)
   const note = { id, from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
   const saved = directStatus(p, note) ?? save("message", note)
-  if (saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
+  if (saved.note === "open" && saved.re?.message?.startsWith("settled-") && validSource(p, saved)) {
     applySettledCorrection(p, [saved], close)
     return get("message", saved.id) ?? saved
   }
@@ -186,17 +188,22 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   return saved
 }
 
+// A crash can leave several campaign parts saved before the note closes.
+function closeLinked(m: Note) {
+  const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
+  if (!first) return false
+  close(m, "quest", first, undefined, undefined, rest)
+  return true
+}
+
 /** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
 export function fallbackAbout(p: Project, m: Note): boolean {
   const cur = get("message", m.id) as Note | undefined
   if (!cur || cur.note !== "open" || !cur.about || cur.wake) return false
   if (project(p.id)?.archived) return false
+  if (!validSource(p, cur)) return false
   if (consumeDeletion(p, cur)) return true
-  const existing = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(cur.id))
-  if (existing) {
-    close(cur, "quest", existing)
-    return true
-  }
+  if (closeLinked(cur)) return true
   const q = aboutQuestOf(p, cur)
   if (!q) return false
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
@@ -211,11 +218,12 @@ export function settleNotes(p: Project) {
   const now = Date.now()
   const currentOpen = openNotes(p)
   // Unrelated pending guest messages are not part of an authenticated correction.
-  for (const m of currentOpen) if (m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
+  for (const m of currentOpen) if (m.re?.message?.startsWith("settled-") && validSource(p, m)) applySettledCorrection(p, [m], close)
   for (const m of openNotes(p)) {
     if (m.wake) {
       if (!isWakeActive(m)) {
         const q = get("quest", m.wake.quest)
+        if (q && q.project !== p.id) continue
         const why = q && q.state !== "stuck" && q.help?.case ? "The step already moved on" : "Quest is no longer stuck"
         close(m, "dropped", q, why)
         if (q && q.state !== "stuck" && q.help?.case && q.help.n === m.wake.n) dropQuestCase(q, why)
@@ -229,8 +237,8 @@ export function settleNotes(p: Project) {
         continue
       }
     }
-    const q = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(m.id))
-    if (q) { close(m, "quest", q); continue }
+    if (!validSource(p, m)) continue
+    if (closeLinked(m)) continue
     if (m.about && !heldTranscript(m) && ((m.missed ?? 0) >= MISSES || now - m.at >= aboutTiming.waitMs)) {
       fallbackAbout(p, m)
     }
@@ -241,7 +249,7 @@ export function miss(p: Project, notes: Note[], why: string) {
   const cleanWhy = scrubEngineText(why)
   for (const m of notes) {
     const now = get("message", m.id) as Note | undefined
-    if (now?.note !== "open") continue
+    if (now?.project !== p.id || now.note !== "open") continue
     const missed = (now.missed ?? 0) + 1
     if (!now.wake && missed >= MISSES && now.about && fallbackAbout(p, now)) continue
     save("message", { ...now, missed, state: missed >= MISSES ? "failed" : undefined })

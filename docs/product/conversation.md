@@ -18,6 +18,8 @@ Every God text reply opens expanded by default—short, long, streamed, complete
 
 In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. The first unseen entry is marked for each reader across devices. Use **To the end** to skip a long backlog. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
 
+A number such as Q1 means the one matching quest in this workspace. Replies and citations keep their original links, including when two workspaces both have a Q1. If the source is missing, belongs elsewhere or conflicts with the requested quest, open the intended quest and send a fresh message there. A retry uses the saved result of an earlier action. See [reference checks](../../src/god/targets.ts) and [two workspaces and restart](../../deploy/tests/conversation-project.ts).
+
 ## One wish, one place to follow it
 
 | Say this after asking for a larger search button | Expected result |
@@ -34,7 +36,7 @@ If clarification fails or answers only another note, the held request stays open
 
 Ask the God in the workspace conversation to change a wish. A further request can improve its quest or open a linked follow-up. To remove a quest permanently from History, the owner can send **Delete quest 3** using the intended number, or reply **Delete it** directly to a current question such as “Delete quest 3 or keep it as a cancelled record?”
 
-The God checks the owner’s original message or matching confirmation and acts only on one unambiguous quest in an active workspace. A member’s request, quoted text, agent instructions or a generic answer to another question never authorizes deletion. If the target is unclear or the confirmation is stale, the quest stays intact. Send the exact number in a new message.
+The God checks the owner’s original message or matching confirmation and acts only on one unambiguous quest in an active workspace. A member’s request, quoted text, agent instructions or a generic answer to another question never authorizes deletion. A confirmation applies only to the original question and quest in that workspace. If the target is unclear or the confirmation is stale, the quest stays intact. Send the exact number in a new message.
 
 On a quest question, **Reject and delete this quest** explicitly requests permanent removal. [Reject quest](quests.md) alone keeps a recoverable stopped record. Ichor handles the deletion request once and does not also create a new quest, plan an improvement, restart planning or retry the old work. Check the God’s reply for the result or the reason for refusal. If another quest depends on this one, resolve that dependency before asking again. See [permanent deletion](quests.md#delete-a-quest-permanently), [God deletion handling](../../src/god/delete-quest.ts) and its [request checks](../../deploy/tests/god-delete-quest.ts).
 

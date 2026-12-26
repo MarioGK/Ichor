@@ -1,3 +1,5 @@
+import { localNumber } from "../conversation-target.ts"
+import { mentioned, validSource, validTurn } from "./targets.ts"
 import { parseAnswers } from "../decide.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "../habits.ts"
 import * as home from "../home.ts"
@@ -224,12 +226,19 @@ export function applyStep(
   now = todoClock.now(),
 ): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
-  const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
-  const original = allTurnNotes.length ? allTurnNotes : notes
+  const original = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  const reject = () => {
+    const left = original.filter(m => m.project === p.id && m.note === "open")
+    return { left, turn, nextNotes: left, newlySaved: false, unhandled: true }
+  }
+  if (!original.length || !validTurn(p, turn) || original.some(m => !validSource(p, m))
+    || notes.some(m => m.project !== p.id || !turn.notes.includes(m.id))) return reject()
+  notes = notes.map(m => original.find(o => o.id === m.id)!)
   const consumed = new Set<string>()
   // Match the whole reference. A foreign ID can end in a valid turn tag.
   // Only a unique tag printed beside a note can substitute for its full ID.
   const uniqueNote = (id: string, answer = false) => {
+    if (get("message", id) && !turn.notes.includes(id)) return undefined
     const matches = original.filter(m => id === m.id || id === tag(m.id) || (answer && id === `[${tag(m.id)}]`))
     return matches.length === 1 && !consumed.has(matches[0]!.id) ? matches[0] : undefined
   }
@@ -286,7 +295,7 @@ export function applyStep(
       a = pickupAnswer(p, wake, turn, a, noteOf, previousQuestion)
     }
   }
-  const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
+  const byNumber = (n: number) => localNumber(p.id, n)
   const reQuestOf = (m: Note) => {
     if (m.re?.quest) {
       const q = get("quest", m.re.quest)
@@ -321,12 +330,46 @@ export function applyStep(
     const m = kind === "answer" ? uniqueNote(x.id, true) : noteOf(x.id)
     if (!m) return []
     let qn = Number(x.quest)
-    if (kind === "steer" && !byNumber(qn)) {
-      const rq = reQuestOf(m) ?? citeQuestOf(m)
+    if (kind === "steer" && (x.quest === undefined || qn === 0)) {
+      const typed = mentioned(m.text)
+      const rq = reQuestOf(m) ?? citeQuestOf(m) ?? (typed.length === 1 ? byNumber(typed[0]!) : undefined)
       if (rq) { qn = rq.n; fallbackQuests.add(rq.n) }
     }
     return [{ m, kind, quest: qn, why: clean(x.why, 300) }]
   })
+  // Zero is the historical "use my reply" marker. A supplied number or
+  // source ID that fails lookup must never trigger an implicit add instead.
+  const targetFits = (m: Note, n: number) => {
+    const direct = reQuestOf(m)
+    const cited = citeQuestOf(m)
+    const numbers = m.todo || m.habit || otherGodNote(m) ? [] : mentioned(m.text)
+    if (numbers.some(num => !byNumber(num))) return false
+    if (numbers.length && !numbers.includes(n)) return false
+    if (direct && direct.n !== n) return false
+    if (m.note === "open" && m.quest && byNumber(n)?.id !== m.quest) return false
+    if (cited && cited.n !== n) return false
+    return true
+  }
+  const actions = list(a.steer, 20)
+  for (const s of said) {
+    if (s.kind !== "steer" && s.kind !== "same" && s.kind !== "quest") continue
+    const explicit = reQuestOf(s.m) || citeQuestOf(s.m) || (!s.m.todo && !s.m.habit && !otherGodNote(s.m) && mentioned(s.m.text).length)
+    if (s.kind === "quest" && !(s.quest > 0)) continue
+    // With no source target, an unmatched model suggestion is still an
+    // ordinary wish. Duplicate local numbers are never a usable suggestion.
+    if (s.kind !== "steer" && !explicit && !all("quest").some(q => q.project === p.id && q.n === s.quest)) continue
+    if (!byNumber(s.quest) || !targetFits(s.m, s.quest)) return reject()
+    if (s.kind === "steer" && actions.length && !actions.some(x =>
+      (x?.note === undefined || noteOf(x.note) === s.m) && (Number(x?.quest) === s.quest || !Number(x?.quest)))) return reject()
+  }
+  for (const action of actions) {
+    const source = action?.note === undefined ? undefined : noteOf(action.note)
+    if (action?.note !== undefined && !source) return reject()
+    const n = Number(action?.quest)
+    const bound = source ? [source] : notePool
+    if (n > 0 && bound.length === 1 && !targetFits(bound[0]!, n)) return reject()
+    if (action?.quest !== undefined && n !== 0 && !byNumber(n) && said.some(s => s.kind === "steer" && bound.includes(s.m))) return reject()
+  }
   const wanted = list(a.quests, 25)
   const answerEntries = parseAnswers(a.answer)
   const readTargets = parseReadTargets(a.read)
@@ -520,7 +563,7 @@ export function applyStep(
   // Decision notices can also close notes as answers. Only collect the notes answered by this reply.
   const answered: Note[] = []
   const answerNote = (m: Note) => {
-    doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+    doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? citeQuestOf(m)?.id)
     if (m.from === "you" && !m.wake && !m.todo && !m.habit && !otherGodNote(m)) answered.push(m)
   }
   if (!saveStrippedReply) {

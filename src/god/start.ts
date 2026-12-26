@@ -1,3 +1,4 @@
+import { validSource, validTurn } from "./targets.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { canRun } from "../catalog.ts"
 import { clearGodWait, recordGodWait } from "../god-waits.ts"
@@ -110,7 +111,7 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
   const entries = Object.entries(p.turns ?? {}).sort((a, b) => a[1].started - b[1].started)
   for (const [lane, turn] of entries) {
     const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
-    if (!allNotes.length || allNotes.some(heldWake)) continue
+    if (!allNotes.length || !validTurn(p, turn) || allNotes.some(m => heldWake(m) || !validSource(p, m))) continue
     if ((turn.missed ?? 0) >= MISSES) continue
     const open = allNotes.filter(m => m.note === "open")
     if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
@@ -158,7 +159,7 @@ export async function starting(p: Kept, snapshot: Project) {
   if (project(p.id)?.archived) return
   settleNotes(p)
   const carried = nextCarried(project(p.id) ?? p)
-  const open = openNotes(p)
+  const open = openNotes(p).filter(m => validSource(p, m))
   let lane: string
   let notes: Note[]
   let allNotes: Note[]
@@ -213,7 +214,7 @@ export async function starting(p: Kept, snapshot: Project) {
     if (carriedTurn || !first.todo) return true
     if (cur.models.god !== p.models.god || get("todo", first.todo.id)?.pickup !== dueAtStart?.pickup) return false
     settleNotes(cur)
-    const next = nextFreshNote(cur, openNotes(cur))
+    const next = nextFreshNote(cur, openNotes(cur).filter(m => validSource(cur, m)))
     return !nextCarried(cur) && next?.id === first.id && next.todo?.id === first.todo.id
       && next.todo.why === first.todo.why && next.text === first.text
   }

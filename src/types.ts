@@ -185,7 +185,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; nearId?: string; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -203,8 +203,8 @@ export type PendingFollow = {
 }
 
 export type TurnDone = {
-  quests?: { n: number; title: string; notes: string[] }[]
-  steers?: { quest: number; do: string; text?: string; notes: string[] }[]
+  quests?: { n: number; questId?: string; title: string; notes: string[] }[]
+  steers?: { quest: number; questId?: string; resultId?: string; do: string; text?: string; notes: string[] }[]
   answers?: { quest: number; question: string; note: string }[]
   saved?: SavedFile[]
   /** Keys of saves already queued in this turn so repeated saves are not queued twice. */
