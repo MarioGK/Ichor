@@ -1,6 +1,7 @@
 import type { Quest } from "../../types.ts"
 import type { CountGroup } from "../counts.ts"
-import type { City } from "./cities.ts"
+import { cityWaits, type CityWait } from "./city-waits.ts"
+import type { City, WorldModel } from "./cities.ts"
 import { angelCopy, type AtlasPlaceDetail } from "./model.ts"
 
 export { cityPath } from "../routes.ts"
@@ -10,6 +11,7 @@ export type CityCard = {
   group: CountGroup
   status: string
   eta: string
+  waits?: readonly CityWait[]
 }
 
 const fallbackStatus = { you: "Needs you", run: "Running", wait: "Waiting", done: "Delivered" }
@@ -28,7 +30,9 @@ export function cityCards(
   modelById: Record<string, AtlasPlaceDetail>,
   questGroup: ReadonlyMap<string, CountGroup>,
   archived: boolean,
+  world?: WorldModel,
 ): CityCard[] {
+  const waits = world && cityWaits(city, world, questById)
   const cards: CityCard[] = []
   for (const id of city.quests) {
     const quest = questById.get(id)
@@ -39,7 +43,10 @@ export function cityCards(
     const detail = place?.kind === "quest" ? place : undefined
     const status = detail?.status.now || detail?.sub || fallbackStatus[group]
     const eta = group === "done" ? deliveryTime(quest) : detail?.eta?.text || "Too early to say"
-    cards.push({ quest, group, status: angelCopy(status), eta: angelCopy(eta) })
+    const card: CityCard = { quest, group, status: angelCopy(status), eta: angelCopy(eta) }
+    const blockers = waits?.get(id)
+    if (blockers) card.waits = blockers
+    cards.push(card)
   }
   return cards
 }
