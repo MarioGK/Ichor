@@ -376,6 +376,7 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits saved cl
 await scenario("DeepSeek routing leaves the fast lane when a diff edits release controls", async c => {
   await catalog()
   for (const [file, initial, edited] of [
+    ["src/web/promises.tsx", "export const thisOneFirst = () => tell('first')\n", "export const thisOneFirst = () => tell('push')\n"],
     ["src/web/game/chat.tsx", "export const changeAction = 'change'\n", "export const changeAction = 'push'\n"],
     ["src/web/game/golive.tsx", "export const onChange = () => 'change'\n", "export const onChange = () => 'push'\n"],
     ["src/web/game/quest.tsx", "export const act = (k: string) => k\n", "export const act = () => 'push'\n"],
