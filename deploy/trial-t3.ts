@@ -118,7 +118,7 @@ const [cmd, sub] = args
 if (cmd === "project" && sub === "add") {
   const dir = args[2]!, title = flag("--title") ?? ""
   const list = readProjects()
-  if (list.some(p => p.dir === dir)) { console.error("ProjectAlreadyExists"); process.exit(1) }
+  if (list.some(p => p.dir === dir)) { console.error("ERROR  An active project already exists for '" + dir + "'."); process.exit(1) }
   const id = \`proj-\${crypto.randomUUID().slice(0, 8)}\`
   list.push({ id, dir, title })
   atomicWrite(projectsFile, list)
