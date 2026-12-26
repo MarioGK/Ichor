@@ -306,7 +306,7 @@ export function ModelPick({
       return [{ ...m, servers, levels: home.levels ?? m.levels, level: home.level ?? m.level,
         limit: limitFor(m.key, servers, settings?.limits, now) }]
     })
-    return { ...base, models }
+    return { ...base, models, servers: restrict ? base.servers.filter(s => s.id === GOD_HOME) : base.servers }
   }, [base, tier, settings?.limits, now])
   const allTasks = useAllTasks()
 
@@ -893,7 +893,7 @@ export function ModelPick({
       : (label(value, cat.models) || value)
 
   const downServers = cat.servers.filter(s => !s.ok)
-  const partialServers = cat.servers.filter(s => s.more > 0)
+  const partialServers = searching && visibleGroups.length ? [] : cat.servers.filter(s => s.more > 0)
   const showMaker = searching || effectiveRail === HOME
 
   let optionIdx = 0
@@ -1169,9 +1169,13 @@ export function ModelPick({
           {downServers.map(s => <p key={`down-${s.id}`} className="mp-note">
             Server {s.id} did not answer{s.why && !/did not answer/i.test(s.why) ? ` (${s.why.toLowerCase()})` : ""}.
           </p>)}
-          {partialServers.map(s => <p key={`more-${s.id}`} className="mp-note dim">
-            {s.id} left out {s.more} more {s.more === 1 ? "model" : "models"} — use “Another one” to type one.
-          </p>)}
+          {partialServers.length === 1 && <p className="mp-note dim">
+            {partialServers[0]!.id} left out {partialServers[0]!.more} more {partialServers[0]!.more === 1 ? "model" : "models"}.
+          </p>}
+          {partialServers.length > 1 && <details className="mp-partial">
+            <summary>{partialServers.length} servers sent partial lists</summary>
+            {partialServers.map(s => <p key={s.id}>{s.id} omitted {s.more} {s.more === 1 ? "model" : "models"}</p>)}
+          </details>}
         </div>}
       </div>
 
