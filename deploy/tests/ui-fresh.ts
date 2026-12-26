@@ -1,6 +1,6 @@
 /**
  * Regression tests for the fresh UI/UX pass:
- * 1. Phone tabbar shows current workspace "needs you" count on Quests and an elsewhere cue on Gods
+ * 1. Phone tabbar counts waiting items once on Inbox for the owner (no duplicate badges on Gods or Quests)
  * 2. Quest page in "asking" state shows the open Plan right after the hero, before Tasks
  * 3. Touch targets are >= 44px across key pages on a 390px phone with zero horizontal overflow
  * 4. WCAG AA contrast (>= 4.5:1) on disabled primary buttons, turned-off routines, archived Leaders and disabled tabs (dark & light)
@@ -253,36 +253,34 @@ try {
   await cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
   await waitFor(`document.querySelector(".tabbar")`, "app shell loaded")
 
-  // --- Test A: Phone tabbar per-workspace Map/Quests badge & Gods elsewhere indicator ---
+  // --- Test A: Phone tabbar counts waiting items once on Inbox for the owner ---
   {
-    const tabState = () => evalPage<{ badge: string | null; godsElsewhere: boolean }>(`(() => {
+    const tabState = () => evalPage<{ badge: string | null; godsElsewhere: boolean; inbox: string | null }>(`(() => {
       const btns = [...document.querySelectorAll(".tabbar button")];
       const badgeBtn = btns.find(b => /^Quests/i.test((b.textContent || "").trim()));
+      const inboxBtn = btns.find(b => /^Inbox/i.test((b.textContent || "").trim()));
       return {
         badge: badgeBtn?.querySelector('[data-tone="you"]')?.textContent ?? null,
         godsElsewhere: Boolean(btns[0]?.querySelector('[data-tone="you"]')),
+        inbox: inboxBtn?.querySelector('[data-tone="you"]')?.textContent ?? null,
       };
     })()`)
 
-    // In Cinder Notes (0 quests needing you, while Lantern has 2 and Design Review has 1 -> 3 total elsewhere)
+    // Owner has 3 total across Lantern (2) + Design Review (1) + Cinder Notes (0), shown once on Inbox.
     await evalPage(`location.hash = "#w/cinder"`)
     await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Cinder Notes"`, "Cinder atlas")
     const cinderTab = await tabState()
-    need(cinderTab.badge === null, `Cinder Notes (0 quests) must show no badge on Quests tab, got ${JSON.stringify(cinderTab.badge)}`)
-    need(cinderTab.godsElsewhere, `Cinder Notes must show an elsewhere indicator on Gods tab when Lantern needs you`)
+    need(cinderTab.badge === null && !cinderTab.godsElsewhere && cinderTab.inbox === "3", `Cinder Notes owner tabbar must count 3 once on Inbox, got ${JSON.stringify(cinderTab)}`)
 
-    // In Design Review (1 quest needing you here, 2 in Lantern elsewhere)
     await evalPage(`location.hash = "#w/design/chat"`)
     await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Design Review"`, "Design Review chat")
     const designTab = await tabState()
-    need(designTab.badge === "1", `Design Review must show 1 on Quests tab, got ${JSON.stringify(designTab.badge)}`)
-    need(designTab.godsElsewhere, `Design Review must show an elsewhere indicator on Gods tab when Lantern needs you`)
+    need(designTab.badge === null && !designTab.godsElsewhere && designTab.inbox === "3", `Design Review owner tabbar must count 3 once on Inbox, got ${JSON.stringify(designTab)}`)
 
-    // In Lantern (2 quests needing you)
     await evalPage(`location.hash = "#w/lantern"`)
     await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Lantern"`, "Lantern atlas")
     const lanternTab = await tabState()
-    need(lanternTab.badge === "2", `Lantern must show 2 on Quests tab, got ${JSON.stringify(lanternTab.badge)}`)
+    need(lanternTab.badge === null && !lanternTab.godsElsewhere && lanternTab.inbox === "3", `Lantern owner tabbar must count 3 once on Inbox, got ${JSON.stringify(lanternTab)}`)
   }
 
   // --- Test B: Touch targets >= 44px & zero horizontal overflow at 390px ---

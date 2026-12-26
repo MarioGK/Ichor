@@ -649,9 +649,12 @@ try {
     })()`)
     need(menuMark.present && (menuMark.mark === "Failed" || menuMark.mark === "Waiting"), `Expected Schedules menu entry with Failed/Waiting mark, got ${JSON.stringify(menuMark)}`)
 
-    // Open care suggestion cards at top of page (rule + skill)
-    need(pageText.includes("Your words now") && pageText.includes("Would be removed") && pageText.includes("Keep my words"), "Open rule suggestion card missing expected fields/buttons")
-    need(pageText.includes("mobile-sweep") && pageText.includes("What it is for") && pageText.includes("Quest 12, Angel round 1") && pageText.includes("Add the skill"), "Open skill suggestion card missing expected fields/buttons")
+    // Open care suggestion cards at top of page (rule + skill).
+    // Kit buttons uppercase innerText via CSS, so read button labels from textContent.
+    const ruleBtnTexts = await browser.evalPage<string[]>(`[...document.querySelectorAll('.suggest-card[data-kind="rule"] button')].map(b => b.textContent?.trim() || "")`)
+    const skillBtnTexts = await browser.evalPage<string[]>(`[...document.querySelectorAll('.suggest-card[data-kind="skill"] button')].map(b => b.textContent?.trim() || "")`)
+    need(pageText.includes("Your words now") && pageText.includes("Would be removed") && ruleBtnTexts.includes("Keep my words"), "Open rule suggestion card missing expected fields/buttons")
+    need(pageText.includes("mobile-sweep") && pageText.includes("What it is for") && pageText.includes("Quest 12, Angel round 1") && skillBtnTexts.includes("Add the skill"), "Open skill suggestion card missing expected fields/buttons")
 
     // Built-in waiting notice shown immediately (unfolded) & skipped notice shown
     need(pageText.includes("Ichor: waits since 03:00, quest 12 is being built"), `Expected immediate wait notice, got:\n${pageText.slice(0, 1200)}`)

@@ -79,13 +79,15 @@ async function checkSize(page: PageHandle, width: number, height: number) {
   assert(small < full)
   const planted = await page.eval<{ height: number; faults: string[] }>(`(() => {
     const field = ${area}
-    // The phone editor normally distributes space with a zero flex basis.
+    // The phone editor normally distributes space with a zero flex basis and a viewport cap.
     field.style.flex = "none"
     field.style.height = "400px"
+    field.style.maxHeight = "none"
     field.scrollIntoView({block: "end"})
     const result = { height: field.getBoundingClientRect().height, faults: ${audit} }
     field.style.removeProperty("height")
     field.style.removeProperty("flex")
+    field.style.removeProperty("max-height")
     return result
   })()`)
   console.log(width, "planted", planted)
