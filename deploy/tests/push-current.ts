@@ -197,6 +197,27 @@ try {
   assert.deepEqual(replies(), [])
   await close(member, question.tag)
 
+  now += 24 * hour
+  const servers = ask("servers", "ann", "Which server?", ["Use 10.0.0.1", "Use 10.0.0.2"])
+  await silent()
+  const privateChoice = await alert(member, now + 120_000)
+  assert.equal(privateChoice.actions, undefined)
+  assert.ok(privateChoice.url.endsWith("/chat/servers"))
+  // Replay the action an older notification issued for the redacted label.
+  const redacted = auth.sha(JSON.stringify(["ask:servers", "Use (a server)"])).slice(0, 20)
+  assert.equal(await tap(member, privateChoice, redacted), false)
+  assert.deepEqual(replies(), [])
+  store.remove("message", servers.id)
+  await close(member, privateChoice.tag)
+
+  now += 24 * hour
+  const mixed = ask("mixed", "ann", "Which server?", ["Use 10.0.0.1", "Wait for another server"])
+  await silent()
+  const remaining = await alert(member, now + 120_000)
+  assert.deepEqual(remaining.actions?.map(a => a.title), ["Wait for another server"])
+  store.remove("message", mixed.id)
+  await close(member, remaining.tag)
+
   const keep = "Keep the old database"
   const use = "Use  the new database"
   for (const [index, answers] of [

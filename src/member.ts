@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
+import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -259,7 +260,14 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
       if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
-      return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
+      const visible = m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
+      if (!Array.isArray(visible.answers)) return visible
+      // A privacy replacement is display text, never a reply the God named.
+      const named = quickAnswers(m.answers)
+      const answers = visible.answers.filter((a, i) => a === m.answers?.[i] && named.includes(a))
+      if (answers.length === visible.answers.length) return visible
+      const result: Message = { ...visible, answers: answers.length ? answers : undefined }
+      return result
     }
     // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
     case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return
