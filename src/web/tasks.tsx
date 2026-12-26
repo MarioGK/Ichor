@@ -7,6 +7,7 @@ import { Markdown } from "./markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { taskModel } from "./promises.tsx"
 import { TaskProofLine } from "./proof.tsx"
+import { TaskRule } from "./teach/why.tsx"
 import { Icon, span, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon } from "./way.tsx"
 
@@ -279,6 +280,8 @@ function TaskRow({
             <span className="qp-kicker">Done means</span>
             <Markdown text={t.done_means} place={place} />
           </div>}
+
+          <TaskRule t={t} />
 
           <dl className="task-raw-facts">
             {t.tries > 0 && <div><dt>Tries</dt><dd>{t.tries}</dd></div>}

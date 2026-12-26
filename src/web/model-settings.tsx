@@ -1,15 +1,15 @@
-/** Workspace "Models" settings section: ready sets with preview, five tiers, reorderable allowed chips, example routing text, and limit fallback. */
+/** Workspace "Models" settings section: ready sets with preview, five tiers, reorderable allowed chips, limit fallback, and Teach link. */
 import { useMemo, useState } from "react"
 import type { ModelStats } from "../model-history.ts"
-import { changes, example, missing, sets, type SetId } from "../model-sets.ts"
+import { changes, sets, type SetId } from "../model-sets.ts"
 import { isThere, label, splitModel } from "../model-words.ts"
-import { hide } from "../secret.ts"
 import type { Project, Tier } from "../types.ts"
 import { isOwner } from "../rights.ts"
 import { change, useLive } from "./live.ts"
-import { joinWords, ModelPick, useModels, type ModelsHook } from "./models.tsx"
-import { Any, Choice, Own, Section, Text } from "./settings/row.tsx"
+import { ModelPick, useModels, type ModelsHook } from "./models.tsx"
+import { Any, Choice, Own, Section } from "./settings/row.tsx"
 import { items } from "./settings/tab.ts"
+import { TeachLink } from "./teach/link.tsx"
 import { Icon } from "./ui.tsx"
 
 export const MODEL_ITEMS = items({
@@ -20,7 +20,6 @@ export const MODEL_ITEMS = items({
   judge: { name: "The Angel", what: "Tries to break what was built, before it goes live.", help: "Another maker than that of the party sees other faults.", words: "model ai check test" },
   helper: { name: "The helpers", what: "Do small jobs on the side.", help: "A quick and cheap one is enough.", words: "model ai small" },
   fallback: { name: "When a model has reached its limit", what: "Go on with another one, or wait for the owner.", help: "The allowed models follow in their order. If none is allowed, one of another role is borrowed, so that the work never stands still.", words: "quota limit replace switch fallback" },
-  routing: { name: "Which model for what", what: "The God and the Leaders read this. Only allowed models are used.", help: "In your own words, such as: Opus plans, Haiku writes small tests.", words: "rules instructions choose routing", who: "owner" },
 })
 const TIERS: readonly [Tier, string][] = [["god", "God"], ["leader", "Leader"], ["party", "Party"], ["judge", "Angel"], ["helper", "Helpers"]]
 
@@ -49,12 +48,6 @@ export function ModelSettings({
   const owner = isOwner(useLive().me)
   const cat = catalog ?? fetched
   const [previewId, setPreviewId] = useState<SetId | undefined>()
-  const [confirmReplace, setConfirmReplace] = useState(false)
-  const [allowTiers, setAllowTiers] = useState<{ party: boolean; judge: boolean; helper: boolean }>({
-    party: true,
-    judge: false,
-    helper: false,
-  })
   const [dupNote, setDupNote] = useState<Partial<Record<Tier, string>>>({})
 
   const [why, setWhy] = useState("")
@@ -127,65 +120,6 @@ export function ModelSettings({
     next.splice(to, 0, item)
     setTierAllowed(tier, next)
   }
-
-  const routingText = p.routing ?? ""
-  const exampleText = useMemo(() => example(cat.models), [cat.models])
-
-  const putExample = () => {
-    if (routingText.trim()) {
-      setConfirmReplace(true)
-      return
-    }
-    void send({ routing: exampleText })
-  }
-
-  const confirmPutExample = () => {
-    void send({ routing: exampleText })
-    setConfirmReplace(false)
-  }
-
-  // Compare routing text against the Party's models (main + allowed).
-  const partyModels = useMemo(
-    () => [p.models.party, ...(p.allowed?.party ?? [])].filter((x): x is string => !!x),
-    [p.models.party, p.allowed?.party],
-  )
-  const missingSpecs = useMemo(
-    () => missing(routingText, cat.models, partyModels),
-    [routingText, cat.models, partyModels],
-  )
-  const missingNames = useMemo(
-    () => missingSpecs.map(spec => {
-      const k = splitModel(spec).key
-      return cat.models.find(m => m.key === k)?.name || label(k, cat.models) || k
-    }),
-    [missingSpecs, cat.models],
-  )
-
-  const allowMissing = () => {
-    if (!missingSpecs.length) return
-    const chosenTiers: Tier[] = []
-    if (allowTiers.party) chosenTiers.push("party")
-    if (allowTiers.judge) chosenTiers.push("judge")
-    if (allowTiers.helper) chosenTiers.push("helper")
-    if (!chosenTiers.length) return
-
-    const nextAllowed: Partial<Record<Tier, string[]>> = {}
-    for (const tier of chosenTiers) {
-      const cur = [...(p.allowed?.[tier] ?? [])]
-      const haveKeys = new Set([p.models[tier], ...cur].filter(Boolean).map(x => splitModel(x).key))
-      for (const spec of missingSpecs) {
-        const key = splitModel(spec).key
-        if (!haveKeys.has(key) && cur.length < MAX_ALLOWED) {
-          cur.push(spec)
-          haveKeys.add(key)
-        }
-      }
-      nextAllowed[tier] = cur
-    }
-    void send({ allowed: nextAllowed })
-  }
-
-  const anyTierTicked = allowTiers.party || allowTiers.judge || allowTiers.helper
 
   const tierRow = ([tier, name]: readonly [Tier, string]) => {
       const allowed = p.allowed?.[tier] ?? []
@@ -321,60 +255,10 @@ export function ModelSettings({
 
     <Section title="When it gets tight">
       <Choice s={MODEL_ITEMS.fallback} value={p.fallback ?? "ask"} usual="ask" options={[["ask", owner ? "Ask me" : "Ask the owner"], ["auto", "Go on with another"]]} save={fallback => keep({ fallback })} />
-    {owner && <div className="ms-routing">
-      <Text s={MODEL_ITEMS.routing} value={routingText} lines={4} max={1000} placeholder="For example: Opus plans. Haiku writes small tests." save={routing => { setConfirmReplace(false); return keep({ routing: hide(routing) }) }}>
-      <div className="ms-routing-bar">
-        {confirmReplace ? (
-          <div className="notice ms-confirm" role="region" aria-label="Confirm replacing text">
-            <p>Replace your text with the example?</p>
-            <div className="orders">
-              <button type="button" className="go" onClick={confirmPutExample}>Replace</button>
-              <button type="button" className="quiet" onClick={() => setConfirmReplace(false)}>Cancel</button>
-            </div>
-          </div>
-        ) : (
-          <button type="button" onClick={putExample}>Put in the example</button>
-        )}
-      </div>
-
-      {missingSpecs.length > 0 && <div className="notice ms-missing" role="region" aria-label="Models named in your text">
-        <p>
-          Your text names {joinWords(missingNames)}, which {missingNames.length === 1 ? "is" : "are"} not allowed yet.
-        </p>
-        <div className="ms-missing-tiers">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={allowTiers.party}
-              onChange={e => setAllowTiers(prev => ({ ...prev, party: e.target.checked }))}
-            />
-            Party
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={allowTiers.judge}
-              onChange={e => setAllowTiers(prev => ({ ...prev, judge: e.target.checked }))}
-            />
-            Angel
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={allowTiers.helper}
-              onChange={e => setAllowTiers(prev => ({ ...prev, helper: e.target.checked }))}
-            />
-            Helpers
-          </label>
-        </div>
-        <div className="orders">
-          <button type="button" className="go" disabled={!anyTierTicked} onClick={allowMissing}>
-            {missingSpecs.length === 1 ? "Allow it" : "Allow them"}
-          </button>
-        </div>
+      {owner && <div className="ms-teach">
+        <p className="dim">Say which model does which work, with your own examples.</p>
+        <TeachLink project={p.id} />
       </div>}
-      </Text>
-    </div>}
     </Section>
   </div>
 }

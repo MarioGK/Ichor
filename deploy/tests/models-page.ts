@@ -36,6 +36,7 @@ import { modelHistory } from "../../src/model-history.ts"
 import { BALANCED } from "../../src/model-sets.ts"
 import type { Happened, Project, Quest, Settings, Task } from "../../src/types.ts"
 import { ModelSettings } from "../../src/web/model-settings.tsx"
+import { EarlierWords } from "../../src/web/settings/tabs/teach.tsx"
 import {
   formatServers,
   formatUntil,
@@ -361,11 +362,12 @@ const sampleList: ModelList = {
   const msHtml = renderToStaticMarkup(createElement(ModelSettings, { p: proj, catalog: mockCatalog, history: histStats }))
   need(["The God", "The Leader", "The party", "The Angel", "The helpers"].every(n => msHtml.includes(`<h3>${n}</h3>`)), "ModelSettings must name all five roles")
   need(msHtml.includes("Balanced") && msHtml.includes("Best") && msHtml.includes("Saving"), "ModelSettings must show 3 ready sets")
-  need(msHtml.includes("The God and the Leaders read this. Only allowed models are used."), "ModelSettings must show who reads routing text")
-  need(msHtml.includes("Put in the example"), "ModelSettings must show Put in the example button")
-  need(msHtml.includes("Your text names Gemini Neon, which is not allowed yet."), "ModelSettings must detect missing model from routing text")
   need(msHtml.includes("Move Claude Sonnet 5.6, medium earlier") && msHtml.includes("Move Claude Sonnet 5.6, medium later"), "ModelSettings must include reorder buttons on allowed chips")
   need(msHtml.includes("When a model has reached its limit"), "ModelSettings must keep fallback select")
+
+  const wordsHtml = renderToStaticMarkup(createElement(EarlierWords, { p: proj, catalog: mockCatalog }))
+  need(wordsHtml.includes("Your earlier words"), "Teach tab must show Your earlier words")
+  need(wordsHtml.includes("Your text names Gemini Neon, which is not allowed yet."), "Teach tab must detect missing model from routing text")
 }
 
 // --- 4. Live headless Chromium verification ---
@@ -890,34 +892,36 @@ async function runBrowserChecks(writeShots: boolean) {
     const chipCount = await cdp.eval<number>(`document.querySelectorAll(".ms-tier")[2].querySelectorAll(".ms-chip").length`)
     need(chipCount === 2, `Duplicate must not increase chip count, got ${chipCount}`)
 
-    // Test "Put in the example" on empty text -> fills immediately, triggers missing models notice!
-    await cdp.eval(`[...document.querySelectorAll(".ms-routing button")].find(b => b.textContent.includes("Put in the example")).click()`)
-    await waitFor(cdp, `document.querySelector(".ms-routing textarea").value.includes("Gemini Neon builds:")`, "Example text inserted")
-    await waitFor(cdp, `document.querySelector(".ms-missing")?.textContent?.includes("Gemini Neon")`, "Missing models notice shown")
+    // Missing-models notice moved to the Teach tab under "Your earlier words".
+    await cdp.eval(`location.hash = "w/w-forge/setup/teach"`)
+    await waitFor(cdp, `document.querySelector('[data-setting="words"] textarea')`, "Teach tab earlier words field")
+    await cdp.eval(`(() => {
+      const e = document.querySelector('[data-setting="words"] textarea');
+      e.focus();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(e, "Gemini Neon builds pages. Claude Sonnet tries them.");
+      e.dispatchEvent(new Event("input", { bubbles: true }));
+      e.blur();
+    })()`)
+    await waitFor(cdp, `document.querySelector(".ms-missing")?.textContent?.includes("Gemini Neon") && document.querySelector(".ms-missing")?.textContent?.includes("Claude Sonnet 5.6")`, "Missing models notice shown on Teach tab")
 
-    // Light mode screenshot 2 (desktop light): example text + missing models notice + Party/Judge/Helpers checkboxes!
-    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
-    await Bun.sleep(100)
     if (writeShots) {
-      await cdp.eval(`document.querySelector(".ms-routing").scrollIntoView({ block: "center" })`)
+      await cdp.eval(`document.querySelector(".ms-missing").scrollIntoView({ block: "center" })`)
       await Bun.sleep(100)
-      await cdp.shot(join(shotsDir, "models-desktop-light.png"))
+      await cdp.shot(join(shotsDir, "models-teach-missing.png"))
     }
 
-    // Putting in example when text exists asks before replacing!
-    await cdp.eval(`[...document.querySelectorAll(".ms-routing button")].find(b => b.textContent.includes("Put in the example")).click()`)
-    await waitFor(cdp, `document.querySelector(".ms-confirm")?.textContent?.includes("Replace your text with the example?")`, "Asks before replacing existing text")
-    await cdp.eval(`document.querySelector(".ms-confirm .quiet").click()`)
-    await waitFor(cdp, `!document.querySelector(".ms-confirm")`, "Cancel replace confirm")
-
-    // Tick Judge (Party already ticked) and click Allow -> adds Gemini Neon & Claude Sonnet 5.6, notice disappears!
+    // Tick Angel (Party already ticked) and click Allow -> adds Gemini Neon & Claude Sonnet 5.6, notice disappears!
     const partyPreChecked = await cdp.eval<boolean>(`document.querySelectorAll(".ms-missing-tiers input")[0].checked && !document.querySelectorAll(".ms-missing-tiers input")[1].checked`)
-    need(partyPreChecked, "Party must be checked beforehand and Judge unchecked")
-    await cdp.eval(`document.querySelectorAll(".ms-missing-tiers input")[1].click()`) // tick Judge
+    need(partyPreChecked, "Party must be checked beforehand and Angel unchecked")
+    await cdp.eval(`document.querySelectorAll(".ms-missing-tiers input")[1].click()`) // tick Angel
     await cdp.eval(`document.querySelector(".ms-missing .go").click()`)
     await waitFor(cdp, `!document.querySelector(".ms-missing")`, "Missing models notice clears after allowing")
+
+    // Return to Models tab and verify Gemini Neon & Claude Sonnet 5.6 were added to Party and Angel allowed.
+    await cdp.eval(`location.hash = "w/w-forge/setup/models"`)
+    await waitFor(cdp, `document.querySelector(".ms-section")`, "Models tab remounted")
     await waitFor(cdp, `document.querySelectorAll(".ms-tier")[2].textContent.includes("Gemini Neon")`, "Gemini Neon added to Party allowed")
-    await waitFor(cdp, `document.querySelectorAll(".ms-tier")[3].textContent.includes("2 more allowed")`, "Missing models also added to Judge allowed")
+    await waitFor(cdp, `document.querySelectorAll(".ms-tier")[3].textContent.includes("2 more allowed")`, "Missing models also added to Angel allowed")
 
     // --- Phone 390px verification (dark & light) ---
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })

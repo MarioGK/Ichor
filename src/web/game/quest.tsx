@@ -55,6 +55,7 @@ import {
 import { hasLeftOver, isBehind, shortModel, taskModel } from "../promises.tsx"
 import { questScope } from "../quest.tsx"
 import type { TaskChangeCount } from "../tasks.tsx"
+import { TaskRule } from "../teach/why.tsx"
 import { questPath } from "../ui.tsx"
 import { useJumpSeq } from "./search.tsx"
 import { busy, clock, day, folderHref, go, isShortCheck, mark, over, span, WorkspaceLogo } from "../ui.tsx"
@@ -1143,6 +1144,7 @@ const PartsMap = memo(function PartsMap({
               </div>
             )}
 
+            {!guest && <TaskRule t={selectedTask} />}
             {ts.result && <p className="gq-part-result">{ts.result}</p>}
             {ts.waits && <p className="gq-part-warn">{ts.waits}</p>}
             {ts.again && <p className="gq-part-warn">{ts.again}</p>}

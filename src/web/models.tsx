@@ -7,6 +7,7 @@ import { familyOf, goodFor, isThere, label, levelWords, splitModel } from "../mo
 import type { Settings, Tier } from "../types.ts"
 import { holds, order, useAllTasks, useLive } from "./live.ts"
 import "./models.css"
+import { TeachLink } from "./teach/link.tsx"
 import { clock, Icon, short } from "./ui.tsx"
 
 const STALE_MS = 10 * 60_000
@@ -1080,6 +1081,7 @@ export function ModelPick({
     </div>}
 
     <footer className="mp-foot">
+      <TeachLink project={project} />
       <small className="mp-read-at">
         {cat.refreshing ? "Reading the list…" : cat.at > 0 ? `Last read ${short(cat.at)}` : "Not read yet"}
       </small>
