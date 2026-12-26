@@ -3,15 +3,12 @@ import { createHash } from "node:crypto"
 import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
 import { keep, read } from "./media.ts"
-import { changesHome } from "./proof-home.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
-
-export { changesHome } from "./proof-home.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
 const perServer = (id: string) => {
@@ -1246,6 +1243,39 @@ export function readProve(raw: unknown, max = PROOF_MAX): Prove[] {
     if (parsed.ok) out.push(parsed.entry)
   }
   return out
+}
+
+// Only omit whole, literal arguments of a plain search. Keep separators inside quotes inert.
+function withoutSearchLiterals(cmd: string): string {
+  if (/[\\`]|\$\(/.test(cmd) || cmd.replace(/['"]/g, "").includes("--pre")) return cmd
+  const search = /^[ \t]*(?:[ef]?grep|rg|git[ \t]+grep)[ \t]/
+  let plain = search.test(cmd)
+  let uncertain = false
+  const checked = cmd.replace(/'[^']*'|"[^"]*"|&&|\|\||[;|\n]|['"&#<>]/g, (part: string, at: number) => {
+    if (/^(?:&&|\|\||[;|\n])$/.test(part)) {
+      plain = search.test(cmd.slice(at + part.length))
+    } else if (part.length < 2) {
+      uncertain = true
+    } else if (plain && !part.includes("$") && /[ \t]/.test(cmd.charAt(at - 1))
+      && /^(?:[ \t;|\n]|&&|$)/.test(cmd.slice(at + part.length))) {
+      return "''"
+    }
+    return part
+  })
+  return uncertain ? cmd : checked
+}
+
+/** True when a shell command assigns, appends to, unsets, or clears HOME (which breaks mise shims such as bun). */
+export function changesHome(cmd: string): boolean {
+  if (!cmd) return false
+  cmd = withoutSearchLiterals(cmd)
+  // HOME=... or HOME+=... (excluding == comparisons and variables ending in HOME like ICHOR_HOME=)
+  if (/(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(cmd)) return true
+  // unset ... HOME
+  if (/(?:^|[\s;|&(`'"\n])unset\s+(?:-[a-zA-Z]+\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*HOME(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
+  // env [opts] -u HOME / --unset=HOME / --unset HOME / - / -i / --ignore-environment
+  if (/(?:^|[\s;|&(`'"\n])env\s+(?:(?:(?:-u|--unset|-C|-S)\s+\S+|-[a-zA-Z]+|--[a-zA-Z-]+(?:=\S+)?)\s+)*(?:(?:-u\s*|--unset(?:=|\s+))HOME|-|-[a-zA-Z]*i|--ignore-environment)(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
+  return false
 }
 
 /** Validates proof entries (and optional plan test commands) in a raw Leader plan. Returns one complaint line per problem. */
