@@ -11,6 +11,7 @@ import { alsoFor, improve, joinCampaign, naming, pendingHeld, postNear, stage, t
 import { hide } from "../secret.ts"
 import { openWait, say } from "../status.ts"
 import { all, get, newId } from "../store.ts"
+import { handOffQuestWishes, stageQuestWish } from "../todos.ts"
 import type { Held, Message, Project, Quest, Run, RunTurn } from "../types.ts"
 import {
   aboutQuestOf,
@@ -382,6 +383,7 @@ export function applyQuestsAndSteers(x: {
       notes: from.map(m => m.id), near: 0,
       ...(chainQuest && { chain: chainQuest.id }),
     }
+    if (!existing && from[0] && isOwnerTurn(from)) stageQuestWish(p, from[0], title, turn.started)
     const near = existing || campaign || after.length || turn.asked ? undefined : twin(p, made)
     if (pickup && near && !askable) continue
     if (pickup && turn.asked) {
@@ -596,7 +598,9 @@ export function applyQuestsAndSteers(x: {
       const reference = q && (canCopyQuest(q) ? `Quest ${q.n} ("${q.title}")` : `Quest ${q.n}`)
       const title = s.m.text.replace(/\s+/g, " ").slice(0, 80)
       const goal = `${s.m.text}${reference ? `\n\n${reference} wanted this and was stopped.` : ""}`
+      if (isOwnerTurn([s.m])) stageQuestWish(p, s.m, title, turn.started)
       const made = post(p, { title, goal, words: [questWords(s.m)], media: noteMedia(p, [s.m]), by: s.m.by, notes: [s.m.id] })
+      handOffQuestWishes(p.id, [made])
       doneNote(s.m, "quest", made)
       instead = `Nobody was doing this yet, so it is quest ${made.n} now.`
     }
@@ -621,5 +625,6 @@ export function applyQuestsAndSteers(x: {
     if (s.kind === "dropped" && s.why) doneNote(s.m, "dropped", undefined, s.why)
   }
 
+  if (newQuests.length) handOffQuestWishes(p.id, newQuests)
   return { newQuests, unstarted, decideNotices, decideRefused, otherAccepted, firstResults, ask, held, instead }
 }
