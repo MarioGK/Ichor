@@ -12,15 +12,22 @@ In a shared chat, use a reply to identify the message you mean. A mention or ans
 
 ## One wish, one place to follow it
 
-| Say this after asking for a larger search button | Expected result |
+When you refine an open quest, by number or by replying to it, the change belongs to that same quest. The [refinement resolver](../../src/god/refinement.ts) reads only your message and the quest numbers around the reply or addition; the [request check](../../src/god/apply-quests.ts) applies the requirement once under the same number. A God’s differently worded proposal does not turn that clear refinement into a second quest. The original wish, author, history and permissions stay in place.
+
+| Say this | Expected result |
 | --- | --- |
-| “Make the search button bigger” again | Point back to the matching quest. |
-| “Also make its tap area taller” while work is open | Improve the existing wish and preserve the previous wording and author. |
+| “Update Q42 to also cover Safari”, “quest 42 should cover Safari” or “quest #42: add Safari support” | Apply the requirement to quest 42 under the same number. |
+| Reply to quest 42 with “also cover Safari” or “update it to cover Safari” | Apply the addition to quest 42, not a new quest. |
+| “Make the search button bigger” again | Point back to the matching quest; a repeat does not create a twin. |
+| “Also make its tap area taller” while work is open | Improve the existing wish once and preserve the previous wording and author. |
+| “Update Q42 and Q43 to cover Safari” or “Also cover Safari” with several possible reply targets | Ask which quest or what is meant instead of guessing. |
+| “Create a separate quest for Safari” or independent work such as a new dashboard | Leave ordinary handling intact for separate work; only clear refinement reaches quest 42. |
+| Incidental numbers, status questions, decisions such as “Stop Q42”, and unrelated replies | Leave ordinary handling intact. |
 | Ask for a further change as it ships or after delivery | Create linked follow-up work so the delivered scope stays identifiable. |
 
-The [God’s instructions](../../src/prompts.ts) keep related edits together and carry your constraints and verification steps into the quest. Only requested work belongs in a quest. The God sees nearby matches. A suspected duplicate is held once for reconsideration. The owner can join duplicate quests and use **Take apart** to separate them. For requests with several outcomes that can ship independently, the God aims to put the smallest useful result first in a [campaign](quests.md). Edits for one outcome share a quest and can use parallel builders. Ask for “one quest” to keep the request together. The [request check](../../src/god/apply-quests.ts) limits inferred campaign parts to five and ignores repeated classifications of the same note. Explicitly named separate requests can still proceed. See [scope tests](../../deploy/tests/god-scope.ts).
+The [God’s instructions](../../src/prompts.ts) keep related edits together and carry your constraints and verification steps into the quest. Only requested work belongs in a quest. The God sees nearby matches. A suspected duplicate is held once for reconsideration. The owner can join duplicate quests and use **Take apart** to separate them. For requests with several outcomes that can ship independently, the God aims to put the smallest useful result first in a [campaign](quests.md). Edits for one outcome share a quest and can use parallel builders. Ask for “one quest” to keep the request together. The [request check](../../src/god/apply-quests.ts) limits inferred campaign parts to five and ignores repeated classifications of the same note. Explicitly named separate requests can still proceed. See [scope tests](../../deploy/tests/god-scope.ts) and [refinement checks](../../deploy/tests/refinement.ts).
 
-If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
+If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match, and refinement does not revive a stopped or late quest: work that has gone live takes a linked follow-up. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
 
 ## Continuity
 
