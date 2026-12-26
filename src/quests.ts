@@ -3568,8 +3568,8 @@ function keepHour(p: Project, q: Kept): boolean {
   // Everything is written, and it only waits for its turn, is being joined or repaired. To begin again now would only make it later:
   // on 25 December 2026 that sent ten nearly finished quests back to their plan. So it goes on, for one more hour at most.
   if (q.clash || q.turn) return false
-  if (done.length && !open.length && t < HOUR.all * 2) return false
   const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
+  if (done.length && !open.length && t < HOUR.all * 2) return false
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)
