@@ -13,6 +13,7 @@ import {
 } from "./ask.ts"
 import { settingsParts } from "./ask-risk.ts"
 import { alike } from "./leaders.ts"
+import { isOwnerNote } from "./owner-note.ts"
 import * as prompts from "./prompts.ts"
 import { act, add, clean, list } from "./quests.ts"
 import { looksSecret } from "./secret.ts"
@@ -31,20 +32,7 @@ export function isOwnerDecision(action: string): action is DecisionAction {
   return OWNER_DECISIONS.has(action)
 }
 
-/**
- * True only for a note written by the owner directly:
- * from "you", no habit or to-do, no hops, not back, not wake, and by empty or a user with role "owner" (or key id "owner").
- */
-export function isOwnerNote(m: Pick<Message, "from" | "by" | "habit" | "hops" | "back" | "wake" | "todo">): boolean {
-  if (m.from !== "you") return false
-  if (m.wake || m.todo || m.habit || m.back) return false
-  if (m.hops !== undefined && m.hops > 0) return false
-  if (!m.by) return true
-  if (get("project", m.by)) return false
-  const u = get("user", m.by)
-  if (u) return u.role === "owner"
-  return m.by === "owner"
-}
+export { isOwnerNote } from "./owner-note.ts"
 
 /** True only when a turn contains notes and every one of them is the owner's own. */
 export function isOwnerTurn(notes: readonly Pick<Message, "from" | "by" | "habit" | "hops" | "back" | "wake" | "todo">[]): boolean {

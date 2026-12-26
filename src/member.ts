@@ -4,6 +4,7 @@ import { secretQuestion, settingsParts } from "./ask-risk.ts"
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
+import { archivedNote } from "./owner-note.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
@@ -208,19 +209,44 @@ const citeOf = (c: Cite): Cite => ({
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 
-const isOwners = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
+/** Stills inherit their source's visibility, including ones produced after the move. */
+export function ownerOnlyMedia(file: Media): boolean {
+  const seen = new Set<string>()
+  let m: Media | undefined = file
+  while (m && !seen.has(m.id)) {
+    if (m.ownerOnly) return true
+    seen.add(m.id)
+    m = m.of ? get("media", m.of) : undefined
+  }
+  // Before startup has marked the files, the only link may be on the original note.
+  return all("room").some(r => r.archived) && all("message").some(n =>
+    archivedNote(n) && n.media?.some(id => seen.has(id)))
+}
 
-/** True for owner-only care cards (rule, skill), to-dos and any reply chain that quotes one. */
+/** Replies and citations can alternate, branch, or point back to an earlier message. */
 export function ownerOnlyMessage(m: Message): boolean {
-  if (isOwners(m)) return true
-  const visited = new Set<string>([m.id])
-  let ref = m.re?.message
-  while (ref && !visited.has(ref)) {
-    visited.add(ref)
-    const target = get("message", ref)
-    if (!target) break
-    if (isOwners(target)) return true
-    ref = target.re?.message
+  const pending = [m], visited = new Set<string>()
+  while (pending.length) {
+    const cur = pending.pop()!
+    if (visited.has(cur.id)) continue
+    visited.add(cur.id)
+    if (cur.ownerOnly || archivedNote(cur) || cur.suggest?.kind === "rule" || cur.suggest?.kind === "skill"
+      || cur.todo || cur.todos || cur.todoOnly) return true
+    for (const id of cur.media ?? []) {
+      const file = get("media", id)
+      if (file && ownerOnlyMedia(file)) return true
+    }
+    const follow = (id?: string) => {
+      const target = id && get("message", id)
+      if (target && !visited.has(target.id)) pending.push(target)
+    }
+    follow(cur.re?.message)
+    for (const c of cur.cites ?? []) follow(c.message)
+    if (cur.from === "god") {
+      follow(cur.about)
+      // Earlier God replies and failure notices only identify their note in the document id.
+      follow(/^reply-(.+)-\d+$/.exec(cur.id)?.[1] ?? /^missed-(.+)$/.exec(cur.id)?.[1])
+    }
   }
   return false
 }
@@ -273,7 +299,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     }
     case "media": {
       const m = doc as Media
-      if (!m.project || !s.gods.has(m.project)) return
+      if (!m.project || !s.gods.has(m.project) || ownerOnlyMedia(m)) return
       const makeMedia = (): Media => ({
         ...pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros", "hearing", "seconds", "peaks"),
         ...(m.voice === true && { voice: true }),

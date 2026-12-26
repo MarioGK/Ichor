@@ -11,7 +11,7 @@ import { canMarkFirst, directDeps, isOpenDep } from "./first.ts"
 import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
 import { freshNote } from "./fresh-notes.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
-import { onlyOf, ownerOnlyMessage } from "./member.ts"
+import { onlyOf, ownerOnlyMedia, ownerOnlyMessage } from "./member.ts"
 import { directStatus } from "./direct-status.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
@@ -404,7 +404,9 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   return directStatus(p, note) ?? save("message", note)
 }
 
-const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
+// Old room replies can quote a note that is now private. Never bring those snapshots into a member thread.
+const readableNote = (m: Message | undefined): m is Note => !!m && (!guest(m) || !ownerOnlyMessage(m))
+const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open" && readableNote(m)).sort(inOrder) as Note[]
 
 const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string, linkQuest?: string) =>
   save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, soundFailed: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id ?? linkQuest } as Note)
@@ -559,7 +561,11 @@ function noteMedia(p: Project, notes: Note[]): string[] {
     return m.media ?? []
   })
   const quoted = notes.flatMap(m => m.re ? replyOrigin(p, m.re).mediaIds : [])
-  return [...new Set([...own, ...quoted])]
+  const ids = [...new Set([...own, ...quoted])]
+  return ofMembers(notes) ? ids.filter(id => {
+    const file = get("media", id)
+    return file && !ownerOnlyMedia(file)
+  }) : ids
 }
 
 function formatNote(p: Project, m: Note, wakeDir?: string): string {
@@ -588,7 +594,7 @@ function formatNote(p: Project, m: Note, wakeDir?: string): string {
 }
 
 export function formatNotes(p: Project, notes: Note[], wakeDir?: string): string[] {
-  return notes.map(m => formatNote(p, m, wakeDir))
+  return notes.filter(readableNote).map(m => formatNote(p, m, wakeDir))
 }
 
 function questEntries(p: Project, member: boolean) {
@@ -1069,7 +1075,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; allNotes: Note[]; allClosed: boolean } | undefined {
   const entries = Object.entries(p.turns ?? {}).sort((a, b) => a[1].started - b[1].started)
   for (const [lane, turn] of entries) {
-    const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+    const allNotes = turn.notes.map(id => get("message", id)).filter(readableNote)
     if (!allNotes.length) continue
     if ((turn.missed ?? 0) >= MISSES) continue
     const open = allNotes.filter(m => m.note === "open")
@@ -1469,7 +1475,7 @@ function dedupGuard(done: TurnDone): TurnDone | undefined {
   return Object.keys(out).length ? out : undefined
 }
 
-function mergeTurnDone(a: TurnDone | undefined, b: TurnDone | undefined): TurnDone {
+export function mergeTurnDone(a: TurnDone | undefined, b: TurnDone | undefined): TurnDone {
   const out: TurnDone = {}
   const quests = [...(a?.quests ?? [])]
   for (const q of b?.quests ?? []) if (!quests.some(x => x.n === q.n)) quests.push(q)
@@ -1653,8 +1659,8 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
   const pending = turn?.pending
   if (!turn || !pending) return
   const follow = pending.follow
-  const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
-  const nextNotes = pending.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  const allTurnNotes = turn.notes.map(id => get("message", id)).filter(readableNote)
+  const nextNotes = pending.notes.map(id => get("message", id)).filter(readableNote)
   const notesForPrompt = nextNotes.length ? nextNotes : allTurnNotes
   const lane = turnLane(p, turn, allTurnNotes[0] ?? notesForPrompt[0]!)
   const folderReady = home.status().state !== "off"
@@ -1748,7 +1754,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
 
 async function reading(p: Kept) {
   if (p.archived) return
-  const rawNotes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m)
+  const rawNotes = (p.reading ?? []).map(id => get("message", id)).filter(readableNote)
   if (!rawNotes.length) return void save("project", { ...p, reading: undefined })
   const theirs = ofMembers(rawNotes)
   const lineAtStart = freshId(p)
@@ -2000,7 +2006,7 @@ function applyStep(
   now = todoClock.now(),
 ): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
-  const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  const allTurnNotes = turn.notes.map(id => get("message", id)).filter(readableNote)
   const notePool = allTurnNotes.length ? allTurnNotes : notes
   // Match the whole reference. A foreign ID can end in a valid turn tag.
   // Only a unique tag printed beside a note can substitute for its full ID.
@@ -2896,6 +2902,7 @@ function applyStep(
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     save("message", {
       id: replyId,
+      ...(notePool.some(ownerOnlyMessage) && { ownerOnly: true }),
       project: p.id,
       from: "god",
       text: finalReply,

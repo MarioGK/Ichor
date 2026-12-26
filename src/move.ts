@@ -1,6 +1,7 @@
 /** Makes what was in rooms a part of their Gods. Runs at each start, changes nothing when there is nothing left, and goes on where a cut left it:
  *  each document is written by itself, and a room goes only when nothing points to it any more. */
 import { movePeople } from "./access.ts"
+import { handOff } from "./room-handoff.ts"
 import { all, get, remove, save } from "./store.ts"
 import type { Message, Project, Run } from "./types.ts"
 
@@ -15,6 +16,7 @@ export function moveRooms() {
     const media = all("media").filter(m => (m as Old).room === room.id)
     // Without a God there is no chat that could take them. They stay until somebody looks.
     if (!home && (messages.length || media.length)) { console.error(`The room ${room.id} has ${messages.length} messages, but no God.`); continue }
+    if (room.archived && home) handOff(room, messages, home)
     // The Gods first: only while the messages still say where they were is it known which turn was in the room.
     for (const id of new Set([...gods, ...all("project").filter(p => (p as OldGod).halls?.[room.id]).map(p => p.id)])) {
       const { halls, ...p } = get("project", id) as OldGod
@@ -30,8 +32,11 @@ export function moveRooms() {
         ...(run && { leaving: [...(p.leaving ?? []).filter(r => r.thread !== run.thread), { ...run, ended: run.ended ?? Date.now(), told: undefined, turn: undefined }] }),
         ...(left.length && { halls: Object.fromEntries(left) }) } as Project)
     }
-    for (const { room: _, ...m } of messages) save("message", { ...m, project: get("project", m.project) ? m.project : home! })
-    for (const m of media) { const { room: _, ...rest } = m as typeof m & Old; save("media", { ...rest, project: rest.project ?? home! }) }
+    for (const original of messages) {
+      const { room: _, ...m } = get("message", original.id) as Message & Old
+      save("message", { ...m, project: get("project", m.project) ? m.project : home! })
+    }
+    for (const m of media) { const { room: _, ...rest } = get("media", m.id) as typeof m & Old; save("media", { ...rest, project: rest.project ?? home! }) }
     for (const q of all("quest")) if ((q as Old).room === room.id) { const { room: _, ...rest } = q as typeof q & Old; save("quest", rest) }
     for (const u of all("user")) if (u.looked && `r:${room.id}` in u.looked) save("user", { ...u, looked: Object.fromEntries(Object.entries(u.looked).filter(([k]) => k !== `r:${room.id}`)) })
     remove("room", room.id)
