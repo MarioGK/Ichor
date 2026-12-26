@@ -1133,9 +1133,18 @@ export class WebKitBrowser {
       const found = eglCandidates.find(p => existsSync(p))
       if (found) env.__EGL_VENDOR_LIBRARY_FILENAMES = found
     }
+    // Nix puts playbin and wavparse outside GStreamer's core plugin directory.
+    if (webkitBin.startsWith("/nix/store/") && !env.GST_PLUGIN_PATH_1_0 && !env.GST_PLUGIN_PATH) {
+      const plugins = readdirSync("/nix/store")
+        .filter(name => /-gst-plugins-(base|good)-[\d.]+$/.test(name))
+        .map(name => join("/nix/store", name, "lib/gstreamer-1.0"))
+        .filter(dir => existsSync(dir))
+      if (plugins.length) env.GST_PLUGIN_PATH_1_0 = plugins.join(":")
+    }
     const proc = spawn(webkitBin, ["--inspector-pipe", "--headless", "--no-startup-window"], {
       detached: true,
-      stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
+      // Only the inspector pipes are read. Media diagnostics must never block WebKit.
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
       env,
     })
     const exited = new Promise<void>(resolve => {
@@ -1193,7 +1202,7 @@ export class WebKitBrowser {
       const outerId = this.nextId++
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) fail(new Error(`WebKit ${method} timeout`))
-      }, 15_000)
+      }, method === "Runtime.evaluate" ? 30_000 : 15_000)
       this.pending.set(id, {
         targetId,
         ok: v => { clearTimeout(timer); ok(v) },
@@ -1218,7 +1227,9 @@ export class WebKitBrowser {
         return await this.sendToTargetId<T>(pageProxyId, targetId, method, params)
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
-        if (attempt === 0 && (msg.includes("replaced") || msg.includes("destroyed") || msg.includes("timeout"))) {
+        // A slow evaluation may already have clicked Play or reloaded the page.
+        const retryTimeout = method !== "Runtime.evaluate" && msg.includes("timeout")
+        if (attempt === 0 && (msg.includes("replaced") || msg.includes("destroyed") || retryTimeout)) {
           await Bun.sleep(100)
           continue
         }
@@ -1247,6 +1258,8 @@ export class WebKitBrowser {
     const evalFn = async <T = any>(expression: string): Promise<T> => {
       const r = await this.sendTarget<any>(pageProxyId, "Runtime.evaluate", {
         expression,
+        // WebKit requires user activation for the play() inside a simulated tap.
+        emulateUserGesture: expression.includes(".click()"),
         returnByValue: true,
         doNotPauseOnExceptionsAndMuteConsole: false,
       })
