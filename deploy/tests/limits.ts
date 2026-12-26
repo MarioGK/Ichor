@@ -7,7 +7,7 @@ import type { Project } from "../../src/types.ts"
 const home = mkdtempSync(join(tmpdir(), "ichor-limits-"))
 process.env.ICHOR_HOME = home
 process.env.ICHOR_TEST = "1"
-const { clearLimits, limited, limitHit, pick, resetAt, spent } = await import("../../src/models.ts")
+const { clearLimits, limited, LIMIT, limitHit, pick, resetAt, spent } = await import("../../src/models.ts")
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 const MIN = 60_000, now = Date.now()
@@ -74,6 +74,19 @@ need(!limitHit(failed), "A missing error must not turn assistant text into a pro
 need(!limitHit({ ...failed, why: 'The agent ended with "failed".' }), "A generic failure is not a provider limit.")
 need(!limitHit({ ...failed, lost: true, why: "HTTP 429" }), "A lost server is not a provider limit.")
 need(limitHit({ ...failed, why: "Rate limit exceeded (429)" }), "A provider error must count.")
+
+// Launch and retry use LIMIT directly. A failed thread carries the error as JSON.
+for (const why of [
+  "EFBIG: file size limit exceeded while writing build.log",
+  "Disk quota exceeded", "Disk usage limit exceeded", "Process limit reached", "Cannot open build-429.log",
+  "Syntax error at index.ts:429:1", "exit code 429", "HTTP 429 regression test failed",
+]) {
+  need(!LIMIT.test(why), `Local launch or retry error charged to the model: ${why}`)
+  need(!limitHit({ ...failed, why: JSON.stringify({ message: why }) }), `Local turn error charged to the model: ${why}`)
+}
+for (const why of ["Rate limit exceeded (429)", "rate_limit_error", "usage_limit_reached", "You hit your usage limit", "insufficient_quota", "HTTP 429 Too Many Requests", "HTTP 429 monthly spending limit"]) {
+  need(LIMIT.test(why) && limitHit({ ...failed, why }), `Missed provider limit: ${why}`)
+}
 
 // 5. Pictures: a task that needs one as proof can always give it, however many the quest has already.
 const { angelRoom, MOST_SHOTS, taskRoom } = await import("../../src/proof.ts")
