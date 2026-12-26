@@ -8,6 +8,7 @@ import { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample
 import { inferCause } from "../../history.ts"
 export { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample }
 import { levelOf } from "../../level.ts"
+import { noticeOf } from "../../notice.ts"
 import { can } from "../../rights.ts"
 import { caseLookingLine } from "../../slow-words.ts"
 import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
@@ -1110,6 +1111,7 @@ function buildWhy(
     if (q.state === "push?") return "It passed. The owner puts it live."
     if (q.wants?.models.some(m => m.until === undefined)) return "The owner picks another model."
     if (an.openWait.open && an.openWait.cause === "owner") return "It waits for the owner."
+    if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") return "It waits for the owner."
   }
 
   if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
@@ -1137,7 +1139,7 @@ function buildWhy(
       }
       return "Waits a moment, then goes on by itself."
     }
-    if (q.help?.state === "asked" && q.help.question) {
+    if (!q.may && q.help?.state === "asked" && q.help.question) {
       return questionLine(q.help.question) || STUCK_WHY[inferStuckCause(q)]
     }
     return STUCK_WHY[inferStuckCause(q)]
@@ -1770,7 +1772,7 @@ function allYou(
 
   if (q.state === "push?") {
     return {
-      text: "The Angel passed it. Check the proof and put it live.",
+      text: noticeOf(q).line,
       moves: [
         { id: "push", say: "Go live", tip: "Put the finished work live.", main: true },
         { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
@@ -1779,7 +1781,7 @@ function allYou(
   }
 
   if (q.state === "stuck") {
-    const text = q.help?.state === "asked" && q.help.question
+    const text = !q.may && q.help?.state === "asked" && q.help.question
       ? (questionLine(q.help.question) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
       : `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`
     return {

@@ -48,6 +48,8 @@ const {
   slowTiming,
   usualOf,
 } = await import("../../src/slow.ts")
+const { HOUR, replacedWhy } = await import("../../src/clock.ts")
+const { caseLookingLine } = await import("../../src/slow-words.ts")
 const { save } = await import("../../src/store.ts")
 const t3 = await import("../../src/t3.ts")
 
@@ -97,20 +99,25 @@ const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}):
   const slowSrc = readFileSync(join(import.meta.dir, "../../src/slow.ts"), "utf8")
   need(!/from\s+["']\.\/(quests|god|stuck)\.ts["']/.test(slowSrc), "src/slow.ts must not import quests.ts, god.ts, or stuck.ts")
 
-  // Verify slowTiming defaults match the specification.
+  // Verify slowTiming defaults match the specification and sit below HOUR.
   need(slowTiming.factor === 3, "factor must be 3")
   need(slowTiming.leastMs === 10 * MIN, "leastMs must be 10 minutes")
-  need(slowTiming.fixedMs.plan === 45 * MIN, "plan fixed limit must be 45 minutes")
-  need(slowTiming.fixedMs.build === 90 * MIN, "build fixed limit must be 90 minutes")
-  need(slowTiming.fixedMs.repair === 60 * MIN, "repair fixed limit must be 60 minutes")
+  need(slowTiming.fixedMs.plan === 10 * MIN, "plan fixed limit must be 10 minutes")
+  need(slowTiming.fixedMs.build === 20 * MIN, "build fixed limit must be 20 minutes")
+  need(slowTiming.fixedMs.repair === 20 * MIN, "repair fixed limit must be 20 minutes")
   need(slowTiming.fixedMs.check === 20 * MIN, "check fixed limit must be 20 minutes")
-  need(slowTiming.fixedMs.judge === 75 * MIN, "judge fixed limit must be 75 minutes")
+  need(slowTiming.fixedMs.judge === 14 * MIN, "judge fixed limit must be 14 minutes")
   need(slowTiming.fixedMs.prepare === 20 * MIN, "prepare fixed limit must be 20 minutes")
+  need(slowTiming.scoutMs === 90 * MIN, "scout fixed limit must be 90 minutes")
+  need(slowTiming.fixedMs.plan < HOUR.plan, "plan fixed limit must be below HOUR.plan")
+  need(slowTiming.fixedMs.build < HOUR.write, "build fixed limit must be below HOUR.write")
+  need(slowTiming.fixedMs.repair < HOUR.write, "repair fixed limit must be below HOUR.write")
+  need(slowTiming.fixedMs.judge < HOUR.angel, "judge fixed limit must be below HOUR.angel")
   need(slowTiming.minSamples === 5 && slowTiming.maxSamples === 30, "sample bounds must be 5..30")
   need(slowTiming.lookMs === 60_000 && slowTiming.cacheMs === 10 * MIN, "look/cache timings must be 60s / 10m")
   need(slowTiming.quietMs === 20 * MIN && slowTiming.holdMs === 10 * MIN, "quiet/hold timings must be 20m / 10m")
 
-  // 1. usualOf & limitOf: 4 runs -> fixed limit and no usual; 5 runs -> median; >30 runs -> newest 30 only.
+  // 1. usualOf & limitOf: 4 runs -> fixed limit and no usual; 5 runs -> median; >30 runs -> newest 30 only; caps & scout.
   {
     const q1 = mkQuest("q1", { project: "p1", state: "delivered" })
     const four = [10, 20, 30, 40].map((m, i) =>
@@ -118,13 +125,52 @@ const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}):
     )
     need(usualOf("build", "p1", [q1], four) === undefined, "4 runs must return undefined")
     const lim4 = limitOf("build", usualOf("build", "p1", [q1], four))
-    need(!lim4.fromHistory && lim4.ms === 90 * MIN && lim4.usual === undefined, `4 runs must use fixed limit 90m, got ${JSON.stringify(lim4)}`)
+    need(!lim4.fromHistory && lim4.ms === 20 * MIN && lim4.usual === undefined, `4 runs must use fixed limit 20m, got ${JSON.stringify(lim4)}`)
 
     const five = [...four, mkTask("t-4", "q1", 5, { run: mkRun("r-4", T0 + 500 * MIN, T0 + 550 * MIN) })]
     const u5 = usualOf("build", "p1", [q1], five)
     need(u5 && u5.count === 5 && u5.median === 30 * MIN, `Median of [10,20,30,40,50]m must be 30m (count 5), got ${JSON.stringify(u5)}`)
     const lim5 = limitOf("build", u5)
-    need(lim5.fromHistory && lim5.ms === 90 * MIN && lim5.usual === 30 * MIN && lim5.count === 5, `3x 30m must be 90m from history, got ${JSON.stringify(lim5)}`)
+    need(!lim5.fromHistory && lim5.ms === 20 * MIN && lim5.usual === 30 * MIN && lim5.count === 5, `Usual 30m build must cap at 20m with fromHistory false, got ${JSON.stringify(lim5)}`)
+
+    // Usual 12m build -> capped at 20m, fromHistory still true because 12 < 20.
+    const lim12 = limitOf("build", { median: 12 * MIN, count: 6 })
+    need(lim12.fromHistory && lim12.ms === 20 * MIN && lim12.usual === 12 * MIN && lim12.count === 6,
+      `Usual 12m build must give 20m with fromHistory true, got ${JSON.stringify(lim12)}`)
+
+    // Usual 20m build -> at limit -> fromHistory false.
+    const lim20 = limitOf("build", { median: 20 * MIN, count: 7 })
+    need(!lim20.fromHistory && lim20.ms === 20 * MIN && lim20.usual === 20 * MIN && lim20.count === 7,
+      `Usual 20m build must give 20m with fromHistory false, got ${JSON.stringify(lim20)}`)
+
+    // Usual 25m build -> above limit -> 20m, fromHistory false, keeps usual & count, new limitWords.
+    const lim25 = limitOf("build", { median: 25 * MIN, count: 8 })
+    need(!lim25.fromHistory && lim25.ms === 20 * MIN && lim25.usual === 25 * MIN && lim25.count === 8,
+      `Usual 25m build must give 20m with fromHistory false, got ${JSON.stringify(lim25)}`)
+    const words25 = limitWords(lim25)
+    need(words25 === "The limit of 20 minutes has passed (usual here: 25 minutes, from 8 runs)",
+      `Unexpected capped limitWords: ${words25}`)
+    need(!words25.startsWith("usual here:"), `Capped limitWords must not start with 'usual here:': ${words25}`)
+    need(caseLookingLine({ what: "slow", line: words25 }) === OWNER_SLOW_FIXED,
+      `caseLookingLine for capped limitWords must be OWNER_SLOW_FIXED`)
+
+    // Plan and judge caps; check and prepare stay uncapped; scout keeps 90m and uncapped 3x usual.
+    const limPlan = limitOf("plan", { median: 8 * MIN, count: 5 })
+    need(limPlan.fromHistory && limPlan.ms === 10 * MIN, `Usual 8m plan must cap at 10m with fromHistory true, got ${JSON.stringify(limPlan)}`)
+    const limPlanHigh = limitOf("plan", { median: 10 * MIN, count: 5 })
+    need(!limPlanHigh.fromHistory && limPlanHigh.ms === 10 * MIN, `Usual 10m plan must have fromHistory false, got ${JSON.stringify(limPlanHigh)}`)
+    const limJudge = limitOf("judge", { median: 8 * MIN, count: 5 })
+    need(limJudge.fromHistory && limJudge.ms === 14 * MIN, `Usual 8m judge must cap at 14m with fromHistory true, got ${JSON.stringify(limJudge)}`)
+    const limJudgeHigh = limitOf("judge", { median: 15 * MIN, count: 5 })
+    need(!limJudgeHigh.fromHistory && limJudgeHigh.ms === 14 * MIN, `Usual 15m judge must have fromHistory false, got ${JSON.stringify(limJudgeHigh)}`)
+    const limCheck = limitOf("check", { median: 15 * MIN, count: 5 })
+    need(limCheck.fromHistory && limCheck.ms === 45 * MIN, `check must remain uncapped at 3x usual, got ${JSON.stringify(limCheck)}`)
+    const limPrepare = limitOf("prepare", { median: 15 * MIN, count: 5 })
+    need(limPrepare.fromHistory && limPrepare.ms === 45 * MIN, `prepare must remain uncapped at 3x usual, got ${JSON.stringify(limPrepare)}`)
+    const limScoutNoHist = limitOf("build", undefined, { scout: true })
+    need(!limScoutNoHist.fromHistory && limScoutNoHist.ms === 90 * MIN, `Scout without history must keep 90m, got ${JSON.stringify(limScoutNoHist)}`)
+    const limScoutHist = limitOf("build", { median: 40 * MIN, count: 6 }, { scout: true })
+    need(limScoutHist.fromHistory && limScoutHist.ms === 120 * MIN, `Scout with 40m usual must keep uncapped 120m, got ${JSON.stringify(limScoutHist)}`)
 
     // More than 30 runs: 10 old runs of 100m, then 30 newer runs of 12m (with varying values around 12m).
     const many: Task[] = []
@@ -256,27 +302,47 @@ const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}):
 
     // Agent run clock uses now - run.started (not quest.at, so earlier waiting does not count).
     const qBuild = mkQuest("qb", { at: T0, state: "working" })
-    const tFresh = mkTask("tb1", "qb", 1, { state: "running", run: mkRun("thr-1", now - 30 * MIN) })
-    need(slowSteps(qBuild, [tFresh], noUsual, now).length === 0, "30m build under 90m fixed limit must not fire")
+    const tFresh = mkTask("tb1", "qb", 1, { state: "running", run: mkRun("thr-1", now - 15 * MIN) })
+    need(slowSteps(qBuild, [tFresh], noUsual, now).length === 0, "15m build under 20m fixed limit must not fire")
 
-    const tSlow = mkTask("tb2", "qb", 2, { state: "running", run: mkRun("thr-2", now - 95 * MIN) })
+    const tSlow = mkTask("tb2", "qb", 2, { state: "running", run: mkRun("thr-2", now - 25 * MIN) })
+    const tAsked: Task = { ...tFresh, run: { ...tFresh.run!, asked: { state: "sent", since: now - 25 * MIN } } }
+    need(slowSteps(qBuild, [tAsked], noUsual, now)[0]?.since === now - 25 * MIN, "to be asked for its answer must give a builder no new time")
     const resBuild = slowSteps(qBuild, [tFresh, tSlow], noUsual, now)
     need(resBuild.length === 1, `Expected 1 slow step, got ${resBuild.length}`)
     need(
       resBuild[0]!.kind === "build" && resBuild[0]!.n === 2 && resBuild[0]!.thread === "thr-2"
-        && resBuild[0]!.server === "local" && resBuild[0]!.limit === 90 * MIN
+        && resBuild[0]!.server === "local" && resBuild[0]!.limit === 20 * MIN
         && !resBuild[0]!.fromHistory && resBuild[0]!.key === "build:thr-2",
       `Unexpected slow build step: ${JSON.stringify(resBuild[0])}`,
     )
 
-    // With history: usual 15m -> limit 45m -> 50m repair fires.
-    const tRep = mkTask("tr1", "qb", 3, { role: "repair", state: "running", run: mkRun("thr-rep", now - 50 * MIN) })
+    // Scout keeps 90m fixed limit and uncapped 3x usual.
+    const tScoutOk = mkTask("ts1", "qb", 5, { role: "scout", state: "running", run: mkRun("thr-s1", now - 30 * MIN) })
+    need(slowSteps(qBuild, [tScoutOk], noUsual, now).length === 0, "30m scout under 90m fixed limit must not fire")
+    const tScoutSlow = mkTask("ts2", "qb", 6, { role: "scout", state: "running", run: mkRun("thr-s2", now - 95 * MIN) })
+    const resScout = slowSteps(qBuild, [tScoutSlow], noUsual, now)
+    need(resScout.length === 1 && resScout[0]!.kind === "build" && resScout[0]!.limit === 90 * MIN && !resScout[0]!.fromHistory,
+      `95m scout must fire at 90m fixed limit: ${JSON.stringify(resScout[0])}`)
+    const tScoutHistOk = mkTask("ts3", "qb", 7, { role: "scout", state: "running", run: mkRun("thr-s3", now - 100 * MIN) })
+    need(slowSteps(qBuild, [tScoutHistOk], { build: { median: 40 * MIN, count: 6 } }, now).length === 0,
+      "100m scout with 40m usual (120m limit) must not fire")
+
+    // With history: repair usual 15m -> capped at 20m (15 < 20 so fromHistory true); build usual 25m -> 20m (fromHistory false).
+    const tRep = mkTask("tr1", "qb", 3, { role: "repair", state: "running", run: mkRun("thr-rep", now - 22 * MIN) })
     const resRep = slowSteps(qBuild, [tRep], { repair: { median: 15 * MIN, count: 8 } }, now)
     need(
-      resRep.length === 1 && resRep[0]!.kind === "repair" && resRep[0]!.limit === 45 * MIN
+      resRep.length === 1 && resRep[0]!.kind === "repair" && resRep[0]!.limit === 20 * MIN
         && resRep[0]!.fromHistory && resRep[0]!.usual === 15 * MIN && resRep[0]!.count === 8
         && resRep[0]!.key === "repair:thr-rep",
       `Unexpected slow repair step: ${JSON.stringify(resRep[0])}`,
+    )
+    const resBuild25 = slowSteps(qBuild, [tSlow], { build: { median: 25 * MIN, count: 8 } }, now)
+    need(
+      resBuild25.length === 1 && resBuild25[0]!.limit === 20 * MIN && !resBuild25[0]!.fromHistory
+        && resBuild25[0]!.usual === 25 * MIN && resBuild25[0]!.count === 8
+        && limitWords(resBuild25[0]!) === "The limit of 20 minutes has passed (usual here: 25 minutes, from 8 runs)",
+      `Unexpected build step with usual 25m: ${JSON.stringify(resBuild25[0])}`,
     )
 
     // Check, plan, judge slow steps.
@@ -284,13 +350,17 @@ const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}):
     const resChk = slowSteps(qBuild, [tChk], noUsual, now)
     need(resChk.length === 1 && resChk[0]!.kind === "check" && resChk[0]!.key === "check:thr-chk", "Slow check must fire at 25m > 20m")
 
-    const qPlan = mkQuest("qp", { state: "planning", leader: mkRun("thr-plan", now - 50 * MIN) })
+    const qPlanOk = mkQuest("qp-ok", { state: "planning", leader: mkRun("thr-plan-ok", now - 9 * MIN) })
+    need(slowSteps(qPlanOk, [], noUsual, now).length === 0, "9m plan under 10m fixed limit must not fire")
+    const qPlan = mkQuest("qp", { state: "planning", leader: mkRun("thr-plan", now - 11 * MIN) })
     const resPlan = slowSteps(qPlan, [], noUsual, now)
-    need(resPlan.length === 1 && resPlan[0]!.kind === "plan" && resPlan[0]!.key === "plan:thr-plan", "Slow plan must fire at 50m > 45m")
+    need(resPlan.length === 1 && resPlan[0]!.kind === "plan" && resPlan[0]!.limit === 10 * MIN && resPlan[0]!.key === "plan:thr-plan", "Slow plan must fire at 11m > 10m")
 
-    const qJudge = mkQuest("qj", { state: "judging", judge: mkRun("thr-j", now - 80 * MIN) })
+    const qJudgeOk = mkQuest("qj-ok", { state: "judging", judge: mkRun("thr-j-ok", now - 13 * MIN) })
+    need(slowSteps(qJudgeOk, [], noUsual, now).length === 0, "13m judge under 14m fixed limit must not fire")
+    const qJudge = mkQuest("qj", { state: "judging", judge: mkRun("thr-j", now - 15 * MIN) })
     const resJudge = slowSteps(qJudge, [], noUsual, now)
-    need(resJudge.length === 1 && resJudge[0]!.kind === "judge" && resJudge[0]!.key === "judge:thr-j", "Slow judge must fire at 80m > 75m")
+    need(resJudge.length === 1 && resJudge[0]!.kind === "judge" && resJudge[0]!.limit === 14 * MIN && resJudge[0]!.key === "judge:thr-j", "Slow judge must fire at 15m > 14m")
 
     // Prepare: does NOT count while waiting for room, quest, owner, limit, quest.wants, or running/waiting proof.
     const evAt = now - 30 * MIN
@@ -487,6 +557,43 @@ const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}):
     ]
     need(endedTwice(mkQuest("q-pv", { events: planValidEvents }), []).length === 0, "Plan validation rejections must not count toward endedTwice")
 
+    // Clock replacements neither count nor reset for leader, task, and judge.
+    for (const [who, n] of [["leader", undefined], ["task", 1], ["judge", undefined]] as const) {
+      const repWhy = replacedWhy(who)
+      const ev = (at: number, why: string): Happened => ({
+        at,
+        what: "lost",
+        who,
+        ...(n !== undefined && { n }),
+        cause: "answer",
+        why,
+      })
+      need(
+        endedTwice(mkQuest(`q-clk-1-${who}`, { events: [ev(T0 + 1, repWhy), ev(T0 + 2, "Empty answer")] })).length === 0,
+        `${who}: one clock replacement plus one real silent end must not form a case`,
+      )
+      need(
+        endedTwice(mkQuest(`q-clk-2-${who}`, { events: [ev(T0 + 1, "Empty answer"), ev(T0 + 2, repWhy)] })).length === 0,
+        `${who}: one real silent end plus one clock replacement must not form a case`,
+      )
+      const twoReal = endedTwice(mkQuest(`q-clk-3-${who}`, {
+        events: [ev(T0 + 1, "First silent end"), ev(T0 + 2, repWhy), ev(T0 + 3, "Second silent end")],
+      }))
+      need(
+        twoReal.length === 1 && twoReal[0]!.step === who && twoReal[0]!.reasons[0] === "First silent end" && twoReal[0]!.reasons[1] === "Second silent end",
+        `${who}: clock replacement between two real silent ends must neither count nor reset: ${JSON.stringify(twoReal)}`,
+      )
+    }
+    need(
+      endedTwice(mkQuest("q-clk-oldnum", {
+        events: [
+          { at: T0 + 1, what: "lost", who: "task", n: 2, cause: "answer", why: "It took longer than 45 minutes, so another one goes on with it." },
+          { at: T0 + 2, what: "again", n: 2, cause: "answer", why: "No JSON" },
+        ],
+      })).length === 0,
+      "Clock replacement with any minute count must be skipped by endedTwice",
+    )
+
     // 6. held: true for answer on non-check < 10m; false for >= 10m, server, or check.
     need(held(cJudge, cJudge.at + 5 * MIN), "held must be true for judge ending with answer < 10m ago")
     need(!held(cJudge, cJudge.at + 10 * MIN), "held must be false at 10m")
@@ -610,10 +717,15 @@ const mkTask = (id: string, quest: string, n: number, over: Partial<Task> = {}):
   {
     const wHist = limitWords({ limit: 93 * MIN, usual: 31 * MIN, count: 12, fromHistory: true })
     need(wHist === "usual here: 31 minutes, from 12 runs", `Unexpected history limitWords: ${wHist}`)
-    const wFixed = limitWords({ limit: 90 * MIN, fromHistory: false })
+    const wFixed = limitWords({ limit: 20 * MIN, fromHistory: false })
     need(
-      wFixed === "There is too little history here to say what is usual; the fixed limit of 90 minutes has passed",
+      wFixed === "There is too little history here to say what is usual; the fixed limit of 20 minutes has passed",
       `Unexpected fixed limitWords: ${wFixed}`,
+    )
+    const wCapped = limitWords({ limit: 20 * MIN, usual: 25 * MIN, count: 8, fromHistory: false })
+    need(
+      wCapped === "The limit of 20 minutes has passed (usual here: 25 minutes, from 8 runs)",
+      `Unexpected capped limitWords: ${wCapped}`,
     )
 
     need(ownerSlowLine(true) === "This takes longer than usual, and the God is looking into it.", "Unexpected ownerSlowLine(true)")
@@ -955,6 +1067,8 @@ esac
     need(startFile.includes("- now.md"), "00-start.md must list now.md")
     need(!startFile.includes("# Stuck Quest"), `00-start.md must not call non-stuck quest stuck:\n${startFile.slice(0, 300)}`)
     need(nowFile.includes("usual here: 8 minutes, from 5 runs"), `now.md must contain limitWords():\n${nowFile}`)
+    need(nowFile.includes('Ichor replaces this agent after 20 minutes, unless the answer is "wait".'),
+      `now.md for slow judge must tell the God about HOUR.angel replacement:\n${nowFile}`)
 
     // applyWakeAnswer rejections (smaller, prepare+repair, unallowed model), wait (one line, no try bump), fallbackAsk (no question!).
     const rSmaller = stuck.applyWakeAnswer(proj, wnJudge, { fix: { do: "smaller", text: "split" }, reply: "Splitting" })
@@ -999,10 +1113,11 @@ esac
     const missMsg = store.get("message", stuck.fixChatId(qPrepSlow.id, 1))
     need(!afterMiss.help?.case && !afterMiss.help?.question && afterMiss.help?.state !== "asked",
       `After last miss on slow step, no question may be asked: ${JSON.stringify(afterMiss.help)}`)
+    need(!afterMiss.goOn?.length, `fallbackAsk must not record goOn: ${JSON.stringify(afterMiss.goOn)}`)
     need(!!missMsg && !missMsg.asks && !missMsg.text.includes("\n") && /could not find out why/i.test(missMsg.text),
       `After last miss on slow step, one non-asking line must be posted: ${JSON.stringify(missMsg)}`)
 
-    // Wait ignores after/minutes, writes one line <= 200 chars, does not count as a try.
+    // Wait ignores after/minutes, writes one line <= 200 chars, does not count as a try, and records goOn.
     const rWait = stuck.applyWakeAnswer(proj, wnJudge, {
       fix: { do: "wait", after: 1, minutes: 45 },
       reply: "The Angel is running the full phone suite, right to wait.\nSecond line ignored.",
@@ -1012,8 +1127,205 @@ esac
     const waitMsg = store.get("message", stuck.fixChatId(qJudgeSlow.id, 1))
     need(!afterWait.help?.case && afterWait.help?.total === 0 && afterWait.help.reasons.length === 0,
       `wait must not count as a try and must drop case: ${JSON.stringify(afterWait.help)}`)
+    need(afterWait.goOn?.includes("judge:thr-j-slow"), `wait must record hCase.key in goOn: ${JSON.stringify(afterWait.goOn)}`)
     need(waitMsg?.text === "The Angel is running the full phone suite, right to wait." && !waitMsg.asks,
       `wait must save exactly the first line (<=200 chars): ${JSON.stringify(waitMsg)}`)
+
+    // executeSlowPending non-quiet branches record goOn (both "owner" and "takes long but still works").
+    {
+      const qExecOwner = store.save("quest", mkQuest("q-exec-owner", {
+        n: 49,
+        project: proj.id,
+        state: "planning",
+        leader: mkRun("thr-user", T0),
+        help: {
+          state: "looking",
+          n: 1,
+          reasons: [],
+          total: 0,
+          case: {
+            what: "slow",
+            key: "plan:thr-user",
+            step: "plan",
+            thread: "thr-user",
+            server: "local",
+            since: T0,
+            line: "usual here: 3 minutes, from 5 runs",
+            fromHistory: true,
+          },
+          pending: { n: 1, do: "owner", text: "Keep going with option A" },
+        },
+      }))
+      let forwarded = ""
+      await stuck.executeSlowPending(qExecOwner.id, (_q, _c, text) => { forwarded = text })
+      const afterExecOwner = store.get("quest", qExecOwner.id)!
+      need(forwarded === "Keep going with option A", `Expected forwarded owner answer, got ${forwarded}`)
+      need(afterExecOwner.goOn?.includes("plan:thr-user"), `executeSlowPending(owner) must record goOn: ${JSON.stringify(afterExecOwner.goOn)}`)
+
+      const qExecAlive = store.save("quest", mkQuest("q-exec-alive", {
+        n: 50,
+        project: proj.id,
+        state: "planning",
+        leader: mkRun("thr-user", T0),
+        help: {
+          state: "looking",
+          n: 1,
+          reasons: [],
+          total: 0,
+          case: {
+            what: "slow",
+            key: "plan:thr-user",
+            step: "plan",
+            thread: "thr-user",
+            server: "local",
+            since: T0,
+            line: "usual here: 3 minutes, from 5 runs",
+            fromHistory: true,
+          },
+          pending: { n: 1, do: "repair", text: "Try again" },
+        },
+      }))
+      await stuck.executeSlowPending(qExecAlive.id)
+      const afterExecAlive = store.get("quest", qExecAlive.id)!
+      need(afterExecAlive.goOn?.includes("plan:thr-user"), `executeSlowPending(alive) must record goOn: ${JSON.stringify(afterExecAlive.goOn)}`)
+    }
+
+    // now.md for slow plan (15m), build (30m), repair (30m), scout (no clock line), prepare (no clock line).
+    {
+      const qBuildNow = store.save("quest", mkQuest("q-now-build", {
+        n: 51,
+        project: proj.id,
+        state: "working",
+        help: {
+          state: "looking",
+          n: 1,
+          reasons: [],
+          total: 0,
+          case: { what: "slow", key: "build:thr-b", step: "build", n: 1, thread: "thr-b", server: "local", since: T0, line: "slow" },
+        },
+      }))
+      store.save("task", mkTask("t-now-b1", qBuildNow.id, 1, { state: "running", role: "builder", run: mkRun("thr-b", T0) }))
+      const bFiles = await stuck.buildWakeFiles(proj, qBuildNow, "wake-b", { skipRemote: true })
+      const bNow = bFiles.find(f => f.rel === "now.md")?.content ?? ""
+      need(bNow.includes('Ichor replaces this agent after 30 minutes, unless the answer is "wait".'), `Slow build now.md missing 30m line:\n${bNow}`)
+
+      const qScoutNow = store.save("quest", mkQuest("q-now-scout", {
+        n: 52,
+        project: proj.id,
+        state: "working",
+        help: {
+          state: "looking",
+          n: 1,
+          reasons: [],
+          total: 0,
+          case: { what: "slow", key: "build:thr-sc", step: "build", n: 1, thread: "thr-sc", server: "local", since: T0, line: "slow" },
+        },
+      }))
+      store.save("task", mkTask("t-now-sc1", qScoutNow.id, 1, { state: "running", role: "scout", run: mkRun("thr-sc", T0) }))
+      const scFiles = await stuck.buildWakeFiles(proj, qScoutNow, "wake-sc", { skipRemote: true })
+      const scNow = scFiles.find(f => f.rel === "now.md")?.content ?? ""
+      need(!scNow.includes("Ichor replaces this agent"), `Slow scout now.md must not claim clock replacement:\n${scNow}`)
+
+      const qPlanNow = store.save("quest", mkQuest("q-now-plan", {
+        n: 53,
+        project: proj.id,
+        state: "planning",
+        leader: mkRun("thr-pl", T0),
+        help: {
+          state: "looking",
+          n: 1,
+          reasons: [],
+          total: 0,
+          case: { what: "slow", key: "plan:thr-pl", step: "plan", thread: "thr-pl", server: "local", since: T0, line: "slow" },
+        },
+      }))
+      const plFiles = await stuck.buildWakeFiles(proj, qPlanNow, "wake-pl", { skipRemote: true })
+      const plNow = plFiles.find(f => f.rel === "now.md")?.content ?? ""
+      need(plNow.includes('Ichor replaces this agent after 15 minutes, unless the answer is "wait".'), `Slow plan now.md missing 15m line:\n${plNow}`)
+    }
+
+    // clockMayReplace: every branch and priority order.
+    {
+      const r = mkRun("thr-cmr", T0)
+      const key = "build:thr-cmr"
+      const slowCase = { what: "slow" as const, key, step: "build" as const, n: 1, thread: r.thread, server: "local", since: T0, line: "slow" }
+
+      // 1. slowHelp.on === false -> always true
+      const prevOn = stuck.slowHelp.on
+      stuck.slowHelp.on = false
+      need(stuck.clockMayReplace(mkQuest("cmr-off", { goOn: [key] }), "build", r, 0) === true, "clockMayReplace must return true when slowHelp.on is false")
+      stuck.slowHelp.on = true
+
+      // 2. goOn has key -> false (even if also in looked and overMs >= holdMs)
+      need(
+        stuck.clockMayReplace(mkQuest("cmr-goon", { goOn: [key], looked: [key] }), "build", r, 60 * MIN) === false,
+        "clockMayReplace must return false when key is in goOn",
+      )
+
+      // 3. active slow help.case with this key (looking, asked, or pending) -> false (even if also in looked and overMs >= holdMs)
+      need(
+        stuck.clockMayReplace(mkQuest("cmr-look", { looked: [key], help: { state: "looking", n: 1, reasons: [], total: 0, case: slowCase } }), "build", r, 60 * MIN) === false,
+        "clockMayReplace must return false while God is looking at slow case",
+      )
+      need(
+        stuck.clockMayReplace(mkQuest("cmr-ask", { looked: [key], help: { state: "asked", n: 1, reasons: [], total: 0, question: "Wait?", case: slowCase } }), "build", r, 60 * MIN) === false,
+        "clockMayReplace must return false while slow case asks owner",
+      )
+      need(
+        stuck.clockMayReplace(mkQuest("cmr-pend", { looked: [key], help: { state: "looking", n: 1, reasons: [], total: 0, case: slowCase, pending: { n: 1, do: "repair", text: "fix" } } }), "build", r, 60 * MIN) === false,
+        "clockMayReplace must return false while slow case has pending decision",
+      )
+
+      // 4. looked has key (not in goOn, no active slow case) -> true even when overMs = 0
+      need(
+        stuck.clockMayReplace(mkQuest("cmr-looked", { looked: [key] }), "build", r, 0) === true,
+        "clockMayReplace must return true when key is in looked with no goOn/active case",
+      )
+
+      // 5. God has not looked yet -> false below holdMs, true at/above holdMs
+      need(
+        stuck.clockMayReplace(mkQuest("cmr-unseen-low"), "build", r, slowTiming.holdMs - 1) === false,
+        "clockMayReplace must return false before holdMs when God has not looked yet",
+      )
+      need(
+        stuck.clockMayReplace(mkQuest("cmr-unseen-ok"), "build", r, slowTiming.holdMs) === true,
+        "clockMayReplace must return true at holdMs when God has not looked yet",
+      )
+      // Works for plan, repair, judge keys too.
+      need(stuck.clockMayReplace(mkQuest("cmr-plan", { goOn: ["plan:thr-cmr"] }), "plan", r, 60 * MIN) === false, "clockMayReplace plan key")
+      need(stuck.clockMayReplace(mkQuest("cmr-rep", { goOn: ["repair:thr-cmr"] }), "repair", r, 60 * MIN) === false, "clockMayReplace repair key")
+      need(stuck.clockMayReplace(mkQuest("cmr-judge", { goOn: ["judge:thr-cmr"] }), "judge", r, 60 * MIN) === false, "clockMayReplace judge key")
+
+      stuck.slowHelp.on = prevOn
+    }
+
+    // isCaseStillActive for step "prepare": an "added" event after c.since keeps it alive; any other later event ends it.
+    {
+      const prepCase = {
+        what: "slow" as const,
+        key: `prepare:${T0}`,
+        step: "prepare" as const,
+        since: T0,
+        line: "There is too little history here to say what is usual; the fixed limit of 20 minutes has passed",
+        fromHistory: false,
+      }
+      const qPrepBase = mkQuest("q-prep-note", {
+        project: proj.id,
+        state: "posted",
+        events: [{ at: T0, what: "step", step: "branch" }],
+      })
+      need(stuck.isCaseStillActive(qPrepBase, prepCase), "prepare case must be active before later events")
+      const qPrepAdded = {
+        ...qPrepBase,
+        events: [...qPrepBase.events!, { at: T0 + 5 * MIN, what: "added" as const, who: guestUser.id }],
+      }
+      need(stuck.isCaseStillActive(qPrepAdded, prepCase), "member note ('added' event) must keep prepare case alive")
+      const qPrepProgress = {
+        ...qPrepAdded,
+        events: [...qPrepAdded.events, { at: T0 + 6 * MIN, what: "step" as const, step: "start" as const }],
+      }
+      need(!stuck.isCaseStillActive(qPrepProgress, prepCase), "any non-'added' later event must end prepare case")
+    }
 
     // After 2 restarts for the same step, onQuestCase sets mustAsk = true and only 'ask' is accepted.
     const qLimit = store.save("quest", mkQuest("q-slow-limit", {
