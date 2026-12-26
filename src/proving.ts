@@ -11,7 +11,11 @@ import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
-const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
+const perServer = (id: string) => {
+  if (typeof timing.slots === "number" && Number.isFinite(timing.slots) && timing.slots >= 1) return Math.floor(timing.slots)
+  const s = get("server", id), cores = s?.load?.cores ?? 0
+  return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12))
+}
 const OUT_MAX = 8_000
 /** A command that ran longer than this is tried again side by side with others. */
 const SLOW_MS = 45_000
@@ -27,6 +31,8 @@ export const timing = {
   pruneHours: 2,
   /** How often it looks whether a workshop is free, and for how long. */
   shopMs: 500, shopWaitMs: 20 * 60_000,
+  /** Test-only override for commands allowed side by side on one server. */
+  slots: undefined as number | undefined,
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex")
@@ -66,9 +72,8 @@ function repoId(projectId: string): string {
 
 const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
-// The commands of the one job on a server: several side by side, or one when it runs alone.
-type SlotEntry = { alone: boolean; run: () => void }
-type ServerSlot = { active: number; exclusive: boolean; queue: SlotEntry[] }
+// The commands running side by side on a server, bounded by perServer(id).
+type ServerSlot = { active: number; queue: (() => void)[] }
 const serverSlots = new Map<string, ServerSlot>()
 
 /** Whether a rented machine can run one command more than it has cores: those that wait for a browser need hardly any. Not when memory is short. */
@@ -83,7 +88,7 @@ function lookForRoom() {
     let waits = false
     for (const [id, slot] of serverSlots) {
       const head = slot.queue[0]
-      if (head && !head.alone && !slot.exclusive && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head.run() }
+      if (head && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head() }
       queued.set(id, slot.queue.length)
       if (slot.queue.length) waits = true
     }
@@ -92,45 +97,32 @@ function lookForRoom() {
 }
 
 function drainServerSlot(serverId: string, slot: ServerSlot) {
-  while (slot.queue.length > 0 && !slot.exclusive) {
-    const head = slot.queue[0]!
-    if (head.alone) {
-      if (slot.active > 0) break
-      slot.queue.shift()
-      slot.exclusive = true
-      slot.active = 1
-      head.run()
-      break
-    }
-    if (slot.active >= perServer(serverId)) break
-    slot.queue.shift()
+  while (slot.queue.length > 0 && slot.active < perServer(serverId)) {
+    const head = slot.queue.shift()!
     slot.active++
-    head.run()
+    head()
   }
-  if (slot.active === 0 && !slot.exclusive && slot.queue.length === 0) {
+  if (slot.active === 0 && slot.queue.length === 0) {
     serverSlots.delete(serverId)
   }
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false, free = false): Promise<T> {
+async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, free = false): Promise<T> {
   if (free) return await fn()
   let slot = serverSlots.get(serverId)
   if (!slot) {
-    slot = { active: 0, exclusive: false, queue: [] }
+    slot = { active: 0, queue: [] }
     serverSlots.set(serverId, slot)
   }
-  const canStartNow = slot.queue.length === 0 && !slot.exclusive && (alone ? slot.active === 0 : slot.active < perServer(serverId))
-  if (canStartNow) {
+  if (slot.queue.length === 0 && slot.active < perServer(serverId)) {
     slot.active++
-    if (alone) slot.exclusive = true
   } else {
-    await new Promise<void>(resolve => { slot!.queue.push({ alone, run: resolve }); lookForRoom() })
+    await new Promise<void>(resolve => { slot!.queue.push(resolve); lookForRoom() })
   }
   try {
     return await fn()
   } finally {
     slot.active--
-    if (alone) slot.exclusive = false
     drainServerSlot(serverId, slot)
   }
 }
@@ -611,9 +603,8 @@ async function executeRun(
     limitSec: number
   },
   job: string,
-  alone = false,
   /** What was found out before does not count. */
-  anew = alone,
+  anew = false,
   /** Another job works on that server, and this one neither waits for it nor ends it. */
   beside = false,
 ): Promise<RunResult> {
@@ -709,7 +700,7 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun, failure }
-  }, alone && !beside, job === "light")
+  }, job === "light")
 }
 
 function runOrReuse(
@@ -726,7 +717,7 @@ function runOrReuse(
   },
   job: string,
 ): Promise<RunResult> {
-  if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, false, true)
+  if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true)
   const cached = findCachedRun(p.id, spec.key)
   if (cached) return Promise.resolve({ run: cached })
   const existing = inflight.get(spec.key)
@@ -1033,7 +1024,7 @@ export async function prove(
       .map(r => (r as { proof: Proof; retry?: RetrySpec }).retry)
       .filter((r): r is RetrySpec => !!r)
 
-    // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
+    // A failing proof gets one more fresh try without locking other work off the server.
     // A rented machine is not quite like our servers (its fonts, its speed). Most of what fails there is only unsteady, so it is tried
     // again there at once. What fails twice counts only when an own server says the same.
     const slow = (r: RetrySpec) => (proofs[r.index]?.now?.ms ?? 0) > SLOW_MS
@@ -1043,8 +1034,8 @@ export async function prove(
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
     const long_ = server.rented && !x.stay && !alike ? retries.filter(slow) : []
     const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
-    const onMain = (at: Server, tree: string, r: RetrySpec, alone: boolean, beside: boolean) =>
-      executeRun(at, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])), checkout: main!, tree, newCommit: main!, files: [] }, job, alone, false, beside)
+    const onMain = (at: Server, tree: string, r: RetrySpec, beside: boolean) =>
+      executeRun(at, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])), checkout: main!, tree, newCommit: main!, files: [] }, job, false, beside)
     /** On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026). */
     const alsoOnMain = async (r: RetrySpec, run_: ProofRun, there: Promise<RunResult>) => {
       const got = await there
@@ -1056,8 +1047,8 @@ export async function prove(
     if (server.rented && retries.length > long_.length) {
       const tree = main && prep.baseTrees.get(main)
       const tried = await Promise.all(retries.filter(r => !long_.includes(r)).map(async r => {
-        const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false, false) : undefined
-        return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, false, true) }
+        const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false) : undefined
+        return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, true) }
       }))
       const sure = new Set<RetrySpec>()
       for (const { r, first, there, x: res } of tried) {
@@ -1065,7 +1056,7 @@ export async function prove(
         if (nowFailed(r.what, res.run)) {
           if (!alike || !first || res.run.late || !await sameFault(first, res.run) || await slowly(res.run)) continue
           sure.add(r)
-          if (asksMain(r, tree) && await alsoOnMain(r, res.run, there ?? onMain(server, tree!, r, false, false))) continue
+          if (asksMain(r, tree) && await alsoOnMain(r, res.run, there ?? onMain(server, tree!, r, false))) continue
         }
         const v = verdict(r.what, res.run, r.before)
         proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
@@ -1086,9 +1077,9 @@ export async function prove(
       if ("wait" in ready) return ready
       mainTree = main && ready.baseTrees.get(main)
     }
-    const once = async (r: RetrySpec, alone: boolean): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
-      const asks = asksMain(r, mainTree), early = asks && !alone ? onMain(second, mainTree!, r, false, !!again) : undefined
-      const retryRes = await executeRun(second, p, r.spec, job, alone, true, !!again)
+    const once = async (r: RetrySpec, earlyMain: boolean): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
+      const asks = asksMain(r, mainTree), early = asks && earlyMain ? onMain(second, mainTree!, r, !!again) : undefined
+      const retryRes = await executeRun(second, p, r.spec, job, true, !!again)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -1104,7 +1095,7 @@ export async function prove(
         return
       }
       if (tooLong(r.what, retryRes.run)) { proofs[r.index] = (long(r.index, r.what, retryRes.run, r.before) as { proof: Proof }).proof; return }
-      if (asks && nowFailed(r.what, retryRes.run) && await alsoOnMain(r, retryRes.run, early ?? onMain(second, mainTree!, r, alone, !!again))) return
+      if (asks && nowFailed(r.what, retryRes.run) && await alsoOnMain(r, retryRes.run, early ?? onMain(second, mainTree!, r, !!again))) return
       const v = verdict(r.what, retryRes.run, r.before)
       const proof: Proof = {
         id: r.id,
@@ -1118,10 +1109,10 @@ export async function prove(
       proofs[r.index] = proof
       publish(r.index, proof)
     }
-    // Alone and one after the other, so that load is never the reason. What takes minutes runs side by side, and at the same time on main.
+    // Ordinary retries run fresh one after the other without taking the whole server. What takes minutes runs side by side, and at the same time on main.
     const many = retries.filter(slow), few = retries.filter(r => !many.includes(r))
-    for (const r of few) { const w = await once(r, true); if (w) return w }
-    for (const w of await Promise.all(many.map(r => once(r, false)))) if (w) return w
+    for (const r of few) { const w = await once(r, false); if (w) return w }
+    for (const w of await Promise.all(many.map(r => once(r, true)))) if (w) return w
     } finally { again?.leave() }
     }
     const held = judged ? await elsewhere(server.id, finish) : await finish()
@@ -1261,15 +1252,38 @@ export function readProve(raw: unknown, max = PROOF_MAX): Prove[] {
   return out
 }
 
+// Only omit whole, literal arguments of a plain search. Keep separators inside quotes inert.
+function withoutSearchLiterals(cmd: string): string {
+  if (/[\\`]|\$\(/.test(cmd) || cmd.replace(/['"]/g, "").includes("--pre")) return cmd
+  const search = /^[ \t]*(?:[ef]?grep|rg|git[ \t]+grep)[ \t]/
+  let plain = search.test(cmd)
+  let uncertain = false
+  const checked = cmd.replace(/'[^']*'|"[^"]*"|&&|\|\||[;|\n]|['"&#<>]/g, (part: string, at: number) => {
+    if (/^(?:&&|\|\||[;|\n])$/.test(part)) {
+      plain = search.test(cmd.slice(at + part.length))
+    } else if (part.length < 2) {
+      uncertain = true
+    } else if (plain && !part.includes("$") && /[ \t]/.test(cmd.charAt(at - 1))
+      && /^(?:[ \t;|\n]|&&|$)/.test(cmd.slice(at + part.length))) {
+      return "''"
+    }
+    return part
+  })
+  // Keep the original checks if another argument could affect HOME, even inside quotes.
+  return uncertain || /\b(?:HOME|env|unset)\b/.test(checked) ? cmd : checked
+}
+
 /** True when a shell command assigns, appends to, unsets, or clears HOME (which breaks mise shims such as bun). */
 export function changesHome(cmd: string): boolean {
   if (!cmd) return false
+  const raw = withoutSearchLiterals(cmd)
+  const plain = raw.replace(/'([^\s'";|&()`\n]*)'|"([^\s'";|&()`\n$]*)"/g, "$1$2")
   // HOME=... or HOME+=... (excluding == comparisons and variables ending in HOME like ICHOR_HOME=)
-  if (/(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(cmd)) return true
+  if (/(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(raw) || /(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(plain)) return true
   // unset ... HOME
-  if (/(?:^|[\s;|&(`'"\n])unset\s+(?:-[a-zA-Z]+\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*HOME(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
-  // env [opts] -u HOME / --unset=HOME / --unset HOME / -i / --ignore-environment
-  if (/(?:^|[\s;|&(`'"\n])env\s+(?:(?:(?:-u|--unset|-C|-S)\s+\S+|-[a-zA-Z]+|--[a-zA-Z-]+(?:=\S+)?)\s+)*(?:(?:-u\s*|--unset(?:=|\s+))HOME|-[a-zA-Z]*i|--ignore-environment)(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
+  if (/(?:^|[\s;|&(`'"\n])unset\s+(?:(?:-[a-zA-Z]+|--)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*HOME(?=$|[\s;|&)'"`\n])/.test(plain)) return true
+  // env [opts] -u HOME / --unset=HOME / --unset HOME / - / -i / --ignore-environment / attached -S / --split-string=
+  if (/(?:^|[\s;|&(`'"\n])env\s+(?:(?:(?:-u|--unset|-C|-S)\s+(?:'[^']*'|"[^"]*"|\S+)|-[a-zA-Z]+|--[a-zA-Z-]+(?:=\S+)?)\s+)*(?:(?:-u\s*|--unset(?:=|\s+))HOME|(?:-S|--split-string=)(?:HOME(?:\+=|=(?!=))\S*|-|-[a-zA-Z]*i|--ignore-environment|-u\s*HOME|--unset(?:=|\s+)HOME)|-|-[a-zA-Z]*i|--ignore-environment)(?=$|[\s;|&)'"`\n])/.test(plain)) return true
   return false
 }
 

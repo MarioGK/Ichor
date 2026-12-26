@@ -902,60 +902,47 @@ console.log("final tail marker");
   need(/no fault of this quest/.test(res.proofs[0]!.why ?? ""), `it says so: ${res.proofs[0]!.why}`)
 }
 
-// --- 17. Failing proof runs once more alone on the server before failing ---
+// --- 17. Failing proof gets one fresh retry before failing ---
 {
-  // 17a. A proof that fails only while another proof runs on the same server passes on its alone retry.
-  const aloneDir = `${root}/retry-alone`
-  mkdirSync(aloneDir, { recursive: true })
-  const logFile = `${root}/retry-alone-counts.txt`
-  const seenFile = `${root}/retry-alone-seen`
-  const busyCmd = [
-    `f="${aloneDir}/busy"; touch "$f"`,
-    `for i in $(seq 1 200); do [ -f "${seenFile}" ] && break; sleep 0.05; done`,
-    `sleep 0.35; rm -f "$f"; echo busy-done`,
-  ].join("; ")
+  // 17a. A flaky proof gets one fresh retry (AGAIN=1) and passes with the retry's output.
+  const retryLog = `${root}/retry-fresh-attempts.txt`
+  const seenFile = `${root}/retry-fresh-seen`
+  const steadyCmd = `echo steady-done`
   const flakyCmd = [
-    `f="${aloneDir}/flaky-$$"; touch "$f"`,
-    `if [ ! -f "${seenFile}" ]; then for i in $(seq 1 200); do [ -f "${aloneDir}/busy" ] && break; sleep 0.05; done; fi`,
-    `n=$(ls -1 "${aloneDir}" | wc -l | tr -d '[:space:]')`,
-    `echo "$n" >> "${logFile}"`,
-    `touch "${seenFile}"; rm -f "$f"`,
-    `[ "$n" -eq 1 ] && echo passed-alone || { echo "too busy: $n"; exit 1; }`,
+    `if [ ! -f "${seenFile}" ]; then echo "first:\${AGAIN:-}" >> "${retryLog}"; touch "${seenFile}"; echo "first-failed" >&2; exit 1; fi`,
+    `echo "retry:\${AGAIN:-}" >> "${retryLog}"; echo passed-fresh`,
   ].join("; ")
 
-  const both = await prove(project, { commit: c2, wants: [{ run: busyCmd }, { run: flakyCmd }] })
+  const both = await prove(project, { commit: c2, wants: [{ run: steadyCmd }, { run: flakyCmd }] })
   need("proofs" in both, `the job returned no proofs: ${"wait" in both ? both.wait : ""}`)
-  const rBusy = { proofs: [both.proofs[0]!] }, rFlaky = { proofs: [both.proofs[1]!] }
-  eq(rBusy.proofs[0]!.state, "ok", "busy proof passed")
-  eq(rFlaky.proofs[0]!.state, "ok", `flaky proof must pass when retried alone: ${rFlaky.proofs[0]!.why ?? ""}`)
-  eq(rFlaky.proofs[0]!.now?.code, 0, "retried flaky proof exited 0")
-  eq(rFlaky.proofs[0]!.now?.last, "passed-alone", "retried proof output comes from the alone run")
-  const counts = readFileSync(logFile, "utf8").trim().split("\n").map(Number)
-  eq(counts.length, 2, `flaky proof must run twice (concurrent fail + alone pass), ran ${counts.length}: ${JSON.stringify(counts)}`)
-  need(counts[0]! >= 2, `first run must have overlapped with busy proof, saw count ${counts[0]}`)
-  eq(counts[1], 1, `retry must run completely alone on the server, saw count ${counts[1]}`)
+  eq(both.proofs[0]!.state, "ok", "steady proof passed")
+  eq(both.proofs[0]!.now?.last, "steady-done", "steady proof kept its output")
+  eq(both.proofs[1]!.state, "ok", `flaky proof must pass on its fresh retry: ${both.proofs[1]!.why ?? ""}`)
+  eq(both.proofs[1]!.now?.code, 0, "retried flaky proof exited 0")
+  eq(both.proofs[1]!.now?.last, "passed-fresh", "retried proof output comes from the fresh retry")
+  const attempts = readFileSync(retryLog, "utf8").trim().split("\n").filter(Boolean)
+  eq(attempts.join(","), "first:,retry:1", `flaky proof must run once initially and once fresh with AGAIN=1, saw ${JSON.stringify(attempts)}`)
 
-  // 17b. A genuine failure runs once more alone and still fails (exactly 2 runs total, never loops).
+  // 17b. A genuine failure runs once more fresh and still fails (exactly 2 runs total, never loops).
   const realFailLog = `${root}/real-fail-count.txt`
   const rRealFail = await prove(project, {
     commit: c2,
-    wants: [{ run: `echo attempt >> "${realFailLog}"; echo real-bug >&2; exit 2` }],
+    wants: [{ run: `echo "try:\${AGAIN:-}" >> "${realFailLog}"; echo real-bug >&2; exit 2` }],
   })
   need("proofs" in rRealFail, "real failure returns proofs")
   eq(rRealFail.proofs[0]!.state, "bad", "real failure stays bad")
   eq(rRealFail.proofs[0]!.now?.code, 2, "real failure preserves exit code 2")
   const failRuns = readFileSync(realFailLog, "utf8").trim().split("\n").filter(Boolean)
-  eq(failRuns.length, 2, `real failure must run exactly twice (first + once alone), ran ${failRuns.length}`)
+  eq(failRuns.join(","), "try:,try:1", `real failure must run exactly twice (initial + fresh retry), ran ${JSON.stringify(failRuns)}`)
 
-  // 17c. A before:true proof whose `now` fails only when running alongside `before` passes when `now` retries alone.
-  const pairDir = `${root}/retry-before-pair`
-  mkdirSync(pairDir, { recursive: true })
+  // 17c. A before:true proof whose `now` fails on its first try passes on a fresh retry while preserving `before`.
+  const pairLog = `${root}/retry-before-pair.log`
+  const pairSeen = `${root}/retry-before-seen`
   const pairCmd = [
-    `f="${pairDir}/p-$$"; touch "$f"; sleep 0.2`,
-    `n=$(ls -1 "${pairDir}" | wc -l | tr -d '[:space:]')`,
-    `sleep 0.2; rm -f "$f"`,
+    `echo "$(git rev-parse HEAD):\${AGAIN:-}" >> "${pairLog}"`,
     `${bunExe} tests/add.test.js || exit 1`,
-    `[ "$n" -eq 1 ] || { echo "contended with before: $n"; exit 1; }`,
+    `if [ ! -f "${pairSeen}" ]; then touch "${pairSeen}"; echo "first-now-flaky" >&2; exit 1; fi`,
+    `echo "now-retried-ok"`,
   ].join("; ")
   const rPair = await prove(project, {
     commit: c2,
@@ -963,9 +950,15 @@ console.log("final tail marker");
     wants: [{ run: pairCmd, before: true, files: ["tests/add.test.js"] }],
   })
   need("proofs" in rPair, "before+now pair returns proofs")
-  eq(rPair.proofs[0]!.state, "ok", `before+now proof must pass after now retries alone: ${rPair.proofs[0]!.why ?? ""}`)
-  eq(rPair.proofs[0]!.now?.code, 0, "now exited 0 alone")
+  eq(rPair.proofs[0]!.state, "ok", `before+now proof must pass after fresh retry of now: ${rPair.proofs[0]!.why ?? ""}`)
+  eq(rPair.proofs[0]!.now?.code, 0, "now exited 0 on fresh retry")
+  eq(rPair.proofs[0]!.now?.last, "now-retried-ok", "now output comes from fresh retry")
   eq(rPair.proofs[0]!.before?.code, 1, "before exited 1 on old code")
+  const pairRuns = readFileSync(pairLog, "utf8").trim().split("\n").filter(Boolean)
+  eq(pairRuns.filter(l => l === `${c1}:`).length, 1, `before must run once without AGAIN, saw ${JSON.stringify(pairRuns)}`)
+  eq(pairRuns.filter(l => l === `${c2}:`).length, 1, `now initial must run once without AGAIN, saw ${JSON.stringify(pairRuns)}`)
+  eq(pairRuns.filter(l => l === `${c2}:1`).length, 1, `now retry must run once with AGAIN=1, saw ${JSON.stringify(pairRuns)}`)
+  eq(pairRuns.length, 3, `before+now retry must run 3 times total, saw ${JSON.stringify(pairRuns)}`)
 
   // 17d. A before:true proof that passes on BOTH old and new code is NOT retried.
   const bothLog = `${root}/pass-both-count.txt`
