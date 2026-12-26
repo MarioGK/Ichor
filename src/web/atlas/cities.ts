@@ -13,6 +13,12 @@ import { textWidth } from "./text-width.ts"
 
 export type CityTone = "you" | "run" | "calm"
 
+export type Party = {
+  id: string; n: number; title: string; hero: string; avatar: number
+  state: Quest["state"]; status: string; progress: number; needs: boolean
+  workers: Doing[]
+}
+
 export type City = {
   id: string
   key: string
@@ -26,11 +32,8 @@ export type City = {
   delivered: number
   stage: CityStage
   eta?: string
-  party?: {
-    id: string; n: number; title: string; hero: string; avatar: number
-    state: Quest["state"]; status: string; progress: number; needs: boolean
-    workers: Doing[]
-  }
+  party?: Party
+  parties: Party[]
   leaders: string[]
   quests: string[]
   holds: string[]
@@ -448,15 +451,23 @@ export function worldModel(input: {
     .map(d => {
       const sorted = sortQuests(d.quests)
       const eta = bestEtaFor(d.runningIds, model)
-      // Keep a working party visible while a different quest awaits the owner.
-      const q = sorted.find(quest => runningQuestIds.has(quest.id)) ?? sorted[0]
-      const detail = q && model.byId[q.id]
-      const hero = q?.hero && leaderById.get(q.hero)
-      const party = q && hero && detail?.kind === "quest" ? {
-        id: q.id, n: q.n, hero: hero.name, avatar: hero.avatar, state: q.state,
-        title: detail.title, status: detail.sub, progress: detail.glance.progress, needs: detail.needs,
-        workers: detail.state === "waiting" ? [] : detail.glance.now.filter(member => member.kind !== "ichor"),
-      } : undefined
+      const parties: Party[] = []
+      let delivered: Party | undefined
+      for (const q of sorted) {
+        if (q.state === "delivered" && (delivered || parties.length)) continue
+        const detail = model.byId[q.id]
+        const hero = q.hero && leaderById.get(q.hero)
+        if (!hero || detail?.kind !== "quest") continue
+        const group: Party = {
+          id: q.id, n: q.n, hero: hero.name, avatar: hero.avatar, state: q.state,
+          title: detail.title, status: detail.sub, progress: detail.glance.progress, needs: detail.needs,
+          workers: detail.state === "waiting" ? [] : detail.glance.now.filter(member => member.kind !== "ichor"),
+        }
+        if (q.state === "delivered") delivered = group
+        else parties.push(group)
+      }
+      // Keep a working party on the caption while another quest awaits the owner.
+      const party = parties.find(p => runningQuestIds.has(p.id)) ?? parties[0] ?? delivered
       return {
         id: `city:${d.key}`,
         key: d.key,
@@ -470,6 +481,7 @@ export function worldModel(input: {
         delivered: d.delivered,
         stage: cityStageFor(d.delivered),
         ...(eta !== undefined ? { eta } : {}),
+        parties,
         ...(party && { party }),
         leaders: d.leaders,
         quests: sorted.map(q => q.id),

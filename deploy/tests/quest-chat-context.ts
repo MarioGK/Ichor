@@ -74,6 +74,7 @@ try {
   await send(1, "Copper question", old.id)
   await send(2, "Second copper question", old.id)
   await send(3, "Silver question", "q12")
+  assert.equal(all("todo").length, 0, "Quest discussion stays out of workspace to-dos")
   await send(4, "Ordinary question")
   await orders.say({ ...input, id: id(1), text: "duplicate" }, owner)
   assert.equal(note(1).text, "Copper question")

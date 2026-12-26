@@ -105,10 +105,10 @@ try {
     match(replies[0]!.text, /stopped/i)
 
     const savedTodo = get("todo", td.id)!
-    equal(savedTodo.state, "dropped", "todo must be closed safely without rearming")
+    equal(savedTodo.state, "open", "failed match keeps the commitment open")
     equal(savedTodo.due, undefined)
-    equal(savedTodo.closed, savedWake.became?.why)
-    equal(todosDue(now + 86_400_000).filter(m => m.todo?.id === td.id).length, 0, "dropped todo must not wake again")
+    equal(savedTodo.closed, undefined)
+    equal(todosDue(now + 86_400_000).filter(m => m.todo?.id === td.id).length, 0, "failed match must not wake again")
   }
 
   // 1b. To-do wake: `same` -> missing quest when !askable must not post or rearm.
@@ -150,7 +150,7 @@ try {
     ok(!/being done/i.test(replies[0]!.text), `untrue reply leaked: ${replies[0]!.text}`)
 
     const savedTodo = get("todo", td.id)!
-    equal(savedTodo.state, "dropped")
+    equal(savedTodo.state, "open")
     equal(savedTodo.due, undefined)
     equal(todosDue(now + 86_400_000).filter(m => m.todo?.id === td.id).length, 0)
   }
@@ -185,7 +185,7 @@ try {
     const savedWake = get("message", wake.id)!
     equal(savedWake.became?.kind, "dropped")
     equal(savedWake.became?.why, "No open quest matched, so no new quest was posted.")
-    equal(get("todo", td.id)?.state, "dropped")
+    equal(get("todo", td.id)?.state, "open")
     equal(godReplies(p)[0]?.text, "No open quest matched, so no new quest was posted.")
   }
 
@@ -219,7 +219,7 @@ try {
     equal(res.follow, undefined)
     equal(projectQuests(p).length, 1, "asked=true todo wake must not post a quest")
     equal(get("message", wake.id)?.became?.kind, "dropped")
-    equal(get("todo", td.id)?.state, "dropped")
+    equal(get("todo", td.id)?.state, "open")
     equal(get("todo", td.id)?.due, undefined)
   }
 
