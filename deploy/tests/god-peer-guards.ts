@@ -428,7 +428,7 @@ try {
   // Direct owner reply to a peer message still behaves as direct owner.
   const ownerReplyToPeer = god.wish(target, {
     id: "owner-reply-peer-01",
-    text: "Track that peer message for me now.",
+    text: "Track that peer message for me now. Also create a routine every day at 07:30.",
     by: owner.id,
     re: { message: peerNote.id, from: peerNote.from, text: peerNote.text, by: peerNote.by },
     at: T0 + 14_000,
