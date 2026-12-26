@@ -305,7 +305,7 @@ try {
   async function checkServerRefusal(id: string, selector: string, multipart: boolean) {
     const key = JSON.stringify(`ichor:${multipart ? "qparts" : "qdraft"}:${id}`)
     const field = `document.querySelector(${JSON.stringify(selector)})`
-    const card = `document.querySelector('[data-question="${id}"]')`
+    const card = `document.querySelector('.gb-shell [data-question="${id}"]')`
     await waitFor(`!${field}.disabled`, "connected answer field")
     await cdp.eval(`${field}.focus()`)
     await cdp.send("Input.insertText", { text: "Pending reply" })
@@ -345,19 +345,32 @@ try {
 
   // 2a. Secret draft in single-part answer field: erases any prior prefix in sessionStorage, never kept, cleared on rejection, empty after reload.
   await cdp.send("Page.navigate", { url: `${baseUrl}/#w/${project.id}/board/${qChoices.id}` })
-  const freeSel = `[data-question="${qChoicesAsk.id}"] textarea.gask-input`
+  const boardQuestion = `.gb-shell [data-question="${qChoicesAsk.id}"]`
+  const freeSel = `${boardQuestion} textarea.gask-input`
   await waitFor(`document.querySelector(${JSON.stringify(freeSel)})`, "single-part textarea on board")
-  const recommendation = `[data-question="${qChoicesAsk.id}"] .gask-recommended`
+  const recommendation = `${boardQuestion} .gask-recommended`
   for (const width of [360, 390, 1440]) {
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: width < 1000 })
-    await waitFor(`innerWidth === ${width} && !!document.querySelector(${JSON.stringify(recommendation)})`, "recommendation at " + width + "px")
-    need(await cdp.eval(`(() => {
+    // The board skips painting offscreen rows and can show cached questions before the socket enables their controls.
+    await waitFor(`(() => {
       const badge = document.querySelector(${JSON.stringify(recommendation)})
-      const button = badge.closest("button")
-      const r = button.getBoundingClientRect()
-      return badge.getClientRects().length && r.width >= 44 && r.height >= 44 &&
-        r.left >= 0 && r.right <= innerWidth && !button.disabled
-    })()`), "Recommended answer must be visible and tappable at " + width + "px")
+      const button = badge?.closest("button")
+      const visible = !!badge?.getClientRects().length
+      window.__recommendLayout = { innerWidth, innerHeight, visible, disabled: button?.disabled }
+      if (innerWidth !== ${width} || !button || button.disabled) return false
+      if (!visible) {
+        button.closest(".gb-row")?.scrollIntoView({ block: "start", behavior: "instant" })
+        return false
+      }
+      button.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" })
+      const bounds = button.getBoundingClientRect()
+      const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+      Object.assign(window.__recommendLayout, { bounds: bounds.toJSON(), hit: hit?.tagName })
+      return bounds.width >= 44 && bounds.height >= 44 && bounds.left >= 0 &&
+        bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight && button.contains(hit)
+    })()`, "recommended answer is visible, enabled and tappable at " + width + "px").catch(async e => {
+      throw new Error(e.message + " " + JSON.stringify(await cdp.eval("window.__recommendLayout")))
+    })
   }
   console.log("Recommended choices are visible and tappable at 360, 390 and 1440 px.")
 
@@ -374,9 +387,9 @@ try {
   const leakWhileTyping = await cdp.eval<boolean>(`Object.values(sessionStorage).some(v => String(v).includes("sk_test_"))`)
   need(!leakWhileTyping, "sessionStorage retained secret-looking free-text draft while typing")
 
-  await cdp.eval(`document.querySelector('[data-question="${qChoicesAsk.id}"] form.gask-form button[type="submit"]').click()`)
+  await cdp.eval(`document.querySelector('.gb-shell [data-question="${qChoicesAsk.id}"] form.gask-form button[type="submit"]').click()`)
   await waitFor(
-    `document.querySelector('[data-question="${qChoicesAsk.id}"] .gask-status')?.textContent?.includes("settings")`,
+    `document.querySelector('.gb-shell [data-question="${qChoicesAsk.id}"] .gask-status')?.textContent?.includes("settings")`,
     "secret refusal message after submit",
   )
 
@@ -391,11 +404,11 @@ try {
 
   // 2b. Non-secret multipart draft ("Markdown" + "夜の読書") survives reload with Send enabled, then clears when answered.
   await cdp.send("Page.navigate", { url: `${baseUrl}/#w/${project.id}/board/${qMulti.id}` })
-  const multiInputSel = `[data-question="${qMultiAsk.id}"] input.gask-part-input`
+  const multiInputSel = `.gb-shell [data-question="${qMultiAsk.id}"] input.gask-part-input`
   await waitFor(`document.querySelector(${JSON.stringify(multiInputSel)})`, "multipart input on board")
 
   await cdp.eval(`(() => {
-    const btn = [...document.querySelectorAll('[data-question="${qMultiAsk.id}"] button.gask-choice')]
+    const btn = [...document.querySelectorAll('.gb-shell [data-question="${qMultiAsk.id}"] button.gask-choice')]
       .find(b => b.textContent.trim() === "Markdown");
     btn.click();
     document.querySelector(${JSON.stringify(multiInputSel)}).focus();
@@ -404,7 +417,7 @@ try {
   await waitFor(`document.querySelector(${JSON.stringify(multiInputSel)}).value === "夜の読書"`, "Japanese title typed")
 
   const beforeReloadState = await cdp.eval<{ pressed: string | null; title: string; sendDisabled: boolean }>(`(() => {
-    const card = document.querySelector('[data-question="${qMultiAsk.id}"]');
+    const card = document.querySelector('.gb-shell [data-question="${qMultiAsk.id}"]');
     const md = [...card.querySelectorAll('button.gask-choice')].find(b => b.textContent.trim() === "Markdown");
     const send = [...card.querySelectorAll('button')].find(b => b.textContent.trim() === "Send");
     return {
@@ -419,7 +432,7 @@ try {
 
   await reloadAndWait(multiInputSel, "multipart input after reload")
   const afterReloadState = await cdp.eval<{ pressed: string | null; title: string; sendDisabled: boolean }>(`(() => {
-    const card = document.querySelector('[data-question="${qMultiAsk.id}"]');
+    const card = document.querySelector('.gb-shell [data-question="${qMultiAsk.id}"]');
     const md = [...card.querySelectorAll('button.gask-choice')].find(b => b.textContent.trim() === "Markdown");
     const send = [...card.querySelectorAll('button')].find(b => b.textContent.trim() === "Send");
     return {
@@ -434,21 +447,21 @@ try {
 
   // Submit the restored multipart answer and verify all draft storage keys are cleared once answered.
   await cdp.eval(`(() => {
-    const card = document.querySelector('[data-question="${qMultiAsk.id}"]');
+    const card = document.querySelector('.gb-shell [data-question="${qMultiAsk.id}"]');
     const send = [...card.querySelectorAll('button')].find(b => b.textContent.trim() === "Send");
     send.click();
   })()`)
   await waitFor(
-    `document.querySelector('[data-question="${qMultiAsk.id}"][data-state="answered"]') && Object.keys(sessionStorage).filter(k => k.includes(${JSON.stringify(qMultiAsk.id)})).length === 0`,
+    `document.querySelector('.gb-shell [data-question="${qMultiAsk.id}"][data-state="answered"]') && Object.keys(sessionStorage).filter(k => k.includes(${JSON.stringify(qMultiAsk.id)})).length === 0`,
     "multipart question answered and all sessionStorage draft keys cleared",
   )
 
   // 2c. Secret typed into multipart free-text input is never persisted in sessionStorage and stays empty after reload.
   await cdp.send("Page.navigate", { url: `${baseUrl}/#w/${project.id}/board/${qMultiSecret.id}` })
-  const multiSecretSel = `[data-question="${qMultiSecretAsk.id}"] input.gask-part-input`
+  const multiSecretSel = `.gb-shell [data-question="${qMultiSecretAsk.id}"] input.gask-part-input`
   await waitFor(`document.querySelector(${JSON.stringify(multiSecretSel)})`, "multipart secret input on board")
   await cdp.eval(`(() => {
-    const btn = [...document.querySelectorAll('[data-question="${qMultiSecretAsk.id}"] button.gask-choice')]
+    const btn = [...document.querySelectorAll('.gb-shell [data-question="${qMultiSecretAsk.id}"] button.gask-choice')]
       .find(b => b.textContent.trim() === "Markdown");
     btn.click();
     document.querySelector(${JSON.stringify(multiSecretSel)}).focus();
@@ -460,12 +473,12 @@ try {
   need(!multiSecretLeak, "sessionStorage retained secret-looking multipart draft")
 
   await cdp.eval(`(() => {
-    const card = document.querySelector('[data-question="${qMultiSecretAsk.id}"]');
+    const card = document.querySelector('.gb-shell [data-question="${qMultiSecretAsk.id}"]');
     const send = [...card.querySelectorAll('button')].find(b => b.textContent.trim() === "Send");
     send.click();
   })()`)
   await waitFor(
-    `document.querySelector('[data-question="${qMultiSecretAsk.id}"] .gask-status')?.textContent?.includes("settings")`,
+    `document.querySelector('.gb-shell [data-question="${qMultiSecretAsk.id}"] .gask-status')?.textContent?.includes("settings")`,
     "multipart secret refusal status",
   )
 
