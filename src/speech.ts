@@ -978,7 +978,7 @@ export async function transcribeMediaPiece(
     })
     const result = filterVerbose(raw, prompt, wav)
     return {
-      text: hide(result.text).trim().slice(0, 20_000),
+      text: hide(result.text).trim(),
       lang: result.lang,
     }
   } finally {
@@ -1034,7 +1034,7 @@ export async function transcribeBytes(
         done()
       }
     }
-    return hide(joinParts(parts).trim()).slice(0, 20_000)
+    return hide(joinParts(parts).trim())
   }
 
   const deadline = Date.now() + (opts.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS)
@@ -1051,7 +1051,7 @@ export async function transcribeBytes(
       signal: opts.signal,
     })
     if (typeof data.text !== "string") throw new Error("The speech service answered without text.")
-    return hide(data.text.trim()).slice(0, 20_000)
+    return hide(data.text.trim())
   } catch (e) {
     const used = e instanceof VoiceRetryError && e.used
     if (!used && !opts.signal?.aborted && (Date.now() >= deadline || (e instanceof Error && /took too long/i.test(e.message)))) {

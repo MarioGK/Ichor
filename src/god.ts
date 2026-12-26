@@ -1074,7 +1074,7 @@ async function starting(p: Kept) {
 
   const theirs = ofMembers(allNotes)
   const ids = notes.map(m => m.id), media = noteMedia(p, notes)
-  const noteText = notes.map(m => m.text).filter(Boolean).join("\n")
+  const noteText = notes.map(m => m.text.slice(0, 8_000)).filter(Boolean).join("\n")
   const forceWords = notes.some(m => !!(get("message", m.id) as Note | undefined)?.soundFailed || !!m.soundFailed)
   const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   const lineAtStart = freshId(p)

@@ -852,6 +852,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
     }
 
     const hasSound = !!x.sound?.attachments.length
+    let fallback: string | undefined
     const clientRequestId = hasSound ? `ichor-start-${crypto.randomUUID()}` : ""
     const modelSelection: Record<string, unknown> = {
       instanceId: m.provider,
@@ -865,8 +866,8 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
       const there = await started(s, p, x.title, x.branch, replaceOld?.threadId)
       if (there) return finish(made(there.thread, there.link))
       if (there === null) {
-        if (!hasSound) {
-          const res = await cliStart(message)
+        if (!hasSound || fallback !== undefined) {
+          const res = await cliStart(fallback ?? message)
           if ("thread" in res) return res
           why = res.err
           if (res.noProject) { known.delete(`${s.id} ${p.id}`); await ready(s, p) }
@@ -901,7 +902,10 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             if (after === null) {
               const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
               x.sound!.onFallback?.("Could not send sound; sent words instead")
-              const cliRes = await cliStart(groupLine(p, x.title) + tellShape(fbBody, p))
+              // The fallback builder also updates the delivery record. A transient
+              // CLI failure must retry that same message, never switch back to sound.
+              fallback = groupLine(p, x.title) + tellShape(fbBody, p)
+              const cliRes = await cliStart(fallback)
               if ("thread" in cliRes) return cliRes
               why = cliRes.err
               if (!cliRes.retryable) break

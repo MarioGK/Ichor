@@ -678,8 +678,10 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
   if (quest) stepEvent(quest, "start", x.n)
+  // Quest history can be shortened or omitted in an agent prompt. Only suppress
+  // a transcript if the actual prompt already carries the complete words.
   const brought = x.media?.length
-    ? await bringWithSound(s, x.media, { model: m.model, noteText: x.noteText, forceWords: x.forceWords })
+    ? await bringWithSound(s, x.media, { model: runModel, noteText: x.noteText && x.message("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
     : undefined
   const files = brought ? brought.text : ""
   const extra = await x.extra?.(s)
@@ -2553,7 +2555,7 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
         if (!addedWords?.length || !q.media?.length) return formatRedo("")
-        const brought = await bringWithSound(s, q.media, { model: r.model, noteText: addedWords.join("\n"), forceWords: !!t.soundFailed })
+        const brought = await bringWithSound(s, q.media, { model: r.model, noteText: formatRedo(""), forceWords: !!t.soundFailed })
         return {
           text: formatRedo(brought.text),
           went: brought.went,
