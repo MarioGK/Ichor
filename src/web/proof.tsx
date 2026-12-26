@@ -1,39 +1,24 @@
 /** Proof of work UI: rows from provenRows(), lazy real output from /media/ID, task proof line, card count line, and plan proofs. */
 import { memo, useCallback, useEffect, useState } from "react"
+import {
+  proofEmptyRowNote,
+  proofNoPictureNote,
+  proofNoRunNote,
+  proofPictureCaption,
+  proofRowSummary,
+  proofRunFacts,
+  proofSaidLine,
+  taskProofSummary,
+} from "../proof-passages.ts"
 import { noSmallProof, provenCount, provenRows, type Row } from "../proven.ts"
 import { snippet } from "../reply.ts"
-import type { Proof, ProofRun, Quest, Task } from "../types.ts"
+import type { ProofRun, Quest, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
 import { Shots } from "./promises.tsx"
 import { Icon } from "./ui.tsx"
 
 const MAX_INITIAL_ROWS = 6
 const mediaUrl = (id: string) => `/media/${encodeURIComponent(id)}`
-
-function formatDur(ms: number): string {
-  if (ms >= 1000) return `${Math.round(ms / 1000)} s`
-  return `${(Math.max(0, ms) / 1000).toFixed(1)} s`
-}
-
-function exitText(run: ProofRun): string {
-  return run.late || run.code === null ? "Timed out" : String(run.code)
-}
-
-function runSummary(p: Proof): string | undefined {
-  if (p.now && p.what.run) {
-    const dur = formatDur(p.now.ms)
-    if (p.state === "ok") {
-      const before = p.before ? ", and failed on the old code, as it must" : ""
-      return `passed in ${dur}${before}`
-    }
-    if (p.now.late || p.now.code === null) return `timed out after ${dur}`
-    return `exited with ${p.now.code} in ${dur}`
-  }
-  if (p.what.page && typeof p.status === "number") {
-    return `answered ${p.status}`
-  }
-  return undefined
-}
 
 /** Collects picture media IDs already shown inside ProofList rows so they are not duplicated elsewhere. */
 export function proofShotIds(q: Quest, tasks: Task[]): Set<string> {
@@ -171,35 +156,17 @@ function ProofRunBlock({
   open: boolean
   outputs?: Readonly<Record<string, string>>
 }) {
-  const showExpected = !isBefore && expectedExit !== undefined && expectedExit !== 0
+  const facts = proofRunFacts(label, run, expectedExit, isBefore)
   return <div className="proof-run">
-    <span className="qp-kicker">{label}</span>
+    <span className="qp-kicker">{facts.label}</span>
     <dl className="proof-facts">
-      <div><dt>Exit code</dt><dd>{exitText(run)}{showExpected ? ` (expected ${expectedExit})` : ""}</dd></div>
-      <div><dt>Time</dt><dd>{formatDur(run.ms)}</dd></div>
-      <div><dt>Server</dt><dd>{run.server}</dd></div>
-      <div><dt>Commit</dt><dd><code>{run.commit.slice(0, 8)}</code></dd></div>
+      <div><dt>Exit code</dt><dd>{facts.exit}</dd></div>
+      <div><dt>Time</dt><dd>{facts.time}</dd></div>
+      <div><dt>Server</dt><dd>{facts.server}</dd></div>
+      <div><dt>Commit</dt><dd><code>{facts.commit}</code></dd></div>
     </dl>
     <ProofOutput run={run} open={open} outputs={outputs} />
   </div>
-}
-
-function pickSummaryProof(row: Row): Proof | undefined {
-  if (row.state === "proven") {
-    return row.proofs.find(p => p.state === "ok" && p.now && p.what.run)
-      ?? row.proofs.find(p => p.state === "ok" && typeof p.status === "number")
-      ?? row.proofs[0]
-  }
-  if (row.state === "picture") {
-    return row.proofs.find(p => !!p.shot) ?? row.proofs[0]
-  }
-  if (row.state === "not") {
-    return row.proofs.find(p => p.state === "bad") ?? row.proofs.find(p => !!p.now) ?? row.proofs[0]
-  }
-  if (row.state === "runs") {
-    return row.proofs.find(p => p.state === "runs") ?? row.proofs[0]
-  }
-  return row.proofs[0]
 }
 
 function ProofRowItem({
@@ -221,8 +188,8 @@ function ProofRowItem({
   useEffect(() => {
     if (forceOpenSeq) setOpen(true)
   }, [forceOpenSeq])
-  const lead = pickSummaryProof(row)
-  const summaryText = lead ? runSummary(lead) : undefined
+  const summary = proofRowSummary(row)
+  const saidLine = proofSaidLine(row.said)
   const pics = row.state === "picture" ? row.proofs.filter(p => !!p.shot) : []
 
   return <li className="proof-item" {...cite}>
@@ -241,45 +208,19 @@ function ProofRowItem({
         <span className="proof-summary-main">
           <span className="proof-what">{row.what}</span>
           <span className="proof-sub">
-            {row.state === "proven" && <>
-              <span className="proof-badge" data-proof="proven">Proven</span>
-              {lead?.what.run && <code className="proof-cmd">{lead.what.run}</code>}
-              {lead?.what.page && !lead.what.run && <code className="proof-cmd">{lead.what.page}</code>}
-              {summaryText && <span className="proof-res">{summaryText}</span>}
-              {row.proofs.length > 1 && <span className="proof-more-runs">+{row.proofs.length - 1} more</span>}
-            </>}
-
-            {row.state === "picture" && <>
-              <span className="proof-badge" data-proof="picture">See the picture</span>
-              {lead?.what.picture && <span className="proof-res">{lead.what.picture}</span>}
-            </>}
-
-            {row.state === "not" && <>
-              <span className="proof-badge" data-proof="not">Not proven</span>
-              {lead?.what.run && <code className="proof-cmd">{lead.what.run}</code>}
-              {summaryText && <span className="proof-res">{summaryText}</span>}
-              {row.why && <span className="proof-why-inline">{row.why}</span>}
-            </>}
-
-            {row.state === "runs" && <>
-              <span className="proof-badge" data-proof="runs">Running</span>
-              {lead?.what.run && <code className="proof-cmd">{lead.what.run}</code>}
-              <span className="proof-res">Ichor is running this proof now.</span>
-            </>}
-
-            {row.state === "waits" && <>
-              <span className="proof-badge" data-proof="waits">Waiting</span>
-              {lead?.what.run && <code className="proof-cmd">{lead.what.run}</code>}
-              <span className="proof-res">Waiting for Ichor to run this proof.</span>
-            </>}
+            <span className="proof-badge" data-proof={row.state}>{summary.badge}</span>
+            {summary.cmd && <code className="proof-cmd">{summary.cmd}</code>}
+            {summary.res && <span className="proof-res">{summary.res}</span>}
+            {summary.more && <span className="proof-more-runs">{summary.more}</span>}
+            {summary.why && <span className="proof-why-inline">{summary.why}</span>}
           </span>
 
           {pics.length > 0 && <span className="proof-thumbs">
-            {pics.map((p, i) => <ProofThumb key={`${p.shot}-${i}`} id={p.shot!} alt={p.what.picture || row.what} />)}
+            {pics.map((p, i) => <ProofThumb key={`${p.shot}-${i}`} id={p.shot!} alt={proofPictureCaption(p, row)} />)}
           </span>}
 
-          {row.state === "not" && row.said && (
-            <span className="proof-said">The Angel says: {row.said}</span>
+          {row.state === "not" && saidLine && (
+            <span className="proof-said">{saidLine}</span>
           )}
         </span>
         <span className="proof-chevron" aria-hidden="true"><Icon name="down" size={14} /></span>
@@ -287,7 +228,7 @@ function ProofRowItem({
 
       <div className="proof-detail">
         {row.proofs.length === 0 && (
-          <p className="proof-note">{row.why || "No proof runs were recorded."}</p>
+          <p className="proof-note">{proofEmptyRowNote(row)}</p>
         )}
 
         {row.proofs.map((p, idx) => <div key={`${p.id}-${idx}`} className="proof-entry">
@@ -313,11 +254,7 @@ function ProofRowItem({
               outputs={outputs}
             />}
             {!p.now && !p.before && (
-              <p className="proof-note">
-                {p.state === "runs" ? "Ichor is running this command now."
-                  : p.state === "waits" ? "This command has not run yet."
-                    : p.why || "No run was recorded."}
-              </p>
+              <p className="proof-note">{proofNoRunNote(p)}</p>
             )}
           </>}
 
@@ -326,8 +263,8 @@ function ProofRowItem({
             <p className="proof-pic-cap">{p.what.picture}</p>
             {p.what.why && <p className="proof-note">{p.what.why}</p>}
             {p.shot
-              ? <Shots shots={[{ id: p.shot, what: p.what.picture || row.what, by: "judge" }]} heading={false} onMark={onMark} />
-              : <p className="proof-detail-why">{p.why || "No picture was saved by Ichor."}</p>}
+              ? <Shots shots={[{ id: p.shot, what: proofPictureCaption(p, row), by: "judge" }]} heading={false} onMark={onMark} />
+              : <p className="proof-detail-why">{proofNoPictureNote(p)}</p>}
           </div>}
 
           {!p.what.run && !p.what.picture && p.what.page && <div className="proof-page-detail">
@@ -344,8 +281,8 @@ function ProofRowItem({
           </div>}
         </div>)}
 
-        {row.state !== "not" && row.said && (
-          <p className="proof-said">The Angel says: {row.said}</p>
+        {row.state !== "not" && saidLine && (
+          <p className="proof-said">{saidLine}</p>
         )}
       </div>
     </details>
@@ -449,38 +386,15 @@ export const TaskProofLine = memo(function TaskProofLine({
 }) {
   const row = provenRows({ ...q, asked: undefined }, [task])[0]
   if (!row) return null
-  const lead = pickSummaryProof(row)
-  const summaryText = lead ? runSummary(lead) : undefined
+  const summary = taskProofSummary(row)
   const cite = questCiteAttr(q, { task, disabled: citeDisabled })
 
   return <p className="task-proof" data-proof={row.state} {...cite}>
     <ProofMark state={row.state} size={14} />
-    {row.state === "proven" && <>
-      <span className="proof-badge" data-proof="proven">Proven</span>
-      {lead?.what.run && <code className="proof-cmd">{lead.what.run}</code>}
-      {lead?.what.page && !lead.what.run && <code className="proof-cmd">{lead.what.page}</code>}
-      {summaryText && <span className="proof-res">{summaryText}</span>}
-    </>}
-    {row.state === "picture" && <>
-      <span className="proof-badge" data-proof="picture">See the picture</span>
-      {lead?.what.picture && <span className="proof-res">{lead.what.picture}</span>}
-    </>}
-    {row.state === "runs" && <>
-      <span className="proof-badge" data-proof="runs">Being proven</span>
-      {lead?.what.run && <code className="proof-cmd">{lead.what.run}</code>}
-    </>}
-    {row.state === "waits" && <>
-      <span className="proof-badge" data-proof="waits">Waiting for proof</span>
-      {lead?.what.run && <code className="proof-cmd">{lead.what.run}</code>}
-      {!lead?.what.run && lead?.what.picture && <span className="proof-res">Picture: {lead.what.picture}</span>}
-      {!lead?.what.run && !lead?.what.picture && lead?.what.page && <code className="proof-cmd">{lead.what.page}</code>}
-    </>}
-    {row.state === "not" && <>
-      <span className="proof-badge" data-proof="not">Not proven</span>
-      {lead?.what.run && <code className="proof-cmd">{lead.what.run}</code>}
-      {summaryText && <span className="proof-res">{summaryText}</span>}
-      {row.why && <span className="proof-why-inline">{row.why}</span>}
-    </>}
+    <span className="proof-badge" data-proof={row.state}>{summary.badge}</span>
+    {summary.cmd && <code className="proof-cmd">{summary.cmd}</code>}
+    {summary.res && <span className="proof-res">{summary.res}</span>}
+    {summary.why && <span className="proof-why-inline">{summary.why}</span>}
   </p>
 })
 
