@@ -260,7 +260,7 @@ function questStateBadge(q: Quest, status: Status, glance?: QuestGlance): { text
   return { text: "Building", tone: "run", shape: "dot" }
 }
 
-const SheetQuestSigil = memo(function SheetQuestSigil({
+export const SheetQuestSigil = memo(function SheetQuestSigil({
   id,
   title,
   state,
@@ -285,7 +285,7 @@ const SheetQuestSigil = memo(function SheetQuestSigil({
   )
 })
 
-function sigilStateForQuest(q: Quest): SigilQuestState {
+export function sigilStateForQuest(q: Quest): SigilQuestState {
   if (q.state === "delivered") return "live"
   if (q.state === "judging") return "judge"
   if (q.state === "working" || q.state === "pushing" || q.state === "going" || q.state === "stuck" || q.state === "push?") return "building"
