@@ -1,6 +1,6 @@
 /** The order in which quests begin. */
 import { onlyQuestions } from "../ask.ts"
-import { decideLine, type LineQuest } from "../line.ts"
+import { compareLine, decideLine, type LineQuest } from "../line.ts"
 import { rentWait } from "../rent-money.ts"
 import { agentCapacity, clearFirstClaim } from "../servers.ts"
 import { openWait, WAIT_PLACE } from "../status.ts"
@@ -39,6 +39,7 @@ export function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId:
       project: q.project,
       state: q.state,
       at: q.at,
+      priority: q.priority ?? "normal",
       ended: q.ended,
       ready: q.ready,
       pushed: q.pushed,
@@ -101,7 +102,7 @@ export function holdRoom(q: Kept, now: number) {
 }
 
 /** Refreshes the single "This one first" mark and decides once per tick which unbegun `working` quests may begin and which wait. */
-export function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> } {
+export function admitLine() {
   const now = Date.now()
   const { lineQuests, byId, byProjectN } = lineSnapshot()
   const sync = syncFirstPlan(lineQuests)
@@ -155,8 +156,14 @@ export function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> 
     ? orderGroup(
         lineQuests.filter(x => sync.groupIds.has(x.id)),
         lineQuests,
-        (a, b) => a.at - b.at || a.n - b.n,
+        (a, b) => compareLine(a, b, now),
       ).map(x => x.id)
     : []
-  return { orderedGroupIds, groupIds: sync.groupIds }
+  // Rank pending starts from the same snapshot, including already admitted quests
+  // competing for their next builder. A live Leader only needs to be polled.
+  const starts = lineQuests.filter(q => !q.archived && !q.small && !sync.groupIds.has(q.id) && (
+    q.state === "posted" || (q.state === "planning" && !byId.get(q.id)?.leader) ||
+    (q.state === "working" && q.open)
+  )).sort((a, b) => compareLine(a, b, now))
+  return { orderedGroupIds, groupIds: sync.groupIds, starts }
 }

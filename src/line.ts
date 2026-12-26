@@ -3,7 +3,7 @@
  */
 import { firstGroup, orderGroup } from "./first.ts"
 import { WAIT_PLACE } from "./status.ts"
-import type { QuestState } from "./types.ts"
+import type { QuestPriority, QuestState } from "./types.ts"
 
 export { WAIT_PLACE }
 
@@ -15,6 +15,7 @@ export type LineQuest = {
   project: string
   state: QuestState
   at: number
+  priority?: QuestPriority
   ended?: number
   ready?: number
   pushed?: number
@@ -80,15 +81,18 @@ export function hasPlace(agentsFit: number, starting: number): boolean {
   return agentsFit - starting > 0
 }
 
-/** Order of waiting quests: one-task quests or waited over an hour since `ready` first, then oldest by `at`, then by number. */
-export function compareLine(
-  a: Pick<LineQuest, "n" | "at" | "ready" | "tasks" | "low">,
-  b: Pick<LineQuest, "n" | "at" | "ready" | "tasks" | "low">,
-  now: number,
-): number {
-  const pa = a.tasks === 1 || (a.ready !== undefined && now - a.ready > HOUR_MS) ? 0 : 1
-  const pb = b.tasks === 1 || (b.ready !== undefined && now - b.ready > HOUR_MS) ? 0 : 1
-  return Number(!!a.low) - Number(!!b.low) || pa - pb || a.at - b.at || a.n - b.n
+const rank: Record<QuestPriority, number> = { critical: 0, high: 1, normal: 2, low: 3 }
+type Request = Pick<LineQuest, "n" | "at" | "ready" | "priority" | "low"> & Partial<Pick<LineQuest, "state" | "tasks">>
+
+function startRank(q: Request, now: number) {
+  // Before a plan exists there is no ready timestamp. Editing priority changes neither clock.
+  const since = q.state === "posted" ? q.at : q.ready ?? (q.state === "planning" ? q.at : undefined)
+  return since !== undefined && now - since > HOUR_MS ? -1 : rank[q.priority ?? "normal"]
+}
+
+/** Generated leftovers stay behind every personal request, including protected and Low requests. */
+export function compareLine(a: Request, b: Request, now: number): number {
+  return Number(!!a.low) - Number(!!b.low) || startRank(a, now) - startRank(b, now) || a.at - b.at || a.n - b.n
 }
 
 /** Quests named in a quest's wish or `after` that are still open (not delivered, stopped, small, or stuck after pushing). */
