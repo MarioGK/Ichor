@@ -41,6 +41,10 @@ export const listen = (f: (c: Change) => void) => (listeners.add(f), () => void 
 const tell = (c: Change) => { for (const f of listeners) try { f(c) } catch (e) { console.error("A listener failed", e) } }
 
 export const get = <K extends Kind>(kind: K, id: string) => maps[kind].get(id)
+export function taskForQuest(questId: string, taskId: string) {
+  const task = get("task", taskId)
+  return task?.quest === questId ? task : undefined
+}
 export const all = <K extends Kind>(kind: K) => [...maps[kind].values()] as Docs[K][]
 
 /** Saves a document. Who belongs to a God stays as it is: whoever saves an older copy of a workspace must not let somebody in again. */

@@ -512,7 +512,7 @@ export function answerQuestion(
     return { ok: false, why: mode === "duplicate" ? "This correction was already recorded." : "This question was already answered." }
   }
 
-  const actionId = allowed.text !== text.trim()
+  const actionId = allowed.text !== text
     ? commitCanonicalOwnerAnswer(questId, questionId, text, allowed.text, noteId)
     : ownerActionFor(questId, questionId, allowed.text, noteId)
   if (!actionId) {

@@ -72,6 +72,10 @@ while read -r n c; do
   if git merge-tree --write-tree "origin/$MAIN" "$c" >/dev/null 2>&1; then echo "@later $n"
   else echo "@clash $n"; printf '%s\\n' "$clash" | sed "s/^/@with $n /"; fi
 done <<< "$LIST"
+# Another release can include individual tasks while this quest still has work left.
+for part in \${PROOF_PARTS:-}; do
+  if git merge-base --is-ancestor "$part" "origin/$MAIN"; then echo "@included $part"; fi
+done
 head=$(git rev-parse HEAD)
 ref=""
 if [ "$head" != "$(git rev-parse "origin/$MAIN")" ] && ! grep -q " $head$" <<< "$LIST"; then
@@ -95,7 +99,7 @@ echo "@in $N"
 echo "@main $(git merge-base "origin/$MAIN" "$COMMIT")"
 echo "@head $COMMIT $(git rev-parse "$COMMIT^{tree}") "`
 
-export type Joined = { newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
+export type Joined = { included?: ReadonlySet<string>; newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
   const head = /^@head ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ?(\S*)$/m.exec(out)
@@ -109,5 +113,6 @@ export function readJoin(out: string): Joined | undefined {
   const clash = lists("with")
   const starts = /^@starts (\S+)$/m.exec(out)?.[1]
   for (const n of nums("clash")) if (!clash.has(n)) clash.set(n, [])
-  return { newer: /^@newer$/m.test(out), ...readChecks(out), head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
+  const included = new Set([...out.matchAll(/^@included ([0-9a-f]{40,64})$/gm)].map(m => m[1]!))
+  return { included, newer: /^@newer$/m.test(out), ...readChecks(out), head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), later: nums("later"), clash, files: lists("file") }
 }

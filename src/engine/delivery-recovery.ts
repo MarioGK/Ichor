@@ -7,6 +7,7 @@ import { fresh, hasLiveAgent, tasksOf, type Kept } from "./kept.ts"
 import { deliver } from "./land.ts"
 import { afterLive, goingState } from "./live.ts"
 import { closeWait, writeQuest } from "./record.ts"
+import { timedOut } from "./reconcile-live.ts"
 import { recoverRelease } from "./release-inclusion.ts"
 import { currentTarget, releaseVersion } from "./release-version.ts"
 import { TOGETHER_MOST } from "./together.ts"
@@ -37,6 +38,7 @@ export function recoveryBatch(quests: Kept[]) {
   const now = Date.now()
   for (const q of quests) {
     if (!attempted(q)) { retries.delete(q.id); continue }
+    if (timedOut(q) && get("project", q.project)?.live) continue
     const retry = retries.get(q.id)
     if (pending.has(q.id) || (retry?.episode === episode(q) && (retry.count >= 3 || retry.at > now))) continue
     const group = batches.get(q.project) ?? []
@@ -74,7 +76,7 @@ export async function recoverDeliveries(p: Project, batch: Kept[]) {
         clearQuestHelp(q.id)
         goingState.delete(q.id)
         on.push(writeQuest(q, {
-          commit, base: release.base, tip: release.tip, state: "going", pushed: q.pushed ?? q.events?.findLast(e => e.what === "stuck")?.at ?? Date.now(),
+          commit, recoveredRelease: commit, base: release.base, tip: release.tip, state: "going", pushed: q.pushed ?? q.events?.findLast(e => e.what === "stuck")?.at ?? Date.now(),
           help: undefined, advice: undefined, godNote: undefined, stepFails: undefined, why: undefined,
         }, ...closeWait(q)))
       }

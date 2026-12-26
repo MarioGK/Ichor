@@ -480,6 +480,8 @@ export type ProveAllQuest = {
 }
 
 export type ProveAllOpts<T extends Proof = never> = {
+  /** Task commits already reachable from the main used for this join. */
+  included?: ReadonlySet<string>
   merged?: {
     plan: (collected: QuestProofPlan) => QuestProofPlan
     key: (what: Prove) => string
@@ -528,7 +530,15 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
       const { before: _b, files: _f, ...nowOnly } = full
       const w: Prove = opts.landing && !opts.merged ? nowOnly : full
       const rawBase = plan.runBases[i]
-      const resolvedBase = rawBase === OLD_MAIN ? q.comparisonMain ?? opts.main : rawBase
+      // Main cannot demonstrate the old behavior once it contains this task.
+      const owner = w.before && rawBase === OLD_MAIN && opts.included?.size
+        ? q.tasks.find(t => t.n === plan.entries[plan.runIndexes[i]!]!.n) : undefined
+      const prior = owner?.commit && opts.included?.has(owner.commit) ? owner.base : undefined
+      // A pending follow-up keeps current main even if a sibling already shipped.
+      const pending = owner?.base && owner.commit && owner.commit !== owner.base && !opts.included?.has(owner.commit)
+        && q.tasks.some(t => t.commit && opts.included?.has(t.commit))
+      const comparison = pending && q.comparisonMain !== "" ? opts.main : q.comparisonMain ?? prior ?? opts.main
+      const resolvedBase = rawBase === OLD_MAIN ? comparison : rawBase
       const command = opts.merged && !w.before ? opts.merged.key(w) : undefined
       const hit = command && opts.merged?.covered.get(command)
       if (hit) return hit

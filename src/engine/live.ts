@@ -1,6 +1,9 @@
 /** Step 6: is it live, does the page open, and back when it is broken. */
-import { hide } from "../secret.ts"
+import { git } from "../git.ts"
 import { currentTarget, releaseVersion, versionKey } from "./release-version.ts"
+import { hide } from "../secret.ts"
+import { clearQuestHelp } from "../stuck.ts"
+import { lateMates, timedOut } from "./reconcile-live.ts"
 import { probe } from "../going.ts"
 import * as liveTry from "../live-try.ts"
 import { apart as partAgain, bringBack, takeBack } from "../takeback.ts"
@@ -21,7 +24,7 @@ export const liveTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
 /** Timings for retrying pre-"Go live" diff reading on Git failures; replaceable in tests. */
 export const noticeTiming = { baseMs: 2_000, maxMs: 60_000, tries: 4 }
 
-export const goingState = new Map<string, { at: number; seen?: string; answered?: boolean }>()
+export const goingState = new Map<string, { at: number; seen?: string; checked?: number; answered?: boolean }>()
 export const LOOKING = "It is live. Ichor opens the page and looks whether all is well."
 export const hostOf = (url: string) => { try { return new URL(url).host } catch { return url } }
 
@@ -51,15 +54,24 @@ export function afterLive(p: Project, q: Kept, historical = false): Promise<void
       const now = currentTarget(p)
       if (!now?.live) return
       const all_ = group.flatMap(o => tracking(now, o) ?? [])
-      if (!all_.length) return
+      const active = all_.length > 0 && !historical && !all_.some(o => o.recoveredRelease === commit)
       if (r?.hard.length) {
         // A later release may own the current page. Never roll it back or
         // replace its baseline on behalf of an old timeout.
-        if (!historical && !manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
+        if (active && !manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
         for (const o of all_) stuck(o, liveTry.askBack(r.hard), "live", { broke: { saw: r.hard, at: Date.now() } })
         return
       }
-      if (!historical && r && now.tried === p.tried && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
+      // A later version can confirm an entire timed-out release. Never roll back
+      // historical work or overwrite the current baseline for a late check alone.
+      if (r?.tried.checks.some(c => c.what === "page" && c.ok)) {
+        for (const late of lateMates(now, commit)) {
+          clearQuestHelp(late.id)
+          const resumed = move(late, { state: "going", recoveredRelease: commit, help: undefined, godNote: undefined, why: LOOKING }, { what: "resumed" })
+          if (resumed) all_.push(resumed)
+        }
+      }
+      if (active && r && now.tried === p.tried && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
       if (r?.soft.length && currentTarget(now) && all_.some(o => fresh(o)?.state === "delivered")) {
         tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { ownerOnly: true })
@@ -152,7 +164,24 @@ export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept |
   return deliver(p, now)
 }
 
-export async function going(p: Project, q: Kept) {
+const retryAt = new Map<string, number>()
+
+/** One read per timed-out release per minute, even after an engine restart. */
+export async function reconcileLive(p: Project, q: Kept, run = git) {
+  if (!p.live || p.archived || !q.commit || !timedOut(q)) return
+  const key = versionKey(p, q.commit)
+  if (liveTries.has(key) || (retryAt.get(key) ?? 0) > Date.now()) return
+  for (const [id, until] of retryAt) if (until <= Date.now()) retryAt.delete(id)
+  retryAt.set(key, Date.now() + 60_000)
+  if (!(await releaseVersion(p, q.commit, run)).included) return
+  const cur = currentTarget(p)
+  if (!cur) return
+  const late = lateMates(cur, q.commit)[0]
+  if (late) await afterLive(cur, late, true)
+  if (!lateMates(cur, q.commit).length) retryAt.delete(key)
+}
+
+export async function going(p: Project, q: Kept, run = git) {
   const proj = currentTarget(p)
   if (!proj || fresh(q) !== q || q.state !== "going" || q.project !== p.id) return
   const commit = q.commit
@@ -174,7 +203,8 @@ export async function going(p: Project, q: Kept) {
   if (prev && started - prev.at < interval) return
   goingState.set(q.id, { at: started })
 
-  const { response: res, included, later } = await releaseVersion(proj, commit)
+  const cached = started - pushed < liveTiming.waitMs && started - (prev?.checked ?? 0) < 60_000 ? prev?.seen : undefined
+  const { response: res, included, later, older } = await releaseVersion(proj, commit, run, cached)
   const now = tracking(proj, q), curProj = currentTarget(proj)
   if (!now || !curProj) { goingState.delete(q.id); return }
   if (included) {
@@ -183,12 +213,13 @@ export async function going(p: Project, q: Kept) {
   }
   if (!curProj.live) return
 
+  if (liveTries.has(versionKey(curProj, commit))) return
   // Ichor itself could not even start with it, twice, so the version before runs on.
   const never = trying.failed(curProj, now.commit ?? commit)
-  if (never && manualOnly) return stuck(now, never, "live")
+  if (never && (manualOnly || now.recoveredRelease === commit)) return stuck(now, never, "live")
   if (never) return void await giveBack(curProj, mates(curProj, now.commit), [never])
 
-  goingState.set(q.id, { at: Date.now(), answered: "commit" in res })
+  goingState.set(q.id, { at: Date.now(), seen: older, checked: older && older === cached ? prev?.checked : started, answered: "commit" in res })
   const host = hostOf(curProj.live)
   const overTime = Date.now() - (now.pushed ?? pushed) >= liveTiming.waitMs
   if ("commit" in res) {
