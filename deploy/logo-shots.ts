@@ -55,8 +55,12 @@ export function findChromium(): string | undefined {
   const envChrome = process.env.ICHOR_CHROME?.trim()
   if (envChrome && existsSync(envChrome)) candidates.push(envChrome)
 
-  for (const h of homes) {
-    const base = join(h, ".cache", "ms-playwright")
+  // Ichor runs tests with a home of their own, and on rented machines the browsers lie outside of every home.
+  const bases = new Set([...homes].map(h => join(h, ".cache", "ms-playwright")))
+  const kept = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim()
+  if (kept) bases.add(kept)
+
+  for (const base of bases) {
     if (!existsSync(base)) continue
     let entries: string[]
     try { entries = readdirSync(base) } catch { continue }

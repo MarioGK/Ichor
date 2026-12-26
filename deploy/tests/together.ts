@@ -2,7 +2,8 @@
 import { judge, ONLY_WRITE, party, repair } from "../../src/prompts.ts"
 import { afterLanding } from "../../src/after.ts"
 import { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
-import { began, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
+import { roomForMore } from "../../src/proving.ts"
+import { began, queued, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import { bestOwner, blame, halves, readJoin } from "../../src/together.ts"
@@ -52,6 +53,9 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a" } })
   eq(takeShop(a, "Quest 3"), undefined, "a rented machine takes no job unless it is meant for it")
   put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true } })
+  queued.set("rent", 2)
+  eq(takeShop(a, "Quest 3"), undefined, "where commands stand in line no other test begins")
+  queued.clear()
   const third = takeShop(a, "Quest 3")!
   eq(third.server.id, "rent", "a rented workshop is one more place")
   eq(shopJobs().length, 3, "three servers, three jobs")
@@ -105,6 +109,11 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(takeShop(a, "Quest 5")?.server.id, "rent", "a rented machine takes one more while its cores have room")
   put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true }, load: { ...load(), load1: 7 } })
   eq(takeShop(a, "Quest 6"), undefined, "no job where memory is short, and none where the cores are busy")
+}
+
+{
+  const machine = (load1: number, freeGb: number, rented = true) => ({ id: "m", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1, freeGb, totalGb: 8, diskGb: 10 }, ...(rented && { rented: { instance: "i", state: "awake", made: 1, project: "a" } }) }) as never
+  eq([roomForMore(machine(2, 5), 4), roomForMore(machine(3.6, 5), 4), roomForMore(machine(1, 2), 4), roomForMore(machine(1, 5), 12), roomForMore(machine(1, 5, false), 3)], [true, false, false, false, false], "one more only with cores and memory left, on a rented machine")
 }
 
 {

@@ -52,7 +52,9 @@ export function resolveView({
     if (route.at === "home" && page !== "world") {
       lastViews.set(base, "atlas")
     } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
-      if (route.view !== "city") lastViews.set(base, route.view || "atlas")
+      if (route.view === "citadel") {
+        if (activeRoute === "workspace-atlas") lastViews.set(base, "atlas")
+      } else if (route.view !== "city") lastViews.set(base, route.view || "atlas")
       else if (activeRoute === "workspace-atlas" && route.cityKey) {
         lastViews.set(base, cityPath(route.id, route.cityKey, route.quest))
       }
@@ -117,7 +119,7 @@ export function escapeTarget(route: Route, questOpen: boolean, backTo: string): 
   if (route.view === "setup" && route.quest) return `w/${route.id}/setup`
   if (route.at === "settings" && route.id) return "settings"
   if (route.at === "w") {
-    if (route.view === "city") return `w/${encodeURIComponent(route.id)}`
+    if (route.view === "city" || route.view === "citadel") return `w/${encodeURIComponent(route.id)}`
     if (route.view && route.view !== "atlas") return `w/${route.id}`
     return undefined
   }

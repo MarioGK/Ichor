@@ -2,7 +2,7 @@
 import type { Kept } from "../../src/quests.ts"
 import { need } from "../trial-root.ts"
 import { type Turn, json, byRole } from "../trial-t3.ts"
-import { clockMod, origHour, scenario } from "../trial-kit.ts"
+import { clockMod, origHour, finishFakeThread, scenario } from "../trial-kit.ts"
 
 await scenario("the hour: a quest whose parts are all written goes on, and one that was sent back all the same comes back", async c => {
   const p = c.project({ push: "alone" })
@@ -27,6 +27,8 @@ await scenario("the hour: a quest whose parts are all written goes on, and one t
   const now = c.store.get("quest", q.id) as Kept
   for (const t of c.tasks(q.id)) if (t.state !== "done") c.store.save("task", { ...t, state: "stuck", why: "Not done in time.", run: t.run && { ...t.run, ended: Date.now() } })
   c.store.save("quest", { ...now, state: "planning", leader: undefined, replanned: "Not done in time: 60 minutes. It was still being repaired.", clock: { from: Date.now(), again: 1 } } as Kept)
+  // The hour also stopped what was at work. A thread that stays running can never be put away.
+  finishFakeThread(repair!.thread, "Stopped.")
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
   need(c.mainFile(p, "a.txt") === "v2\n" && leaders_ <= 2 && judged === 2 && done.round === 2, `It goes on where it was (${leaders_} plans, ${judged} looks, round ${done.round}).`)
 })

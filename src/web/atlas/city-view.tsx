@@ -3,6 +3,9 @@ import { Icon, questPath } from "../ui.tsx"
 import { where } from "../where.ts"
 import { placeWords, type City } from "./cities.ts"
 import { cityPath, type CityCard } from "./city-model.ts"
+import { CityDisclosure, toggleWaits, waitingSource } from "./city-disclosure.tsx"
+import { CityWaitLines } from "./city-wait-lines.tsx"
+import waitCss from "./city-disclosure.css" with { type: "text" }
 import { angelCopy } from "./model.ts"
 import { SheetQuestSigil, sigilStateForQuest } from "./sheet.tsx"
 import css from "./city-view.css" with { type: "text" }
@@ -19,16 +22,20 @@ type ContentProps = CityProps & {
   deliveredOpen: boolean
   onToggleDelivered: () => void
   scrollRef?: RefObject<HTMLDivElement | null>
-  onVisitQuest?: () => void
+  onVisitQuest?: (id: string) => void
+  openId?: string
+  onToggleWaits?: (id: string) => void
 }
 
 const labels = { you: "Needs you", run: "Running", wait: "Waiting", done: "Delivered" }
 
-function QuestList({ cards, marked, onVisitQuest }: Pick<ContentProps, "cards" | "marked" | "onVisitQuest">) {
+type ListProps = Pick<ContentProps, "cards" | "marked" | "onVisitQuest" | "openId" | "onToggleWaits" | "scrollRef">
+
+function QuestList({ cards, marked, onVisitQuest, openId, onToggleWaits, scrollRef }: ListProps) {
   const first = cards[0]
   if (!first) return null
   return <ul className="atlas-city-list" role="list" aria-label={labels[first.group]}>
-    {cards.map(({ quest, group, status, eta }) => {
+    {cards.map(({ quest, group, status, eta, waits }) => {
       const title = angelCopy(quest.title)
       return <li key={quest.id}>
         <a className="atlas-city-card" data-place={quest.id} data-group={group}
@@ -36,7 +43,7 @@ function QuestList({ cards, marked, onVisitQuest }: Pick<ContentProps, "cards" |
           aria-current={marked === quest.id ? "location" : undefined}
           href={`#${questPath(quest)}`}
           onClick={e => {
-            if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) onVisitQuest?.()
+            if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) onVisitQuest?.(quest.id)
           }}>
           <SheetQuestSigil id={quest.id} title={quest.title} state={sigilStateForQuest(quest)} size={56} />
           <span className="atlas-city-copy">
@@ -45,14 +52,30 @@ function QuestList({ cards, marked, onVisitQuest }: Pick<ContentProps, "cards" |
             <span className="atlas-city-when gk-num">{eta}</span>
           </span>
         </a>
+        {!!waits?.length && <CityDisclosure source={quest.id} title={title} waits={waits}
+          expanded={openId === quest.id} onToggle={() => onToggleWaits?.(quest.id)}
+          onLocal={id => {
+            // The router does not remount an address that is already marked.
+            if (marked === id && scrollRef?.current) revealMarked(scrollRef.current)
+          }} />}
       </li>
     })}
   </ul>
 }
 
+export function waitLinesFor(cards: readonly CityCard[], id?: string) {
+  const source = waitingSource(cards, id)
+  const localIds = source?.waits?.filter(wait => wait.local).map(wait => wait.id)
+  return source && localIds?.length ? { sourceId: source.quest.id, targetIds: localIds } : undefined
+}
+
 export function CityContent({
   projectId, city, cards, marked, hidden, deliveredOpen, onToggleDelivered, scrollRef, onVisitQuest,
+  openId, onToggleWaits,
 }: ContentProps) {
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const lines = city && waitLinesFor(cards, openId)
+  const listProps = { marked, onVisitQuest, openId, onToggleWaits, scrollRef }
   const groups: Record<CityCard["group"], CityCard[]> = { you: [], run: [], wait: [], done: [] }
   for (const card of cards) groups[card.group].push(card)
 
@@ -63,26 +86,44 @@ export function CityContent({
       {city && <p>{placeWords(city)}</p>}
     </header>
     <div ref={scrollRef} className="atlas-city-scroll">
-      {city && cards.length === 0 && <p>No quests here yet.</p>}
-      {city && (["you", "run", "wait"] as const).map(group => groups[group].length > 0 && (
-        <section key={group} data-group={group}>
-          <h2>{labels[group]}</h2>
-          <QuestList cards={groups[group]} marked={marked} onVisitQuest={onVisitQuest} />
-        </section>
-      ))}
-      {city && city.delivered > 0 && <>
-        <button type="button" className="atlas-city-delivered" aria-expanded={deliveredOpen}
-          onClick={onToggleDelivered}>
-          <Icon name="down" size={16} />{city.delivered} delivered
-        </button>
-        {deliveredOpen && <QuestList cards={groups.done} marked={marked} onVisitQuest={onVisitQuest} />}
-      </>}
+      <div className="atlas-city-body" ref={bodyRef}>
+        {city && cards.length === 0 && <p>No quests here yet.</p>}
+        {city && (["you", "run", "wait"] as const).map(group => groups[group].length > 0 && (
+          <section key={group} data-group={group}>
+            <h2>{labels[group]}</h2>
+            <QuestList cards={groups[group]} {...listProps} />
+          </section>
+        ))}
+        {city && city.delivered > 0 && <>
+          <button type="button" className="atlas-city-delivered" aria-expanded={deliveredOpen}
+            onClick={onToggleDelivered}>
+            <Icon name="down" size={16} />{city.delivered} delivered
+          </button>
+          {deliveredOpen && <QuestList cards={groups.done} {...listProps} />}
+        </>}
+        {lines && <CityWaitLines bodyRef={bodyRef} sourceId={lines.sourceId} targetIds={lines.targetIds} />}
+      </div>
     </div>
   </section>
 }
 
+function revealMarked(list: HTMLElement) {
+  const target = list.querySelector<HTMLElement>('[aria-current="location"]')
+  if (!target) return
+  const offset = target.getBoundingClientRect().top - list.getBoundingClientRect().top
+  list.scrollTop += offset - Math.max(0, (list.clientHeight - target.offsetHeight) / 2)
+  target.focus({ preventScroll: true })
+}
+
 // Only a trip through a quest may resume a visit. Leaving for the world ends it.
-type Visit = { path: string; questPrefix: string; top: number; open: boolean }
+type Visit = {
+  path: string
+  questPrefix: string
+  top: number
+  open: boolean
+  openId?: string
+  anchor?: { id: string; offset: number }
+}
 let returning: Visit | undefined
 
 function forgetOnExit() {
@@ -99,10 +140,26 @@ function CityVisit(props: CityProps & { path: string }) {
   const [resume] = useState(() => returning?.path === path ? returning : undefined)
   const [open, setOpen] = useState(() => resume?.open
     ?? cards.some(card => card.quest.id === marked && card.group === "done"))
-  const disclosure = useRef(open)
+  const [selected, setSelected] = useState(resume?.openId)
+  const openId = waitingSource(cards, selected)?.quest.id
+  const disclosure = useRef({ open, openId })
+  const visited = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    disclosure.current = { open, openId }
+    if (selected && !openId) setSelected(undefined)
+  }, [open, openId, selected])
 
-  function save() {
-    returning = { path, questPrefix, top: scroll.current?.scrollTop ?? 0, open: disclosure.current }
+  function offsetOf(id: string) {
+    const list = scroll.current
+    const card = list?.querySelector<HTMLElement>(`[data-place="${CSS.escape(id)}"]`)
+    if (list && card) return card.getBoundingClientRect().top - list.getBoundingClientRect().top
+  }
+
+  function save(id = visited.current) {
+    visited.current = id
+    const offset = id && offsetOf(id)
+    returning = { path, questPrefix, top: scroll.current?.scrollTop ?? 0, ...disclosure.current,
+      anchor: id && typeof offset === "number" ? { id, offset } : undefined }
     window.addEventListener("hashchange", forgetOnExit)
   }
 
@@ -111,30 +168,28 @@ function CityVisit(props: CityProps & { path: string }) {
     returning = undefined
     window.removeEventListener("hashchange", forgetOnExit)
     const list = scroll.current!
-    if (resume) list.scrollTop = resume.top
-    else if (marked) {
-      const target = list.querySelector<HTMLElement>('[aria-current="location"]')
-      if (target) {
-        list.scrollTop = target.offsetTop - Math.max(0, (list.clientHeight - target.offsetHeight) / 2)
-        target.focus({ preventScroll: true })
+    if (resume) {
+      list.scrollTop = resume.top
+      // A live update may have shortened the wait list above the quest.
+      if (resume.anchor) {
+        const offset = offsetOf(resume.anchor.id)
+        if (offset !== undefined) list.scrollTop += offset - resume.anchor.offset
       }
-    }
+    } else if (marked) revealMarked(list)
     return () => {
       if (where().startsWith(questPrefix)) save()
     }
   }, [path])
 
   return <CityContent {...props} scrollRef={scroll} onVisitQuest={save}
-    deliveredOpen={open} onToggleDelivered={() => {
-      disclosure.current = !open
-      setOpen(!open)
-    }} />
+    openId={openId} onToggleWaits={id => setSelected(toggleWaits(openId, id))}
+    deliveredOpen={open} onToggleDelivered={() => setOpen(!open)} />
 }
 
 export function CityView(props: CityProps) {
   const path = cityPath(props.projectId, props.city?.key ?? "", props.marked)
   return <>
-    <style>{css}</style>
+    <style>{css + waitCss}</style>
     <CityVisit key={path} {...props} path={path} />
   </>
 }

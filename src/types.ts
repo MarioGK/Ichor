@@ -14,13 +14,15 @@ export type Server = {
   on: boolean
   /** What alone may run there. "gods": the threads of all Gods and nothing else. Without it, all work. */
   only?: "gods"
+  /** No login lies there: every model comes through the model proxy, under the names of a rented machine (rent-models.ts). The server says so itself. */
+  proxied?: true
   load?: Load
   /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
   quiet?: string
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** When each model answered there, by its name without the level; 0 when it did not. */ answers?: Record<string, number>; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
   /** Owner's own quiet threads on this server: off when missing. */
   quietThreads?: { on: boolean; days: number }
   /** The small Ichor agent running on this machine. */
@@ -306,6 +308,34 @@ export type ReplyRef = {
   files?: number
 }
 
+/** A cited range of changed lines (Quest 15). */
+export type CiteChange = {
+  view: string
+  path: string
+  line: number
+  to?: number
+  side: "new" | "old"
+  commit?: string
+}
+
+/** One cited passage attached to a message: pointer, server-built place snapshot, passage and optional comment. */
+export type Cite = {
+  message?: string
+  quest?: string
+  project?: string
+  from: "you" | "god" | "quest"
+  by?: string
+  part?: string
+  task?: string
+  agent?: string
+  turn?: number
+  change?: CiteChange
+  where: string
+  text: string
+  of?: number
+  note?: string
+}
+
 export type SavedFile = {
   path: string
   id: string
@@ -327,6 +357,8 @@ export type Message = {
   media?: string[]
   /** What this message answers to. */
   re?: ReplyRef
+  /** Cited passages attached to this message. */
+  cites?: Cite[]
   at: number
   /** A person's message is an open note on the God's board until it says what became of it. */
   note?: "open" | "done"
@@ -481,6 +513,10 @@ export type QuestHelpTried = {
   do: string
   text?: string
   at: number
+  /** Reason key counted for this try. */
+  key?: string
+  /** True when the hour ended the quest before an agent began, so this try does not count. */
+  lost?: boolean
 }
 
 export type QuestHelpCaseStep = "plan" | "build" | "repair" | "check" | "judge" | "prepare" | "leader" | "task"

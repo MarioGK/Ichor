@@ -2,6 +2,7 @@
 import { formerly, spoken } from "./address.ts"
 import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
 import { plain } from "./blocks.ts"
+import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
 import { openNeeds, type Need, type NeedKind } from "./needs.ts"
 import { act } from "./quests.ts"
@@ -953,7 +954,8 @@ export function buildCalledPayload(me: Me, messageId: string): { payload: AlertP
     const rawQ = all("quest").find(q => q.project === m.project && q.n === n)
     return rawQ ? view(me, "quest", rawQ)?.title : undefined
   }
-  const body = clip(plain(m.text, { brackets: m.from === "god", questTitle, workspace: p.name }), 300)
+  const rawBody = plain(m.text, { brackets: m.from === "god", questTitle, workspace: p.name })
+  const body = clip(rawBody || citePreview(m.cites, 290), 300)
   const icon = projectIcon(p)
   return {
     payload: {

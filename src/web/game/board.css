@@ -675,7 +675,8 @@
   opacity: 0.88;
 }
 
-.gb-row[data-help] .gb-row-why {
+.gb-row[data-help] .gb-row-why,
+.gb-row[data-state="push?"][data-needs] .gb-row-why {
   white-space: normal;
   overflow: visible;
   text-overflow: clip;
