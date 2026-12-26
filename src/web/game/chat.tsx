@@ -354,6 +354,9 @@ export type GoldItem = {
 export const ownerIds = (me: Pick<User, "role"> | undefined, users: readonly User[]): ReadonlySet<string> | undefined =>
   isOwner(me) ? new Set(users.filter(u => u.role === "owner").map(u => u.id)) : undefined
 const OWNER: ReadonlySet<string> = new Set(["owner"])
+/** Whether the God asks the one who looks. `mine` are the ids of the owner, when that is who looks: what the God asks nobody by name is for the owner. */
+const asksMe = (m: MessageDoc, meId: string | undefined, mine?: ReadonlySet<string>) =>
+  m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!mine?.has(m.to) : !!mine)
 
 function fallbackCountUsers(
   users: readonly User[] | undefined,
@@ -502,6 +505,7 @@ export function buildChatStream(opts: {
     scope,
   } = opts
   const mineOpt = !guest && "mine" in opts ? { mine: opts.mine } : {}
+  const mine = guest ? undefined : "mine" in opts ? opts.mine : OWNER
   const questById = new Map(quests.map(q => [q.id, q]))
   const gold = collectGoldItems({ messages, quests, projects, tasks, users, settings, guest, meId, ...mineOpt, now, scope })
   const unansweredAskIds = new Set(gold.filter(g => g.kind === "ask").map(g => g.targetId))
