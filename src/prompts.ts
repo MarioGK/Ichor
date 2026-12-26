@@ -445,9 +445,13 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
     ? `${x.merge.other ? `- Other: ${x.merge.other}\n` : ""}- Ours: ${x.merge.ours}`
     : undefined
   const files = t.files?.slice(0, 40)
-  const pendingBriefs = [t.brief, ...(x.tasks ?? []).filter(o => o.role === "repair" && o.state !== "done").map(o => o.brief)]
+  const unfinished = (x.tasks ?? []).filter(o => o.state !== "done")
+  // A new plan can paraphrase a failed repair in a builder's brief.
+  const replanPending = q.replanned && unfinished.length > 0
+  const pendingBriefs = [t.brief, ...unfinished.filter(o => o.role === "repair").map(o => o.brief)]
   const earlier = (q.findings ?? [])
     .filter(f => f.weight === "must" && f.text
+      && !(replanPending && f.open)
       && !(q.rest as Rest | undefined)?.movedFindings?.includes(f.n)
       && !q.left?.findings.includes(f.n)
       && !pendingBriefs.some(b => b.includes(f.text)))
