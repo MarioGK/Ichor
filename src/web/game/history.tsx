@@ -1232,10 +1232,10 @@ export const HistoryView = memo(function HistoryView({
         <p className="ghist-topbar-nums gk-num">
           {data.last && <span>Usually {fmtDuration(data.last.medianMinutes)} now</span>}
           {data.before && <span>Earlier {fmtDuration(data.before.medianMinutes)}</span>}
+          <span>{totalAgain} {totalAgain === 1 ? "second try" : "second tries"}</span>
           {totalDelivered > 0 && (
             <span className="ghist-pass-num">The Angel passed {firstTryDelivered} of {totalDelivered} at the first try</span>
           )}
-          <span>{totalAgain} {totalAgain === 1 ? "second try" : "second tries"}</span>
         </p>
       </header>
 
