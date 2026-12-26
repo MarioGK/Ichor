@@ -200,9 +200,9 @@ _ichor_rt_ver_match() {
 }
 
 _ichor_rt_parse_json() {
-  local file="$1" py="" js=""
-  if py=$(_ichor_rt_find_bin python3); then
-    ICHOR_RT_FILE="$file" "$py" -I -c '${PY_PARSE_RUNTIME}' </dev/null 2>/dev/null
+  local file="$1" js=""
+  if [ -n "$rt_python" ]; then
+    ICHOR_RT_FILE="$file" "$rt_python" -I -c '${PY_PARSE_RUNTIME}' </dev/null 2>/dev/null
     return $?
   fi
   if js=$(_ichor_rt_find_bin bun) || js=$(_ichor_rt_find_bin node); then
@@ -213,9 +213,9 @@ _ichor_rt_parse_json() {
 }
 
 _ichor_rt_parse_mcp() {
-  local raw="$1" py="" js=""
-  if py=$(_ichor_rt_find_bin python3); then
-    ICHOR_RT_MCP="$raw" "$py" -I -c '${PY_PARSE_MCP}' </dev/null 2>/dev/null
+  local raw="$1" js=""
+  if [ -n "$rt_python" ]; then
+    ICHOR_RT_MCP="$raw" "$rt_python" -I -c '${PY_PARSE_MCP}' </dev/null 2>/dev/null
     return $?
   fi
   if js=$(_ichor_rt_find_bin bun) || js=$(_ichor_rt_find_bin node); then
@@ -226,13 +226,13 @@ _ichor_rt_parse_mcp() {
 }
 
 _ichor_rt_http_head() {
-  local url="$1" cbin="" py="" js=""
+  local url="$1" cbin="" js=""
   if cbin=$(_ichor_rt_find_bin curl); then
     _ichor_rt_timeout 6 "$cbin" -s -g -I -m 5 --connect-timeout 3 -o /dev/null -w '%{http_code}' "$url" </dev/null 2>/dev/null || true
     return 0
   fi
-  if py=$(_ichor_rt_find_bin python3); then
-    _ichor_rt_timeout 6 env ICHOR_RT_URL="$url" "$py" -I -c '${PY_HEAD}' </dev/null 2>/dev/null || true
+  if [ -n "$rt_python" ]; then
+    _ichor_rt_timeout 6 env ICHOR_RT_URL="$url" "$rt_python" -I -c '${PY_HEAD}' </dev/null 2>/dev/null || true
     return 0
   fi
   if js=$(_ichor_rt_find_bin bun) || js=$(_ichor_rt_find_bin node); then
@@ -243,6 +243,9 @@ _ichor_rt_http_head() {
 }
 
 _ichor_rt_main() {
+  # With an isolated HOME, a python3 version manager can exist without an interpreter.
+  local rt_python=""
+  rt_python=$(_ichor_rt_find_bin python3) && _ichor_rt_timeout 5 "$rt_python" -I -c "import json" </dev/null >/dev/null 2>&1 || rt_python=""
   local raw_home="" base_home="" t3_home="" rt_file=""
   local rt_parsed="" rt_rc=0 rt_ver="" rt_host="" rt_port="" rt_origin=""
   local pref="" pref_abs="" t3_bin="" mcp_out="" mcp_origin=""
