@@ -17,10 +17,18 @@ try {
   const q = { small: true, own: { judge: party }, instead: { judge: other, party: other } }
   const decide = () => routeTask(p, task, q)
   assert.deepEqual(routeAngel(p, q, [party]), { model: party })
+  for (const fallback of ["auto", undefined] as const)
+    assert.deepEqual(routeAngel({ ...p, fallback }, {}, [party]), { model: party })
+  const weak = routeAngel(p, { own: { judge: cheap } }, [cheap])
+  assert("wait" in weak && weak.owner)
   const first = decide()
   assert("model" in first && first.model === party)
   spent(party)
   assert.deepEqual(routeAngel(p, q, [party]), { model: other })
+  const sonnet = "claudeAgent/claude-sonnet-5-6"
+  const auto = { ...p, fallback: "auto" as const, allowed: { judge: [cheap, other, sonnet] } }
+  assert.deepEqual(routeAngel(auto, {}, [other + ":medium"]), { model: sonnet })
+  assert.deepEqual(routeAngel(auto, q, [other]), { model: other })
   const next = decide()
   assert("model" in next && next.model === other)
   clearLimits()
