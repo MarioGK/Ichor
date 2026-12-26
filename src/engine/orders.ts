@@ -31,6 +31,7 @@ import { lineSnapshot } from "./line.ts"
 import { goingState } from "./live.ts"
 import { takeItBack } from "./undo.ts"
 import { fails, wakeQuest, wakeTask } from "../quests.ts"
+import { requesterRoutes } from "./requesters.ts"
 import { allOf } from "../leftovers.ts"
 
 // --- Posting and steering ---
@@ -46,6 +47,7 @@ export function post(p: Project, x: { title: string; goal: string; words?: strin
     : undefined
   const q = save("quest", {
     id: newId(), n, project: p.id,
+    ...requesterRoutes(p.id, x.notes),
     ...(x.campaign && { campaign: x.campaign }),
     ...(after?.length && { after }),
     ...(whole && { whole }),

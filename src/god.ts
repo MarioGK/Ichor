@@ -22,6 +22,7 @@ import { proofLine } from "./proven.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { act, bringWithSound, clean, list, patient, post, tellChat, tellRun, type KeptRun, buildsOnNumbers } from "./quests.ts"
 import { exact, snippet } from "./reply.ts"
+import { HOPS } from "./engine/requesters.ts"
 import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { line as statusLine, openWait, say, stateWord } from "./status.ts"
@@ -61,7 +62,6 @@ if (process.env.ICHOR_DEV && prompts.QUEST_PROOF_RULE.length > prompts.QUEST_PRO
 }
 
 const MISSES = 3
-const HOPS = 3
 const MAX_READ_TURNS = 2
 const MAX_SAVE_RETRIES = 1
 /** A turn of the God is short. One that hangs would hold up every later message. */
@@ -2474,7 +2474,7 @@ function applyStep(
     const q = byNumber(s.quest)
     if (q && q.state !== "stopped" && !(over(q) && askable)) {
       doneNote(s.m, "same", q)
-      alsoFor(q, s.m.by)
+      alsoFor(q, s.m.by, s.m.id)
     } else if (askable) {
       ask.push(!q ? `There is no quest ${s.quest}. Say which one has it, or make a new quest.` : q.state === "stopped" ? `Quest ${q.n} was stopped, so nobody does it. Make a new quest that names quest ${q.n}.` : `Quest ${q.n} went live while you were deciding. Say that it is live, or make a new quest when it lacks something.`)
     } else if (!closed.has(s.m.id)) {

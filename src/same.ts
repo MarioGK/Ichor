@@ -2,6 +2,8 @@
  * One wish, one quest. What the God is told about the quests near to a message, the guard that holds back a second quest for the
  * same wish once, and how a quest gets better by new words instead of getting a twin.
  */
+import type { Kept } from "./engine/kept.ts"
+import { requesterRoutes } from "./engine/requesters.ts"
 import { nextCampaign } from "./additions.ts"
 import { overAt } from "./clock.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
@@ -115,9 +117,12 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
 }
 
 /** Somebody else wants the same: they hear it too when it is live. */
-export function alsoFor(q: Quest, by: string | undefined) {
-  const now = get("quest", q.id)
-  if (now && by && by !== now.by && !now.also?.includes(by)) save("quest", { ...now, also: [...(now.also ?? []), by] })
+export function alsoFor(q: Quest, by: string | undefined, note?: string) {
+  const now = get("quest", q.id) as Kept | undefined
+  if (!now || !by) return
+  const also = by === now.by || now.also?.includes(by) ? now.also : [...(now.also ?? []), by]
+  const notes = note ? [...(now.notes ?? []), note] : now.notes
+  save("quest", { ...now, also, ...requesterRoutes(now.project, notes, now.requesterHops) })
 }
 
 // --- Two quests that want the same ---

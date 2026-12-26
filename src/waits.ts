@@ -80,7 +80,7 @@ export function tellChat(
   id: string,
   project: string,
   text: string,
-  x: { quest?: string; asks?: boolean; about?: string; media?: string[]; other?: string; todoOnly?: boolean } = {},
+  x: { quest?: string; asks?: boolean; about?: string; media?: string[]; other?: string; by?: string; back?: boolean; hops?: number; todoOnly?: boolean } = {},
 ) {
   if (get("message", id)) return
   const lineAt = get("project", project)?.fresh?.at(-1)?.at ?? 0
