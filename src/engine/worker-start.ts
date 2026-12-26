@@ -49,7 +49,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     // without charging the last available slot for this start a second time.
     if (!project || !server?.on || server.ssh !== s.ssh || server.proxied !== s.proxied) return false
     const load = crowd(server.id, q.id)
-    return room(server, q.id, { ...load, fresh: Math.max(0, load.fresh - 1) }) > 0
+    return room(server, q.id, { ...load, memoryPending: Math.max(0, load.memoryPending - 1) }) > 0
       && takes(project, server) && !isIll(server, p.id) && server.rented?.instance === s.rented?.instance
       && (!server.rented || (server.rented.state === "awake" && !server.rented.drain
         && rentedCan(model) && rentOf(p.id).use !== "tests"))
