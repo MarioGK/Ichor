@@ -65,6 +65,23 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
   return { server, leave: () => { if (jobs.get(server.id) === job) jobs.delete(server.id) } }
 }
 
+/** So many commands that failed on a rented machine are tried once more on one own server at the same time, beside its job. */
+const AGAIN_MOST = 2
+const agains = new Map<string, number>()
+/**
+ * A place on an own server for one command after the other, to see whether what failed on a rented machine really is wrong. It has places
+ * of its own: when it waited for the workshop of an own server, the rented machine stood locked and idle for up to 20 minutes, and on
+ * 25 December 2026 all five did while 13 quests waited.
+ */
+export function takeAgain(p: Project): Shop | undefined {
+  const n = (s: Server) => agains.get(s.id) ?? 0
+  const server = shopServers(p).filter(s => !s.rented && n(s) < AGAIN_MOST).sort((a, b) => n(a) - n(b) || idle(b) - idle(a))[0]
+  if (!server) return
+  agains.set(server.id, n(server) + 1)
+  let left = false
+  return { server, leave: () => { if (!left) { left = true; agains.set(server.id, n(server) - 1) } } }
+}
+
 /** Whether a workshop could be taken right now. */
 export const shopFree = (p: Project) => may(p).some(s => !jobs.has(s.id) && shopFits(s))
 
