@@ -116,9 +116,31 @@ const shotsDir = parseShotsDir()
     JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&amp;", "&")) as Record<string, unknown>,
   )
   const wsParts = new Set(wsCites.map(c => c.part).filter((p): p is string => typeof p === "string"))
-  for (const expected of ["asked", "plan", "why", "leftover", "learned", "timeline", "finding-1", "later", "proof"]) {
+  for (const expected of ["asked", "plan", "why", "learned", "timeline", "finding-1", "later", "proof"]) {
     need(wsParts.has(expected), `Workspace quest page SSR missing data-cite part="${expected}"; got ${[...wsParts].join(", ")}`)
   }
+  const leftoverHtml = renderToStaticMarkup(createElement(QuestPageView, {
+    q: { ...ssrQuest, state: "stopped", cleaned: true },
+    questId: ssrQuest.id,
+    tasks: ssrTasks,
+    project: sampleProject,
+    leaders,
+    users: [],
+    media: [],
+    backTo: `w/${sampleProject.id}/chat`,
+    backLabel: "Back to God",
+    backShort: "God",
+    target: "leftover",
+    now: NOW,
+    tell: () => true,
+  }))
+  const leftoverParts = new Set(
+    [...leftoverHtml.matchAll(/data-cite="([^"]+)"/g)]
+      .map(m => JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&amp;", "&")) as Record<string, unknown>)
+      .map(c => c.part)
+      .filter((p): p is string => typeof p === "string"),
+  )
+  need(leftoverParts.has("leftover"), `Stopped cleaned quest page SSR missing data-cite part="leftover"; got ${[...leftoverParts].join(", ")}`)
 
   // 1b. Legacy reusable TaskList and JudgeRounds also emit data-cite with task and round!
   const taskListHtml = renderToStaticMarkup(createElement(TaskList, { q: ssrQuest, tasks: ssrTasks, now: NOW }))
