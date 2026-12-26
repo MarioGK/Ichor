@@ -21,7 +21,7 @@ export const liveTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
 /** Timings for retrying pre-"Go live" diff reading on Git failures; replaceable in tests. */
 export const noticeTiming = { baseMs: 2_000, maxMs: 60_000, tries: 4 }
 
-export const goingState = new Map<string, { at: number; seen?: string; answered?: boolean }>()
+export const goingState = new Map<string, { at: number; seen?: string; checkedAt?: number; answered?: boolean }>()
 export const LOOKING = "It is live. Ichor opens the page and looks whether all is well."
 export const hostOf = (url: string) => { try { return new URL(url).host } catch { return url } }
 
@@ -168,19 +168,23 @@ export async function going(p: Project, q: Kept) {
   // Check short deployments sooner. Back off immediately on an unavailable host.
   const interval = prev?.answered && started - pushed < 30_000 ? Math.min(3_000, liveTiming.pollMs) : liveTiming.pollMs
   if (prev && started - prev.at < interval) return
-  goingState.set(q.id, { at: started, seen: prev?.seen })
+  goingState.set(q.id, { at: started, seen: prev?.seen, checkedAt: prev?.checkedAt })
 
   const res = await releaseProbe(proj.id, commit, proj.live)
   let now = fresh(q), curProj = get("project", p.id) ?? proj
   if (curProj.archived || !now || now.state !== "going") { goingState.delete(q.id); return }
   if (!curProj.live) return void deliver(curProj, now)
 
-  let seen = prev?.seen
+  let seen = prev?.seen, checkedAt = prev?.checkedAt ?? prev?.at
   if ("commit" in res) {
     const running = res.commit.trim().toLowerCase()
     const want = (now.commit ?? commit).toLowerCase()
     if (/^[0-9a-f]{7,64}$/.test(running) && want.startsWith(running)) return void await afterLive(curProj, now)
-    if (/^[0-9a-f]{7,64}$/.test(running) && seen !== running) {
+    // The host can report a version before our fetch sees it on main. Bound
+    // negative results and always refresh one before declaring a timeout.
+    const age = Date.now() - (checkedAt ?? started)
+    const expired = age >= 6 * liveTiming.pollMs || Date.now() - pushed >= liveTiming.waitMs
+    if (/^[0-9a-f]{7,64}$/.test(running) && (seen !== running || expired)) {
       const g = await git(curProj, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
 git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @not`,
         { RUN: running, COMMIT: want })
@@ -191,6 +195,7 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
       if (g.ready && g.ok) {
         if (/^@live$/m.test(g.out)) return void await afterLive(curProj, now)
         seen = running
+        checkedAt = Date.now()
       }
     }
   }
@@ -200,7 +205,7 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
   if (never && manualOnly) return stuck(now, never, "live")
   if (never) return void await giveBack(curProj, mates(curProj, now.commit), [never])
 
-  goingState.set(q.id, { at: Date.now(), seen, answered: "commit" in res })
+  goingState.set(q.id, { at: Date.now(), seen, checkedAt, answered: "commit" in res })
   const host = hostOf(curProj.live)
   const overTime = Date.now() - (now.pushed ?? pushed) >= liveTiming.waitMs
   if ("commit" in res) {

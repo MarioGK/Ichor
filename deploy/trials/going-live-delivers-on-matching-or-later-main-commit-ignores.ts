@@ -81,11 +81,14 @@ await scenario("going live delivers on matching or later main commit, ignores no
   writeFileSync(join(tmpLater, "later.txt"), "newer on main\n")
   gitCmd(["add", "later.txt"], tmpLater)
   gitCmd(["commit", "-q", "-m", "Later commit on main"], tmpLater)
-  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], tmpLater)
   const laterCommit = gitCmd(["rev-parse", "HEAD"], tmpLater).trim()
-  rmSync(tmpLater, { recursive: true, force: true })
-
+  // The host reports the new version while Git still sees it only on a side branch.
+  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/pending-release"], tmpLater)
   runningCommit = laterCommit.slice(0, 9)
-  const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
+  await c.waitFor(q2.id, x => x.state === "going" && !!x.why?.includes(runningCommit))
+  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], tmpLater)
+  rmSync(tmpLater, { recursive: true, force: true })
+  const done2 = await c.waitFor(q2.id, x => x.state === "stuck" || (x.state === "delivered" && !!x.cleaned))
+  need(c.mainCommit(p) === laterCommit, "Verification must not push another release.")
   need(done2.state === "delivered", "Quest 2 must deliver when a later commit on origin/main runs.")
 })
