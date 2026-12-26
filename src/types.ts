@@ -819,12 +819,19 @@ export type WorkspaceRent = {
   state?: { at: number; day_usd: number; month_usd: number; balance_usd?: number; why?: string; owner?: boolean; since?: number; limit?: RentLimit }
 }
 
+/** One tool of a rented machine: its version, and why it does not work when it does not. */
+export type Tool = { name: string; version?: string; why?: string }
+/** The image that rented machines of one account start from. `use` is the last one that passed its test. */
+export type RentImage = { use?: string; mark?: string; at?: number; tested?: number; tools?: Tool[]; tried?: number; building?: { id: string; mark: string; at: number }; bad?: { at: number; mark: string; why: string } }
+
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
   rent: { on: boolean; /** Until 25 December 2026 the most machines at once. Only money limits them now. */ most?: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** What they are used for. Missing means both. */ use?: "both" | "tests" | "write"; /** At once and beside the own servers, not only when those are busy. */ always?: boolean; /** So many seconds work waits for an own server first. */ wait_s?: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
   /** By the id of the workspace. */
   rents?: Record<string, WorkspaceRent>
+  /** By the id of the key of Agent 37, "shared" for the shared one. */
+  rent_images?: Record<string, RentImage>
   /** What was spent, and what is left, as Agent 37 says it. */
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** GB of memory that the account may have awake at once. */ memory_gb?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
   /** Models that have reached their limit. */
