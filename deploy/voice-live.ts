@@ -123,9 +123,11 @@ const CASES: readonly LiveCase[] = [
 ]
 
 async function waitDone(run: { server: string; thread: string; link: string; model: string; started: number }, timeoutMs = 90_000): Promise<string> {
+  const { limitHit } = await import("../src/models.ts")
   const end = Date.now() + timeoutMs
   while (Date.now() < end) {
     const l = await t3.look(run)
+    if (limitHit(l)) return "MODEL LIMIT"
     if (l.state === "done") return l.text.replace(/\s+/g, " ").trim()
     if (l.state === "failed") return `FAILED: ${l.why ?? "unknown"}`
     await Bun.sleep(1_500)
@@ -251,6 +253,10 @@ try {
       })
       settledRuns.push(run)
       answer = await waitDone(run)
+      if (answer === "MODEL LIMIT") {
+        console.log(`| ${round} | ${c.lang} | ${model} | ${way} | ${wordsMs} | - | not measured | model at limit |`)
+        return undefined
+      }
       answerMs = String(Date.now() - start)
       correct = !/^FAILED:/.test(answer) && (c.lang === "en"
         ? /\bemerald\b/i.test(answer) && /\b(?:42|forty[ -]two)\b/i.test(answer)
@@ -269,7 +275,7 @@ try {
   for (const round of [1, 2]) {
     for (const c of fixtures) {
       const results = await Promise.all([deliver(c, "sound", round), deliver(c, "words", round)])
-      failures += results.filter(ok => !ok).length
+      failures += results.filter(ok => ok === false).length
     }
   }
   if (failures) throw new Error(`${failures} of 8 voice deliveries not proven. See the results above.`)

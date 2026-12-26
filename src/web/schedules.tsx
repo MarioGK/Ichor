@@ -5,7 +5,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { threadText } from "../schedule-text.ts"
 import type { Habit, Message, Project, Routine, Schedule, ScheduleId, ScheduleOwn, Server } from "../types.ts"
-import { threadText } from "../schedule-words.ts"
 import { ALL_DAYS, normalizeWhen, sayWhen } from "../when.ts"
 import { feel } from "./effects/feel.ts"
 import { ArtIcon } from "./game/world.tsx"

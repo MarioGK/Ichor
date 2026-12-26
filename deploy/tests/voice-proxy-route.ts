@@ -415,7 +415,7 @@ try {
   })
   need(directHeard.attachments.length === 1 && directHeard.went[0]?.way === "sound", `Isolated directSound route failed for heard model: ${JSON.stringify(directHeard)}`)
   const directFallback = await directHeard.buildFallbackText()
-  need(directHeard.went[0]?.way === "words" && directFallback.includes("Launch the lighthouse relay at dawn."), `Isolated directSound fallback failed: ${JSON.stringify({ went: directHeard.went, directFallback })}`)
+  need(directHeard.went.at(0)?.way === "words" && directFallback.includes("Launch the lighthouse relay at dawn."), `Isolated directSound fallback failed: ${JSON.stringify({ went: directHeard.went, directFallback })}`)
 
   const directUnknown = await bringFilesWithSound(server, [voiceDoc.id], {
     model: UNKNOWN_MODEL,
