@@ -21,8 +21,9 @@ if (!root) {
   // Run each scenario in its own clean, isolated environment and remove every temporary folder on exit.
   refuseInWriter(join(import.meta.dir, ".."))
   await ownTmp()
-  const src = readFileSync(import.meta.path, "utf8")
-  const allNames = [...src.matchAll(/^\s*await scenario\("([^"]+)"/gm)].map(m => m[1]!)
+  const trialFiles = ["join.ts"].map(f => join(import.meta.dir, "trials", f)).filter(existsSync)
+  const srcs = [readFileSync(import.meta.path, "utf8"), ...trialFiles.map(f => readFileSync(f, "utf8"))]
+  const allNames = srcs.flatMap(s => [...s.matchAll(/^\s*await scenario\("([^"]+)"/gm)].map(m => m[1]!))
   need(allNames.length > 0, "No scenarios found in deploy/trial.ts.")
   need(new Set(allNames).size === allNames.length, "Duplicate scenario name in deploy/trial.ts.")
 
@@ -15475,6 +15476,9 @@ process.exit(0)
     need(builderStarts === 3 && thirdSawText, "Third builder must run with God's repair text after restart.")
     need(c.mainFile(p, "resumed.txt") === "after-restart\n", "Delivered file must land on main.")
   })
+
+  const { runJoinTrials } = await import("./trials/join.ts")
+  await runJoinTrials({ scenario, need, json, byRole, passCheck, gitCmd })
 } finally {
   cleanup()
 }
