@@ -62,6 +62,7 @@ let exitCode = 0
 
 try {
   process.env.ICHOR_HOME = tmp
+  process.env.TS_KEY = ""
   process.env.ICHOR_OWNER = "owner@example.com"
   process.env.ICHOR_ORIGIN = "https://ichor.example.test"
   process.env.AGENT37_URL = `http://127.0.0.1:${a37Server.port}/v1`
@@ -80,22 +81,17 @@ try {
 
   await store.openStore()
 
-  // Seed owner, project, waiting quest (no own servers with room), and one owner push device.
+  const model = "codex/gpt-6.3-astra:medium"
   let clock = Date.UTC(2026, 6, 15, 12, 0, 0)
   const owner = store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: clock })
   const project = store.save("project", {
     id: "p1", name: "Ichor", url: "https://github.com/owner/ichor", branch: "main",
     rule: "any", servers: [], push: "ask",
-    models: { god: "a/m1", leader: "a/m1", party: "a/m1", judge: "a/m1", helper: "a/m1" },
+    models: { god: model, leader: model, party: model, judge: model, helper: model },
   })
-  // One offline own server so place() reports cause "room" and registers project as wanting().
-  store.save("server", {
-    id: "own-busy", ssh: null, on: true,
-    load: { at: Date.now(), online: true, cores: 1, load1: 4, freeGb: 1, totalGb: 8, diskGb: 50 },
-  })
-  const waitingQuest = store.save("quest", {
+  const quest = store.save("quest", {
     id: "q-wait", n: 1, project: project.id, title: "Need a machine", goal: "g", state: "working", round: 1, at: clock,
-    events: [{ at: clock, what: "posted" }, { at: clock, what: "waits", cause: "room" }],
+    events: [{ at: clock, what: "posted" }],
   })
 
   // Subscribe one v2 owner device for end-to-end push verification.
@@ -135,22 +131,67 @@ try {
 
   saveRent()
 
+  const currentNeeds = () => needs.openNeeds({
+    quests: store.all("quest"),
+    tasks: store.all("task"),
+    messages: store.all("message"),
+    projects: store.all("project"),
+    users: store.all("user"),
+    settings: store.get("settings", "main"),
+  })
+
+  const base = store.get("settings", "main")!
+  function recordWait(label: string, cause: "room" | "owner", p = project, requested = model) {
+    const result = servers.place(p, quest.id, requested)
+    if (!("full" in result)) throw new Error(`${label}: unexpectedly placed on ${result.id}`)
+    eq(result.cause, cause, label)
+    return store.save("quest", {
+      ...quest,
+      events: [...(quest.events ?? []), { at: clock, what: "waits", cause: result.cause, why: result.full }],
+    })
+  }
+
+  function ownerCase(label: string, settings = base, p = project, requested = model) {
+    store.save("settings", settings)
+    try {
+      recordWait(label, "owner", p, requested)
+      const open = currentNeeds()
+      eq(open.length, 1, `${label}: only the server decision`)
+      eq(open[0]!.kind, "owner", label)
+      need(open[0]!.title.includes("allow a server"), label)
+      eq(servers.wanting().projects.length, 0, `${label}: no rental demand`)
+    } finally {
+      servers.forgetWaiting(project.id)
+      store.save("settings", base)
+      store.save("quest", quest)
+    }
+  }
+
+  ownerCase("Halted", { ...base, rent_state: { at: clock, day_usd: 0, month_usd: 0, halted: true } })
+  ownerCase("Global off", { ...base, rent: { ...base.rent, on: false }, rents: { p1: { own: { on: true } } } })
+  ownerCase("Workspace off", { ...base, rents: { p1: { own: { on: false } } } })
+  ownerCase("Own servers only", base, { ...project, rule: "only", servers: ["own"] })
+  ownerCase("Unsupported model", base, project, "local/unsupported")
+  ownerCase("Tests only", { ...base, rents: { p1: { own: { use: "tests" } } } })
+
+  servers.place(project, quest.id, model, undefined, true)
+  eq(servers.wanting().projects.length, 0, "Looking alone must not request a machine")
+  const waitingQuest = recordWait("Automatic renting", "room")
+  need(servers.wanting().projects.includes(project.id), "Placement must request a machine")
+  eq(currentNeeds().length, 0, "Waiting for an automatic rental needs no owner decision")
+  await push.flushOnce(clock, recordSend)
+  clock += push.WAIT_MS
+  await push.flushOnce(clock, recordSend)
+  eq(sent.length, 0, "No allow-a-server push while waiting for an automatic rental")
+
   // Keep wanting() fresh while the loop waits its patience window (just like the real engine).
   const keepWanting = setInterval(() => {
     const q = store.get("quest", waitingQuest.id)
-    if (q?.state === "working") servers.place(project, q.id)
+    if (q?.state === "working") servers.place(project, q.id, model)
   }, 20)
-  servers.place(project, waitingQuest.id)
+  const loopDone = elastic.runElastic({ tickMs: 25, patienceMs: 50, retryMs: 250, lookMs: 140, signal: ac.signal })
 
-  const runElastic = (elastic as Record<string, unknown>).runElastic as
-    | ((opts: { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; signal?: AbortSignal }) => Promise<void>)
-    | undefined
-  const fastLoop = typeof runElastic === "function"
-  const loopDone = fastLoop
-    ? runElastic({ tickMs: 25, patienceMs: 50, retryMs: 250, lookMs: 140, signal: ac.signal })
-    : (() => { void elastic.elastic(); return Promise.resolve() })()
-
-  async function waitFor(what: string, pred: () => boolean, ms = fastLoop ? 3_000 : 20_000) {
+  async function waitFor(what: string, pred: () => boolean, ms = 3_000) {
     const end = Date.now() + ms
     while (Date.now() < end) {
       if (pred()) return
@@ -159,15 +200,6 @@ try {
     const rs = store.get("settings", "main")?.rent_state
     throw new Error(`Timed out waiting for ${what}. rent_state=${JSON.stringify(rs)}`)
   }
-
-  const currentMoneyNeeds = () => needs.openNeeds({
-    quests: store.all("quest"),
-    tasks: store.all("task"),
-    messages: store.all("message"),
-    projects: store.all("project"),
-    users: store.all("user"),
-    settings: store.get("settings", "main"),
-  }).filter(n => n.kind === "money")
 
   try {
     // 1. Low balance (< 1 day) with 0 machines -> owner:true, low-balance title, 1 push, stable since across refreshes
@@ -180,8 +212,10 @@ try {
     need(rsBal?.since !== undefined, "Low balance must record rent_state.since")
     eq(createCalls, 0, "Low balance must not call POST /v1/instances")
 
-    const balNeeds = currentMoneyNeeds()
+    const balNeeds = currentNeeds()
     eq(balNeeds.length, 1, "Low balance with waiting quest must open 1 money need")
+    eq(balNeeds[0]!.kind, "money", "Low balance need kind")
+    need(servers.wanting().projects.includes(project.id), "Low balance must keep rental demand")
     eq(balNeeds[0]!.title, "Ichor: rented server balance is too low", "Low balance moneyTitle")
     eq(balNeeds[0]!.url, "/#servers", "Low balance url")
 
@@ -190,6 +224,8 @@ try {
     const balPush = sent.filter(s => !s.close)
     eq(balPush.length, 1, "Low balance must send 1 push after 2m")
     eq(balPush[0]!.title, "Ichor: rented server balance is too low", "Low balance push title")
+    // Push delivery rewrites /#servers to its public address.
+    eq(balPush[0]!.url, "/servers", "Low balance push destination")
     sent.length = 0
 
     // Let periodic refresh + retry run while balance stays 0 -> since & key must stay stable, no duplicate push!
@@ -216,8 +252,9 @@ try {
     eq(Boolean(rsMonth?.owner), true, "Month limit met while asking for a machine must mark its state.owner=true")
     eq(createCalls, 0, "Month limit must not call POST /v1/instances")
 
-    const monthNeeds = currentMoneyNeeds()
+    const monthNeeds = currentNeeds()
     eq(monthNeeds.length, 1, "Month limit with waiting quest must open 1 money need")
+    eq(monthNeeds[0]!.kind, "money", "Month limit need kind")
     eq(monthNeeds[0]!.title, "Ichor: its limit for rented machines this month is reached", "Month limit moneyTitle")
     eq(monthNeeds[0]!.url, "/#w/p1/setup", "Month limit url")
 
@@ -238,7 +275,7 @@ try {
     const rsDay = store.get("settings", "main")?.rents?.p1?.state
     eq(Boolean(rsDay?.owner), false, "Day limit met while asking for a machine must stay owner:false")
     eq(createCalls, 0, "Day limit must not call POST /v1/instances")
-    eq(currentMoneyNeeds().length, 0, "Day limit must not open a money need")
+    eq(currentNeeds().length, 0, "Day limit must not open a money need")
 
     clock += 10 * 60_000
     await push.flushOnce(clock, recordSend)
@@ -259,8 +296,8 @@ try {
     )
     eq(Boolean(store.get("settings", "main")?.rent_state?.owner), true, "Low balance on wake() must mark rent_state.owner=true")
     eq(startCalls, 0, "Low balance on wake() must not call POST /v1/instances/:id/start")
-    eq(currentMoneyNeeds().length, 1, "Low balance on wake() must open 1 money need")
-    eq(currentMoneyNeeds()[0]!.title, "Ichor: rented server balance is too low", "Wake low balance moneyTitle")
+    eq(currentNeeds().length, 1, "Low balance on wake() must open 1 money need")
+    eq(currentNeeds()[0]!.title, "Ichor: rented server balance is too low", "Wake low balance moneyTitle")
 
     // 5. Topping up the balance clears rent_state.owner and rent_state.why on the next periodic refresh
     store.save("quest", { ...waitingQuest, state: "stopped" })
