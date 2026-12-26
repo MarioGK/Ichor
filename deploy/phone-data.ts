@@ -8,6 +8,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
+import { NEWS_KEY } from "../src/reply.ts"
 import { WAIT_PLACE } from "../src/status.ts"
 import type { Habit, Leader, Message, Project, Quest, Routine, Server, Settings, Task, Tavern, User } from "../src/types.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
@@ -110,9 +111,9 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   const min = (m: number) => now - m * 60_000
 
   const users: User[] = [
-    { id: "owner", name: "Owner", email: ownerEmail, role: "owner", at: min(10_000), seen: now },
+    { id: "owner", name: "Owner", email: ownerEmail, role: "owner", at: min(10_000), seen: now, ...(kind === "much" && { looked: { [NEWS_KEY]: min(1_000) } }) },
     { id: "guest-maren", name: "Maren Lind", email: "maren@example.invalid", role: "guest", at: min(5_000), seen: min(2) },
-    { id: "member-ines", name: "Ines Arvid", email: "ines@example.invalid", role: "guest", at: min(4_500), seen: min(3) },
+    { id: "member-ines", name: "Ines Arvid", email: "ines@example.invalid", role: "guest", at: min(4_500), seen: min(3), ...(kind === "much" && { looked: { [NEWS_KEY]: min(1_000) } }) },
     { id: "guest-nogod", name: "Orin Vale", email: "nogod@example.invalid", role: "guest", at: min(4_000), seen: min(10) },
   ]
   for (const u of users) put("user", u)

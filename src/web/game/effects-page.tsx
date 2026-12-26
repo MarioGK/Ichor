@@ -41,7 +41,7 @@ function reason(row: Met["moments"][MomentName], happened: number | undefined, w
   return missed[0] ? `Missed: ${WHY[missed[0][0]]}` : ""
 }
 
-const Play = () => <svg className="fx-play" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 2l11 7-11 7z" fill="currentColor" /></svg>
+const Play = () => <Icon name="play" size={18} className="fx-play" />
 
 /** The real piece of the page, small. It moves only while it is being played. */
 function Look({ look, on, turn }: { look: string; on: boolean; turn: number }) {
@@ -173,7 +173,7 @@ export function EffectsPage() {
         <section><h2>What moves on the pages</h2>
           <ul>{MOTION_FACTS.map(f => <Row key={f.look} picture={<Look look={f.look} on={on === f.look} turn={on === f.look || f.look === "count" ? turn : 0} />} name={f.label} tells={f.tells} where={f.where} on={on === f.look} onPlay={() => motion(f)} />)}</ul>
         </section>
-        <details onToggle={e => setGrown(e.currentTarget.open)}><summary>Pictures that change</summary>{grown && <Grown />}</details>
+        <details onToggle={e => setGrown(e.currentTarget.open)}><summary><Icon name="down" size={16} />Pictures that change</summary>{grown && <Grown />}</details>
       </div>
     </div></div>
   </>
