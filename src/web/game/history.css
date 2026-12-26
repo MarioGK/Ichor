@@ -11,6 +11,8 @@
 }
 
 .hist-page {
+  /* Hidden labels stay inside the scrolling page, otherwise body grows and scrollIntoView shifts the whole app. */
+  position: relative;
   container-type: inline-size;
 }
 
