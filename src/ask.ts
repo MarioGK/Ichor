@@ -496,6 +496,38 @@ export function recordQuestion(
   return { quest: saved, question, created: true }
 }
 
+const normChoice = (s: string) => s.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ").toLowerCase()
+
+/**
+ * Validates and canonicalizes an answer at the shared boundary for restricted question kinds
+ * (unread, approval, secret). Rejects empty text, secret-looking values, and disallowed choices.
+ */
+export function allowedAnswer(
+  question: Pick<Question, "kind" | "secret" | "about">,
+  text: string,
+): { ok: true; text: string } | { ok: false; why: string } {
+  const trimmed = text.trim().slice(0, 20_000)
+  if (!trimmed) return { ok: false, why: "Write an answer first." }
+  if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
+  if (question.kind === "unread" || question.kind === "approval") {
+    if (normChoice(trimmed) !== normChoice(TRY_AGAIN)) {
+      return {
+        ok: false,
+        why: question.kind === "approval"
+          ? "This permission cannot be given from here; only Try again is possible."
+          : "This question could not be read; only Try again is possible.",
+      }
+    }
+    return { ok: true, text: TRY_AGAIN }
+  }
+  if (question.secret || question.about === "keys") {
+    const choice = SECRET_CHOICES.find(c => normChoice(c) === normChoice(trimmed))
+    if (!choice) return { ok: false, why: `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
+    return { ok: true, text: choice }
+  }
+  return { ok: true, text: trimmed }
+}
+
 /**
  * Stores an answer to an open question and triggers delivery when the quest is not paused.
  * Refuses late/double answers, secrets, risky answers from the God, and free words where only fixed choices count.
@@ -530,19 +562,15 @@ export function answerQuestion(
   if (!trimmed) return { ok: false, why: "Write an answer first." }
   if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
   if (by === "god" && isRisky(question)) return { ok: false, why: "Only the owner can answer this question." }
-
   // Held here, so that no way in (page, command line, God) can store other words.
-  const retry = question.kind === "unread" || question.kind === "approval"
-  const fixed: readonly string[] | undefined = retry ? [TRY_AGAIN] : question.secret ? SECRET_CHOICES : undefined
-  const plain = (s: string) => s.replace(/[.!?]+$/, "").replace(/\s+/g, " ").toLowerCase()
-  const answer = fixed ? fixed.find(c => plain(c) === plain(trimmed)) : trimmed
-  if (!answer) return { ok: false, why: retry ? `Only "${TRY_AGAIN}" is possible here.` : `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
+  const allowed = allowedAnswer(question, trimmed)
+  if (!allowed.ok) return { ok: false, why: allowed.why }
 
   const now = Date.now()
   const updated: KeptQuestion = {
     ...question,
     state: "answered",
-    answer,
+    answer: allowed.text,
     by,
     ...(why ? { why: cleanText(why, 300) } : {}),
     hold: undefined,
@@ -553,7 +581,7 @@ export function answerQuestion(
     what: "answered",
     who: question.who,
     ...(question.task !== undefined && { n: question.task }),
-    why: answer,
+    why: allowed.text,
   }, now)
   save("quest", { ...q, questions: nextQuestions, events })
 

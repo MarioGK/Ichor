@@ -49,6 +49,7 @@ const {
   parsePendingRequests,
   questionMessageText,
   recordQuestion,
+  setAnswerHandler,
   setMayHold,
   unheard,
   unreadParts,
@@ -634,7 +635,191 @@ process.exit(1)
   eq(answerQuestion("q-fixed", "q-fixed-q2", "Try again", "owner").ok, true, "Try again taken")
   eq(store.get("quest", "q-fixed")?.questions?.[0]?.answer, SECRET_CHOICES[1], "the choice is stored as written")
 
-  console.log("All ask checks passed (parseAsk, secrets, prompts, status, hold, openQuestions, servers, history, messages, line, t3.send refusal, guest view, unheard/hear/wordsCut).")
+  // 15. Shared answer boundary enforces permitted choices for secret, unread, and approval questions,
+  //     and deliverAnswer refuses to restart or send if a stored answer violates those choices.
+  {
+    const { createAskRunner } = await import("../../src/ask-run.ts")
+    let hookCalls = 0
+    setAnswerHandler(() => { hookCalls++ })
+    try {
+      const mkRestricted = (id: string, n: number, question: Question) => {
+        const q = store.save("quest", {
+          id,
+          n,
+          project: proj.id,
+          title: `Restricted ${id}`,
+          goal: "Enforce restricted choices",
+          state: "working",
+          round: 1,
+          at: now - 10_000,
+          questions: [question],
+        })
+        const t = store.save("task", {
+          id: `${id}-1`,
+          quest: q.id,
+          n: 1,
+          title: "Restricted task",
+          brief: "Do work",
+          role: "builder",
+          done_means: "Done",
+          after: [],
+          state: "running",
+          tries: 1,
+          run: { server: "alpha", thread: question.thread, link: "t3://r", model: "m", started: now - 5_000 },
+        })
+        return { q, t }
+      }
+
+      // 15a. Secret question refuses arbitrary non-secret-looking text (e.g. "pretend-pass-27") and accepts only SECRET_CHOICES.
+      const sec = mkRestricted("q-restrict-secret", 70, {
+        id: "q-restrict-secret-q1", n: 1, who: "task", task: 1, thread: "thr-r-sec", server: "alpha", at: now - 4_000,
+        parts: [{ text: "What is the staging password?", choices: [...SECRET_CHOICES] }],
+        about: "keys", kind: "asked", secret: true, state: "open",
+      })
+      const badSecret = answerQuestion(sec.q.id, "q-restrict-secret-q1", "pretend-pass-27", "owner")
+      eq(badSecret.ok, false, "secret question must refuse non-choice text like pretend-pass-27")
+      need(!!badSecret.why && badSecret.why.includes(SECRET_NOTICE), `secret refusal must point to Ichor's settings: ${JSON.stringify(badSecret)}`)
+      eq(hookCalls, 0, "refused secret answer must not trigger delivery")
+      const secAfterBad = store.get("quest", sec.q.id)!
+      eq(secAfterBad.questions?.[0]?.state, "open", "refused secret question must stay open")
+      eq(secAfterBad.questions?.[0]?.answer, undefined, "refused secret text must never be stored")
+      eq((secAfterBad.events ?? []).some(e => e.what === "answered"), false, "refused secret answer must not emit answered event")
+
+      const okSecret = answerQuestion(sec.q.id, "q-restrict-secret-q1", "  go on without it. ", "owner")
+      eq(okSecret.ok, true, "secret question must accept permitted choice")
+      eq(store.get("quest", sec.q.id)?.questions?.[0]?.answer, SECRET_CHOICES[1], "secret question stores canonical choice")
+      eq(hookCalls, 1, "accepted secret choice triggers delivery once")
+
+      // Also enforce when about === "keys" even if secret flag was omitted.
+      const keysOnly = mkRestricted("q-restrict-keys", 701, {
+        id: "q-restrict-keys-q1", n: 1, who: "task", task: 1, thread: "thr-r-keys", server: "alpha", at: now - 4_000,
+        parts: [{ text: "Need signing key", choices: [...SECRET_CHOICES] }],
+        about: "keys", kind: "asked", state: "open",
+      })
+      eq(answerQuestion(keysOnly.q.id, "q-restrict-keys-q1", "my-custom-value", "owner").ok, false, "about=keys question must refuse arbitrary text")
+      eq(answerQuestion(keysOnly.q.id, "q-restrict-keys-q1", SECRET_CHOICES[0], "owner").ok, true, "about=keys question accepts settings choice")
+
+      // 15b. Unread question refuses arbitrary text ("no") and accepts only Try again.
+      const unr = mkRestricted("q-restrict-unread", 71, {
+        id: "q-restrict-unread-q1", n: 1, who: "task", task: 1, thread: "thr-r-unr", server: "alpha", at: now - 4_000,
+        parts: unreadParts("task", 1),
+        about: "unknown", kind: "unread", state: "open",
+      })
+      const hooksBeforeUnread = hookCalls
+      const badUnread = answerQuestion(unr.q.id, "q-restrict-unread-q1", "no", "owner")
+      eq(badUnread.ok, false, "unread question must refuse 'no'")
+      need(!!badUnread.why && /try again/i.test(badUnread.why), `unread refusal must mention Try again: ${JSON.stringify(badUnread)}`)
+      eq(hookCalls, hooksBeforeUnread, "refused unread answer must not trigger delivery")
+      eq(store.get("quest", unr.q.id)?.questions?.[0]?.state, "open", "refused unread question must stay open")
+      eq(store.get("quest", unr.q.id)?.questions?.[0]?.answer, undefined, "refused unread answer must not be stored")
+
+      const okUnread = answerQuestion(unr.q.id, "q-restrict-unread-q1", "  try again! ", "owner")
+      eq(okUnread.ok, true, "unread question accepts Try again")
+      eq(store.get("quest", unr.q.id)?.questions?.[0]?.answer, TRY_AGAIN, "unread stores canonical Try again")
+
+      // 15c. Approval question refuses arbitrary text ("no", "approve") and accepts only Try again.
+      const appr = mkRestricted("q-restrict-approval", 72, {
+        id: "q-restrict-approval-q1", n: 1, who: "task", task: 1, thread: "thr-r-appr", server: "alpha", at: now - 4_000,
+        parts: approvalParts("task", 1),
+        about: "unknown", kind: "approval", state: "open",
+      })
+      const hooksBeforeAppr = hookCalls
+      for (const bad of ["no", "approve"]) {
+        const res = answerQuestion(appr.q.id, "q-restrict-approval-q1", bad, "owner")
+        eq(res.ok, false, `approval question must refuse '${bad}'`)
+        need(!!res.why && /try again/i.test(res.why), `approval refusal must mention Try again: ${JSON.stringify(res)}`)
+      }
+      eq(hookCalls, hooksBeforeAppr, "refused approval answers must not trigger delivery")
+      eq(store.get("quest", appr.q.id)?.questions?.[0]?.state, "open", "refused approval question must stay open")
+      eq(store.get("quest", appr.q.id)?.questions?.[0]?.answer, undefined, "refused approval answer must not be stored")
+      eq(answerQuestion(appr.q.id, "q-restrict-approval-q1", TRY_AGAIN, "owner").ok, true, "approval question accepts Try again")
+
+      // 15d. deliverAnswer in src/ask-run.ts must not restart unread/approval or send disallowed secret text if stored directly.
+      const halted: string[] = []
+      const told: string[] = []
+      const runner = createAskRunner<Quest, Task>({
+        patient: async r => ({ state: "busy" as const, text: "", link: r.link }),
+        tellRun: async (r, textFn, keep) => {
+          const body = await textFn()
+          if (!body) return false
+          told.push(`${r.thread}:${body}`)
+          keep({ ...r, started: Date.now(), ended: undefined })
+          return true
+        },
+        bring: async () => "",
+        halt: async r => { halted.push(r.thread) },
+        settle: async () => {},
+        over: r => ({ ...r, ended: Date.now() }),
+        fresh: q => store.get("quest", q.id),
+        tasksOf: q => store.all("task").filter(x => x.quest === q.id),
+        serverOf: r => store.get("server", r.server),
+        wakeQuest: () => {},
+        wakeTask: () => {},
+        clearLook: () => {},
+        clearTaskWait: () => {},
+        branchOf: q => `ichor/q${q.n}`,
+        hash: s => s,
+        message: e => e instanceof Error ? e.message : String(e),
+        quietMs: 60_000,
+      })
+
+      const badUnrRun = mkRestricted("q-deliver-unread", 73, {
+        id: "q-deliver-unread-q1", n: 1, who: "task", task: 1, thread: "thr-d-unr", server: "alpha", at: now - 4_000,
+        parts: unreadParts("task", 1),
+        about: "unknown", kind: "unread", state: "answered", answer: "no", by: "owner", ended: now - 1_000,
+      })
+      await runner.attend(proj, { who: "task", questId: badUnrRun.q.id, taskId: badUnrRun.t.id })
+      eq(halted.length, 0, "deliverAnswer must not halt/restart unread agent when stored answer is 'no'")
+      eq(told.length, 0, "deliverAnswer must not send disallowed unread answer")
+      eq(store.get("task", badUnrRun.t.id)?.state, "running", "unread task must remain running when stored answer is invalid")
+      eq(store.get("quest", badUnrRun.q.id)?.questions?.[0]?.state, "open", "invalid stored unread answer must reopen question")
+      eq(store.get("quest", badUnrRun.q.id)?.questions?.[0]?.answer, undefined, "invalid stored unread answer must be cleared")
+
+      const badApprRun = mkRestricted("q-deliver-approval", 74, {
+        id: "q-deliver-approval-q1", n: 1, who: "task", task: 1, thread: "thr-d-appr", server: "alpha", at: now - 4_000,
+        parts: approvalParts("task", 1),
+        about: "unknown", kind: "approval", state: "answered", answer: "approve", by: "owner", ended: now - 1_000,
+      })
+      await runner.attend(proj, { who: "task", questId: badApprRun.q.id, taskId: badApprRun.t.id })
+      eq(halted.length, 0, "deliverAnswer must not halt/restart approval agent when stored answer is 'approve'")
+      eq(store.get("task", badApprRun.t.id)?.state, "running", "approval task must remain running when stored answer is invalid")
+      eq(store.get("quest", badApprRun.q.id)?.questions?.[0]?.state, "open", "invalid stored approval answer must reopen question")
+      eq(store.get("quest", badApprRun.q.id)?.questions?.[0]?.answer, undefined, "invalid stored approval answer must be cleared")
+
+      const badSecRun = mkRestricted("q-deliver-secret", 75, {
+        id: "q-deliver-secret-q1", n: 1, who: "task", task: 1, thread: "thr-d-sec", server: "alpha", at: now - 4_000,
+        parts: [{ text: "What is the password?", choices: [...SECRET_CHOICES] }],
+        about: "keys", kind: "asked", secret: true, state: "answered", answer: "pretend-pass-27", by: "owner", ended: now - 1_000,
+      })
+      await runner.attend(proj, { who: "task", questId: badSecRun.q.id, taskId: badSecRun.t.id })
+      eq(told.length, 0, "deliverAnswer must not send disallowed secret text to agent")
+      eq(halted.length, 0, "deliverAnswer must not halt agent on disallowed secret text")
+      eq(store.get("quest", badSecRun.q.id)?.questions?.[0]?.state, "open", "invalid stored secret answer must reopen question")
+      eq(store.get("quest", badSecRun.q.id)?.questions?.[0]?.answer, undefined, "invalid stored secret answer must be cleared")
+
+      // Valid permitted choices on the reopened questions deliver/restart cleanly.
+      eq(answerQuestion(badUnrRun.q.id, "q-deliver-unread-q1", TRY_AGAIN, "owner").ok, true, "reopened unread accepts Try again")
+      await runner.attend(proj, { who: "task", questId: badUnrRun.q.id, taskId: badUnrRun.t.id })
+      eq(halted.includes("thr-d-unr"), true, "valid Try again on unread halts old run")
+      eq(store.get("task", badUnrRun.t.id)?.state, "waiting", "valid Try again on unread restarts task")
+      eq(store.get("quest", badUnrRun.q.id)?.questions?.[0]?.sent, true, "valid Try again on unread marks sent")
+
+      eq(answerQuestion(badApprRun.q.id, "q-deliver-approval-q1", TRY_AGAIN, "owner").ok, true, "reopened approval accepts Try again")
+      await runner.attend(proj, { who: "task", questId: badApprRun.q.id, taskId: badApprRun.t.id })
+      eq(halted.includes("thr-d-appr"), true, "valid Try again on approval halts old run")
+      eq(store.get("task", badApprRun.t.id)?.state, "waiting", "valid Try again on approval restarts task")
+      eq(store.get("quest", badApprRun.q.id)?.questions?.[0]?.sent, true, "valid Try again on approval marks sent")
+
+      eq(answerQuestion(badSecRun.q.id, "q-deliver-secret-q1", "  it is in the settings now! ", "owner").ok, true, "reopened secret accepts normalized settings choice")
+      await runner.attend(proj, { who: "task", questId: badSecRun.q.id, taskId: badSecRun.t.id })
+      eq(told.includes(`thr-d-sec:${SECRET_CHOICES[0]}`), true, "valid secret choice delivers canonical text to agent")
+      eq(store.get("quest", badSecRun.q.id)?.questions?.[0]?.sent, true, "valid secret choice marks sent")
+    } finally {
+      setAnswerHandler(undefined)
+    }
+  }
+
+  console.log("All ask checks passed (parseAsk, secrets, prompts, status, hold, openQuestions, servers, history, messages, line, t3.send refusal, guest view, unheard/hear/wordsCut, restricted choices).")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }
