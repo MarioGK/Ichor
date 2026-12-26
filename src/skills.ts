@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import * as homeFolder from "./home.ts"
 import { privateTable } from "./private-store.ts"
 import { looksSecret } from "./secret.ts"
+import { skillDispatch } from "./skill-dispatch.ts"
 import { run } from "./servers.ts"
 import { all, get, listen } from "./store.ts"
 import type { Server } from "./types.ts"
@@ -838,7 +839,7 @@ const serverQueues = new Map<string, Promise<unknown>>()
 const bringWanted = new Set<string>()
 const fullWanted = new Set<string>()
 const retryAfter = new Map<string, number>()
-const inFlight = new Set<string>()
+const decisions = skillDispatch()
 const listeners = new Set<() => void>()
 
 /** Subscribe to changes in skill view state (acceptance, targets, scans, brings, library updates). */
@@ -879,11 +880,12 @@ function reconcileRemovedFromLibrary() {
   }
 }
 
-function markAllServersForBring() {
+function markAllServersForBring(immediate = false) {
   for (const s of all("server")) {
     if (s.on && (!s.rented || s.rented.state === "awake")) {
       bringWanted.add(s.id)
       retryAfter.delete(s.id)
+      if (immediate && canLoopTouch(s)) decisions.wake(s.id)
     }
   }
 }
@@ -1085,6 +1087,15 @@ function desiredForServer(server: Server): Map<string, AcceptedSkill> {
  * Throws if the server cannot be reached or the install fails; does nothing when the library is off or never read.
  */
 export async function bring(server: Server): Promise<void> {
+  return bringSkills(server)
+}
+
+function eligible(id: string, signal?: AbortSignal) {
+  const current = get("server", id)
+  return !signal?.aborted && current && canLoopTouch(current) ? current : undefined
+}
+
+async function bringSkills(server: Server, background?: { signal?: AbortSignal }): Promise<void> {
   if (!isLibraryReady()) return
   if (server.rented) {
     if (server.rented.state !== "awake" && server.rented.state !== "making") {
@@ -1097,8 +1108,14 @@ export async function bring(server: Server): Promise<void> {
   reconcileRemovedFromLibrary()
 
   await serializeForServer(server.id, async () => {
-    const scan = await scanServer(server, false)
-    const desired = desiredForServer(server)
+    // Explicit provisioning may run while a rental is still being made.
+    const current = () => background ? eligible(server.id, background.signal) : server
+    const source = current()
+    if (!source || !isLibraryReady()) return
+    const scan = await scanServer(source, false)
+    const target = current()
+    if (!target || !isLibraryReady()) return
+    const desired = desiredForServer(target)
 
     const lines: string[] = []
     let needsAction = scan.unfinished.size > 0
@@ -1137,7 +1154,7 @@ export async function bring(server: Server): Promise<void> {
     if (!needsAction) return
 
     lines.push("END")
-    const r = await run(server, BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000)
+    const r = await run(target, BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000)
     if (!r.ok || !/^@done$/m.test(r.out)) {
       const why = r.err || "Could not bring skills to this server."
       const prev = serverStates.get(server.id)
@@ -1147,7 +1164,8 @@ export async function bring(server: Server): Promise<void> {
     }
 
     // Refresh state with a full scan so view() immediately reflects exact hashes and foreign detections.
-    await scanServer(server, true)
+    const refresh = current()
+    if (refresh) await scanServer(refresh, true)
   })
 }
 
@@ -1183,7 +1201,7 @@ export function accept(name: string, hash: string, to?: SkillTarget): { ok: true
   const target: SkillTarget = to ?? prev?.to ?? "own"
   const desc = skillDescription(name, sk.files)
   saveAccepted(name, curHash, lib.commit, target, sk.files, desc)
-  markAllServersForBring()
+  markAllServersForBring(true)
   notifySkills()
   return { ok: true }
 }
@@ -1196,7 +1214,7 @@ export function where(name: string, to: SkillTarget): { ok: true } | { ok: false
   if (prev.to === to) return { ok: true }
   const row = acceptedTable.get(name)
   if (row) acceptedTable.set(name, { ...row, target: to })
-  markAllServersForBring()
+  markAllServersForBring(true)
   notifySkills()
   return { ok: true }
 }
@@ -1229,6 +1247,7 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
   }
 
   const acceptedNames: string[] = []
+  let changed = false
   for (const [path, writtenText] of writtenByPath) {
     const m = /^skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/.exec(path)
     if (!m) continue
@@ -1256,13 +1275,14 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
     if (!othersMatch) continue
 
     const curHash = skillHash(sk.files)
+    if (prev?.hash !== curHash) changed = true
     const desc = skillDescription(name, sk.files)
     saveAccepted(name, curHash, lib.commit, prev?.to ?? "own", sk.files, desc)
     acceptedNames.push(name)
   }
 
   if (acceptedNames.length) {
-    markAllServersForBring()
+    if (changed) markAllServersForBring(true)
     notifySkills()
   }
   return acceptedNames
@@ -1347,7 +1367,7 @@ export async function take(name: string, serverId: string, hash: string): Promis
   if (!saved.ok) return { ok: false, error: saved.error }
 
   saveAccepted(name, hash, saved.commit, "own", files, parsed.description)
-  markAllServersForBring()
+  markAllServersForBring(true)
   notifySkills()
   return { ok: true }
 }
@@ -1693,7 +1713,7 @@ listen(c => {
 
 /**
  * Background loop for skill syncing and server scanning.
- * - Immediately brings accepted skills when library or decisions change, or when a server comes back online.
+ * - Wakes on owner decisions. Periodic work also picks up library changes and servers coming back online.
  * - Quick look (directory & manifest list, no file hashing) about every 30 s.
  * - Full scan (with content hashes) about every 5 minutes, after a change, and when `look()` is called.
  * - Never calls a rented machine that is not awake, and one slow server never holds up the others.
@@ -1709,57 +1729,53 @@ export async function skillsLoop(signal?: AbortSignal): Promise<void> {
     }
   }
 
-  while (!signal?.aborted) {
-    homeFolder.homeTick()
+  function schedule(s: Server, periodic: boolean) {
+    if (signal?.aborted || !canLoopTouch(s) || decisions.busy(s.id)) return
     const now = Date.now()
-    const ready = isLibraryReady()
+    if (now < (retryAfter.get(s.id) ?? 0)) return
+    const st = serverStates.get(s.id)
+    const needsBring = isLibraryReady() && bringWanted.has(s.id)
+    const needsFull = fullWanted.has(s.id) || !st?.fullAt || now - st.fullAt >= skillsTiming.fullMs
+    const needsQuick = !st?.at || now - st.at >= skillsTiming.quickMs
+    if (!needsBring && (!periodic || (!needsFull && !needsQuick))) return
 
-    for (const s of all("server")) {
-      if (!canLoopTouch(s) || inFlight.has(s.id)) continue
-      const waitUntil = retryAfter.get(s.id) ?? 0
-      if (now < waitUntil) continue
-      const st = serverStates.get(s.id)
-      const needsBring = ready && bringWanted.has(s.id)
-      const needsFull = fullWanted.has(s.id) || !st?.fullAt || now - st.fullAt >= skillsTiming.fullMs
-      const needsQuick = !st?.at || now - st.at >= skillsTiming.quickMs
+    decisions.started(s.id)
+    if (needsBring) bringWanted.delete(s.id)
+    if (needsFull) fullWanted.delete(s.id)
 
-      if (!needsBring && !needsFull && !needsQuick) continue
-
-      inFlight.add(s.id)
-      if (needsBring) bringWanted.delete(s.id)
-      if (needsFull) fullWanted.delete(s.id)
-
-      void (async () => {
-        try {
-          if (needsBring) {
-            await bring(s)
-            retryAfter.delete(s.id)
-            if (needsFull && !serverStates.get(s.id)?.fullAt) {
-              await serializeForServer(s.id, () => scanServer(s, true))
-            }
-          } else if (needsFull) {
-            const scanned = await serializeForServer(s.id, () => scanServer(s, true))
-            retryAfter.delete(s.id)
-            if (serverNeedsBring(s, scanned)) bringWanted.add(s.id)
-          } else if (needsQuick) {
-            const scanned = await serializeForServer(s.id, () => scanServer(s, false))
-            retryAfter.delete(s.id)
-            if (serverNeedsBring(s, scanned)) bringWanted.add(s.id)
-          }
-        } catch {
-          // Recorded on serverStates by bring/scanServer; retry later without stalling other servers.
-          if (needsBring) bringWanted.add(s.id)
-          retryAfter.set(s.id, Date.now() + 5_000)
-        } finally {
-          inFlight.delete(s.id)
-        }
-      })()
-    }
-
-    await new Promise<void>(resolve => {
-      if (signal?.aborted) return resolve()
-      const t = setTimeout(resolve, skillsTiming.tickMs)
-      signal?.addEventListener("abort", () => { clearTimeout(t); resolve() }, { once: true })
+    const scan = (full: boolean) => serializeForServer(s.id, async () => {
+      const current = eligible(s.id, signal)
+      if (current) return scanServer(current, full)
     })
+    void (async () => {
+      try {
+        if (needsBring) {
+          await bringSkills(s, { signal })
+          retryAfter.delete(s.id)
+          if (needsFull && !serverStates.get(s.id)?.fullAt) await scan(true)
+        } else {
+          const scanned = await scan(needsFull)
+          retryAfter.delete(s.id)
+          if (scanned && serverNeedsBring(s, scanned)) bringWanted.add(s.id)
+        }
+      } catch {
+        // A newer decision still gets one attempt even if the preceding operation failed.
+        if (needsBring) bringWanted.add(s.id)
+        retryAfter.set(s.id, Date.now() + 5_000)
+      } finally {
+        decisions.finished(s.id)
+      }
+    })()
   }
+
+  await decisions.run(id => {
+    const s = eligible(id, signal)
+    if (s) {
+      retryAfter.delete(id)
+      schedule(s, false)
+    }
+  }, () => {
+    homeFolder.homeTick()
+    for (const s of all("server")) schedule(s, true)
+  }, () => skillsTiming.tickMs, signal)
 }
