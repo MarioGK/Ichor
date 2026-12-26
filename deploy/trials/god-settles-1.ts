@@ -408,7 +408,8 @@ export default async (t: Trial) => {
     }, 60_000)
     const qLimQ = c.store.get("quest", qLim.id)!.questions![0]!
     need(Date.now() - qLimQ.at < 30_000, `Model limit must release immediately before 60s hold, took ${Date.now() - qLimQ.at}ms.`)
-    need(models.limited.has(p.models.god), "Limit hit during settle must record model limit.")
+    const pickedAfterLimit = models.pick(p, "god")
+    need("wait" in pickedAfterLimit && pickedAfterLimit.cause === "limit" && models.limited.size > 0, `Limit hit during settle must record model limit, got: ${JSON.stringify(pickedAfterLimit)}`)
     c.act(c.store.get("quest", qLim.id)!, "stop")
     models.clearLimits()
 

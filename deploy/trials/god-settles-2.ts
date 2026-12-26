@@ -1,5 +1,6 @@
 /** The God answers a question by itself only with words that really stand there. */
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import * as god from "../../src/god.ts"
 import * as settleMod from "../../src/settle.ts"
 import type { Trial } from "../trial.ts"
