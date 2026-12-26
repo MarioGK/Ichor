@@ -15,8 +15,9 @@ import { ready } from "./github.ts"
 import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
+import * as answers from "./rent-answers.ts"
 import * as net from "./rent-net.ts"
-import { imageTick, npmTools, PLAIN, readTools, template, testScript } from "./rent-image.ts"
+import { imageOf, imageTick, npmTools, PLAIN, readTools, template, testScript } from "./rent-image.ts"
 import { reach } from "./rent-reach.ts"
 import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
@@ -501,6 +502,7 @@ async function make(l: Lane, p: Project, opts: Timing) {
     time.part("order")
     void net.join(id)
     if (!halted) await setup(instance)
+    void answers.ask(id).catch(() => {})
     time.part("setup")
     if (!halted) await attachAgent(id, instance, opts)
     time.part("agent")
@@ -522,20 +524,24 @@ async function make(l: Lane, p: Project, opts: Timing) {
 }
 
 /** Its machines belong to no workspace, and no work goes there. */
-const TRIAL = "image"
+const TRIAL = "image", TRIAL_MS = 20 * 60_000
+/** Whether this machine is from the image that waits for its test. */
+const testing = (s: Machine) => !!imageOf(s.rented.key).building
 /** A machine from this image does everything once, and is given back. */
 async function tryImage(k: a37.KeyId, from: string) {
   const l = lane(TRIAL)
   if (l.busy || halted) throw new Error("another one is being tested.")
   const lacking = missing(), wallet = account(k).wallet = await a37.billing(k), no = checkBarred(TRIAL, k, undefined, wallet)
   if (lacking || no) throw new Error(lacking ?? no!.why)
-  const id = `a37-${crypto.randomUUID().slice(0, 6)}`, want: Size = MORE
-  let instance = "", out = ""
+  const left = inLane(TRIAL).find(s => s.rented.from === from && s.rented.key === k && Date.now() - s.rented.made < TRIAL_MS)
+  const id = left?.id ?? `a37-${crypto.randomUUID().slice(0, 6)}`, want: Size = MORE
+  let instance = left?.rented.instance ?? "", out = ""
   l.steps++
   const work = (async () => {
-    save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: TRIAL, size: want, ...(k && { key: k }) } })
+    if (!left) save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: TRIAL, size: want, from, ...(k && { key: k }) } })
     try {
-      instance = (await a37.create(k, { template: from, name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: TRIAL, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)).id
+      // The same name gives the same machine, so an order whose answer was lost makes no second one.
+      instance ||= (await a37.create(k, { template: from, name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: TRIAL, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)).id
       mine.set(instance, TRIAL)
       change(id, {}, { instance })
       await started(k, instance)
@@ -564,7 +570,7 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
-  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined })
+  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined, answers: undefined })
   try {
     const time = clock(`${s.id} woke`)
     await a37.start(k, id)
@@ -572,6 +578,7 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
     time.part("start")
     void net.join(s.id)
     if (!halted) await setup(id)
+    void answers.ask(s.id).catch(() => {})
     time.part("setup")
     if (!halted) await attachAgent(s.id, id, opts)
     time.part("agent")
@@ -725,8 +732,9 @@ export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; l
 
 /** One look at one workspace: at most one step begins. */
 function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: number; many: number }>, now: number, opts: Timing) {
-  // A machine that tested the image is given back at once, also when a new version of Ichor cut the test off.
-  if (l.id === TRIAL) { const old = inLane(TRIAL)[0]; if (old && !l.busy && old.rented.instance) step(l, () => leave(old)); return }
+  // A machine that tests the image is given back when it is done. When a new version of Ichor cut the test off, the same one goes on: the first
+  // start of a new image takes about four minutes, and with a release every two minutes it would never come to its end.
+  if (l.id === TRIAL) { const old = inLane(TRIAL)[0]; if (old && !l.busy && (Date.now() - old.rented.made > TRIAL_MS || !testing(old))) step(l, () => leave(old)); return }
   const retryMs = opts.retryMs ?? RETRY_MS
   const r = rentOf(l.id), key = keyNow(l.id), list = inLane(l.id)
   // The owner changed a setting: what was refused a moment ago may be allowed now.
@@ -843,6 +851,7 @@ function tick(opts: Timing) {
     if (!a.looking && now - a.looked > (opts.lookMs ?? 60_000)) void look(k, now)
   }
   if (!halted && !missing() && all("project").some(p => !p.archived && rentOf(p.id).on)) imageTick(now, keyIds(), tryImage)
+  answers.look(now)
   net.look(now, machines().filter(s => s.rented.state === "awake"))
   const waiting = waitingProjects(now), tests = new Map(shopWaiting().map(x => [x.project, x]))
   for (const id of laneIds()) {

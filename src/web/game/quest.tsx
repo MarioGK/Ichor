@@ -10,7 +10,8 @@
  *   quest sigil lit up, one sentence of what is new, large "Try it", inline proof, small beaten Judge, everything else folded.
  * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Four tabs (Quest, Agents, Changes, Proof) and in-Ichor links only.
  */
-import { clockSay, overAt } from "../../clock.ts"
+import { clockSay } from "../../clock.ts"
+import fightCss from "./fight.css" with { type: "text" }
 import {
   memo,
   useCallback,
@@ -22,24 +23,38 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
+import { pickFirst } from "../../first.ts"
 import { sortsThroughGod } from "../../additions.ts"
 import { sends } from "../device.ts"
-import { LimitModels, QuestModels } from "../model-places.tsx"
+import { LimitModels, QuestModels, useLimitNames } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { hide } from "../../secret.ts"
-import { badge, eta, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
-import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Message, Project, Quest, Role, Run, Server, Task, Tavern, User } from "../../types.ts"
+import { eta, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
+import { buildTimeline, type TimelineItem } from "../../quest-timeline.ts"
+import { snippet } from "../../reply.ts"
+import type { AgentRun, Leader, LeftOver as LeftOverItem, Media, Message, Project, Quest, Role, Run, Server, Task, Tavern, User } from "../../types.ts"
 import { AgentList } from "../agent.tsx"
 import type { ChangesInitial, ChangesLoader } from "../changes.tsx"
+import {
+  CiteGoneBanner,
+  findPassageRanges,
+  highlightPassageInElement,
+  questCiteAttr,
+  readCiteSource,
+  registerCiteHandler,
+  type CiteOpenRequest,
+  type CiteTarget,
+} from "../cite.tsx"
 import { ChangeCount, LazyChangesView } from "../diff-lazy.tsx"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { questAdditions, type QuestAddition } from "../quest.tsx"
-import { attachMarked } from "../composer.tsx"
+import { markQuest } from "../mark-quest.ts"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { agentsLabel, counts } from "../counts.ts"
+import { foldKey, readBody, ScoutNote, type ReportFolds } from "../report-body.tsx"
 import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
@@ -75,9 +90,10 @@ import {
   StitchMark,
   svgDataUrl,
   VictoryHero,
+  type FightCiteOpen,
   type TryTarget,
 } from "./fight.tsx"
-import { questGlance } from "./glance.ts"
+import { modelFromMove, questGlance } from "./glance.ts"
 import { GoLiveCard } from "./golive.tsx"
 import { NotesList, questNotes } from "./notes.tsx"
 import { TakeBack } from "./takeback.tsx"
@@ -85,6 +101,7 @@ import {
   Button,
   Done,
   Empty,
+  FirstMark,
   formatMs,
   formatSince,
   Glyph,
@@ -541,8 +558,11 @@ function Hardness({ value }: { value: number }) {
   )
 }
 
-function FoldText({ text, limit, quote, place }: { text: string; limit: number; quote?: boolean; place?: PlaceFn }) {
-  const [open, setOpen] = useState(false)
+function FoldText({ text, limit, quote, forceOpen, cite, place }: { text: string; limit: number; quote?: boolean; forceOpen?: boolean; cite?: { "data-cite"?: string }; place?: PlaceFn }) {
+  const [open, setOpen] = useState(!!forceOpen)
+  useEffect(() => {
+    if (forceOpen) setOpen(true)
+  }, [forceOpen])
   const lines = text.split("\n")
   const long = text.length > limit || lines.length > 6
   const clipped = (() => {
@@ -555,7 +575,9 @@ function FoldText({ text, limit, quote, place }: { text: string; limit: number; 
   })()
   return (
     <div className="gq-fold-text">
-      {quote ? <blockquote className="gq-quote">{clipped}</blockquote> : <Markdown text={clipped} place={place} />}
+      <div className="gq-fold-content" {...cite}>
+        {quote ? <blockquote className="gq-quote">{clipped}</blockquote> : <Markdown text={clipped} place={place} />}
+      </div>
       {long && (
         <Button kind="quiet" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
           {open ? "Show less" : "Show all"}
@@ -565,13 +587,16 @@ function FoldText({ text, limit, quote, place }: { text: string; limit: number; 
   )
 }
 
-function FoldWords({ words }: { words: string[] }) {
-  const [all, setAll] = useState(false)
+function FoldWords({ words, forceOpen, cite }: { words: string[]; forceOpen?: boolean; cite?: { "data-cite"?: string } }) {
+  const [all, setAll] = useState(!!forceOpen)
+  useEffect(() => {
+    if (forceOpen) setAll(true)
+  }, [forceOpen])
   const many = words.length > 2
   const shown = all || !many ? words : words.slice(0, 2)
   return (
     <div className="gq-words">
-      {shown.map((w, i) => <FoldText key={i} text={w} limit={240} quote />)}
+      {shown.map((w, i) => <FoldText key={i} text={w} limit={240} quote forceOpen={forceOpen} cite={cite} />)}
       {many && (
         <Button kind="quiet" size="sm" aria-expanded={all} onClick={() => setAll(v => !v)}>
           {all ? "Show fewer" : `Show all (${words.length})`}
@@ -590,20 +615,26 @@ function RunElapsed({ run, now }: { run: Run; now?: number }) {
 function CleanLeftOver({
   q,
   guest,
+  citeDisabled,
   scope,
   knownThreads,
 }: {
   q: Quest
   guest?: boolean
+  citeDisabled?: boolean
   scope?: PlaceScope
   knownThreads?: ReadonlySet<string>
 }) {
   if (guest || !hasLeftOver(q)) return null
   const items: LeftOverItem[] = q.cleanup!.left
+  const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
   return (
     <div className="gq-dev-block" data-target="leftover">
       <h3>Left over</h3>
-      <p className="gq-dim">
+      <p
+        className="gq-dim"
+        {...questCiteAttr(q, { part: "leftover", where: `${qBase}, leftover work`, disabled: citeDisabled })}
+      >
         {items.map((item, i) => {
           const text = item.kind === "server"
             ? `server ${item.server} did not answer`
@@ -624,154 +655,6 @@ function CleanLeftOver({
       </p>
     </div>
   )
-}
-
-type TimelineItem = {
-  key: string
-  at: number
-  order: number
-  kind: Happened["what"]
-  text: string
-  plainWhy?: string
-  why?: string
-  whyPlain?: boolean
-  server?: string
-}
-
-export function buildTimeline(
-  q: Quest,
-  tasks: Task[],
-  leaders: Leader[],
-  users: User[],
-  hero?: Leader,
-): { items: TimelineItem[]; legacy: boolean; partial: boolean; undatedFound: string[] } {
-  const taskByN = new Map(tasks.map(t => [t.n, t]))
-  const taskLabel = (n?: number) => {
-    if (n === undefined) return "A part"
-    const t = taskByN.get(n)
-    return t ? `Part #${n}, ${t.title}` : `Part #${n}`
-  }
-  const whoName = (who?: string) => {
-    if (!who) return undefined
-    return leaders.find(l => l.id === who)?.name ?? users.find(u => u.id === who)?.name ?? who
-  }
-
-  if (q.events?.length) {
-    let first = q.events[0]!
-    for (let i = 1; i < q.events.length; i++) if (q.events[i]!.at < first.at) first = q.events[i]!
-    const partial = first.what !== "posted"
-
-    const items: TimelineItem[] = []
-    for (let i = 0; i < q.events.length; i++) {
-      const e = q.events[i]!
-      if (e.what === "step") continue
-      const name = whoName(e.who)
-      let text = ""
-      let plainWhy: string | undefined
-      let why = e.why?.trim() || undefined
-      let whyPlain = false
-      switch (e.what) {
-        case "posted": text = "Quest posted"; break
-        case "taken": text = name ? `${name} took the quest` : "A Leader took the quest"; break
-        case "leader": text = name ? `${name} started planning` : "Leader started planning"; break
-        case "planned": text = "Plan ready"; break
-        case "go": text = "You gave the Go"; break
-        case "added": text = q.better?.some(b => Math.abs(b.at - e.at) < 5_000) ? `Improved${name ? ` by ${name}` : ""}` : name ? `${name} added a note` : "You added a note"; whyPlain = true; break
-        case "begun": text = `${taskLabel(e.n)} began`; break
-        case "check": text = e.n !== undefined ? `Helper checked part #${e.n}` : "Helper check began"; break
-        case "done": text = `${taskLabel(e.n)} is done`; break
-        case "again":
-          text = e.who === "judge" ? "Trial by the Angel runs again"
-            : e.who === "leader" ? "Leader tries again"
-            : e.who === "check" ? (e.n !== undefined ? `Check of part #${e.n} tries again` : "Helper check tries again")
-            : `${taskLabel(e.n)} tries again`
-          plainWhy = eventReason(e, tasks)
-          break
-        case "lost":
-          text = e.who === "leader" ? "Leader run ended without a result"
-            : e.who === "judge" ? "Angel run ended without a result"
-            : e.who === "check" ? (e.n !== undefined ? `Check of part #${e.n} ended without a result` : "Helper check ended without a result")
-            : e.who === "task" ? `${taskLabel(e.n)} ended without a result`
-            : "A run ended without a result"
-          plainWhy = eventReason(e, tasks)
-          break
-        case "judge": text = e.n ? `Trial by the Angel began, round ${e.n}` : "Trial by the Angel began"; break
-        case "back":
-          text = e.n ? `The Angel sent it back, round ${e.n}` : "The Angel sent it back"
-          plainWhy = eventReason(e, tasks)
-          break
-        case "passed": text = e.n ? `The Angel passed it, round ${e.n}` : "The Angel passed it"; break
-        case "pushing": text = "Adding to the project"; break
-        case "delivered": text = "Delivered"; break
-        case "stuck":
-          text = "Stuck"
-          plainWhy = eventReason(e, tasks)
-          break
-        case "paused": text = "Paused"; break
-        case "resumed": text = "Resumed"; break
-        case "stopped": text = q.joined !== undefined ? `Joined with quest ${q.joined}` : why === "Taken back." ? "Taken back" : "Stopped"; break
-        case "waits":
-          text = e.cause === "room" ? "Waiting for a server"
-            : e.cause === "quest" ? "Waiting for another quest"
-            : e.cause === "owner" ? "Waiting for you"
-            : e.cause === "limit" ? "Waiting for a model limit"
-            : e.cause === "git" ? "Waiting for the project storage"
-            : "Waiting"
-          plainWhy = eventReason(e, tasks)
-          break
-        case "on": text = "Wait is over"; break
-        case "large":
-          text = "Not small after all: a Leader takes over"
-          if (!why && q.large?.why) why = q.large.why.trim() || undefined
-          break
-        default: text = "Quest updated"; break
-      }
-      items.push({ key: `ev-${i}-${e.at}`, at: e.at, order: i, kind: e.what, text, plainWhy, why, whyPlain, server: e.server })
-    }
-    return { items, legacy: false, partial, undatedFound: [] }
-  }
-
-  const items: TimelineItem[] = []
-  let seq = 0
-  const push = (at: number | undefined, rank: number, kind: Happened["what"], text: string, extra?: { plainWhy?: string; why?: string; server?: string }) => {
-    if (!at) return
-    items.push({ key: `leg-${seq++}-${at}`, at, order: rank, kind, text, ...extra })
-  }
-
-  push(q.at, 1, "posted", "Quest posted")
-  if (q.large?.at) push(q.large.at, 1.5, "large", "Not small after all: a Leader takes over", { why: q.large.why?.trim() || undefined })
-  if (q.leader?.started) push(q.leader.started, 2, "taken", hero ? `${hero.name} started planning` : "Leader started", { server: q.leader.server })
-  if (q.leader?.ended) push(q.leader.ended, 3, "planned", hero ? `${hero.name} finished planning` : "Leader finished", { server: q.leader.server })
-  for (const t of tasks) {
-    if (t.run?.started) push(t.run.started, 4, "begun", `${taskLabel(t.n)} began`, { server: t.run.server })
-    if (t.run?.ended) {
-      if (t.state === "done") push(t.run.ended, 5, "done", `${taskLabel(t.n)} is done`, { server: t.run.server })
-      else if (t.state === "stuck") {
-        const plainWhy = t.why ? eventReason({ at: t.run.ended, what: "stuck", why: t.why }, tasks) : undefined
-        push(t.run.ended, 5, "stuck", `${taskLabel(t.n)} got stuck`, { plainWhy, why: t.why, server: t.run.server })
-      } else {
-        const plainWhy = t.why ? eventReason({ at: t.run.ended, what: "again", n: t.n, why: t.why }, tasks) : undefined
-        push(t.run.ended, 5, "again", `${taskLabel(t.n)} ended`, { plainWhy, why: t.why, server: t.run.server })
-      }
-    }
-  }
-  if (q.judge?.started) push(q.judge.started, 6, "judge", q.round > 0 ? `Trial by the Angel began, round ${q.round}` : "Trial by the Angel began", { server: q.judge.server })
-  if (q.judge?.ended) {
-    const passed = !!q.evidence?.length || q.state === "push?" || q.state === "pushing" || q.state === "going" || q.state === "delivered"
-    push(q.judge.ended, 7, passed ? "passed" : "judge",
-      passed
-        ? (q.round > 0 ? `The Angel passed it, round ${q.round}` : "The Angel passed it")
-        : (q.round > 0 ? `Angel round ${q.round} ended` : "Angel ended"),
-      { server: q.judge.server })
-  }
-  if (q.ended) {
-    const endKind: Happened["what"] = q.state === "delivered" ? "delivered" : q.state === "stopped" ? "stopped" : "stuck"
-    const endText = q.state === "delivered" ? "Delivered" : q.state === "stopped" ? (q.undo ? "Taken back" : "Stopped") : badge(q)
-    push(overAt(q), 8, endKind, endText)
-  }
-
-  items.sort((a, b) => a.at - b.at || a.order - b.order)
-  return { items, legacy: true, partial: true, undatedFound: q.found?.filter(Boolean) ?? [] }
 }
 
 // ==========================================================================
@@ -812,6 +695,7 @@ type MapLine = { key: string; d: string; flow: "done" | "running" | "stuck" | un
 const PartsMap = memo(function PartsMap({
   q,
   tasks,
+  citeDisabled,
   guest,
   now,
   scope,
@@ -827,6 +711,7 @@ const PartsMap = memo(function PartsMap({
   onMark?: (file: File) => true | string | Promise<true | string>
   q: Quest
   tasks: Task[]
+  citeDisabled?: boolean
   guest?: boolean
   now?: number
   scope?: PlaceScope
@@ -1115,8 +1000,10 @@ const PartsMap = memo(function PartsMap({
             id={detailId}
             className="gq-part-detail"
             data-task={st}
+            data-task-detail={selectedTask.id}
             role="region"
             aria-label={`Part ${selectedTask.n} details`}
+            {...questCiteAttr(q, { task: selectedTask, disabled: citeDisabled })}
           >
             <header className="gq-part-detail-head">
               <div className="gq-part-detail-titles">
@@ -1170,10 +1057,10 @@ const PartsMap = memo(function PartsMap({
               </div>
             )}
 
-            {selectedTask.summary && (
+            {(selectedTask.summary || selectedTask.summaryRef) && (
               <div className="gq-part-block">
                 <span className="gq-kicker">Note for the next one</span>
-                <Markdown text={selectedTask.summary} place={place} />
+                <ScoutNote task={selectedTask} place={place} />
               </div>
             )}
 
@@ -1409,7 +1296,6 @@ function QuestOrders({
 
   const youIds = new Set((youMoves ?? []).map(m => m.id))
   const mainAction = status.act?.what
-  const showAnyway = canAct && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = canAct && can(q, "resume") && q.state === "paused" && mainAction !== "resume"
   const showAgain = canAct && can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || (q.state === "stopped" && !q.undo))
   const showChanges = canAct && changeable && !youIds.has("change")
@@ -1418,9 +1304,9 @@ function QuestOrders({
   const showStop = canAct && can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
   const showModels = canAct && can(q, "model") && !!(q.wants && !over(q))
 
-  const showQuickAct = canAct && !status.needs && !!status.act && (q.state === "paused" || isBehind(q))
+  const showQuickAct = canAct && !status.needs && !!status.act && (q.state === "paused" || status.act.what === "first")
 
-  const hasRow = showQuickAct || showAnyway || showResume || showAgain || showChanges || showAdds || showPause || showStop
+  const hasRow = showQuickAct || showResume || showAgain || showChanges || showAdds || showPause || showStop
   if (!hasRow && !composerMode && !showModels && !additions.length) return shown && canAct ? voice.offers : null
 
   const send = () => {
@@ -1460,11 +1346,6 @@ function QuestOrders({
               }}
             >
               {status.act.label}
-            </Button>
-          )}
-          {showAnyway && (
-            <Button kind="quiet" size="sm" tip="Skip waiting for earlier quests and start now." onClick={() => tell("anyway")}>
-              Start anyway
             </Button>
           )}
           {showResume && (
@@ -1596,12 +1477,20 @@ const useNarrow = () => useSyncExternalStore(
 )
 
 const DETAIL_TARGETS = new Set([
-  "details", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline", "notes",
+  "details", "anyway", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline", "notes",
 ])
 
 const PROOF_TARGETS = new Set([
   "proof", "evidence", "rounds", "shots", "checks", "later",
 ])
+
+function isVisibleEl(el: HTMLElement): boolean {
+  return el.getClientRects().length > 0
+}
+
+function queryVisible(root: HTMLElement, selector: string): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(selector)].filter(isVisibleEl)
+}
 
 function parseTaskTarget(target?: string): string | undefined {
   if (!target) return undefined
@@ -1715,6 +1604,7 @@ export function questHasLocalPaths(q: Quest, tasks: readonly Task[]): boolean {
 
 export type QuestPageViewProps = {
   q?: Quest
+  questId?: string
   tasks: Task[]
   quests?: Quest[]
   allTasks?: Task[]
@@ -1762,6 +1652,7 @@ export type QuestPageViewProps = {
 
 export function QuestPageView({
   q,
+  questId,
   tasks,
   quests: allQuests,
   allTasks,
@@ -1808,6 +1699,7 @@ export function QuestPageView({
   const tabBaseId = useId()
   const scopeName = project?.name ?? ""
   const goBack = onBack ?? (() => go(backTo))
+  const citeDisabled = Boolean(locked)
   const navigate = useCallback((href: string) => {
     const clean = href.startsWith("#") ? href.slice(1) : href
     if (onGo) onGo(clean)
@@ -1836,13 +1728,26 @@ export function QuestPageView({
   const [planTouched, setPlanTouched] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState<boolean>(() => !!(target && (DETAIL_TARGETS.has(target) || !!initialNoteTarget)))
   const [notesOpen, setNotesOpen] = useState<boolean>(() => !!(initialNoteTarget || target === "notes"))
+  const [askedOpen, setAskedOpen] = useState<boolean>(false)
   const [victoryMoreOpen, setVictoryMoreOpen] = useState<boolean>(() => !!(initialTaskTarget || initialNoteTarget || (target && target !== "result" && target !== "built" && target !== "evidence" && target !== "rounds")))
+  const [fightCiteOpen, setFightCiteOpen] = useState<FightCiteOpen | undefined>()
+  const [proofRevealSeq, setProofRevealSeq] = useState(0)
+  const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
+  const reportFolds = useRef<ReportFolds>(new Map())
+  const [reportLookup, setReportLookup] = useState<"loading" | "retry">()
+  const [activeCiteJump, setActiveCiteJump] = useState<{ seq: number; req: CiteOpenRequest } | undefined>()
   const [composerMode, setComposerMode] = useState<"change" | "add" | null>(null)
   const [pendingAdditions, setPendingAdditions] = useState<string[]>([])
   const [goLiveDraft, setGoLiveDraft] = useKeptText(`quest ${q?.id ?? ""} change`)
   const [draft, setDraft] = useKeptText(`quest ${q?.id ?? ""}`)
   const narrow = useNarrow()
   const [flashed, setFlashed] = useState<string>()
+  const qRef = useRef(q)
+  qRef.current = q
+  const tasksRef = useRef(tasks)
+  tasksRef.current = tasks
+  const citeClaimedRef = useRef(false)
+  const effectiveQuestId = q?.id ?? questId
 
   useEffect(() => {
     setPendingAdditions([])
@@ -1864,8 +1769,72 @@ export function QuestPageView({
     if (!target) headingRef.current?.focus()
   }, [q?.id, !!q])
 
+  // Register `openCite` handler for this quest page BEFORE the deep-link effect so cite jumps own scroll & highlight.
+  useEffect(() => {
+    if (!effectiveQuestId) return
+    return registerCiteHandler(req => {
+      const c = req.cite
+      if (c.quest !== effectiveQuestId) return false
+      if (c.agent) return false
+      if (c.change && qRef.current && inner) return false
+
+      citeClaimedRef.current = true
+      const curQ = qRef.current
+      if (!curQ) {
+        setGoneCite(c)
+        req.resolve("reached")
+        return true
+      }
+
+      setGoneCite(undefined)
+      setReportLookup(undefined)
+      const part = c.part
+      const isLiveQuest = curQ.state === "delivered"
+      if (c.task) {
+        if (isLiveQuest) setVictoryMoreOpen(true)
+        const taskObj = tasksRef.current.find(x => x.id === c.task)
+        if (taskObj) {
+          if (taskObj.state === "done") setShowDoneMap(true)
+          setSelectedTaskId(taskObj.id)
+        }
+      } else if (part === "plan") {
+        setPlanOpen(true)
+        setPlanTouched(true)
+        if (isLiveQuest) setVictoryMoreOpen(true)
+      } else if (part === "asked") {
+        setAskedOpen(true)
+        if (isLiveQuest) setVictoryMoreOpen(true)
+      } else if (part && DETAIL_TARGETS.has(part)) {
+        setDetailsOpen(true)
+        if (isLiveQuest) setVictoryMoreOpen(true)
+      } else if (part === "proof") {
+        setProofRevealSeq(s => s + 1)
+      } else if (part) {
+        const roundM = /^round[:-](\d+)$/.exec(part)
+        const evM = /^evidence[:-](\d+)$/.exec(part)
+        const findingM = /^finding[:-](\d+)$/.exec(part)
+        if (roundM) {
+          setFightCiteOpen({ seq: req.seq, round: Number(roundM[1]), openHealed: true })
+        } else if (evM) {
+          setFightCiteOpen({ seq: req.seq, round: Number(evM[1]), openProof: true })
+        } else if (findingM) {
+          setFightCiteOpen({ seq: req.seq, openHealed: true })
+        } else if (part === "evidence" || part === "rounds") {
+          setFightCiteOpen({ seq: req.seq, openProof: true, openHealed: true })
+        }
+      }
+
+      setActiveCiteJump({ seq: req.seq, req })
+      return true
+    })
+  }, [effectiveQuestId])
+
   // Deep-link target opening
   useEffect(() => {
+    if (citeClaimedRef.current) {
+      citeClaimedRef.current = false
+      return
+    }
     if (!q || !target) return
     const taskId = parseTaskTarget(target)
     const noteId = parseNoteTarget(target)
@@ -1939,6 +1908,184 @@ export function QuestPageView({
     }
   }, [q?.id, target, jumpSeq])
 
+  // Locate, scroll to, and highlight the cited passage after folds & panels commit (or show gone/changed banner).
+  useEffect(() => {
+    if (!activeCiteJump || activeCiteJump.req.cite.quest !== effectiveQuestId) return
+    let cancelled = false
+    let rafId: number | undefined
+    let timerId: ReturnType<typeof setTimeout> | undefined
+    let flashClear: ReturnType<typeof setTimeout> | undefined
+    let stopRead: (() => void) | undefined
+    let observer: MutationObserver | undefined
+    let searched = false
+    const { req } = activeCiteJump
+    const c = req.cite
+    const part = c.part
+
+    const flashFallback = (key: string) => {
+      setFlashed(undefined)
+      requestAnimationFrame(() => {
+        if (cancelled) return
+        setFlashed(key)
+        flashClear = setTimeout(() => setFlashed(prev => (prev === key ? undefined : prev)), 2500)
+      })
+    }
+
+    const collectCandidates = (root: HTMLElement): { el: HTMLElement; flashKey: string }[] => {
+      const out: { el: HTMLElement; flashKey: string }[] = []
+      const seen = new Set<HTMLElement>()
+      const add = (els: HTMLElement[], flashKey: string) => {
+        for (const el of els) {
+          if (!seen.has(el)) {
+            seen.add(el)
+            out.push({ el, flashKey })
+          }
+        }
+      }
+
+      if (c.task) {
+        const fk = `task:${c.task}`
+        add(queryVisible(root, `[data-task-detail="${CSS.escape(c.task)}"]`), fk)
+        add(queryVisible(root, `[data-task-id="${CSS.escape(c.task)}"]`), fk)
+        return out
+      }
+
+      if (part === "report") {
+        // Highlighting a container opens every nested details. Search its leaves instead.
+        add(queryVisible(root, ".report-short, .report-fold > summary, .report-suggests li, .report .md"), part)
+        return out
+      }
+
+      if (part) {
+        const findingM = /^finding[:-](\d+)$/.exec(part)
+        if (findingM) {
+          add(queryVisible(root, `[data-finding="${CSS.escape(findingM[1]!)}"]`), "rounds")
+          add(queryVisible(root, `[data-target="rounds"]`), "rounds")
+          return out
+        }
+        const roundM = /^round[:-](\d+)$/.exec(part)
+        if (roundM) {
+          add(queryVisible(root, `.jf-round-detail .jf-round-why`), "rounds")
+          add(queryVisible(root, `.jf-round-detail`), "rounds")
+          add(queryVisible(root, `[data-target="rounds"]`), "rounds")
+          return out
+        }
+        const evM = /^evidence[:-](\d+)$/.exec(part)
+        if (evM) {
+          add(queryVisible(root, `.jf-round-detail .jf-proof-list`), "evidence")
+          add(queryVisible(root, `[data-target="evidence"]`), "evidence")
+          return out
+        }
+        // First try visible [data-cite] elements with exact matching part.
+        const matchingSources = queryVisible(root, "[data-cite]").filter(el => readCiteSource(el)?.part === part)
+        add(matchingSources, part)
+        // Then try matching [data-target] sections.
+        add(queryVisible(root, `[data-target="${CSS.escape(part)}"]`), part)
+        if (part === "why") add(queryVisible(root, `.gq-why-banner`), "why")
+        if (part === "plan") add(queryVisible(root, `.gq-gets`), "plan")
+        if (part === "built") add(queryVisible(root, `.jf-v-new, .jf-v-look, .jf-moment-v, .gq-gets`), "built")
+        return out
+      }
+
+      // Whole quest / title cite
+      add(queryVisible(root, `.gq-title, .jf-v-title`), "built")
+      add(queryVisible(root, `[data-cite]:not(.report)`), "built")
+      return out
+    }
+
+    const nearestFallbackEl = (root: HTMLElement): HTMLElement | undefined => {
+      if (c.task) return queryVisible(root, `[data-target="way"]`)[0]
+      if (part) {
+        if (/^(?:finding|round)[:-]/.test(part) || part === "rounds") return queryVisible(root, `[data-target="rounds"]`)[0]
+        if (/^evidence/.test(part)) return queryVisible(root, `[data-target="evidence"], [data-target="rounds"]`)[0]
+        return queryVisible(root, `[data-target="${CSS.escape(part)}"]`)[0]
+      }
+      return undefined
+    }
+
+    const attemptLocate = (attempt: number) => {
+      if (cancelled) return
+      const root = mainRef.current
+      if (!root) {
+        setGoneCite(c)
+        req.resolve("reached")
+        return
+      }
+      const candidates = collectCandidates(root)
+      for (const { el, flashKey } of candidates) {
+        if (highlightPassageInElement(el, c.text, () => flashFallback(flashKey))) {
+          setGoneCite(undefined)
+          req.resolve("reached")
+          return
+        }
+      }
+      if (part === "report" && !searched) {
+        searched = true
+        // Older inline reports can already contain a folded passage.
+        for (const el of root.querySelectorAll<HTMLElement>(".report details:not([open]) .md")) {
+          if (findPassageRanges(el, c.text).length && highlightPassageInElement(el, c.text, () => flashFallback("report"))) {
+            req.resolve("reached")
+            return
+          }
+        }
+        if (reportFolds.current.size && c.quest) {
+          setReportLookup("loading")
+          stopRead = readBody({ source: "cite", quest: c.quest, text: c.text }, result => {
+            if (cancelled || result.status === "loading") return
+            stopRead?.()
+            if (result.status === "retry") {
+              setReportLookup("retry")
+              req.resolve("offline")
+              return
+            }
+            setReportLookup(undefined)
+            const resume = () => {
+              if (!cancelled) rafId = requestAnimationFrame(() => attemptLocate(0))
+            }
+            if (result.status === "ready" && result.match &&
+              reportFolds.current.get(foldKey(result.match))?.(result.match, resume)) return
+            resume()
+          })
+          return
+        }
+      }
+      if (c.task && candidates.some(({ el }) => el.querySelector('[data-read="loading"]'))) {
+        // The selected detail owns the request. Resume on commit, even on a slow connection.
+        observer = new MutationObserver(() => {
+          observer?.disconnect()
+          rafId = requestAnimationFrame(() => attemptLocate(attempt))
+        })
+        observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-read"] })
+        return
+      }
+      // Wait for proof output fetches or async React fold commits before declaring gone/changed.
+      const proofLoading = part === "proof" && queryVisible(root, `.proof-out-state`).some(e => e.textContent?.includes("Loading"))
+      if (proofLoading && attempt < 25) {
+        timerId = setTimeout(() => attemptLocate(attempt + 1), 80)
+        return
+      }
+      if (attempt < 4) {
+        rafId = requestAnimationFrame(() => attemptLocate(attempt + 1))
+        return
+      }
+      // Place is gone or text has changed -> stay on nearest surviving place (this quest page) and show the passage!
+      const near = nearestFallbackEl(root)
+      if (near) near.scrollIntoView({ block: "nearest" })
+      setGoneCite(c)
+      req.resolve("reached")
+    }
+
+    rafId = requestAnimationFrame(() => attemptLocate(0))
+    return () => {
+      cancelled = true
+      if (rafId !== undefined) cancelAnimationFrame(rafId)
+      clearTimeout(timerId)
+      clearTimeout(flashClear)
+      stopRead?.()
+      observer?.disconnect()
+    }
+  }, [activeCiteJump, effectiveQuestId])
+
   const jumpTo = useCallback((selector: string, openDetailsFirst?: boolean) => {
     if (openDetailsFirst) {
       setDetailsOpen(true)
@@ -1952,6 +2099,33 @@ export function QuestPageView({
   }, [])
 
   const canAct = !guest && !locked && !!q
+
+  const activeFirst = useMemo(
+    () => (canAct && allQuests?.length ? pickFirst(allQuests) : undefined),
+    [canAct, allQuests],
+  )
+  const isFirst = !!(
+    canAct
+    && q
+    && q.first
+    && !over(q)
+    && (!allQuests?.length || !allQuests.some(x => x.id === q.id) || activeFirst?.id === q.id)
+  )
+  const isMovedUp = !!(
+    canAct
+    && q
+    && q.firstFor !== undefined
+    && !q.first
+    && !over(q)
+    && (!activeFirst || !allQuests?.some(x => x.id === q.id) || (activeFirst.project === q.project && activeFirst.n === q.firstFor))
+  )
+  const effectiveQ = useMemo(() => {
+    if (!q) return undefined
+    if ((q.first && !isFirst) || (q.firstFor !== undefined && !isMovedUp)) {
+      return { ...q, first: undefined, firstFor: undefined }
+    }
+    return q
+  }, [q, isFirst, isMovedUp])
 
   useKeys(
     [
@@ -2015,8 +2189,9 @@ export function QuestPageView({
     !!q,
   )
 
+  const modelNames = useLimitNames(q, !guest && !locked)
   const computed = useMemo(() => {
-    if (!q) return undefined
+    if (!effectiveQ) return undefined
     const effectiveProject = locked && project ? { ...project, archived: project.archived ?? 1 } : project
     const glanceTasks = allTasks?.length
       ? (() => {
@@ -2024,7 +2199,8 @@ export function QuestPageView({
           return [...tasks, ...allTasks.filter(t => !seen.has(t.id))]
         })()
       : tasks
-    const glance = providedGlance ?? questGlance(q, {
+    const glance = providedGlance ?? questGlance(effectiveQ, {
+      modelNames,
       tasks: glanceTasks,
       project: effectiveProject,
       quests: allQuests,
@@ -2033,7 +2209,8 @@ export function QuestPageView({
       now: clockNow,
       guest: !!guest,
     })
-    const status = say(q, tasks, {
+    const status = say(effectiveQ, tasks, {
+      modelNames,
       guest: !!guest,
       ask: project ? project.push === "ask" : undefined,
       live: !!project?.live,
@@ -2041,9 +2218,9 @@ export function QuestPageView({
       title: titleOf,
       now: clockNow,
     })
-    const stepList = steps(q, tasks, clockNow)
+    const stepList = steps(effectiveQ, tasks, clockNow)
     return { glance, status, stepList }
-  }, [q, tasks, allTasks, allQuests, leaders, servers, project, locked, guest, titleOf, clockNow, providedGlance])
+  }, [effectiveQ, tasks, allTasks, allQuests, leaders, servers, project, locked, guest, titleOf, clockNow, providedGlance, modelNames])
 
   const timeline = useMemo(
     () => q ? buildTimeline(q, tasks, leaders, users, hero) : { items: [], legacy: false, partial: false, undatedFound: [] },
@@ -2109,6 +2286,7 @@ export function QuestPageView({
               )}
             </div>
             <div className="gq-missing-wrap">
+              {goneCite && <CiteGoneBanner cite={goneCite} onClose={() => setGoneCite(undefined)} />}
               <Empty
                 title="This quest is gone"
                 text="It is not here any more. It may have been removed or belongs to another workspace."
@@ -2148,10 +2326,11 @@ export function QuestPageView({
   const hasRuns = !!(q.leader || q.judge || hasShortJudge)
   const hasLearned = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
   const hasTimeline = timeline.items.length > 0 || timeline.undatedFound.length > 0 || timeline.partial
+  const canStartAnyway = canAct && can(q, "anyway") && isBehind(q)
   const hasNotes = visibleNotes.length > 0
   const canPickModels = !locked && q.state !== "delivered" && q.state !== "stopped"
   const hasDevDetails = !guest && !!(
-    canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline || hasNotes
+    canStartAnyway || canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline || hasNotes
   )
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
@@ -2167,8 +2346,8 @@ export function QuestPageView({
       setComposerMode(cur => (cur === "add" ? null : "add"))
       return
     }
-    if (m.id.startsWith("model:")) {
-      const modelId = m.id.slice(6)
+    const modelId = modelFromMove(m.id)
+    if (modelId !== undefined) {
       if (tell("model", modelId)) pushToast(`Switched to ${m.say}.`, { tone: "run" })
       return
     }
@@ -2200,13 +2379,20 @@ export function QuestPageView({
     })
   }
 
+  const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
   const beforeWork = [q.state, q.state === "paused" ? q.before : undefined].some(x => x === "posted" || x === "planning" || x === "asking")
-  const markProof = locked ? undefined : (file: File) => attachMarked(q.project, { project: q.project }, file, {
-    prefix: q.n !== undefined ? `About quest ${q.n}, "${q.title}": ` : `About "${q.title}": `,
-    open: `w/${q.project}/chat`,
-  })
+  const markProof = locked ? undefined : markQuest(q)
   const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
-    <ProofList q={q} tasks={tasks} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} />
+    <ProofList
+      q={q}
+      tasks={tasks}
+      citeDisabled={citeDisabled}
+      citeRevealSeq={proofRevealSeq}
+      now={clockNow}
+      initialOpenKeys={openProofKeys}
+      outputs={proofOutputs}
+      onMark={markProof}
+    />
   )
 
   const planSection = hasPlan && q.plan && (
@@ -2236,30 +2422,51 @@ export function QuestPageView({
         {q.plan.summary &&
           (normProse(q.plan.summary) !== normProse(glance.gets) ||
             (!q.plan.assumed?.length && !q.plan.risks?.length && !q.plan.tests?.length)) && (
-          <Markdown text={q.plan.summary} place={place} />
+          <div
+            className="gq-plan-summary"
+            {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
+          >
+            <Markdown text={q.plan.summary} place={place} />
+          </div>
         )}
         {!!q.plan.assumed?.length && (
           <div className="gq-sub">
             <h3>Taken for granted</h3>
-            <ul className="gq-list">{q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
+            <ul
+              className="gq-list"
+              {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
+            >
+              {q.plan.assumed.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}
+            </ul>
           </div>
         )}
         {!!q.plan.risks?.length && (
           <div className="gq-sub">
             <h3>Risks</h3>
-            <ul className="gq-list">{q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
+            <ul
+              className="gq-list"
+              {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
+            >
+              {q.plan.risks.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}
+            </ul>
           </div>
         )}
         {!!q.plan.tests?.length && (
           <div className="gq-sub">
             <h3>Tests</h3>
-            <ul className="gq-list">{q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}</ul>
+            <ul
+              className="gq-list"
+              {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
+            >
+              {q.plan.tests.map((x, i) => <li key={i}><Markdown text={x} place={place} /></li>)}
+            </ul>
           </div>
         )}
       </div>
     </details>
   )
 
+  const askedCite = questCiteAttr(q, { part: "asked", where: `${qBase}, what was asked`, disabled: citeDisabled })
   const askedSection = hasAsked && (
     <Plate as="section" tone="calm" cut="md" className="gq-asked" aria-label="What was asked" data-target="asked">
       <div className="gq-sec-head">
@@ -2272,7 +2479,7 @@ export function QuestPageView({
             const by = b.by && users.find(u => u.id === b.by)?.name
             return (
               <div key={`${b.at}`} className="gq-better">
-                <FoldText text={b.text} limit={320} place={place} />
+                <FoldText text={b.text} limit={320} forceOpen={askedOpen} cite={askedCite} place={place} />
                 <span className="gq-dim">{by ? `${by}: ` : ""}{b.from ? "" : <>“{b.words.length > 160 ? `${b.words.slice(0, 160).trimEnd()}…` : b.words}”</>}</span>
               </div>
             )
@@ -2280,11 +2487,15 @@ export function QuestPageView({
           <h3>The wish before</h3>
         </div>
       )}
-      {q.goal && <div className="gq-goal"><FoldText text={q.wish ?? q.goal} limit={320} place={place} /></div>}
+      {q.goal && (
+        <div className="gq-goal">
+          <FoldText text={q.wish ?? q.goal} limit={320} forceOpen={askedOpen} cite={askedCite} place={place} />
+        </div>
+      )}
       {!!q.words?.length && (
         <div className="gq-sub">
           <h3>{q.may && !can(q, "go") ? "The words" : "Your words"}</h3>
-          <FoldWords words={q.words} />
+          <FoldWords words={q.words} forceOpen={askedOpen} cite={askedCite} />
         </div>
       )}
       {!!q.media?.length && (
@@ -2320,10 +2531,33 @@ export function QuestPageView({
       </summary>
       {detailsOpen && (
         <div className="gq-fold-body gq-dev-body">
+          {canStartAnyway && (
+            <div className="gq-dev-block gq-start-anyway" data-target="anyway" data-flash={flashed === "anyway" || undefined}>
+              <h3>Start anyway</h3>
+              <p className="gq-dim">Starts this quest now without waiting for the quests it depends on.</p>
+              <div className="gq-dev-act">
+                <Button
+                  kind="quiet"
+                  size="sm"
+                  onClick={() => {
+                    if (tell("anyway")) pushToast("Start anyway sent.", { tone: "run" })
+                  }}
+                >
+                  Start anyway
+                </Button>
+              </div>
+            </div>
+          )}
+
           {q.why && (
             <div className="gq-dev-block" data-target="why" data-flash={flashed === "why" || undefined}>
               <h3>Raw reason</h3>
-              <div className="gq-raw-why"><Markdown text={q.why} place={place} /></div>
+              <div
+                className="gq-raw-why"
+                {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}
+              >
+                <Markdown text={q.why} place={place} />
+              </div>
             </div>
           )}
 
@@ -2380,7 +2614,7 @@ export function QuestPageView({
             </div>
           )}
 
-          <CleanLeftOver q={q} guest={guest} scope={scope} knownThreads={knownThreadSet} />
+          <CleanLeftOver q={q} guest={guest} citeDisabled={citeDisabled} scope={scope} knownThreads={knownThreadSet} />
 
           {hasLearned && q.learned && (
             <div className="gq-dev-block" data-target="learned" data-flash={flashed === "learned" || undefined}>
@@ -2388,13 +2622,21 @@ export function QuestPageView({
               {q.learned.memory.length > 0 && (
                 <div className="gq-sub">
                   <h4>Memory</h4>
-                  <ul className="gq-list">{q.learned.memory.map((m, i) => <li key={i}><Markdown text={m} place={place} /></li>)}</ul>
+                  <ul
+                    className="gq-list"
+                    {...questCiteAttr(q, { part: "learned", where: `${qBase}, learned`, disabled: citeDisabled })}
+                  >
+                    {q.learned.memory.map((m, i) => <li key={i}><Markdown text={m} place={place} /></li>)}
+                  </ul>
                 </div>
               )}
               {q.learned.skills.length > 0 && (
                 <div className="gq-sub">
                   <h4>Skills</h4>
-                  <ul className="gq-skills">
+                  <ul
+                    className="gq-skills"
+                    {...questCiteAttr(q, { part: "learned", where: `${qBase}, learned`, disabled: citeDisabled })}
+                  >
                     {q.learned.skills.map((s, i) => (
                       <li key={i}>
                         <b>{s.name}</b>
@@ -2459,7 +2701,10 @@ export function QuestPageView({
               </div>
               {timeline.partial && <p className="gq-partial-note">{partialNote}</p>}
               {timeline.items.length > 0 && (
-                <ol className="gq-timeline">
+                <ol
+                  className="gq-timeline"
+                  {...questCiteAttr(q, { part: "timeline", where: `${qBase}, timeline`, disabled: citeDisabled })}
+                >
                   {timeline.items.map((item, i) => {
                     const prev = timeline.items[i - 1]
                     const newDay = !prev || new Date(prev.at).toDateString() !== new Date(item.at).toDateString()
@@ -2490,7 +2735,12 @@ export function QuestPageView({
               {timeline.legacy && timeline.undatedFound.length > 0 && (
                 <div className="gq-sub">
                   <h4>Earlier Angel rounds</h4>
-                  <ul className="gq-list">{timeline.undatedFound.map((f, i) => <li key={i}><Markdown text={f} place={place} /></li>)}</ul>
+                  <ul
+                    className="gq-list"
+                    {...questCiteAttr(q, { part: "timeline", where: `${qBase}, timeline`, disabled: citeDisabled })}
+                  >
+                    {timeline.undatedFound.map((f, i) => <li key={i}><Markdown text={f} place={place} /></li>)}
+                  </ul>
                 </div>
               )}
             </div>
@@ -2611,6 +2861,8 @@ export function QuestPageView({
               </Plate>
             )}
 
+            {goneCite && <CiteGoneBanner cite={goneCite} onClose={() => setGoneCite(undefined)} />}
+
             {activeTab === "agents" && (
               <section
                 className="qp-section qp-agents-tab"
@@ -2638,6 +2890,9 @@ export function QuestPageView({
               <section className="qp-changes-tab" aria-label="Changes">
                 <LazyChangesView
                   questId={q.id}
+                  projectId={project?.id}
+                  questN={q.n}
+                  citeDisabled={citeDisabled}
                   view={changesParsed.view}
                   path={changesParsed.path}
                   line={changesParsed.line}
@@ -2670,6 +2925,8 @@ export function QuestPageView({
                     laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
                     guest={guest}
                     canAct={canAct}
+                    citeDisabled={citeDisabled}
+                    citeOpen={fightCiteOpen}
                     flashed={flashed}
                     now={clockNow}
                     place={place}
@@ -2694,7 +2951,10 @@ export function QuestPageView({
                     data-flash={flashed === "evidence" || flashed === "result" || undefined}
                   >
                     <h2>What the Angel saw</h2>
-                    <div className="jf-proof-list">
+                    <div
+                      className="jf-proof-list"
+                      {...questCiteAttr(q, { part: "evidence", where: `${qBase}, evidence of the Angel`, disabled: citeDisabled })}
+                    >
                       {q.evidence.map((ev, i) => (
                         <ProofEntry key={i} text={ev} place={place} />
                       ))}
@@ -2756,7 +3016,12 @@ export function QuestPageView({
                     data-flash={flashed === "later" || undefined}
                   >
                     <h2>Small things left</h2>
-                    <ul className="gq-list">{laterFindings.map(f => <li key={f.n}><Markdown text={f.text} place={place} /></li>)}</ul>
+                    <ul
+                      className="gq-list"
+                      {...questCiteAttr(q, { part: "later", where: `${qBase}, small things left`, disabled: citeDisabled })}
+                    >
+                      {laterFindings.map(f => <li key={f.n} data-finding={f.n}><Markdown text={f.text} place={place} /></li>)}
+                    </ul>
                     {canAct && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined && (
                       <div className="gq-orders">
                         <Button kind="quiet" size="sm" onClick={() => tell("later")}>Make a quest of it</Button>
@@ -2781,7 +3046,7 @@ export function QuestPageView({
                     data-target="shots"
                     data-flash={flashed === "shots" || undefined}
                   >
-                    <ProofShots shots={allShots} label="Pictures" />
+                    <ProofShots shots={allShots} label="Pictures" onMark={markProof} />
                   </Plate>
                 )}
               </div>
@@ -2838,13 +3103,31 @@ export function QuestPageView({
             </header>
 
             {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Judge */}
+            {goneCite && <CiteGoneBanner cite={goneCite} onClose={() => setGoneCite(undefined)} />}
             {q.report ? (
               <Plate as="section" tone="calm" cut="lg" className="gq-report">
-                <h1 ref={headingRef} tabIndex={-1} className="gq-title">{q.title}</h1>
+                <h1
+                  ref={headingRef}
+                  tabIndex={-1}
+                  className="gq-title"
+                  {...questCiteAttr(q, { disabled: citeDisabled })}
+                >
+                  {q.title}
+                </h1>
+                {activeCiteJump && activeCiteJump.req.cite.quest === q.id && reportLookup === "loading" &&
+                  <p role="status">Finding the passage…</p>}
+                {activeCiteJump && activeCiteJump.req.cite.quest === q.id && reportLookup === "retry" &&
+                  <div role="alert" className="report-body">Could not load the passage. <Button onClick={() => {
+                    setReportLookup(undefined)
+                    setActiveCiteJump({ ...activeCiteJump })
+                  }}>Retry</Button></div>}
                 <ReportView
+                  quest={q.id}
+                  folds={reportFolds.current}
                   report={q.report}
                   canAct={canAct}
                   tell={tell}
+                  cite={questCiteAttr(q, { part: "report", where: `${qBase}, report`, disabled: citeDisabled })}
                   linkOf={n => {
                     const made = allQuests?.find(x => x.project === q.project && x.n === n)
                     return made && `#${questPath(made)}`
@@ -2862,6 +3145,8 @@ export function QuestPageView({
               summary={q.built?.trim() || glance.gets}
               guest={guest}
               canAct={canAct}
+              citeDisabled={citeDisabled}
+              citeOpen={fightCiteOpen}
               flashed={flashed}
               now={clockNow}
               headingRef={headingRef}
@@ -2914,6 +3199,7 @@ export function QuestPageView({
                       onMark={markProof}
                       q={q}
                       tasks={tasks}
+                      citeDisabled={citeDisabled}
                       guest={guest}
                       now={clockNow}
                       scope={scope}
@@ -2960,6 +3246,8 @@ export function QuestPageView({
       data-state={q.state}
       data-tab={activeTab}
       data-needs={(canAct && status.needs) || undefined}
+      data-first={isFirst || undefined}
+      data-moved-up={isMovedUp || undefined}
       data-guest={guest || undefined}
     >
       {tabsBar}
@@ -2973,6 +3261,8 @@ export function QuestPageView({
               </Button>
             </Plate>
           )}
+
+          {goneCite && <CiteGoneBanner cite={goneCite} onClose={() => setGoneCite(undefined)} />}
 
           {/* 3-Column Strategy HUD at 1440px; single ordered first-sight flow on phone */}
           <div className="gq-board" data-has-battle={hasBattlefield || undefined}>
@@ -2991,6 +3281,7 @@ export function QuestPageView({
                     <span className="gq-crumb-num gk-num">#{q.n}</span>
                   </span>
                   <div className="gq-head-status">
+                    {isFirst && <FirstMark />}
                     <Tag
                       tone={effectiveTone}
                       size="sm"
@@ -3005,10 +3296,25 @@ export function QuestPageView({
                 <div className="gq-hud-main">
                   <QuestSigilArt q={q} size={46} className="face" />
                   <div className="gq-hud-titles">
-                    <h1 ref={headingRef} tabIndex={-1} className="gq-title">{q.title}</h1>
-                    {!isGoLive && glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (
-                      <p className="gq-gets">{angelWords(glance.gets)}</p>
-                    )}
+                    <h1
+                      ref={headingRef}
+                      tabIndex={-1}
+                      className="gq-title"
+                      {...questCiteAttr(q, { disabled: citeDisabled })}
+                    >
+                      {q.title}
+                    </h1>
+                    {!isGoLive && glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (() => {
+                      const getsText = angelWords(glance.gets)
+                      const getsIsPlan = !!q.plan?.summary && normProse(getsText) === normProse(q.plan.summary)
+                      const getsIsBuilt = !getsIsPlan && !!q.built && normProse(getsText) === normProse(q.built)
+                      const getsCite = getsIsPlan
+                        ? questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })
+                        : getsIsBuilt
+                          ? questCiteAttr(q, { part: "built", where: `${qBase}, what was built`, disabled: citeDisabled })
+                          : questCiteAttr(q, { part: "asked", where: `${qBase}, what was asked`, disabled: citeDisabled })
+                      return <p className="gq-gets" {...getsCite}>{getsText}</p>
+                    })()}
                     {q.joined !== undefined && (() => {
                       const into = allQuests?.find(o => o.n === q.joined)
                       const text = `Joined with quest ${q.joined}, which does it now.`
@@ -3018,17 +3324,24 @@ export function QuestPageView({
                 </div>
 
                 {(() => {
-                  if (!glance.why) return null
-                  const rawWhy = angelWords(glance.why)
-                  const whyText = questEta ? rawWhy.replace(/,\s*which is live in [^.]+\.?$/i, ".") : rawWhy
-                  if (canAct && glance.you) {
+                  const firstLine = (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
+                  const rawWhy = firstLine ?? glance.why
+                  if (!rawWhy) return null
+                  const reason = angelWords(rawWhy)
+                  const whyText = questEta && !firstLine ? reason.replace(/,\s*which is live in [^.]+\.?$/i, ".") : reason
+                  if (!firstLine && canAct && glance.you) {
                     if (q.state === "asking") return null
                     const youNorm = normProse(angelWords(glance.you.text))
                     const whyNorm = normProse(whyText)
                     if (youNorm.includes(whyNorm) || whyNorm.includes(youNorm)) return null
                   }
                   return (
-                    <p className="gq-why-banner" data-tone={effectiveTone}>
+                    <p
+                      className="gq-why-banner"
+                      data-tone={effectiveTone}
+                      data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined}
+                      {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}
+                    >
                       {whyText}
                     </p>
                   )
@@ -3119,7 +3432,7 @@ export function QuestPageView({
 
               {/* When asking, open Plan sits immediately under You */}
               {q.state === "asking" && planSection}
-              {q.state === "asking" && tasks.some(t => t.role !== "scout") && <PlanProofs tasks={tasks} />}
+              {q.state === "asking" && tasks.some(t => t.role !== "scout") && <PlanProofs q={q} tasks={tasks} citeDisabled={citeDisabled} />}
 
               {/* Desktop-only placement of Asked & folded Plan inside Column 1 so Col 1 is rich & balanced */}
               <div className="gq-desktop-only gq-col-stack">
@@ -3228,6 +3541,8 @@ export function QuestPageView({
                     laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
                     guest={guest}
                     canAct={canAct}
+                    citeDisabled={citeDisabled}
+                    citeOpen={fightCiteOpen}
                     flashed={flashed}
                     now={clockNow}
                     place={place}
@@ -3245,6 +3560,7 @@ export function QuestPageView({
                     onMark={markProof}
                     q={q}
                     tasks={tasks}
+                    citeDisabled={citeDisabled}
                     guest={guest}
                     now={clockNow}
                     scope={scope}
@@ -3379,9 +3695,10 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     return () => ac.abort()
   }, [guest, q?.id, summaryKey, needsFilesForPlace, hasLikelyChanges])
 
-  return (
+  return <>
     <QuestPageView
       q={q}
+      questId={questId}
       tasks={tasks}
       quests={live.quest}
       allTasks={allTasks}
@@ -3410,7 +3727,8 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined}
       questChanges={summaryInfo?.count}
     />
-  )
+    <style>{fightCss}</style>
+  </>
 }
 
-export { formatMs, questGlance }
+export { buildTimeline, formatMs, questGlance, type TimelineItem }

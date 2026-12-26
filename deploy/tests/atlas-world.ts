@@ -69,7 +69,6 @@ function assertNoTinyFonts(html: string, label: string) {
 
 function assertCard(html: string, item: WorldLayout["citadel"] | WorldLayout["cities"][number], label: string) {
   const kind = "captionLines" in item ? "citadel" : "city"
-  const lines = "captionLines" in item ? item.captionLines : item.nameLines
   const tags = (cls: string) => html.match(new RegExp(`<span class="atlas-${cls}"[^>]*>`, "g")) ?? []
   function pixels(tag: string | undefined, expected: Record<string, number>) {
     need(tag, `${label}: missing element for ${JSON.stringify(expected)}`)
@@ -89,9 +88,21 @@ function assertCard(html: string, item: WorldLayout["citadel"] | WorldLayout["ci
   pixels(tags(`${kind}-body`)[0], {
     ...rect(item.body, item.border), "font-size": item.font, "line-height": item.lineH, gap: item.rowGap,
   })
-  const headings = [...html.matchAll(/<span class="atlas-(?:city|citadel)-line">([^<]*)<\/span>/g)]
-  need(headings.length === lines.length && lines.every((line, i) => unescapeHtml(headings[i]![1]!) === line),
-    `${label}: heading lines differ from layout`)
+  const nameAt = html.indexOf(`class="atlas-${kind}-name"`)
+  const captionAt = html.indexOf('class="atlas-citadel-caption"')
+  const numbersAt = html.indexOf('class="atlas-numbers"')
+  const end = numbersAt < 0 ? html.length : numbersAt
+  const lines = (section: string) => [...section.matchAll(/<span class="atlas-(?:city|citadel)-line">([^<]*)<\/span>/g)]
+    .map(m => unescapeHtml(m[1]!))
+  need(nameAt >= 0 && nameAt < end, `${label}: missing name before numbers`)
+  const heading = lines(html.slice(nameAt, captionAt < 0 ? end : captionAt))
+  need(heading.length && JSON.stringify(heading) === JSON.stringify(item.nameLines), `${label}: heading lines differ from layout`)
+  const aria = readAttr(button, "aria-label") ?? ""
+  need(aria.replace(/ /g, "").startsWith(heading.join("").replace(/ /g, "") + "."), `${label}: visible name differs from "${aria}"`)
+  if ("captionLines" in item) {
+    need(nameAt < captionAt && captionAt < end, `${label}: caption must follow name and precede numbers`)
+    need(JSON.stringify(lines(html.slice(captionAt, end))) === JSON.stringify(item.captionLines), `${label}: wrong caption lines`)
+  }
 
   const rows = html.split(/(?=<span class="atlas-num-row")/).slice(1)
   need(rows.length === item.numbers.length, `${label}: wrong number of rows`)
@@ -351,9 +362,9 @@ for (const cities of CITY_COUNTS) {
 
 {
   const citadelLayout = {
-    box: { x: 120, y: 120, w: 150, h: 132 },
+    box: { x: 120, y: 120, w: 150, h: 166 },
     art: { x: 23, y: 8, w: 104, h: 72 },
-    body: { x: 5, y: 84, w: 140, h: 42 },
+    body: { x: 5, y: 84, w: 140, h: 76 },
     lineH: 16, rowGap: 3, partGap: 6, iconGap: 2, iconSize: 11,
     font: 13,
   }
@@ -368,7 +379,7 @@ for (const cities of CITY_COUNTS) {
   }[] = [
     {
       label: "whole/young/calm",
-      place: { quests: [], wishes: [], tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 2, stuck: 0, holds: [] },
+      place: { name: "Ichor Citadel", quests: [], wishes: [], tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 2, stuck: 0, holds: [] },
       expectedStage: "young",
       expectedArtState: "whole",
       expectedCap: "2 delivered",
@@ -376,7 +387,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "night/rising/run",
-      place: { quests: [], wishes: [], tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
+      place: { name: "Ichor Citadel", quests: ["q1", "q2"], wishes: [], tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
       expectedStage: "rising",
       expectedArtState: "night",
       expectedCap: "6 delivered",
@@ -384,7 +395,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "cracked/grown/you",
-      place: { quests: [], wishes: [], tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
+      place: { name: "Ichor Citadel", quests: ["q9"], wishes: [], tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
       expectedStage: "grown",
       expectedArtState: "cracked",
       expectedCap: "1 stuck",
@@ -398,16 +409,16 @@ for (const cities of CITY_COUNTS) {
     need(cap.text === c.expectedCap && cap.damaged === (c.place.stuck > 0), `citadelCaption failed for ${c.label}`)
 
     const html = renderToStaticMarkup(createElement(Citadel, {
-      name: "Ichor",
       place: c.place,
       layout: {
         ...citadelLayout,
         border: c.place.tone === "you" ? 2 : 1,
+        nameLines: [c.place.name],
         captionLines: [cap.text],
         numbers: c.place.tone === "you"
           ? [[{ kind: "needs", text: "1 needs you" }]]
           : c.place.tone === "run"
-            ? [[{ kind: "running", text: "2 running" }]]
+            ? [[{ kind: "running", text: "2 running" }], [{ kind: "waiting", text: "1 waiting" }]]
             : [],
       },
       selected: false,
@@ -418,7 +429,9 @@ for (const cities of CITY_COUNTS) {
     need(html.includes(`data-stage="${c.expectedStage}"`), `${c.label}: wrong data-stage`)
     need(html.includes(`data-citadel-state="${c.expectedArtState}"`), `${c.label}: wrong data-citadel-state`)
     need(html.includes('class="atlas-citadel-art"'), `${c.label}: missing citadel art`)
-    need(hasText(html, c.expectedCap), `${c.label}: missing caption "${c.expectedCap}"`)
+    need(html.includes('class="atlas-citadel-name"><span class="atlas-citadel-line">Ichor Citadel</span>'), `${c.label}: missing name`)
+    need(html.includes(`class="atlas-citadel-caption"${cap.damaged ? ' data-damaged="true"' : ""}><span class="atlas-citadel-line">${c.expectedCap}</span>`),
+      `${c.label}: missing caption "${c.expectedCap}" or wrong damage treatment`)
     const glows = [...html.matchAll(/atlas-city-glow/g)].length
     need(glows === c.expectedGlows, `${c.label}: expected ${c.expectedGlows} glow(s), got ${glows}`)
     need(!html.includes("data-quest"), `${c.label}: must not output data-quest`)
@@ -433,7 +446,7 @@ for (const tone of ["you", "run", "calm"] as const) {
     tone, needs: tone === "you" ? 2 : 0, running: tone === "calm" ? 0 : 10,
     waiting: 4, eta: tone === "calm" ? undefined : "~45 min",
   }
-  Object.assign(world.citadel, counts)
+  Object.assign(world.citadel, counts, { stuck: tone === "you" ? 1 : 0 })
   Object.assign(world.cities[0]!, counts)
   for (const size of ["tight", "normal"] as const) {
     const layout = worldLayout(world, size === "tight" ? { width: 360, height: 414 } : { width: 1440, height: 900 })
@@ -451,7 +464,7 @@ for (const tone of ["you", "run", "calm"] as const) {
   }
 }
 
-// Both cards have only 54px beside the art and 4px below. Use the supplied
+// Both cards have narrow text columns beside the art. Use the supplied
 // side column even here, with deliberately distinct gaps and split headings.
 {
   const { project, world, layout } = renderWorld({ cities: 1, quests: 3 }, { width: 360, height: 414 })
@@ -463,7 +476,10 @@ for (const tone of ["you", "run", "calm"] as const) {
   }
   Object.assign(world.citadel, { stuck: 1, waiting: 1 })
   Object.assign(world.cities[0]!, { name: "Old Port", waiting: 1 })
-  layout.citadel = { ...layout.citadel, ...side, box: { x: 110, y: 90, w: 100, h: 62 }, captionLines: ["1", "stuck"] }
+  layout.citadel = {
+    ...layout.citadel, ...side, box: { x: 110, y: 90, w: 118, h: 92 },
+    body: { ...side.body, w: 65, h: 81 }, nameLines: [project.name, "Citadel"], captionLines: ["1", "stuck"],
+  }
   layout.cities[0] = { ...city, ...side, box: { x: 110, y: 10, w: 100, h: 62 }, nameLines: ["Old", "Port"] }
   const html = renderToStaticMarkup(createElement(WorldView, {
     project, world, layout, selectedId: null, onSelectCity: noop, onSelectCitadel: noop,

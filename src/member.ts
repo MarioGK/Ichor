@@ -7,7 +7,7 @@ import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
 import { all, get } from "./store.ts"
-import type { Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task } from "./types.ts"
+import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task } from "./types.ts"
 
 type Me = { id: string }
 export const OTHER_AWAY = "This server does not answer."
@@ -169,6 +169,11 @@ const names = (s: Seen, text: string) => !!s.unnamed && text.search(s.unnamed) >
 /** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
 
+const citeOf = (c: Cite): Cite => ({
+  ...deep(pick(c, "message", "sourceAt", "quest", "project", "from", "by", "part", "task", "agent", "turn", "where", "text", "of", "note")),
+  ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
+}) as Cite
+
 const isOwners = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
 
 /** True for owner-only care cards (rule, skill), to-dos and any reply chain that quotes one. */
@@ -190,6 +195,7 @@ export function ownerOnlyMessage(m: Message): boolean {
 const messageOf = (m: Message): Message => ({
   ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
   ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
+  ...(m.cites && { cites: m.cites.map(citeOf) }),
 }) as Message
 
 /** A document as a member may see it, or undefined for nothing. */

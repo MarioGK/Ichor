@@ -271,6 +271,7 @@ try {
     expectInlineWithoutDownload: boolean
     expectedContentType: string
     codeWord?: string
+    expectedSource?: string
     expectBadView?: boolean
   }
 
@@ -353,20 +354,27 @@ try {
     })
   }
 
-  // Shell script
-  const shBytes = enc.encode("#!/bin/sh\necho hello\n")
-  {
-    const media = await uploadOrFail(ownerCookie, "deploy.sh", shBytes, { contentType: "application/x-sh" })
-    need(media.kind === "program" && media.type === "text/plain" && !media.odd, `deploy.sh unexpected media: ${JSON.stringify(media)}`)
+  // Both shebangs and script extensions keep the same safe download and range behavior.
+  for (const [name, source] of [
+    ["clean.py", "#!/usr/bin/env python3\nprint('<script>alert(1)</script>')\n"],
+    ["release", "#!/bin/sh\n\techo release\n"],
+    ["deploy.sh", "  echo deploy  \n"],
+    ["install.bat", "@echo off\r\necho install\r\n"],
+    ["check.cmd", "echo check\r\n"],
+    ["read.ps1", "Write-Output 'check'\r\n"],
+  ] as const) {
+    const bytes = enc.encode(source)
+    const media = await uploadOrFail(ownerCookie, name, bytes, { contentType: "application/x-sh" })
+    need(media.kind === "program" && media.type === "text/plain" && !media.odd, `${name} unexpected media: ${JSON.stringify(media)}`)
     uploaded.push({
-      label: "deploy.sh",
-      name: "deploy.sh",
-      bytes: shBytes,
+      label: name,
+      name,
+      bytes,
       media,
       expectedKind: "program",
       expectInlineWithoutDownload: true,
       expectedContentType: "text/plain; charset=utf-8",
-      expectBadView: true,
+      expectedSource: source,
     })
   }
 
@@ -636,7 +644,11 @@ try {
         if (item.codeWord) {
           need(body.text.includes(item.codeWord), `${item.label}: /view missing code word "${item.codeWord}"`)
         }
+        if (item.expectedSource !== undefined) {
+          need(body.text === item.expectedSource && body.missing.length === 0, `${item.label}: wrong source: ${JSON.stringify(body)}`)
+        }
         if (item.expectBadView) {
+          if (body.kind === "program") need(body.text === "", `${item.label}: binary source exposed`)
           need(Array.isArray(body.missing) && body.missing.length > 0 && body.missing.every(s => typeof s === "string" && s.trim().length > 0),
             `${item.label}: /view expected a plain sentence in missing, got ${JSON.stringify(body)}`)
           if (item.label === "traversal.zip") {

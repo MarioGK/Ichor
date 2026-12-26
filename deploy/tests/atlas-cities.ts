@@ -172,15 +172,18 @@ function checkText(
     )
   }
   need(art.x + art.w < body.x || art.y + art.h < body.y, `${label}: text touches art`)
-  const lines = "nameLines" in card ? card.nameLines : card.captionLines
+  const lines = [...card.nameLines]
+  let height = lines.length * lineH
   if ("stuck" in place) {
     const caption = place.stuck > 0 ? `${place.stuck} stuck` : `${place.delivered} delivered`
-    need(lines.join("").replace(/ /g, "") === caption.replace(" ", ""), `${label}: incomplete caption ${lines.join("|")}`)
+    need("captionLines" in card, `${label}: no caption`)
+    need(card.captionLines.join("").replace(/ /g, "") === caption.replace(" ", ""), `${label}: incomplete caption ${card.captionLines.join("|")}`)
+    lines.push(...card.captionLines)
+    height += rowGap + card.captionLines.length * lineH
   }
   for (const line of lines) {
     need(textWidth(line, font) <= body.w, `${label}: "${line}" too wide for ${body.w}px`)
   }
-  let height = lines.length * lineH
   for (const row of numbers) {
     need(row.length, `${label}: empty number row`)
     let width = (row.length - 1) * partGap
@@ -423,6 +426,34 @@ busy.cities[0]!.name = "Authentication"
 }
 
 const { textWidth } = await import("../../src/web/atlas/text-width.ts")
+for (const name of ["Ichor", "North Atlantic Observatory and Coastal Research Station"]) {
+  const data = madeUpWorld({ cities: 7, quests: 32 })
+  data.project.name = name
+  const { world } = buildWorld(data)
+  for (const stage of STAGES.slice(0, 3)) {
+    let positions: string | undefined
+    for (const tone of ["calm", "run", "you"] as const) {
+      const label = `${name} ${tone} @ ${stage.width}`
+      const counts = {
+        tone, needs: tone === "you" ? 1 : 0, running: tone === "calm" ? 0 : 2,
+        waiting: tone === "calm" ? 0 : 3, eta: tone === "calm" ? undefined : "~45 min",
+      }
+      Object.assign(world.citadel, counts, { delivered: 8, stuck: tone === "you" ? 1 : 0 })
+      Object.assign(world.cities[0]!, counts)
+      const layout = worldLayout(world, stage)
+      const heading = `${name} Citadel`
+      need(layout.citadel.nameLines?.join("").replace(/ /g, "") === heading.replace(/ /g, ""),
+        `${label}: missing visible heading "${heading}" above the caption`)
+      need(world.citadel.name === heading, `${label}: wrong citadel name`)
+      need(layout.whole, `${label}: must open whole`)
+      checkLayoutInvariants(world, layout, stage, label)
+      const spots = JSON.stringify(layout.cities.map(c => [c.id, c.box.x, c.box.y]))
+      positions ??= spots
+      need(spots === positions, `${label}: cities moved when status changed`)
+    }
+  }
+}
+
 for (const stuck of [2, 0]) {
   busy.citadel.stuck = stuck
   for (const stage of STAGES) {

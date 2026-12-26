@@ -1,8 +1,9 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { rentedCan } from "./rent-models.ts"
+import { answers, rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
+import { firstGroup } from "./first.ts"
 import { keyNow } from "./rent-keys.ts"
-import { rentOf, rentWait } from "./rent-money.ts"
+import { rentOf, rentWait, settings } from "./rent-money.ts"
 import { COMING } from "./rent-words.ts"
 import { best as bestOf } from "./spread.ts"
 import { all, get, home, show } from "./store.ts"
@@ -295,25 +296,102 @@ export function forgetWaiting(project: string) {
   waiting.delete(project)
 }
 
+/** How long a priority group's server claim lasts after it last found all servers full; adjustable in tests. */
+export const claimTiming = { ms: 10_000 }
+type FirstClaim = { markedId: string; projectId: string; at: number }
+let firstClaim: FirstClaim | undefined
+
+/** Clears the priority group's server claim (all claims, or only for one marked quest). */
+export function clearFirstClaim(markedId?: string) {
+  if (!markedId || firstClaim?.markedId === markedId) firstClaim = undefined
+}
+
+function activeFirstGroup() {
+  const archived = new Set(all("project").filter(x => x.archived).map(x => x.id))
+  const group = firstGroup(all("quest"), { archived })
+  return group.marked ? group : undefined
+}
+
+/** Returns the live server claim of the active priority group, expiring it if stale or ended. */
+export function firstClaimActive(now = Date.now()): FirstClaim | undefined {
+  if (!firstClaim) return undefined
+  const group = activeFirstGroup()
+  if (!group?.marked || group.marked.id !== firstClaim.markedId || now - firstClaim.at > claimTiming.ms) {
+    firstClaim = undefined
+    return undefined
+  }
+  return firstClaim
+}
+
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
   const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
   const fit = can ? may.filter(can) : may
+  // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
+  if (!quest) {
+    const best = bestOf(fit.map(s => ({ s, r: room(s) })))
+    if (best) {
+      if (!ask) waiting.delete(p.id)
+      return best.s
+    }
+    if (can && may.length && !fit.length) {
+      return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
+    }
+    if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
+    if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
+    const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on && rentOf(p.id).use !== "tests" ? rentWait(p.id) ?? COMING : undefined
+    if (!may.length) return machine ? { full: machine, cause: "room" } : { full: "This project allows no server that is on.", cause: "owner" }
+    if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
+    if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
+    return { full: (!ask && rentWait(p.id)) || SHORT_MEMORY, cause: "room" }
+  }
+
+  const now = Date.now()
+  const group = activeFirstGroup()
+  if (firstClaim && (!group?.marked || group.marked.id !== firstClaim.markedId || now - firstClaim.at > claimTiming.ms)) {
+    firstClaim = undefined
+  }
+  const inGroup = !!(group?.marked && group.groupIds.has(quest))
+
+  if (!inGroup && firstClaim) {
+    const gp = get("project", firstClaim.projectId)
+    if (gp && !gp.archived) {
+      const unclaimed = fit.filter(s => !takes(gp, s))
+      const bestFree = bestOf(unclaimed.map(s => ({ s, r: room(s, quest) })), quest)
+      if (bestFree) {
+        if (!ask) waiting.delete(p.id)
+        return bestFree.s
+      }
+      if (fit.some(s => room(s, quest) > 0)) {
+        return { full: SHORT_MEMORY, cause: "room" }
+      }
+    }
+  }
+
   const best = bestOf(fit.map(s => ({ s, r: room(s, quest) })), quest)
   if (best) {
+    if (!ask && inGroup) firstClaim = undefined
     if (!ask) waiting.delete(p.id)
     return best.s
   }
+  // A rented machine that has just come still asks its models.
+  if (can && !fit.length && model && may.some(s => s.rented && answers(s, model) === undefined)) return { full: "The rented machine still checks whether the model answers there.", cause: "room" }
   if (can && may.length && !fit.length) {
     return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
   }
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
   if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
-  if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
-  const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on && rentOf(p.id).use !== "tests" ? rentWait(p.id) ?? COMING : undefined
-  if (!may.length) return machine ? { full: machine, cause: "room" } : { full: "This project allows no server that is on.", cause: "owner" }
+  const rent = rentOf(p.id)
+  const canRent = !ask && !p.archived && rentedCan(model) && rent.on && rent.use !== "tests" && !settings().rent_state?.halted
+  if (canRent && (fit.length || p.rule !== "only")) waiting.set(p.id, now)
+  if (!may.length) return canRent && p.rule !== "only"
+    ? { full: rentWait(p.id) ?? COMING, cause: "room" }
+    : { full: "This project allows no server that is on.", cause: "owner" }
   if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
+  if (!ask && inGroup && group?.marked) {
+    firstClaim = { markedId: group.marked.id, projectId: group.marked.project, at: now }
+  }
   return { full: (!ask && rentWait(p.id)) || SHORT_MEMORY, cause: "room" }
 }

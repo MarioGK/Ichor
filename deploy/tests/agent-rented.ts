@@ -654,6 +654,7 @@ try {
   wantWork = false
   servers.forgetWaiting("p1")
 
+  await until("Machine did not become a workshop", () => store.get("server", srv1Id)?.rented?.shop === true)
   need(apiLog.filter(a => a.what === "start" && a.inst === inst1Id).length === 1, "Expected start call on fresh-memory wake")
   need(readFileSync(keyFile1, "utf8").trim() === key1, "Fresh-memory wake replaced the agent key instead of keeping the same key")
   need(agents.list().filter(j => j.server === srv1Id).length === joinsBeforeFreshWake, "Fresh-memory wake created a duplicate join instead of reusing working key")
@@ -682,6 +683,7 @@ try {
   wantWork = false
   servers.forgetWaiting("p1")
 
+  await until("Machine did not become a workshop", () => store.get("server", srv1Id)?.rented?.shop === true)
   need(readKeepPid(inst1.home) === pidBeforeKeptSleep, "Kept-memory wake did not keep the same agent process")
   need(readFileSync(keyFile1, "utf8").trim() === key1, "Kept-memory wake changed agent key")
   const execBeforeKeptCmd = execLog.filter(e => e.inst === inst1Id).length

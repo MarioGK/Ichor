@@ -355,6 +355,7 @@
   inset: 0;
   z-index: 75;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
   background: rgba(0, 0, 0, 0.7);
@@ -362,7 +363,7 @@
 
 .gt-share {
   width: min(440px, 100%);
-  max-height: min(86dvh, 620px);
+  max-height: min(100%, 86dvh, 620px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -399,6 +400,7 @@
 }
 
 .gt-share-preview {
+  flex: none;
   display: grid;
   gap: 8px;
   max-height: 240px;
@@ -486,10 +488,12 @@
 }
 
 .gt-share-list {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 auto;
+  min-height: 60px;
+  min-width: 0;
   overflow-y: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   list-style: none;
 }
@@ -507,6 +511,11 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
+}
+
+.gt-share-row:focus {
+  outline: 2px solid var(--bright);
+  outline-offset: -2px;
 }
 
 .gt-share-row:hover:not(:disabled) {

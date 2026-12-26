@@ -1,0 +1,46 @@
+.atlas-wait-toggle,
+.atlas-waits a {
+  display: flex;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--seam);
+  background: var(--plate);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.atlas-wait-toggle {
+  align-self: flex-start;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-weight: 650;
+}
+
+.atlas-wait-toggle[aria-expanded="true"] > :first-child {
+  transform: rotate(180deg);
+}
+
+.atlas-waits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.atlas-waits a {
+  flex-direction: column;
+  justify-content: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.atlas-waits a span:last-child {
+  color: var(--dim);
+}
+
+.atlas-wait-toggle:hover,
+.atlas-waits a:hover {
+  border-color: var(--bright);
+}
