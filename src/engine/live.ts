@@ -14,6 +14,7 @@ import { type Event, writeQuest, move, closeWait } from "./record.ts"
 import { stuck, numbers } from "./say.ts"
 import { addRepairTask } from "./orders.ts"
 import { markMainMoved } from "./turn.ts"
+import { reconcileLive } from "./reconcile-live.ts"
 import { deliver } from "./land.ts"
 
 /** Timings for watching a live deployment; replaceable in trials. */
@@ -59,6 +60,10 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       }
       if (r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
+      if (r && all_.length && now.live === p.live && now.url === p.url && now.branch === p.branch) {
+        const recovered = await reconcileLive(now, commit, r.tried)
+        for (const o of recovered ?? []) await checkPagesAndDeliver(now, o)
+      }
       if (r?.soft.length && all_.length) {
         tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { ownerOnly: true })
       }
@@ -127,7 +132,7 @@ export async function baseline(p: Project) {
 /** Opens any `page` proofs on the workspace's live host (at most 10s, never stops delivery), then delivers. */
 export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept | undefined> {
   const now = fresh(q)
-  if (!now || now.state === "delivered" || now.state === "stopped") return
+  if (!now || now.state !== "going" || now.commit !== q.commit || now.backWanted) return
   const proofs = now.proofs ?? []
   const live = p.live
   if (live && proofs.some(pr => pr.what.page && pr.state !== "ok")) {
@@ -144,7 +149,7 @@ export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept |
       )),
     ])
     const after = fresh(now)
-    if (!after || after.state === "delivered" || after.state === "stopped") return
+    if (!after || after.state !== "going" || after.commit !== q.commit || after.backWanted) return
     save("quest", { ...after, proofs: updated } as Kept)
   }
   return deliver(get("project", p.id) ?? p, fresh(q) ?? q)
@@ -182,7 +187,10 @@ export async function going(p: Project, q: Kept) {
     if (/^[0-9a-f]{7,64}$/.test(running) && want.startsWith(running)) return void await afterLive(curProj, now)
     if (/^[0-9a-f]{7,64}$/.test(running) && seen !== running) {
       const g = await git(curProj, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
-git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @not`,
+if git merge-base --is-ancestor "$COMMIT" "$c"; then
+  git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @unknown
+elif git merge-base --is-ancestor "$c" "$COMMIT"; then echo @older
+else echo @unknown; fi`,
         { RUN: running, COMMIT: want })
       now = fresh(now)
       curProj = get("project", p.id) ?? curProj
@@ -190,7 +198,7 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
       if (!curProj.live) return void deliver(curProj, now)
       if (g.ready && g.ok) {
         if (/^@live$/m.test(g.out)) return void await afterLive(curProj, now)
-        seen = running
+        if (/^@older$/m.test(g.out)) seen = running
       }
     }
   }
