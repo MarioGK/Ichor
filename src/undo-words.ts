@@ -25,7 +25,11 @@ const short = (s: string) => {
 
 /** "quest 15 (title), quest 16 (title) and 2 more"; empty when there is nobody to name. */
 function questNames(list: UndoFound["newer"], unnamed = 0): string {
-  const names = list.slice(0, NAMES_MAX).map(x => x.n === undefined ? short(x.title) : `quest ${x.n} (${short(x.title)})`)
+  const names = list.slice(0, NAMES_MAX).map(x => {
+    const title = short(x.title)
+    if (x.n !== undefined) return `quest ${x.n} (${title})`
+    return title === "A change made outside of a quest" ? title.toLowerCase() : title
+  })
   const more = unnamed + Math.max(0, list.length - NAMES_MAX)
   if (!names.length) return more ? `${more} more` : ""
   if (more) return `${names.join(", ")} and ${more} more`

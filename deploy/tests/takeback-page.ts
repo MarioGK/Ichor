@@ -34,6 +34,9 @@ const project: Project = { ...sample, id: "p-tb", name: "Made Up", live: "https:
 const found = (over: Partial<UndoFound> = {}): UndoFound => ({ main: "made-up", can: "yes", newer: [], data: "no", payments: "no", ...over })
 const fiveLong = [15, 16, 17, 18, 19].map(n => ({ n, title: `Averyveryverylongnamewithoutanyspaces and then even more words about quest ${n}` }))
 
+const outside = { title: "A change made outside of a quest" }
+const mixed = [{ n: 2, title: "Summer prices" }, outside]
+
 /** One quest for each state of the card; `live` has not been asked about. */
 const UNDOS: Record<string, Undo | undefined> = {
   live: undefined,
@@ -47,6 +50,7 @@ const UNDOS: Record<string, Undo | undefined> = {
   taken: { state: "taken", at: NOW, back: "made-up" },
   bringing: { state: "bringing", at: NOW },
   bad: { state: "taken", at: NOW, back: "made-up", seen: true, bad: true },
+  mixed: { state: "asks", at: NOW, found: found({ newer: mixed }) },
   // Quests that went live together with others. New states go at the end: the numbers of the quests come from the order.
   trainAsks: { state: "asks", at: NOW, found: found({ with: [{ n: 8, title: "New prices" }, { n: 9, title: "A shorter form" }] }) },
   trainClash: { state: "asks", at: NOW, found: found({ can: "clash", with: fiveLong.slice(0, 4), newer: [{ n: 21, title: "New colours" }] }) },
@@ -88,6 +92,11 @@ const questOf = (name: string): Quest => {
   eq(newer.warns, ["Newer work is built on it: quest 15 (A), quest 16 (B) and 2 more. It may stop working."], "newer")
   eq(newer.yes, "Take it back anyway", "yes with a warning")
   eq(asked({ newer: [{ n: 15, title: "A" }, { n: 16, title: "B" }] }).warns, ["Newer work is built on it: quest 15 (A) and quest 16 (B). It may stop working."], "two newer")
+  eq(view("mixed").warns, ["Newer work is built on it: quest 2 (Summer prices) and a change made outside of a quest. It may stop working."], "mixed warning")
+  eq(asked({ can: "clash", newer: mixed }).lines, ["Newer work changed the same places: quest 2 (Summer prices) and a change made outside of a quest. Nothing was changed."], "mixed clash")
+  eq(asked({ newer: [outside] }).warns, ["Newer work is built on it: a change made outside of a quest. It may stop working."], "outside warning")
+  eq(asked({ can: "clash", newer: [outside] }).lines, ["Newer work changed the same places: a change made outside of a quest. Nothing was changed."], "outside clash")
+  eq(outside.title, "A change made outside of a quest", "stored label stays capitalized")
   eq(asked({ data: "yes" }).warns, ["This quest changed stored data. The version before may not fit it."], "data yes")
   eq(asked({ data: "unsure" }).warns, ["Ichor is not sure whether it changed stored data."], "data unsure")
   eq(asked({ payments: "yes" }).warns, ["It touches payments. Payments already made stay."], "payments yes")
@@ -156,7 +165,7 @@ const acts = (html: string) => html.includes("tb-open") || answers(html).length 
 {
   const wanted: Record<string, string[]> = {
     live: [], looking: ["no"], asks: ["yes", "no"], warns: ["yes", "no"], clash: ["no"], unknown: ["no"],
-    failed: ["yes", "no"], taking: [], taken: ["repair"], bringing: [], bad: ["repair"],
+    failed: ["yes", "no"], taking: [], taken: ["repair"], bringing: [], bad: ["repair"], mixed: ["yes", "no"],
     trainAsks: ["yes", "no"], trainClash: ["quest", "no"], trainUnknown: ["quest", "no"], trainMade: ["no"],
   }
   for (const name of NAMES) {
@@ -296,7 +305,7 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
         .filter(l => l.scrollWidth > l.clientWidth + 1 || l.scrollHeight > l.clientHeight + 1).map(l => l.textContent)`)
       eq(cut, [], `${at} ${name}: cut button texts`)
     }
-    if (["live", "asks", "warns", "clash", "taken", "bad", "trainAsks", "trainClash", "trainMade"].includes(name)) await picture(name)
+    if (["live", "asks", "warns", "clash", "taken", "bad", "mixed", "trainAsks", "trainClash", "trainMade"].includes(name)) await picture(name)
     if (name === "warns") await longText()
   }
 

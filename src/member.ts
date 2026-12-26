@@ -90,7 +90,7 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
 }
 
 const questOf = (q: Quest): Quest => ({
-  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
+  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
     "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
     "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
   ...pick(q, "commit"),
@@ -121,7 +121,7 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
 /** A machine rented for another God never works for theirs, so it is not there for them. */
 export const seesServer = (s: Server, gods: ReadonlySet<string>) => !s.rented?.project || gods.has(s.rented.project)
 const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
-  id: s.id, ssh: null, on: s.on, other: otherWork(s.id, gods),
+  id: s.id, ssh: null, on: s.on, ...(s.only && { only: s.only }), other: otherWork(s.id, gods),
   ...(s.load && { load: { ...pick(s.load, "at", "online", "cores", "load1", "freeGb", "totalGb", "diskGb"), ...(s.load.error && { error: OTHER_AWAY }) } }),
   ...(s.rented && { rented: { instance: "", state: s.rented.state, made: s.rented.made } }),
 })

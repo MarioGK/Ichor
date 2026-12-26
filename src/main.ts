@@ -21,6 +21,7 @@ import * as githubApp from "./github-app.ts"
 import { hearMain } from "./moved.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
 import { history } from "./history.ts"
+import { homeKeeper } from "./gods-home.ts"
 import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
 import { AVATARS } from "./level.ts"
@@ -122,7 +123,7 @@ const opt = <T>(v: unknown, f: (v: unknown) => T) => v === undefined ? undefined
 
 const SERVER = /^[a-z0-9][a-z0-9-]{0,39}$/
 // A name that begins with "-" would be an option of ssh.
-const SSH = /^[A-Za-z0-9_][\w.@-]{0,200}$/
+const SSH = /^(?:[A-Za-z0-9_][\w.@-]{0,200}|ssh:\/\/[A-Za-z0-9_][\w.-]{0,60}@[A-Za-z0-9][\w.-]{0,120}(?::\d{1,5})?)$/
 const model = (v: unknown) => match(v, /^(?=.{3,120}$)[\w.-]+\/[\w./[\]-]+(:[\w-]+)?$/, "A model is written as provider/model:effort.")
 const TIERS = ["god", "leader", "party", "judge", "helper"] as const
 function tiers<T>(v: unknown, each: (x: unknown) => T): Partial<Record<Tier, T>> {
@@ -286,7 +287,10 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     if (old?.rented && x.ssh !== undefined) no("Ichor looks after a rented server itself.")
     const ssh = x.ssh === undefined ? (old ? old.ssh : name) : x.ssh === null || x.ssh === "" ? null : match(x.ssh, SSH, "That is no SSH name.")
     const on = opt(x.on, flag) ?? old?.on ?? true
-    save("server", old ? { ...old, ssh, on } : { id: name, ssh, on })
+    const only = opt(x.gods, flag) ?? old?.only === "gods"
+    if (only && old?.rented) no("A rented server costs money while it is awake, so it is not kept for the Gods.")
+    const { only: _, ...rest } = old ?? { id: name }
+    save("server", { ...rest, ssh, on, ...(only && { only: "gods" as const }) })
   },
   "server.gone"(x) {
     const name = id(x.id)
@@ -1019,6 +1023,7 @@ void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 listenToGods()
 hearMain()
+if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
 voice.start(() => stopping)
 // Tests hear a made-up T3 Code, without an engine that would work with it.
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()

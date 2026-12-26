@@ -519,4 +519,66 @@ for (const q of quests) {
   need(placeProofHtml.includes(`href="#w/${project.id}/quest/${placeQuest.id}/changes/quest/src%2Fweb%2Fapp.tsx"`), "place in evidence did not link changed file")
 }
 
-console.log(`All quest page checks passed (${quests.length} made-up quests, 4 tabs, all retry causes, actions, proof colours, deep-link targets, place).`)
+// 5. Fast lane (small quests) and "large" timeline event:
+//    - small quest shows 3 steps (Build, Angel, Live), no empty plan fold, no "No Leader yet", no normal-quest usual range
+//    - "large" event renders as "Not small after all: a Leader takes over" with its reason
+{
+  const smallQ: Quest = {
+    id: "q-small-page",
+    n: 50,
+    project: project.id,
+    title: "Fix label colour on small quest page",
+    goal: "Change label colour.",
+    small: true,
+    wished: NOW - 8 * 60_000,
+    state: "working",
+    round: 1,
+    at: NOW - 7 * 60_000,
+    events: [
+      { at: NOW - 7 * 60_000, what: "posted" },
+      { at: NOW - 6 * 60_000, what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+    ],
+  }
+  const smallTask: Task = {
+    id: "q-small-page-1",
+    quest: smallQ.id,
+    n: 1,
+    title: "Fix label colour",
+    brief: "Change label colour.",
+    role: "builder",
+    after: [],
+    state: "running",
+    tries: 1,
+    run: { server: "north", thread: "th-sp-1", link: "", model: "atelier/spark:medium", started: NOW - 6 * 60_000 },
+  }
+  const smallHtml = renderPage(smallQ, { tasks: [smallTask] })
+  need(smallHtml.includes('data-steps="3"'), "small quest page must show 3 steps")
+  need(smallHtml.includes('data-step="build"') && smallHtml.includes('data-step="judge"') && smallHtml.includes('data-step="live"'),
+    "small quest page must include Build, Angel, Live steps")
+  need(!smallHtml.includes('data-step="plan"') && !smallHtml.includes('data-step="check"'),
+    "small quest page must omit Plan and Check steps")
+  need(!smallHtml.includes('data-target="plan"'), "small quest page must not render a plan fold")
+  need(!smallHtml.includes("No Leader yet"), "small quest page must not say No Leader yet")
+  need(!smallHtml.includes("usually "), "small quest page must not show normal-quest usual times")
+
+  const largeQ: Quest = {
+    ...byKey.planning!,
+    id: "q-large-page",
+    n: 51,
+    title: "Started small then needed a Leader",
+    small: undefined,
+    large: { why: "Touches authentication middleware.", branch: "ichor/q51-1", at: NOW - 5 * 60_000 },
+    events: [
+      { at: NOW - 10 * 60_000, what: "posted" },
+      { at: NOW - 9 * 60_000, what: "begun", n: 1, server: "north", model: "atelier/spark:medium" },
+      { at: NOW - 5 * 60_000, what: "large", why: "Touches authentication middleware." },
+      { at: NOW - 4 * 60_000, what: "leader", who: "lead-sable", server: "north", model: "atelier/quill:high" },
+    ],
+  }
+  const largeHtml = renderPage(largeQ, { tasks: [], target: "timeline" })
+  need(hasText(largeHtml, "Not small after all: a Leader takes over"), "large event must show plain heading in timeline")
+  need(hasText(largeHtml, "Touches authentication middleware."), "large event must show its reason in timeline")
+  need(hasText(largeHtml, "This was not small after all, so a Leader is planning it."), "large planning page must show plain planning reason")
+}
+
+console.log(`All quest page checks passed (${quests.length} made-up quests, 4 tabs, all retry causes, actions, proof colours, deep-link targets, place, small/large).`)
