@@ -25,6 +25,7 @@ import type {
   ChangesViews,
 } from "../changes.ts"
 import { ChangeCount, DiffFile, type LoadDiffFiles, type SelectedLineRange } from "./diff-lazy.tsx"
+import { Icon, type IconName } from "./icons.tsx"
 
 export { ChangeCount }
 
@@ -446,23 +447,21 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-// --- Small inline icons (clean geometric shapes matching ui.tsx) ---
+// --- Small inline icons from the shared forged icon set ---
 
-function SmallIcon({ kind }: { kind: "chev" | "folder" | "diamond" | "copy" | "check" | "up" | "down" | "close" }) {
-  const d =
-    kind === "chev" ? "M6 9l6 6 6-6"
-    : kind === "folder" ? "M3 6h6l2 2h10v10H3z"
-    : kind === "diamond" ? "M12 3l9 9-9 9-9-9z"
-    : kind === "copy" ? "M9 9h10v11H9z M5 15H4V4h11v1"
-    : kind === "check" ? "M5 12.5l4.5 4.5L19 7.5"
-    : kind === "up" ? "M6 15l6-6 6 6"
-    : kind === "down" ? "M6 9l6 6 6-6"
-    : "M6 6l12 12M18 6L6 18"
-  return (
-    <svg className="chg-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  )
+const SMALL_ICON_MAP: Record<"chev" | "folder" | "diamond" | "copy" | "check" | "up" | "down" | "close", IconName> = {
+  chev: "down",
+  folder: "folder",
+  diamond: "now",
+  copy: "copy",
+  check: "check",
+  up: "up",
+  down: "down",
+  close: "close",
+}
+
+function SmallIcon({ kind }: { kind: keyof typeof SMALL_ICON_MAP }) {
+  return <Icon name={SMALL_ICON_MAP[kind]} size={14} className="chg-icon" />
 }
 
 // --- Public ChangeCount is re-exported from ./diff-lazy.tsx ---

@@ -60,9 +60,10 @@ import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, us
 import { Markdown } from "../markdown.tsx"
 import { LimitModels } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
+import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
 import { questPath } from "../ui.tsx"
-import { busy, clock, go, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
+import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
 import { useGlide } from "./glide.ts"
@@ -699,26 +700,6 @@ function buildSummarySentence({
 }
 
 // ==========================================================================
-// 3. SMALL GEOMETRIC GLYPHS
-// ==========================================================================
-
-function SearchGlyph() {
-  return (
-    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M11 4a7 7 0 100 14 7 7 0 000-14z M20 20l-4.2-4.2" />
-    </svg>
-  )
-}
-
-function ChainGlyph() {
-  return (
-    <svg className="gk-icon" width={14} height={14} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M6 5h12v5H6z M12 10v4 M4 14h16v5H4z" />
-    </svg>
-  )
-}
-
-// ==========================================================================
 // 4. SUGGESTION ROW / CARD (Drop-in replacement for src/web/suggestion.tsx)
 // ==========================================================================
 
@@ -1094,6 +1075,10 @@ function CardActionRow({
 }) {
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useState("")
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const type = (t: string) => { draftRef.current = t; setDraft(t) }
   const mainAction = status.act?.what
 
   const hasModelPicker = can(q, "model") && !!q.wants && !over(q)
@@ -1108,18 +1093,21 @@ function CardActionRow({
   const showPause = canOrders && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = canOrders && can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
 
+  const voice = useQuestVoice(q, write, setWrite, changes, !!adds)
+
   const showMainHere = !!act && !hidePrimary
   const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
-  if (!hasAny && !write) return null
+  if (!hasAny && !write) return voice.offers
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const text = draft.trim()
-    if (text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
-      setDraft("")
+  const send = () => {
+    const text = draftRef.current.trim()
+    if (write && text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+      notifySent(voice.field, text)
+      type("")
       setWrite(undefined)
     }
   }
+  const submit = (e: FormEvent) => { e.preventDefault(); send() }
 
   return (
     <>
@@ -1192,12 +1180,13 @@ function CardActionRow({
       {write && (
         <form className="gb-inline-form" onSubmit={submit}>
           <textarea
+            ref={areaRef}
             name="text"
             rows={3}
             autoFocus
             maxLength={8000}
             value={draft}
-            onChange={e => setDraft(e.target.value)}
+            onChange={e => type(e.target.value)}
             aria-label={write === "change" ? "What to change" : "What to add"}
             placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
@@ -1211,6 +1200,7 @@ function CardActionRow({
               }
             }}
           />
+          <Dictation field={voice.field} target={voice.target} value={draft} onChange={type} textarea={areaRef} onSend={send} hideOffer />
           <div className="gb-actions">
             <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>
               Send
@@ -1221,6 +1211,7 @@ function CardActionRow({
           </div>
         </form>
       )}
+      {voice.offers}
     </>
   )
 }
@@ -1642,7 +1633,7 @@ const ChainPlate = memo(function ChainPlate({
         {bq && <QuestArt q={bq} size={28} />}
         <div className="gb-chain-main">
           <div className="gb-chain-title">
-            <ChainGlyph />
+            <Icon name="queue" size={14} />
             <span>
               <strong className="gk-num">{chain.quests.length}</strong> wait for Quest {chain.blockerN}
             </span>
@@ -2366,7 +2357,7 @@ export const QuestsView = memo(function QuestsView({
 
           <div className="gb-filter-inputs">
             <div className="gb-search-wrap">
-              <span className="gb-search-icon"><SearchGlyph /></span>
+              <span className="gb-search-icon"><Icon name="search" size={14} /></span>
               <input
                 ref={searchInputRef}
                 type="search"
