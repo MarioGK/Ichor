@@ -9,7 +9,17 @@ import type { Project, Quest, Settings, Tier, WaitCause } from "./types.ts"
 const MIN = 60_000, DAY = 86_400_000
 /** Without a word about when it ends: soon at first, then less often. */
 const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
-export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|(reached|exceeded|exhausted) (your |the )?.{0,30}quota|quota[ _-]?(reached|exceeded|exhausted)|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance (is )?(too low|exhausted)|out of (credits|quota)/i
+// Launch, retry and failed turns share this check. A local limit or a number
+// in a filename, line number or exit code says nothing about model capacity.
+export const LIMIT = new RegExp([
+  /(?:^|["':\n]\s*|\b(?:model|provider|api|your) )usage[ _-]limit[ _-](?:was )?(?:reached|exceeded|exhausted)\b/,
+  /\b(?:rate|session|weekly|daily|spending)[ _-]limit[ _-](?:was )?(?:reached|exceeded|exhausted|error)\b/,
+  /\b(?:hit|reached|exceeded) (?:your|the) (?:rate|usage|session|weekly|daily|spending) limit\b/,
+  /\b(?:individual|model|api|token|request|antigravity) quota (?:reached|exceeded|exhausted)\b/,
+  /\b(?:reached|exceeded|exhausted) your (?:antigravity |api |model |token |request )?quota\b/,
+  /\b(?:insufficient[ _-](?:credits?|balance|funds|quota)|credit balance (?:is )?(?:too low|exhausted)|out of credits)\b/,
+  /\b(?:429[ :_-]+(?:too many requests|monthly spending limit)|(?:provider|model) (?:returned )?(?:http )?429)\b/,
+].map(pattern => pattern.source).join("|"), "i")
 
 export const limited = new Map<string, number>()
 const modelKey = (m: string) => splitModel(m.trim()).key

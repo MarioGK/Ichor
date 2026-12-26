@@ -74,12 +74,17 @@ await scenario("DeepSeek routing waits for listed capacity and sends a spelling 
 
 await scenario("DeepSeek routing switches Astra only on a provider error, never on assistant text", async c => {
   const text = "Syntax error while writing the HTTP 429 regression test."
-  for (const limited of [false, true]) {
+  for (const [error, limited] of [
+    [undefined, false],
+    ["EFBIG: file size limit exceeded while writing build.log", false],
+    ["Syntax error at build.ts:429:1", false],
+    [{ code: 429, message: "Rate limit exceeded" }, true],
+  ] as const) {
     const p = c.project({ ...options, models: { ...defaultModels, party: astra, judge: astra },
       allowed: { party: [strong], judge: [strong] } })
     const start = c.turns.length
     c.agent(byRole({
-      builder: [{ status: "failed", text, ...(limited && { error: { code: 429, message: "Rate limit exceeded" } }) }, write],
+      builder: [{ status: "failed", text, error }, write],
       judge: passed,
     }))
     try {
@@ -87,7 +92,7 @@ await scenario("DeepSeek routing switches Astra only on a provider error, never 
       const done = await c.waitFor(q.id, x => x.state === "delivered")
       const expected = limited ? strong : astra
       const turns = c.turns.slice(start).map(t => t.model)
-      need(turns.join() === [astra, expected, expected].join(), JSON.stringify(turns))
+      need(turns.join() === [astra, expected, expected].join(), JSON.stringify({ error, turns }))
       need(models.atLimit(astra) === limited, "Only a provider error may mark Astra limited.")
       const task = c.tasks(q.id)[0]!
       need(task.tries === (limited ? 1 : 2) && (task.stands?.why === "limit") === limited, JSON.stringify(task))
