@@ -52,6 +52,16 @@ Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`)
 
 One truth for each thing: words, time left and "first try" from `glance.ts`; counts come from `src/web/counts.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
 
+## The map
+
+- From far away, the map shows only the citadel and the cities, never single quests.
+- One road leads from the citadel to each city; no lines between single quests in the world view.
+- Places never jump: cities keep stable slots in `src/web/atlas/cities.ts`.
+- Counts come only from `src/web/counts.ts`.
+- Gold is used only for what needs the owner.
+- Only what is running moves, and at most one thing moves in each city.
+- World map CSS rules live in `src/web/atlas/world-map.css` (same reduced-motion, hidden-pause and >= 12 px rules as `atlas.css`).
+
 ## Settings: how to add a tab or a setting
 
 1. A tab is one file in `src/web/settings/tabs/`. Copy a small one, such as `where.tsx`, and add its import and its place in `settings/tabs.ts`. Nothing else has to change.
