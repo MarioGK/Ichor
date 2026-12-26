@@ -219,19 +219,19 @@ async function gestures(input: Input) {
   for (const overSend of [false, true]) {
     const p = await input.down(mic)
     await input.speaking()
-    const move = (point: Point) => page.cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] })
-    await move({ x: p.x - 100, y: p.y })
+    const r = await input.box(send)
+    const end = overSend ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : { x: p.x - 100, y: p.y }
+    await page.cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] })
     await page.waitFor('!!document.querySelector(".say .dictation[data-sliding]")')
-    if (overSend) {
-      const r = await input.box(send)
-      // Stay beyond the 64 px cancel threshold even though Send is only one button away.
-      await move({ x: r.x + r.width - 4, y: r.y + r.height / 2 })
-    }
-    await input.up(p)
+    await input.up(end)
     await page.waitFor(`${state} === "idle" && !!document.querySelector(".say .voice-undo")?.getClientRects().length`)
     need(await page.eval(`${field}.value === "keep these words" && !document.querySelector(".say .tray li")`),
       "Cancelling changed the draft")
   }
+  await input.tap(".say .voice-undo button")
+  await input.draft()
+  need(await page.eval(`${field}.value.includes("keep these words")`), "Undo lost the written draft")
+  await input.removeFile()
   await input.write("")
   const p = await input.down(mic)
   await input.speaking()
