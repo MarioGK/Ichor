@@ -116,27 +116,28 @@ function writeRuntimeJson(t3Home: string, data: unknown, pretty = false) {
   writeFileSync(join(userDir, "server-runtime.json"), text)
 }
 
-function runBash(
+async function runBash(
   script: string,
   env: Record<string, string | undefined>,
   opts: { stdin?: string; cwd?: string } = {},
-): { code: number; out: string; err: string } {
+): Promise<{ code: number; out: string; err: string }> {
   const cleanEnv: Record<string, string> = {}
   for (const [k, v] of Object.entries(env)) {
     if (v !== undefined) cleanEnv[k] = v
   }
-  const p = Bun.spawnSync(["bash", "-c", script], {
+  const p = Bun.spawn(["bash", "-c", script], {
     cwd: opts.cwd ?? root,
     env: cleanEnv,
-    stdin: opts.stdin !== undefined ? new TextEncoder().encode(opts.stdin) : undefined,
+    stdin: opts.stdin !== undefined ? new TextEncoder().encode(opts.stdin) : "ignore",
     stdout: "pipe",
     stderr: "pipe",
   })
-  return {
-    code: p.exitCode ?? 1,
-    out: new TextDecoder().decode(p.stdout),
-    err: new TextDecoder().decode(p.stderr),
-  }
+  const [out, err, code] = await Promise.all([
+    new Response(p.stdout).text(),
+    new Response(p.stderr).text(),
+    p.exited,
+  ])
+  return { code, out, err }
 }
 
 const origByAgent = byAgent.run
@@ -172,7 +173,7 @@ try {
     writeFakeT3(expectedBin, { version: ver, mcpPort: liveServer.port })
 
     const beforeReqs = httpRequests.length
-    const res = runBash(
+    const res = await runBash(
       `set -euo pipefail
 ${agentRuntime}
 payload=$(cat)
@@ -201,7 +202,7 @@ printf 'HOME=%s\\nT3=%s\\nSTDIN=%s\\n' "$T3CODE_HOME" "$T3" "$payload"
     writeFakeT3(join(realT3, "runtime", "versions", ver, "t3"), { version: ver, mcpPort: liveServer.port })
 
     const relT3 = relative(root, realT3)
-    const res = runBash(
+    const res = await runBash(
       `${agentRuntime}
 printf '%s|%s\\n' "$T3CODE_HOME" "$T3"
 `,
@@ -219,7 +220,7 @@ printf '%s|%s\\n' "$T3CODE_HOME" "$T3"
   {
     const emptyHome = join(root, "case3-empty-home")
     mkdirSync(emptyHome, { recursive: true })
-    const res = runBash(`${agentRuntime}\necho SHOULD_NOT_RUN\n`, { PATH: basePath, HOME: emptyHome })
+    const res = await runBash(`${agentRuntime}\necho SHOULD_NOT_RUN\n`, { PATH: basePath, HOME: emptyHome })
     need(res.code === AGENT_RUNTIME_EXIT, `Case 3 expected exit ${AGENT_RUNTIME_EXIT}, got ${res.code} (out=${res.out} err=${res.err})`)
     need(res.err.includes(AGENT_RUNTIME_PREFIX), `Case 3 expected distinct infra prefix in stderr, got: ${res.err}`)
     need(!res.out.includes("SHOULD_NOT_RUN"), "Case 3 continued executing after runtime failure.")
@@ -231,7 +232,7 @@ printf '%s|%s\\n' "$T3CODE_HOME" "$T3"
     const t3Home = join(root, "case4-t3")
     writeRuntimeJson(t3Home, { serverVersion: ver, port: liveServer.port }, true)
     // No binary under runtime/versions/$ver/t3; staleBin comes before compatBin in PATH.
-    const res = runBash(
+    const res = await runBash(
       `${agentRuntime}
 printf '%s\\n' "$T3"
 `,
@@ -246,7 +247,7 @@ printf '%s\\n' "$T3"
   {
     const t3Home = join(root, "case5-t3")
     writeRuntimeJson(t3Home, { serverVersion: ver, port: liveServer.port }, true)
-    const res = runBash(`${agentRuntime}\necho NO\n`, { PATH: `${staleBin}:${basePath}`, HOME: root, T3CODE_HOME: t3Home })
+    const res = await runBash(`${agentRuntime}\necho NO\n`, { PATH: `${staleBin}:${basePath}`, HOME: root, T3CODE_HOME: t3Home })
     need(res.code === AGENT_RUNTIME_EXIT, `Case 5 (stale PATH only) expected exit ${AGENT_RUNTIME_EXIT}, got ${res.code}`)
     need(res.err.includes(AGENT_RUNTIME_PREFIX) && /compatible/i.test(res.err), `Case 5 expected incompatible error, got: ${res.err}`)
     console.log("ok   incompatible stale PATH fallback rejected")
@@ -256,7 +257,7 @@ printf '%s\\n' "$T3"
   {
     const t3Home = join(root, "case6-t3")
     writeRuntimeJson(t3Home, { serverVersion: ver, port: liveServer.port }, true)
-    const res = runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3Home })
+    const res = await runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3Home })
     need(res.code === AGENT_RUNTIME_EXIT, `Case 6 (missing binary) expected exit ${AGENT_RUNTIME_EXIT}, got ${res.code}`)
     need(res.err.includes(AGENT_RUNTIME_PREFIX) && /not found/i.test(res.err), `Case 6 expected missing binary infra error, got: ${res.err}`)
     console.log("ok   missing binary returns distinct infrastructure failure")
@@ -267,7 +268,7 @@ printf '%s\\n' "$T3"
     const t3Home = join(root, "case7-t3")
     writeRuntimeJson(t3Home, { serverVersion: ver, port: liveServer.port }, true)
     writeFakeT3(join(t3Home, "runtime", "versions", ver, "t3"), { version: ver, mcpPort: liveServer.port, executable: false })
-    const res = runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3Home })
+    const res = await runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3Home })
     need(res.code === AGENT_RUNTIME_EXIT, `Case 7 (non-executable binary) expected exit ${AGENT_RUNTIME_EXIT}, got ${res.code}`)
     need(res.err.includes(AGENT_RUNTIME_PREFIX), `Case 7 expected infra prefix, got: ${res.err}`)
     console.log("ok   non-executable runtime binary rejected")
@@ -278,7 +279,7 @@ printf '%s\\n' "$T3"
     const t3Home = join(root, "case8-t3")
     writeRuntimeJson(t3Home, { serverVersion: ver, host: "127.0.0.1", port: closedPort, token: FAKE_SECRET }, true)
     writeFakeT3(join(t3Home, "runtime", "versions", ver, "t3"), { version: ver, mcpPort: closedPort })
-    const res = runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3Home })
+    const res = await runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3Home })
     need(res.code === AGENT_RUNTIME_EXIT, `Case 8 (unreachable runtime) expected exit ${AGENT_RUNTIME_EXIT}, got ${res.code}`)
     need(res.err.includes(AGENT_RUNTIME_PREFIX) && /not reachable/i.test(res.err), `Case 8 expected unreachable error, got: ${res.err}`)
     need(!res.err.includes(FAKE_SECRET) && !res.out.includes(FAKE_SECRET), "Case 8 leaked secret on unreachable failure.")
@@ -289,12 +290,12 @@ printf '%s\\n' "$T3"
   {
     const t3BadVer = join(root, "case9-badver")
     writeRuntimeJson(t3BadVer, { serverVersion: "../escape", port: liveServer.port })
-    const r1 = runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3BadVer })
+    const r1 = await runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3BadVer })
     need(r1.code === AGENT_RUNTIME_EXIT && r1.err.includes(AGENT_RUNTIME_PREFIX), `Bad version expected infra failure, got code=${r1.code} err=${r1.err}`)
 
     const t3BadJson = join(root, "case9-badjson")
     writeRuntimeJson(t3BadJson, "{ not valid json")
-    const r2 = runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3BadJson })
+    const r2 = await runBash(`${agentRuntime}\necho NO\n`, { PATH: basePath, HOME: root, T3CODE_HOME: t3BadJson })
     need(r2.code === AGENT_RUNTIME_EXIT && r2.err.includes(AGENT_RUNTIME_PREFIX), `Malformed JSON expected infra failure, got code=${r2.code} err=${r2.err}`)
     console.log("ok   invalid serverVersion and malformed runtime JSON rejected")
   }
@@ -346,7 +347,7 @@ printf '%s\\n' "$T3"
     const cfg = hostEnvs.get(server.id)
     if (!cfg) return { ok: false, out: "", err: `Unknown simulated host ${server.id}` }
     if (cfg.customErr) return { ok: false, out: "", err: cfg.customErr }
-    const r = runBash(script, {
+    const r = await runBash(script, {
       ...env,
       PATH: cfg.path,
       HOME: cfg.home,
