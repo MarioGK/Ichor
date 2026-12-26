@@ -2,11 +2,11 @@
 .atlas-waits a {
   display: flex;
   min-height: 44px;
-  padding: 6px 12px;
+  padding: 6px var(--space-3);
   border: 1px solid var(--seam);
   background: var(--plate);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--size-3);
   line-height: 1.4;
   cursor: pointer;
 }

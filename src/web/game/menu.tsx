@@ -6,7 +6,7 @@
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
  * - Footer: Servers, Quota, Settings.
- * - Phone bottom bar: Gods, God, Quests (and Inbox when Quest 17 wires onOpenInbox) — at most 4.
+ * - The fifth phone slot goes to Inbox when wired, otherwise Teach for the owner.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
 import { useEffect, useMemo, useState } from "react"
@@ -23,7 +23,7 @@ import { useAllTasks, useLive, type State } from "../live.ts"
 import { projectSummary, useRailOrder } from "../order.ts"
 import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
-import { SigilFrame, Tag } from "./kit.tsx"
+import { Button, SigilFrame, Tag } from "./kit.tsx"
 import { SearchTrigger } from "./search.tsx"
 import { ArtIcon, godSigilNumber } from "./world.tsx"
 import "./menu.css"
@@ -183,7 +183,7 @@ export function Menu({
           <>
             <div className="mn-sec-head">
               <h2>Gods</h2>
-              <span className="gk-num" style={{ fontSize: 11, color: "var(--dim)" }}>{orderedProjects.length}</span>
+              <span className="gk-num" style={{ fontSize: "var(--size-1)", color: "var(--dim)" }}>{orderedProjects.length}</span>
             </div>
             <ul className="mn-list" data-list="gods">
               {orderedProjects.map((p, i) => {
@@ -378,10 +378,15 @@ export function Menu({
           </button>
         )}
 
+        {owner && (
+          <Button className="mn-teach" feelKind="switch" icon={<ArtIcon name="tune" size={17} tone={tone} />}
+            aria-current={route.at === "settings" && route.id === "teach" ? "page" : undefined}
+            onClick={() => nav("settings/teach")}>Teach models</Button>
+        )}
         <button
           type="button"
           className="mn-foot-btn"
-          aria-current={route.at === "settings" ? "page" : undefined}
+          aria-current={route.at === "settings" && route.id !== "teach" ? "page" : undefined}
           onClick={() => {
             feel("switch")
             nav("settings")
@@ -450,14 +455,16 @@ export function PhoneBar({
     [project?.god, project?.memberGod].some(run => run && !run.ended)
 
   const base = `w/${id}`
-  const cols = 4 + (onOpenInbox ? 1 : 0)
+  const showTeach = isOwner(live.me) && !onOpenInbox
+  const teaching = showTeach && route.at === "settings" && route.id === "teach"
+  const cols = onOpenInbox || showTeach ? 5 : 4
 
   return (
     <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
       <button
         type="button"
         className="mn-ptab"
-        aria-current={view === "menu" || view === "page" ? "page" : undefined}
+        aria-current={view === "menu" || (view === "page" && !teaching) ? "page" : undefined}
         onClick={() => { feel("switch"); nav("menu") }}
       >
         <ArtIcon name="citadel" size={18} tone={tone} />
@@ -512,6 +519,13 @@ export function PhoneBar({
         ) : null}
       </button>
 
+      {showTeach && (
+        <button type="button" className="mn-ptab" aria-label="Teach models" aria-current={teaching ? "page" : undefined}
+          onClick={() => { feel("switch"); nav("settings/teach") }}>
+          <ArtIcon name="tune" size={18} tone={tone} />
+          <span className="mn-ptab-label">Teach</span>
+        </button>
+      )}
       {onOpenInbox && (
         <button
           type="button"

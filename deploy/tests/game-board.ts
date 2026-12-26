@@ -873,7 +873,10 @@ try {
         }
         const smallTargets = [];
         if (${mobile}) {
-          for (const el of document.querySelectorAll(".gb-search, .gb-select, .gb-done-toggle, .gb-row [data-main-button]")) {
+          const filters = document.querySelector(".gb-state-tabs");
+          const done = filters?.querySelector('[data-group="done"]');
+          if (!done || filters.scrollWidth > filters.clientWidth + 1) overflow.push("Done filter needs sideways scrolling");
+          for (const el of document.querySelectorAll(".gb-search, .gb-select, .gb-ftab, .gb-done-toggle, .gb-row [data-main-button]")) {
             const r = el.getBoundingClientRect();
             if (r.width > 0 && r.height > 0 && r.height < 43.5) smallTargets.push(el.className + ":" + Math.round(r.height));
           }

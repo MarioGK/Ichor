@@ -869,7 +869,7 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
               </button>
             </div>
           ) : (
-            <span style={{ fontSize: 12, color: "var(--dim)" }}>
+            <span style={{ fontSize: "var(--size-1)", color: "var(--dim)" }}>
               All Gods, heroes, settings &amp; moves
             </span>
           )}
