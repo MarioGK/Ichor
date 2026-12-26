@@ -276,7 +276,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     "| --- | ---: | ---: | ---: | --- | --- |",
     "| First paint | 412 ms | 380 ms | -7.8% | north-primary-eu | Cached stylesheets and compact shell |",
     `| Bundle weight | 118 KB | 121 KB | +2.5% | south-secondary-us | ${longUnbroken.slice(0, 42)} |`,
-    "| Search latency | 18 ms | 14 ms | -22.2% | north-primary-eu | Indexed quests, tasks and tavern |",
+    "| Search latency | 18 ms | 14 ms | -22.2% | north-primary-eu | Indexed quests, tasks and notes |",
   ].join("\n")
 
   const muchGodStarted = min(18)
@@ -653,16 +653,17 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     } satisfies Message)
   }
 
-  // Tavern entries (110 entries, with markdown, long tokens, quest refs)
+  // Notes (110 entries: 80 on working_tasks, 25 without a quest, 5 with a deleted quest; asking stays without notes)
   for (let i = 0; i < 110; i++) {
     const kind = i % 4 === 0 ? "leader" : i % 4 === 1 ? "you" : i % 4 === 2 ? "god" : "ichor"
-    const text = i === 108
-      ? `Long token in tavern: ${longUnbroken}\n\n${wideCode}`
-      : `Tavern note ${i}: keeping phone layouts crisp across 360px and 390px widths.`
+    const text = i === 78 || i === 108
+      ? `Long token in note: ${longUnbroken}\n\n${wideCode}`
+      : `Note ${i}: keeping phone layouts crisp across 360px and 390px widths.`
+    const quest = i < 80 ? byKey.working_tasks!.id : i >= 105 ? "q-missing-old" : undefined
     put("tavern", {
       id: `tv-${String(i).padStart(3, "0")}`,
       project: "lantern",
-      ...(i % 7 === 0 ? { quest: byKey.working_tasks!.id } : {}),
+      ...(quest ? { quest } : {}),
       from: kind === "leader" ? "lead-sable" : kind === "you" ? "owner" : kind,
       kind,
       text,
