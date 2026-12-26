@@ -4,9 +4,15 @@
  * validates comparison provenance before cache reuse, clones cached runs without mutation,
  * and exposes separately labelled sanitized old and new logs in `proofText` and `formatProofs`.
  */
-import { read } from "./media.ts"
 import { hide } from "./secret.ts"
-import type { Proof, ProofCache, ProofFile, ProofRun } from "./types.ts"
+import type { Proof, ProofCache, ProofFile, ProofRun, Prove } from "./types.ts"
+
+export type MediaReader = (id: string) => Promise<{ bytes: Uint8Array } | undefined>
+
+function clampMinutes(minutes?: number): number {
+  if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0) return 5
+  return Math.min(30, minutes)
+}
 
 const INFRA_EXIT_REASONS: Readonly<Record<number, string>> = {
   124: "timed out (exit 124)",
@@ -50,6 +56,36 @@ export function isInconclusiveRun(run: ProofRun, expected = 0): boolean {
     if (run.last && INFRA_LAST.test(run.last)) return true
   }
   return false
+}
+
+/** Pure verdict for a proof run (and optional run on the code from before). */
+export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state: "ok" | "bad"; why?: string } {
+  const expected = what.exit ?? 0
+  const mins = clampMinutes(what.minutes)
+  if (now.error) {
+    return { state: "bad", why: hide(now.error) }
+  }
+  if (now.late || now.code === null) {
+    return { state: "bad", why: `Stopped after ${mins} ${mins === 1 ? "minute" : "minutes"} (time limit).` }
+  }
+  if (now.code !== expected) {
+    return { state: "bad", why: `Exited with ${now.code}, expected ${expected}.` }
+  }
+  if (what.before) {
+    if (!before) return { state: "bad", why: "It did not run on the code from before." }
+    const badBefore = inconclusiveBeforeReason(before, mins, expected)
+    if (badBefore) return { state: "bad", why: badBefore }
+    if (before.code === expected) {
+      return { state: "bad", why: "It also passes on the code from before, so it proves nothing." }
+    }
+  } else if (before) {
+    const badBefore = inconclusiveBeforeReason(before, mins, expected)
+    if (badBefore) return { state: "bad", why: badBefore }
+    if (before.code === expected) {
+      return { state: "bad", why: "It also passes on the code from before, so it proves nothing." }
+    }
+  }
+  return { state: "ok" }
 }
 
 /** True when `actual` copied file manifest exactly matches `expected` paths and blob IDs. */
@@ -206,11 +242,11 @@ function clipList(items: readonly string[], maxLen: number): string {
 }
 
 /** Reads the stored output body for a ProofRun (stripping the 2-line storage header), falling back to `last`/`error`, sanitized via `hide()`. */
-export async function readRunBody(run: ProofRun | undefined): Promise<string> {
+export async function readRunBody(run: ProofRun | undefined, readMedia?: MediaReader): Promise<string> {
   if (!run) return ""
   let body = ""
-  if (run.out) {
-    const got = await read(run.out).catch(() => undefined)
+  if (run.out && readMedia) {
+    const got = await readMedia(run.out).catch(() => undefined)
     if (got) {
       const full = new TextDecoder("utf-8", { fatal: false }).decode(got.bytes)
       const sep = full.indexOf("\n\n")
@@ -263,7 +299,7 @@ function formatDualLogs(beforeBody: string, nowBody: string, avail: number): str
 }
 
 /** Formats command, exit codes, comparison provenance and separately labelled sanitized old/new logs for sending back to an agent. */
-export async function formatProofText(proof: Proof, most = 3_000): Promise<string> {
+export async function formatProofText(proof: Proof, most = 3_000, readMedia?: MediaReader): Promise<string> {
   const limit = Math.max(0, Math.floor(most))
   if (!limit) return ""
   const lines: string[] = []
@@ -290,13 +326,13 @@ export async function formatProofText(proof: Proof, most = 3_000): Promise<strin
   if (avail <= 0) return head
 
   if (proof.now && proof.before) {
-    const [beforeBody, nowBody] = await Promise.all([readRunBody(proof.before), readRunBody(proof.now)])
+    const [beforeBody, nowBody] = await Promise.all([readRunBody(proof.before, readMedia), readRunBody(proof.now, readMedia)])
     if (!beforeBody && !nowBody) return head
     return `${head}\n${formatDualLogs(beforeBody, nowBody, avail)}`.slice(0, limit)
   }
 
   if (proof.before) {
-    const beforeBody = await readRunBody(proof.before)
+    const beforeBody = await readRunBody(proof.before, readMedia)
     if (!beforeBody) return head
     const prefix = "Old log:\n"
     if (avail <= prefix.length) return head
@@ -304,7 +340,7 @@ export async function formatProofText(proof: Proof, most = 3_000): Promise<strin
   }
 
   if (proof.now) {
-    const nowBody = await readRunBody(proof.now)
+    const nowBody = await readRunBody(proof.now, readMedia)
     if (!nowBody) return head
     return `${head}\n${excerptBody(nowBody, avail)}`.slice(0, limit)
   }
@@ -336,7 +372,7 @@ function compactDiagnosisLine(pr: Proof, maxLen: number): string {
 }
 
 /** Formats proofs made by Ichor for the Judge or helper check (at most `maxEach` chars per proof), exposing both old and new logs with provenance. */
-export async function formatProofsList(proofs?: readonly Proof[], maxEach = 600): Promise<string> {
+export async function formatProofsList(proofs?: readonly Proof[], maxEach = 600, readMedia?: MediaReader): Promise<string> {
   if (!proofs?.length) return ""
   const blocks = await Promise.all(proofs.map(async pr => {
     const limit = Math.max(40, Math.floor(maxEach))
@@ -364,19 +400,19 @@ export async function formatProofsList(proofs?: readonly Proof[], maxEach = 600)
       if (avail <= 4) return head
 
       if (pr.now && pr.before) {
-        const [beforeBody, nowBody] = await Promise.all([readRunBody(pr.before), readRunBody(pr.now)])
+        const [beforeBody, nowBody] = await Promise.all([readRunBody(pr.before, readMedia), readRunBody(pr.now, readMedia)])
         if (!beforeBody && !nowBody) return head
         return `${head}\n${formatDualLogs(beforeBody, nowBody, avail)}`.slice(0, limit)
       }
       if (pr.before) {
-        const beforeBody = await readRunBody(pr.before)
+        const beforeBody = await readRunBody(pr.before, readMedia)
         if (!beforeBody) return head
         const prefix = "Old log:\n"
         if (avail <= prefix.length) return head
         return `${head}\n${prefix}${excerptBody(beforeBody, avail - prefix.length)}`.slice(0, limit)
       }
       if (pr.now) {
-        const nowBody = await readRunBody(pr.now)
+        const nowBody = await readRunBody(pr.now, readMedia)
         if (!nowBody) return head
         return `${head}\n${excerptBody(nowBody, avail)}`.slice(0, limit)
       }

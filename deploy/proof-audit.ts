@@ -8,7 +8,7 @@
  * and planProveAll, and separately labelled sanitized old/new logs. Never writes to store or
  * media, never exposes private logs to guests, and never prints raw secrets.
  */
-import { read } from "../src/media.ts"
+import { loadReadOnlySnapshot, type AuditSnapshot } from "./proof-audit-store.ts"
 import { collectQuestProofs, OLD_MAIN, planProveAll, proveKey } from "../src/proof-comparison.ts"
 import {
   formatCacheSource,
@@ -16,11 +16,10 @@ import {
   hasBeforeProvenance,
   inconclusiveBeforeReason,
   isInconclusiveRun,
+  verdict,
 } from "../src/proof-evidence.ts"
 import { proofLine } from "../src/proven.ts"
-import { verdict } from "../src/proving.ts"
 import { hide } from "../src/secret.ts"
-import { all, get, openStore, terrascale } from "../src/store.ts"
 import type { Project, Proof, ProofCache, ProofRun, Prove, Quest, Task } from "../src/types.ts"
 
 export type AuditedRun = {
@@ -180,15 +179,19 @@ function auditRun(run: ProofRun, side: "now" | "before", expectedExit = 0, minut
   }
 }
 
-async function readAuditedLog(run: ProofRun | undefined, maxChars = 4_000): Promise<AuditedLog | undefined> {
+async function readAuditedLog(
+  run: ProofRun | undefined,
+  readMediaBytes: AuditSnapshot["readMediaBytes"],
+  maxChars = 4_000,
+): Promise<AuditedLog | undefined> {
   if (!run) return undefined
   if (run.out) {
-    const got = await read(run.out).catch(() => undefined)
-    if (!got) {
+    const bytes = await readMediaBytes(run.out).catch(() => undefined)
+    if (!bytes) {
       const fallback = hide(run.last || run.error || "").trim()
       return { mediaId: run.out, missing: true, text: fallback }
     }
-    const full = new TextDecoder("utf-8", { fatal: false }).decode(got.bytes)
+    const full = new TextDecoder("utf-8", { fatal: false }).decode(bytes)
     const sep = full.indexOf("\n\n")
     const body = hide(sep >= 0 ? full.slice(sep + 2) : full).trimEnd()
     return {
@@ -201,10 +204,14 @@ async function readAuditedLog(run: ProofRun | undefined, maxChars = 4_000): Prom
 }
 
 /** Finds one quest explicitly by ID or number (requiring `--project` if a quest number matches multiple workspaces). */
-export function selectQuest(questRef: string, projectRef?: string): { quest: Quest; project?: Project } {
+export function selectQuest(
+  questRef: string,
+  projectRef: string | undefined,
+  snapshot: Pick<AuditSnapshot, "projects" | "quests">,
+): { quest: Quest; project?: Project } {
   const ref = questRef.trim()
   if (!ref) throw new Error("Quest ID or number is required.")
-  const projects = all("project")
+  const projects = [...snapshot.projects.values()]
   const matchProject = (p: Project) =>
     !projectRef
     || p.id === projectRef
@@ -215,9 +222,9 @@ export function selectQuest(questRef: string, projectRef?: string): { quest: Que
     throw new Error(`Project "${hide(projectRef)}" was not found.`)
   }
 
-  const direct = get("quest", ref)
+  const direct = snapshot.quests.get(ref)
   if (direct && (!allowedProjects || allowedProjects.has(direct.project))) {
-    return { quest: direct, project: get("project", direct.project) }
+    return { quest: direct, project: snapshot.projects.get(direct.project) }
   }
 
   const numMatch = /^[Qq#]?(\d+)$/.exec(ref)
@@ -225,16 +232,16 @@ export function selectQuest(questRef: string, projectRef?: string): { quest: Que
     throw new Error(`Quest "${hide(ref)}" was not found.`)
   }
   const n = Number(numMatch[1])
-  const hits = all("quest").filter(q => q.n === n && (!allowedProjects || allowedProjects.has(q.project)))
+  const hits = [...snapshot.quests.values()].filter(q => q.n === n && (!allowedProjects || allowedProjects.has(q.project)))
   if (!hits.length) {
     throw new Error(`Quest ${n} was not found${projectRef ? ` in project "${hide(projectRef)}"` : ""}.`)
   }
   if (hits.length > 1) {
-    const names = hits.map(q => `${get("project", q.project)?.name ?? q.project} (${q.id})`).join(", ")
+    const names = hits.map(q => `${snapshot.projects.get(q.project)?.name ?? q.project} (${q.id})`).join(", ")
     throw new Error(`Quest ${n} exists in multiple projects (${names}); pass --project to select one.`)
   }
   const quest = hits[0]!
-  return { quest, project: get("project", quest.project) }
+  return { quest, project: snapshot.projects.get(quest.project) }
 }
 
 export function normalizeProofId(raw: string): string {
@@ -250,10 +257,13 @@ export async function auditQuestProof(opts: {
   project?: string
   guest?: boolean
   maxLogChars?: number
+  snapshot?: AuditSnapshot
 }): Promise<ProofAuditReport | GuestAuditReport> {
   const proofId = normalizeProofId(opts.proofId)
-  const { quest, project } = selectQuest(opts.quest, opts.project)
-  const tasks = all("task").filter(t => t.quest === quest.id).sort((a, b) => a.n - b.n)
+  const snapshot = opts.snapshot ?? await loadReadOnlySnapshot()
+  const { quest, project } = selectQuest(opts.quest, opts.project, snapshot)
+  const allTasks = [...snapshot.tasks.values()]
+  const tasks = allTasks.filter(t => t.quest === quest.id).sort((a, b) => a.n - b.n)
 
   if (opts.guest) {
     return {
@@ -351,8 +361,8 @@ export async function auditQuestProof(opts: {
     noteKey(pr.now)
     noteKey(pr.before)
     const [oldLog, newLog] = await Promise.all([
-      readAuditedLog(pr.before, maxLogChars),
-      readAuditedLog(pr.now, maxLogChars),
+      readAuditedLog(pr.before, snapshot.readMediaBytes, maxLogChars),
+      readAuditedLog(pr.now, snapshot.readMediaBytes, maxLogChars),
     ])
     const v = pr.now ? verdict(pr.what, pr.now, pr.before) : undefined
     return {
@@ -373,7 +383,7 @@ export async function auditQuestProof(opts: {
 
   const cacheMatches: CacheMatch[] = []
   if (keysToTrace.size) {
-    const projectQuests = all("quest").filter(q => q.project === quest.project)
+    const projectQuests = [...snapshot.quests.values()].filter(q => q.project === quest.project)
     const projectQuestIds = new Set(projectQuests.map(q => q.id))
     const check = (where: string, pr: Proof) => {
       for (const side of ["now", "before"] as const) {
@@ -397,7 +407,7 @@ export async function auditQuestProof(opts: {
     for (const q of projectQuests) {
       for (const pr of q.proofs ?? []) check(`quest:${q.id}:${pr.id}`, pr)
     }
-    for (const t of all("task")) {
+    for (const t of allTasks) {
       if (!projectQuestIds.has(t.quest)) continue
       for (const pr of t.proofs ?? []) check(`task:${t.id}:${pr.id}`, pr)
     }
@@ -571,7 +581,6 @@ export function parseAuditArgs(argv: readonly string[]): {
 if (import.meta.main) {
   try {
     const args = parseAuditArgs(process.argv.slice(2))
-    if (terrascale) await openStore()
     const report = await auditQuestProof(args)
     if (args.json) {
       console.log(hide(JSON.stringify(report, null, 2)))

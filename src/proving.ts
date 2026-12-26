@@ -8,7 +8,7 @@ import {
   failedLines,
   formatProofsList,
   formatProofText,
-  inconclusiveBeforeReason,
+  verdict,
 } from "./proof-evidence.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
@@ -18,7 +18,7 @@ import { all, get } from "./store.ts"
 import type { Project, Proof, ProofFile, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
 export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, planProveAll, proveKey, startFirst, type QuestProofPlan } from "./proof-comparison.ts"
-export { failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun } from "./proof-evidence.ts"
+export { failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun, verdict } from "./proof-evidence.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
 const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
@@ -928,36 +928,6 @@ function nowFailed(what: Prove, now: ProofRun): boolean {
   return !!now.error || !!now.late || now.code === null || now.code !== expected
 }
 
-/** Pure verdict for a proof run (and optional run on the code from before). */
-export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state: "ok" | "bad"; why?: string } {
-  const expected = what.exit ?? 0
-  const mins = clampMinutes(what.minutes)
-  if (now.error) {
-    return { state: "bad", why: hide(now.error) }
-  }
-  if (now.late || now.code === null) {
-    return { state: "bad", why: `Stopped after ${mins} ${mins === 1 ? "minute" : "minutes"} (time limit).` }
-  }
-  if (now.code !== expected) {
-    return { state: "bad", why: `Exited with ${now.code}, expected ${expected}.` }
-  }
-  if (what.before) {
-    if (!before) return { state: "bad", why: "It did not run on the code from before." }
-    const badBefore = inconclusiveBeforeReason(before, mins, expected)
-    if (badBefore) return { state: "bad", why: badBefore }
-    if (before.code === expected) {
-      return { state: "bad", why: "It also passes on the code from before, so it proves nothing." }
-    }
-  } else if (before) {
-    const badBefore = inconclusiveBeforeReason(before, mins, expected)
-    if (badBefore) return { state: "bad", why: badBefore }
-    if (before.code === expected) {
-      return { state: "bad", why: "It also passes on the code from before, so it proves nothing." }
-    }
-  }
-  return { state: "ok" }
-}
-
 export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
   // It takes seconds and somebody waits for it, so it goes where the least is going on, rented or not.
   const part = (s: Server) => (s.load?.load1 ?? 0) / Math.max(1, s.load?.cores ?? 1)
@@ -1408,7 +1378,7 @@ export async function prove(
 }
 
 /** Formats command, exit code, provenance and separately labelled sanitized old/new output for sending back to an agent. */
-export const proofText = formatProofText
+export const proofText = (proof: Proof, most = 3_000) => formatProofText(proof, most, read)
 
 // --- Parsing, validation, merging and prompt formatting of proofs ---
 
@@ -1577,4 +1547,4 @@ export function formatProveList(wants?: readonly Prove[]): string {
 }
 
 /** Formats proofs made by Ichor for the Judge or helper check (at most `maxEach` chars per proof). */
-export const formatProofs = formatProofsList
+export const formatProofs = (proofs?: readonly Proof[], maxEach = 600) => formatProofsList(proofs, maxEach, read)
