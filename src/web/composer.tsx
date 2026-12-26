@@ -396,6 +396,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   }
   sends.set(chat, submit)
   const send = () => {
+    field.current?.focus({ preventScroll: true })
     if (sendWhenSpoken(chat)) return
     submit()
   }

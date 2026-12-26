@@ -282,7 +282,7 @@ async function sends(page: Page, db: Database) {
       need(await page.eval(focused) === focus, "Wrong initial focus for " + text)
       await input.tap(send)
       await delivered(text, false)
-      need(await page.eval(focused) === focus, "Send changed field focus for " + text)
+      need(await page.eval(focused), "Send left the empty field unfocused for " + text)
     }
   }
 
@@ -303,8 +303,10 @@ async function sends(page: Page, db: Database) {
         await input.tap(".say .voice-stop")
         await page.waitFor(`${state} === "ending"`)
       }
+      if (slow) await page.eval(`${field}.blur()`)
       await input.tap(send)
       if (slow) {
+        await page.waitFor(focused, { label: "field focused while speech is pending", timeout: 1500 })
         const end = Date.now() + 5000
         while (requests === before && Date.now() < end) await Bun.sleep(40)
         need(requests > before, "No speech request after Stop or Send")
@@ -317,6 +319,7 @@ async function sends(page: Page, db: Database) {
       gate = undefined
     }
     await delivered(text, true)
+    need(await page.eval(focused), "Voice Send left the empty field unfocused for " + mode)
     need(requests > before, "The microphone never reached the speech service for " + mode)
   }
   return unchanged
