@@ -375,34 +375,79 @@ const genericWait: Record<"posted" | "planning" | "working" | "judging" | "short
   pushing: "Waiting to add the finished work to the project.",
 }
 
-function behindSentence(nums: number[] | undefined, stuckNums?: number[]): string | undefined {
+function behindSentence(nums: number[] | undefined, stuckNums?: number[], stoppedNums?: number[]): string | undefined {
   const unique = [...new Set(nums ?? [])].filter(n => Number.isFinite(n))
   if (!unique.length) return undefined
-  const stuckSet = new Set((stuckNums ?? []).filter(n => unique.includes(n)))
+  const stoppedSet = new Set((stoppedNums ?? []).filter(n => unique.includes(n)))
+  const stuckSet = new Set((stuckNums ?? []).filter(n => unique.includes(n) && !stoppedSet.has(n)))
+  const stopped = unique.filter(n => stoppedSet.has(n))
   const stuck = unique.filter(n => stuckSet.has(n))
   // Keep under 115 chars so line(say) stays under 160 chars together with `next`.
   const budget = 115
   let text: string
   if (unique.length === 1) {
     const n = unique[0]!
-    text = stuck.length ? `Comes after quest ${n}, which is stuck.` : `Comes after quest ${n}.`
+    text = stopped.length
+      ? `Comes after quest ${n}, which was stopped.`
+      : stuck.length
+        ? `Comes after quest ${n}, which is stuck.`
+        : `Comes after quest ${n}.`
   } else {
     const base = `Comes after quests ${joinList(unique.map(String))}`
-    if (!stuck.length) text = `${base}.`
-    else if (stuck.length === unique.length) text = `${base}, which are stuck.`
-    else if (stuck.length === 1) text = `${base} (quest ${stuck[0]} is stuck).`
-    else text = `${base} (quests ${joinList(stuck.map(String))} are stuck).`
+    if (!stopped.length && !stuck.length) {
+      text = `${base}.`
+    } else if (!stopped.length) {
+      if (stuck.length === unique.length) text = `${base}, which are stuck.`
+      else if (stuck.length === 1) text = `${base} (quest ${stuck[0]} is stuck).`
+      else text = `${base} (quests ${joinList(stuck.map(String))} are stuck).`
+    } else if (!stuck.length) {
+      if (stopped.length === unique.length) text = `${base}, which were stopped.`
+      else if (stopped.length === 1) text = `${base} (quest ${stopped[0]} was stopped).`
+      else text = `${base} (quests ${joinList(stopped.map(String))} were stopped).`
+    } else {
+      const stoppedPart = stopped.length === 1
+        ? `quest ${stopped[0]} was stopped`
+        : `quests ${joinList(stopped.map(String))} were stopped`
+      const stuckPart = stuck.length === 1
+        ? `quest ${stuck[0]} is stuck`
+        : `quests ${joinList(stuck.map(String))} are stuck`
+      text = `${base} (${stoppedPart}; ${stuckPart}).`
+    }
   }
   if (text.length <= budget) return text
+  if (stopped.length && stuck.length) {
+    return clip(`Comes after ${unique.length} earlier quests (${stopped.length} stopped, ${stuck.length} stuck).`, budget)
+  }
+  if (stopped.length) {
+    return clip(`Comes after ${unique.length} earlier quests (${stopped.length} stopped).`, budget)
+  }
   return stuck.length
     ? clip(`Comes after ${unique.length} earlier quests (${stuck.length} stuck).`, budget)
     : clip(`Comes after ${unique.length} earlier quests.`, budget)
 }
 
-function behindYou(q: Pick<Quest, "behind" | "behindStuck">, opts: SayOpts): string {
+function behindYou(q: Pick<Quest, "behind" | "behindStuck" | "behindStopped">, opts: SayOpts): string {
   const unique = [...new Set(q.behind ?? [])].filter(n => Number.isFinite(n))
-  const stuck = [...new Set(q.behindStuck ?? [])].filter(n => unique.includes(n))
-  if (!stuck.length) return "You have nothing to do, or press Start anyway."
+  const stopped = [...new Set(q.behindStopped ?? [])].filter(n => unique.includes(n))
+  const stuck = [...new Set(q.behindStuck ?? [])].filter(n => unique.includes(n) && !stopped.includes(n))
+  if (!stopped.length && !stuck.length) return "You have nothing to do, or press Start anyway."
+  if (stopped.length && !stuck.length) {
+    if (stopped.length === 1) return `Start quest ${stopped[0]} again, or press Start anyway.`
+    const plain = `Start quests ${joinList(stopped.map(String))} again, or press Start anyway.`
+    if (plain.length <= MAX_SENTENCE) return plain
+    return clip("Start the stopped quests again, or press Start anyway.", MAX_SENTENCE)
+  }
+  if (stopped.length && stuck.length) {
+    const stoppedPart = stopped.length === 1
+      ? `Start quest ${stopped[0]} again`
+      : `Start quests ${joinList(stopped.map(String))} again`
+    const stuckPart = stuck.length === 1
+      ? `help quest ${stuck[0]} on`
+      : `help quests ${joinList(stuck.map(String))} on`
+    const full = `${stoppedPart}, ${stuckPart}, or press Start anyway.`
+    if (full.length <= MAX_SENTENCE) return full
+    return clip("Start the stopped quests again, help the stuck ones on, or press Start anyway.", MAX_SENTENCE)
+  }
   const suffix = " on, or press Start anyway."
   if (stuck.length === 1) {
     const n = stuck[0]!
@@ -600,7 +645,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     const now = w.open
-      ? (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined) ?? (w.cause ? waitByCause[w.cause].posted : genericWait.posted)
+      ? (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck, q.behindStopped) : undefined) ?? (w.cause ? waitByCause[w.cause].posted : genericWait.posted)
       : "Waiting for a Leader to pick up this quest."
     return {
       now,
@@ -644,18 +689,19 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     if (!q.anyway && q.behind?.length) {
+      const hasStopped = (q.behindStopped ?? []).some(n => q.behind!.includes(n))
       return {
-        now: behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest before planning.",
+        now: behindSentence(q.behind, q.behindStuck, q.behindStopped) ?? "Waiting for another quest before planning.",
         next: "Then a Leader will plan the work.",
         you: behindYou(q, opts),
-        needs: false,
-        group: "wait",
+        needs: hasStopped,
+        group: hasStopped ? "you" : "wait",
         act: { what: "anyway", label: "Start anyway" },
       }
     }
     const w = openWait(q)
     if (w.open) {
-      const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
+      const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck, q.behindStopped) : undefined)
         ?? (w.cause ? waitByCause[w.cause].planning : genericWait.planning)
       return {
         now,
@@ -695,12 +741,13 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   working: (q, qTasks, opts) => {
     const next = q.small ? SMALL_NEXT : "Then the Angel tries the whole."
     if (!q.anyway && q.behind?.length) {
+      const hasStopped = (q.behindStopped ?? []).some(n => q.behind!.includes(n))
       return {
-        now: behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest to finish first.",
+        now: behindSentence(q.behind, q.behindStuck, q.behindStopped) ?? "Waiting for another quest to finish first.",
         next: q.small ? SMALL_NEXT : "Then the team starts building.",
         you: behindYou(q, opts),
-        needs: false,
-        group: "wait",
+        needs: hasStopped,
+        group: hasStopped ? "you" : "wait",
         act: { what: "anyway", label: "Start anyway" },
       }
     }
@@ -716,7 +763,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     if (!running.length) {
       const w = openWait(q)
       if (w.open) {
-        const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
+        const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck, q.behindStopped) : undefined)
           ?? (w.cause === "room" && plainRoom(q.why) ? q.why : undefined)
           ?? (w.cause ? waitByCause[w.cause].working : genericWait.working)
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }

@@ -1857,6 +1857,19 @@ function allYou(
       ],
     }
   }
+  if ((q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length && (q.behindStopped ?? []).some(n => q.behind!.includes(n))) {
+    const stopped = [...new Set(q.behindStopped!)].filter(n => q.behind!.includes(n))
+    const text = stopped.length === 1
+      ? `Quest ${stopped[0]} was stopped. Start it again, or start this one anyway.`
+      : "An earlier quest was stopped. Start it again, or start this one anyway."
+    return {
+      text,
+      moves: [
+        { id: "anyway", say: "Start anyway", tip: "Start this quest without waiting for the stopped one.", main: true },
+        { id: "stop", say: "Stop", tip: "Close this quest without starting it.", asksFirst: true },
+      ],
+    }
+  }
 
   return undefined
 }
