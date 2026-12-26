@@ -32,27 +32,13 @@ import { size } from "../settings-shots.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
 const OLD_ROUTING = "Use Neon for benchmarks, Astra for UI pages, and Opus for tricky engine work."
-const RULE_TEXT = "UI and pages"
+const EXPECTED_RULE_TEXT = "Your rule: Astra for UI and pages"
 
 let passed = 0
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
   passed++
 }
-
-const stripHtml = (html: string) => html
-  .replace(/<[^>]+>/g, " ")
-  .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-  .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
-  .replace(/&nbsp;/g, " ")
-  .replace(/&rarr;/g, "→")
-  .replace(/&quot;/g, '"')
-  .replace(/&apos;/g, "'")
-  .replace(/&lt;/g, "<")
-  .replace(/&gt;/g, ">")
-  .replace(/&amp;/g, "&")
-  .replace(/\s+/g, " ")
-  .trim()
 
 const emptyCatalog: ModelsHook = {
   list: undefined,
@@ -152,76 +138,8 @@ const modelsTabHtml = renderToStaticMarkup(createElement(ModelSettings, { p: bas
 need(modelsTabHtml.includes(expectedHref), "ModelSettings must hold TeachLink.")
 need(!modelsTabHtml.includes("Put in the example"), "ModelSettings must no longer render Put in the example.")
 
-// Build a task fixture that triggers TaskRule regardless of the exact field name chosen on Task.
-const BASE_TASK_KEYS = new Set([
-  "id", "quest", "n", "title", "plain", "brief", "role", "model", "done_means", "prove", "proofs",
-  "base", "files", "after", "held", "state", "run", "check", "checked", "notes", "tries", "tried",
-  "commit", "result", "summary", "suggests", "why",
-])
-
-function buildRuledTask(base: Task): { task: Task; html: string; text: string } {
-  const whySrc = readFileSync(join(REPO, "src/web/teach/why.tsx"), "utf8")
-  const foundProps: string[] = []
-  for (const m of whySrc.matchAll(/\bt\.([a-zA-Z_][a-zA-Z0-9_]*)/g)) {
-    const k = m[1]!
-    if (!BASE_TASK_KEYS.has(k) && !foundProps.includes(k)) foundProps.push(k)
-  }
-  const candidates = [
-    ...foundProps,
-    "rule", "modelRule", "model_rule", "whyModel", "modelWhy", "teach", "chosen", "reason", "byRule", "matched",
-  ]
-  const unique = [...new Set(candidates)]
-  const firstRule = defaultRules[0] as unknown as Record<string, unknown> | undefined
-  const firstRuleId = typeof firstRule?.id === "string" ? firstRule.id : "ui"
-
-  const tryRender = (candidate: Record<string, unknown>): { task: Task; html: string; text: string } | undefined => {
-    try {
-      const html = renderToStaticMarkup(createElement(TaskRule, { t: candidate as unknown as Task }))
-      const text = stripHtml(html)
-      if (text) return { task: candidate as unknown as Task, html, text }
-    } catch {}
-    return undefined
-  }
-
-  for (const k of unique) {
-    const hit = tryRender({ ...base, [k]: RULE_TEXT })
-    if (hit) return hit
-  }
-  const rich = {
-    id: firstRuleId,
-    rule: RULE_TEXT,
-    what: RULE_TEXT,
-    why: RULE_TEXT,
-    name: RULE_TEXT,
-    label: RULE_TEXT,
-    text: RULE_TEXT,
-    about: RULE_TEXT,
-    for: RULE_TEXT,
-    model: base.model,
-    from: BALANCED.party,
-    instead: BALANCED.party,
-  }
-  for (const k of unique) {
-    const hit = tryRender({ ...base, [k]: rich })
-    if (hit) return hit
-  }
-  if (foundProps.length > 1) {
-    const combined: Record<string, unknown> = { ...base }
-    for (const k of foundProps) combined[k] = RULE_TEXT
-    const hit = tryRender(combined)
-    if (hit) return hit
-  }
-  if (firstRule) {
-    for (const k of unique) {
-      const hit = tryRender({ ...base, [k]: firstRule }) ?? tryRender({ ...base, [k]: firstRuleId })
-      if (hit) return hit
-    }
-  }
-  throw new Error(`Could not produce visible output from TaskRule({ t }) using fields ${unique.join(", ")}`)
-}
-
 const now = Date.now()
-const baseTask: Task = {
+const ruledTask: Task = {
   id: "t-ui-1",
   quest: "q-teach-1",
   n: 1,
@@ -229,13 +147,14 @@ const baseTask: Task = {
   brief: "Make the start page nicer.",
   role: "builder",
   model: "codex/gpt-6.3-astra:high",
+  rule: { id: "astra", name: "Astra", for: "UI and pages" },
   after: [],
   state: "done",
   tries: 1,
   result: "Start page updated.",
 }
-const ruled = buildRuledTask(baseTask)
-need(ruled.text.length > 0, "TaskRule must render visible rule text for a task with a rule.")
+const ruleHtml = renderToStaticMarkup(createElement(TaskRule, { t: ruledTask }))
+need(ruleHtml.includes(EXPECTED_RULE_TEXT), `TaskRule must render "${EXPECTED_RULE_TEXT}", got: ${ruleHtml}`)
 
 const sampleQuest: Quest = {
   id: "q-teach-1",
@@ -248,10 +167,10 @@ const sampleQuest: Quest = {
   at: now - 300_000,
 }
 
-const taskListHtml = renderToStaticMarkup(createElement(TaskList, { q: sampleQuest, tasks: [ruled.task] }))
-const ruleRawIdx = taskListHtml.indexOf(ruled.html)
+const taskListHtml = renderToStaticMarkup(createElement(TaskList, { q: sampleQuest, tasks: [ruledTask] }))
+const ruleRawIdx = taskListHtml.indexOf(ruleHtml)
 const factsIdxInList = taskListHtml.indexOf("task-raw-facts")
-need(ruleRawIdx >= 0, `TaskList must render TaskRule output ("${ruled.text}").`)
+need(ruleRawIdx >= 0, `TaskList must render TaskRule output ("${EXPECTED_RULE_TEXT}").`)
 need(factsIdxInList > 0 && ruleRawIdx < factsIdxInList, "TaskRule must appear above the list of facts in TaskList.")
 
 const questSrc = readFileSync(join(REPO, "src/web/game/quest.tsx"), "utf8")
@@ -275,7 +194,7 @@ const ichor = await startIchor({
     ...users.map(u => ({ kind: "user", id: u.id, doc: u as unknown as Record<string, unknown> })),
     { kind: "project", id: "harbor", doc: { ...baseProject, members: ["mem"] } as unknown as Record<string, unknown> },
     { kind: "quest", id: sampleQuest.id, doc: sampleQuest as unknown as Record<string, unknown> },
-    { kind: "task", id: ruled.task.id, doc: ruled.task as unknown as Record<string, unknown> },
+    { kind: "task", id: ruledTask.id, doc: ruledTask as unknown as Record<string, unknown> },
     {
       kind: "settings",
       id: "main",
@@ -312,23 +231,23 @@ try {
     await page.eval(`location.hash = "w/harbor/setup/models"`)
     await page.waitFor(`!!document.querySelector('.ms-teach a[href*="teach"]')`, { label: "Teach link in ModelSettings" })
     await page.eval(`document.querySelector('.ms-teach a[href*="teach"]').click()`)
-    await page.waitFor(`location.hash === "#w/harbor/setup/teach" && !!document.querySelector('.st-main[data-tab="teach"]')`, { label: "ModelSettings link arrives at Teach" })
+    await page.waitFor(`location.pathname === "/harbor/settings/teach" && !!document.querySelector('.st-main[data-tab="teach"]')`, { label: "ModelSettings link arrives at Teach" })
     passed++
 
     // Phone 390px: tapping Teach link inside the model picker closes sheet, arrives at Teach, and Back works.
     await size(page, 390)
     await page.eval(`location.hash = "w/harbor/setup/models"`)
-    await page.waitFor(`!!document.querySelector(".ms-section .mp-trigger")`, { label: "Models tab on phone" })
+    await page.waitFor(`location.pathname === "/harbor/settings/models" && !!document.querySelector(".ms-section .mp-trigger")`, { label: "Models tab on phone" })
     await page.eval(`document.querySelector(".ms-section .mp-trigger").click()`)
     await page.waitFor(`!!document.querySelector('.mp-sheet .mp-foot a[href*="teach"]')`, { label: "Teach link in phone picker footer" })
     const pickerNoOverflow = await page.eval<boolean>(`document.documentElement.scrollWidth <= window.innerWidth && document.querySelector(".mp-sheet").scrollWidth <= window.innerWidth`)
     need(pickerNoOverflow, "Phone model picker with Teach link overflows sideways.")
     await page.eval(`document.querySelector('.mp-sheet .mp-foot a[href*="teach"]').click()`)
-    await page.waitFor(`location.hash === "#w/harbor/setup/teach" && !document.querySelector(".mp-sheet") && !document.body.dataset.mpOpen && !!document.querySelector('.st-main[data-tab="teach"]')`, { label: "Phone picker link closes sheet and arrives at Teach" })
+    await page.waitFor(`location.pathname === "/harbor/settings/teach" && !document.querySelector(".mp-sheet") && !document.body.dataset.mpOpen && !!document.querySelector('.st-main[data-tab="teach"]')`, { label: "Phone picker link closes sheet and arrives at Teach" })
     passed++
 
     await page.eval(`history.back()`)
-    await page.waitFor(`location.hash === "#w/harbor/setup/models" && !!document.querySelector(".ms-section") && !document.querySelector(".mp-sheet")`, { label: "Back from Teach returns to Models with sheet closed" })
+    await page.waitFor(`location.pathname === "/harbor/settings/models" && !!document.querySelector(".ms-section") && !document.querySelector(".mp-sheet")`, { label: "Back from Teach returns to Models with sheet closed" })
     passed++
 
     // Quest page at 390px: a part with a rule shows it directly above the result.
@@ -341,9 +260,9 @@ try {
       noHoriz: document.documentElement.scrollWidth <= window.innerWidth,
     }))()`)
     const normText = detail.text.replace(/\s+/g, " ").trim()
-    const rulePos = normText.indexOf(ruled.text)
+    const rulePos = normText.indexOf(EXPECTED_RULE_TEXT)
     const resultPos = normText.indexOf("Start page updated.")
-    need(rulePos >= 0, `Quest part details did not show the model rule ("${ruled.text}"): ${normText}`)
+    need(rulePos >= 0, `Quest part details did not show the model rule ("${EXPECTED_RULE_TEXT}"): ${normText}`)
     need(resultPos > rulePos, `Model rule must appear above the part result on the quest page: ${normText}`)
     need(detail.noHoriz, "Quest page with part rule overflows sideways at 390px.")
   })
