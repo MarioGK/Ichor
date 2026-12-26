@@ -237,7 +237,7 @@ ${part("Open notes (handle every one):", notes.join("\n"))}`
 const modelGuide = (p: Project) => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
   return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\nThe owner's text about models decides which to name. Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
+    ? `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n${p.routing?.trim() ? "The owner's text about models decides which to name." : `Name the model of each task: ${partyModels[0]} for simple parts (one place, clear words, little to think about), ${partyModels.slice(1).join(" or ") || partyModels[0]} for harder ones (several files that must agree, the engine, data, safety, a hard fault). When one is at its limit, Ichor takes the other by itself.`} Leave "model" or "judge" (the model of the Angel) empty to use the usual model of that tier.`
     : undefined
 }
 
@@ -381,7 +381,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
     : x.merge
       ? ""
       : t.brief.includes("$ ")
-        ? "Ichor runs everything again when all repairs are together."
+        ? `Ichor runs everything again when all repairs are together.\n${FEATURE_OR_TEST}`
         : "In \"proof\", add a test command with before:true (fails on old code) or why + picture/page; Ichor runs it when all repairs are together."
   const shape = `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
   return `Repair task ${t.n} of quest ${q.n} (${q.title}) in "${p.name}". Branch ${x.branch} from ${x.base} (quest origin/${x.questBranch}).
@@ -397,6 +397,9 @@ Commit and push: git push -u origin HEAD:${x.branch} (no other branch).
 ${json(shape)}`
 }
 
+/** Two good features stood still for a test that was wrong itself (quests 34 and 59, 25 December 2026). */
+const FEATURE_OR_TEST = `Ask first: is the feature wrong, or the test? Read both, and what the owner wished. Is the feature right and the test wrong or too strict (a limit nobody asked for, a time that a busy server cannot keep, a path or home that a child program does not see), put the test right so that it still fails without the feature, and add "test":"what was wrong in it and what you changed" to your JSON: the Angel looks at exactly that. Never make a test weaker to hide a real fault.`
+
 /** Back to the one who wrote it, while others repair the rest. */
 export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; byAngel: boolean; added?: string[]; files?: string }) => `All tasks of quest ${q.n} (${q.title}) are together now on origin/${x.questBranch}, with the newest ${p.branch}. ${x.byAngel ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
 
@@ -404,7 +407,7 @@ ${t.why ?? t.brief}
 ${part("Files changed so far:", bullets(t.files?.slice(0, 40)))}${part("Added:", bullets(x.added))}${part("Files:", x.files)}
 First: git fetch origin && git merge origin/${x.questBranch}. Then repair the cause with the smallest change. Others repair the other faults at the same moment, so touch only what this needs. Still only write: install, compile and run nothing; think it through to the end instead, because Ichor tests all repairs together, once.${x.byAngel ? `
 Where a test could have shown it, write that test too and name it in "proof" with before:true; then the Angel tries it again.` : `
-When a test itself is wrong, put the test right, never weaker. When the command of the plan is wrong, change nothing and answer done:false with the right command in "summary".`}
+${FEATURE_OR_TEST} When only the command of the plan is wrong, change nothing and answer done:false with the right command in "summary".`}
 Commit, push: git push -u origin HEAD:${x.branch}. Same JSON block as before.`
 
 export const redo = (why: string, branch: string, added?: string[], files = "", byIchor = false) => `${byIchor ? "Ichor ran the proof itself at your commit and it failed:" : "Check failed:"}
@@ -430,7 +433,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: s
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; with?: number[]; passed?: string }) => {
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; with?: number[]; passed?: string; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
@@ -443,6 +446,9 @@ This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.
 ` : ""}${q.rest ? `
 ${q.rest.quest ? `This was moved to quest ${q.rest.quest} and is no fault here ("there": true, "saw": "moved to quest ${q.rest.quest}"):` : `This was left out on purpose, because it only measures or tries out, and is no fault ("there": true, "saw": "left out"):`}
 ${bullets(q.rest.what)}
+` : ""}${x.righted?.length ? `
+These tests were called wrong and were changed while the quest was repaired. Check each: is it true, and does the test still prove the feature? A test made weaker to hide a fault is a "must":
+${bullets(x.righted)}
 ` : ""}${x.passed ? `
 You passed this quest already at commit ${x.passed}. Since then it was only joined with what others brought to ${p.branch}. So this is a short look: read git diff ${x.passed}..HEAD where both sides changed the same files, see that nothing of either side is gone there and that this quest still does its main thing once, and answer. "asked" stays as before (there:true, saw: "as before, the join kept it") for what the join did not touch.
 ` : ""}

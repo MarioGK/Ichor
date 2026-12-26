@@ -7,8 +7,8 @@ import { STRUCTURE } from "../../src/structure.ts"
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 const root = mkdtempSync(join(tmpdir(), "ichor-structure-")), home = join(root, "home"), d = join(root, "copy")
 mkdirSync(home); mkdirSync(d)
-const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: join(home, "none"), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" }
-const sh = (script: string, path = env.PATH) => { const r = Bun.spawnSync(["bash", "-c", `set -e\nd=${d}\n${script}`], { env: { ...env, PATH: path }, stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() } }
+const env: Record<string, string | undefined> = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: join(home, "none"), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" }
+const sh = (script: string, path = process.env.PATH) => { const r = Bun.spawnSync(["bash", "-c", `set -e\nd=${d}\n${script}`], { env: { ...env, PATH: path }, stdout: "pipe", stderr: "pipe" }); return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() } }
 const mine = join(d, ".git", "info", "attributes")
 try {
   need(sh(`git init -q -b main "$d"`).code === 0, "git init")

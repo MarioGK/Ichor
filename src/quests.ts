@@ -52,12 +52,14 @@ const TASK_MERGES = 4
 const TOGETHER_MOST = 6
 const ROUNDS = 3
 const ROUNDS_MOST = 6
+/** So often the shared test may fail before it is said that it does not get on. */
+const TEST_ROUNDS = 6
 export const FINDING_MAX = 50_000
 export const FINDINGS_MAX = 100
 export const PLAN_TOTAL_MAX = 80_000
 export const PLAN_TASKS_MAX = 20
 /** Other quests that were faster are not this one's fault, so bringing it together with them is no round. It still has an end. */
-const MERGES = 8
+const MERGES = 40
 const EVENTS = 400
 const MEASURING = "The servers are being measured."
 const REPORT_MAX = 20_000
@@ -100,6 +102,10 @@ export type Kept = Quest & {
   tested?: { commit: string; tree: string; ref?: string; with: number[] }
   /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
   trying?: { join: string; commits: string }
+  /** Rounds in which only the shared test failed. They are no verdict of the Angel, so they do not count towards giving up. */
+  testRounds?: number
+  /** Tests that were wrong themselves and were put right, in the words of those who did it. The Angel looks at exactly these. */
+  testsRighted?: string[]
   /** The Leader or the Angel was replaced once because it took too long. */
   slow?: { leader?: boolean; judge?: boolean }
   /** The version that the Angel passed. When only a join with main came after it, the Angel looks at that join alone. */
@@ -2108,7 +2114,7 @@ async function taskStep(questId: string, id: string) {
     save("task", { ...now, run: done, why, tried, state, parked: undefined, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: now.n, server: done.server, model: done.model, cause, why })
   }
-  const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown }>(l.text) : undefined
+  const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown }>(l.text) : undefined
   if (!a) return again(l.why ?? "It ended without a result.", "answer")
   const rawSummary = clean(a.summary, 2_000)
   const full = now.role === "scout" ? clean(a.summary, REPORT_MAX + 1) : ""
@@ -2123,6 +2129,8 @@ async function taskStep(questId: string, id: string) {
     save("task", { ...now, state: "done", run: done, summary, result, suggests: suggestions(a.suggests), why: undefined, parked: undefined, retryRun: undefined, retryProof: undefined } as KeptTask)
     return updateQuestWait(p, q, { what: "done", n: now.n, server: done.server })
   }
+  const righted = now.tested ? clean(a.test, 600) : ""
+  if (righted) { const nq = fresh(q); if (nq) save("quest", { ...nq, testsRighted: [...(nq.testsRighted ?? []), righted].slice(-10) } as Kept) }
   const agentProve = readProve(a.proof)
   if (agentProve.some(e => !!e.run && changesHome(e.run))) {
     const nq = fresh(q)
@@ -2246,7 +2254,7 @@ function shareOut(q: Kept, items: { text: string; n?: number; output?: boolean }
     const rest = lines.get(0) ?? []
     for (const n of named) give(n, [head, ...lines.get(n)!, ...(n === named[0] ? rest : [])].join("\n"))
   }
-  const again = q.round < ROUNDS
+  const again = q.round < ROUNDS || (q.testRounds ?? 0) % 3 !== 2
   return [...problems].slice(0, 8).map(([n, list]) => ({
     problems: list, files: owners.find(o => o.n === n)!.files.slice(0, 40),
     ...(again && { owner: done.find(t => t.n === n) }),
@@ -2493,7 +2501,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, instead: beforeJudge.instead,
-      message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed }) })
+      message: files => prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, righted: beforeJudge.testsRighted }) })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
@@ -2912,7 +2920,9 @@ function repair(
   const found = merge ? now.found : [...(now.found ?? []), `Round ${now.round}: ${problems.join(" ")}`.slice(0, 1_500)]
   const back: Event = { what: "back", n: now.round, server: judge?.server, model: judge?.model, cause: merge ? "merge" : "fault", ...(merge && { from: extra.from ?? mainFrom(now) }), why: problems.join(" ") }
   if (merge && merges > MERGES) return stuck(from, `Others changed the same places ${MERGES} times before it was done. Try again when less is going on.`, "merge", { found, judge, short: undefined }, back)
-  if (roundBump && (now.round >= ROUNDS_MOST || (now.round >= ROUNDS && !extra.allNew))) {
+  const testRounds = (now.testRounds ?? 0) + (roundBump && extra.tested ? 1 : 0)
+  const judged = now.round - testRounds + (roundBump && extra.tested ? 1 : 0)
+  if (roundBump && (extra.tested ? testRounds > TEST_ROUNDS : judged >= ROUNDS_MOST || (judged >= ROUNDS && !extra.allNew))) {
     const left = extra.findingNums?.length
       ? { findings: extra.findingNums, ...(extra.files?.length ? { files: extra.files.slice(0, 40) } : {}) }
       : undefined
@@ -2927,6 +2937,7 @@ function repair(
   if (move(from, {
     state: "working",
     round: now.round + (roundBump ? 1 : 0),
+    ...(testRounds && { testRounds }),
     merges,
     found,
     ...(extra.findings && { findings: extra.findings }),
