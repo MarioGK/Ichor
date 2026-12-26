@@ -186,6 +186,9 @@ async function assertUniqueIdsAndPlacement(page: Page, label: string) {
     }
     const ids = [...mp.querySelectorAll("[data-message-id]")].map(el => el.getAttribute("data-message-id"))
     const uniqueIds = ids.length === new Set(ids).size
+    // Include folded history, but exclude layout percentages from the embedded stylesheet.
+    const content = mp.cloneNode(true)
+    content.querySelectorAll("style").forEach(style => style.remove())
     const mpBox = mp.getBoundingClientRect()
     const writeBox = write.getBoundingClientRect()
     const taBox = ta.getBoundingClientRect()
@@ -194,7 +197,7 @@ async function assertUniqueIdsAndPlacement(page: Page, label: string) {
       insideForm: form.contains(mp),
       aboveWrite: mpBox.bottom <= writeBox.top + 1,
       uniqueIds,
-      noPercent: !/\\b\\d+%/.test(mp.textContent || ""),
+      noPercent: !/\\b\\d+%/.test(content.textContent || ""),
       noQuestionControls: mp.querySelectorAll("input, textarea, select, form").length === 0,
       noOverflow: document.documentElement.scrollWidth <= window.innerWidth + 1,
       composerVisible: taBox.bottom <= window.innerHeight + 1 && taBox.height > 0,
