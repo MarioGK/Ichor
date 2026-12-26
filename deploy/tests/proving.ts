@@ -864,7 +864,7 @@ console.log("final tail marker");
   void long.then(() => { ended = true })
   while (!ended && Date.now() - t < 20_000) { await Bun.sleep(500); await endProof(server, project, c1) }
   const res = await long
-  need("wait" in res && Date.now() - t < 30_000, `ended at once: ${JSON.stringify(res).slice(0, 200)}`)
+  need("wait" in res && Date.now() - t < 30_000, `ended at once: ${JSON.stringify(res).slice(0, 900)} after ${Date.now() - t} ms`)
   const left = prove(project, { commit: c1, on: server, stay: true, wants: [{ run: "sleep 62" }] }), from = Date.now()
   await Bun.sleep(1_500)
   const next = await prove(project, { commit: c2, on: server, wants: [{ run: "echo next" }] })
