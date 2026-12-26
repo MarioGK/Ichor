@@ -2,6 +2,7 @@
  * Agent questions: parsing JSON asks, secret/risk rules, open-question queries,
  * crash-safe chat messages, storing answers, and closing questions.
  */
+import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
 import { all, get, save } from "./store.ts"
@@ -64,9 +65,13 @@ export function asksForSecret(text: string): boolean {
   return SECRET_ASK_LATIN_RE.test(scrubbed) || SECRET_ASK_UNICODE_RE.test(text)
 }
 
+export function secretQuestion(q: Pick<Question, "about" | "secret"> & Partial<Pick<Question, "parts">>): boolean {
+  return !!q.secret || q.about === "keys" || !!q.parts?.some(p => asksForSecret(p.text) || p.choices?.some(asksForSecret))
+}
+
 /** What an agent calls "other" and yet is the owner's alone, told from its words. */
-const RISKY_WORDS: [QuestionAbout, RegExp][] = [
-  ["delete", /\b(?:delet(?:e|es|ed|ing|ion)|remov(?:e|es|ed|ing|al)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|drop(?:s|ped|ping)?|purg(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|truncat(?:e|es|ed|ing)|overwrit(?:e|es|ing|ten)|apagar|excluir)\b/i],
+const RISKY_WORDS: [Exclude<QuestionAbout, "other" | "unknown">, RegExp][] = [
+  ["delete", /\b(?:delet(?:e|es|ed|ing|ion)|remov(?:e|es|ed|ing|al)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|drop(?:s|ped|ping)?|purg(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|truncat(?:e|es|ed|ing)|overwrit(?:e|es|ing|ten)|apag(?:ar|ue|o|amos|a)|exclu(?:ir|a|o|ímos|imos)|discard(?:s|ed|ing)?|rm|borr(?:ar|a|o|amos|e|en)|elimin(?:ar|a|o|amos|e|en)|suprim(?:ir|e|o|imos)|trash(?:es|ed|ing)?)\b|削除|消去/i],
   ["money", /\b(?:money|buy(?:s|ing)?|purchas(?:e|es|ed|ing)|pay(?:s|ing|ment|ments)?|paid|billing|subscri(?:be|bes|bing|ption|ptions)|rent(?:s|ed|ing)?|spend(?:s|ing)?)\b/i],
   ["live", /\b(?:deploy(?:s|ed|ing|ment)?|publish(?:es|ed|ing)?|production|go(?:es|ing)? live|push(?:es|ed|ing)? to main)\b/i],
 ]
@@ -79,7 +84,7 @@ export function inferRiskFromText(text: string): Exclude<QuestionAbout, "other" 
   if (DELETE_RISK_RE.test(scrubbed)) return "delete"
   if (MONEY_RISK_RE.test(scrubbed)) return "money"
   if (LIVE_RISK_RE.test(scrubbed)) return "live"
-  return undefined
+  return RISKY_WORDS.find(([, re]) => re.test(scrubbed))?.[0]
 }
 
 /** Detects an owner-only risk category across all parts (texts and choices) of a question. */
@@ -205,13 +210,10 @@ function finalizeParsedAsk(
   rawAbout: unknown,
 ): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } {
   const normAbout = typeof rawAbout === "string" ? rawAbout.trim().toLowerCase() : ""
-  const said: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
+  let about: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
     ? (normAbout as QuestionAbout)
     : "unknown"
-  const words = parts.flatMap(p => [p.text, ...p.choices]).join("\n")
-  let about: QuestionAbout = said === "other" ? RISKY_WORDS.find(([, re]) => re.test(words))?.[0] ?? said : said
-
-  const secret = about === "keys" || parts.some(p => asksForSecret(p.text))
+  const secret = secretQuestion({ about, parts })
   if (secret) {
     about = "keys"
   } else if (about === "other" || about === "unknown") {
@@ -243,8 +245,6 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
 
   return finalizeParsedAsk(parts, rec.about)
 }
-
-const APPROVAL_KIND_RE = /^(?:approval|permission|confirm|confirmation|tool[_-]?approval)$/i
 
 function nestedQuestionsOf(rec: Record<string, unknown>): unknown[] | undefined {
   if (Array.isArray(rec.questions)) return rec.questions
@@ -282,8 +282,7 @@ export function parsePendingRequests(
     }
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined
     const rec = entry as Record<string, unknown>
-    const kind = typeof rec.kind === "string" ? rec.kind : typeof rec.type === "string" ? rec.type : ""
-    if (kind && APPROVAL_KIND_RE.test(kind.trim())) return undefined
+    if (isApprovalRequest(rec)) return undefined
     if (rawAbout === undefined && typeof rec.about === "string") rawAbout = rec.about
 
     const nested = nestedQuestionsOf(rec)
@@ -487,7 +486,7 @@ export function recordQuestion(
   }
   const now = Date.now()
   const n = 1 + Math.max(0, ...(cur.questions ?? []).map(item => item.n))
-  const secret = x.kind === "asked" && (!!x.secret || x.about === "keys" || x.parts.some(p => asksForSecret(p.text)))
+  const secret = x.kind === "asked" && secretQuestion({ about: x.about, secret: x.secret, parts: x.parts })
   const parts = secret
     ? x.parts.map((p, i) => ({ text: p.text, choices: i === x.parts.length - 1 ? [...SECRET_CHOICES] : [] }))
     : x.parts
@@ -551,7 +550,7 @@ export function allowedAnswer(
     }
     return { ok: true, text: TRY_AGAIN }
   }
-  if (question.secret || question.about === "keys" || (question.parts ?? []).some(p => asksForSecret(p.text))) {
+  if (secretQuestion(question)) {
     const choice = SECRET_CHOICES.find(c => normChoice(c) === normChoice(trimmed))
     if (!choice) return { ok: false, why: `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
     return { ok: true, text: choice }
@@ -592,7 +591,7 @@ export function answerQuestion(
   const trimmed = text.trim().slice(0, 20_000)
   if (!trimmed) return { ok: false, why: "Write an answer first." }
   if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
-  if (by === "god" && isRisky(question)) return { ok: false, why: "Only the owner can answer this question." }
+  if (by === "god" && (isRisky(question) || inferRiskFromText(trimmed) || inferRiskFromText(why ?? ""))) return { ok: false, why: "Only the owner can answer this question." }
   // Held here, so that no way in (page, command line, God) can store other words.
   const allowed = allowedAnswer(question, trimmed)
   if (!allowed.ok) return { ok: false, why: allowed.why }

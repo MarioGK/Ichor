@@ -418,7 +418,7 @@ export default async (t: Trial) => {
       },
       builder: t => {
         if (t.title.includes("Secret")) {
-          if (t.turn === 1) return json({ ask: [{ question: "What is the Stripe API key?", choices: ["a", "b"] }], about: "keys" })
+          if (t.turn === 1) return json({ ask: [{ question: "¿Cuál es la contraseña de Stripe?", choices: ["a", "b"] }], about: "other" })
           secretAnswer = t.message
           t.write("sec.txt", "ok\n"); t.ship("sec")
           return json({ done: true, summary: "sec" })
@@ -449,7 +449,7 @@ export default async (t: Trial) => {
       `shared.say() must store note as "(hidden)" while a secret question is open, got: ${JSON.stringify(c.store.get("message", sharedSecretId)?.text)}`)
     c.store.save("message", { ...c.store.get("message", sharedSecretId)!, note: "done" })
 
-    const typedSecret = god.wish(p, { text: `Use key ${fakeKey} please`, by: owner.id })
+    const typedSecret = god.wish(p, { text: "pretend-pass-27", by: owner.id })
     need(c.store.get("message", typedSecret.id)?.text === "(hidden)",
       `wish() must store note as "(hidden)" while a secret question is open, got: ${JSON.stringify(c.store.get("message", typedSecret.id)?.text)}`)
     await c.waitUntil("secret key note refused", () => c.store.get("message", typedSecret.id)?.note === "done", 60_000)

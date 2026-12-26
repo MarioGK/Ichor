@@ -3,7 +3,7 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
-import { applyAnswers, applyOwnerDecision, decidePromptData, hasOpenSecretQuestion, isOwnerDecision, isOwnerNote, isOwnerTurn, OWNER_ONLY, parseAnswers } from "./decide.ts"
+import { applyAnswers, applyOwnerDecision, decidePromptData, hideSecretReply, isOwnerDecision, isOwnerNote, isOwnerTurn, OWNER_ONLY, parseAnswers } from "./decide.ts"
 
 import { canRun, modelList } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
@@ -370,7 +370,7 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
-  const text = hasOpenSecretQuestion(p.id) && looksSecret(m.text)
+  const text = hideSecretReply(p.id, m.text, m.re?.message)
     ? "(hidden)"
     : hide(m.text).trim().slice(0, 20_000)
   return save("message", { id: m.id ?? newId(), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(m.cites?.length && { cites: m.cites }), ...(m.todo && { todo: m.todo }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note)
