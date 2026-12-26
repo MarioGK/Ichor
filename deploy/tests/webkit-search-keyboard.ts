@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { seedPhoneDb } from "../phone-data.ts"
 import { auditPage, findWebKit, startIchor, WebKitBrowser, type RunningIchor } from "../phone.ts"
 
-async function search(browser: WebKitBrowser, server: RunningIchor, attempt: number) {
+async function search(browser: WebKitBrowser, server: RunningIchor, attempt: number | "covered") {
   const page = await browser.newPage()
   try {
     await page.setCookie("ichor", server.seeded.ownerToken, server.url)
@@ -24,27 +24,37 @@ async function search(browser: WebKitBrowser, server: RunningIchor, attempt: num
       input.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
     await page.waitFor('document.querySelector(".sr-hit")', "Search results")
-    const audit = () => auditPage(page, {
+    const audit = (checkKeyboard = true) => auditPage(page, {
       pageName: "search", context: "390x664 dark", width: 390, height: 664, theme: "dark",
-      checkKeyboard: true, testVisualViewport: true,
+      checkKeyboard, testVisualViewport: true,
     })
-    const faults = await audit()
-    const sizes = await page.eval(`[innerWidth, innerHeight, visualViewport.height,
+    const measure = () => page.eval(`[innerWidth, innerHeight, visualViewport.height,
       document.querySelector(".sr-panel").getBoundingClientRect().bottom,
       Object.hasOwn(visualViewport, "height")]`)
-    console.log("WebKit Search", attempt, sizes, faults)
-    assert.deepEqual(faults, [])
-    assert.deepEqual(sizes, [390, 664, 664, 664, false])
-
-    if (attempt === 3) {
-      // Fit the layout viewport even when the keyboard covers its lower 300px.
-      await page.eval(`document.querySelector(".sr-panel").style.cssText =
-        "height:100dvh !important;max-height:100dvh !important"`)
-      const covered = await audit()
-      console.log("Covered Search", covered)
-      assert.equal(covered.length, 1)
-      assert.equal(covered[0]?.kind, "keyboard")
-      assert.match(covered[0]!.detail, /Search above the keyboard.*664,364,664/)
+    const sizes = [390, 664, 664, 664, false]
+    if (attempt !== "covered") {
+      const faults = await audit()
+      const restored = await measure()
+      console.log("WebKit Search", attempt, restored, faults)
+      assert.deepEqual(faults, [])
+      assert.deepEqual(restored, sizes)
+    } else {
+      // Pin only the visual-viewport case. A native resize would also shrink
+      // the layout and make the pinned panel overflow before the keyboard test.
+      await page.waitFor('document.querySelector(".sr-panel").clientHeight === 664', "full Search panel")
+      await page.eval(`document.querySelector(".sr-panel").style.minHeight = innerHeight + "px"`)
+      try {
+        assert.equal(await page.eval('document.querySelector(".sr-panel").clientHeight'), 664)
+        const covered = await audit(false)
+        console.log("Covered Search", covered)
+        assert.equal(covered.length, 1)
+        assert.equal(covered[0]?.kind, "keyboard")
+        assert.match(covered[0]!.detail, /Search above the keyboard.*664,364,664/)
+      } finally {
+        await page.eval('document.querySelector(".sr-panel").style.removeProperty("min-height")')
+      }
+      await page.waitFor('document.querySelector(".sr-panel").clientHeight === 664', "Search after coverage")
+      assert.deepEqual(await measure(), sizes)
     }
   } finally {
     await page.close()
@@ -66,6 +76,7 @@ if (!webkit.bin) {
       const browser = await WebKitBrowser.launch(webkit.bin)
       try {
         for (let attempt = 1; attempt <= 3; attempt++) await search(browser, server, attempt)
+        await search(browser, server, "covered")
       } finally {
         await browser.close()
       }

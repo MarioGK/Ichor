@@ -87,6 +87,8 @@ async function navigation() {
     method: "Target.targetCreated", params: { targetInfo: { targetId, type: "page", isPaused: true, isProvisional } },
   })
   const bootstrapped = new Set<string>(), resumed = new Set<string>()
+  let contexts = 0
+  const deleted: string[] = []
   let cookies = 0, navigations = 0, probes = 0, gateReads = 0, metrics = 0
   let width = 390, height = 664, fixed = true
   const visual = { width, height }
@@ -104,14 +106,15 @@ async function navigation() {
   }
   function dispatch({ method, id, params }: any) {
     let result: any = {}
-    if (method === "Playwright.createContext") result.browserContextId = "c"
+    if (method === "Playwright.createContext") result.browserContextId = "c" + ++contexts
+    if (method === "Playwright.deleteContext") deleted.push(params.browserContextId)
     if (method === "Playwright.createPage") {
-      create("old", false)
+      create(contexts === 2 ? "old" : "stalled-" + contexts, false)
       result.pageProxyId = "p"
     }
     if (method === "Playwright.getAllCookies") result.cookies = ++cookies === 1 ? [{ name: "ichor" }] : []
     if (method === "Target.resume") {
-      assert(bootstrapped.has(params.targetId), "resumed before bootstrap")
+      if (!params.targetId.startsWith("stalled-")) assert(bootstrapped.has(params.targetId), "resumed before bootstrap")
       resumed.add(params.targetId)
     }
     if (method === "Playwright.navigate") {
@@ -132,6 +135,12 @@ async function navigation() {
     if (method !== "Target.sendMessageToTarget") return
     const target = params.targetId
     const call = JSON.parse(params.message)
+    if (target.startsWith("stalled-") && call.method === "Page.enable") {
+      return send({
+        method: "Target.dispatchMessageFromTarget",
+        params: { targetId: target, message: JSON.stringify({ id: call.id, error: { message: "WebKit Page.enable timeout" } }) },
+      })
+    }
     const reply = (result: object) => send({
       method: "Target.dispatchMessageFromTarget",
       params: { targetId: target, message: JSON.stringify({ id: call.id, result }) },
@@ -170,6 +179,7 @@ async function navigation() {
   const browser: WebKitBrowser = Reflect.construct(WebKitBrowser, [{ stdio: [null, null, null, writer, reader] }, async () => {}])
   const page = await browser.newPage()
   try {
+    assert.deepEqual(deleted, ["c1"])
     assert(resumed.has("old"))
     await page.clearCookies()
     await page.setViewport(390, 664, "dark")
@@ -192,6 +202,8 @@ async function navigation() {
   } finally {
     await page.close()
   }
+  await assert.rejects(browser.newPage(), /stalled-4.*Page.enable timeout/)
+  assert.deepEqual(deleted, ["c1", "c2", "c3", "c4"])
 }
 
 await keyboard("normal")

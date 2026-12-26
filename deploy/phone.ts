@@ -1003,6 +1003,8 @@ export class ChromiumBrowser {
 
 // --- WebKit Inspector-Pipe Driver (zero npm dependencies!) ---
 
+const WEBKIT_TIMEOUT = 45_000
+
 export class WebKitBrowser {
   private writer: NodeJS.WritableStream
   private nextId = 1
@@ -1173,7 +1175,7 @@ export class WebKitBrowser {
       const id = this.nextId++
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) fail(new Error(`WebKit ${method} timeout`))
-      }, 15_000)
+      }, WEBKIT_TIMEOUT)
       timer.unref()
       this.pending.set(id, {
         ok: value => { clearTimeout(timer); ok(value) },
@@ -1196,8 +1198,8 @@ export class WebKitBrowser {
     return new Promise((ok, fail) => {
       const id = this.nextId++
       const timer = setTimeout(() => {
-        if (this.pending.delete(id)) fail(new Error(`WebKit ${method} timeout`))
-      }, method === "Runtime.evaluate" ? 30_000 : 15_000)
+        if (this.pending.delete(id)) fail(new Error(`WebKit ${method} timeout on ${pageProxyId}/${targetId} after ${WEBKIT_TIMEOUT}ms`))
+      }, WEBKIT_TIMEOUT)
       this.pending.set(id, {
         targetId,
         ok: v => { clearTimeout(timer); ok(v) },
@@ -1216,7 +1218,7 @@ export class WebKitBrowser {
 
   private async currentTarget(pageProxyId: string) {
     // Give a busy browser time to announce the target before setup begins.
-    const end = Date.now() + 16_000
+    const end = Date.now() + WEBKIT_TIMEOUT
     while (Date.now() < end) {
       const id = this.pageTargets.get(pageProxyId)
       const ready = id && this.initializing.get(id)
@@ -1230,7 +1232,7 @@ export class WebKitBrowser {
       }
       await Bun.sleep(20)
     }
-    throw new Error(`WebKit targetCreated timeout for ${pageProxyId}`)
+    throw new Error(`WebKit targetCreated timeout for ${pageProxyId} after ${WEBKIT_TIMEOUT}ms`)
   }
 
   private async sendTarget<T = any>(pageProxyId: string, method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -1241,8 +1243,21 @@ export class WebKitBrowser {
   }
 
   async newPage(opts: { ignoreHttpErrors?: boolean } = {}): Promise<PageHandle> {
+    // Only retry an unused blank page. Never replay navigation or an audit action.
+    try {
+      return await this.openPage(opts)
+    } catch (error) {
+      if (!/WebKit .*timeout/.test(String(error))) throw error
+      console.warn(`${error}. Retrying WebKit setup once in a fresh context.`)
+      return this.openPage(opts)
+    }
+  }
+
+  private async openPage(opts: { ignoreHttpErrors?: boolean }): Promise<PageHandle> {
     const { browserContextId } = await this.send<{ browserContextId: string }>("Playwright.createContext", {})
+    const discard = () => this.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
     const { pageProxyId } = await this.send<{ pageProxyId: string }>("Playwright.createPage", { browserContextId })
+      .catch(async error => { await discard(); throw error })
     this.pageErrors.set(pageProxyId, [])
     this.pageIgnoreHttp.set(pageProxyId, !!opts.ignoreHttpErrors)
     this.pagePrefs.set(pageProxyId, { width: 390, height: 664, theme: "dark" })
@@ -1253,10 +1268,10 @@ export class WebKitBrowser {
       this.initializing.delete(this.pageTargets.get(pageProxyId) ?? "")
       this.pageTargets.delete(pageProxyId)
       this.pagePrefs.delete(pageProxyId)
-      await this.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
+      await discard()
     }
     try {
-      await this.currentTarget(pageProxyId)
+      await this.sendTarget(pageProxyId, "Runtime.evaluate", { expression: "1", returnByValue: true })
     } catch (error) {
       await close()
       throw error
@@ -2159,7 +2174,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
       }
     }
 
-    // Run WebKit (Safari's engine) in parallel with Chromium when available (2 concurrent workers to keep WPE processes fast and deterministic).
+    // Keep WPE target creation clear of the seven Chromium tabs and other WPE passes.
     const webkitTasks = async (): Promise<{ faults: PhoneFault[]; checked: number }> => {
       if (!wk) return { faults: [], checked: 0 }
       const workerA = async () => {
@@ -2201,14 +2216,15 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
 
         return { faults: [...a.faults, ...b.faults, ...c.faults], checked: a.checked + b.checked + c.checked }
       }
-      const results = await Promise.all([workerA(), workerB()])
+      const results = [await workerA(), await workerB()]
       return {
         faults: results.flatMap(r => r.faults),
         checked: results.reduce((s, r) => s + r.checked, 0),
       }
     }
 
-    const [chRes, wkRes] = await Promise.all([chromiumTasks(), webkitTasks()])
+    const chRes = await chromiumTasks()
+    const wkRes = await webkitTasks()
     faults.push(...chRes.faults, ...wkRes.faults, ...missingServerChecks(serverChecks, "chromium"))
     if (wkInfo.bin) faults.push(...missingServerChecks(serverChecks, "webkit"))
 
