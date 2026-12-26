@@ -124,7 +124,10 @@ const CityCard = memo(function CityCard({
           e.stopPropagation()
           onSelect(city.id)
         }}
-        onFocus={() => onFocus?.(box)}
+        onFocus={e => {
+          // Pointer focus precedes the click. Moving the city now can move it out from under the tap.
+          if (e.currentTarget.matches(":focus-visible")) onFocus?.(box)
+        }}
       >
         <span
           className="atlas-city-frame"
