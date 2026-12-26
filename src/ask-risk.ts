@@ -14,11 +14,21 @@ const SECRET_ASK_UNICODE_RE = /(?:^|[^\p{L}\p{N}_])(?:парол[\p{L}]*|уч[е
 
 const OTHER_CREDENTIALS = /\b(?:(?:api|signing|encryption|master)[-_ ]?secrets?|signing[-_ ]?cert(?:ificate)?s?|id_rsa|id_ed25519|identifiants?|schlussel)\b|(?:^|[\s/])\.env(?:\.[a-z0-9_-]+)?\b|認証|トークン|ключ|токен/i
 
+// The same asked in everyday English. "Should I write the token …" is about the agent's own work and does not count.
+const CREDENTIAL = String.raw`(?:key|token|secret|password|passcode|pin|pwd|otp|log[- ]?in)s?(?![-/\w]|\s+(?:points?|features?|bindings?|names?|fields?|columns?|values?|differences?|shortcuts?|pages?|screens?|forms?|buttons?|codes?|flows?)\b)`
+const EVERYDAY_ASKS = [
+  String.raw`(?<!\b(?:i|we|it)\s)\b(?:type|write|tell|copy|input|fill\s+in|reply\s+with|respond\s+with|supply|submit|hand\s+over)\s+(?:(?:me|us|in|out|here)\s+){0,2}(?:your|the|my|our)\s+(?:[\w'.-]+\s+){0,3}?${CREDENTIAL}`,
+  String.raw`\byour\s+(?:[\w'.-]+\s+){0,2}?${CREDENTIAL}`,
+  String.raw`\b(?:your|the)\s+(?:verification|recovery|one[- ]time|2fa|mfa|two[- ]factor|authenticator|sms)[- ]?codes?\b`,
+  String.raw`\byour\s+(?:security|sign[- ]?in|log[- ]?in|access|backup)[- ]?codes?\b`,
+  String.raw`\bwhat\s+do\s+you\s+(?:log|sign)\s+in\s+with\b`,
+].map(source => new RegExp(source, "i"))
+
 /** True when a question asks the person for a key, password, token, or secret in any supported language. */
 export function asksForSecret(text: string): boolean {
   if (!text) return false
   const scrubbed = foldLatin(text).replace(NON_SECRET_KEY, " ")
-  return SECRET_ASK_LATIN_RE.test(scrubbed) || SECRET_ASK_UNICODE_RE.test(text) || OTHER_CREDENTIALS.test(scrubbed)
+  return SECRET_ASK_LATIN_RE.test(scrubbed) || SECRET_ASK_UNICODE_RE.test(text) || OTHER_CREDENTIALS.test(scrubbed) || EVERYDAY_ASKS.some(re => re.test(scrubbed))
 }
 
 function flagged(item: { secret?: boolean; about?: string }): boolean {
