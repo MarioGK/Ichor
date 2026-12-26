@@ -56,7 +56,7 @@ export function triggerMoment(m: MomentDetail) {
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
+type PendingDelivery = { deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number; report?: boolean }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -101,7 +101,7 @@ function restoreDeliveries() {
       if (saved?.through === localFeast) {
         for (const q of quest) {
           if (q.state !== "delivered" || q.ended === undefined || saved.ended?.[q.id] !== q.ended) continue
-          addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended,
+          addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report,
             deferredThrough: localFeast, silent: true, past: true })
         }
       }
@@ -150,6 +150,8 @@ function acceptDelivery(detail: MomentDetail) {
   pendingDeliveries = pendingDeliveries.filter(d => !accepted.has(d))
   detail.questIds = batch.map(d => d.id)
   detail.count = batch.length
+  if (batch.every(d => d.report)) detail.report = true
+  else delete detail.report
   detail.silent ||= batch.some(d => d.silent)
   claimedByMap(detail.questIds)
   markSeen(batch)
@@ -233,6 +235,7 @@ function flushDeliveries() {
     questTitle: primary.title,
     ended: primary.ended,
     count: here.length,
+    ...(primary.report ? { report: true } : {}),
     delivery: true,
   }
   // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
@@ -263,12 +266,12 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
   const unseen = delivered.filter(
     (q: Quest) => typeof q.ended === "number" && q.ended > cutoff && !bloomedIds.has(q.id),
   )
-  for (const q of unseen) addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
+  for (const q of unseen) addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
 
   if (reconnect) {
     for (const q of newlyDelivered) {
       if (!bloomedIds.has(q.id) && (typeof q.ended !== "number" || q.ended > cutoff)) {
-        addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
+        addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
       }
     }
   }
@@ -290,7 +293,7 @@ onMoment((m: MomentDetail) => {
     const cutoff = Math.max(f ?? -1, localFeast)
     if (bloomedIds.has(id)) return
     if (typeof m.ended === "number" && m.ended <= cutoff) return
-    addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended })
+    addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended, report: !!m.report })
     flushDeliveries()
     return
   }
