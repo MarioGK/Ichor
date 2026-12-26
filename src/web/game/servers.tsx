@@ -6,16 +6,17 @@
  * - Quiet two-tap Remove; rented machines with inline spend & folded limits.
  * - Orders of today in plain human words.
  */
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import type { AgentJoinEntry } from "../../agents.ts"
 import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
 import { agentsLabel, liveCounts, type AgentEntry } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLive, type State } from "../live.ts"
-import { questPath } from "../ui.tsx"
-import { clock, go, money, span } from "../ui.tsx"
+import { Icon } from "../icons.tsx"
+import { onAgent, order, useAllTasks, useLive, type AgentCode, type State } from "../live.ts"
+import { clock, day, go, money, questPath, span } from "../ui.tsx"
 import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
@@ -188,11 +189,171 @@ export type ServersProps = {
   tasks?: Task[]
   own?: OwnUse | null
   now?: number
+  joins?: AgentJoinEntry[]
+  initialCode?: AgentCode & { joined?: boolean }
   onBack?: () => void
   onGo?: (to: string) => void
 }
 
-export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: propNow, onBack, onGo }: ServersProps) {
+/** Never show placeholder `.invalid` SSH names in the UI. */
+export function visibleSsh(ssh: string | null | undefined): string | undefined {
+  if (!ssh) return undefined
+  if (ssh.toLowerCase().endsWith(".invalid")) return undefined
+  return ssh
+}
+
+/** Human-readable status of a machine's Ichor agent. */
+export function agentStatusText(s: Server, now: number): string | undefined {
+  if (s.agent?.connected) return "Ichor agent connected"
+  if (s.agent && (s.agent.joined > 0 || s.agent.seen)) {
+    return s.agent.seen
+      ? `Ichor agent not connected, last seen ${span(Math.max(0, now - s.agent.seen))} ago`
+      : "Ichor agent not connected"
+  }
+  return s.rented ? undefined : "No Ichor agent"
+}
+
+function formatCountdown(ms: number): string {
+  const sec = Math.max(0, Math.ceil(ms / 1000))
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  if (m === 0) return `${s} s`
+  return s === 0 ? `${m} min` : `${m} min ${s} s`
+}
+
+async function copyInstallLine(text: string, el: HTMLElement | null): Promise<"copied" | "selected"> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return "copied"
+    }
+  } catch {}
+  if (el && typeof window !== "undefined" && typeof document !== "undefined") {
+    try {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const sel = window.getSelection()
+      if (sel) {
+        sel.removeAllRanges()
+        sel.addRange(range)
+      }
+      if (typeof document.execCommand === "function" && document.execCommand("copy")) {
+        return "copied"
+      }
+    } catch {}
+  }
+  return "selected"
+}
+
+type CodeSlot = {
+  server: string
+  baselineJoined: number
+  target: "add" | "card"
+  code?: AgentCode
+  loading: boolean
+  error?: string
+  joined?: boolean
+}
+
+function AgentInstallBox({
+  slot,
+  joined,
+  now,
+  onNewLine,
+  onClose,
+}: {
+  slot: CodeSlot
+  joined: boolean
+  now: number
+  onNewLine: (server: string) => void
+  onClose: () => void
+}) {
+  const codeRef = useRef<HTMLElement>(null)
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "selected">("idle")
+
+  useEffect(() => {
+    setCopyState("idle")
+  }, [slot.code?.line])
+
+  if (joined) {
+    return (
+      <div className="sv-agent-box sv-agent-box-joined" role="status">
+        <p className="sv-agent-joined"><strong>{slot.server} has joined</strong></p>
+        <div className="sv-m-actions">
+          <Button kind="quiet" size="sm" onClick={onClose}>Done</Button>
+        </div>
+      </div>
+    )
+  }
+
+  if (slot.loading && !slot.code) {
+    return (
+      <div className="sv-agent-box" role="status">
+        <p className="sv-m-meta">Making a one-time line for {slot.server}…</p>
+      </div>
+    )
+  }
+
+  if (slot.error && !slot.code) {
+    return (
+      <div className="sv-agent-box">
+        <p className="sv-m-error" role="alert">{slot.error}</p>
+        <div className="sv-m-actions">
+          <Button kind="quiet" size="sm" onClick={() => onNewLine(slot.server)}>Try again</Button>
+          <Button kind="quiet" size="sm" onClick={onClose}>Close</Button>
+        </div>
+      </div>
+    )
+  }
+
+  if (!slot.code) return null
+
+  const leftMs = Math.max(0, slot.code.until - now)
+  const expired = leftMs <= 0
+
+  return (
+    <div className="sv-agent-box" data-expired={expired || undefined}>
+      {expired ? (
+        <>
+          <p className="sv-m-error" role="status">This line for <strong>{slot.server}</strong> has expired.</p>
+          <div className="sv-m-actions">
+            <Button kind="main" size="md" onClick={() => onNewLine(slot.server)}>New line</Button>
+            <Button kind="quiet" size="sm" onClick={onClose}>Cancel</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="sv-code-label">Run this line on <strong>{slot.server}</strong>:</p>
+          <div className="sv-code-row">
+            <pre className="sv-code-pre" tabIndex={0}><code ref={codeRef}>{slot.code.line}</code></pre>
+            <Button
+              kind="main"
+              size="md"
+              className="sv-copy-btn"
+              onClick={async () => {
+                const res = await copyInstallLine(slot.code!.line, codeRef.current)
+                setCopyState(res)
+              }}
+            >
+              {copyState === "copied" ? "Copied" : copyState === "selected" ? "Selected" : "Copy"}
+            </Button>
+          </div>
+          <p className="sv-code-countdown">Works for {formatCountdown(leftMs)}.</p>
+          <p className="sv-code-note">Works once. Needs Bun, and must not run as root.</p>
+          {copyState === "selected" && (
+            <p className="sv-m-meta" role="status">Line selected — copy it from your browser.</p>
+          )}
+          <div className="sv-m-actions">
+            <Button kind="quiet" size="sm" onClick={() => onNewLine(slot.server)}>New line</Button>
+            <Button kind="quiet" size="sm" onClick={onClose}>Close</Button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: propNow, joins: propJoins, initialCode, onBack, onGo }: ServersProps) {
   const liveStore = useLive()
   const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
@@ -202,8 +363,88 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const nav = onGo ?? go
 
   const owner = isOwner(live.me)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(() => !!initialCode)
   const [showAllOrders, setShowAllOrders] = useState(false)
+  const [codeSlot, setCodeSlot] = useState<CodeSlot | undefined>(() =>
+    initialCode
+      ? {
+          server: initialCode.server,
+          baselineJoined: 0,
+          target: "add",
+          code: initialCode.joined ? undefined : { server: initialCode.server, line: initialCode.line, until: initialCode.until },
+          loading: false,
+          joined: initialCode.joined,
+        }
+      : undefined,
+  )
+  const [joins, setJoins] = useState<AgentJoinEntry[] | undefined>(propJoins)
+  const [joinsLoading, setJoinsLoading] = useState(false)
+  const [joinsOpen, setJoinsOpen] = useState(() => propJoins !== undefined)
+  const serversRef = useRef(live.server)
+  serversRef.current = live.server
+
+  useEffect(() => {
+    if (propJoins !== undefined) setJoins(propJoins)
+  }, [propJoins])
+
+  useEffect(() => {
+    if (!owner) return
+    return onAgent(reply => {
+      if (reply.agentCode) {
+        const ac = reply.agentCode
+        setCodeSlot(cur => {
+          const baseline = cur && cur.server === ac.server
+            ? cur.baselineJoined
+            : (serversRef.current.find(s => s.id === ac.server)?.agent?.joined ?? 0)
+          const target = cur && cur.server === ac.server ? cur.target : "add"
+          return { server: ac.server, baselineJoined: baseline, target, code: ac, loading: false }
+        })
+      }
+      if (reply.agents) {
+        setJoins(reply.agents)
+        setJoinsLoading(false)
+      }
+    })
+  }, [owner])
+
+  useEffect(() => {
+    if (!live.wrong) return
+    setCodeSlot(cur => (cur?.loading ? { ...cur, loading: false, error: live.wrong } : cur))
+    setJoinsLoading(false)
+  }, [live.wrong])
+
+  const joinedServer = codeSlot ? live.server.find(s => s.id === codeSlot.server) : undefined
+  const codeJoined = Boolean(
+    codeSlot && (
+      codeSlot.joined
+      || (joinedServer?.agent && (
+        joinedServer.agent.connected
+        || (joinedServer.agent.joined > 0 && joinedServer.agent.joined > codeSlot.baselineJoined)
+      ))
+    ),
+  )
+
+  // Drop the one-time code from memory as soon as the machine joins, and refresh the join log if open.
+  useEffect(() => {
+    if (!codeJoined) return
+    setCodeSlot(cur => (cur && (cur.code || !cur.joined) ? { ...cur, code: undefined, loading: false, joined: true } : cur))
+    if (joinsOpen && owner) order("agent.list", {})
+  }, [codeJoined, joinsOpen, owner])
+
+  const requestAgentCode = (serverName: string, target: "add" | "card") => {
+    const existing = live.server.find(s => s.id === serverName)
+    const baselineJoined = existing?.agent?.joined ?? 0
+    setCodeSlot({ server: serverName, baselineJoined, target, loading: true })
+    if (!order("agent.code", { server: serverName })) {
+      setCodeSlot(cur => (cur && cur.server === serverName ? { ...cur, loading: false, error: "Ichor is not connected right now." } : cur))
+    }
+  }
+
+  const requestJoins = () => {
+    if (!owner) return
+    setJoinsLoading(true)
+    if (!order("agent.list", {})) setJoinsLoading(false)
+  }
 
   const byName = (a: Server, b: Server) => a.id.localeCompare(b.id)
   const own = useMemo(() => live.server.filter(s => !owner || !s.rented).sort(byName), [live.server, owner])
@@ -253,7 +494,12 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
           kind="main"
           size="sm"
           icon={<ArtIcon name="plus" size={14} tone="dark" />}
-          onClick={() => setAdding(v => !v)}
+          onClick={() => {
+            setAdding(v => {
+              if (v && codeSlot?.target === "add") setCodeSlot(undefined)
+              return !v
+            })
+          }}
         >
           {adding ? "Cancel" : "Add server"}
         </Button>}
@@ -273,58 +519,125 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
 
         <div className="sv-grid">
           <div className="sv-main">
-            {/* Add server inline form (Escape closes form without leaving Servers) */}
+            {/* Add a server inline panel (Escape closes form without leaving Servers) */}
             {adding && owner && (
-              <form
+              <div
                 className="sv-form-box"
                 onKeyDown={e => {
                   if (e.key === "Escape") {
                     e.preventDefault()
                     e.stopPropagation()
                     setAdding(false)
-                  }
-                }}
-                onSubmit={e => {
-                  e.preventDefault()
-                  const form = new FormData(e.currentTarget)
-                  const id = String(form.get("id")).trim()
-                  const ssh = String(form.get("ssh")).trim()
-                  if (order("server", { id, ssh: ssh || id, on: true })) {
-                    feel("send")
-                    setAdding(false)
+                    if (codeSlot?.target === "add") setCodeSlot(undefined)
                   }
                 }}
               >
-                <span className="sv-sec-title">Add a machine</span>
-                <div className="sv-form-grid">
+                <span className="sv-sec-title">Add a server</span>
+                <form
+                  className="sv-agent-form"
+                  onSubmit={e => {
+                    e.preventDefault()
+                    const form = new FormData(e.currentTarget)
+                    const id = String(form.get("id")).trim().toLowerCase()
+                    if (!id) return
+                    feel("send")
+                    requestAgentCode(id, "add")
+                  }}
+                >
                   <label className="sv-field">
-                    Short name
+                    Server name
                     <input
                       className="sv-input"
                       name="id"
                       autoFocus
                       required
-                      pattern="[a-z0-9\-]+"
-                      placeholder="delta"
+                      pattern="[a-z0-9][a-z0-9\-]*"
+                      maxLength={40}
+                      placeholder="gamma"
+                      defaultValue={codeSlot?.target === "add" ? codeSlot.server : ""}
                       autoCapitalize="none"
+                      autoComplete="off"
+                      spellCheck={false}
                     />
                   </label>
-                  <label className="sv-field">
-                    SSH name (if different)
-                    <input
-                      className="sv-input"
-                      name="ssh"
-                      pattern="[\w.@:\/\-]+"
-                      placeholder="me@delta"
-                      autoCapitalize="none"
-                    />
-                  </label>
-                </div>
-                <div className="sv-m-actions">
-                  <Button type="submit" kind="main">Add the server</Button>
-                  <Button kind="quiet" onClick={() => setAdding(false)}>Cancel</Button>
-                </div>
-              </form>
+                  <div className="sv-m-actions">
+                    <Button type="submit" kind="main" loading={codeSlot?.target === "add" && codeSlot.loading}>
+                      Get install line
+                    </Button>
+                    <Button
+                      kind="quiet"
+                      onClick={() => {
+                        setAdding(false)
+                        if (codeSlot?.target === "add") setCodeSlot(undefined)
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+
+                {codeSlot?.target === "add" && (
+                  <AgentInstallBox
+                    slot={codeSlot}
+                    joined={codeJoined}
+                    now={now}
+                    onNewLine={srv => requestAgentCode(srv, "add")}
+                    onClose={() => {
+                      setCodeSlot(undefined)
+                      setAdding(false)
+                    }}
+                  />
+                )}
+
+                <details className="sv-ssh-fold">
+                  <summary className="fold-sum"><Icon name="down" size={14} />Or add by SSH name</summary>
+                  <form
+                    className="sv-ssh-form"
+                    onSubmit={e => {
+                      e.preventDefault()
+                      const form = new FormData(e.currentTarget)
+                      const id = String(form.get("sshId")).trim().toLowerCase()
+                      const ssh = String(form.get("ssh")).trim()
+                      if (id && order("server", { id, ssh: ssh || id, on: true })) {
+                        feel("send")
+                        setAdding(false)
+                      }
+                    }}
+                  >
+                    <div className="sv-form-grid">
+                      <label className="sv-field">
+                        Short name
+                        <input
+                          className="sv-input"
+                          name="sshId"
+                          required
+                          pattern="[a-z0-9][a-z0-9\-]*"
+                          maxLength={40}
+                          placeholder="delta"
+                          autoCapitalize="none"
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </label>
+                      <label className="sv-field">
+                        SSH name (if different)
+                        <input
+                          className="sv-input"
+                          name="ssh"
+                          pattern="[\w.@:\/\-]+"
+                          placeholder="me@delta"
+                          autoCapitalize="none"
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </label>
+                    </div>
+                    <div className="sv-m-actions">
+                      <Button type="submit" kind="quiet">Add by SSH</Button>
+                    </div>
+                  </form>
+                </details>
+              </div>
             )}
 
             {/* OWN FORGES */}
@@ -350,6 +663,14 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                     tasks={tasks}
                     agents={agentsByServer.get(s.id) ?? []}
                     now={now}
+                    codeSlot={codeSlot?.target === "card" && codeSlot.server === s.id ? codeSlot : undefined}
+                    codeJoined={codeSlot?.target === "card" && codeSlot.server === s.id ? codeJoined : false}
+                    onInstallAgent={() => requestAgentCode(s.id, "card")}
+                    onCloseCode={() => setCodeSlot(undefined)}
+                    onRevokeAgent={() => {
+                      order("agent.revoke", { server: s.id })
+                      if (joinsOpen) setTimeout(() => order("agent.list", {}), 120)
+                    }}
                     onOpenAgent={a => nav(a.href)}
                   />
                 ))}
@@ -367,6 +688,51 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
               now={now}
               onOpenAgent={a => nav(a.href)}
             />}
+
+            {/* FOLDED: WHO JOINED WITH THE ICHOR AGENT */}
+            {owner && (
+              <details
+                className="sv-joins-fold"
+                open={joinsOpen || undefined}
+                onToggle={e => {
+                  const open = e.currentTarget.open
+                  setJoinsOpen(open)
+                  if (open && propJoins === undefined) requestJoins()
+                }}
+              >
+                <summary className="fold-sum">
+                  <Icon name="down" size={14} />
+                  <span>Who joined</span>
+                  {joins && <span className="sv-joins-count">{joins.length}</span>}
+                </summary>
+                <div className="sv-joins-body">
+                  {joinsLoading && !joins && <p className="sv-m-meta" role="status">Loading join history…</p>}
+                  {!joinsLoading && joins && joins.length === 0 && (
+                    <p className="sv-m-meta">No machine has joined with the Ichor agent yet.</p>
+                  )}
+                  {joins && joins.length > 0 && (
+                    <ul className="sv-joins-list">
+                      {joins.map((j, i) => (
+                        <li key={`${j.server}-${j.at}-${i}`} className="sv-join-row">
+                          <div className="sv-join-top">
+                            <strong>{j.server}</strong>
+                            <time dateTime={new Date(j.at).toISOString()}>{day(j.at)}, {clock(j.at)}</time>
+                          </div>
+                          <p className="sv-join-meta">
+                            <span>{j.via === "rented" ? "Rented machine" : "Owner"}</span>
+                            {j.host && <><span>·</span><span>{j.host}</span></>}
+                            {j.from && j.from !== j.host && <><span>·</span><span>{j.from}</span></>}
+                            {j.revoked !== undefined && (
+                              <><span>·</span><span className="sv-join-revoked">Key taken back {day(j.revoked)}, {clock(j.revoked)}</span></>
+                            )}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </details>
+            )}
           </div>
 
           <div className="sv-side">
@@ -436,6 +802,11 @@ function ForgeCard({
   tasks,
   agents,
   now,
+  codeSlot,
+  codeJoined,
+  onInstallAgent,
+  onCloseCode,
+  onRevokeAgent,
   onOpenAgent,
 }: {
   s: Server
@@ -443,6 +814,11 @@ function ForgeCard({
   tasks: readonly Task[]
   agents: AgentEntry[]
   now: number
+  codeSlot?: CodeSlot
+  codeJoined?: boolean
+  onInstallAgent?: () => void
+  onCloseCode?: () => void
+  onRevokeAgent?: () => void
   onOpenAgent: (a: AgentEntry) => void
 }) {
   const tone = useArtTone()
@@ -461,7 +837,7 @@ function ForgeCard({
   const l = s.load
   const r = s.rented
   const up = !!(l?.online && (!r || r.state === "awake"))
-  const away = !!(s.on && !r && l && !l.online)
+  const away = !!(s.on && !r && ((l && !l.online) || (s.agent?.only && !s.agent.connected)))
   const owner = isOwner(live.me), other = s.other ?? 0
   const turns = up ? agents.length + other : 0
   const shownAgents = expandAgents ? agents : agents.slice(0, 4)
@@ -477,6 +853,22 @@ function ForgeCard({
   const cpuRatio = up && l ? l.load1 / Math.max(1, l.cores) : 0
   const memRatio = up && l ? 1 - l.freeGb / Math.max(1, l.totalGb) : 0
   const diskLow = up && l?.diskGb !== undefined && l.diskGb < 10
+  const cleanSsh = visibleSsh(s.ssh)
+  const sshLabel = !owner
+    ? (r ? "Rented" : undefined)
+    : r
+      ? `Agent 37 · ${r.instance}`
+      : s.agent?.only
+        ? "Ichor agent"
+        : cleanSsh
+          ? `ssh ${cleanSsh}`
+          : s.ssh === null
+            ? "This machine"
+            : undefined
+  const agentLine = owner ? agentStatusText(s, now) : undefined
+  const hasAgentKey = Boolean(s.agent && (s.agent.joined > 0 || s.agent.connected))
+  const showInstall = owner && !r && !hasAgentKey
+  const showRevoke = owner && !r && hasAgentKey
 
   return (
     <article
@@ -491,7 +883,7 @@ function ForgeCard({
             <span>{s.id}</span>
           </h3>
           {s.only === "gods" && <span className="sv-own-sub">Only for Gods</span>}
-          {(owner || r) && <span className="sv-mssh">{!owner ? "Rented" : r ? `Agent 37 · ${r.instance}` : s.ssh ? `ssh ${s.ssh.replace(/^ssh:\/\//, "")}` : "This machine"}</span>}
+          {sshLabel && <span className="sv-mssh">{sshLabel}</span>}
         </div>
         <span
           className="sv-mstate"
@@ -501,6 +893,17 @@ function ForgeCard({
           {stateLabel}
         </span>
       </div>
+
+      {/* Ichor agent status, note, and agent-only reachability warning */}
+      {agentLine && (
+        <p className="sv-agent-line" data-connected={s.agent?.connected ? "true" : undefined}>
+          {agentLine}
+        </p>
+      )}
+      {owner && s.agent?.why && <p className="sv-agent-why">{s.agent.why}</p>}
+      {owner && s.agent?.only && !s.agent.connected && (
+        <p className="sv-m-error">Ichor cannot reach this server while the agent is away.</p>
+      )}
 
       {/* Two meters (CPU + Memory) + quiet disk readout */}
       {up && l && (
@@ -579,6 +982,16 @@ function ForgeCard({
 
       {other > 0 && <p className="sv-m-meta">{other} {other === 1 ? "agent" : "agents"} of other work {other === 1 ? "runs" : "run"} here too.</p>}
 
+      {codeSlot && onInstallAgent && onCloseCode && (
+        <AgentInstallBox
+          slot={codeSlot}
+          joined={!!codeJoined}
+          now={now}
+          onNewLine={() => onInstallAgent()}
+          onClose={onCloseCode}
+        />
+      )}
+
       <div className="sv-m-actions">
         <Button
           kind={away ? "you" : s.on ? "quiet" : "main"}
@@ -590,6 +1003,26 @@ function ForgeCard({
         >
           {s.on ? (away ? `Pause ${s.id}` : "Pause") : "Use again"}
         </Button>
+        {showInstall && onInstallAgent && (
+          <Button
+            kind="quiet"
+            size="sm"
+            onClick={onInstallAgent}
+          >
+            Install the agent
+          </Button>
+        )}
+        {showRevoke && onRevokeAgent && (
+          <Button
+            kind="quiet"
+            size="sm"
+            asksFirst
+            confirmLabel={`Take ${s.id}’s key back?`}
+            onClick={onRevokeAgent}
+          >
+            Take the key back
+          </Button>
+        )}
         {owner && !r && (
           <Button
             kind="quiet"

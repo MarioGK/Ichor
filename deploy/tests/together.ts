@@ -2,7 +2,7 @@
 import { judge, ONLY_WRITE, party, repair } from "../../src/prompts.ts"
 import { afterLanding } from "../../src/after.ts"
 import { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
-import { shopJobs, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
+import { questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import { bestOwner, blame, halves, readJoin } from "../../src/together.ts"
@@ -63,7 +63,29 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(takeShop(b, "Whole check", "rented"), undefined, "which is not there for another workspace")
   first.leave()
   eq(shopJobs().filter(j => j.server === "one").length, 1, "leaving twice frees nobody else's place")
-  second.leave()
+  {
+    // Both own servers are free again. The one where the commands still run is taken, though the other has more idle cores.
+    for (const j of shopJobs()) if (j.server === "one") store.show("server", store.get("server", "one")!)
+    second.leave()
+    const back = takeShop(b, "Quest 2, after a restart", "own", "two")!
+    eq(back.server.id, "two", "back to where it ran")
+    back.leave()
+  }
+  {
+    // A long check that nobody waits for makes room for a quest, once, and only for a quest.
+    const c = project("c", { rule: "only", servers: ["soft"] }); put("soft")
+    let ended = 0
+    const long = takeShop(c, "Whole check", undefined, undefined, () => { ended++ })!
+    eq(takeShop(c, "Another whole check", undefined, undefined, () => {}), undefined, "one long check does not end the other")
+    eq(ended, 0, "nobody waits yet")
+    eq(takeShop(c, "Quest 9"), undefined, "its place is not free at once")
+    takeShop(c, "Quest 9")
+    eq([ended, questsWait()], [1, true], "it is ended once, and the quest is known to wait")
+    long.leave()
+    const nine = takeShop(c, "Quest 9")!
+    eq([nine.server.id, shopList().find(j => j.server === "soft")?.what], ["soft", "Quest 9"], "then the quest has it")
+    nine.leave(); store.remove("server", "soft")
+  }
   put("two", { load: { ...load(), freeGb: 1 } })
   eq(takeShop(a, "Quest 5"), undefined, "no job where memory is short")
 }

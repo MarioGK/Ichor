@@ -2,9 +2,9 @@
  * `git merge`, also when one side was split into smaller files and the other one not yet: bun join.ts COMMIT [-m "message"]
  * The side without the split, and what both sides came from, are brought into the new shape first. Then Git joins line by line as always.
  * It ends like `git merge`: 0 joined and committed, 1 clashes stand in the files (git merge --abort takes it back), 2 nothing was done.
- * With --look A B it changes nothing and prints what `git merge-tree --write-tree --name-only A B` would.
+ * With --look A B it changes nothing and says what would clash.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { settleHead } from "./heads.ts"
@@ -48,12 +48,17 @@ const doneIn = (commit: string) => git(["ls-tree", "--name-only", commit, "deplo
 
 /** The same version in the new shape, as a commit that only this join sees. */
 export async function reshape(commit: string, moves: { name: string; move: Move }[]): Promise<string> {
+  // Beside the script lies what it gave before, when somebody keeps it (src/shapes.ts). Another script lies in another folder.
+  const kept = join(import.meta.dir, "../../seen"), at = join(kept, `${commit}-${moves.map(m => m.name).join("+")}`)
+  if (existsSync(at)) { const was = readFileSync(at, "utf8").trim(); if (was && !git(["cat-file", "-e", was], { ok: [0, 1, 128] }).code) return was }
   const ts = await typescript(), now = new Map<string, string>()
   for (const { name, move } of moves) {
     for (const [path, text] of apply(ts, move, p => now.get(p) ?? texts([`${commit}:${p}`]).get(`${commit}:${p}`), false)) now.set(path, text)
     now.set(doneFile(name), "")
   }
-  return line(["commit-tree", withFiles(commit, now), "-m", "The same in the new shape"], { env: WHO })
+  const made = line(["commit-tree", withFiles(commit, now), "-m", "The same in the new shape"], { env: WHO })
+  if (existsSync(kept)) writeFileSync(at, made)
+  return made
 }
 
 /** What both came from. Two that joined each other more than once have several; Git makes one of them, and so do we, in the new shape already. */
@@ -122,12 +127,14 @@ if (import.meta.main) {
   try {
     if (args[0] === "--look") {
       const r = await look(line(["rev-parse", `${args[1]}^{commit}`]), line(["rev-parse", `${args[2]}^{commit}`]), beside)
-      console.log([r.tree, ...r.files].join("\n"))
+      console.log([r.tree, ...r.files.map(f => `CONFLICT in ${f}`)].join("\n"))
       process.exit(r.clean ? 0 : 1)
     }
     const m = args.indexOf("-m"), what = args.find((a, i) => !a.startsWith("-") && i !== m + 1 || i === 0)!
     const theirs = line(["rev-parse", `${what}^{commit}`]), ours = line(["rev-parse", "HEAD"]), message = m >= 0 ? args[m + 1]! : `Merge ${what}`
     if (git(["merge-base", "--is-ancestor", theirs, ours], { ok: [0, 1] }).code === 0) { console.log("Already up to date."); process.exit(0) }
+    // Nothing of its own: it only moves forward, as with git merge.
+    if (git(["merge-base", "--is-ancestor", ours, theirs], { ok: [0, 1] }).code === 0) { git(["merge", "-q", "--ff-only", theirs]); console.log(`Forward to ${what}.`); process.exit(0) }
     if (git(["status", "--porcelain", "--untracked-files=no"]).out.trim()) throw new Error("Commit your own changes first.")
     const r = await look(ours, theirs, beside)
     git(["read-tree", "-m", "-u", "HEAD", r.tree])
