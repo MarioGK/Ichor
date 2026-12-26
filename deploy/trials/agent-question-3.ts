@@ -378,6 +378,16 @@ throw new Error("Quest did not deliver after ASK_TOOL crash: " + JSON.stringify(
           await Bun.sleep(150)
           return json({ ask: [{ question: "Which mode for midsend?", choices: ["alpha", "beta"] }], about: "other" })
         }
+        // Slow sendBack send: check before "alpha-choice" because prompts.mend includes "Questions already answered: ... alpha-choice".
+        if (t.message.includes("midsend.txt needs final")) {
+          const curQ = c.store.get("quest", qId)!
+          quests.add(curQ, "W_SB_1")
+          quests.add(c.store.get("quest", qId)!, "W_SB_2")
+          await Bun.sleep(150)
+          t.write("midsend.txt", "after-sb\n")
+          t.ship("Write after-sb")
+          return json({ done: true, summary: "Wrote after-sb", checks: [{ what: "cat", passed: true, saw: "after-sb" }] })
+        }
         // Slow answer send: add W_ANS_1 and W_ANS_2 WHILE the answer (+ W_ASK_1, W_ASK_2) is in flight.
         if (t.message.includes("alpha-choice")) {
           const curQ = c.store.get("quest", qId)!
@@ -393,16 +403,6 @@ throw new Error("Quest did not deliver after ASK_TOOL crash: " + JSON.stringify(
           t.write("midsend.txt", "draft-v1\n")
           t.ship("Write draft-v1")
           return json({ done: true, summary: "Wrote draft-v1", checks: [{ what: "cat", passed: true, saw: "draft-v1" }] })
-        }
-        // Slow sendBack send: add W_SB_1 and W_SB_2 WHILE sendBack is in flight.
-        if (t.message.includes("midsend.txt needs final")) {
-          const curQ = c.store.get("quest", qId)!
-          quests.add(curQ, "W_SB_1")
-          quests.add(c.store.get("quest", qId)!, "W_SB_2")
-          await Bun.sleep(150)
-          t.write("midsend.txt", "after-sb\n")
-          t.ship("Write after-sb")
-          return json({ done: true, summary: "Wrote after-sb", checks: [{ what: "cat", passed: true, saw: "after-sb" }] })
         }
         // Turn receiving W_SB_1 and W_SB_2 after sendBack finished.
         if (t.message.includes("W_SB_1")) {

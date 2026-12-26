@@ -53,7 +53,10 @@ export default async (t: Trial) => {
       need(/permission/i.test(msg.text) && /try again/i.test(msg.text) && !/t3 code|t3:\/\/|https?:\/\/|\bthread\b/i.test(msg.text),
         `Approval message must be plain:\n${msg.text}`)
       need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again on approval failed.")
-      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 60_000)
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && (!!x.cleaned || (x.cleanup?.tries ?? 0) >= 1), 60_000)
+      const leftoverThreads = (done.cleanup?.left ?? []).flatMap(l => l.kind === "thread" ? [l.thread] : [])
+      need(done.cleaned || (leftoverThreads.length === 1 && leftoverThreads[0] === firstThread),
+        `Only the unsettled approval thread may remain after cleanup, got ${JSON.stringify(done.cleanup)}`)
       need(c.tasks(done.id)[0]!.tries === 1 && c.mainFile(p, "tool-d.txt") === "approved-retry\n", "Approval Try again must deliver with tries=1.")
     }
 
