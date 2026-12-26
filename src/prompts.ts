@@ -30,13 +30,13 @@ export const GOD = `God,edit no code. Review/deep question:look-only quest,keep 
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}].`,
-  leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
-  tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
-  routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
-  remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
-  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
-  shared: `- shared: Several people write; never tell of other Gods or folder.`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}]`,
+  leader: `- leader: "leader":"Name" in quests[] if named`,
+  tell: `- tell: "tell":[{"god":"Name","text":""}] ->God;note:"answer"`,
+  routines: `- routines: "routines":[{"when":"English","text":""}] repeating; "schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] own threads:Schedules page only; note:"answer"`,
+  remember: `- remember: "remember":["fact"] lasting facts;note:"answer"`,
+  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---),god/[<ws>/]INSTRUCTIONS.md`,
+  shared: `- shared: Several write; hide other Gods/folder`,
 }
 
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "shared"]
@@ -266,7 +266,7 @@ const PLAN_RULES = `A review or question: only scouts, side by side ("after" [])
 Builders only write, all at the same time: nobody compiles or tests a single task. Ichor puts all tasks together and then compiles and tests everything once. So cut the work into as many tasks as can be written side by side, each with files of its own; one builder per small topic, about 15 minutes of writing.
 "after" only where a task truly cannot be written without the other's code. What tasks share (types, names, formats, texts) you fix word for word in each brief, so that nobody waits for it. List edited files; tasks with a shared file run one after the other, so group per file and put new code in new files.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
-When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan.
+When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan. Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
 A check of the whole project (such as bun run check) is named once, in the last task. A task's own proof is the one fast test of what it changes; its builder writes that test and Ichor runs it.
 No task that only measures, tests, tries out or takes pictures: Ichor tests, the Angel tries, and measuring never holds up a quest; never tell a builder to merge the main branch (Ichor does it).
 "role": scout|builder. "after": prior #s. "hard": 1-5.

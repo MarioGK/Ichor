@@ -5,7 +5,7 @@ import type { Trial } from "../trial.ts"
 
 const plan = (json: Trial["json"]) => json({ summary: "One.", hard: 1, tests: ["ok"], ask: false, tasks: [{ n: 1, title: "Write it", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "grep -q right a.txt", before: true }], files: ["a.txt"], after: [] }] })
 
-export default async ({ scenario, need, json, byRole }: Trial) => {
+export default async ({ scenario, need, json, byRole, finishFakeThread }: Trial) => {
   await scenario("the hour never ends a quest whose parts are all written", async c => {
     const p = c.project({ push: "alone" }), was = { ...HOUR }
     let repairs = 0
@@ -48,5 +48,24 @@ export default async ({ scenario, need, json, byRole }: Trial) => {
       const done = await c.waitFor(q.id, x => x.state === "delivered" || (x.state === "stuck" && plans > 2))
       need(done.state === "delivered", `The new start is not ended by the old hour: ${done.why}`)
     } finally { Object.assign(HOUR, was) }
+  })
+
+  await scenario("a plan that has just come gets the time to be written, however late it is", async c => {
+    const p = c.project({ push: "alone" }), threads: string[] = []
+    c.agent(byRole({
+      leader: plan(json),
+      builder: t => { threads.push(t.thread); t.write("a.txt", "right\n"); t.ship("Write a.txt"); return { status: "running", text: "" } },
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Late plan", goal: "a.txt" })
+    await c.waitUntil("it is being written", () => threads.length === 1 && c.tasks(q.id)[0]?.run)
+    c.store.save("quest", { ...c.store.get("quest", q.id)!, clock: { from: Date.now() - 1.6 * HOUR.all } })
+    await Bun.sleep(1_500)
+    await c.waitUntil("the engine has looked at it", () => true)
+    const now = c.store.get("quest", q.id)!
+    need(now.state === "working" && !now.clock?.again, `It is still being written: ${now.state} ${now.why}`)
+    finishFakeThread(threads[0]!, json({ done: true, summary: "Wrote it" }))
+    const done = await c.waitFor(q.id, x => x.state === "delivered" || x.state === "stuck")
+    need(done.state === "delivered" && threads.length === 1, `It goes live: ${done.state} ${done.why}`)
   })
 }
