@@ -623,6 +623,17 @@ process.exit(1)
     )
   }
 
+  // "other" that speaks of deleting, paying or going live is the owner's. Secret and retry-only questions take fixed choices only.
+  for (const [question, about] of [["Delete the old records?", "delete"], ["Should I buy a second server?", "money"], ["Deploy it now?", "live"], ["Which dropdown style?", "other"]] as const) {
+    eq(parseAsk({ ask: [{ question }], about: "other" })?.about, about, `about of "${question}"`)
+  }
+  const one = (n: number, kind: Question["kind"], secret?: boolean): Question => ({ id: `q-fixed-q${n}`, n, who: "leader", thread: `thr-fixed-${n}`, server: "alpha", at: Date.now(), parts: [{ text: "Q?", choices: [] }], about: "unknown", kind, ...(secret && { secret }), state: "open" })
+  store.save("quest", { id: "q-fixed", n: 90, project: proj.id, title: "Fixed", goal: "Fixed", state: "paused", round: 1, at: Date.now(), questions: [one(1, "asked", true), one(2, "unread"), one(3, "approval")] } as Quest)
+  for (const n of [1, 2, 3]) eq(answerQuestion("q-fixed", `q-fixed-q${n}`, "Use hunter two", "owner").ok, false, `free words refused for question ${n}`)
+  eq(answerQuestion("q-fixed", "q-fixed-q1", "go on without it", "owner").ok, true, "fixed secret choice taken")
+  eq(answerQuestion("q-fixed", "q-fixed-q2", "Try again", "owner").ok, true, "Try again taken")
+  eq(store.get("quest", "q-fixed")?.questions?.[0]?.answer, SECRET_CHOICES[1], "the choice is stored as written")
+
   console.log("All ask checks passed (parseAsk, secrets, prompts, status, hold, openQuestions, servers, history, messages, line, t3.send refusal, guest view, unheard/hear/wordsCut).")
 } finally {
   rmSync(home, { recursive: true, force: true })

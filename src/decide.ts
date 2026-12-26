@@ -133,7 +133,7 @@ export function decidePromptData(
       const kindNote = question.secret
         ? " [SECRET: accept only one of the two fixed choices, never a key or password]"
         : question.kind === "unread" || question.kind === "approval"
-          ? ' [only "Try again" is possible]'
+          ? ' [only retry possible: add "again":true in "answer" only if the owner clearly asks to try again; if negative, ambiguous, or other words, do not retry and explain or ask]'
           : ""
       const partsText = question.parts.map((part, i) => {
         const num = question.parts.length > 1 ? `${i + 1}) ` : ""
@@ -168,16 +168,6 @@ export function matchSecretChoice(text: string): string | undefined {
   return SECRET_CHOICES.find(c => normChoice(c) === n)
 }
 
-const TRY_AGAIN_NEG_RE = /\b(?:don'?t|do\s+not|never|not|n[aã]o|nicht)\s+(?:try\s+again|retry|re-?try|restart|run|do|tent|intent|noch|neu|r[eé]essay|recommenc)/i
-const TRY_AGAIN_RE = /\b(?:try\s+again|retry|re-?try|restart|run\s+(?:it\s+)?again|do\s+(?:it\s+)?again|start\s+(?:it\s+)?again|tent[ae]r?\s+(?:de\s+novo|novamente)|de\s+novo|novamente|intent[ae](?:lo|r)?\s+(?:de\s+nuevo|otra\s+vez)|reintent[ae]r?|otra\s+vez|noch\s*(?:mal|einmal)|erneut(?:\s+versuchen)?|neu\s+starten|wiederhol(?:en|e)?|r[eé]essay(?:er|e)|essay(?:er|e)\s+encore|recommenc(?:er|e))\b/i
-
-/** True when the owner's note asks to try again (in English, Portuguese, Spanish, German, or French). */
-export function saysTryAgain(text: string): boolean {
-  if (!text.trim()) return false
-  if (TRY_AGAIN_NEG_RE.test(text)) return false
-  return TRY_AGAIN_RE.test(text)
-}
-
 /** Finds a question (open, answered, or closed) by short tag (e.g. "q2-1") or full id within workspace scope. */
 export function findQuestion(p: Project, rawTag: string): { quest: Quest; question: Question } | undefined {
   const t = rawTag.trim().replace(/^\[|\]$/g, "").trim()
@@ -194,15 +184,17 @@ export function findQuestion(p: Project, rawTag: string): { quest: Quest; questi
   return undefined
 }
 
-export type ParsedAnswer = { question: string; note: string }
+export type ParsedAnswer = { question: string; note: string; again?: boolean }
 
 export function parseAnswers(raw: unknown): ParsedAnswer[] {
   return list(raw, 20).flatMap(x => {
     if (!x || typeof x !== "object" || Array.isArray(x)) return []
-    const question = clean((x as { question?: unknown }).question, 100)
-    const note = clean((x as { note?: unknown }).note, 100)
+    const rec = x as { question?: unknown; note?: unknown; again?: unknown }
+    const question = clean(rec.question, 100)
+    const note = clean(rec.note, 100)
     if (!question && !note) return []
-    return [{ question, note }]
+    const again = typeof rec.again === "boolean" ? rec.again : undefined
+    return [{ question, note, ...(again !== undefined && { again }) }]
   })
 }
 
@@ -308,7 +300,11 @@ export function applyAnswers(x: {
     }
 
     if (question.kind === "unread" || question.kind === "approval") {
-      if (!saysTryAgain(m.text)) {
+      const retryApproved = m.text.trim().length > 0 && (
+        entry.again === true
+        || (entry.again !== false && normChoice(m.text) === normChoice(TRY_AGAIN))
+      )
+      if (!retryApproved) {
         refused = true
         addNotice(
           question.kind === "approval"
@@ -419,7 +415,7 @@ export function applyOwnerDecision(x: {
       act(nowQ, "again")
     } else {
       const retryQs = (nowQ.questions ?? []).filter(q => q.state === "open" && (q.kind === "unread" || q.kind === "approval"))
-      if (retryQs.length === 1 && named.some(m => saysTryAgain(m.text))) {
+      if (retryQs.length === 1 && named.some(m => m.text.trim().length > 0)) {
         const rq = retryQs[0]!
         const res = answerQuestion(nowQ.id, rq.id, TRY_AGAIN, "owner")
         if (!res.ok) {
@@ -427,6 +423,7 @@ export function applyOwnerDecision(x: {
           return { ok: false, refused: true, notice: res.why ?? `Quest ${nowQ.n} cannot be tried again right now.` }
         }
         x.turnDone.answers = [...(x.turnDone.answers ?? []), { quest: nowQ.n, question: rq.id, note: named[0]!.id }]
+        x.turnDone.steers = [...(x.turnDone.steers ?? []), { quest: nowQ.n, do: x.action, notes: named.map(m => m.id) }]
         for (const m of named) x.doneNote(m, "steer", nowQ)
         return { ok: true }
       }
