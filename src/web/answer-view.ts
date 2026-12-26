@@ -27,7 +27,7 @@ export function answerView(source: StoreApi<LiveStore>) {
     const shown = page.getState()
     if (next.state === "locked" || next.state === "nogod" || !next.seen ||
         next.me?.id !== shown.me?.id || next.me?.role !== shown.me?.role ||
-        (next.project !== previous.project && shown.project.some(p => !next.projectById.has(p.id)))) {
+        (next.project !== previous.project && shown.project.some(p => !next.projectById.has(p.id) || p.projectOwner !== next.projectById.get(p.id)?.projectOwner))) {
       endAnswer(answer.key)
       return
     }

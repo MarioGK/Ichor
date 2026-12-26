@@ -38,7 +38,7 @@ import { allOf } from "../leftovers.ts"
 
 // --- Posting and steering ---
 
-export function post(p: Project, x: { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number }): Quest {
+export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number }): Quest {
   const n = nextQuestNumber(all("quest")), at = Date.now()
   const small = x.small === true && !x.hero
   const after = x.after?.length
@@ -50,6 +50,7 @@ export function post(p: Project, x: { title: string; goal: string; words?: strin
   const q = save("quest", {
     id: newId(), n, project: p.id,
     ...requesterRoutes(p.id, x.notes),
+    ...(x.priority && { priority: x.priority, priorityReason: x.priorityReason }),
     ...(x.campaign && { campaign: x.campaign }),
     ...(after?.length && { after }),
     ...(whole && { whole }),
