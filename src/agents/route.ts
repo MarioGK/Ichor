@@ -1,6 +1,6 @@
 /** Live 2.5s coalesced transcript cache and HTTP route GET /agents/quest/<id>[/<thread>] and /agents/god/<id>[/<started>]. */
 import type { Me } from "../auth.ts"
-import { get, newId } from "../store.ts"
+import { automationPaused, get, home, newId, terrascale } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { AgentRun, GodTurn, Project, Quest } from "../types.ts"
 import {
@@ -20,6 +20,7 @@ import {
   PAGE_BYTES,
   PAGE_MESSAGES,
   PART_CHARS,
+  TRANSCRIPT_ID_RE,
   utf8Len,
   type KeptAgent,
   type KeptTurn,
@@ -189,9 +190,53 @@ function buildPage(
   return jsonRes({ ...payload, mark })
 }
 
+async function readCachedTranscript(id: string | undefined): Promise<StoredTranscript | undefined> {
+  if (!terrascale) return readTranscriptFile(id)
+  // Never call readTranscriptFile() while paused when TerraScale is configured: it calls createBucket/get remotely.
+  if (!id || !TRANSCRIPT_ID_RE.test(id)) return
+  const file = Bun.file(`${home}/transcripts/${id}`)
+  if (!(await file.exists())) return
+  try {
+    const json = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await file.arrayBuffer())))
+    const parsed = JSON.parse(json) as StoredTranscript
+    if (parsed && Array.isArray(parsed.messages)) return parsed
+  } catch (e) {
+    console.warn(`Transcript ${id} could not be read:`, e instanceof Error ? e.message : e)
+  }
+}
+
+async function loadPausedTranscript(
+  cacheKey: string,
+  transcriptId: string | undefined,
+  opts: { isLive: boolean; hasServer: boolean; missing?: boolean; serverGone: string },
+): Promise<LiveResult> {
+  const transcript = liveCache.get(cacheKey)?.data?.transcript ?? await readCachedTranscript(transcriptId)
+  if (opts.isLive) {
+    return {
+      transcript,
+      live: false,
+      gone: transcript ? "Ichor is paused; showing what Ichor saved." : "Ichor is paused; no saved transcript is available.",
+    }
+  }
+  if (transcript) {
+    if (!opts.hasServer) return { transcript, live: false, gone: opts.serverGone }
+    if (opts.missing) return { transcript, live: false, gone: "The agent's messages are gone from its server; showing what Ichor saved." }
+    return { transcript, live: false }
+  }
+  return { live: false, gone: "Ichor is paused; no saved transcript is available." }
+}
+
 async function loadQuestTranscript(q: Quest, agent: KeptAgent): Promise<LiveResult> {
   const isLive = agent.state === "running"
   const s = get("server", agent.server)
+  if (automationPaused) {
+    return loadPausedTranscript(`${agent.server}\0${agent.thread}\0q`, agent.transcript, {
+      isLive,
+      hasServer: Boolean(s),
+      missing: agent.missing,
+      serverGone: "The agent's server is gone; showing what Ichor saved.",
+    })
+  }
   const ownerHashes = new Set(agent.said ?? [])
 
   if (isLive) {
@@ -251,6 +296,14 @@ async function loadQuestTranscript(q: Quest, agent: KeptAgent): Promise<LiveResu
 async function loadGodTranscript(p: Project, turn: KeptTurn): Promise<LiveResult> {
   const isLive = turn.state === "running"
   const s = get("server", turn.server)
+  if (automationPaused) {
+    return loadPausedTranscript(`${turn.server}\0${turn.thread}\0g:${turn.started}`, turn.transcript, {
+      isLive,
+      hasServer: Boolean(s),
+      missing: turn.missing,
+      serverGone: "The server is gone; showing what Ichor saved.",
+    })
+  }
 
   if (isLive) {
     if (!s) {
