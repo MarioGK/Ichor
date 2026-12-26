@@ -70,7 +70,7 @@ writeFileSync(join(root, "models.json"), JSON.stringify({
       ],
     },
     {
-      id: "beta",
+      id: "east",
       at: now,
       ok: true,
       more: 0,
@@ -166,7 +166,7 @@ save("server", {
   rented: undefined,
 })
 save("server", {
-  id: "beta", ssh: "beta", on: true,
+  id: "east", ssh: "east", on: true,
   load: { at: now, online: true, cores: 4, load1: 0.1, freeGb: 8, totalGb: 16, diskGb: 50 },
 })
 save("server", {
@@ -186,17 +186,17 @@ const memberMe = { id: "member", owner: false, session: "s-member" }
 assert.equal(soundSummary(model, []).way, "words")
 assert.equal(soundSummary(model, []).real, "unknown")
 
-// alpha heard, beta untested -> must NOT claim way="sound".
+// alpha heard, east untested -> must NOT claim way="sound".
 setHearingRecord("alpha", model, { real: "heard", t3: true, at: now - 1000, ms: 200 }, "1.0.0")
-const heardAndUntested = soundSummary(model, ["alpha", "beta"], now)
+const heardAndUntested = soundSummary(model, ["alpha", "east"], now)
 assert.equal(heardAndUntested.way, "words")
 assert.equal(heardAndUntested.real, "unknown")
 assert.equal(heardAndUntested.why, "Not tested on every server yet")
 assert.equal(heardAndUntested.t3, undefined)
 
-// alpha heard, beta not -> must report words/not, not heard.
-setHearingRecord("beta", model, { real: "not", t3: false, at: now - 500, ms: 300 }, "1.0.0")
-const heardAndNot = soundSummary(model, ["alpha", "beta"], now)
+// alpha heard, east not -> must report words/not, not heard.
+setHearingRecord("east", model, { real: "not", t3: false, at: now - 500, ms: 300 }, "1.0.0")
+const heardAndNot = soundSummary(model, ["alpha", "east"], now)
 assert.equal(heardAndNot.way, "words")
 assert.equal(heardAndNot.real, "not")
 assert.equal(heardAndNot.why, "Did not hear on every server")
@@ -206,7 +206,7 @@ assert.equal(heardAndNot.t3, undefined)
 
 // both not -> all-not wording, t3=false.
 setHearingRecord("alpha", model, { real: "not", t3: false, at: now - 800, ms: 210 }, "1.0.0")
-const allNot = soundSummary(model, ["alpha", "beta"], now)
+const allNot = soundSummary(model, ["alpha", "east"], now)
 assert.equal(allNot.way, "words")
 assert.equal(allNot.real, "not")
 assert.equal(allNot.why, "Did not hear the test recording")
@@ -214,8 +214,8 @@ assert.equal(allNot.t3, false)
 
 // both heard -> sound/heard with newest timestamp and t3=true.
 setHearingRecord("alpha", model, { real: "heard", t3: true, at: now - 400, ms: 180 }, "1.0.0")
-setHearingRecord("beta", model, { real: "heard", t3: true, at: now - 100, ms: 220 }, "1.0.0")
-const allHeard = soundSummary(model, ["alpha", "beta"], now)
+setHearingRecord("east", model, { real: "heard", t3: true, at: now - 100, ms: 220 }, "1.0.0")
+const allHeard = soundSummary(model, ["alpha", "east"], now)
 assert.equal(allHeard.way, "sound")
 assert.equal(allHeard.real, "heard")
 assert.equal(allHeard.why, "Hears sound directly")
@@ -223,7 +223,7 @@ assert.equal(allHeard.at, now - 100)
 assert.equal(allHeard.ms, 220)
 assert.equal(allHeard.t3, true)
 
-// Synthetic disabled-provider row (gamma: listed=false, can=false) must NOT downgrade alpha+beta.
+// Synthetic disabled-provider row (gamma: listed=false, can=false) must NOT downgrade alpha+east.
 const cat = modelList(now)
 const geminiRow = cat.models.find(m => m.key === model)!
 assert.equal(geminiRow.servers.find(s => s.id === "gamma")?.listed, false)
@@ -241,14 +241,14 @@ assert.equal(soundSummary(model, ["alpha"], now).way, "words")
 assert.equal(soundSummary(model, ["alpha"], now).real, "unknown")
 
 // 2. Member privacy: hidden server evidence must never leak into member's model.sound.
-// Make alpha hidden (rented for private-proj) temporarily while beta is visible (shared).
+// Make alpha hidden (rented for private-proj) temporarily while east is visible (shared).
 save("server", {
   id: "alpha", ssh: "alpha", on: true,
   load: { at: now, online: true, cores: 4, load1: 0.1, freeGb: 8, totalGb: 16, diskGb: 50 },
   rented: { instance: "priv-alpha", state: "awake", made: now, project: "private-proj", answers: { [model]: now } },
 })
 setHearingRecord("alpha", model, { real: "not", t3: false, at: now - 200, ms: 999, t3Version: "1.0.0" }, "1.0.0")
-setHearingRecord("beta", model, { real: "heard", t3: true, at: now - 50, ms: 123, t3Version: "1.0.0" }, "1.0.0")
+setHearingRecord("east", model, { real: "heard", t3: true, at: now - 50, ms: 123, t3Version: "1.0.0" }, "1.0.0")
 
 const ownerView = modelsFor(ownerMe)!
 const memberView = modelsFor(memberMe)!
@@ -258,7 +258,7 @@ const memberGemini = memberView.models.find(m => m.key === model)!
 assert.equal(ownerGemini.sound?.way, "words")
 assert.equal(ownerGemini.sound?.real, "not")
 assert.equal(ownerGemini.sound?.at, now - 200)
-assert.equal(memberGemini.servers.map(s => s.id).join(","), "beta,gamma")
+assert.equal(memberGemini.servers.map(s => s.id).join(","), "east,gamma")
 assert.equal(memberGemini.servers.find(s => s.id === "gamma")?.listed, false)
 assert.equal(memberGemini.sound?.way, "sound")
 assert.equal(memberGemini.sound?.real, "heard")
@@ -266,9 +266,9 @@ assert.equal(memberGemini.sound?.at, now - 50)
 assert.equal(memberGemini.sound?.ms, 123)
 assert.equal(memberGemini.sound?.t3, true)
 
-// Flip: hidden alpha is heard, visible beta is untested -> member sees pure untested (no alpha metadata).
+// Flip: hidden alpha is heard, visible east is untested -> member sees pure untested (no alpha metadata).
 setHearingRecord("alpha", model, { real: "heard", t3: true, at: now - 10, ms: 444, t3Version: "1.0.0" }, "1.0.0")
-setHearingRecord("beta", model, { real: "unknown" }, "1.0.0")
+setHearingRecord("east", model, { real: "unknown" }, "1.0.0")
 const memberUntested = modelsFor(memberMe)!.models.find(m => m.key === model)!
 assert.equal(memberUntested.sound?.way, "words")
 assert.equal(memberUntested.sound?.real, "unknown")
@@ -319,26 +319,26 @@ await assert.rejects(
 delete process.env.ICHOR_EMPTY
 assert.equal(probeCalls.length, 0)
 
-// Targeted retry checks only beta, overriding beta's retryAfter without touching alpha.
+// Targeted retry checks only east, overriding east's retryAfter without touching alpha.
 setHearingRecord("alpha", model, { real: "not", at: now - 500, t3Version: "1.0.0" }, "1.0.0")
-setHearingRecord("beta", model, { real: "unknown", retryAfter: now + 60 * 60_000, t3Version: "1.0.0" }, "1.0.0")
-probeAnswers.set(`beta ${model}`, { state: "done", text: "Copper pelicans juggle seven velvet compasses." })
-await orders["model.hear"]!({ model, server: "beta" }, ownerMe, undefined)
-assert.deepEqual(probeCalls, [{ server: "beta", model }])
-assert.equal(getHearing("beta", model)?.real, "heard")
+setHearingRecord("east", model, { real: "unknown", retryAfter: now + 60 * 60_000, t3Version: "1.0.0" }, "1.0.0")
+probeAnswers.set(`east ${model}`, { state: "done", text: "Copper pelicans juggle seven velvet compasses." })
+await orders["model.hear"]!({ model, server: "east" }, ownerMe, undefined)
+assert.deepEqual(probeCalls, [{ server: "east", model }])
+assert.equal(getHearing("east", model)?.real, "heard")
 assert.equal(getHearing("alpha", model)?.real, "not")
 
-// Untargeted retry checks all eligible online servers (alpha and beta) sequentially.
+// Untargeted retry checks all eligible online servers (alpha and east) sequentially.
 probeCalls.length = 0
 probeAnswers.set(`alpha ${model}`, { state: "done", text: "Copper pelicans juggle seven velvet compasses." })
-probeAnswers.set(`beta ${model}`, { state: "done", text: "Copper pelicans juggle seven velvet compasses." })
+probeAnswers.set(`east ${model}`, { state: "done", text: "Copper pelicans juggle seven velvet compasses." })
 await orders["model.hear"]!({ model }, ownerMe, undefined)
 assert.deepEqual(probeCalls, [
   { server: "alpha", model },
-  { server: "beta", model },
+  { server: "east", model },
 ])
 assert.equal(getHearing("alpha", model)?.real, "heard")
-assert.equal(getHearing("beta", model)?.real, "heard")
+assert.equal(getHearing("east", model)?.real, "heard")
 assert.equal(modelsFor(ownerMe)!.models.find(m => m.key === model)?.sound?.way, "sound")
 
 console.log("model-hearing: ok")

@@ -5,7 +5,10 @@ import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
 import { canRun, modelList } from "../catalog.ts"
-import { bringFiles, bringFilesWithSound, type BringSoundOptions } from "../files.ts"
+import { bringFilesWithSound, type BringSoundOptions } from "../files.ts"
+import { getHearing, needsTry } from "../hearing.ts"
+import { rentedName } from "../rent-models.ts"
+import { decideSound } from "../sound.ts"
 import { FLASH_ANGEL } from "../model-sets.ts"
 import { atLimit, modelFailure, limitHit, limitSaid, noServer, pick, spent, type Wait } from "../models.ts"
 import * as prompts from "../prompts.ts"
@@ -251,12 +254,19 @@ export const serverOf = (r: Run): Server | undefined => get("server", r.server)
 
 /** Puts the files of a message on a server, and says where. Agents have no key to fetch them themselves. */
 export async function bring(s: Server | undefined, ids: string[] | undefined): Promise<string> {
-  return bringFiles(s, ids)
+  // Text-only question replies have no attachment transport.
+  return (await bringFilesWithSound(s, ids, { model: "", forceWords: true })).text
 }
 
 /** Puts files on a server and routes audio files as sound or words for the target model. */
 export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions) {
-  return bringFilesWithSound(s, ids, opts)
+  // Use only a current probe for this exact destination. Only the owner's hearing order may run a probe.
+  const model = s?.rented || s?.proxied ? rentedName(opts.model)?.model : opts.model
+  const heard = s && model && getHearing(s.id, model)
+  if (!s || !model || !heard || heard.real !== "heard" || !heard.at || heard.at > Date.now() || needsTry(s.id, model)) {
+    return bringFilesWithSound(s, ids, opts)
+  }
+  return bringFilesWithSound(s, ids, { ...opts, model, directSound: { decideSound, getHearing } })
 }
 
 export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[], skip?: ReadonlySet<string>, eligible?: (model: string) => boolean) =>
@@ -427,7 +437,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
 export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => void) {
   tellRun(r, async () => {
     if (!q.media?.length) return prompts.steer(text, "")
-    const brought = await bringWithSound(serverOf(r), q.media, { model: r.model, noteText: text })
+    const brought = await bringWithSound(serverOf(r), q.media, { model: r.model, noteText: text, forceWords: (q as Kept).soundFailed?.judge })
     return {
       text: prompts.steer(text, brought.text),
       went: brought.went,
