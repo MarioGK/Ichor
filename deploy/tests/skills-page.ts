@@ -572,7 +572,9 @@ try {
   const waitFor = async (expr: string, label: string, ms = 12_000) => {
     const end = Date.now() + ms
     while (Date.now() < end) {
-      if (await evalPage<boolean>(`Boolean(${expr})`)) return
+      try {
+        if (await evalPage<boolean>(`Boolean(${expr})`)) return
+      } catch {}
       await Bun.sleep(30)
     }
     throw new Error(`Timed out waiting for: ${label}`)
@@ -601,7 +603,7 @@ try {
       }
     } catch {}
 
-    const ROLE = () => sessionStorage.getItem("__mockRole") || "owner";
+    const ROLE = () => new URLSearchParams(location.search).get("mockRole") || sessionStorage.getItem("__mockRole") || "owner";
     const BASE_DOCS = ${JSON.stringify({
       project: fixture.project,
       server: fixture.server,
@@ -655,6 +657,7 @@ try {
             ...(isGuest ? {} : { home: { state: "ok", pending: 0, failed: [] }, skillsWaiting: 2 }),
             speech: false,
           };
+          window.__helloRole = isGuest ? "guest" : "owner";
           if (this.onmessage) this.onmessage({ data: JSON.stringify(hello) });
         }, 10);
       }
@@ -810,9 +813,10 @@ try {
   await waitFor(`document.querySelector(".app")`, "app shell loaded")
 
   // 4a. Guest check: #skills and #servers render neither page nor menu links.
+  // Change the query string so Chromium performs a full document navigation instead of a same-document hash change.
   await evalPage(`sessionStorage.setItem("__mockRole", "guest")`)
-  await cdp("Page.navigate", { url: `${baseUrl}/#skills` })
-  await waitFor(`document.querySelector(".app") && document.body.innerText.includes("No God yet")`, "guest fallback on #skills")
+  await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=guest#skills` })
+  await waitFor(`window.__helloRole === "guest" && document.querySelector(".app") && document.body.innerText.includes("No God yet")`, "guest fallback on #skills")
   need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-skills]"))`)), "Guest must never see Skills page")
   need(!(await evalPage<boolean>(`document.body.innerText.includes("Waiting for you")`)), "Guest must never see Skills content")
   await evalPage(`location.hash = "#servers"`)
@@ -821,8 +825,8 @@ try {
 
   // 4b. Switch to owner: verify skills.list is NOT requested until #skills opens!
   await evalPage(`sessionStorage.setItem("__mockRole", "owner")`)
-  await cdp("Page.navigate", { url: `${baseUrl}/` })
-  await waitFor(`document.querySelector(".mn-foot")`, "owner shell loaded")
+  await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=owner` })
+  await waitFor(`window.__helloRole === "owner" && document.querySelector(".mn-foot")`, "owner shell loaded")
   await Bun.sleep(100)
   const sentBeforeSkills = await evalPage<any[]>(`window.__sentOrders.filter(o => o.order === "skills.list")`)
   need(sentBeforeSkills.length === 0, "skills.list must not be loaded before the Skills page opens")
