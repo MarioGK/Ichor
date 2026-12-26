@@ -1,6 +1,7 @@
 /** What a member of a God sees and may do, tried on a running Ichor with two Gods: Harbor is theirs, Quarry is not.
  *  Nothing of Quarry may reach them by any way in, not even its name, and no key, address or account of anything. */
 import { Database } from "bun:sqlite"
+import { deepStrictEqual } from "node:assert"
 import { createHash } from "node:crypto"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { moves, MOVES, ORDERS } from "../../src/rights.ts"
@@ -124,6 +125,8 @@ try {
   const same = async (order: string, theirs: object, none: object) => { const a = await mem.refused(order, theirs), b = await mem.refused(order, none); need(a === b, `${order} tells what is there: "${a}" and "${b}"`) }
   await same("quest", { id: "q1", what: "pause" }, { id: "nope", what: "pause" })
   await same("project", { id: "quarry", name: "x" }, { id: "nope", name: "x" })
+  const stone = { stone: { slot: 1, founder: "lq" } }
+  await same("places", { project: "quarry", places: stone }, { project: "nope", places: stone })
   await same("logo", { project: "quarry", pick: "none" }, { project: "nope", pick: "none" })
   await same("leader", { id: "lq", name: "x" }, { id: "nope", name: "x" })
   await same("tavern", { project: "quarry", text: "x" }, { project: "nope", text: "x" })
@@ -169,6 +172,33 @@ try {
   mem.send("quest", { id: "h2", what: "stop" })
   await mem.until("A member cannot stop their own quest", m => m.doc?.id === "h2" && m.doc.state === "stopped")
 
+  // Harbor's first map reaches both open pages and survives a later proposal from the owner.
+  const boats = { boats: { slot: 3, founder: "lh" } }
+  const moved = { boats: { slot: 1, founder: "lh" } }
+  await mem.refused("places", { project: "harbor", places: moved, push: "alone" }, ONLY)
+  await mem.refused("project", { id: "harbor", places: moved }, ONLY)
+  mem.told.length = owner.told.length = 0
+  mem.send("places", { project: "harbor", places: boats })
+  for (const page of [owner, mem]) {
+    const p = await page.until("Harbor's places did not arrive", m => m.doc?.id === "harbor" && m.doc.places && m.doc)
+    deepStrictEqual(p.places, boats)
+    need(p.push === "ask" && p.name === "Harbour", "Saving places changed Harbor's settings")
+  }
+  quiet("Harbor's map", mem.told)
+  owner.send("places", { project: "harbor", places: moved, ack: "conflict" })
+  const reply = await owner.until("No answer to the second map", m => m.ack === "conflict" && m)
+  need(!reply.wrong, "A valid second proposal was refused")
+  for (const places of [null, [], { boats: { slot: -1, founder: "lh" } }, { boats: { slot: 2, founder: 1 } }]) {
+    const why = await mem.refused("places", { project: "harbor", places })
+    need(why !== "That did not work." && why !== ONLY, "Malformed places need a validation error")
+    quiet("Refusing malformed places", mem.told)
+  }
+  const fresh = live("mem")
+  const start = await fresh.until("No map on reconnect", m => m.docs && m)
+  quiet("The map on reconnect", start)
+  deepStrictEqual(start.docs.project[0].places, boats)
+  fresh.close()
+
   // 8. A change in another God is not told, not even that there was one.
   mem.told.length = 0
   owner.send("project", { id: "quarry", rule: "but" }); owner.send("tavern", { project: "quarry", text: "granite again" }); owner.send("quest", { id: "q1", what: "pause" })
@@ -187,6 +217,14 @@ try {
   need(await status("/media/mh") === 404 && await status("/live") === 403 && await status("/quota") !== 200, "Somebody who was taken out still gets something")
   mem.told.length = 0
   need(!(await find("pier")).length, "Somebody who was taken out still finds something")
+  owner.send("project", { id: "harbor", archived: true })
+  await owner.until("Harbor was not archived", m => m.doc?.id === "harbor" && m.doc.archived)
+  await owner.refused("places", { project: "harbor", places: moved }, "This workspace is archived. Bring it back first.")
+  const reopened = live("owner")
+  const projects = await reopened.until("No projects on reconnect", m => m.docs?.project)
+  deepStrictEqual(projects.find((p: any) => p.id === "harbor").places, boats)
+  need(!projects.find((p: any) => p.id === "quarry").places, "A member placed a city in Quarry")
+  reopened.close()
   owner.close(); mem.close()
 
   // 10. The quota: how much is left, and no account.
