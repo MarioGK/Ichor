@@ -56,6 +56,9 @@ export const titles = {
   judge: (q: Quest) => title(`[Q${q.n}][ANGEL R${q.round}]`, q.title),
 }
 
+/** How T3 Code says that it knows a project already, which is what we want. The words changed with 0.1.19: that stopped 17 quests on 26 December 2026. */
+export const THERE = `*ProjectAlreadyExists*|*"project already exists"*`
+
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
 export async function ready(s: Server, p: Project) {
   const key = `${s.id} ${p.id}`
@@ -66,7 +69,9 @@ export async function ready(s: Server, p: Project) {
     [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q --prune origin 9>&-
     flock -u 9
-    [ -n "$KNOWN" ] || out=$("$T3" project add "$d" --title "$NAME" 2>&1) || case "$out" in *ProjectAlreadyExists*) ;; *) printf '%s\\n' "$out" | head -3 >&2; exit 1 ;; esac`
+    [ -n "$KNOWN" ] || out=$("$T3" project add "$d" --title "$NAME" 2>&1) || case "$out" in ${THERE}) ;;
+      # Whatever the words are: a project whose threads T3 Code can list is there.
+      *) "$T3" thread list --project "$d" --json >/dev/null 2>&1 || { printf '%s\\n' "$out" | head -3 >&2; exit 1; } ;; esac`
   for (let n = 1; ; n++) {
     const r = await cli(s, script, { ID: p.id, URL: p.url, NAME: p.name, KNOWN: known.has(key) ? "1" : "" }, "", 180_000)
     if (r.ok) return void known.add(key)
