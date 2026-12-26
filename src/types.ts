@@ -71,6 +71,12 @@ export type Project = {
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
   god?: Run
+  /** How the live page looked when it was tried last. The next version is compared with it. */
+  tried?: Tried & { commit: string }
+  /** Quests that broke the live page and were taken back, one after the other. */
+  backs?: number[]
+  /** The version that takes something back: once it runs, the page is looked at again. */
+  backCheck?: { commit: string; quests: number[]; saw: string[]; at: number }
   /** The last 40 turns of the God. Stripped from browser sockets. */
   godTurns?: GodTurn[]
   /** The God's second thread, for every turn with a member's words. Nothing from the folder or from other Gods was ever in it. */
@@ -195,6 +201,11 @@ export type RunTurn = {
   /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
   missed?: number
 }
+
+export type LiveLook = { path?: string; words?: string }
+export type TryCheck = { what: "page" | "signin" | "chat" | "board" | "look"; ok: boolean; saw: string }
+/** The live page, opened and looked at. */
+export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 
 /** Work of one agent: a thread of T3 Code on one server. */
 export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
@@ -575,6 +586,10 @@ export type Quest = {
   /** Judge's check of each numbered wish, and which proofs back it. */
   asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
   commit?: string
+  /** What broke on the live page since this is there. The owner decides whether it is taken back. */
+  broke?: { saw: string[]; at: number }
+  /** It is to be taken back from the main branch now. */
+  backWanted?: boolean
   /** The quest's own last commit, when `commit` is the one that it reached main with, together with others. */
   tip?: string
   /** Every agent that worked on this quest (at most 120). Stripped from browser sockets. */
