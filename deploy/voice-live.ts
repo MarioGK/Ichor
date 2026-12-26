@@ -26,7 +26,9 @@ const hasT3Runtime = (dir: string) => existsSync(join(dir, "userdata", "server-r
 // and speech config even when the proof runner isolates HOME to an empty temporary directory, while Ichor's store
 // stays completely isolated inside a throwaway directory.
 if (process.env.ICHOR_VOICE_LIVE_RUN !== "1") {
-  const work = mkdtempSync("/tmp/ichor-voice-live-")
+  // The proof runner mounts a private /tmp. The separate T3 server must also
+  // be able to fetch bare.git when it provisions a worktree.
+  const work = mkdtempSync(join(homedir(), "ichor-voice-live-"))
   const ichorHome = join(work, "ichor")
   mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
 
@@ -139,15 +141,17 @@ try {
   const bareRepo = join(work, "bare.git")
   const seedRepo = join(work, "seed")
   const gi = Bun.spawnSync(["bash", "-euo", "pipefail", "-c", `
-    git init -q --bare "${bareRepo}"
-    git init -q "${seedRepo}"
-    git -C "${seedRepo}" checkout -q -b main
-    echo "voice live proof" > "${seedRepo}/README.md"
-    git -C "${seedRepo}" -c user.name=Proof -c user.email=proof@localhost add README.md
-    git -C "${seedRepo}" -c user.name=Proof -c user.email=proof@localhost commit -q -m init
-    git -C "${seedRepo}" remote add origin "${bareRepo}"
-    git -C "${seedRepo}" push -q origin main
-  `], { stdout: "pipe", stderr: "pipe" })
+    bareRepo=$1
+    seedRepo=$2
+    git init -q --bare "$bareRepo"
+    git init -q "$seedRepo"
+    git -C "$seedRepo" checkout -q -b main
+    echo "voice live proof" > "$seedRepo/README.md"
+    git -C "$seedRepo" -c user.name=Proof -c user.email=proof@localhost add README.md
+    git -C "$seedRepo" -c user.name=Proof -c user.email=proof@localhost commit -q -m init
+    git -C "$seedRepo" remote add origin "$bareRepo"
+    git -C "$seedRepo" push -q origin main
+  `, "voice-live", bareRepo, seedRepo], { stdout: "pipe", stderr: "pipe" })
   if (gi.exitCode !== 0) throw new Error(`git init failed: ${gi.stderr.toString()}`)
 
   await openStore()
