@@ -32,8 +32,10 @@ function Reply({ note, need, connected }: { note: Message; need: Need; connected
     setSent(true)
   }
   return <form onSubmit={e => { e.preventDefault(); send(text) }}>
-    {need.answers.map(a => <Button key={a.label} kind="quiet" type="button" disabled={!connected || sent}
-      onClick={() => send(a.text || a.label)}>{a.label}</Button>)}
+    {need.answers.length > 0 && <div className="ginbox-choices">
+      {need.answers.map(a => <Button key={a.label} kind="quiet" type="button" disabled={!connected || sent}
+        onClick={() => send(a.text || a.label)}>{a.label}</Button>)}
+    </div>}
     <Field label="Your reply" error={error || undefined}>
       <textarea rows={2} maxLength={20000} value={text}
         disabled={sent} onChange={e => { setText(e.target.value); setQuestionDraft(key, e.target.value); setError("") }} />
@@ -71,7 +73,7 @@ export function Inbox() {
       <header><h1>Inbox</h1><span role="status">{needs.length ? `${needs.length} waiting` : "All caught up"}</span></header>
       {!connected && <p role="status">Offline. Reconnect to answer.</p>}
       {!needs.length && <Empty title="No questions or decisions waiting" />}
-      {[questions, other].map((group, i) => group.length > 0 && <section className="ginbox-group" key={i}>
+      {[questions, other].map((group, i) => group.length > 0 && <section className="ginbox-group" data-decisions={i === 1 || undefined} key={i}>
         <h2>{i ? `Decisions and blockers · ${group.length}` : `Questions · ${group.length}`}</h2>
         {group.map(n => {
           const q = n.quest ? quests.get(n.quest) : undefined
@@ -90,7 +92,7 @@ export function Inbox() {
           const href = n.url.startsWith("/#") ? n.url.slice(1) : n.url
           return <Plate as="article" key={n.key} className="ginbox-item" tone="you">
             <div className="ginbox-meta"><strong>{workspace ?? "Ichor"}</strong><span>{formatSince(n.at, now)}</span></div>
-            <h2>{content?.head || (q ? `#${q.n} · ${q.title}` : n.title)}</h2>
+            <h3>{content?.head || (q ? `#${q.n} · ${q.title}` : n.title)}</h3>
             {godQuestion ? <>
               {content?.rest && <details className="ginbox-context"><summary>Context</summary><p>{content.rest}</p></details>}
               <Reply note={godQuestion} need={n} connected={connected} />

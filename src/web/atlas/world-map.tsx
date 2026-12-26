@@ -15,6 +15,7 @@ import {
 import type { Project } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
 import { Button } from "../game/kit.tsx"
+import { Weather } from "./weather.tsx"
 import { landmarkLayout } from "./landmarks.ts"
 import { stronghold } from "../game/sigil/stronghold.ts"
 import { useCamera } from "./camera.ts"
@@ -186,6 +187,8 @@ export const WorldView = memo(function WorldView({
 }: WorldViewProps) {
   const cityById = useMemo(() => new Map(world.cities.map(c => [c.id, c])), [world.cities])
 
+  const paintWidth = Math.max(layout.width, (layout.height + CONTROLS_H) * 16 / 9)
+  const running = world.cities.reduce((sum, city) => sum + city.running, world.citadel.running)
   const noCities = world.cities.length === 0
   const hasQuests =
     world.citadel.running > 0
@@ -221,7 +224,8 @@ export const WorldView = memo(function WorldView({
       <div ref={stageRef} className="atlas-stage">
         <div ref={layerRef} className="atlas-world" style={worldStyle}>
           <img className="atlas-realm" src="/realm-v1.webp" width="1344" height="756" alt="" draggable={false}
-            style={{ width: Math.max(layout.width, (layout.height + CONTROLS_H) * 16 / 9) }} />
+            style={{ width: paintWidth }} />
+          <Weather width={paintWidth} running={running} />
           <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} />
 
           <Citadel

@@ -493,6 +493,7 @@ function Harness() {
           ))}
         </aside>
       )}
+      {params.has("rail") && <div style={{ flex: "0 0 268px" }} aria-hidden="true" />}
       <QuestPageView
         key={name}
         q={cur.q}
@@ -648,9 +649,9 @@ try {
   }
 
   let navSeq = 0
-  const loadScenario = async (s: string, stress = false) => {
+  const loadScenario = async (s: string, stress = false, rail = false) => {
     const seq = ++navSeq
-    await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/?s=${s}${stress ? "&stress=1" : ""}&nav=${seq}` })
+    await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/?s=${s}${stress ? "&stress=1" : ""}${rail ? "&rail=1" : ""}&nav=${seq}` })
     let loaded = false
     for (const end = Date.now() + 15_000; Date.now() < end;) {
       const ok = await evalPage<boolean>(`location.search.includes("nav=${seq}") && Boolean(document.querySelector(".gq-page h1"))`).catch(() => false)
@@ -733,6 +734,13 @@ try {
       console.log(`shot ${m.shot}.png (firstSight=${metrics.firstSightBottom}px, judgeStage=${metrics.judgeStageHeight}px, threeCol=${metrics.threeCol})`)
     }
   }
+
+  for (const width of [1200, 1280, 1440]) {
+    await setView(width, 900, false, "dark")
+    await loadScenario("heavy19", false, true)
+    await checkLayout(`active quest with navigation at ${width}px`, width, 900, "heavy19")
+  }
+  console.log("Active quest fits beside desktop navigation at 1200, 1280 and 1440 px.")
 
   await setView(390, 844, true, "dark")
   await loadScenario("victory")

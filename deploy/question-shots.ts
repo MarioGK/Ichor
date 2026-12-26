@@ -99,6 +99,8 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       byKey.question_unread!,
       byKey.working_tasks!,
       byKey.delivered!,
+      byKey.push_ask!,
+      byKey.stuck_plans!,
     ].map(q => ({
       ...q,
       at: q.at + shift,
@@ -474,7 +476,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
 
     await nav(`${baseUrl}/#inbox`)
     const godCard = `document.querySelectorAll(".ginbox-item")`
-    const selectGod = (heading: string) => `[...${godCard}].find(el => el.querySelector("h2").textContent === ${JSON.stringify(heading)})`
+    const selectGod = (heading: string) => `[...${godCard}].find(el => el.querySelector("h3").textContent === ${JSON.stringify(heading)})`
     const exportCard = selectGod("Which export format?")
     const lengthCard = selectGod("Which summary length?")
     await waitFor(`${exportCard} && ${lengthCard}`, "God questions in Inbox")
@@ -482,15 +484,21 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       await setView(width, 800, "dark")
       const layout = await cdp.eval(`(() => {
         const card = ${exportCard};
+        const choices = [...card.querySelectorAll(".ginbox-choices button")].map(e => e.getBoundingClientRect());
+        const decisions = [...document.querySelectorAll(".ginbox-group[data-decisions] > article")].map(e => e.getBoundingClientRect());
         return {
           viewport: innerWidth,
           overflow: document.documentElement.scrollWidth - innerWidth,
           buttonHeight: Math.min(...[...card.querySelectorAll("button, a, summary")].map(e => e.getBoundingClientRect().height)),
           fieldSize: parseFloat(getComputedStyle(card.querySelector("textarea")).fontSize),
-          folded: !card.querySelector("details").open
+          folded: !card.querySelector("details").open,
+          choicesShareRow: choices.length === 2 && choices[0].top === choices[1].top,
+          decisionsShareRow: decisions.length >= 2 && decisions[0].top === decisions[1].top,
+          decisions: decisions.length,
         }
       })()`)
-      need(layout.viewport === width && layout.overflow === 0 && layout.buttonHeight >= 44 && layout.fieldSize >= 16 && layout.folded,
+      need(layout.viewport === width && layout.overflow === 0 && layout.buttonHeight >= 44 && layout.fieldSize >= 16 &&
+        layout.folded && layout.choicesShareRow && layout.decisions >= 2 && layout.decisionsShareRow === (width === 1440),
         `God question layout at ${width}px: ${JSON.stringify(layout)}`)
       console.log("Inbox God question layout", JSON.stringify(layout))
     }

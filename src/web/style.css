@@ -726,7 +726,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
   .to-board { display: none }
   .bar-top { padding-left: var(--space-2); padding-right: var(--space-2); gap: var(--space-2); min-height: 56px }
   .rail > header { min-height: 56px }
-  .tabbar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-top: 1px solid var(--seam); padding: var(--space-1) var(--space-2) calc(var(--space-1) + env(safe-area-inset-bottom)); grid-row: 2 }
+  .tabbar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-top: 1px solid var(--seam); padding: var(--space-1) max(var(--space-2), env(safe-area-inset-right)) calc(var(--space-1) + env(safe-area-inset-bottom)) max(var(--space-2), env(safe-area-inset-left)); grid-row: 2 }
   .tabbar button { flex-direction: column; gap: var(--space-hair); background: none; border: 0; color: var(--dim); min-height: 48px; padding: var(--space-1) var(--space-half); font-size: var(--size-1); position: relative }
   .tabbar button:disabled { background: none; border: 0; color: var(--dim) }
   .tabbar button:disabled .icon { opacity: .45 }

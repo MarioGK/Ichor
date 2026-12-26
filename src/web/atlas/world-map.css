@@ -210,7 +210,7 @@
   color: var(--text);
 }
 
-.atlas-realm {
+.atlas-realm, .atlas-weather {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -357,7 +357,7 @@
   border: 0;
 }
 
-/* --- Calm motion: ONLY the lit windows of running places breathe slowly --- */
+/* A running place has one breathing window. */
 
 @keyframes atlasCityGlow {
   0%, 100% { opacity: 0.38; }
@@ -379,4 +379,75 @@
       opacity: 0.85;
     }
   }
+}
+
+/* Match the painting's crop through every camera movement. Only the small
+   textures move, never the ground, labels or tap areas. */
+.atlas-weather {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+}
+.atlas-weather[data-strength="calm"] { opacity: .52; }
+.atlas-weather[data-strength="wild"] { --wind-speed: .7; }
+.atlas-weather[data-strength="none"] { display: none; }
+.atlas-weather[data-strength="none"] ~ * .atlas-city-glow { animation: none; }
+
+.atlas-mist, .atlas-spire, .atlas-flare {
+  position: absolute;
+  background: url("/weather-v1.webp") no-repeat;
+}
+.atlas-mist {
+  aspect-ratio: 4;
+  background-size: 100% 400%;
+  opacity: 0;
+  animation: atlasDrift calc(var(--map-wind) * var(--wind-speed, 1)) linear infinite;
+  animation-delay: calc(var(--map-wind) * -.42);
+}
+.atlas-mist-low, .atlas-mist-west { background-position: 0 33.333%; }
+.atlas-mist-low {
+  animation-duration: calc(var(--map-wind) * 1.36 * var(--wind-speed, 1));
+  animation-delay: calc(var(--map-wind) * -.86);
+}
+.atlas-mist-west { animation-delay: calc(var(--map-wind) * -.65); }
+.atlas-mist-valley {
+  animation-duration: calc(var(--map-wind) * 1.14 * var(--wind-speed, 1));
+  animation-delay: calc(var(--map-wind) * -.24);
+}
+@keyframes atlasDrift {
+  0% { transform: translate(-49%, 18%); opacity: 0; }
+  26% { opacity: .33; }
+  57% { opacity: .22; }
+  75% { opacity: .3; }
+  100% { transform: translate(49%, -18%); opacity: 0; }
+}
+.atlas-spire, .atlas-flare {
+  aspect-ratio: 1;
+  background-size: 200% 200%;
+  background-position: left bottom;
+  animation: atlasLantern calc(var(--map-journey) / 2) ease-in-out infinite;
+}
+.atlas-flare {
+  background-position: right bottom;
+  animation-duration: calc(var(--map-journey) / 3);
+}
+@keyframes atlasLantern {
+  0%, 100% { opacity: .25; }
+  32% { opacity: .84; }
+  45% { opacity: .59; }
+  56% { opacity: .75; }
+}
+.atlas-courier {
+  opacity: 0;
+  offset-anchor: 0 0;
+  offset-rotate: 0deg;
+  animation: atlasJourney var(--map-journey) linear infinite;
+}
+@keyframes atlasJourney {
+  0% { offset-distance: 0%; opacity: 0; }
+  7%, 91% { opacity: 1; }
+  100% { offset-distance: 100%; opacity: 0; }
+}
+.atlas[data-hidden] .atlas-weather * { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .atlas-weather { display: none; }
 }

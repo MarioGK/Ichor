@@ -84,7 +84,7 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 - Places never jump: cities keep stable slots in `src/web/atlas/cities.ts`.
 - Counts come only from `src/web/counts.ts`.
 - Gold is used only for what needs the owner.
-- Only what is running moves, and at most one thing moves in each city.
+- Running places have one moving marker each. The painted landscape has drifting mist and a lit spire. Travelling lights on its roads indicate ongoing work, with at most four lights. Effects None and reduced motion keep the map still.
 - World map CSS rules live in `src/web/atlas/world-map.css` (same reduced-motion, hidden-pause and >= 12 px rules as `atlas.css`).
 
 Waiting quests offer "This one first" on the board, in chat, on the quest page and in the map sheet; "Start anyway" lives only inside the closed Details of the quest page.
