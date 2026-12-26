@@ -78,9 +78,7 @@ function baseMime(type: string): string {
 
 /** Decides whether one audio file should be sent directly as sound or as transcribed words. */
 export function decideSound(input: DecideSoundInput): SoundDecision {
-  const { file, model, hearing, forceWords } = input
-  const usedBytes = input.usedBytes ?? 0
-  const usedCount = input.usedCount ?? 0
+  const { hearing, forceWords } = input
 
   if (forceWords) {
     return { way: "words", why: "Previous sound attempt failed; sending words" }
@@ -93,6 +91,10 @@ export function decideSound(input: DecideSoundInput): SoundDecision {
     return { way: "words", why: "Model does not hear sound" }
   }
 
+  return soundLimits(input)
+}
+
+export function soundLimits({ file, model, usedBytes = 0, usedCount = 0 }: Pick<DecideSoundInput, "file" | "model" | "usedBytes" | "usedCount">): SoundDecision {
   if (!Number.isFinite(file.size) || file.size <= 0) {
     return { way: "words", why: "Audio file is empty" }
   }
