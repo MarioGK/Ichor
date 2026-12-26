@@ -754,6 +754,14 @@
 }
 
 @media (max-width: 759px) {
+  .sv-m-agent-does {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .sv-head {
     max-height: none;
     padding: 8px 12px;
