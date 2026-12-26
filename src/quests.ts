@@ -543,6 +543,10 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const s = place(p, quest, m.model, sv => canRun(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
+  if (quest && x.n === undefined) {
+    const cur = get("quest", quest) as Kept | undefined
+    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  }
   if (quest) stepEvent(quest, "start", x.n)
   const files = await bring(s, x.media)
   const extra = await x.extra?.(s)
@@ -1668,6 +1672,13 @@ fi`
     if (get("project", p.id)?.archived) return
     if (!made.ready) return wait(q, gitWait(made.err))
     if (!made.ok) throw new Error(`The branch of the quest could not be made: ${made.err}`)
+    const afterGit = fresh(q)
+    if (!afterGit || afterGit.state !== "planning") return
+    if (afterGit.wait || afterGit.why) {
+      const cleared = move(afterGit, { why: undefined }, ...closeWait(afterGit))
+      if (!cleared) return
+      q = cleared
+    }
     let hero = q.hero ? get("leader", q.hero) : undefined
     if (!hero) {
       hero = heroFor(p, q)

@@ -3,6 +3,7 @@
  * archived-room fallback, rented-server blocks, and persistent step-error counters.
  */
 import type { Wait } from "./models.ts"
+import { allowed } from "./servers.ts"
 import {
   cleanupGiveUpLine,
   groupWaitLine,
@@ -482,6 +483,13 @@ export function waitsTick(now = Date.now()) {
         const wState = nextQuestWait(q, info, openWaitAt(q))
         q = save("quest", { ...q, wait: wState.wait, waitSeq: wState.waitSeq })
       }
+    }
+
+    // Clear server-down wait as soon as an allowed own server answers again, so an in-flight git/start never posts a stale outage.
+    if (q.wait?.key === "server:down" && all("server").some(s => !s.rented && s.on && allowed(p, s) && s.load?.online)) {
+      const ow = openWait(q)
+      const ev = ow.open ? appendEvents(q, [{ what: "on" }], now) : q.events
+      q = save("quest", { ...q, why: undefined, wait: undefined, ...(ev !== q.events && { events: ev }) })
     }
 
     if (q.wait) candidates.push(q)
