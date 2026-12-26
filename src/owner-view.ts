@@ -115,7 +115,7 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
           qChanged = true
           const { settleRun: _, ...qRest } = rec
           if (restricted) return { ...qRest, why, secret: true, parts: item.parts.map(part => ({ ...part, choices: [] })) }
-          return { ...qRest, why, ...(partsChanged && { parts: cleanParts }) }
+          return { ...qRest, why, parts: cleanParts }
         })
         if (qChanged) out.questions = qs
       }

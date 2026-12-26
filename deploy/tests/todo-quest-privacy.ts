@@ -1201,7 +1201,9 @@ try {
   })
   const restFrames: string[] = []
   const restSocket = shared.connect(signedIn, text => restFrames.push(text), () => {}, "")
+  quests.autoCut.on = true
   const cutRan = quests.keepHour(store.get("project", pShared.id)!, store.get("quest", qRestParent.id)!)
+  quests.autoCut.on = false
   restSocket.off()
   need(cutRan, "keepHour at 50 minutes must create Rest of quest child")
   for (const [i, frame] of restFrames.entries()) {
@@ -1863,7 +1865,7 @@ try {
     re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
   })
   const tdHistExp = store.save("todo", {
-    id: "td-hist-exp-21", project: pShared.id, text: `Private hist todo ${HIST_EXP_TODO}`,
+    id: "td-hist-exp-21", by: "god", order: 1, project: pShared.id, text: `Private hist todo ${HIST_EXP_TODO}`,
     from: mHistExpOrig.id, state: "done", at: T0 + 212_000, changed: T0 + 212_000, ended: T0 + 212_001,
   })
   store.save("message", {

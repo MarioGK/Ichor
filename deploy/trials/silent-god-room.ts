@@ -13,7 +13,7 @@ await scenario("silent god: archived room moves owner notes home privately acros
   store.savePeople(other.id, [guest.id], [])
 
   const secret = "PRIVATE_ROOM_MARKER_991"
-  const room = store.save("room", { id: "rm-old", name: "Old Room", gods: [home.id, other.id], at: Date.now() - 10_000 })
+  const room = store.save("room", { id: "rm-old", name: "Old Room", gods: [home.id, other.id], members: [] })
 
   const privMedia = store.save("media", {
     id: "med-priv", name: "secret.txt", type: "text/plain", size: 20, by: owner.id, at: Date.now() - 9_000, words: secret, room: room.id,
@@ -55,7 +55,7 @@ await scenario("silent god: archived room moves owner notes home privately acros
 
   // Privacy enforcement across member projections, reply/cite chains, derived media, mayRead, and search.
   const guestView = seen({ id: guest.id })
-  const guestMe = { id: guest.id, email: guest.email, name: guest.name, owner: false }
+  const guestMe = { id: guest.id, session: "guest-session", owner: false }
   need(guestView.gods.has(home.id) && guestView.gods.has(other.id), `Guest missing gods: ${JSON.stringify([...guestView.gods])}`)
   need(!member(guestView, "message", movedOpen), "Guest read moved open owner note")
   need(!member(guestView, "message", movedFailed), "Guest read moved failed owner note")
@@ -66,7 +66,7 @@ await scenario("silent god: archived room moves owner notes home privately acros
     id: "rm-reply-leak", project: other.id, from: "god", text: "Reply quoting private", re: { message: movedOpen.id, project: other.id, from: "you", text: "quote" }, at: Date.now(),
   })
   const citeLeak = store.save("message", {
-    id: "rm-cite-leak", project: other.id, from: "god", text: "Cite quoting private", cites: [{ message: movedOpen.id, project: other.id, from: "you", text: "quote" }], at: Date.now(),
+    id: "rm-cite-leak", project: other.id, from: "god", text: "Cite quoting private", cites: [{ where: "Chat", message: movedOpen.id, project: other.id, from: "you", text: "quote" }], at: Date.now(),
   })
   need(ownerOnlyMessage(replyLeak) && !member(guestView, "message", replyLeak), "Reply chain leaked private note")
   need(ownerOnlyMessage(citeLeak) && !member(guestView, "message", citeLeak), "Cite chain leaked private note")
@@ -78,7 +78,7 @@ await scenario("silent god: archived room moves owner notes home privately acros
   need(guestHits.length === 0, `Guest search leaked private marker: ${JSON.stringify(guestHits)}`)
 
   // A room with no valid God keeps its messages untouched.
-  const orphan = store.save("room", { id: "rm-orphan", name: "Orphan", gods: ["missing-god"], at: Date.now() })
+  const orphan = store.save("room", { id: "rm-orphan", name: "Orphan", gods: ["missing-god"], members: [] })
   store.save("message", { id: "rm-orphan-m", project: "missing-god", from: "you", text: "Keep me", at: Date.now(), room: orphan.id } as any)
   moveRooms()
   need(!!store.get("room", orphan.id) && !!store.get("message", "rm-orphan-m"), "No-home room was dropped")

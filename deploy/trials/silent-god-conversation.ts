@@ -3,6 +3,7 @@ import { rmSync, writeFileSync } from "node:fs"
 import * as god from "../../src/god.ts"
 import * as store from "../../src/store.ts"
 import { t3Home } from "../trial-kit.ts"
+import { need } from "../trial-root.ts"
 import type { Trial } from "../trial.ts"
 
 const threadFile = (id: string) => `${t3Home}/threads/${id}.json`
@@ -11,7 +12,7 @@ const tagsOf = (msg: string) => [...msg.matchAll(/^\[([a-z0-9]{6})\] /gm)].map(m
 const PLAIN_RE = /t3\s*code|t3\.codes|t3code:\/\/|\bthread\b/i
 
 export default async (t: Trial) => {
-  const { scenario, need, json } = t
+  const { scenario, json } = t
 
   await scenario("silent god conversation: missing God thread is replaced and temporary failure keeps same identity", async c => {
     const origRetry = { ...god.retryTiming }

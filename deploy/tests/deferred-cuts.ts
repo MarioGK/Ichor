@@ -79,6 +79,16 @@ async function scenario(name: string, run: () => Promise<void>) {
   }
 }
 
+await scenario("a stuck replan cannot spawn a rest quest or silently drop work by default", async () => {
+  const q = post()
+  const blocked = await plan(q, timing, wait)
+  assert.equal(blocked.state, "planning")
+  assert.equal(blocked.rest, undefined)
+  assert.equal(all("quest").filter(o => o.after?.includes(q.n)).length, 0)
+})
+
+// Exercise replay and recovery of existing split plans under the legacy policy.
+engine.autoCut.on = true
 await scenario("smaller cuts preserve findings, owner edits, dependencies and resume state", async () => {
   const q = post()
   const seed: Kept = {
@@ -178,6 +188,7 @@ await scenario("replay sends a missing review request once after the plan was sa
   assert.deepEqual(notices(q), { planned: 1, reviews: 1 })
 })
 
+engine.autoCut.on = false
 await scenario("hour replan blocks automatic rest by default, and extends the same child when opted in", async () => {
   const q = post()
   const blocked = await hourPlan(q, long)
@@ -210,6 +221,7 @@ await scenario("hour replan blocks automatic rest by default, and extends the sa
   }
 })
 
+engine.autoCut.on = true
 for (const state of ["stopped", "missing", "delivered"] as const) await scenario(state + " destination", async () => {
   const q = post()
   await plan(q, timing, wait)
@@ -279,6 +291,7 @@ await scenario("page leftovers merge prerequisites and hour work without duplica
   assert.ok(events(q).every(e => e?.startsWith(page)))
   assert.ok(events(q)[1]?.includes("Resume when: " + later))
 })
+engine.autoCut.on = false
 await scenario("the automatic hour cut is off by default, and moves the open task once when opted in", async () => {
   const q = post()
   const now = save("quest", { ...q, state: "working", clock: { from: Date.now() - 50 * 60_000 } })

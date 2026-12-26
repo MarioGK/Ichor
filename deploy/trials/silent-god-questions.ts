@@ -4,6 +4,7 @@ import * as store from "../../src/store.ts"
 import * as quests from "../../src/quests.ts"
 import * as askMod from "../../src/ask.ts"
 import { t3Home } from "../trial-kit.ts"
+import { need } from "../trial-root.ts"
 import type { Trial } from "../trial.ts"
 
 const threadFile = (id: string) => `${t3Home}/threads/${id}.json`
@@ -11,7 +12,7 @@ const sendErrFile = (id: string) => `${t3Home}/threads/${id}.json.send-error`
 const PLAIN_RE = /t3\s*code|t3\.codes|t3code:\/\/|\bthread\b/i
 
 export default async (t: Trial) => {
-  const { scenario, need, json, byRole, passCheck } = t
+  const { scenario, json, byRole, passCheck } = t
 
   await scenario("silent god: missing agent while open question is watched restarts without charging a try", async c => {
     const origWatch = askMod.askTiming.watchMs

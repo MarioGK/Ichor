@@ -16,8 +16,8 @@ await scenario("silent god: missed retry preserves content, rejects invalid call
   const guest = store.save("user", { id: "guest-r", name: "Guest", email: "gr@example.invalid", role: "guest", at: Date.now() })
   const p = c.project({ name: "Foundry", models: { ...defaultModels } })
   const other = c.project({ name: "Other", models: { ...defaultModels } })
-  const ownerMe = { id: owner.id, email: owner.email, name: owner.name, owner: true }
-  const guestMe = { id: guest.id, email: guest.email, name: guest.name, owner: false }
+  const ownerMe = { id: owner.id, session: "owner-session", owner: true }
+  const guestMe = { id: guest.id, session: "guest-session", owner: false }
 
   const m = store.save("message", {
     id: "note-retry-1",
@@ -27,7 +27,7 @@ await scenario("silent god: missed retry preserves content, rejects invalid call
     text: "Keep my exact words",
     media: ["med-1"],
     re: { message: "orig-1", project: p.id, from: "god", text: "Earlier reply" },
-    cites: [{ text: "Exact cited line", message: "orig-1", project: p.id, from: "god" }],
+    cites: [{ where: "Chat", text: "Exact cited line", message: "orig-1", project: p.id, from: "god" }],
     done: { quests: [{ n: 1, title: "Already done", notes: ["note-retry-1"] }] },
     ownerOnly: true,
     note: "open",

@@ -1,4 +1,4 @@
-/** No quest takes longer than an hour: what is finished goes live, the rest becomes the next quest. */
+/** Time limits and a single replan that keeps the unfinished work on its quest. */
 import { closeQuestions } from "../ask.ts"
 import { canCopyQuest } from "../member-privacy.ts"
 import { isAutomatedQuest, nextOrder } from "../campaign.ts"

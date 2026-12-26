@@ -35,17 +35,19 @@ export function FailedNoteRetry({
   projects,
   guest,
   reading,
+  mine,
   onRetry,
 }: {
   m: Message
   projects: readonly Project[]
   guest: boolean
   reading?: boolean
+  mine?: boolean
   onRetry?: (payload: { project: string; id: string; retrySeq: number }) => Promise<Answer>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const eligible = canRetryFailedNote(m, { projects, guest, reading })
+  const eligible = canRetryFailedNote(m, { projects, guest, reading, mine })
   if (!eligible) return null
 
   const run = async () => {

@@ -1,3 +1,4 @@
+import { makesNone } from "./leftovers.ts"
 /** What the agents are told. Short on purpose: they are good models. */
 import { secretQuestion, SECRET_CHOICES } from "./ask-risk.ts"
 import { looksSecret } from "./secret.ts"
@@ -334,12 +335,13 @@ ${fullBullets(rest.what)}
 ` : "") + part("This was left out on purpose, because it only measures or tries out, and is no fault (there:true, saw: left out):", fullBullets(omitted))
 }
 
-export const replan = (p: Project, q: Quest, x: {
+export const replan = (p: Project, q: Quest & { rest?: Rest }, x: {
   earlier?: string
   brief: string; tavern: string; files: string; remembered?: string; godNote?: string; questBranch: string
   done: Task[]; failed: Task[]; left: Task[]; startAt: number; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; autoCut?: boolean
 }) => {
-  const smaller = q.advice?.startsWith(SMALLER), allowAutoRest = x.autoCut === true
+  const requestedCut = q.advice?.startsWith(SMALLER), allowAutoRest = x.autoCut === true
+  const smaller = requestedCut && (allowAutoRest || q.rest?.pageOnly || q.rest?.quest !== undefined || makesNone(q))
   const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
   const failedText = x.failed.map(t => {
     const reasons = t.tried?.length ? t.tried : t.why ? [t.why] : ["failed"]
@@ -353,13 +355,13 @@ export const replan = (p: Project, q: Quest, x: {
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
   return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push. ${NEVER_TRY}
-${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", smaller ? q.advice?.slice(SMALLER.length) : q.advice)}${part("The God says:", x.godNote)}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", requestedCut ? q.advice?.slice(SMALLER.length) : q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
 ${part(q.campaign && !q.part ? "The person's own words:" : "Words:", bullets(ownWordsOf(q)))}${part("Questions already answered:", answeredQuestions(q))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true })) : part("Campaign:", campaignForLeader(q, peersOf(x)))}${part("God remembers (verify; today wins):", x.remembered)}${part("Done (keep numbers):", doneText)}${part("Failed:", failedText)}${part("Unfinished:", leftText)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p, wishText(q)))}${part("Files:", x.files)}
-${scope(q.rest)}${smaller ? `The God cut this quest smaller. Keep a useful delivery now. Return tasks:[] only if completed implementation is ready for review.
+${scope(q.rest)}${requestedCut && !smaller ? "Keep the full remaining scope here, in smaller tasks. Do not defer work to another quest.\n" : ""}${smaller ? `The God cut this quest smaller. Keep a useful delivery now. Return tasks:[] only if completed implementation is ready for review.
 ${part("Checks of finished tasks:", finishedChecks(x.done))}
 ${part("Open findings:", q.findings?.filter(f => f.open).map(f => `#${f.n} [${f.weight}] ${f.text}`).join("\n"))}
 Account for every deferred obligation in "rest": a standalone goal followed by "True when done:" and concrete acceptance criteria (8000 characters total). Give only additional work on a further cut, or repeat the same text unchanged. Keep all retained checks in tests. ${KEEP_RULE} "movedFindings" lists only open must numbers exclusively about that work. Mixed or retained faults stay here. "restWait" is the exact unmet external prerequisite for resuming (1000 characters max), or "" when the rest can start after delivery.

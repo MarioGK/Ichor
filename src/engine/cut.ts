@@ -14,7 +14,7 @@ import { about } from "./say.ts"
 import { settle } from "./threads.ts"
 import { post } from "./orders.ts"
 import type { Plan } from "./plan.ts"
-import { nextQuest } from "./hour.ts"
+import { canAutoCut, nextQuest } from "./hour.ts"
 
 /** The open quest that this one is the rest of. Without its code there is nothing to go on with, whatever anybody presses. */
 export const restOf = (q: Quest): Kept | undefined => (all("quest") as Kept[]).find(o => o.project === q.project && o.rest?.quest === q.n && isOpenQuest(o))
@@ -138,6 +138,7 @@ export function applyCut(p: Project, q: Kept, cut: Deferred, done: string[]) {
   if (!now || now.project !== p.id) return
   const link = now.rest?.quest
   const page = makesNone(now) || now.rest?.pageOnly
+  if (!page && link === undefined && !canAutoCut(now)) return
   const linked = link === undefined ? undefined
     : all("quest").find(o => o.project === p.id && o.id !== now.id && o.n === link)
   const existing = !page && linked && isOpenQuest(linked) ? linked : undefined

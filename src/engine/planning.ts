@@ -257,7 +257,10 @@ fi`
     return
   }
   const tasks = readTasks(a.tasks, p, keepBranch ? { after: highestTask(now, existing), done: doneTasks.map(t => t.n) } : {})
-  const smaller = !now.reviewOnly && now.advice?.startsWith(prompts.SMALLER)
+  const requestedCut = !now.reviewOnly && now.advice?.startsWith(prompts.SMALLER)
+  const smaller = requestedCut && (canAutoCut(now) || makesNone(now) || !!now.rest?.pageOnly || now.rest?.quest !== undefined)
+  if (requestedCut && !smaller && (a.rest || (Array.isArray(a.movedFindings) && a.movedFindings.length)))
+    return unusable(now, "leader", r, { ...l, why: "Keep all remaining work on this quest." }, "The plan moved work to a new quest")
   // A retry of a failed implementation can still cover the whole wish with replacement tasks.
   const retry = smaller && now.replanned && existing.some(t => t.state === "stuck") && tasks.length &&
     !now.findings?.some(f => f.open) && a.rest === undefined && a.movedFindings === undefined && a.restWait === undefined

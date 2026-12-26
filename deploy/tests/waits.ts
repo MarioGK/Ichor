@@ -461,7 +461,7 @@ const waitsMod = await import("../../src/waits.ts")
     { id: "sq-2", n: 102, project: p.id, title: "Planning", goal: "g", state: "planning", round: 1, at: now },
     { id: "sq-3", n: 103, project: p.id, title: "Working", goal: "g", state: "working", round: 1, at: now, why: "T3 Code on gamma did not take the message: boom" },
     { id: "sq-4", n: 104, project: p.id, title: "Stuck", goal: "g", state: "stuck", round: 1, at: now, why: "The thread is gone from T3 Code.", events: [{ at: now, what: "stuck", cause: "error", why: "The thread is gone from T3 Code." }] },
-    { id: "sq-5", n: 105, project: p.id, title: "Looking", goal: "g", state: "working", round: 1, at: now, help: { state: "looking", n: 1, reasons: [], total: 0, blocked: { n: 1, why: "T3 Code on gamma did not take the message: boom" } } },
+    { id: "sq-5", n: 105, project: p.id, title: "Looking", goal: "g", state: "working", round: 1, at: now, help: { state: "looking", n: 1, reasons: [], total: 0, blocked: { n: 1, since: now, ticks: 1, why: "T3 Code on gamma did not take the message: boom" } } },
   ]
   for (const sq of sayStates) {
     const projected = ownerViewMod.forOwner("quest", sq)
