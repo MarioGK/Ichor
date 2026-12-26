@@ -693,7 +693,7 @@ function currentWait(p: Project, q: Quest): Wait | undefined {
   for (const t of tasks) {
     if (t.state === "waiting" && t.after.every(done)) {
       if (stepIsHeld(q, "task", t.n)) continue
-      const m = pickFor(p, "party", q, t.model, undefined, t.merge ? undefined : fitFor(p, t))
+      const m = pickFor(p, "party", q, t.model, undefined, (t as KeptTask).merge ? undefined : fitFor(p, t))
       if ("wait" in m) {
         if (m.wants) return m
         owner ??= m
@@ -2713,7 +2713,7 @@ async function tooSlow(q: Kept, t: KeptTask, r: KeptRun) {
 
 /** Says on the task that another model does it because its own is at its limit, and takes that away when its own runs it again. */
 export function standsAfter(p: Project, q: Quest, t: Task, ran: string): Task["stands"] {
-  if (t.merge || !t.model) return t.stands
+  if ((t as KeptTask).merge || !t.model) return t.stands
   const own = splitModel(t.model).key
   if (splitModel(ran).key === own) return t.stands?.why === "limit" ? undefined : t.stands
   // Another model that the owner chose for this quest is no stand-in.
