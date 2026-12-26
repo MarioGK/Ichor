@@ -93,7 +93,7 @@ const POLARITY_WORDS = new Set<string>([
 ])
 
 type Polarity = "+" | "-" | "both"
-type ParsedClause = { tokens: string[]; topics: Set<string> }
+type ParsedClause = { tokens: string[]; topics: Set<string>; negated: boolean }
 
 const todoTokens = (s: string): string[] =>
   s.toLowerCase().match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+|:\d+)*/gu) ?? []
@@ -112,18 +112,19 @@ function clauseTopics(tokens: readonly string[]): Set<string> {
   const out = new Set<string>()
   for (const w of tokens) {
     if (!w || TOPIC_SKIP.has(w) || POLARITY_WORDS.has(w)) continue
-    out.add(w.includes("-") || w.includes(":") ? w : w.slice(0, 6))
+    out.add(w)
   }
   return out
 }
 
 function parseTodoClauses(s: string): ParsedClause[] {
-  return s.split(/[,;\n|—–]+|[.!?]+(?:\s+|$)|\s+[/-]\s+|(?:\s+&\s*|\s*&\s+)|\b(?:and|but|while|then|whereas)\b/iu)
+  return s.split(/[,;\n|—–]+|[.!?]+(?:\s+|$)|\s+[/-]\s+|(?:\s+[&+]\s*|\s*[&+]\s+)|\b(?:and|plus|but|while|then|whereas)\b/iu)
     .map(todoTokens)
     .filter(c => c.length > 0)
     .map(raw => {
       const tokens = effectiveClauseTokens(raw)
-      return { tokens, topics: clauseTopics(tokens) }
+      const negated = raw.some(w => /^(?:not|never|cannot)$|n['’]t$/u.test(w))
+      return { tokens, topics: clauseTopics(tokens), negated }
     })
 }
 
@@ -190,58 +191,25 @@ function wordGroupPolarity(
   return undefined
 }
 
-function topicOverlap(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
-  let n = 0
-  for (const w of a) if (b.has(w)) n++
-  return n
-}
-
 function opposingGroup(
   clausesA: readonly ParsedClause[],
   clausesB: readonly ParsedClause[],
   getPolarity: (tokens: readonly string[]) => Polarity | undefined,
 ): boolean {
-  const polA = clausesA.map(c => getPolarity(c.tokens))
-  const polB = clausesB.map(c => getPolarity(c.tokens))
-
-  const aPos = polA.some(p => p === "+"), aNeg = polA.some(p => p === "-"), aBoth = polA.some(p => p === "both")
-  const bPos = polB.some(p => p === "+"), bNeg = polB.some(p => p === "-"), bBoth = polB.some(p => p === "both")
-  if (!aBoth && !bBoth) {
-    if ((aPos && !aNeg && bNeg && !bPos) || (bPos && !bNeg && aNeg && !aPos)) return true
+  if (clausesA.length === 1 && clausesB.length === 1) {
+    const a = getPolarity(clausesA[0]!.tokens)
+    const b = getPolarity(clausesB[0]!.tokens)
+    return !!a && !!b && a !== b
   }
 
-  const checkDir = (
-    src: readonly ParsedClause[],
-    srcPol: readonly (Polarity | undefined)[],
-    dst: readonly ParsedClause[],
-    dstPol: readonly (Polarity | undefined)[],
-  ): boolean => {
-    for (let i = 0; i < src.length; i++) {
-      const p = srcPol[i]
-      if (!p || src[i]!.topics.size === 0) continue
-      let bestOverlap = 0
-      const bestMatches: Polarity[] = []
-      for (let j = 0; j < dst.length; j++) {
-        const dp = dstPol[j]
-        if (!dp) continue
-        const ov = topicOverlap(src[i]!.topics, dst[j]!.topics)
-        if (ov > bestOverlap) {
-          bestOverlap = ov
-          bestMatches.length = 0
-          bestMatches.push(dp)
-        } else if (ov > 0 && ov === bestOverlap) {
-          bestMatches.push(dp)
-        }
-      }
-      if (bestOverlap > 0 && !bestMatches.includes(p)) return true
-    }
-    return false
-  }
-  if (checkDir(clausesA, polA, clausesB, polB) || checkDir(clausesB, polB, clausesA, polA)) return true
-
-  if (clausesA.length === 1 && clausesB.length === 1 && polA[0] && polB[0] && polA[0] !== polB[0]) return true
-
-  return false
+  // Match each action once, regardless of clause order. Shared words like
+  // "backups" alone cannot identify which server the action belongs to.
+  const actions = (clauses: readonly ParsedClause[]) => clauses.flatMap(c => {
+    const polarity = getPolarity(c.tokens)
+    return polarity ? [`${c.negated ? "!" : ""}${polarity} ${[...c.topics].sort().join(" ")}`] : []
+  }).sort()
+  const a = actions(clausesA), b = actions(clausesB)
+  return a.length !== b.length || a.some((action, i) => action !== b[i])
 }
 
 function opposingHyphenated(tokensA: readonly string[], tokensB: readonly string[]): boolean {

@@ -513,6 +513,43 @@ try {
     eq((store.get("todo", tTimeB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite timed todo untouched")
   })
 
+  for (const [name, first, inverse, reordered] of [
+    ["servers",
+      "Turn on backups for server1 and turn off backups for server2",
+      "Turn off backups for server1 and turn on backups for server2",
+      "Turn off backups for server2 and turn on backups for server1"],
+    ["plus",
+      "Turn on nightly backups plus turn off alerts",
+      "Turn off nightly backups plus turn on alerts",
+      "Turn off alerts plus turn on nightly backups"],
+    ["negation",
+      "Turn on backup alerts and do not turn on security alerts",
+      "Do not turn on backup alerts and turn on security alerts",
+      "Do not turn on security alerts and turn on backup alerts"],
+  ] as const) {
+    section(`stored action targets: ${name}`, () => {
+      const { id: project } = mkProject(`p-actions-${name}`, name)
+      const add = (text: string, delay: number) =>
+        todos.setOwnerTodo({ project, text, when: { at: T0 + delay } }, T0)
+      const stored = (id: string, text: string, delay: number) => {
+        const saved = store.get("todo", id)
+        eq(saved?.text, text, `${name}: text for ${id}`)
+        deepEq(saved?.when, { at: T0 + delay }, `${name}: schedule for ${id}`)
+        eq(saved?.state, "open", `${name}: ${id} stays open`)
+      }
+      const a = add(first, 60_000)
+      const b = add(inverse, 120_000)
+      check(a.id !== b.id, `${name}: inverse must have its own ID`)
+      stored(a.id, first, 60_000)
+      stored(b.id, inverse, 120_000)
+
+      eq(add(reordered, 180_000).id, a.id, `${name}: reordered duplicate reuses first ID`)
+      eq(wsTodos(project).length, 2, `${name}: only two reminders stored`)
+      stored(a.id, reordered, 180_000)
+      stored(b.id, inverse, 120_000)
+    })
+  }
+
   // --- 6. Successful nonconflicting controls & open limit ---
   section("successful controls (self-edit, closing, distinct reopen, cross-workspace, ended records, open limit)", () => {
     const p = mkProject("p-ctrl", "CtrlWs")
