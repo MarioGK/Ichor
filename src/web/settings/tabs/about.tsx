@@ -28,7 +28,7 @@ function View() {
   const live = useLive(), s = live.store, role = useRole(), versions = live.settings.find(x => x.id === "main")?.versions ?? []
   return <>
     <Section><Own s={S.version}>
-      {versions.length ? <ul className="st-list">{versions.map((v, i) => <li key={v.at}><span className="st-grow"><b>{v.what ?? "Small repairs"}</b><small>{day(v.at)}, {clock(v.at)}{i === 0 && live.version === v.version ? ", runs now" : ""}</small></span></li>)}</ul> : null}
+      {versions.length ? <ul className="st-list">{versions.map((v, i) => <li key={v.at}><span className="st-grow"><b>{v.news?.[0] ?? "Not known what is new"}</b>{v.news?.slice(1).map(n => <span key={n}>{n}</span>)}<small>{day(v.at)}, {clock(v.at)}{i === 0 && live.version === v.version ? ", runs now" : ""}</small></span></li>)}</ul> : null}
       <p><small>Version {live.version.slice(0, 9) || "not known"}</small></p>
     </Own></Section>
     {role === "owner" && <Section><Own s={S.keys}><Keys /></Own></Section>}

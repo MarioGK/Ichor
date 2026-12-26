@@ -3122,7 +3122,7 @@ function afterLive(p: Project, q: Kept): Promise<void> {
         for (const o of all_) stuck(o, liveTry.askBack(r.hard), "live", { broke: { saw: r.hard, at: Date.now() } })
         return
       }
-      if (r && liveTry.clear(r.tried)) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
+      if (r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
       if (r?.soft.length && !all("quest").some(o => o.project === p.id && o.title === liveTry.REPAIR_TITLE && !["delivered", "stopped"].includes(o.state)))
         post(get("project", p.id) ?? now, { title: liveTry.REPAIR_TITLE, goal: liveTry.repairGoal(all_, r.soft) })
@@ -3183,7 +3183,7 @@ async function backTick(p: Project) {
 async function baseline(p: Project) {
   const r = await liveTry.tryLive(p)
   const now = get("project", p.id)
-  if (now && !now.tried && liveTry.clear(r.tried)) save("project", { ...now, tried: { ...r.tried, commit: "" } })
+  if (now && !now.tried && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit: "" } })
 }
 
 /** Opens any `page` proofs on the workspace's live host (at most 10s, never stops delivery), then delivers. */
