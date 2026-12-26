@@ -68,7 +68,8 @@ export function writeQuest(now: Kept, change: Partial<Kept>, ...events: Event[])
   }
   // Re-enter through the normal queue so admission, locks and owner decisions still apply.
   // A log line, load update or new wait reason alone must never start a polling loop.
-  if (saved.state !== now.state || events.some(e => e.what === "done")
+  if (saved.state !== now.state || (saved.priority ?? "normal") !== (now.priority ?? "normal")
+    || events.some(e => e.what === "done")
     || (saved.state === "judging" && (saved.commit !== now.commit || saved.provedCommit !== now.provedCommit))) wakeEngine()
   return saved
 }
