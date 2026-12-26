@@ -3324,7 +3324,7 @@ export function QuestPageView({
                 </div>
 
                 {(() => {
-                  const firstLine = (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
+                  const firstLine = q.state !== "paused" && (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
                   const rawWhy = firstLine ?? glance.why
                   if (!rawWhy) return null
                   const reason = angelWords(rawWhy)
