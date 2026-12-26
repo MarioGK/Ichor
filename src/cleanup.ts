@@ -41,23 +41,46 @@ const WORKTREE_SCRIPT = `set -e
 export GIT_TERMINAL_PROMPT=0
 case "\${ID:-}" in ''|*[!A-Za-z0-9_.-]*|.|..) echo "Invalid project id" >&2; exit 2 ;; esac
 MODE="\${MODE:-quest}"
+EXACT_BRANCH="\${EXACT_BRANCH:-}"
 case "$MODE" in
   quest)
     case "\${QN:-}" in ''|*[!0-9]*) echo "Invalid quest number" >&2; exit 2 ;; esac
+    if [ -n "$EXACT_BRANCH" ]; then
+      case "$QN:$EXACT_BRANCH" in
+        "7:ichor/q7-3-check-1si6m"|"8:ichor/q8-1-check-3ejcj") ;;
+        *) echo "Invalid exact check branch target" >&2; exit 2 ;;
+      esac
+    fi
     ;;
   other)
+    if [ -n "$EXACT_BRANCH" ]; then
+      echo "Exact branch is only allowed in quest mode" >&2; exit 2
+    fi
     ;;
   *) echo "Invalid cleanup mode" >&2; exit 2 ;;
 esac
 d="$HOME/ichor/projects/$ID"
-[ -d "$d/.git" ] || { echo @done; exit 0; }
+if [ -n "$EXACT_BRANCH" ]; then
+  for p in "$HOME" "$HOME/ichor" "$HOME/ichor/projects"; do
+    if [ -e "$p" ] || [ -L "$p" ]; then
+      if [ ! -d "$p" ] || [ ! -r "$p" ] || [ ! -x "$p" ]; then echo "Project folder parent is not accessible" >&2; exit 1; fi
+    fi
+  done
+  if [ ! -e "$d" ] && [ ! -L "$d" ]; then echo @done; exit 0; fi
+  if [ ! -d "$d" ] || [ ! -r "$d" ] || [ ! -x "$d" ] || [ ! -d "$d/.git" ] || [ ! -r "$d/.git" ] || [ ! -x "$d/.git" ]; then echo "Project repository is invalid or inaccessible" >&2; exit 1; fi
+  if [ "$(git -C "$d" rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]; then echo "Project repository is not a valid Git work tree" >&2; exit 1; fi
+else
+  [ -d "$d/.git" ] || { echo @done; exit 0; }
+fi
 exec 9>"$d.lock"
 flock -w 150 9
 git -C "$d" fetch -q --prune origin 9>&-
 real_d=$(realpath -e "$d" 2>/dev/null || true)
+real_d_git=$(realpath -e "$d/.git" 2>/dev/null || true)
+if [ -n "$EXACT_BRANCH" ] && { [ -z "$real_d" ] || [ -z "$real_d_git" ]; }; then echo "Could not resolve project repository path" >&2; exit 1; fi
 t3_wt="\${T3CODE_HOME:-$HOME/.t3}/worktrees"
 real_root=$(realpath -e "$t3_wt" 2>/dev/null || true)
-[ -n "$real_root" ] && real_root="\${real_root%/}/"
+if [ -n "$real_root" ]; then real_root="\${real_root%/}/"; fi
 
 is_readonly_branch() {
   [ "$MODE" = "quest" ] || return 1
@@ -80,19 +103,29 @@ is_readonly_branch() {
 check_wt() {
   w="$1"; branch="$2"; locked="$3"
   [ -n "$w" ] || return 0
-  [ "$w" != "$d" ] || return 0
   # Rule 2: branch ichor/q<n>-... of exactly this quest (q1 never matches q10),
+  # or one exact full branch ref when EXACT_BRANCH is set,
   # or in "other" mode, ichor/care-* and ichor/god-* not in KEEP and older than one hour.
   if [ "$MODE" = "quest" ]; then
-    case "$branch" in
-      "refs/heads/ichor/q\${QN}-"*) ;;
-      *) return 0 ;;
-    esac
+    if [ -n "$EXACT_BRANCH" ]; then
+      [ "$branch" = "refs/heads/$EXACT_BRANCH" ] || return 0
+    else
+      case "$branch" in
+        "refs/heads/ichor/q\${QN}-"*) ;;
+        *) return 0 ;;
+      esac
+    fi
   else
     case "$branch" in
       "refs/heads/ichor/care-"*|"refs/heads/ichor/god-"*) ;;
       *) return 0 ;;
     esac
+  fi
+  if [ "$w" = "$d" ]; then
+    if [ -n "$EXACT_BRANCH" ]; then
+      printf '@kept %s\\t%s\\n' "is the main repository folder" "$w"
+    fi
+    return 0
   fi
   short_b="\${branch#refs/heads/}"
   if [ "$MODE" = "other" ] && [ -n "\${KEEP:-}" ] && printf '%s\\n' "$KEEP" | grep -Fxq -- "$short_b"; then
@@ -117,6 +150,9 @@ check_wt() {
   fi
   real_w=$(realpath -e "$w" 2>/dev/null || true)
   if [ -n "$real_d" ] && [ "$real_w" = "$real_d" ]; then
+    if [ -n "$EXACT_BRANCH" ]; then
+      printf '@kept %s\\t%s\\n' "is the main repository folder" "$w"
+    fi
     return 0
   fi
   if [ -z "$real_root" ] || [ -z "$real_w" ] || [ "\${real_w%/}/" = "$real_root" ] || [ "\${real_w#"$real_root"}" = "$real_w" ]; then
@@ -124,8 +160,19 @@ check_wt() {
     return 0
   fi
 
+  if [ -n "$EXACT_BRANCH" ]; then
+    wt_ref=$(git -C "$w" symbolic-ref -q HEAD 2>/dev/null || true)
+    if [ "$wt_ref" != "refs/heads/$EXACT_BRANCH" ]; then printf '@kept %s\\t%s\\n' "worktree branch identity is uncertain" "$w"; return 0; fi
+    wt_top=$(git -C "$w" rev-parse --show-toplevel 2>/dev/null || true)
+    real_wt_top=""; if [ -n "$wt_top" ]; then real_wt_top=$(realpath -e "$wt_top" 2>/dev/null || true); fi
+    if [ -z "$real_wt_top" ] || [ "$real_wt_top" != "$real_w" ]; then printf '@kept %s\\t%s\\n' "worktree path identity is uncertain" "$w"; return 0; fi
+    wt_common=$(git -C "$w" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+    real_wt_common=""; if [ -n "$wt_common" ]; then real_wt_common=$(realpath -e "$wt_common" 2>/dev/null || true); fi
+    if [ -z "$real_wt_common" ] || [ -z "$real_d_git" ] || [ "$real_wt_common" != "$real_d_git" ]; then printf '@kept %s\\t%s\\n' "worktree repository identity is uncertain" "$w"; return 0; fi
+  fi
+
   # Rule 5b: thread must be settled (retryable when still unsettled).
-  if [ -n "\${UNSETTLED:-}" ] && printf '%s\\n' "$UNSETTLED" | grep -Fxq -- "$short_b"; then
+  if [ -n "\${UNSETTLED:-}" ] && printf '%s\\n' "$UNSETTLED" | grep -Fxq -e "$short_b" -e "$branch"; then
     printf '@retry %s\\t%s\\n' "its thread is not settled" "$w"
     return 0
   fi
@@ -147,7 +194,7 @@ check_wt() {
   if [ -n "$env_files" ]; then
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      if [ -s "$w/$f" ]; then
+      if [ -s "$w/$f" ] || [ ! -r "$w/$f" ] || [ -L "$w/$f" ]; then
         lost="$lost$f "
       fi
     done <<< "$env_files"
@@ -161,30 +208,53 @@ check_wt() {
   # Exception: untouched plan/judge/check worktrees whose HEAD log starts at HEAD
   # and holds only HEAD or commits on an origin branch.
   head=$(git -C "$w" rev-parse -q --verify HEAD 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not read HEAD" "$w"; return 0; }
-  in_origin=$(git -C "$d" for-each-ref --contains "$head" --format='%(refname)' 'refs/remotes/origin/' | grep -vx 'refs/remotes/origin/HEAD' || true)
+  in_origin_raw=$(git -C "$d" for-each-ref --contains "$head" --format='%(refname)' 'refs/remotes/origin/' 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not check origin history" "$w"; return 0; }
+  in_origin=$(printf '%s\\n' "$in_origin_raw" | grep -vx 'refs/remotes/origin/HEAD' || true)
   if [ -z "$in_origin" ]; then
     unchanged=0
     if is_readonly_branch "$short_b" && git -C "$w" reflog exists HEAD 2>/dev/null; then
       hlog_file=$(git -C "$w" rev-parse --path-format=absolute --git-path logs/HEAD 2>/dev/null || true)
-      if [ -z "$hlog_file" ] || [ ! -e "$hlog_file" ] || { [ -r "$hlog_file" ] && [ -s "$hlog_file" ] && grep -qE '^[0-9a-f]{40,64} [0-9a-f]{40,64} ' "$hlog_file" 2>/dev/null; }; then
-        hlog=$(git -C "$w" log -g --format=%H HEAD 2>/dev/null) || hlog=""
-      else
-        hlog=""
+      hlog_ok=0; hlog_lines=0
+      if [ -n "$hlog_file" ]; then
+        if [ ! -e "$hlog_file" ] && [ ! -L "$hlog_file" ]; then
+          hlog_ok=1
+        elif [ -f "$hlog_file" ] && [ ! -L "$hlog_file" ] && [ -r "$hlog_file" ] && [ -s "$hlog_file" ]; then
+          hlog_ok=1; prev_new=""
+          while IFS= read -r rline || [ -n "$rline" ]; do
+            if ! printf '%s\\n' "$rline" | grep -qE '^[0-9a-f]{40,64} [0-9a-f]{40,64} '; then hlog_ok=0; break; fi
+            old_oid="\${rline%% *}"; rest="\${rline#* }"; new_oid="\${rest%% *}"
+            if [ "$hlog_lines" -eq 0 ]; then
+              case "$old_oid" in *[!0]*) hlog_ok=0; break ;; esac
+              if [ "$new_oid" != "$head" ]; then hlog_ok=0; break; fi
+            elif [ "$old_oid" != "$prev_new" ]; then
+              hlog_ok=0; break
+            fi
+            prev_new="$new_oid"; hlog_lines=$((hlog_lines + 1))
+          done < "$hlog_file"
+          if [ "$hlog_ok" = "1" ] && { [ "$hlog_lines" -eq 0 ] || [ "$prev_new" != "$head" ]; }; then hlog_ok=0; fi
+        fi
       fi
+      if [ "$hlog_ok" = "1" ]; then hlog=$(git -C "$w" log -g --format=%H HEAD 2>/dev/null) || hlog=""; else hlog=""; fi
       if [ -n "$hlog" ]; then
         oldest=""
         all_ok=1
+        glog_lines=0
         while IFS= read -r c; do
           [ -n "$c" ] || continue
+          glog_lines=$((glog_lines + 1))
           oldest="$c"
           if [ "$c" != "$head" ]; then
-            c_in=$(git -C "$d" for-each-ref --contains "$c" --format='%(refname)' 'refs/remotes/origin/' 2>/dev/null | grep -vx 'refs/remotes/origin/HEAD' || true)
+            c_in_raw=$(git -C "$d" for-each-ref --contains "$c" --format='%(refname)' 'refs/remotes/origin/' 2>/dev/null) || { all_ok=0; break; }
+            c_in=$(printf '%s\\n' "$c_in_raw" | grep -vx 'refs/remotes/origin/HEAD' || true)
             if [ -z "$c_in" ]; then
               all_ok=0
               break
             fi
           fi
         done <<< "$hlog"
+        if [ "$hlog_lines" -gt 0 ] && [ "$glog_lines" -ne "$hlog_lines" ]; then
+          all_ok=0
+        fi
         if [ "$all_ok" = "1" ] && [ -n "$oldest" ] && [ "$oldest" = "$head" ]; then
           unchanged=1
         fi
@@ -205,21 +275,50 @@ check_wt() {
 }
 
 wt_list=$(git -C "$d" worktree list --porcelain 9>&-)
-cur_w=""; cur_b=""; cur_l="0"
-while IFS= read -r line; do
-  if [ -z "$line" ]; then
-    check_wt "$cur_w" "$cur_b" "$cur_l"
-    cur_w=""; cur_b=""; cur_l="0"
-  else
-    case "$line" in
-      "worktree "*) cur_w="\${line#worktree }" ;;
-      "branch "*) cur_b="\${line#branch }" ;;
-      "detached") cur_b="" ;;
-      "locked"|"locked "*) cur_l="1" ;;
-    esac
-  fi
-done <<< "$wt_list"
-check_wt "$cur_w" "$cur_b" "$cur_l"
+if [ -n "$EXACT_BRANCH" ]; then
+  target_ref="refs/heads/$EXACT_BRANCH"
+  stanzas=0; match_count=0; match_w=""; match_b=""; match_l="0"
+  cur_w=""; cur_b=""; cur_l="0"; cur_kind=""
+  scan_wt() {
+    [ -n "$cur_w" ] || return 0
+    stanzas=$((stanzas + 1))
+    if [ -z "$cur_kind" ]; then echo "Could not determine worktree branch identity: $cur_w" >&2; exit 1; fi
+    if [ "$cur_b" = "$target_ref" ]; then match_count=$((match_count + 1)); match_w="$cur_w"; match_b="$cur_b"; match_l="$cur_l"; fi
+  }
+  while IFS= read -r line; do
+    if [ -z "$line" ]; then
+      scan_wt; cur_w=""; cur_b=""; cur_l="0"; cur_kind=""
+    else
+      case "$line" in
+        "worktree "*) if [ -n "$cur_w" ]; then echo "Malformed worktree listing" >&2; exit 1; fi; cur_w="\${line#worktree }" ;;
+        "branch "*) if [ -n "$cur_kind" ]; then echo "Ambiguous worktree stanza for $cur_w" >&2; exit 1; fi; cur_b="\${line#branch }"; cur_kind="branch" ;;
+        "detached") if [ -n "$cur_kind" ]; then echo "Ambiguous worktree stanza for $cur_w" >&2; exit 1; fi; cur_b=""; cur_kind="detached" ;;
+        "bare") if [ -n "$cur_kind" ]; then echo "Ambiguous worktree stanza for $cur_w" >&2; exit 1; fi; cur_b=""; cur_kind="bare" ;;
+        "locked"|"locked "*) cur_l="1" ;;
+      esac
+    fi
+  done <<< "$wt_list"
+  scan_wt
+  if [ "$stanzas" -eq 0 ]; then echo "Incomplete worktree listing" >&2; exit 1; fi
+  if [ "$match_count" -gt 1 ]; then echo "Ambiguous match: multiple worktrees for $EXACT_BRANCH" >&2; exit 1; fi
+  if [ "$match_count" -eq 1 ]; then check_wt "$match_w" "$match_b" "$match_l"; fi
+else
+  cur_w=""; cur_b=""; cur_l="0"
+  while IFS= read -r line; do
+    if [ -z "$line" ]; then
+      check_wt "$cur_w" "$cur_b" "$cur_l"
+      cur_w=""; cur_b=""; cur_l="0"
+    else
+      case "$line" in
+        "worktree "*) cur_w="\${line#worktree }" ;;
+        "branch "*) cur_b="\${line#branch }" ;;
+        "detached") cur_b="" ;;
+        "locked"|"locked "*) cur_l="1" ;;
+      esac
+    fi
+  done <<< "$wt_list"
+  check_wt "$cur_w" "$cur_b" "$cur_l"
+fi
 flock -u 9
 echo @done
 `
@@ -301,7 +400,7 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
     const r = await run(
       s,
       WORKTREE_SCRIPT,
-      { ID: p.id, QN: String(start.n), UNSETTLED: unsettledBranches.join("\n") },
+      { ID: p.id, QN: String(start.n), UNSETTLED: unsettledBranches.join("\n"), EXACT_BRANCH: "" },
       "",
       180_000,
     ).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
@@ -377,17 +476,37 @@ export type WorktreeResult = {
   kept: { path: string; why: string; final: boolean }[]
 }
 
-/** Runs WORKTREE_SCRIPT for one ended quest ("quest") or for care/old-God branches ("other") on one server. */
+const EXACT_CHECK_TARGETS: ReadonlyArray<readonly [number, string]> = [
+  [7, "ichor/q7-3-check-1si6m"],
+  [8, "ichor/q8-1-check-3ejcj"],
+]
+
+function isAllowedExactCheck(questN: number, branch: string): boolean {
+  return EXACT_CHECK_TARGETS.some(([n, b]) => n === questN && b === branch)
+}
+
+/** Runs WORKTREE_SCRIPT for one ended quest ("quest"), optionally restricted to one exact allowed check branch, or for care/old-God branches ("other") on one server. */
 export async function runWorktreeCleanup(
   s: Server,
   projectId: string,
   opts:
-    | { mode: "quest"; questN: number; unsettled?: string[] }
+    | { mode: "quest"; questN: number; unsettled?: string[]; exactBranch?: string }
     | { mode: "other"; keep: string[] },
 ): Promise<WorktreeResult> {
+  if (opts.mode === "quest" && opts.exactBranch !== undefined) {
+    if (typeof opts.exactBranch !== "string" || !isAllowedExactCheck(opts.questN, opts.exactBranch)) {
+      return { ok: false, err: "Invalid exact check branch target", removed: [], kept: [] }
+    }
+  }
   const env: Record<string, string> = opts.mode === "quest"
-    ? { ID: projectId, MODE: "quest", QN: String(opts.questN), UNSETTLED: (opts.unsettled ?? []).join("\n") }
-    : { ID: projectId, MODE: "other", KEEP: opts.keep.join("\n") }
+    ? {
+        ID: projectId,
+        MODE: "quest",
+        QN: String(opts.questN),
+        UNSETTLED: (opts.unsettled ?? []).join("\n"),
+        EXACT_BRANCH: opts.exactBranch ?? "",
+      }
+    : { ID: projectId, MODE: "other", KEEP: opts.keep.join("\n"), EXACT_BRANCH: "" }
   const r = await run(s, WORKTREE_SCRIPT, env, "", 180_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   if (!r.ok || !/^@done$/m.test(r.out)) {
     return { ok: false, err: sanitize(r.err || "could not clean worktrees"), removed: [], kept: [] }
@@ -401,6 +520,11 @@ export async function runWorktreeCleanup(
     if (k) { kept.push({ path: safePath(k.path), why: sanitize(k.head), final: true }); continue }
     const rt = parseLine(line, "@retry ")
     if (rt) kept.push({ path: safePath(rt.path), why: sanitize(rt.head), final: false })
+  }
+  if (opts.mode === "quest" && opts.exactBranch !== undefined) {
+    if (removed.length + kept.length > 1 || removed.some(x => x.branch !== opts.exactBranch)) {
+      return { ok: false, err: "Unexpected exact check cleanup result", removed: [], kept: [] }
+    }
   }
   return { ok: true, removed, kept }
 }
