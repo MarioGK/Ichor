@@ -108,7 +108,8 @@ function MessageProgressRow({
   const isMine = !!message && !!person && message.from === "you" && (!message.by || message.by === person)
   const reading = !!message && !!project.reading?.includes(message.id)
   const showRefusedActions = !!row.queued?.wrong
-  const showClarification = row.stage === "clarification" && !!onOpenQuestion
+  const questionId = row.stage === "clarification" ? row.reply?.id : undefined
+  const showClarification = !!questionId && !!onOpenQuestion
   const showRetry = row.stage === "failed" && !!message && !row.queued
   const hasActions = showRefusedActions || showClarification || showRetry
   const quests: Quest[] = row.quests
@@ -162,7 +163,7 @@ function MessageProgressRow({
             <Button
               kind="you"
               size="sm"
-              onClick={() => onOpenQuestion!(row.id)}
+              onClick={() => onOpenQuestion(questionId)}
             >
               Answer
             </Button>

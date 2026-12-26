@@ -5,6 +5,8 @@
  * reload, and crowded layouts at 360, 390, 1440 px and short keyboard-open height.
  */
 import { strict as assert } from "node:assert"
+import { existsSync } from "node:fs"
+import { resolve } from "node:path"
 import type { Message } from "../../src/types.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
@@ -13,6 +15,16 @@ const chromeBin = findChromium()
 if (!chromeBin) {
   console.log("Atlas message progress page skipped (no Chromium found).")
   process.exit(0)
+}
+
+// The proof runner only prepares dependencies for repos with a lockfile.
+// The server's browser bundle needs local packages even when Bun can run this script from cache.
+const repo = resolve(import.meta.dir, "../..")
+if (process.env.ICHOR_PROOF && !existsSync(resolve(repo, "node_modules"))) {
+  const setup = Bun.spawnSync([process.execPath, "install", "--no-save", "--ignore-scripts"], {
+    cwd: repo, stdout: "inherit", stderr: "inherit",
+  })
+  assert.equal(setup.exitCode, 0, "Prepare dependencies in the disposable proof checkout")
 }
 
 const now = Date.now()
@@ -58,7 +70,17 @@ const messages: Message[] = [
     note: "open",
     state: "failed",
   },
-  // Active: clarification question from God (surfaces through existing stripEntries)
+  // Keep the question later than every owner message so it is still open.
+  {
+    id: "msg-map-views",
+    project: project.id,
+    from: "you",
+    by: "owner",
+    text: "Update the map views",
+    at: now - 9_000,
+    note: "done",
+    became: { kind: "answer", replyId: "msg-clarify" },
+  },
   {
     id: "msg-clarify",
     project: project.id,
@@ -66,7 +88,7 @@ const messages: Message[] = [
     text: "Should we update both map views or only the world map?",
     asks: true,
     answers: ["World map only", "Both views"],
-    at: now - 35_000,
+    at: now - 8_000,
   },
   // Resolved #1 (older, should be beyond latest 3)
   {
@@ -99,14 +121,13 @@ const messages: Message[] = [
     text: "How many cities are open?",
     at: now - 20_000,
     note: "done",
-    became: { kind: "answer" },
+    became: { kind: "answer", replyId: "msg-answered-reply" },
   },
   {
     id: "msg-answered-reply",
     project: project.id,
     from: "god",
     text: "Five cities are open right now.",
-    re: { message: "msg-answered" },
     at: now - 19_000,
   },
   // Resolved #4 (latest 3: created with MULTIPLE quests)
@@ -288,13 +309,10 @@ try {
     assert.equal(replyHref, `#w/${project.id}/chat/msg-answered-reply`, "Confirmed reply must use chat deep link")
 
     // Clarification button opens the existing question sheet without repeating controls.
-    const hasClarify = await page.eval<boolean>(`!!${query('.atlas-mp [data-message-id="msg-clarify"] button')}`)
-    if (hasClarify) {
-      await tapOrClick(page, '.atlas-mp [data-message-id="msg-clarify"] button')
-      await page.waitFor(`!!${query('.atlas-sheet[data-kind="question"]')}`, { label: "existing question sheet opened" })
-      await page.press("Escape")
-      await page.waitFor(`!${query('.atlas-sheet[data-kind="question"]')}`, { label: "question sheet dismissed" })
-    }
+    await tapOrClick(page, '.atlas-mp [data-message-id="msg-map-views"][data-stage="clarification"] button')
+    await page.waitFor(`!!${query('.atlas-sheet[data-kind="question"]')}`, { label: "existing question sheet opened" })
+    await page.press("Escape")
+    await page.waitFor(`!${query('.atlas-sheet[data-kind="question"]')}`, { label: "question sheet dismissed" })
 
     // Draft protection: Edit on refused outbox item must not overwrite an active draft.
     await page.eval(`${query("form.say textarea")}.focus()`)
