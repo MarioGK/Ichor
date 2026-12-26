@@ -851,6 +851,34 @@ try {
   const tUnknown = readStoredThread("beta", rUnknown.thread)
   need(tUnknown.provider === "codex" && tUnknown.model === "gpt-old-typed" && tUnknown.options[0]?.id === "reasoningEffort" && tUnknown.options[0]?.value === "high" && rUnknown.model === "codex/gpt-old-typed:high", `Unknown typed value: ${JSON.stringify(tUnknown)} run=${rUnknown.model}`)
 
+  // Without logins Neon carries its effort in its name: no option is sent, and the run still records the effort under the familiar key.
+  const servers = await import("../../src/servers.ts")
+  const byAgent = servers.byAgent.run
+  const gamma = { id: "gamma", ssh: "gamma", on: true }
+  // A rented machine is reached over its own service. Here the made-up gamma answers for it.
+  servers.byAgent.run = async (s, ...rest) => s.id === "neon-rented" ? servers.run(gamma, ...rest) : byAgent?.(s, ...rest)
+  const fixtures = [
+    store.save("server", { id: "neon-rented", ssh: "neon-rented", on: true, rented: { instance: "i-neon", state: "awake", made: Date.now() } }),
+    store.save("server", { id: "neon-proxied", ssh: "gamma", on: true, proxied: true }),
+  ]
+  try {
+    for (const at of fixtures) {
+      for (const [wanted, name, recorded] of [
+        ["antigravity/gemini-4-neon:high", "gemini-4-neon-high", "antigravity/gemini-4-neon:high"],
+        ["antigravity/gemini-4-neon:max", "gemini-4-neon-xhigh", "antigravity/gemini-4-neon:xhigh"],
+        ["antigravity/gemini-4-neon", "gemini-4-neon", "antigravity/gemini-4-neon"],
+      ] as const) {
+        const r = await t3.start(at, proj, { title: `[Q1][T10] ${at.id} ${wanted}`, message: "hi", model: wanted, base: "origin/main", branch: `b-${at.id}-${name}` })
+        const sent = JSON.parse(readFileSync(`${root}/t3-gamma/threads/${r.thread}.json`, "utf8"))
+        need(sent.provider === "opencode" && sent.model === `cliproxy/${name}` && sent.rawOptions.length === 0, `${at.id} ${wanted} sent wrong: ${JSON.stringify(sent)}`)
+        need(r.model === recorded, `${at.id} ${wanted} must record ${recorded}: ${r.model}`)
+      }
+    }
+  } finally {
+    servers.byAgent.run = byAgent
+    for (const at of fixtures) store.remove("server", at.id)
+  }
+
   // God's old thread configure + readback:
   // (a) First God start creates thread 1.
   const g1 = await t3.start(alphaServer, proj, { title: "[GOD] Demo", message: "hello 1", model: "claudeAgent/claude-opus-5-6:medium", base: "origin/main", branch: "ichor/god-1" })

@@ -4,12 +4,13 @@
  */
 const LEVELS: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "xhigh" }
 
-/** The same model as a rented machine knows it, or nothing when none of its programs has it. */
-export function onRented(model: string): string | undefined {
-  if (/^(claudeAgent|codex|opencode\/cliproxy)\//.test(model)) return model
+/** The same model as a rented machine knows it, with the effort that this name carries there, or nothing when none of its programs has it. */
+export function rentedName(model: string): { model: string; effort?: string } | undefined {
+  if (/^(claudeAgent|codex|opencode\/cliproxy)\//.test(model)) return { model }
   const neon = /^antigravity\/(gemini-4-neon)(?::(\w+))?$/.exec(model)
-  if (neon) { const level = LEVELS[neon[2] ?? ""]; return `opencode/cliproxy/${neon[1]}${level ? `-${level}` : ""}` }
+  if (neon) { const effort = LEVELS[neon[2] ?? ""]; return { model: `opencode/cliproxy/${neon[1]}${effort ? `-${effort}` : ""}`, effort } }
 }
+export const onRented = (model: string) => rentedName(model)?.model
 export const rentedCan = (model?: string) => !model || onRented(model) !== undefined
 
 /** Models that a workspace wanted on a rented machine without having them in its settings. They are asked there too. */
