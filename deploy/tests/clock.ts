@@ -1,9 +1,10 @@
 /** The hour of a quest: what counts, what does not, and what it says. */
-import { asksOwner, clockSay, HOUR, ownerTime, replacedByClock, replacedWhy, spent, wouldFit, type Clock } from "../../src/clock.ts"
+import { asksOwner, clockSay, HOUR, ownerTime, replacedByClock, replacedWhy, spent, wouldFit, writeTime, type Clock } from "../../src/clock.ts"
 import type { Happened, Quest, QuestHelpCase } from "../../src/types.ts"
 
 const M = 60_000
 const eq = (a: unknown, b: unknown, what: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`) }
+eq([writeTime(), writeTime(2), writeTime(9)], [30 * M, 50 * M, 70 * M], "who joins several quests gets more time, but not without end")
 const q = (state: Quest["state"], events: [number, Happened["what"], Partial<Happened>?][], more: Partial<Quest> = {}) =>
   ({ at: 0, state, events: events.map(([m, what, x]) => ({ at: m * M, what, ...x })), ...more }) as Quest
 const min = (x: Quest, now: number) => spent(x, now * M) / M
