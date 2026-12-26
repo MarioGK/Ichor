@@ -463,7 +463,7 @@ try {
     need(store.all("message").some(m => m.project === p20.id && m.id.startsWith("todo-limit-") && m.text.includes("Distinct work item #21")),
       "chat must say which item was not noted")
 
-    // Next turn of God hears which item was not noted, and clears it after a usable answer!
+    // Next turn of God hears which item was not noted, and keeps it until actually saved.
     const mNext = god.wish(p20, { text: "Status?", by: owner.id, at: base + 10_000 })
     const nextBuilt = god.buildTurn(store.get("project", p20.id)!, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 10_000)
     need(nextBuilt.message.includes("Distinct work item #21"), `God's next turn must name unnoted item:\n${nextBuilt.message}`)
@@ -473,8 +473,20 @@ try {
       notes: [{ id: mNext.id.slice(-6), became: "answer" }],
     }, mkRun(base + 10_000, { heardNews: nextBuilt.heardNews, heardMissed: nextBuilt.heardMissed }), base + 10_000)
     const afterNext = god.buildTurn(store.get("project", p20.id)!, [mNext], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 20_000)
-    need(!afterNext.message.includes("Not noted (20 open limit reached): Distinct work item #21"),
-      "missed item notice cleared after usable turn")
+    need(afterNext.heardMissed?.includes("Distinct work item #21"),
+      "unrelated answer must preserve unsaved work")
+    todos.setOwnerTodo({ id: open20[0]!.id, state: "done" }, base + 21_000)
+    const retry = god.wish(p20, { text: "There is space now.", by: owner.id, at: base + 22_000 })
+    const available = store.get("project", p20.id)!
+    const b = god.buildTurn(available, [retry], "", { on: false, skills: [] }, afterNext.told)
+    god.apply(available, [retry], {
+      reply: "Saved the remaining item.",
+      notes: [{ id: retry.id, became: "answer" }],
+      todo: [{ note: retry.id, text: "Distinct work item #21" }],
+    }, mkRun(base + 22_000, { heardNews: b.heardNews, heardMissed: b.heardMissed }), base + 22_000)
+    need(store.all("todo").some(t => t.project === p20.id && t.state === "open" && t.text === "Distinct work item #21"),
+      "the remaining commitment should fit after the owner frees a slot")
+    need(!store.get("project", p20.id)?.todoMissed?.length, "saved commitment should leave the overflow list")
   }
 
   // --- 10. Owner order: add/change/top/tick/drop, closes open wake, sets news/touched, never starts turn, heard once even after Start fresh ---

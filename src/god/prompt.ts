@@ -1,3 +1,4 @@
+import { todoReview, todoScope } from "./todo-review.ts"
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
 import { decidePromptData } from "../decide.ts"
@@ -144,11 +145,12 @@ function answeredMembers(m: Message): boolean {
 /** The last lines of the chat. In a turn for members without what only the owner may read. With `after`, only what others wrote since, not what this thread knows already. */
 function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
   const from = freshAt(p), shared = isShared(p)
+  const privateList = todoScope(p, notes) === "private"
   const list = all("message")
-    .filter(m => !m.wake && !m.todos && m.project === p.id && m.at >= from && !notes.some(n => n.id === m.id)
+    .filter(m => !m.wake && !m.todos && m.project === p.id && m.at >= from && (privateList || !ownerOnlyMessage(m)) && !notes.some(n => n.id === m.id)
       && !m.id.startsWith("status-") && !(m.from === "you" && get("message", "status-" + m.id)?.from === "god")
       && (m.note !== "open" || (shared && guest(m) !== theirs))
-      && (!theirs || (!m.other && !m.suggest && !ownerOnlyMessage(m)))
+      && (!theirs || (!m.other && !m.suggest))
       && (after === undefined || (m.at > after && !m.quest && (m.from === "god" ? answeredMembers(m) !== theirs : guest(m) !== theirs))))
     .sort(inOrder).slice(-30)
   return { lines: list.map(m => `${who(m)}${reHint(p, m, theirs)}${citeHint(m, theirs)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }
@@ -227,7 +229,8 @@ export function buildTurn(
   const theirs = ofMembers(notes)
   // A member may read out of the God whatever it knows.
   const safe = <T>(v: T): T => theirs ? onlyOf(p, v) : v
-  const qInfo = safe(questEntries(p, theirs))
+  const scope = todoScope(p, notes)
+  const qInfo = safe(questEntries(p, scope !== "private"))
   const questMap: Record<string, string> = {}
   for (const e of qInfo.list) questMap[e.n] = shortHash(e.line)
 
@@ -265,12 +268,12 @@ export function buildTurn(
   const folderHash = instructions ? shortHash(instructions) : ""
 
   // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
-  const showTodos = !theirs
+  const showTodos = scope === "private"
   const ownerId = notes.find(m => m.by && !project(m.by))?.by ?? all("user").find(u => u.role === "owner")?.id
   const tz = defaultZone(ownerId)
   const todoState = showTodos ? buildTodoState(p, tz) : undefined
   const todoMap = todoState?.map ?? {}
-  const nowText = showTodos ? formatNowWithZone(now, tz) : undefined
+  const nowText = scope !== "none" ? formatNowWithZone(now, tz) : undefined
   const heardNews = todoState && Object.keys(todoState.heardNews).length ? todoState.heardNews : undefined
   const heardMissed = todoState?.heardMissed.length ? todoState.heardMissed : undefined
 
@@ -287,7 +290,7 @@ export function buildTurn(
   if (!theirs) possible.push("remember")
   if (maySave) possible.push("folder")
   if (hasCutSkill) possible.push("cut")
-  if (showTodos) possible.push("todo")
+  if (scope !== "none") possible.push("todo")
   if (isShared(p)) possible.push("shared")
 
   const dec = decidePromptData(p, notes, qInfo.hasOpen)
@@ -306,7 +309,7 @@ export function buildTurn(
       routines: routineMap,
       leaders: leaderMap,
       gods: godMap,
-      todos: todoMap,
+      todos: showTodos ? todoMap : undefined,
       routing: routingHash,
       teach: teachHash,
       folder: folderHash,
@@ -323,6 +326,7 @@ export function buildTurn(
       notes: noteLines,
       near,
       quests: qInfo.list.map(e => e.line),
+      todoReview: todoReview(scope, notes, todoMap, undefined, questMap, true),
       todos: todoState?.lines.length ? todoState.lines : undefined,
       todoNews: todoState?.news.length ? todoState.news : undefined,
       now: nowText,
@@ -343,7 +347,7 @@ export function buildTurn(
   const newRules = prevTold.rules !== rules, newLines = prevTold.lines !== lines
   const prevAbilities = new Set(newLines ? [] : prevTold.abilities)
   const newAbilities = possible.filter(k => !prevAbilities.has(k))
-  const nextAbilities: AbilityKey[] = [...new Set([...prevTold.abilities, ...newAbilities])]
+  const nextAbilities: AbilityKey[] = [...new Set([...prevTold.abilities, ...newAbilities])].filter(k => k !== "todo" || scope !== "none")
 
   const changedQuests: string[] = []
   for (const e of qInfo.list) {
@@ -421,7 +425,7 @@ export function buildTurn(
     routines: routineMap,
     leaders: leaderMap,
     gods: godMap,
-    todos: showTodos ? todoMap : (prevTold.todos ?? {}),
+    todos: showTodos ? todoMap : undefined,
     routing: routingHash,
     teach: teachHash,
     folder: folderHash,
@@ -436,6 +440,7 @@ export function buildTurn(
     waiting: dec.waiting,
     instructions: changedInstructions,
     quests: changedQuests.length ? changedQuests : undefined,
+    todoReview: todoReview(scope, notes, todoMap, prevTold, questMap, !!(changedTodos.length || todoState?.news.length || newLines)),
     todos: changedTodos.length ? changedTodos : undefined,
     todoNews: todoState?.news.length ? todoState.news : undefined,
     now: nowText,
