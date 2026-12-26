@@ -221,4 +221,6 @@ export async function tokenFor(repo: string, use: Use): Promise<Given> {
   }
 }
 /** Whether there is any way to GitHub at all. */
+/** Whether Ichor is an app at GitHub. */
+export const appThere = () => !!app
 export const ready = () => !!app || !!secret("GITHUB_TOKEN")

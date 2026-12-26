@@ -431,7 +431,7 @@ export async function night(now = Date.now()) {
   const hour = new Date(now).getHours()
   if (hour < 3 || hour >= 5) return
   for (const p of all("project")) {
-    if (p.archived) continue
+    if (p.archived || p.care === false) continue
     for (const kind of ["tidy", "improve"] as const) {
       // What was done today is stored, so a restart does not do it again.
       if (ofProject(p.id, kind).some(r => day(r.at) === day(now)) || !idle(p) || nothing(p, kind) || !ownServer(p)) continue

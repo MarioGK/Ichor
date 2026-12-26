@@ -10,6 +10,7 @@
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
 import { useEffect, useMemo, useState } from "react"
+import { godAt } from "../device.ts"
 import { plain } from "../../blocks.ts"
 import type { Need } from "../../needs.ts"
 import { spaceLine } from "../../status.ts"
@@ -234,7 +235,7 @@ export function Menu({
                       aria-keyshortcuts={shortcut !== undefined ? `Alt+${shortcut}` : undefined}
                       onClick={() => {
                         feel("switch")
-                        nav(`w/${p.id}`)
+                        nav(godAt(p.id))
                       }}
                     >
                       <GodPicture p={p} active={isRunning} surface={isSelected ? "raise" : "ground"} />

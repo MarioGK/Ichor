@@ -295,7 +295,7 @@ export const askCut = (big: Pick<TooBig, "reasons">) =>
 export const badSplit = (problems: string[]) =>
   `Your cut cannot be used:\n${problems.map(l => `- ${l}`).join("\n")}\n\nFix these and send the cut again in the same JSON block as before:\n${SPLIT_JSON}`
 
-export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string; on?: Quest[]; siblings?: readonly CampaignSibling[]; canCut?: boolean }) => {
+export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string; godNote?: string; on?: Quest[]; siblings?: readonly CampaignSibling[]; canCut?: boolean }) => {
   const allowCut = x.canCut ?? canCut(q)
   return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push.
 
@@ -303,7 +303,7 @@ ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("The God says:", x.godNote)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Plan so that the quest is live within 60 minutes of being posted: 5 for the plan, about 15 of writing, then test, Angel, repair.
@@ -314,7 +314,7 @@ ${json(PLAN_JSON)}`
 }
 
 export const replan = (p: Project, q: Quest, x: {
-  brief: string; tavern: string; files: string; remembered?: string; questBranch: string
+  brief: string; tavern: string; files: string; remembered?: string; godNote?: string; questBranch: string
   done: Task[]; failed: Task[]; left: Task[]; startAt: number; siblings?: readonly CampaignSibling[]
 }) => {
   const doneText = x.done.map(t => `${t.n}. ${t.title}${t.summary ? `: ${oneLine(t.summary, 2_000)}` : ""}`).join("\n")
@@ -327,7 +327,7 @@ export const replan = (p: Project, q: Quest, x: {
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
   return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push.
-${part("Advice from the God (follow this first):", q.advice)}
+${part("Advice from the God (follow this first):", q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}
 
 Quest: ${q.title}
@@ -455,7 +455,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part">): { n: number
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string }) => {
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
@@ -463,7 +463,7 @@ export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; k
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (each counts):", wishes)}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false }))}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
+${part("Wishes (each counts):", wishes)}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false }))}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
 This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.with.join(", ")}`}, tested together with yours. Only quest ${q.n} is yours: its own change is git diff origin/${p.branch}...origin/ichor/q${q.n}.
 ` : ""}${q.rest ? `
 ${q.rest.quest ? `This was moved to quest ${q.rest.quest} and is no fault here ("there": true, "saw": "moved to quest ${q.rest.quest}"):` : `This was left out on purpose, because it only measures or tries out, and is no fault ("there": true, "saw": "left out"):`}

@@ -1,11 +1,14 @@
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { sortsThroughGod } from "../additions.ts"
+import { sends } from "./device.ts"
 import { can } from "../rights.ts"
 import { hide } from "../secret.ts"
 import { say, usual, type ActionWhat, type Usual } from "../status.ts"
 import type { AgentRun, Leader, Message, Project, Quest, Role, Run, Task } from "../types.ts"
+import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "./live.ts"
+import { useVoice } from "./voice/take.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
@@ -375,6 +378,14 @@ export function Orders({
   const [draft, setDraft] = useState("")
   const [pending, setPending] = useState<string[]>([])
   useEffect(() => { setPending([]) }, [q.id])
+  const draftRef = useRef("")
+  draftRef.current = draft
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const changeField = `quest ${q.id} change`
+  const addField = `quest ${q.id} add`
+  const changeVoice = useVoice(changeField)
+  const addVoice = useVoice(addField)
+  const target = useMemo(() => ({ project: q.project }), [q.project])
 
   const messages = messagesProp ?? live.message
   const quests = questsProp ?? live.quest
@@ -391,8 +402,30 @@ export function Orders({
   const adds = canButtons && full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = canButtons && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
   const showStop = canButtons && can(q, "stop") && ((full && q.state !== "stopped") || q.state === "stuck")
+
+  useEffect(() => {
+    if (write) return
+    if (changes && changeVoice && changeVoice.state !== "failed") setWrite("change")
+    else if (adds && addVoice && addVoice.state !== "failed") setWrite("add")
+  }, [write, changes, adds, changeVoice, addVoice])
+
+  const showWrite = canButtons ? write : undefined
   const hasRow = showAnyway || showResume || showAgain || changes || adds || showPause || showStop
-  if (!hasRow && !write && !additions.length) return null
+  if (!hasRow && !showWrite && !additions.length) return null
+
+  const activeField = showWrite === "change" ? changeField : addField
+  const submit = () => {
+    const text = draftRef.current.trim()
+    const what = showWrite === "change" && q.state === "asking" ? "change" : "say"
+    // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
+    if (showWrite && text && tell(what, text)) {
+      if (what === "say" && sortsThroughGod(q) && !q.help?.question) setPending(p => [...p, hide(text).trim()])
+      notifySent(activeField, text)
+      draftRef.current = ""
+      setDraft("")
+      setWrite(undefined)
+    }
+  }
 
   return <>
     {hasRow && <div className="orders">
@@ -404,33 +437,27 @@ export function Orders({
       {showPause && <button type="button" onClick={() => tell("pause")}>Pause</button>}
       {showStop && <Sure className="quiet" ask="Stop it?" onYes={() => tell("stop")}>Stop</Sure>}
     </div>}
-    {write && <form className="stack" onSubmit={e => {
-      e.preventDefault()
-      const text = draft.trim()
-      const what = write === "change" && q.state === "asking" ? "change" : "say"
-      // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
-      if (text && tell(what, text)) {
-        if (what === "say" && sortsThroughGod(q)) setPending(p => [...p, hide(text).trim()])
-        setDraft("")
-        setWrite(undefined)
-      }
-    }}>
+    {showWrite && <form className="stack" onSubmit={e => { e.preventDefault(); submit() }}>
       <textarea
+        ref={areaRef}
         name="text"
         rows={3}
         autoFocus
         maxLength={8000}
         value={draft}
-        onChange={e => setDraft(e.target.value)}
+        onChange={e => { draftRef.current = e.target.value; setDraft(e.target.value) }}
         aria-label={write === "change" ? "What to change" : "What to add"}
         placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
         onKeyDown={e => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form!.requestSubmit() }
+          if (sends(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() }
           if (e.key === "Escape") { e.stopPropagation(); setWrite(undefined) }
         }}
       />
+      <Dictation field={activeField} target={target} value={draft} onChange={t => { draftRef.current = t; setDraft(t) }} textarea={areaRef} onSend={submit} hideOffer />
       <div className="orders"><button className="go" disabled={!draft.trim()}>Send</button><button type="button" onClick={() => setWrite(undefined)}>Cancel</button></div>
     </form>}
+    {canButtons && <VoiceOffer field={changeField} />}
+    {canButtons && <VoiceOffer field={addField} />}
     {additions.length > 0 && <div className="quest-additions" role="status" aria-live="polite">
       {additions.map(a => a.kind === "sorting"
         ? <p key={a.id} className="quest-addition">Addition arrived, sorting now: <span className="quest-addition-words">{a.text}</span></p>
