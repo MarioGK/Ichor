@@ -382,8 +382,8 @@ try {
   eq(tOwner.modelSource, "owner", "Explicit owner choice (rule='') has modelSource=owner")
   eq(tOwner.rule, undefined, "Explicit owner choice (rule='') does not claim a rule")
 
-  eq(tAuto.model, undefined, "Automatic task leaves model empty")
-  eq(tAuto.modelSource, undefined, "Automatic task leaves modelSource empty until routing")
+  eq(tAuto.modelSource, "automatic", "Automatic task is marked modelSource=automatic")
+  eq(tAuto.rule, undefined, "Automatic task claims no rule")
   eq(tAuto.hard, 1, "Automatic task keeps hard")
   eq(tAuto.risk, "low", "Automatic task keeps low risk")
 
@@ -421,11 +421,11 @@ try {
   eq(retriedOverride.modelSource, "owner", "resetTaskForRetry marks explicit model override as owner")
   eq(retriedOverride.rule, undefined, "resetTaskForRetry clears rule on explicit model override")
 
-  // Old stored task without assessment stays compatible with resetTaskForRetry.
+  // Old stored task without assessment stays compatible with resetTaskForRetry and never silently becomes low risk.
   const savedOld = save("task", { ...oldStoredTask, id: "q-assess-old-retry" })
   const retriedOld = resetTaskForRetry(savedOld)
-  eq(retriedOld.hard, undefined, "Old stored task stays compatible without forced fields on retry")
-  eq(retriedOld.risk, undefined, "Old stored task stays compatible without forced risk on retry")
+  eq(retriedOld.hard, 3, "Old stored task gets conservative non-everyday hard on retry")
+  eq(retriedOld.risk, "high", "Old stored task never silently certifies as low risk on retry")
 
   console.log("ok task-assessment: prompts, parser, sensitive protection, fast-lane assessment, old plans, and preservation all hold")
 } catch (e) {
