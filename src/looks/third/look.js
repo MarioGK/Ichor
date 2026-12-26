@@ -474,8 +474,20 @@
         cadence.textContent = often ? "Use often" : "When needed";
       }
     };
-    primary.addEventListener("change", syncJob);
-    backup.addEventListener("change", syncJob);
+    const keep = (select, attr, kind) => {
+      const key = `lr-third-job-${select.getAttribute(attr)}-${kind}`;
+      const saved = storeGet(key);
+      if (saved !== null && [...select.options].some(o => o.value === saved)) {
+        select.value = saved;
+        syncJob();
+      }
+      select.addEventListener("change", () => {
+        storeSet(key, select.value);
+        syncJob();
+      });
+    };
+    keep(primary, "data-job-primary", "primary");
+    keep(backup, "data-job-backup", "backup");
   }
 
   // --- 11. System Tabs (click + arrow keys) ---

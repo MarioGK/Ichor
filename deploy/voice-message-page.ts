@@ -833,6 +833,11 @@ async function main() {
     }
 
     const runDesktop = async (cdp: CDP) => {
+      // Resource Timing may publish the entry after playback has already started.
+      const requests: string[] = []
+      const stopListening = cdp.on("Network.requestWillBeSent", ({ request }) => {
+        if (new URL(request.url).pathname === "/media/mv_sound_1") requests.push(request.url)
+      })
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
       await cdp.send("Page.navigate", { url: `${ichorUrl}/open/${key}` })
       await cdp.waitFor("desktop chat ready", `location.hash.includes("proj-atlas") || !!document.querySelector(".say .voice-btn")`, 15_000)
@@ -840,14 +845,15 @@ async function main() {
       await cdp.waitFor("desktop players rendered", `document.querySelectorAll(".vm-player").length >= 6`, 12_000)
 
       // 1. preload="none": verify /media/mv_sound_1 was NOT requested before Play!
-      const beforePlayReqs = await cdp.eval<string[]>(`performance.getEntriesByType("resource").map(e => e.name).filter(n => n.includes("/media/mv_sound_1"))`)
-      need(beforePlayReqs.length === 0, `preload=none violated: /media/mv_sound_1 fetched before Play: ${JSON.stringify(beforePlayReqs)}`)
+      need(requests.length === 0, `preload=none violated: /media/mv_sound_1 fetched before Play: ${JSON.stringify(requests)}`)
 
       // 2. Play first player -> starts playing, fetches audio on Play, time updates
       await cdp.eval(`document.querySelector('[data-media-id="mv_sound_1"] .vm-play').click()`)
       await cdp.waitFor("player 1 playing", `document.querySelector('[data-media-id="mv_sound_1"] .vm-player')?.getAttribute("data-playing") === "true"`, 6_000)
-      const afterPlayReqs = await cdp.eval<string[]>(`performance.getEntriesByType("resource").map(e => e.name).filter(n => n.includes("/media/mv_sound_1"))`)
-      need(afterPlayReqs.length >= 1, "Audio should load when Play is clicked")
+      const deadline = Date.now() + 6_000
+      while (!requests.length && Date.now() < deadline) await Bun.sleep(25)
+      stopListening()
+      need(requests.length >= 1, "Audio should load when Play is clicked")
 
       // 3. Two players: playing second stops first!
       await cdp.eval(`document.querySelector('[data-media-id="mv_words_2"] .vm-play').click()`)

@@ -7,6 +7,7 @@
 import { mkdirSync } from "node:fs"
 import { open, rm } from "node:fs/promises"
 import { getHearing, scheduleProbe } from "./hearing.ts"
+import { bringFilm } from "./film.ts"
 import { label, type Kind, type Readable } from "./kinds.ts"
 import { read as readMedia } from "./media.ts"
 import { isTransient, type ReadableOptions } from "./readable.ts"
@@ -367,6 +368,11 @@ async function prepareAndCopyOne(
   const unpackFn = opts?.unpack ?? unpackSafe
 
   try {
+    const doc = get("media", id)
+    if (s && doc?.type.startsWith("video/")) {
+      return { kind: "line", line: await bringFilm(s, doc, MEDIA_MOST, runFn) }
+    }
+
     const m = await readMedia(id).catch(() => undefined)
     if (!s || !m) {
       return { kind: "line", line: "- One file could not be read, so you do not have it." }

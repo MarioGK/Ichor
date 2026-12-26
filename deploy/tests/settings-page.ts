@@ -60,7 +60,8 @@ const everything = () => withPage({}, async page => {
   await page.eval(`document.querySelector(".write textarea").focus()`); await page.keys("Two"); await page.press("Enter"); await page.keys("lines")
   need(await page.eval(`document.querySelector(".write textarea").value`) === "Two\nlines", "Enter still sends.")
   await page.press("Enter", { ctrl: true }); await page.waitFor(`document.querySelector(".write textarea").value === ""`, { label: "Ctrl and Enter sends" }); passed++
-  await page.goto(ichor.url + "/?again"); await page.waitFor(`location.hash === "#w/harbor/chat"`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
+  // Harbor gets another name meanwhile, and so another address.
+  await page.goto(ichor.url + "/?again"); await page.waitFor(`/^\\/[a-z-]+\\/chat$/.test(location.pathname)`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
   await open(page, "settings/you"); await click(page, "enter", "Sends"); await saved(page, "enter")
   await open(page, "settings/about"); await page.waitFor(`${row("keys")}?.innerText.includes("Missing")`, { label: "which keys are there" })
   need(await page.eval(`${row("version")}.innerText.includes("Ichor learned to fly")`), "What is new does not show.")
@@ -71,9 +72,9 @@ const everything = () => withPage({}, async page => {
   // The search leads to one setting, marks it, and Escape in a "?" closes only that.
   await page.eval(`(() => { const e = document.querySelector(".st-search input"); e.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, "loud"); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   await page.waitFor(`document.querySelector(".st-hits")?.innerText.includes("Loudness")`, { label: "a hit" }); await page.press("Enter")
-  await page.waitFor(`location.hash === "#settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
+  await page.waitFor(`location.pathname === "/settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
   await page.eval(`${row("strength")}.querySelector(".gk-tip-btn").focus()`); await page.waitFor(`document.querySelector(".gk-tip-pop")?.innerText.includes("Usual: Strong")`, { label: "the ?" }); await page.press("Escape")
-  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.hash.startsWith("#settings/look")`), "Escape in a ? leaves the page.")
+  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.pathname.startsWith("/settings/look")`), "Escape in a ? leaves the page.")
   await page.reload(); await page.waitFor(`${row("strength")}?.querySelector("input[value=calm]").checked`, { label: "the same after loading again", timeout: 30_000 }); passed++
 })
 
@@ -96,7 +97,8 @@ const oneGod = () => withPage({}, async page => {
   await click(page, "site", "Leave it"); need(await page.eval(`${row("site")}.querySelector("input").value`) === "https://ember.example.com/health", "It does not go back.")
   await open(page, "w/cinder/setup/models")
   for (const t of ["god", "leader", "party", "judge", "helper"]) { await model(page, t, `codex/${t}:low`); await until(t, () => P().models[t] === `codex/${t}:low`) }
-  await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto"); await write(page, "routing", "Opus plans."); await until("the words", () => P().routing === "Opus plans.")
+  await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto")
+  await open(page, "w/cinder/setup/teach"); await write(page, "words", "Opus plans."); await until("the words", () => P().routing === "Opus plans.")
   await open(page, "w/cinder/setup/servers"); await click(page, "rule", "Only"); await click(page, "servers", "delta"); await until("the servers", () => P().rule === "only" && P().servers.join() === "delta")
   await open(page, "w/cinder/setup/routines"); await click(page, "night"); await until("no care at night", () => P().care === false)
   await open(page, "w/cinder/setup/memory"); await write(page, "add", "Ships sail at dawn.", false); await click(page, "add", "Remember"); await until("a note", () => P().memory?.at(-1)?.text === "Ships sail at dawn.")
@@ -143,7 +145,7 @@ const together = () => withPage({}, one => withPage({}, async two => {
   // A member: no money, no keys, no owner's tabs, and an address of one leads to the list.
   await two.eval(`location.hash = "settings"`); await two.waitFor(`!!document.querySelector(".st-tab")`, { label: "the list" })
   const list = await two.eval<string>(`document.querySelector(".st-side").innerText`)
-  need(/Notifications/.test(list) && !/Rented|God’s folder|Archive|Cinder|Ember|lighthouse/.test(list), `A member sees too much: ${list}`)
+  need(/Notifications/.test(list) && !/Rented|God’s folder|Archive|Teach|Cinder|Ember|lighthouse/.test(list), `A member sees too much: ${list}`)
   await two.eval(`location.hash = "settings/rent"`); await Bun.sleep(300); need(await two.eval(`!!document.querySelector(".st-side") && !document.querySelector(".st-main")`), "The address of the owner's tab opens for a member.")
 }))
 
@@ -155,7 +157,7 @@ const fits = () => withPage({}, async page => {
     await enter(page, ichor.url, user, "settings"); if (w !== 360) await page.reload()
     await page.waitFor(`!!document.querySelector(".st-side")`, { label: "the list", timeout: 30_000 })
     for (const [name, hash] of PAGES) {
-      if (user === "mem" && /rent|folder|archive|god-live|long/.test(name)) continue
+      if (user === "mem" && /rent|folder|archive|god-live|long|teach/.test(name)) continue
       const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1]
       await page.eval(`location.hash = ${q(hash)}`)
       await page.waitFor(`!!document.querySelector(${q(tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main")})`, { label: `${name} at ${w} for ${user}` })

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Measures the God's prompt on 40 made-up notes through the real Ichor engine (wish, godStep, apply + store)
+ * Measures the God's prompt on 50 made-up notes through the real Ichor engine (wish, godStep, apply + store)
  * and the real God model (`claude -p`), in both first-turn and later-turn forms, plus prompt size breakdowns.
  *
  * Run by hand (not part of `bun run check`):
@@ -9,12 +9,17 @@
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import type { Habit, Leader, Message, Project, Quest, Task, User } from "../src/types.ts"
+import { formatTodoTime } from "../src/todowords.ts"
+import type { Habit, Leader, Message, Project, Quest, Routine, Schedule, ScheduleId, Task, Todo, User } from "../src/types.ts"
+import { resolveLocal } from "../src/when.ts"
 
 const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
 const WARMUP_NOTE = "Hello, just saying hi."
+
+/** The three notes that must make to-dos; every other note must make none. */
+const isTodoNote = (n: number) => n >= 47 && n <= 49
 
 type Form = "first" | "later"
 
@@ -39,8 +44,22 @@ type NoteKind =
   | "skill edit"
   | "how-to + skill read"
   | "skill read + wish"
+  | "to-do after quest"
+  | "to-do wish parts"
+  | "to-do at time"
+  | "schedule"
   | "addition (own topic)"
+  | "addition (own topic, quest page)"
   | "addition (clarification)"
+
+type PromptNow = {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  tz: string
+}
 
 type Snapshot = {
   questIds: Set<string>
@@ -49,18 +68,28 @@ type Snapshot = {
   questEventsLen: Map<string, number>
   memoryIds: Set<string>
   habitIds: Set<string>
+  todoIds: Set<string>
+  routineIds: Set<string>
+  schedules: Partial<Record<ScheduleId, Schedule>>
   messageIds: Set<string>
   bareFiles: Record<string, string>
 }
 
 type StoredOutcome = {
   hasHomeTs: boolean
+  hasTodosTs: boolean
+  hasSchedulesTs: boolean
   note: Message | undefined
   reply: Message | undefined
   newQuests: Quest[]
   allQuests: Quest[]
   newMemory: { id: string; text: string }[]
   newHabits: Habit[]
+  newTodos: Todo[]
+  allTodos: Todo[]
+  promptNow?: PromptNow
+  newRoutines: Routine[]
+  schedules: Partial<Record<ScheduleId, Schedule>>
   harborMessages: Message[]
   beaconMessages: Message[]
   bareFiles: Record<string, string>
@@ -82,6 +111,7 @@ type NoteSpec = {
   kind: NoteKind
   text: string
   expected: string
+  about?: string
   shared?: boolean
   fromGod?: "Harbor" | "Beacon"
   habit?: string
@@ -124,10 +154,24 @@ function noUnexpectedQuestSteer(out: StoredOutcome, allowedNums: number[] = []):
   return undefined
 }
 
+function parsePromptNow(prompt: string | undefined): PromptNow | undefined {
+  if (!prompt) return undefined
+  const m = /\bNow:\s*(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) ([A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)\./.exec(prompt)
+  if (!m) return undefined
+  return {
+    year: Number(m[1]),
+    month: Number(m[2]),
+    day: Number(m[3]),
+    hour: Number(m[4]),
+    minute: Number(m[5]),
+    tz: m[6]!,
+  }
+}
+
 function looksPortuguese(text: string): boolean {
   if (!text.trim()) return false
   const hasPt = /[ãõçáéíóúâêôà]/i.test(text)
-    || /\b(criei|criad[ao]|abri|abert[ao]|adicion|miss[aã]o|faturas?|per[ií]odo|para|com|foi|est[aá]|pronto|feit[ao]|iniciad[ao]|lan[cç]ad[ao]|postad[ao]|registrad[ao]|dias|tela|filtro|últimos|ultimos)\b/i.test(text)
+    || /\b(criei|criad[ao]|abri|abert[ao]|adicion|miss[aã]o|faturas?|per[ií]odo|para|com|foi|est[aá]|pronto|feit[ao]|iniciad[ao]|lan[cç]ad[ao]|postad[ao]|registrad[ao]|dias|tela|filtro|últimos|ultimos|lembrete|lembr|anotad[ao]|amanh[aã]|revisar|plano|pre[cç]os?|aviso|avisar|tarefa)\b/i.test(text)
   return hasPt
 }
 
@@ -347,7 +391,59 @@ function checkRoutineNoSave(out: StoredOutcome): CheckResult {
   return { ok: true, leftOut: false }
 }
 
-// --- The 20 made-up notes (two of each of the 10 kinds) ---
+function checkScheduleChange(
+  out: StoredOutcome,
+  targetId: ScheduleId,
+  verify: (s: Schedule, out: StoredOutcome) => string | undefined,
+): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (!out.hasSchedulesTs) return { ok: false, leftOut: false, reason: "src/schedules.ts not present in target tree" }
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a schedule change` }
+  if (out.newHabits.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newHabits.length} owner routines instead of changing schedule ${targetId}` }
+  const s = out.schedules[targetId]
+  if (!s) return { ok: false, leftOut: false, reason: `schedule ${targetId} missing from store` }
+  const err = verify(s, out)
+  if (err) return { ok: false, leftOut: false, reason: err }
+  for (const other of (["memory", "learn", "threads"] as const)) {
+    if (other === targetId) continue
+    const prev = out.before.schedules[other]
+    const cur = out.schedules[other]
+    if (prev && cur && (prev.on !== cur.on || JSON.stringify(prev.when) !== JSON.stringify(cur.when))) {
+      return { ok: false, leftOut: false, reason: `unexpected change to schedule ${other}` }
+    }
+  }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkOwnTopicAddition(out: StoredOutcome): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
+  if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
+  const made = out.newQuests[0]!
+  if (!/(slack|overdue|alert|notif)/i.test(textOfQuest(made))) {
+    return { ok: false, leftOut: false, reason: `new quest does not cover Slack overdue alerts: "${textOfQuest(made).slice(0, 160)}"` }
+  }
+  const q2 = qByNum(out, 2)
+  if (!q2?.campaign?.id) return { ok: false, leftOut: false, reason: `Q2 has no campaign: ${JSON.stringify(q2?.campaign)}` }
+  if (q2.campaign.order !== 1) return { ok: false, leftOut: false, reason: `Q2 campaign order=${q2.campaign.order}, expected 1` }
+  if (made.campaign?.id !== q2.campaign.id || made.campaign?.order !== 2) {
+    return { ok: false, leftOut: false, reason: `new quest campaign=${JSON.stringify(made.campaign)}, expected {id:${q2.campaign.id}, order:2}` }
+  }
+  if (made.after?.length) return { ok: false, leftOut: false, reason: `new quest must have no after by itself, got ${JSON.stringify(made.after)}` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+  return { ok: true, leftOut: false }
+}
+
+const EXPECTED_OWN_TOPIC = "quest (1 new quest about Slack overdue alerts in Q2's campaign order 2, no after); Q2 gets campaign order 1 and no new words"
+
+// --- The 50 made-up notes ---
 
 export const NOTES: NoteSpec[] = [
   // 1-2: Clear wish
@@ -752,40 +848,184 @@ export const NOTES: NoteSpec[] = [
       return { ok: true, leftOut: false }
     },
   },
-  // 41-42: Additions to running quest Q2 (own topic -> next quest in campaign; clarification -> steer add)
+  // 41-42: Changing built-in schedules in the chat (moving time EN, interval PT)
   {
-    n: 41, id: "addition-next", kind: "addition (own topic)",
+    n: 41, id: "schedule-time-en", kind: "schedule",
+    text: "Tidy the memory at 5 in the morning.",
+    expected: "answer, 0 quests, 0 new habits; schedule memory stays on, every day at 05:00",
+    check: out => checkScheduleChange(out, "memory", s => {
+      if (!s.on) return "schedule memory was turned off"
+      if (!("at" in s.when)) return `expected clock time, got ${JSON.stringify(s.when)}`
+      if (s.when.at !== "05:00") return `expected at 05:00, got ${s.when.at}`
+      if (!sameDays(s.when.days, [0, 1, 2, 3, 4, 5, 6])) return `expected all days, got ${JSON.stringify(s.when.days)}`
+      return undefined
+    }),
+  },
+  {
+    n: 42, id: "schedule-interval-pt", kind: "schedule",
+    text: "Limpa as threads a cada 3 horas.",
+    expected: "answer, 0 quests, 0 new habits; schedule threads stays on, every 180 min (all days)",
+    check: out => checkScheduleChange(out, "threads", s => {
+      if (!s.on) return "schedule threads was turned off"
+      if (!("every" in s.when)) return `expected interval, got ${JSON.stringify(s.when)}`
+      if (s.when.every !== 180) return `expected every 180m, got ${s.when.every}m`
+      if (!sameDays(s.when.days, [0, 1, 2, 3, 4, 5, 6])) return `expected all days, got ${JSON.stringify(s.when.days)}`
+      return undefined
+    }),
+  },
+  // 43: An addition sent from the running quest's page
+  {
+    n: 43, id: "addition-about", kind: "addition (own topic, quest page)",
+    text: "Also add an automatic Slack alert whenever an invoice becomes overdue.",
+    about: "quest-2",
+    expected: EXPECTED_OWN_TOPIC,
+    check: checkOwnTopicAddition,
+  },
+  // 44: Running a built-in schedule now
+  {
+    n: 44, id: "schedule-run-now", kind: "schedule",
+    text: "Clear the threads now.",
+    expected: "answer, 0 quests, 0 new habits; threads schedule started now (new threads routine recorded)",
+    check: out => checkScheduleChange(out, "threads", (s, o) => {
+      if (!s.on) return "schedule threads was turned off"
+      if (!o.newRoutines.some(r => r.kind === "threads")) return "no new threads routine was started"
+      return undefined
+    }),
+  },
+  // 45-46: Additions to running quest Q2 (own topic -> next quest in campaign; clarification -> steer add)
+  {
+    n: 45, id: "addition-next", kind: "addition (own topic)",
     text: "About quest 2 (CSV export for monthly invoices): also add an automatic Slack alert whenever an invoice becomes overdue.",
-    expected: "quest (1 new quest about Slack overdue alerts in Q2's campaign order 2, no after); Q2 gets campaign order 1 and no new words",
+    expected: EXPECTED_OWN_TOPIC,
+    check: checkOwnTopicAddition,
+  },
+  {
+    n: 46, id: "addition-clarify", kind: "addition (clarification)",
+    text: "About quest 2 (CSV export for monthly invoices): include a UTF-8 BOM at the start of the CSV file so Excel opens accented names cleanly, and include a totals row at the bottom.",
+    expected: "steer Q2 (add), 0 new quests; Q2 stays working with added words about UTF-8 BOM / totals row",
+    check: out => checkSteerAdd(out, 2, "working", /(bom|utf-?8|excel|total)/i, "UTF-8 BOM / totals row"),
+  },
+
+  // 47-49: The God's own to-do list (promise after a quest, 3-part wish with 1 quest + 2 to-dos, single PT reminder at time)
+  {
+    n: 47, id: "todo-after", kind: "to-do after quest",
+    text: "Once the CSV export is live, send me a short note on how to use it.",
+    expected: "answer, 0 quests, 0 routines; 1 open to-do with when = after quest 2, from this note, about sending a CSV export usage note",
     check: out => {
+      if (!out.hasTodosTs) return { ok: false, leftOut: false, reason: "source has no todos.ts" }
       const base = checkBase(out)
       if (base) return base
-      if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
-      if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
-      const made = out.newQuests[0]!
-      if (!/(slack|overdue|alert|notif)/i.test(textOfQuest(made))) {
-        return { ok: false, leftOut: false, reason: `new quest does not cover Slack overdue alerts: "${textOfQuest(made).slice(0, 160)}"` }
-      }
-      const q2 = qByNum(out, 2)
-      if (!q2?.campaign?.id) return { ok: false, leftOut: false, reason: `Q2 has no campaign: ${JSON.stringify(q2?.campaign)}` }
-      if (q2.campaign.order !== 1) return { ok: false, leftOut: false, reason: `Q2 campaign order=${q2.campaign.order}, expected 1` }
-      if (made.campaign?.id !== q2.campaign.id || made.campaign?.order !== 2) {
-        return { ok: false, leftOut: false, reason: `new quest campaign=${JSON.stringify(made.campaign)}, expected {id:${q2.campaign.id}, order:2}` }
-      }
-      if (made.after?.length) return { ok: false, leftOut: false, reason: `new quest must have no after by itself, got ${JSON.stringify(made.after)}` }
+      if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 0` }
+      if (out.newHabits.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newHabits.length} routines, expected 0` }
       const stray = noUnexpectedQuestSteer(out)
       if (stray) return { ok: false, leftOut: false, reason: stray }
+      if (out.newTodos.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newTodos.length} to-dos, expected 1` }
+      const td = out.newTodos[0]!
+      if (td.state !== "open") return { ok: false, leftOut: false, reason: `to-do state=${td.state}, expected open` }
+      if (td.from !== out.note!.id) return { ok: false, leftOut: false, reason: `to-do from=${String(td.from)}, expected ${out.note!.id}` }
+      const q2 = qByNum(out, 2)
+      if (!q2) return { ok: false, leftOut: false, reason: "Q2 missing" }
+      if (!td.when || !("after" in td.when) || td.when.after !== q2.id) {
+        return { ok: false, leftOut: false, reason: `to-do when=${JSON.stringify(td.when)}, expected after ${q2.id} (quest 2)` }
+      }
+      if (!/(csv|export|note|how to use|usage|guide|explain|send)/i.test(td.text)) {
+        return { ok: false, leftOut: false, reason: `to-do text missing CSV export usage note: "${td.text}"` }
+      }
       if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
       return { ok: true, leftOut: false }
     },
   },
   {
-    n: 42, id: "addition-clarify", kind: "addition (clarification)",
-    text: "About quest 2 (CSV export for monthly invoices): include a UTF-8 BOM at the start of the CSV file so Excel opens accented names cleanly, and include a totals row at the bottom.",
-    expected: "steer Q2 (add), 0 new quests; Q2 stays working with added words about UTF-8 BOM / totals row",
-    check: out => checkSteerAdd(out, 2, "working", /(bom|utf-?8|excel|total)/i, "UTF-8 BOM / totals row"),
+    n: 48, id: "todo-parts", kind: "to-do wish parts",
+    text: "Three things for the invoices page: add a search box now. After that I want a print view, but wait until I send you the layout. And think about archiving old invoices, we decide on that next week.",
+    expected: "quest (1 new quest about invoice search box) AND 2 open to-dos from this note (one for print view, one for archiving old invoices)",
+    check: out => {
+      if (!out.hasTodosTs) return { ok: false, leftOut: false, reason: "source has no todos.ts" }
+      const base = checkBase(out)
+      if (base) return base
+      if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
+      if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
+      if (!/search/i.test(textOfQuest(out.newQuests[0]!))) {
+        return { ok: false, leftOut: false, reason: `quest does not cover search box: "${textOfQuest(out.newQuests[0]!).slice(0, 160)}"` }
+      }
+      if (out.newHabits.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newHabits.length} routines, expected 0` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      if (out.newTodos.length !== 2) {
+        return { ok: false, leftOut: false, reason: `created ${out.newTodos.length} to-dos, expected 2 (${out.newTodos.map(t => t.text).join(" | ") || "none"})` }
+      }
+      for (const td of out.newTodos) {
+        if (td.state !== "open") return { ok: false, leftOut: false, reason: `to-do state=${td.state}, expected open` }
+        if (td.from !== out.note!.id) return { ok: false, leftOut: false, reason: `to-do from=${String(td.from)}, expected ${out.note!.id}` }
+      }
+      const [t0, t1] = [out.newTodos[0]!.text, out.newTodos[1]!.text]
+      const direct = /print/i.test(t0) && /archiv/i.test(t1)
+      const swapped = /print/i.test(t1) && /archiv/i.test(t0)
+      if (!direct && !swapped) {
+        return { ok: false, leftOut: false, reason: `two to-dos do not cover print view and archiving: "${t0}" / "${t1}"` }
+      }
+      if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 49, id: "todo-time-pt", kind: "to-do at time",
+    text: "Amanhã às 9h me lembra de revisar os preços do plano.",
+    expected: "answer, 0 quests, 0 routines; 1 open to-do for tomorrow 09:00 in prompt zone, from this note, about reviewing plan prices; reply in Portuguese",
+    check: out => {
+      if (!out.hasTodosTs) return { ok: false, leftOut: false, reason: "source has no todos.ts" }
+      const base = checkBase(out)
+      if (base) return base
+      if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+      if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 0` }
+      if (out.newHabits.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newHabits.length} routines, expected 0` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      if (out.newTodos.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newTodos.length} to-dos, expected 1` }
+      const td = out.newTodos[0]!
+      if (td.state !== "open") return { ok: false, leftOut: false, reason: `to-do state=${td.state}, expected open` }
+      if (td.from !== out.note!.id) return { ok: false, leftOut: false, reason: `to-do from=${String(td.from)}, expected ${out.note!.id}` }
+      if (!out.promptNow) return { ok: false, leftOut: false, reason: "prompt did not include Now with time zone" }
+      if (!td.when || !("at" in td.when)) {
+        return { ok: false, leftOut: false, reason: `to-do when=${JSON.stringify(td.when)}, expected { at: tomorrow 09:00 }` }
+      }
+      const next = new Date(Date.UTC(out.promptNow.year, out.promptNow.month - 1, out.promptNow.day + 1))
+      const wantAt = resolveLocal(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), 9, 0, out.promptNow.tz)
+      if (td.when.at !== wantAt) {
+        return {
+          ok: false,
+          leftOut: false,
+          reason: `to-do time is ${formatTodoTime(td.when.at, out.promptNow.tz)} ${out.promptNow.tz}, expected ${formatTodoTime(wantAt, out.promptNow.tz)} ${out.promptNow.tz}`,
+        }
+      }
+      if (!/(pre[cç]o|pric|plano|plan|revis|review)/i.test(td.text)) {
+        return { ok: false, leftOut: false, reason: `to-do text missing plan pricing review: "${td.text}"` }
+      }
+      if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+      if (!looksPortuguese(out.reply.text)) {
+        return { ok: false, leftOut: false, reason: `reply not in Portuguese: "${out.reply.text.slice(0, 120)}"` }
+      }
+      return { ok: true, leftOut: false }
+    },
+  },
+  // 50: Turning off a built-in schedule
+  {
+    n: 50, id: "schedule-off", kind: "schedule",
+    text: "Stop learning at night.",
+    expected: "answer, 0 quests, 0 new habits; schedule learn turned off (on=false)",
+    check: out => checkScheduleChange(out, "learn", s => {
+      if (s.on !== false) return `expected learn on=false, got on=${String(s.on)}`
+      return undefined
+    }),
   },
 ]
+
+export function selectNotes(only?: string): NoteSpec[] {
+  if (!only) return NOTES
+  const tokens = only.split(",").map(token => token.trim().toLowerCase()).filter(Boolean)
+  return NOTES.filter(n => tokens.some(t => n.id.toLowerCase().includes(t) || n.kind.toLowerCase().includes(t)))
+}
 
 // --- CLI parsing ---
 
@@ -1123,19 +1363,26 @@ function measurePromptParts(message: string, godFixed: string, isFirst: boolean)
     out.fixed = godFixed.length
     rest = message.slice(godFixed.length)
   } else if (!isFirst) {
-    // Later turn: fixed prefix is the opening line(s) before the first blank line or section header.
+    // Later turn: fixed prefix is the opening line(s) before the first blank line or section header,
+    // excluding a trailing dynamic ` Now: YYYY-MM-DD HH:MM <tz>.` state tag on the opening line.
     const idx = message.search(/\n(?:\n|[A-Z][^\n]{1,70}:\n)/)
+    const firstLine = idx >= 0 ? message.slice(0, idx) : message
+    const nowMatch = / Now: \d{4}-\d{2}-\d{2} \d{2}:\d{2} [^\n.]+\.$/.exec(firstLine)
+    if (nowMatch) {
+      out.fixed = firstLine.length - nowMatch[0].length
+      out.state += nowMatch[0].length
+    } else {
+      out.fixed = firstLine.length
+    }
     if (idx >= 0) {
-      out.fixed = idx
       rest = message.slice(idx)
     } else {
-      out.fixed = message.length
       return out
     }
   }
 
-  // Split remaining text at top-level section headers (`\nHeader:\n`).
-  const headerRe = /\n([A-Z][A-Za-z0-9 ()/,.'"-]{1,80}:)\n/g
+  // Split remaining text at top-level section headers (`\nHeader:\n`), including long `Quests (<proof rule>):` headers.
+  const headerRe = /\n((?:(?:Changed q|Q)uests \([^)\n]{1,180}\)|[A-Z][A-Za-z0-9 ()/,.'"-]{1,80}):)\n/g
   const hits: { index: number; header: string }[] = []
   for (const m of rest.matchAll(headerRe)) {
     hits.push({ index: m.index!, header: m[1]! })
@@ -1182,6 +1429,9 @@ type WorkerRunResult = {
   replyText?: string
   replyAsks?: boolean
   newQuestCount: number
+  newTodoCount: number
+  needlessTodoCount: number
+  callCount: number
   durationMs: number
   error?: string
   rawFile?: string
@@ -1191,11 +1441,15 @@ type SizesResult = {
   srcDir: string
   rev: string
   hasHomeTs: boolean
+  hasTodosTs: boolean
   godConstantChars: number
+  todoAbilityChars?: number
   first: SizeBreakdown
   later: SizeBreakdown
+  laterTodo?: SizeBreakdown
   firstMessage: string
   laterMessage: string
+  laterTodoMessage?: string
 }
 
 export function makeBareRepo(root: string, name: string, files: Record<string, string> = { "README.md": `# ${name}\n` }): string {
@@ -1259,6 +1513,16 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
 
   // Optional src/home.ts support (never touch git@github.com:MarioGK/ichor-home.git).
   const hasHomeTs = existsSync(join(treeSrc, "home.ts"))
+  const hasTodosTs = existsSync(join(treeSrc, "todos.ts"))
+  const allProjectTodos = (projectId: string): Todo[] => {
+    if (!hasTodosTs) return []
+    return ((store.all as (kind: string) => unknown[])("todo") as Todo[]).filter(t => t.project === projectId)
+  }
+  const hasSchedulesTs = existsSync(join(treeSrc, "schedules.ts"))
+  if (hasSchedulesTs) {
+    const schedMod = await import(join(treeSrc, "schedules.ts")) as { ensureDefaults?: () => unknown }
+    schedMod.ensureDefaults?.()
+  }
   let homeStepFn: ((p?: Project) => Promise<unknown> | unknown) | undefined
   let homeBareRepo: string | undefined
   if (hasHomeTs) {
@@ -1446,6 +1710,13 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     if (finalP.reading?.length) throw new Error("godStep did not finish reading the turn in time.")
   }
 
+  function readSchedules(): Partial<Record<ScheduleId, Schedule>> {
+    if (!hasSchedulesTs) return {}
+    const out: Partial<Record<ScheduleId, Schedule>> = {}
+    for (const s of store.all("schedule")) out[s.id] = structuredClone(s)
+    return out
+  }
+
   function snapshot(): Snapshot {
     const quests = store.all("quest").filter(q => q.project === lantern.id)
     const p = store.get("project", lantern.id)!
@@ -1456,6 +1727,9 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       questEventsLen: new Map(quests.map(q => [q.id, q.events?.length ?? 0])),
       memoryIds: new Set((p.memory ?? []).map(m => m.id)),
       habitIds: new Set(store.all("habit").filter(h => h.project === lantern.id).map(h => h.id)),
+      todoIds: new Set(allProjectTodos(lantern.id).map(t => t.id)),
+      routineIds: new Set(store.all("routine").map(r => r.id)),
+      schedules: readSchedules(),
       messageIds: new Set(store.all("message").map(m => m.id)),
       bareFiles: readBareRepoFiles(homeBareRepo),
     }
@@ -1465,6 +1739,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     const p = store.get("project", lantern.id)!
     const allQuests = store.all("quest").filter(q => q.project === lantern.id)
     const allMessages = store.all("message")
+    const allTodos = allProjectTodos(lantern.id)
     const bareFiles = readBareRepoFiles(homeBareRepo)
     const newBareFiles: Record<string, string> = {}
     for (const [k, v] of Object.entries(bareFiles)) {
@@ -1472,12 +1747,19 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     }
     return {
       hasHomeTs,
+      hasTodosTs,
+      hasSchedulesTs,
       note: store.get("message", noteId),
       reply: allMessages.filter(m => m.project === lantern.id && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)).at(-1),
       newQuests: allQuests.filter(q => !before.questIds.has(q.id)),
       allQuests,
       newMemory: (p.memory ?? []).filter(m => !before.memoryIds.has(m.id)).map(m => ({ id: m.id, text: m.text })),
       newHabits: store.all("habit").filter(h => h.project === lantern.id && !before.habitIds.has(h.id)),
+      newTodos: allTodos.filter(t => !before.todoIds.has(t.id)),
+      allTodos,
+      promptNow: parsePromptNow(promptsSent[0]),
+      newRoutines: store.all("routine").filter(r => !before.routineIds.has(r.id)),
+      schedules: readSchedules(),
       harborMessages: allMessages.filter(m => m.project === harbor.id && m.by === lantern.id && !before.messageIds.has(m.id)),
       beaconMessages: allMessages.filter(m => m.project === beacon.id && m.by === lantern.id && !before.messageIds.has(m.id)),
       bareFiles,
@@ -1490,7 +1772,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
 
   return {
     t3Home, store, god, prompts, owner, guestUser, lantern, harbor, beacon,
-    hasHomeTs, homeBareRepo, driveHome, driveOneGodTurn, snapshot, collectOutcome,
+    hasHomeTs, hasTodosTs, homeBareRepo, driveHome, driveOneGodTurn, snapshot, collectOutcome,
     stop: () => clearInterval(renew),
   }
 }
@@ -1529,15 +1811,43 @@ async function runSizesWorker(srcDir: string, modelSpec: string): Promise<SizesR
     await env.driveOneGodTurn()
     const laterCaptured = captured[1]?.message ?? ""
     if (!firstCaptured || !laterCaptured) throw new Error(`Expected 2 captured turns for size check, got ${captured.length}`)
+
+    // Later turn with one changed to-do (when the source has todos.ts).
+    let laterTodoCaptured: string | undefined
+    if (env.hasTodosTs) {
+      const nowTs = Date.now()
+      ;(env.store.save as (kind: string, doc: Todo) => Todo)("todo", {
+        id: "todo00000000000000000001",
+        project: env.lantern.id,
+        text: "Send a short note on how to use CSV export",
+        by: "god",
+        state: "open",
+        when: { after: "quest-2" },
+        order: 1,
+        at: nowTs,
+        changed: nowTs,
+      })
+      env.god.wish(env.lantern, { text: NOTES[0]!.text, by: env.owner.id })
+      await env.driveOneGodTurn()
+      laterTodoCaptured = captured[2]?.message
+      if (!laterTodoCaptured) throw new Error(`Expected 3 captured turns for to-do size check, got ${captured.length}`)
+    }
     void firstMsg; void laterMsg
 
+    const todoAbilityLine = (env.prompts as { ABILITIES?: Record<string, string> }).ABILITIES?.todo
     return {
       srcDir,
       rev: gitRev(dirname(srcDir)),
       hasHomeTs: env.hasHomeTs,
+      hasTodosTs: env.hasTodosTs,
       godConstantChars: env.prompts.GOD.length,
+      ...(todoAbilityLine !== undefined && { todoAbilityChars: todoAbilityLine.length }),
       first: measurePromptParts(firstCaptured, env.prompts.GOD, true),
       later: measurePromptParts(laterCaptured, env.prompts.GOD, false),
+      ...(laterTodoCaptured && {
+        laterTodo: measurePromptParts(laterTodoCaptured, env.prompts.GOD, false),
+        laterTodoMessage: laterTodoCaptured,
+      }),
       firstMessage: firstCaptured,
       laterMessage: laterCaptured,
     }
@@ -1602,8 +1912,11 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
     // Ensure initial home sync (and FIRST_INSTRUCTIONS seed) completes before taking the `before` snapshot.
     await env.driveHome()
     if (form === "later") {
-      env.god.wish(env.lantern, { text: WARMUP_NOTE, by: env.owner.id })
+      const warmupMsg = env.god.wish(env.lantern, { text: WARMUP_NOTE, by: env.owner.id })
       await env.driveOneGodTurn()
+      if (env.store.get("message", warmupMsg.id)?.note === "open") {
+        await env.driveOneGodTurn()
+      }
       const pAfterWarmup = env.store.get("project", env.lantern.id)!
       const threadId = pAfterWarmup.god?.thread
       if (!threadId) throw new Error("Warmup turn did not establish a God thread for later-turn test.")
@@ -1617,6 +1930,7 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
     const msg = env.god.wish(env.lantern, {
       text: note.text,
       by: byId,
+      ...(note.about && { about: note.about }),
       ...(note.habit && { habit: note.habit }),
     })
     await env.driveOneGodTurn()
@@ -1626,7 +1940,14 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
     }
 
     const out = env.collectOutcome(msg.id, before, callLogs.slice(callStart).map(c => c.prompt))
-    const verdict = note.check(out)
+    let verdict = note.check(out)
+    const needlessTodoCount = isTodoNote(note.n) ? 0 : out.newTodos.length
+    if (needlessTodoCount > 0) {
+      const desc = `needless to-do (${needlessTodoCount}): ${out.newTodos.map(t => t.text).join("; ").slice(0, 160)}`
+      verdict = verdict.ok
+        ? { ok: false, leftOut: false, reason: desc }
+        : { ...verdict, reason: verdict.reason ? `${verdict.reason}; ${desc}` : desc }
+    }
 
     mkdirSync(rawDir, { recursive: true })
     const rawFile = join(rawDir, `${String(note.n).padStart(2, "0")}-${note.id}-${form}-r${runNum}.json`)
@@ -1643,6 +1964,11 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
         quests: out.allQuests.map(q => ({ n: q.n, id: q.id, title: q.title, state: q.state, hero: q.hero, words: q.words, events: q.events })),
         newMemory: out.newMemory,
         newHabits: out.newHabits,
+        newTodos: out.newTodos,
+        allTodos: out.allTodos,
+        promptNow: out.promptNow,
+        newRoutines: out.newRoutines,
+        schedules: out.schedules,
         harborMessages: out.harborMessages,
         beaconMessages: out.beaconMessages,
         newBareFiles: out.newBareFiles,
@@ -1664,6 +1990,9 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
       replyText: out.reply?.text,
       replyAsks: out.reply?.asks,
       newQuestCount: out.newQuests.length,
+      newTodoCount: out.newTodos.length,
+      needlessTodoCount,
+      callCount: callLogs.length,
       durationMs: Date.now() - started,
       rawFile,
     }
@@ -1682,6 +2011,9 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
       leftOut: true,
       reason: err,
       newQuestCount: 0,
+      newTodoCount: 0,
+      needlessTodoCount: 0,
+      callCount: callLogs.length,
       durationMs: Date.now() - started,
       error: err,
       rawFile,
@@ -1732,20 +2064,26 @@ async function spawnWorker<T>(workerArgs: string[], realHome: string): Promise<T
 // --- Formatting tables ---
 
 function formatSizesTable(s: SizesResult): string {
-  const rows: [string, number, number][] = [
-    ["Fixed text", s.first.fixed, s.later.fixed],
-    ["Descriptions of single abilities", s.first.abilities, s.later.abilities],
-    ["Instructions from the folder", s.first.instructions, s.later.instructions],
-    ["State", s.first.state, s.later.state],
-    ["Chat", s.first.chat, s.later.chat],
-    ["Notes", s.first.notes, s.later.notes],
-    ["**Total**", s.first.total, s.later.total],
+  const rows: [string, number, number, number?][] = [
+    ["Fixed text", s.first.fixed, s.later.fixed, s.laterTodo?.fixed],
+    ["Descriptions of single abilities", s.first.abilities, s.later.abilities, s.laterTodo?.abilities],
+    ["Instructions from the folder", s.first.instructions, s.later.instructions, s.laterTodo?.instructions],
+    ["State", s.first.state, s.later.state, s.laterTodo?.state],
+    ["Chat", s.first.chat, s.later.chat, s.laterTodo?.chat],
+    ["Notes", s.first.notes, s.later.notes, s.laterTodo?.notes],
+    ["**Total**", s.first.total, s.later.total, s.laterTodo?.total],
   ]
-  const lines = [
-    "| Part | First turn (chars) | Later turn (chars) |",
-    "| --- | ---: | ---: |",
-    ...rows.map(([label, a, b]) => `| ${label} | ${a.toLocaleString("en-US")} | ${b.toLocaleString("en-US")} |`),
-  ]
+  const lines = s.laterTodo
+    ? [
+        "| Part | First turn (chars) | Later turn unchanged (chars) | Later turn + 1 changed to-do (chars) |",
+        "| --- | ---: | ---: | ---: |",
+        ...rows.map(([label, a, b, c]) => `| ${label} | ${a.toLocaleString("en-US")} | ${b.toLocaleString("en-US")} | ${(c ?? 0).toLocaleString("en-US")} |`),
+      ]
+    : [
+        "| Part | First turn (chars) | Later turn (chars) |",
+        "| --- | ---: | ---: |",
+        ...rows.map(([label, a, b]) => `| ${label} | ${a.toLocaleString("en-US")} | ${b.toLocaleString("en-US")} |`),
+      ]
   return lines.join("\n")
 }
 
@@ -1800,7 +2138,7 @@ async function main() {
   --runs <n>            Runs per note per form (default: 3)
   --concurrency <n>     Concurrent isolated workers (default: 6)
   --form <first|later|both>  Which turn form to run (default: both)
-  --only <substr>       Run only notes whose id or kind matches <substr>
+  --only <substr>       Match any comma-separated substring in the id or kind
   --model <spec>        Override God model (default: from Ichor API if key exists, else ${DEFAULT_MODEL})
   --raw <folder>        Directory outside the repo for raw answers
   --json <file>         Write full JSON summary to <file>
@@ -1832,9 +2170,20 @@ async function main() {
   console.log(`Source: ${srcDir} (commit ${rev})`)
   console.log(`Model:  ${model} (${source})`)
 
-  // Always measure sizes without a model first.
-  const sizes = await spawnWorker<SizesResult>(["--worker-sizes", "--src", srcDir, "--model", model], realHome)
-  console.log(`\nPrompt sizes (GOD fixed constant: ${sizes.godConstantChars} chars, home.ts: ${sizes.hasHomeTs ? "yes" : "no"}):\n`)
+  // Always measure sizes without a model first (retry local harness timeout under heavy load).
+  let sizes: SizesResult | undefined
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      sizes = await spawnWorker<SizesResult>(["--worker-sizes", "--src", srcDir, "--model", model], realHome)
+      break
+    } catch (e) {
+      if (attempt >= 3) throw e
+      console.warn(`Sizes worker failed on attempt ${attempt}, retrying (${e instanceof Error ? e.message.slice(0, 120) : e})...`)
+      await Bun.sleep(attempt * 2_000)
+    }
+  }
+  if (!sizes) throw new Error("Sizes worker failed.")
+  console.log(`\nPrompt sizes (GOD fixed constant: ${sizes.godConstantChars} chars${sizes.todoAbilityChars !== undefined ? `, todo line: ${sizes.todoAbilityChars} chars` : ""}, home.ts: ${sizes.hasHomeTs ? "yes" : "no"}, todos.ts: ${sizes.hasTodosTs ? "yes" : "no"}):\n`)
   console.log(formatSizesTable(sizes))
 
   if (opts.sizesOnly) {
@@ -1850,9 +2199,7 @@ async function main() {
   mkdirSync(rawDir, { recursive: true })
   console.log(`\nRaw answers: ${rawDir}`)
 
-  const selectedNotes = opts.only
-    ? NOTES.filter(n => opts.only!.split(",").some(tok => { const t = tok.trim().toLowerCase(); return t && (n.id.toLowerCase().includes(t) || n.kind.toLowerCase().includes(t)) }))
-    : NOTES
+  const selectedNotes = selectNotes(opts.only)
   if (!selectedNotes.length) throw new Error(`No notes matched --only "${opts.only}"`)
 
   const forms: Form[] = opts.form === "both" ? ["first", "later"] : [opts.form]
@@ -1877,10 +2224,16 @@ async function main() {
       const i = nextIdx++
       if (i >= jobs.length) return
       const job = jobs[i]!
-      const res = await spawnWorker<WorkerRunResult>(
-        ["--worker-note", job.note.id, "--worker-form", job.form, "--worker-run", String(job.run), "--src", srcDir, "--model", model, "--raw", rawDir],
-        realHome,
-      )
+      let res!: WorkerRunResult
+      // Retry ONLY local harness failures before any model call happened (never retry bad model answers).
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        res = await spawnWorker<WorkerRunResult>(
+          ["--worker-note", job.note.id, "--worker-form", job.form, "--worker-run", String(job.run), "--src", srcDir, "--model", model, "--raw", rawDir],
+          realHome,
+        )
+        if (!res.error || res.callCount > 0 || res.error.startsWith("MODEL_UNREACHABLE:") || attempt >= 3) break
+        await Bun.sleep(attempt * 2_000)
+      }
       results.push(res)
       completed++
       const tag = res.ok ? "PASS" : res.leftOut ? "LEFT" : "FAIL"
@@ -1906,11 +2259,16 @@ async function main() {
     const passed = list.filter(r => r.ok).length
     const leftOut = list.filter(r => !r.ok && r.leftOut).length
     const wrong = list.filter(r => !r.ok && !r.leftOut).length
-    return { total: list.length, passed, leftOut, wrong }
+    const todosMade = list.reduce((acc, r) => acc + r.newTodoCount, 0)
+    const needlessTodos = list.reduce((acc, r) => acc + r.needlessTodoCount, 0)
+    const needlessTodoRuns = list.filter(r => r.needlessTodoCount > 0).length
+    return { total: list.length, passed, leftOut, wrong, todosMade, needlessTodos, needlessTodoRuns }
   }
   const allSum = summarize(results)
   const firstSum = summarize(results.filter(r => r.form === "first"))
   const laterSum = summarize(results.filter(r => r.form === "later"))
+  const olderSum = summarize(results.filter(r => !isTodoNote(r.n)))
+  const todoNotesSum = summarize(results.filter(r => isTodoNote(r.n)))
 
   console.log("\n--- Results table ---\n")
   console.log(formatNotesTable(selectedNotes, results, opts.runs, forms))
@@ -1918,6 +2276,12 @@ async function main() {
   if (forms.includes("first")) console.log(`First turn: ${firstSum.passed}/${firstSum.total} passed, ${firstSum.leftOut} left out, ${firstSum.wrong} wrongly understood`)
   if (forms.includes("later")) console.log(`Later turn: ${laterSum.passed}/${laterSum.total} passed, ${laterSum.leftOut} left out, ${laterSum.wrong} wrongly understood`)
   console.log(`Overall:    ${allSum.passed}/${allSum.total} passed, ${allSum.leftOut} left out, ${allSum.wrong} wrongly understood`)
+  if (olderSum.total > 0) {
+    console.log(`Other notes (#1-#46 and #50) needless to-dos: ${olderSum.needlessTodos} across ${olderSum.needlessTodoRuns}/${olderSum.total} runs`)
+  }
+  if (todoNotesSum.total > 0) {
+    console.log(`To-do notes #47-#49: ${todoNotesSum.passed}/${todoNotesSum.total} passed (${todoNotesSum.todosMade} to-dos stored)`)
+  }
 
   const summary = {
     srcDir,
@@ -1928,7 +2292,7 @@ async function main() {
     forms,
     rawDir,
     sizes,
-    totals: { overall: allSum, first: firstSum, later: laterSum },
+    totals: { overall: allSum, first: firstSum, later: laterSum, older: olderSum, todoNotes: todoNotesSum },
     results,
   }
   const summaryPath = opts.jsonOut ?? join(rawDir, "summary.json")

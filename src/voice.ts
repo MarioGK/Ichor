@@ -9,7 +9,7 @@ import { hide, looksSecret } from "./secret.ts"
 import { makeRight, MEDIA_PIECE_MAX, PROXY_MAX_BYTES, transcribe, transcribeMediaPiece, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
 import { all, get, listen, save } from "./store.ts"
 import type { LateVoice, Media, Message } from "./types.ts"
-import { joinParts } from "./web/voice/seam.ts"
+import { joinParts } from "./seam.ts"
 import { fold, type Part, type Word } from "./words.ts"
 
 /** True when `Media.voice` holds a pending/deferred late-voice job object rather than a boolean marker. */

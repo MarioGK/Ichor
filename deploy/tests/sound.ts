@@ -764,7 +764,7 @@ try {
   {
     const auth = new Database(`${srvHome}/auth.db`, { create: true })
     auth.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-    for (const [id, email] of [["owner", "owner@example.invalid"], ["mem", "mem@example.invalid"], ["other", "other@example.invalid"]]) {
+    for (const [id, email] of [["owner", "owner@example.invalid"], ["mem", "mem@example.invalid"], ["other", "other@example.invalid"]] as const) {
       auth.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha256(id), id, email, now + 3_600_000])
     }
     auth.close()

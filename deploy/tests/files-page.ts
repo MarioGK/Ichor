@@ -620,9 +620,52 @@ try {
   check((await page.eval<string>(`document.querySelector('.say textarea').value`)) === "Typed while uploading slow file", "Draft text was lost during slow upload")
 
   // ---------------------------------------------------------------------------
-  // 5. Cut connection fails upload and "Try again" retries from memory without choosing the file anew
+  // 5. Cut connection waits and auto-resumes; a server failure shows "Try again" and retries from memory
   // ---------------------------------------------------------------------------
   await page.setNetwork("offline")
+  await page.chooseFiles('.say input[type="file"]', [fCalc])
+  await page.waitFor(`(() => {
+    const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'calc.ts');
+    return !!li && li.getAttribute('data-wait') === 'true' && (li.querySelector('.chip-prog')?.textContent || '').includes('Waits for the connection');
+  })()`, { timeout: 8_000, label: "offline upload waiting chip" })
+  check((await page.eval<string>(`document.querySelector('.say textarea').value`)) === "Typed while uploading slow file", "Draft text lost while offline upload waited")
+
+  await page.setNetwork("online")
+  await page.waitFor(`(() => {
+    const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'calc.ts');
+    return !!li && li.getAttribute('data-state') === 'ready' && !li.hasAttribute('data-wrong') && !li.hasAttribute('data-wait');
+  })()`, { timeout: 10_000, label: "offline calc.ts auto-resumed" })
+  check((await page.eval<string>(`document.querySelector('.say textarea').value`)) === "Typed while uploading slow file", "Draft text lost after offline auto-resume")
+
+  // Remove calc.ts, fail one server upload with HTTP 500, and verify "Try again" retries from memory without choosing the file anew
+  await page.eval(`(() => {
+    const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'calc.ts');
+    li?.querySelector('.chip-remove')?.click();
+  })()`)
+  await page.waitFor(`![...document.querySelectorAll('.tray li.chip')].some(el => el.querySelector('b')?.textContent === 'calc.ts')`, { timeout: 4_000, label: "calc.ts removed before retry check" })
+
+  await page.eval(`(() => {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    let failOnce = true;
+    XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+      this.__failNext = failOnce && typeof url === 'string' && url.includes('/media/up');
+      if (this.__failNext) failOnce = false;
+      return origOpen.call(this, method, url, ...rest);
+    };
+    XMLHttpRequest.prototype.send = function(body) {
+      if (this.__failNext) {
+        XMLHttpRequest.prototype.open = origOpen;
+        XMLHttpRequest.prototype.send = origSend;
+        Object.defineProperty(this, 'status', { value: 500 });
+        Object.defineProperty(this, 'responseText', { value: JSON.stringify({ wrong: 'Temporary server error.' }) });
+        setTimeout(() => this.onload && this.onload(new ProgressEvent('load')), 20);
+        return;
+      }
+      return origSend.call(this, body);
+    };
+  })()`)
+
   await page.chooseFiles('.say input[type="file"]', [fCalc])
   await page.waitFor(`(() => {
     const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'calc.ts');
@@ -630,7 +673,6 @@ try {
   })()`, { timeout: 8_000, label: "failed upload chip with Try again button" })
   check((await page.eval<string>(`document.querySelector('.say textarea').value`)) === "Typed while uploading slow file", "Draft text lost on failed upload")
 
-  await page.setNetwork("online")
   await page.eval(`(() => {
     const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'calc.ts');
     li?.querySelector('.chip-retry')?.click();

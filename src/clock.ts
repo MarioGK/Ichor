@@ -2,7 +2,7 @@
  * The hour of a quest: at most 60 minutes from posting to live. Only time that waits for the owner does not count. Pure, no store.
  * The hour is never a reason to put something live that is not proven.
  */
-import type { Quest } from "./types.ts"
+import type { Quest, Task } from "./types.ts"
 
 const MIN = 60_000
 /** What each step may take before Ichor steps in, in milliseconds. Trials make them short. */
@@ -23,8 +23,19 @@ export type Clock = {
   again?: number
   /** It waits for the quest that it builds on, so nothing can be decided about it yet. */
   held?: boolean
+  /** It was started again after it was stuck; when this hour is over too, it gets stuck and is not planned anew. */
+  last?: boolean
   /** The times in which a question of the God to the owner was open. */
   owner?: { from: number; to?: number }[]
+}
+
+/** The hour of a quest that is started again. What was waited for before, or held it back, never counts in it. */
+export const nextHour = (c: Clock | undefined, now = Date.now()): Clock => ({ from: now, ...(c?.again && { again: c.again }), last: true })
+
+/** True while an agent of a quest that was started again still has its minutes to write, within two hours at most. */
+export function stillWriting(q: Timed, tasks: Pick<Task, "state" | "run">[], now = Date.now()): boolean {
+  if (!q.clock?.last || spent(q, now) >= HOUR.all * 2) return false
+  return tasks.some(t => t.state === "running" && !!t.run && !t.run.ended && now - (t.run.asked?.since ?? t.run.started) < HOUR.write)
 }
 
 /** True while an open question of the God on a slow or twice-ended step waits for the owner. */
@@ -46,6 +57,9 @@ export function ownerTime(c: Clock, open: boolean, now = Date.now()): Clock | un
   }
   return undefined
 }
+
+/** How long an agent may write. Who joins several finished quests gets more for each: three took 29 minutes on 26 December 2026. */
+export const writeTime = (joins = 0) => HOUR.write + Math.min(joins, 4) * HOUR.write / 3
 
 /** Plain reason recorded when the hour clock replaces a slow Leader, builder or Angel. */
 export function replacedWhy(who: "leader" | "task" | "judge"): string {
@@ -75,7 +89,11 @@ function owners(q: Timed, from: number, now: number): number {
   const open = (at: number) => { since ??= at }
   const close = (at: number) => { if (since !== undefined) { add(since, at); since = undefined } }
   const events = q.events ?? []
+  let paused = false
   events.forEach((e, i) => {
+    // What is added or goes on during a pause does not end it: only going on again, or the end of the quest, does.
+    if (paused && e.what !== "resumed" && e.what !== "stopped" && e.what !== "delivered") return
+    paused = e.what === "paused"
     if (e.what === "waits" && e.cause === "owner") open(e.at)
     else if (e.what === "paused") open(e.at)
     // A plan that needs a yes, and a finished quest that waits for "Go live".
@@ -121,4 +139,10 @@ export function clockSay(q: Timed, now = Date.now()): string {
   if (q.state === "delivered") return `Live after ${min} ${min === 1 ? "minute" : "minutes"}`
   if (min > all) return `${min} minutes, over its hour`
   return `${min} of ${all} minutes`
+}
+
+/** When a quest was over: for one that was taken back the moment it was taken back, for every other one `ended`. For a length use `ended`. */
+export function overAt(q: Pick<Quest, "state" | "ended" | "events" | "undo">): number | undefined {
+  if (q.state !== "stopped" || !q.undo) return q.ended
+  return q.events?.findLast(e => e.what === "stopped")?.at ?? q.undo.at
 }

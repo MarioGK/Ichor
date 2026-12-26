@@ -32,7 +32,7 @@ export function testsByServer(quests: readonly Quest[], projects: readonly Proje
     }
     for (const [server, run] of here) {
       // Who goes live together with one is tested in the same run, and says so only there.
-      const ns = [...new Set(run.quests.flatMap(q => [q.n, ...(q.turn?.with ?? [])]))].sort((a, b) => a - b), first = run.quests[0]!
+      const ns = [...new Set(run.quests.flatMap(q => [q.n, ...((q as Quest & { turn?: { with?: number[] } }).turn?.with ?? [])]))].sort((a, b) => a - b), first = run.quests[0]!
       add({
         key: `test:${server}:${p.id}`, server, project: p.name, since: run.since, quests: ns, href: `w/${p.id}/quest/${first.id}`,
         does: ns.length > 1 ? `Quests ${list(ns)} together` : `Quest ${first.n}: ${first.title}`,

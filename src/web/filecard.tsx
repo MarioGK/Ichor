@@ -2,17 +2,19 @@
  * Attachment cards for messages and quests, plus the lazy-mounted `<Files />` viewer host.
  * Keeps `viewer.tsx` (and `pdfview.ts` / `csv.ts`) out of the initial page load until a file is opened.
  */
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { kindOf, label, type Kind } from "../kinds.ts"
 import type { Media } from "../types.ts"
 import { FileName } from "./filename.tsx"
 import type { IconName } from "./icons.tsx"
+import { openPicture } from "./picture-open.ts"
 import { Icon, size } from "./ui.tsx"
 import type { ViewerFile } from "./viewer.tsx"
 import { SoundAttachment, type QuestRunEntry } from "./voice-message.tsx"
 import "./filecard.css"
 
 const SAFE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif|heic)$/i
+const DISPLAYABLE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif)$/i
 const TEXT_EXTS = new Set(["txt", "md", "markdown", "log", "rst", "adoc", "text", "rtf"])
 const ARCHIVE_EXTS = new Set(["7z", "rar", "gz", "tgz", "tar", "xz", "txz", "bz2", "tbz2", "zst", "lz4"])
 const ZIP_EXTS = new Set(["zip", "odt", "ods", "odp", "odg", "odf", "epub"])
@@ -253,13 +255,16 @@ export function FileAttachment({
   messageText,
   wentLine,
   questRuns,
+  onMark,
 }: {
   id: string
   media?: Media
   messageText?: string
   wentLine?: string
   questRuns?: readonly QuestRunEntry[]
+  onMark?: (file: File) => true | string | Promise<true | string>
 }) {
+  const [broken, setBroken] = useState(false)
   const url = `/media/${encodeURIComponent(id)}`
 
   // Document not present (yet): show as before and never break.
@@ -282,11 +287,28 @@ export function FileAttachment({
   // Inline pictures, sound and video stay as they are, with a quiet >=44px Download that never blocks controls.
   // SVG and HTML are strictly excluded above regardless of MIME type or file name.
   if (!blocked && kind === "picture" && (SAFE_IMAGE_MIME.test(mime) || (media.kind === "picture" && !mime.includes("svg")))) {
+    const canDisplay = !broken && (DISPLAYABLE_IMAGE_MIME.test(mime) || (media.kind === "picture" && mime !== "image/heic" && !/\.heic$/i.test(media.name)))
+    if (!canDisplay) {
+      return (
+        <a className="attached" href={url} download={media.name} rel="noreferrer">
+          <Icon name="file" />
+          <span>
+            <b>{media.name}</b>
+            <small>{size(media.size)}</small>
+          </span>
+        </a>
+      )
+    }
     return (
       <div className="fc-media fc-media-pic" data-kind="picture" data-media-id={id}>
-        <a className="shot" href={url} target="_blank" rel="noreferrer">
-          <img src={url} alt={media.name} loading="lazy" />
-        </a>
+        <button
+          type="button"
+          className="shot"
+          aria-label={`Open ${media.name}`}
+          onClick={() => openPicture({ src: url, name: media.name, type: media.type, onMark })}
+        >
+          <img src={url} alt={media.name} loading="lazy" onError={() => setBroken(true)} />
+        </button>
         <div className="fc-media-bar">
           <a
             className="fc-media-dl"

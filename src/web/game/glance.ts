@@ -4,6 +4,7 @@
  * No React, no fetch, no side effects. Memoized by document references so unchanged inputs
  * return the exact same object references.
  */
+import { overAt } from "../../clock.ts"
 import { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample } from "../../eta.ts"
 import { inferCause } from "../../history.ts"
 export { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample }
@@ -480,7 +481,7 @@ function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnal
     if (!openWait.open) {
       if (e.what === "waits") {
         openWait = { open: true, at: e.at, ...(isWaitCause(e.cause) && { cause: e.cause }) }
-      } else if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") {
+      } else if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck" || e.what === "large") {
         break
       }
     }
@@ -751,6 +752,12 @@ function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnal
         closeAllRuns(e.at)
         stuck = true; leaderOn = false; judgeOn = false; activeTasks!.clear(); liveOn = false; prepOn = false; waitCause = null
         pushingOpen = false
+        break
+      case "large":
+        closeAllRuns(e.at)
+        asking = false; pushWait = false; stuck = false
+        leaderOn = false; judgeOn = false; activeTasks!.clear(); liveOn = false; prepOn = true; waitCause = null
+        pushingOpen = false; nextJudgeIsShort = false
         break
       case "delivered":
       case "stopped":
@@ -1139,10 +1146,12 @@ function buildWhy(
       }
       return "Waits a moment, then goes on by itself."
     }
+    const stuckCause = inferStuckCause(q)
+    const fallbackStuck = q.small && stuckCause === "plans" ? STUCK_WHY.error : STUCK_WHY[stuckCause]
     if (!q.may && q.help?.state === "asked" && q.help.question) {
-      return questionLine(q.help.question) || STUCK_WHY[inferStuckCause(q)]
+      return questionLine(q.help.question) || fallbackStuck
     }
-    return STUCK_WHY[inferStuckCause(q)]
+    return fallbackStuck
   }
 
   if (CASE_STATES.has(q.state) && q.help?.case) {
@@ -1194,6 +1203,10 @@ function buildWhy(
     return age ? `Passed ${age} ago; goes live when you approve.` : undefined
   }
 
+  if (!q.small && q.large && q.state === "planning") {
+    return "This was not small after all, so a Leader is planning it."
+  }
+
   // Explain long times from real rounds, joins, replans, retries, or lost runs.
   const clauses: string[] = []
   if (an.judgeBacks > 0) clauses.push(`The Angel found something ${timesWord(an.judgeBacks)}`)
@@ -1225,7 +1238,7 @@ function buildStateLabel(
 ): { state: string; tone: Tone } {
   if (opts.archived) {
     if (q.state === "delivered") return { state: opts.live ? "Live" : "Delivered", tone: "done" }
-    if (q.state === "stopped") return { state: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
+    if (q.state === "stopped") return { state: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     return { state: "Archived", tone: "calm" }
   }
   if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1275,7 +1288,7 @@ function buildStateLabel(
     case "delivered":
       return { state: "Live", tone: "done" }
     case "stopped":
-      return { state: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
+      return { state: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck":
       if (!opts.guest && q.help?.state === "looking") return { state: "Looking", tone: "run" }
       if (!opts.guest && q.help?.state === "waiting") return { state: "Waiting", tone: "wait" }
@@ -1435,7 +1448,11 @@ function buildDoing(
           key: `judge-${q.judge.thread || q.id}`,
           who: "Angel",
           kind: "judge",
-          does: q.round > 1 ? `The Angel tries everything, round ${q.round}` : "The Angel tries everything",
+          does: q.small
+            ? "The Angel is looking at this small change"
+            : q.round > 1
+              ? `The Angel tries everything, round ${q.round}`
+              : "The Angel tries everything",
           since: q.judge.started,
           ...meta(q.judge),
         })
@@ -1509,6 +1526,13 @@ function buildLeft(
   const eff: QuestState = q.state === "paused" ? (q.before ?? "working") : q.state
 
   if (eff === "posted" || eff === "planning") {
+    if (q.small) {
+      return [
+        { key: "step-build", text: "Make this small change", state: "now" },
+        { key: "step-judge", text: "The Angel looks at it once", state: "next" },
+        { key: "step-live", text: liveLabel, state: "next" },
+      ]
+    }
     return [
       { key: "step-plan", text: "Write the plan", state: eff === "planning" ? "now" : "next" },
       { key: "step-build", text: "Build the planned parts", state: "next" },
@@ -1534,7 +1558,11 @@ function buildLeft(
     } else {
       out.push({
         key: "step-judge",
-        text: q.round > 1 ? `The Angel tries everything, round ${q.round}` : "The Angel tries everything",
+        text: q.small
+          ? "The Angel looks at this small change"
+          : q.round > 1
+            ? `The Angel tries everything, round ${q.round}`
+            : "The Angel tries everything",
         state: "now",
       })
     }
@@ -1543,7 +1571,7 @@ function buildLeft(
   }
 
   const tail: Line[] = [
-    { key: "step-judge", text: "The Angel tries everything", state: "next" },
+    { key: "step-judge", text: q.small ? "The Angel looks at it once" : "The Angel tries everything", state: "next" },
     { key: "step-live", text: liveLabel, state: "next" },
   ]
   const head: Line[] = []
@@ -1760,6 +1788,16 @@ function allYou(
   }
 
   if (q.state === "asking") {
+    if (q.small) {
+      return {
+        text: "This small change is ready. Start building.",
+        moves: [
+          { id: "go", say: "Start", tip: "Approve and begin building.", main: true },
+          { id: "change", say: "Change", tip: "Ask to revise this change." },
+          { id: "stop", say: "Stop", tip: "Cancel this quest without building it.", asksFirst: true },
+        ],
+      }
+    }
     return {
       text: "The plan is ready. Read it and start building.",
       moves: [
@@ -1881,8 +1919,8 @@ function buildQuestStats(
     name: "Parts",
     value: `${doneCount}/${qTasks.length}`,
     tip: qTasks.length
-      ? `${doneCount} of ${qTasks.length} planned parts are finished.`
-      : "No parts planned yet.",
+      ? `${doneCount} of ${qTasks.length} ${q.small ? "parts" : "planned parts"} are finished.`
+      : q.small ? "No builder work yet." : "No parts planned yet.",
     ...(qTasks.length > 0 && doneCount === qTasks.length && { tone: "done" }),
   })
 
@@ -2326,7 +2364,7 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const model = getCachedEtaModel(pQuests, ctx.tasks, project.id, tasksByQuest, now)
   const slots = countSlots(servers)
 
-  pQuests.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+  pQuests.sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   const you: QuestGlance[] = []
   const running: QuestGlance[] = []
@@ -2480,7 +2518,7 @@ export function leaderGlance(leader: Leader, ctx: LeaderGlanceCtx): LeaderGlance
       else if (!active) active = q
     }
   }
-  finished.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+  finished.sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   let tone: Tone
   let state: string

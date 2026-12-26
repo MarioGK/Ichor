@@ -75,8 +75,8 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
           cause = "Work picked up where it left off."
           break
         case "stopped":
-          title = `Stopped #${q.n}: ${q.title}`
-          cause = "Closed without shipping; builders freed."
+          title = `${q.undo ? "Taken back" : "Stopped"} #${q.n}: ${q.title}`
+          cause = q.undo ? "It is not live any more." : "Closed without shipping; builders freed."
           break
         case "pushing":
           title = `Shipping #${q.n}: ${q.title}`
@@ -119,12 +119,12 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
   for (const r of live.routine) {
     if (!isSameDay(r.at, now)) continue
     const p = projectMap.get(r.project)
-    const verb = r.kind === "tidy" ? "Tidied" : "Improved"
+    const verb = r.kind === "tidy" ? "Tidied" : r.kind === "threads" ? "Cleared threads" : r.kind === "fresh" ? "Fresh start" : "Improved"
     const changes = r.changes?.length ?? 0
     out.push({
       id: `routine:${r.id}`,
       at: r.ended ?? r.at,
-      title: `${verb} ${p?.name ?? r.project}`,
+      title: r.project ? `${verb} ${p?.name ?? r.project}` : verb,
       cause:
         r.state === "running"
           ? `Running${r.run?.server ? ` on ${r.run.server}` : ""}.`
@@ -202,7 +202,7 @@ export type ServersProps = {
 export function visibleSsh(ssh: string | null | undefined): string | undefined {
   if (!ssh) return undefined
   if (ssh.toLowerCase().endsWith(".invalid")) return undefined
-  return ssh
+  return ssh.replace(/^ssh:\/\//, "")
 }
 
 /** Human-readable status of a machine's Ichor agent. */
@@ -635,7 +635,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                         <input
                           className="sv-input"
                           name="ssh"
-                          pattern="[\w.@\-]+"
+                          pattern="[\w.@:\/\-]+"
                           placeholder="me@delta"
                           autoCapitalize="none"
                           autoComplete="off"
@@ -825,20 +825,21 @@ function ForgeCard({
   const memRatio = up && l ? 1 - l.freeGb / Math.max(1, l.totalGb) : 0
   const diskLow = up && l?.diskGb !== undefined && l.diskGb < 10
   const cleanSsh = visibleSsh(s.ssh)
+  const hasAgentKey = Boolean(s.agent && (s.agent.joined > 0 || s.agent.connected))
+  const agentOnlyAway = Boolean(owner && s.agent?.only && !s.agent.connected)
   const rentedFor = r && live.project.find(p => p.id === r.project)?.name
   const sshLabel = !owner
     ? (r ? "Rented" : undefined)
     : r
       ? `Agent 37${rentedFor ? ` · for ${rentedFor}` : ""}`
       : s.agent?.only
-        ? "Ichor agent"
+        ? (hasAgentKey ? "Ichor agent" : undefined)
         : cleanSsh
           ? `ssh ${cleanSsh}`
           : s.ssh === null
             ? "This machine"
             : undefined
   const agentLine = owner ? agentStatusText(s, now) : undefined
-  const hasAgentKey = Boolean(s.agent && (s.agent.joined > 0 || s.agent.connected))
   const showInstall = owner && !r && !hasAgentKey
   const showRevoke = owner && !r && hasAgentKey
 
@@ -855,6 +856,7 @@ function ForgeCard({
             {up && turns > 0 && <span className="sv-live-dot" aria-hidden="true" />}
             <span>{s.id}</span>
           </h3>
+          {s.only === "gods" && <span className="sv-own-sub">Only for Gods</span>}
           {sshLabel && <span className="sv-mssh">{sshLabel}</span>}
         </div>
         <span
@@ -873,8 +875,12 @@ function ForgeCard({
         </p>
       )}
       {owner && s.agent?.why && <p className="sv-agent-why">{s.agent.why}</p>}
-      {owner && s.agent?.only && !s.agent.connected && (
-        <p className="sv-m-error">Ichor cannot reach this server while the agent is away.</p>
+      {agentOnlyAway && (
+        <p className="sv-m-error">
+          {hasAgentKey
+            ? "Ichor cannot reach this server while the agent is away."
+            : "Ichor cannot reach this server until the agent is installed again."}
+        </p>
       )}
 
       {/* Two meters (CPU + Memory) + quiet disk readout */}
@@ -906,7 +912,7 @@ function ForgeCard({
       )}
 
       {/* Fault shown ONCE right here on the broken machine */}
-      {l?.error && !r && <p className="sv-m-error">{l.error}</p>}
+      {l?.error && !r && !agentOnlyAway && <p className="sv-m-error">{l.error}</p>}
       {r?.why && <p className="sv-m-error">{r.why}</p>}
       {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
       {r?.used && <p className="sv-m-meta"><Usage r={r} /></p>}

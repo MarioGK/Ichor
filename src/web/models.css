@@ -543,7 +543,7 @@
   border-color: transparent;
 }
 .mp-star[aria-pressed="true"],
-.mp-star[aria-pressed="true"]:hover:not(:disabled) { color: var(--bright) }
+.mp-star[aria-pressed=true]:hover:not(:disabled) { color: var(--bright) }
 .mp-star-icon { opacity: .4 }
 .mp-star:hover:not(:disabled) .mp-star-icon { opacity: .75 }
 .mp-star[aria-pressed="true"] .mp-star-icon { opacity: 1 }
@@ -1102,7 +1102,7 @@ body[data-mp-open="1"] .panel {
 
 /* --- Model settings section --- */
 
-.ms-section > :is(.ms-sets, .ms-tier, .ms-routing, label) {
+.ms-section > :is(.ms-sets, .ms-tier, label) {
   justify-self: stretch;
 }
 
@@ -1214,17 +1214,6 @@ body[data-mp-open="1"] .panel {
 }
 .ms-chip-btn:disabled { opacity: .28 }
 
-.ms-routing {
-  display: grid;
-  gap: 8px;
-  width: 100%;
-}
-.ms-routing-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 .ms-missing {
   width: 100%;
   justify-items: stretch;
@@ -1243,7 +1232,6 @@ body[data-mp-open="1"] .panel {
 @media (max-width: 640px) {
   .ms-sets-grid { grid-template-columns: 1fr }
   .ms-chip { padding: 2px 4px 2px 12px }
-  .ms-routing textarea { font-size: 16px }
 }
 @media (max-width: 759px), (pointer: coarse) {
   .ms-chip-btn { width: 44px; height: 44px; min-height: 44px }

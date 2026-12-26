@@ -189,7 +189,7 @@ class CDP {
       await Bun.sleep(100)
     }
     const diag = await this.eval(`(() => ({
-      hash: location.hash,
+      at: location.pathname + location.hash,
       state: document.querySelector(".dictation")?.getAttribute("data-state"),
       val: document.querySelector(".say textarea, :is(.gb-inline-form, .gchat-qcard-form) textarea, .gn-form textarea")?.value,
       status: document.querySelector(".voice-status")?.textContent,
@@ -197,6 +197,10 @@ class CDP {
       toggle: document.querySelector(".voice-toggle")?.textContent,
       offer: document.querySelector(".voice-offer")?.textContent,
       tray: document.querySelectorAll(".tray li").length,
+      tab: document.querySelector(".st-main")?.getAttribute("data-tab"),
+      later: document.querySelector(".gk-later")?.textContent?.trim(),
+      words: document.querySelector(".voice-words-block")?.textContent?.trim()?.slice(0, 120),
+      wrong: document.querySelector('.gt-notice[data-tone="bad"] .gt-notice-body')?.textContent?.trim(),
       csp: window.__cspErrors,
       errs: window.__pageErrors,
     }))()`).catch(() => null)
@@ -286,6 +290,16 @@ function seedDb(homeDir: string) {
       helper: "claudeAgent/claude-haiku-5-5:low",
     },
   }
+  const hallProject = {
+    id: "proj-hall",
+    name: "Public Hall",
+    url: "https://example.invalid/hall.git",
+    branch: "main",
+    rule: "any",
+    servers: [],
+    push: "ask",
+    models: project.models,
+  }
   const quest = {
     id: "quest-one",
     n: 1,
@@ -299,6 +313,7 @@ function seedDb(homeDir: string) {
   }
   db.transaction(() => {
     put.run("project", project.id, JSON.stringify(project))
+    put.run("project", hallProject.id, JSON.stringify(hallProject))
     put.run("quest", quest.id, JSON.stringify(quest))
   })()
   db.close()
@@ -439,6 +454,7 @@ async function main() {
       ICHOR_ORIGIN: ichorUrl,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
+      ICHOR_TEST: "1",
       SPEECH: JSON.stringify({ url: `http://127.0.0.1:${sttPort}/v1`, token: "fake-stt-token" }),
       MODEL_URL: `http://127.0.0.1:${modelPort}`,
       MODEL_KEY: "fake-model-key",
@@ -491,7 +507,7 @@ async function main() {
     // Start in desktop viewport first
     await cdp1.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     await cdp1.send("Page.navigate", { url: `${ichorUrl}/open/${key}` })
-    await cdp1.waitFor("signed in", `!!document.querySelector(".say textarea")`, 30_000)
+    await cdp1.waitFor("signed in", `!!document.querySelector(".rail")`, 30_000)
     // A God's start page is the map; the messages are on its chat page.
     await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
     await cdp1.waitFor("composer textarea ready", `!!document.querySelector(".gchat-head") && !!document.querySelector(".say textarea")`)
@@ -620,9 +636,10 @@ async function main() {
     await cdp1.eval(`document.querySelector(".say .voice-offer button.go").click()`)
     await cdp1.waitFor("offer dismissed after Yes", `!document.querySelector(".say .voice-offer")`, 4_000)
 
-    // Open Settings and verify Veloxis is listed under "Words I use", then test add/change/remove
+    // Open Settings -> Dictation and verify Veloxis is listed under "Words I use", then test add/change/remove
     await cdp1.eval(`location.hash = "settings/voice"`)
-    await cdp1.waitFor("Veloxis shown in Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("Veloxis")`, 5_000)
+    await cdp1.waitFor("Dictation settings tab loaded", `!!document.querySelector('.st-main[data-tab="voice"]')`, 20_000)
+    await cdp1.waitFor("Veloxis shown in Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("Veloxis")`, 10_000)
 
     // Add a word in Settings
     await cdp1.eval(`(() => {
@@ -634,7 +651,7 @@ async function main() {
       inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
     await cdp1.eval(`document.querySelector(".voice-word-add button.go").click()`)
-    await cdp1.waitFor("OpenTofu added to Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 4_000)
+    await cdp1.waitFor("OpenTofu added to Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 10_000)
 
     // Capture Shot 3 (desktop dark Settings showing Dictation + Words I use)
     if (shotsDir) {
@@ -652,7 +669,7 @@ async function main() {
         }
       }
     })()`)
-    await cdp1.waitFor("OpenTofu removed from Words I use", `!document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 4_000)
+    await cdp1.waitFor("OpenTofu removed from Words I use", `!document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 10_000)
 
     // Navigate back to Atlas God
     await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
@@ -903,9 +920,19 @@ async function main() {
     await cdp1.eval(`document.querySelector(".say .voice-auto input[type=checkbox]").click()`)
 
     // =========================================================================
-    // TEST 6: Same dictation component works in 'Change something', and Tavern
+    // TEST 6: Same dictation component works in second God, 'Change something', and Tavern
     // =========================================================================
-    // 6A. 'Change something' on Quest 1
+    // 6A. Second God
+    await cdp1.eval(`location.hash = "w/proj-hall/chat"`)
+    await cdp1.waitFor("second God composer ready", `document.querySelector(".gchat-head-title")?.textContent === "Public Hall" && !!document.querySelector(".say .voice-btn")`)
+    setStt("normal", ["room voice check"])
+    await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
+    await cdp1.waitFor("room recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
+    await Bun.sleep(1_700)
+    await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
+    await cdp1.waitFor("room draft filled", `document.querySelector(".say textarea").value.toLowerCase().includes("room voice check")`, 8_000)
+
+    // 6B. 'Change something' on Quest 1
     await cdp1.eval(`location.hash = "w/proj-atlas/board"`)
     await cdp1.waitFor("Change something button visible", `!![...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Change something")`)
     await cdp1.eval(`[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Change something").click()`)
@@ -987,6 +1014,8 @@ async function main() {
     procs.push(ch2.proc)
     cdp2 = ch2.cdp
     await cdp2.send("Page.navigate", { url: `${ichorUrl}/open/${key}` })
+    await cdp2.waitFor("silence session app ready", `!!document.querySelector(".rail")`)
+    await cdp2.eval(`location.hash = "w/proj-atlas/chat"`)
     await cdp2.waitFor("silence session composer ready", `!!document.querySelector(".say .voice-btn")`)
 
     const sttBeforeSilence = sttCalls

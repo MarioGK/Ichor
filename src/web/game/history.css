@@ -11,6 +11,8 @@
 }
 
 .hist-page {
+  /* Hidden labels stay inside the scrolling page, otherwise body grows and scrollIntoView shifts the whole app. */
+  position: relative;
   container-type: inline-size;
 }
 
@@ -1038,6 +1040,12 @@
 .hist-badge[data-kind="stopped"] {
   border-style: dashed;
   color: var(--dim);
+}
+
+.hist-badge[data-kind="small"] {
+  border-color: var(--seam-2);
+  background: var(--plate-2);
+  color: var(--silver);
 }
 
 .hist-duration-line {

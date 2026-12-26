@@ -43,7 +43,7 @@ for t in t3 claude codex opencode bun; do printf '#!/bin/sh\\n' > "$HOME/bin/$t"
   const never = machine("never", 9), end = await never.run()
   need(end.code === 4 && never.times() === 3 && end.err.trim() === "@tools", `It does not give up after three: ${JSON.stringify(end)}`)
   need(/npm error path .*claude-code/.test(end.out) && !end.out.includes("complete log"), `The log does not say which file was missing: ${end.out}`)
-  need(/t3@\d\S+ @anthropic-ai\/claude-code@\d\S+ @openai\/codex@\d\S+ opencode-ai@\d\S+ bun@\d/.test(readFileSync(join(never.home, "ran"), "utf8")), "The versions are not fixed.")
+  need(/t3@\d\S+ @anthropic-ai\/claude-code@\d\S+ @openai\/codex@\d\S+ @opencode\/cli@\d\S+ bun@\d/.test(readFileSync(join(never.home, "ran"), "utf8")), "The versions are not fixed.")
   console.log("Setup of a rented machine: one at a time, from an empty folder, three tries, fixed versions.")
 } catch (e) { console.error(e); code = 1 } finally { rmSync(dir, { recursive: true, force: true }) }
 process.exit(code)

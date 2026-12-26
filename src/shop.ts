@@ -21,18 +21,23 @@ export async function elsewhere<T>(server: string, f: () => Promise<T>): Promise
   away.set(server, (away.get(server) ?? 0) + 1)
   try { return await f() } finally { away.set(server, (away.get(server) ?? 1) - 1) }
 }
+/** Whether a test really works there. One that only waits for another server keeps no rented machine awake. */
+export const shopBusy = (id: string) => at(id).length > (away.get(id) ?? 0)
 /** A server above this part of its cores is busy: then a rented machine goes first. */
 export const BUSY = 0.85
 export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) * BUSY
 /** What has just begun is not in the numbers yet. */
-const NEW_MS = 30_000, NEW_CORES = 2
+const NEW_MS = 15_000, NEW_CORES = 1
 /** An own server does one job at a time. A rented one is paid by the hour, so it takes jobs until its cores are busy. */
+/** How many commands wait for a place on each server. `proving.ts` counts them. */
+export const queued = new Map<string, number>()
 const open = (s: Server) => {
   const here = at(s.id)
   if (!s.rented) return !here.length
-  if (s.rented.drain) return false
-  const cores = s.load?.cores ?? 1, fresh = here.filter(j => Date.now() - j.since < NEW_MS).length
-  return here.length - (away.get(s.id) ?? 0) < Math.max(1, Math.floor(cores / 2)) && (s.load?.load1 ?? 0) + fresh * NEW_CORES < cores * BUSY
+  // Commands stand in line there already. Another server, or a new machine, begins at once.
+  if (s.rented.drain || (queued.get(s.id) ?? 0) > 0) return false
+  const cores = s.load?.cores ?? 1, young = here.filter(j => Date.now() - j.since < NEW_MS).length
+  return here.length - (away.get(s.id) ?? 0) < Math.max(1, cores * 2) && (s.load?.load1 ?? 0) + young * NEW_CORES < cores * BUSY
 }
 /** What waits in each workspace, by its name: since when, and when it asked last. */
 const asked = new Map<string, Map<string, { since: number; last: number }>>()
@@ -60,13 +65,20 @@ const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s
 const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
 /** Rented ones that are awake come first, because they are paid anyway, then own ones, the busy ones last. */
 const order = (s: Server) => s.rented ? 0 : hot(s) ? 2 : 1
-/** The servers that could take a job, best first, whether they have one or not. */
-export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => order(a) - order(b) || idle(b) - idle(a))
+/**
+ * The servers that could take a job, best first, whether they have one or not. Of the rented ones the fullest that still has room: a test of a
+ * page mostly waits for its browser and fills a fifth of a core, so spread thinly over five machines none would be used and none would sleep.
+ */
+export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => order(a) - order(b) || (a.rented && b.rented ? at(b.id).length - at(a.id).length || idle(a) - idle(b) : idle(b) - idle(a)))
 /** Whether a rented machine could take one more job now. */
 export const shopOpen = (s: Server) => open(s) && shopFits(s)
+/** The fullest rented machine that still has room. An Angel goes there too: alone on an empty one it would keep that awake for almost nothing. */
+export const shopFullest = (p: Project) => shopServers(p).find(s => s.rented && shopOpen(s))
 /** Whether a rented machine is awake with cores left: then it gets what is useful anyway. */
 export const shopSpare = (p: Project) => may(p).some(s => s.rented && shopOpen(s))
 
+/** When Ichor began, and how long a job waits for the server where it ran before that. */
+export const began = { from: Date.now(), ms: 40_000 }
 /**
  * Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. `where` asks for an own
  * server only, or for a rented one only: there nothing else runs, so a long check is quick and nothing fails for want of time.
@@ -75,7 +87,13 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
   const own = where === "own"
   const free = shopServers(p).filter(s => open(s) && !(own && s.rented) && !(where === "rented" && !s.rented))
   // After a restart of Ichor its commands still run on the server where they began. There they are waited for, elsewhere they would begin again.
-  const server = free.find(s => s.id === again) ?? free[0]
+  // What fills a rented machine then is this very test, so it is never too full for it.
+  const early = Date.now() - began.from < began.ms
+  const before = free.find(s => s.id === again) ?? (early && again ? shopServers(p).find(s => s.id === again && s.rented && !s.rented.drain) : undefined)
+  // In the first seconds the servers are not measured yet, and the first one that was took every test: each release moved them all, and those
+  // of four quests began anew eleven times within an hour (25 December 2026).
+  if (again && !before && early && all("server").some(s => s.id === again && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) { questAsked = Date.now(); return }
+  const server = before ?? free[0]
   if (!server) {
     if (!yields) {
       if (!where) questAsked = Date.now()

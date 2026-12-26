@@ -18,9 +18,22 @@ import {
   useState,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from "react"
+import { snippet } from "../reply.ts"
 import { hide } from "../secret.ts"
 import type { AgentRole, AgentRun, AgentState, GodTurn, Leader, Project, Role, Task } from "../types.ts"
+import {
+  citeAttr,
+  CiteGoneBanner,
+  findPassageRanges,
+  highlightPassageInElement,
+  passageStillInText,
+  registerCiteHandler,
+  type CiteOpenRequest,
+  type CiteSource,
+  type CiteTarget,
+} from "./cite.tsx"
 import { order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { HIDDEN_NOTICE, makeId } from "./outbox.ts"
@@ -681,10 +694,12 @@ export const AgentResult = memo(function AgentResult({
   result,
   role,
   place,
+  citeSource,
 }: {
   result: Record<string, unknown>
   role: AgentRole | "god"
   place?: PlaceFn
+  citeSource?: CiteSource
 }) {
   const safeData = asObj(result)
   const kind = safeData ? pickResultKind(role, safeData) : "generic"
@@ -698,7 +713,7 @@ export const AgentResult = memo(function AgentResult({
           : "plan"
 
   return (
-    <section className="ag-result" data-tone={tone} aria-label="Agent result">
+    <section className="ag-result" data-tone={tone} aria-label="Agent result" {...citeAttr(citeSource)}>
       {!safeData ? (
         <p className="ag-kv-text">{safeJson(result)}</p>
       ) : kind === "plan" ? (
@@ -751,6 +766,7 @@ function MessageItem({
   partError,
   onLoadPart,
   place,
+  citeSource,
 }: {
   msg: AgentPageMessage
   role: AgentRole | "god"
@@ -760,6 +776,7 @@ function MessageItem({
   partError?: string
   onLoadPart?: (messageIndex: number, nextPart: number) => void
   place?: PlaceFn
+  citeSource?: CiteSource
 }) {
   const fullText = extraText ? `${msg.text}${extraText}` : msg.text
   const totalParts = msg.parts ?? 1
@@ -797,7 +814,7 @@ function MessageItem({
           <span className="ag-told-preview">{preview}</span>
           <span className="ag-told-len">{formatLength(fullText)}</span>
         </summary>
-        <div className="ag-told-body">
+        <div className="ag-told-body" {...citeAttr(citeSource)}>
           <Markdown text={fullText} place={place} />
           {partControl}
         </div>
@@ -809,7 +826,7 @@ function MessageItem({
     return (
       <article className="ag-msg ag-owner" data-msg={msg.i} aria-label="You wrote">
         <header className="ag-msg-who">You</header>
-        <div className="ag-owner-bubble">
+        <div className="ag-owner-bubble" {...citeAttr(citeSource)}>
           <Markdown text={fullText} place={place} />
           {partControl}
         </div>
@@ -820,13 +837,13 @@ function MessageItem({
   return (
     <article className="ag-msg ag-agent" data-msg={msg.i}>
       {fullText.trim().length > 0 && (
-        <div className="ag-said">
+        <div className="ag-said" {...citeAttr(citeSource)}>
           <Markdown text={fullText} place={place} />
           {partControl}
         </div>
       )}
       {!fullText.trim() && partControl}
-      {msg.result && <AgentResult result={msg.result} role={role} place={place} />}
+      {msg.result && <AgentResult result={msg.result} role={role} place={place} citeSource={citeSource} />}
     </article>
   )
 }
@@ -883,6 +900,10 @@ function QuestionPanel({
 
 // --- AgentView: pure presentational component ---
 
+function hhmmUtc(at: number): string {
+  return `${new Date(at).toISOString().slice(11, 16)} UTC`
+}
+
 export type AgentViewProps = {
   /** Transcript page data; omit while initially loading. */
   data?: AgentTranscriptPage
@@ -892,8 +913,18 @@ export type AgentViewProps = {
   /** Context metadata for the header and links. */
   hero?: Leader
   task?: Pick<Task, "n" | "title">
+  questId?: string
+  questN?: number
   questTitle?: string
   project?: Pick<Project, "id" | "name" | "logo">
+  /** Cite metadata & disabled flag (archived workspaces cannot cite). */
+  citeSource?: CiteSource
+  citeDisabled?: boolean
+  /** Kept citation shown when a jump-back finds the agent, turn, or passage gone or changed. */
+  goneCite?: CiteTarget
+  onDismissGoneCite?: () => void
+  /** Ref attached to `.ag-stream` so `AgentPage` can locate and light up cited messages. */
+  streamRef?: RefObject<HTMLDivElement | null>
   /** In-Ichor links for back/footer navigation. */
   questUrl?: string
   chatUrl?: string
@@ -926,8 +957,15 @@ export function AgentView({
   onRetry,
   hero,
   task,
+  questId,
+  questN,
   questTitle,
   project,
+  citeSource: providedCiteSource,
+  citeDisabled,
+  goneCite,
+  onDismissGoneCite,
+  streamRef,
   questUrl,
   chatUrl,
   onBack,
@@ -1110,6 +1148,7 @@ export function AgentView({
           </header>
         )}
         <div className="ag-empty boxed stack" role="alert">
+          {goneCite && <CiteGoneBanner cite={goneCite} onClose={onDismissGoneCite} />}
           <p>{error}</p>
           <div className="orders">
             {onBack && <button type="button" className="go" onClick={onBack}>{backLabel}</button>}
@@ -1133,6 +1172,23 @@ export function AgentView({
   }
 
   const title = agentTitle(agent, { hero, projectName: project?.name })
+  const effectiveCiteSource: CiteSource | undefined = citeDisabled
+    ? undefined
+    : providedCiteSource ?? (
+      project?.id
+        ? isGod
+          ? { project: project.id, turn: agent.started, from: "god", where: `God's turn, ${hhmmUtc(agent.started)}` }
+          : questId
+            ? {
+                quest: questId,
+                project: project.id,
+                agent: agent.thread,
+                from: "quest",
+                where: questN !== undefined ? `Quest ${questN}: ${snippet(questTitle ?? "", 60)}, ${title}` : title,
+              }
+            : undefined
+        : undefined
+    )
   const subtitle = isGod
     ? (agent.room ? "With a member's words" : "With the owner's words")
     : task?.title ?? questTitle
@@ -1201,7 +1257,8 @@ export function AgentView({
           tabIndex={0}
           aria-label="Agent transcript"
         >
-          <div className="ag-stream">
+          <div ref={streamRef} className="ag-stream">
+            {goneCite && <CiteGoneBanner cite={goneCite} onClose={onDismissGoneCite} />}
             <p className="ag-quiet">Single commands and edits are not shown here.</p>
 
             {data.gone && (
@@ -1275,6 +1332,7 @@ export function AgentView({
                           partError={partErrors[msg.i]}
                           onLoadPart={onLoadPart}
                           place={place}
+                          citeSource={effectiveCiteSource}
                         />
                       )
                     })}
@@ -1412,8 +1470,10 @@ export type AgentPageProps = {
   scope?: PlaceScope
   hero?: Leader
   tasks?: readonly Task[]
+  questN?: number
   questTitle?: string
   project?: Pick<Project, "id" | "name" | "logo">
+  citeDisabled?: boolean
   /** Known changed files for turning worktree/file paths in Markdown into Changes links. */
   changedFiles?: readonly string[]
   /** Known threads of this quest for turning T3 thread links in Markdown into Agent links. */
@@ -1452,8 +1512,10 @@ export function AgentPage({
   scope,
   hero,
   tasks,
+  questN,
   questTitle,
   project,
+  citeDisabled,
   changedFiles,
   questThreads,
   onBack,
@@ -1483,10 +1545,184 @@ export function AgentPage({
   const [sayError, setSayError] = useState("")
   const [reloadTick, setReloadTick] = useState(0)
   const [loadedFiles, setLoadedFiles] = useState<string[] | undefined>(undefined)
+  const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
+  const [activeCiteJump, setActiveCiteJump] = useState<{ seq: number; req: CiteOpenRequest } | undefined>()
 
+  const streamRef = useRef<HTMLDivElement | null>(null)
+  const dataRef = useRef(data)
+  dataRef.current = data
+  const extraPartsRef = useRef(extraParts)
+  extraPartsRef.current = extraParts
   const markRef = useRef("")
   const sentAtRef = useRef(0)
   const abortRef = useRef<AbortController | undefined>(undefined)
+
+  // Register `openCite` jump-back handler for this agent page or God's turn.
+  useEffect(() => {
+    return registerCiteHandler(req => {
+      const c = req.cite
+      const matches = target.kind === "quest"
+        ? c.quest === target.questId && c.agent === target.thread
+        : c.turn === target.started && (!c.project || c.project === target.projectId)
+      if (!matches) return false
+      setGoneCite(undefined)
+      setActiveCiteJump({ seq: req.seq, req })
+      return true
+    })
+  }, [target.kind, target.kind === "quest" ? target.questId : target.projectId, target.kind === "quest" ? target.thread : target.started])
+
+  // Fulfill an active cite jump once initial loading settles (auto-loading long message parts and older pages).
+  useEffect(() => {
+    if (!activeCiteJump || loading) return
+    let cancelled = false
+    const { req } = activeCiteJump
+    const passage = req.cite.text
+    const waitFrames = () => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+
+    const highlightMessage = async (msgIndex: number, openTold: boolean): Promise<boolean> => {
+      await waitFrames()
+      if (cancelled) return false
+      const msgEl = streamRef.current?.querySelector<HTMLElement>(`[data-msg="${msgIndex}"]`)
+      if (!msgEl) return false
+      if (openTold && msgEl.tagName === "DETAILS") {
+        ;(msgEl as HTMLDetailsElement).open = true
+        await waitFrames()
+        if (cancelled) return false
+      }
+      if (findPassageRanges(msgEl, passage).length === 0) {
+        const rawDetails = msgEl.querySelector<HTMLDetailsElement>("details.ag-raw")
+        if (rawDetails && !rawDetails.open) {
+          rawDetails.open = true
+          await waitFrames()
+          if (cancelled) return false
+        }
+      }
+      if (findPassageRanges(msgEl, passage).length > 0) {
+        highlightPassageInElement(msgEl, passage)
+        return true
+      }
+      return false
+    }
+
+    const messageHasText = (m: AgentPageMessage, fullText: string): boolean => {
+      if (passageStillInText(passage, fullText)) return true
+      if (m.result && passageStillInText(passage, JSON.stringify(m.result))) return true
+      return false
+    }
+
+    const checkMessages = async (list: readonly AgentPageMessage[], partsMap: Record<number, { text: string; loaded: number }>): Promise<boolean> => {
+      // 1. Check already-loaded text and DOM.
+      for (const m of list) {
+        if (cancelled) return false
+        const extra = partsMap[m.i]?.text ?? ""
+        const fullText = extra ? `${m.text}${extra}` : m.text
+        if (messageHasText(m, fullText)) {
+          if (await highlightMessage(m.i, m.who === "told")) return true
+          const el = streamRef.current?.querySelector<HTMLElement>(`[data-msg="${m.i}"]`)
+          if (el) {
+            highlightPassageInElement(el, passage)
+            return true
+          }
+        }
+      }
+      // 2. Check rendered DOM directly (handles rendered result labels / Markdown text).
+      for (const m of list) {
+        if (cancelled) return false
+        const msgEl = streamRef.current?.querySelector<HTMLElement>(`[data-msg="${m.i}"]`)
+        if (msgEl && findPassageRanges(msgEl, passage).length > 0) {
+          highlightPassageInElement(msgEl, passage)
+          return true
+        }
+      }
+      // 3. Auto-load additional parts of long agent messages until the passage is found.
+      for (const m of list) {
+        if (cancelled) return false
+        const totalParts = m.parts ?? 1
+        let loaded = partsMap[m.i]?.loaded ?? 1
+        if (totalParts <= 1 || loaded >= totalParts) continue
+        let combinedExtra = partsMap[m.i]?.text ?? ""
+        while (loaded < totalParts && !cancelled) {
+          try {
+            const res = await loader.part(url, m.i, loaded)
+            if (cancelled) return false
+            combinedExtra = `${combinedExtra}${res.text}`
+            loaded = res.part + 1
+            partsMap[m.i] = { text: combinedExtra, loaded }
+            const snapText = combinedExtra
+            const snapLoaded = loaded
+            setExtraParts(prev => ({ ...prev, [m.i]: { text: snapText, loaded: snapLoaded } }))
+            if (passageStillInText(passage, `${m.text}${snapText}`)) {
+              if (await highlightMessage(m.i, m.who === "told")) return true
+              const el = streamRef.current?.querySelector<HTMLElement>(`[data-msg="${m.i}"]`)
+              if (el) {
+                highlightPassageInElement(el, passage)
+                return true
+              }
+            }
+          } catch {
+            break
+          }
+        }
+      }
+      return false
+    }
+
+    ;(async () => {
+      const cur = dataRef.current
+      if (error || !cur || cur.messages.length === 0) {
+        if (!cancelled) {
+          setGoneCite(req.cite)
+          req.resolve("reached")
+          setActiveCiteJump(undefined)
+        }
+        return
+      }
+
+      const localParts: Record<number, { text: string; loaded: number }> = { ...extraPartsRef.current }
+      if (await checkMessages(cur.messages, localParts)) {
+        if (!cancelled) {
+          req.resolve("reached")
+          setActiveCiteJump(undefined)
+        }
+        return
+      }
+
+      // 4. Load older pages if available (bounded to 5 pages).
+      let curFirst = cur.first
+      let pages = 0
+      while (curFirst > 0 && pages < 5 && !cancelled) {
+        pages++
+        try {
+          const olderRes = await loader.page(url, { before: curFirst })
+          if (cancelled || "same" in olderRes || !olderRes.messages.length) break
+          curFirst = olderRes.first
+          setData(prev => {
+            if (!prev) return olderRes
+            const merged = mergePageMessages(olderRes.messages, prev.messages)
+            return { ...prev, messages: merged, first: Math.min(prev.first, olderRes.first) }
+          })
+          await waitFrames()
+          if (await checkMessages(olderRes.messages, localParts)) {
+            if (!cancelled) {
+              req.resolve("reached")
+              setActiveCiteJump(undefined)
+            }
+            return
+          }
+        } catch {
+          break
+        }
+      }
+
+      if (!cancelled) {
+        setGoneCite(req.cite)
+        req.resolve("reached")
+        setActiveCiteJump(undefined)
+      }
+    })()
+
+    return () => { cancelled = true }
+  }, [activeCiteJump, loading, error, loader, url])
 
   // Lazily load changed file paths for a quest agent only if a message actually mentions a local path.
   const needsChangedFiles = useMemo(() => {
@@ -1533,6 +1769,7 @@ export function AgentPage({
     setLoadingParts({})
     setPartErrors({})
     setSayError("")
+    setGoneCite(undefined)
   }, [url])
 
   // Initial load and manual retry.
@@ -1737,8 +1974,14 @@ export function AgentPage({
       onRetry={() => setReloadTick(n => n + 1)}
       hero={hero}
       task={task}
+      questId={target.kind === "quest" ? target.questId : undefined}
+      questN={questN}
       questTitle={questTitle}
       project={project}
+      citeDisabled={citeDisabled}
+      goneCite={goneCite}
+      onDismissGoneCite={() => setGoneCite(undefined)}
+      streamRef={streamRef}
       questUrl={questUrl}
       chatUrl={chatUrl}
       onBack={onBack}

@@ -140,7 +140,7 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
   const now = 2_000_000
   const baseLive: State = {
     state: "open", seen: true, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "test", hellos: 1,
-    project: [], room: [], quest: [], task: [], leader: [], tavern: [], user: [], message: [], media: [], server: [], routine: [], habit: [], settings: [],
+    project: [], room: [], quest: [], task: [], leader: [], tavern: [], user: [], message: [], media: [], server: [], routine: [], habit: [], schedule: [], todo: [], settings: [],
   }
   const ownNormal: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.2, usedBytes: 491184128, maxBytes: TWO_GB, fixedBytes: 380000000, short: false }
   const htmlEmpty = renderToStaticMarkup(createElement(Servers, { live: baseLive, tasks: [], own: ownNormal, now }))
@@ -152,7 +152,8 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
 
   const ownBigCache: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.1, usedBytes: 1992294400, maxBytes: TWO_GB, fixedBytes: 392294400, short: false }
   const htmlCache = renderToStaticMarkup(createElement(OwnServerCard, { own: ownBigCache, now }))
-  ok("big cache shows freed-when-needed note without warning", htmlCache.includes("freed when needed") && !htmlCache.includes('data-short="true"') && !htmlCache.includes("memory is short"))
+  ok("big cache keeps the memory value and bar", htmlCache.includes("1.9 GB of 2 GB") && htmlCache.includes('aria-valuenow="93"'))
+  ok("big cache adds no note or warning", !htmlCache.includes("cache") && !htmlCache.includes('data-short="true"') && !htmlCache.includes("memory is short"))
 
   const ownShort: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.4, usedBytes: 1992294400, maxBytes: TWO_GB, fixedBytes: TWO_GB - 210 * 1024 * 1024, short: true }
   const htmlShort = renderToStaticMarkup(createElement(OwnServerCard, { own: ownShort, now }))
@@ -429,9 +430,19 @@ try {
       const cacheUpdated = await page.waitFor<boolean>(`(() => {
         const c = document.querySelector('[data-own="true"]');
         const t = c?.textContent || '';
-        return t.includes('1.9 GB of 2 GB') && t.includes('freed when needed') && !c?.hasAttribute('data-short');
+        return t.includes('1.9 GB of 2 GB') && !t.includes('cache') && !c?.hasAttribute('data-short');
       })()`, { timeout: 5_000, label: "cache update without warning" }).catch(() => false)
-      ok("high file cache shows cache note and does not warn on live page", cacheUpdated)
+      ok("high file cache adds no note or warning on live page", cacheUpdated)
+
+      if (OUT_DIR) {
+        for (const [width, height] of [[360, 800], [390, 844], [1440, 900]] as const) {
+          const mobile = width < 1440
+          await page.setViewport({ width, height, scale: 1, mobile, touch: mobile })
+          await page.eval(`document.querySelector('[data-own="true"]').scrollIntoView({ block: 'center' })`)
+          await Bun.sleep(300)
+          await page.shot(join(OUT_DIR, `cache-${width}.png`))
+        }
+      }
 
       // Restore normal beta values for layout checks & normal screenshots
       writeCgroup(cgroupDir, {

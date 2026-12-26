@@ -3,10 +3,10 @@
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
 import { parseBlocks, plain } from "./blocks.ts"
+import { citePreview } from "./cite.ts"
 import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Settings, Task, User, WaitCause } from "./types.ts"
-
 export type NeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "money" | "question" | "unread"
 export type NeedAnswer = { label: string; do: "model" | "again" | "say"; text?: string }
 export type Need = {
@@ -21,7 +21,6 @@ export type Need = {
   url: string
   answers: NeedAnswer[]
 }
-
 export type RuleEntry = { readonly yes: boolean; readonly why: string }
 
 /**
@@ -76,6 +75,7 @@ export const RULE = {
     waits: { yes: false, why: "Wait recorded; only waitCause owner needs the owner." },
     on: { yes: false, why: "A wait ended and work continued." },
     step: { yes: false, why: "Internal progress step." },
+    large: { yes: false, why: "Small quest left the fast lane and goes the normal way." },
   } satisfies Record<Happened["what"], RuleEntry>,
 
   doc: {
@@ -91,6 +91,8 @@ export const RULE = {
     media: { yes: false, why: "Uploaded files never stop work on their own." },
     routine: { yes: false, why: "Nightly care runs and suggestions stand in chat; work does not stop." },
     habit: { yes: false, why: "Scheduled routines run on their own." },
+    todo: { yes: false, why: "God's own to-do list; the God handles due items itself." },
+    schedule: { yes: false, why: "Built-in schedules run on their own." },
     settings: { yes: true, why: "Rented server billing or missing key can block waiting quests." },
   } satisfies Record<Kind, RuleEntry>,
 
@@ -111,6 +113,7 @@ export const RULE = {
     "habit-bad": { yes: false, why: "Routine schedule notice; stands in chat." },
     "habit-often": { yes: false, why: "Routine frequency notice; stands in chat." },
     "habit-limit": { yes: false, why: "Routine count limit notice; stands in chat." },
+    "todo-limit": { yes: false, why: "To-do list limit notice; stands in chat." },
     hops: { yes: false, why: "Hop-limit notice between Gods; stands in chat." },
     tell: { yes: false, why: "Message passed to another God; stands in chat." },
     suggest: { yes: false, why: "Nightly care suggestion; stands in chat." },
@@ -347,7 +350,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
   const isArchivedPlace = (projectId: string) => Boolean(projectById.get(projectId)?.archived)
   const isOwnerUser = (by?: string) => !by || by === "owner" || userById.get(by)?.role === "owner"
   const isPerson = (m: Message) =>
-    m.from === "you" && !m.wake && !m.habit && !m.back && !(m.by && projectById.has(m.by))
+    m.from === "you" && !m.wake && !m.habit && !m.todo && !m.back && !(m.by && projectById.has(m.by))
   const wsName = (projectId: string) => oneLine(projectById.get(projectId)?.name ?? "") || "Ichor"
 
   // 1. Quests: plan, ready, stuck, model, owner
@@ -499,14 +502,14 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
           project: m.project,
           message: m.id,
           title: clipWord(`${ws}: could not read ${whose}`, TITLE_MAX),
-          body: clipWord(m.text, BODY_MAX),
+          body: clipWord(m.text || citePreview(m.cites, BODY_MAX), BODY_MAX),
           url,
           answers: [],
         })
         continue
       }
 
-      if (m.from !== "god" || m.asks !== true || m.suggest) continue
+      if (m.from !== "god" || m.asks !== true || m.suggest || m.todos) continue
       const ruleNotice = noticeEntry(m.id)
       if (ruleNotice && !ruleNotice.yes) continue
 

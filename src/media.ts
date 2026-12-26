@@ -2,11 +2,12 @@
 import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
 import { kindOfFile } from "./file-kind.ts"
-import { get, home, newId, save, terrascale } from "./store.ts"
+import { MOST } from "./limits.ts"
+import { get, home, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
-import { decodeWav } from "./web/voice/wav.ts"
+import { decodeWav } from "./wav.ts"
 
-export const MOST = 50 * 1024 * 1024
+export { MOST }
 const dir = `${home}/media`
 mkdirSync(dir, { recursive: true, mode: 0o700 })
 // TerraScale takes no "-" in the name of a bucket.
@@ -107,7 +108,7 @@ export function parseAudioQuery(q: URLSearchParams): { seconds?: number; peaks?:
   return out
 }
 
-type Meta = { name: string; by: string; project?: string; seconds?: number; peaks?: number[]; voiceDone?: boolean }
+type Meta = { name: string; by: string; project?: string; seconds?: number; peaks?: number[]; voiceDone?: boolean; of?: string }
 
 async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
   if (!size) throw new Error("That file is empty.")
@@ -145,6 +146,7 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     ...(type.startsWith("audio/") && x.voiceDone && { voice: true }),
     ...(seconds !== undefined && { seconds }),
     ...(peaks !== undefined && { peaks }),
+    ...(x.of && { of: x.of }),
   }) as Media
 }
 
@@ -225,4 +227,11 @@ export async function read(id: string): Promise<{ doc: Media; bytes: Uint8Array 
   const doc = get("media", id)
   const body = doc && await bytes(doc)
   return body === undefined ? undefined : { doc: doc!, bytes: new Uint8Array(await new Response(body).arrayBuffer()) }
+}
+/** Removes a stored media document and its bytes. */
+export async function drop(id: string): Promise<void> {
+  if (!/^\w+$/.test(id)) return
+  remove("media", id)
+  if (terrascale) await (await bucket()).delete(id).catch(() => {})
+  await rm(`${dir}/${id}`, { force: true })
 }

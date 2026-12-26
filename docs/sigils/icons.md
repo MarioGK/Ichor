@@ -7,7 +7,7 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 | Module | Contents | Load boundary |
 |---|---|---|
 | `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **33 core UI icons** (23 core + all 10 extra `kit.tsx` Glyphs), **6 quest states**, **5 steps**, **6 class crests**, **32 px `angelSign` / `judgeSign`** | Initial shell (lightweight) |
-| `src/web/game/sigil/icons-more.ts` | **81 extended UI icons** (`anyUiIcon`, total **114 UI icons**) | Lazy: Settings, History, Servers, Composer menus |
+| `src/web/game/sigil/icons-more.ts` | **82 extended UI icons** (`anyUiIcon`, total **115 UI icons**) | Lazy: Settings, History, Servers, Composer menus |
 | `src/web/game/sigil/levels.ts` | **10 Level Tier Marks** covering `1–50` (one every 5 levels, number stands beside) | Lazy: Heroes & Leader profiles |
 | `src/web/game/sigil/relics.ts` | **10 Large Treasure Cores** (75% of canvas) × **3 quiet bases** × **4 crowns** (`none` + 3 special) × **3 rank metals** (`silver`/`steel`/`glass`) | Lazy: Trophy Hall |
 | `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **Angel of Judgement (`angel256`/`judge256` & `angel`/`judge`)**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Angel encounter page, empty views |
@@ -31,9 +31,9 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 
 ---
 
-## 2. UI Icons Catalogue (114 Drawn: 33 Core + 81 Extended)
+## 2. UI Icons Catalogue (115 Drawn: 33 Core + 82 Extended)
 
-Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keyboard`, `haptics`, `anchor`, `forward`, `settings`-wrench, `approve`, `copied`, `menu-more`, `group`, `skip`, `pause-media`) and added all 13 `origin/ui/game-kit` `Glyph` names (`close`, `down`, `back`, `check`, `bolt`, `clock`, `repair`, `next`, `now`, `you`, `keys`, `info`, `empty`).
+Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `keyboard`, `haptics`, `anchor`, `forward`, `settings`-wrench, `approve`, `copied`, `menu-more`, `group`, `skip`, `pause-media`) and added all 13 `origin/ui/game-kit` `Glyph` names (`close`, `down`, `back`, `check`, `bolt`, `clock`, `repair`, `next`, `now`, `you`, `keys`, `info`, `empty`).
 
 ### Core First-Page Icons (`icons.ts` — 33)
 
@@ -73,7 +73,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `info` | Developer tooltip | Explain a stat or metric (`kit.tsx`) | Error alert (`alert`), note (`note`) |
 | `empty` | Unlit placeholder glyph | Small inline empty indicator (`kit.tsx`), later step (`now.tsx`), waiting task (`tasks.tsx`) | Full empty vignette (`emptyScene`) |
 
-### Extended Icons (`icons-more.ts` — 81)
+### Extended Icons (`icons-more.ts` — 82)
 
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
@@ -91,6 +91,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `folder` | God's folder | Open or attach files from the God's folder | Generic file (`file`), archive (`archive`) |
 | `mention` | `@` reference | Insert Leader, member, or quest mention | Link (`link`) |
 | `reply` | Inline reply | Reply to a specific message or problem | Navigate back (`back`), undo (`undo`) |
+| `quote` | Cited passage | Cite selected words, and mark a cited passage above the writing box and in a message | Reply to a whole message (`reply`) |
 | `play` | Play media | Play back a recorded voice note | Resume quest (`resume`) |
 | `waveform-stop` | Discard recording | Throw away active voice recording | Hard-stop quest (`stop`), delete saved (`trash`) |
 | `upload` | Upload asset / pushing | Upload logo picture or file, and `pushing` quest state | Deploy prompt (`launch`) |
@@ -143,7 +144,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `rent-cloud` | Cloud rent pool | Rented machines section (`servers.tsx`) | Local server (`server`) |
 | `sleep` | Sleep servers | `Stop and sleep all` rented machines | Dark theme (`theme-dark`), pause (`pause`) |
 | `cost` | Spend readout | Dollar spend or daily limit | Trophy (`trophy`) |
-| `gauge` | Quota / usage dial | Open Quota dialog & account limit meter | Clock / ETA (`clock`), speed relic |
+| `gauge` | Quota / usage dial | Quota | Clock / ETA (`clock`), speed relic |
 | `branch` | Git branch | Folded technical branch detail | Map veins (`map`) |
 | `commit` | Git commit | Individual commit proof link | Quest step (`next`) |
 | `diff` | Code changes | Changed lines/files stat | Add (`plus`) |
@@ -152,7 +153,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `quote`, `keybo
 | `repo` | Git repository | Add repository URL field | Generic file (`file`) |
 | `store` | Data store | Store health/connection notice | Server rack (`server`) |
 | `offline` | Disconnected | No network / offline outbox | Locked auth (`lock`), stopped (`stop`) |
-| `refresh` | Reload / refresh | Reload when new Ichor build is ready, or refresh Quota readings (`quota.tsx`) | Retry quest (`retry`) |
+| `refresh` | Reload / refresh | Reload when new Ichor build is ready | Retry quest (`retry`) |
 | `theme-dark` | Obsidian theme | Switch to dark mode | Sleep machines (`sleep`) |
 | `theme-light` | Paper theme | Switch to light mode | Live quest (`live`) |
 | `effects` | FX strength | `None / Calm / Strong / Wild` selector | Improve (`improve`), live (`live`) |

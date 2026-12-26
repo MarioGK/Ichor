@@ -1,4 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
+import { answers, rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait } from "./rent-money.ts"
@@ -153,6 +154,8 @@ export function heardLoad(id: string, x: { average: number; cores: number; ticks
 var hearsByItself: ((server: string) => boolean) | undefined
 export function setHears(fn: (server: string) => boolean) { hearsByItself = fn }
 /** Servers whose load comes by itself. Set by `hear.ts`, which needs this file. */
+/** An open line that brings no load is not enough: on 26 December a machine stood awake without work, because nobody knew how full it was. */
+const fresh = (s: Server) => !!s.load && Date.now() - s.load.at < 60_000
 export const byItself = { hears: (server: string) => (hearsByItself ? hearsByItself(server) : false) }
 
 const misses = new Map<string, number>()
@@ -161,7 +164,7 @@ export async function watchServers(): Promise<never> {
   for (;;) {
     for (const s of all("server")) {
       // A rented machine that sleeps must not be woken by looking at it.
-      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id) || byItself.hears(s.id)) continue
+      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id) || (byItself.hears(s.id) && fresh(s))) continue
       measuring.add(s.id)
       void measure(s).then(load => {
         const now = get("server", s.id)
@@ -177,12 +180,13 @@ export async function watchServers(): Promise<never> {
   }
 }
 
-/** The agents that a rented machine has. They reach their models through the relay. */
-const RENTED_CAN = new Set(["claudeAgent", "codex", "opencode"])
-export const rentedCan = (model?: string) => !model || RENTED_CAN.has(model.slice(0, model.indexOf("/")))
+export { rentedCan }
 
-/** A rented machine works only for the workspace it was made for, whose code and work lie on it. */
-export const allowed = (p: Project, s: Server) => (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
+/** A server that is kept for the Gods. No other work goes there, also when everything else is full. Which server a God takes is in gods-home.ts. */
+export const forGods = (s: Server) => s.only === "gods"
+
+/** Whether work of this workspace may be there, but for its God. A rented machine works only for the workspace it was made for, whose code and work lie on it. */
+export const allowed = (p: Project, s: Server) => !forGods(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
 
 /** Whether new work of this workspace may go there. A machine with a key that the workspace no longer uses only finishes what it has. */
 export const takes = (p: Project, s: Server) => allowed(p, s) && (!s.rented || s.rented.key === keyNow(p.id).id)
@@ -300,6 +304,8 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (!ask) waiting.delete(p.id)
     return best.s
   }
+  // A rented machine that has just come still asks its models.
+  if (can && !fit.length && model && may.some(s => s.rented && answers(s, model) === undefined)) return { full: "The rented machine still checks whether the model answers there.", cause: "room" }
   if (can && may.length && !fit.length) {
     return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
   }

@@ -1,7 +1,7 @@
 /**
  * SSR checks for the redesigned board, quest card and chat state lines:
  * - every made-up.ts quest renders say()'s now/next/you sentences, StepLine, and at most one main button
- * - all owner actions from the inventory exist in their states (Go, Put it live / Add it to the project,
+ * - all owner actions from the inventory exist in their states (Go, Go live / Add it to the project,
  *   Try again, Resume, Start anyway, model choice + Other models, Change something, Add something,
  *   Pause, Stop, Open the quest, thread links, History, Show older)
  * - no raw q.why outside of a closed Details disclosure; no Way/Party/JudgeRounds on cards
@@ -193,9 +193,9 @@ for (const q of quests) {
   need(!askNoUsual.includes("usually "), "card must not show usual text when usual() is empty")
   need(!askNoUsual.includes("%"), "card must never invent percentages")
 
-  // push?: Put it live (with live), Add it to the project (without live), proof count above What the Judge saw, Change something, Stop
+  // push?: Go live (with live), Add it to the project (without live), proof count above What the Judge saw, Change something, Stop
   const pushLive = renderCard("push_ask")
-  need(pushLive.includes(">Put it live<"), "push? (live): missing Put it live")
+  need(pushLive.includes(">Go live<"), "push? (live): missing Go live")
   need(pushLive.includes('class="card-proof"'), "push?: missing proof count line")
   need(pushLive.includes("What the Angel saw"), "push?: missing What the Angel saw")
   need(pushLive.indexOf('class="card-proof"') < pushLive.indexOf("What the Angel saw"), "push?: proof count must appear above What the Angel saw")
@@ -459,4 +459,39 @@ for (const q of quests) {
     "two-line delivery must preserve both lines verbatim")
 }
 
-console.log(`All board, card & chat checks passed (${quests.length} quests x owner/guest/full/small, grouping, Done fold, StateLine).`)
+// 5. Small quest card (src/web/quest.tsx + src/web/now.tsx): 3 steps (Build, Angel, Live), no empty Leader face, no normal usual range.
+{
+  const smallQ: Quest = {
+    id: "q-small-card",
+    n: 50,
+    project: project.id,
+    title: "Small colour change with a very long title that still wraps cleanly on narrow screens",
+    goal: "Change one button colour.",
+    small: true,
+    wished: NOW - 5 * 60_000,
+    state: "working",
+    round: 1,
+    at: NOW - 4 * 60_000,
+    events: [{ at: NOW - 4 * 60_000, what: "posted" }],
+  }
+  const smallCardHtml = renderToStaticMarkup(createElement(QuestCardView, {
+    q: smallQ,
+    tasks: [],
+    project,
+    usualMap: usualAll,
+    titleOf,
+    owner: true,
+    full: true,
+    tell: noopTell,
+    now: NOW,
+  }))
+  need(smallCardHtml.includes('data-steps="3"'), "small quest card StepLine must render 3 steps")
+  need(smallCardHtml.includes(">Build<") && smallCardHtml.includes(">Angel<") && smallCardHtml.includes(">Live<"), "small quest card missing Build/Angel/Live")
+  need(!smallCardHtml.includes(">Plan<") && !smallCardHtml.includes(">Check<"), "small quest card must omit Plan and Check")
+  need(!smallCardHtml.includes('class="face"'), "small quest card must not render an empty Leader face")
+  need(!smallCardHtml.includes("stepline-usual"), "small quest card must not show normal-quest usual range")
+  need(hasText(smallCardHtml, "A builder is making this small change."), "small quest card missing small now text")
+  need(hasText(smallCardHtml, "Then the Angel looks at it once."), "small quest card missing small next text")
+}
+
+console.log(`All board, card & chat checks passed (${quests.length} quests x owner/guest/full/small, grouping, Done fold, StateLine, small card).`)
