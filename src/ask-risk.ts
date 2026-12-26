@@ -12,12 +12,33 @@ const SECRET_ASK_LATIN_RE = /\b(?:pass[-_ ]?codes?|pin[-_ ]?(?:code|number)s?|(?
 
 const SECRET_ASK_CASE_RE = /\bPATs?\b/
 
-const SECRET_ASK_UNICODE_RE = /(?:^|[^\p{L}\p{N}_])(?:парол[\p{L}]*|уч[её]тн[\p{L}]*\s+данн[\p{L}]*|секретн[\p{L}]*\s+ключ[\p{L}]*|приватн[\p{L}]*\s+ключ[\p{L}]*|api[-_ ]?ключ[\p{L}]*|токен[\p{L}]*\s+доступа|كلمة\s+(?:المرور|السر)|بيانات\s+الاعتماد|مفتاح\s+(?:خاص|سري|api))(?=$|[^\p{L}\p{N}_])|パスワード|暗証番号|認証情報|秘密鍵|シークレットキー|アクセストークン|APIキー|密码|密碼|口令|凭据|憑據|私钥|私鑰|密钥|密鑰|访问令牌|存取權杖|비밀번호|암호|자격\s*증명|비밀\s*키|개인\s*키|액세스\s*토큰|पासवर्ड/iu
+const SECRET_ASK_UNICODE_RE = /(?:^|[^\p{L}\p{N}_])(?:парол[\p{L}]*|уч[её]тн[\p{L}]*\s+данн[\p{L}]*|секретн[\p{L}]*\s+ключ[\p{L}]*|приватн[\p{L}]*\s+ключ[\p{L}]*|api[-_ ]?ключ[\p{L}]*|токен[\p{L}]*\s+доступа|сид[- ]?фраз[\p{L}]*|фраз[\p{L}]*\s+восстановлен[\p{L}]*|код[\p{L}]*\s+(?:из\s+)?аутентификатор[\p{L}]*|كلمة\s+(?:المرور|السر)|بيانات\s+الاعتماد|مفتاح\s+(?:خاص|سري|api))(?=$|[^\p{L}\p{N}_])|パスワード|暗証番号|認証情報|秘密鍵|シークレットキー|アクセストークン|APIキー|シードフレーズ|リカバリーフレーズ|認証アプリ|密码|密碼|口令|凭据|憑據|私钥|私鑰|密钥|密鑰|访问令牌|存取權杖|助记词|助記詞|恢复短语|恢復短語|验证器|비밀번호|암호|자격\s*증명|비밀\s*키|개인\s*키|액세스\s*토큰|시드\s*문구|복구\s*문구|인증\s*앱|पासवर्ड/iu
+
+const RECOVERY_OR_OTP_RE = new RegExp([
+  String.raw`\b(?:(?:wallet|crypto|secret|backup|recovery|mnemonic)\s+){0,2}seed[-_ ]?(?:phrases?|words?)\b`,
+  String.raw`\b(?:(?:secret|wallet|account|backup|master)\s+)?(?:recovery|backup|mnemonic|secret)[-_ ]?(?:phrases?|words?)\b`,
+  String.raw`\b(?:12|15|18|21|24)[- ]?words?\s+(?:(?:secret|wallet|backup|recovery|seed|mnemonic)\s+){0,2}(?:phrases?|seeds?|mnemonics?|words?)\b`,
+  String.raw`\b(?:wallet|crypto|hardware\s+wallet)\s+(?:seeds?|mnemonics?)\b`,
+  String.raw`\b(?:recovery|backup)[-_ ]?keys?\b`,
+  String.raw`\b(?:codes?|numbers?|digits?|tokens?)\s+(?:from|in|on|shown\s+(?:in|by|on)|displayed\s+(?:in|by|on)|generated\s+by|out\s+of)\s+(?:(?:your|my|our|the|an?)\s+)?(?:[\w'.-]+\s+){0,2}(?:(?:authenticator|2fa|mfa|otp|totp|two[- ]?factor)(?:\s+app)?|authy|duo(?:\s+mobile)?|1password|bitwarden)\b`,
+  String.raw`\bcodes?\s+(?:does|is)\s+(?:(?:your|my|our|the|an?)\s+)?(?:[\w'.-]+\s+){0,2}(?:authenticator|2fa|mfa|otp|totp|two[- ]?factor)(?:\s+app)?\s+(?:show|display|give|generate)\b`,
+  String.raw`(?<!\b(?:refactor|fix|edit|update|review|read|debug|move|delete|write|test)\s+(?:the\s+)?)\bauthenticator(?:\s+app)?[-_ ]?codes?\b`,
+  String.raw`\b(?:one[- ]?time|two[- ]?factor)[-_ ]?codes?\b`,
+  String.raw`\b(?:6|8)[- ]?digit\s+(?:(?:verification|security|login|sign[- ]?in|one[- ]?time|2fa|mfa|totp|otp|authenticator)\s+)?codes?\b`,
+  String.raw`\bfrases?\s+(?:semilla|semente|de\s+recupera(?:cion|cao)|mnemo(?:tecnicas?|nicas?)|di\s+recupero|seed)\b`,
+  String.raw`\b(?:palavras?\s+de\s+recupera(?:cao|cion)|palabras?\s+de\s+recuperacion)\b`,
+  String.raw`\bphrases?\s+(?:de\s+recuperation|mnemoniques?|secretes?|seed)\b`,
+  String.raw`\b(?:wiederherstellungs|seed[- ]?)phrasen?\b|\bherstelzin(?:nen)?\b`,
+  String.raw`\bcodigos?\s+(?:d(?:o|a|el|e\s+la|e\s+tu|e\s+su|o\s+seu|a\s+sua)\s+|de\s+)?(?:(?:aplicacion|app|aplicativo)\s+(?:de\s+)?)?(?:autentica(?:dor|cion|cao)|verificacion|verificacao|2fa|mfa|otp|totp)\b`,
+  String.raw`\bcodes?\s+(?:de\s+(?:l['’]?application\s+d['’]?)?authentification|d['’]?authentification|de\s+verification|de\s+l['’]?authentificateur)\b`,
+  String.raw`\b(?:bestatigungs|verifizierungs)[- ]?codes?\b`,
+  String.raw`\bcodic[ei]\s+(?:dell['’]?autenticatore|di\s+verifica|dell['’]?app\s+di\s+autenticazione)\b`,
+].join("|"), "i")
 
 const OTHER_CREDENTIALS = /\b(?:(?:api|signing|encryption|master)[-_ ]?secrets?|signing[-_ ]?cert(?:ificate)?s?|id_rsa|id_ed25519|identifiants?|schlussel)\b|(?:^|[\s/])\.env(?:\.[a-z0-9_-]+)?\b|認証|トークン|ключ|токен/i
 
 // The same asked in everyday English. "Should I write the token …" is about the agent's own work and does not count.
-const CREDENTIAL = String.raw`(?:key|token|secret|password|passcode|pin|pwd|otp|log[- ]?in)s?(?![-/\w]|\s+(?:points?|features?|bindings?|names?|fields?|columns?|values?|differences?|shortcuts?|pages?|screens?|forms?|buttons?|codes?|flows?)\b)`
+const CREDENTIAL = String.raw`(?:key|token|secret|password|passcode|pin|pwd|otp|totp|log[- ]?in)s?(?![-/\w]|\s+(?:points?|features?|bindings?|names?|fields?|columns?|values?|differences?|shortcuts?|pages?|screens?|forms?|buttons?|codes?|flows?)\b)`
 const EVERYDAY_ASKS = [
   String.raw`(?<!\b(?:i|we|it)\s)\b(?:type|write|tell|copy|input|fill\s+in|reply\s+with|respond\s+with|supply|submit|hand\s+over)\s+(?:(?:me|us|in|out|here)\s+){0,2}(?:your|the|my|our)\s+(?:[\w'.-]+\s+){0,3}?${CREDENTIAL}`,
   String.raw`\byour\s+(?:[\w'.-]+\s+){0,2}?${CREDENTIAL}`,
@@ -35,7 +56,9 @@ export function asksForSecret(text: string): boolean {
   return SECRET_ASK_LATIN_RE.test(scrubbed)
     || SECRET_ASK_CASE_RE.test(scrubbed)
     || SECRET_ASK_UNICODE_RE.test(text)
-    || OTHER_CREDENTIALS.test(scrubbed) || EVERYDAY_ASKS.some(re => re.test(scrubbed))
+    || RECOVERY_OR_OTP_RE.test(scrubbed)
+    || OTHER_CREDENTIALS.test(scrubbed)
+    || EVERYDAY_ASKS.some(re => re.test(scrubbed))
 }
 
 function flagged(item: { secret?: boolean; about?: string }): boolean {

@@ -257,6 +257,14 @@ try {
     "Please enter your banking PIN",
     "What is your PIN?",
     "Your PIN?",
+    "Please enter your wallet seed phrase",
+    "What is your 12-word recovery phrase?",
+    "Please enter the code from an authenticator app",
+    "What is the code from your authenticator app?",
+    "What code does your authenticator app show?",
+    "Your authenticator app code?",
+    "Share your 24-word seed phrase",
+    "Enter the 6-digit code from your 2FA app",
   ]
   for (const question of ordinaryCredentials) {
     for (const part of [{ question }, { question: "Choose", choices: [question] }]) {
@@ -295,7 +303,20 @@ try {
   for (const text of ["Tell me the Stripe key", "Copy your Stripe key into this chat", "What do you log in with?", "Send me the verification code from your phone", "What are your login details?"]) {
     need(parseAsk({ ask: [{ question: text }], about: "other" })?.secret, `everyday credential wording: ${text}`)
   }
-  for (const text of ["Should I write the token to a cookie?", "Should I send the token in a header?", "Should the login page use a dark theme?", "Should I refactor the login code?", "Are these your key points?", "What are your key features?"]) {
+  for (const text of [
+    "Should I write the token to a cookie?",
+    "Should I send the token in a header?",
+    "Should the login page use a dark theme?",
+    "Should I refactor the login code?",
+    "Are these your key points?",
+    "What are your key features?",
+    "Should I seed the database with sample rows?",
+    "Which random seed should the test use?",
+    "What should the recovery screen say?",
+    "Should we support an authenticator app?",
+    "Should I write code for an authenticator app?",
+    "Which 6-digit hex code should we use?",
+  ]) {
     need(!asksForSecret(text), `not a request for a credential: ${text}`)
   }
   for (const text of ["Your Stripe Ｋｅｙ?", "Your API k\u200bey?", "ＰＡＳＳＷＯＲＤ?"]) {
@@ -329,6 +350,10 @@ try {
     "¿Cuál es la clave secreta del webhook?",
     "Quelle est la clé API ?",
     "Wie lautet der API-Schlüssel?",
+    "¿Cuál es tu frase semilla?",
+    "Qual é a frase de recuperação da carteira?",
+    "¿Cuál es el código de tu aplicación de autenticación?",
+    "Qual é o código do aplicativo autenticador?",
   ]) {
     need(asksForSecret(qText), `multilingual credential ask must be detected: ${qText}`)
     const pSec = parseAsk({ ask: [{ question: qText, choices: ["a", "b"] }], about: "other" })
@@ -904,7 +929,7 @@ process.exit(1)
         eq(answerQuestion(raw.q.id, id + "-q1", "arbitrary reply", "owner").ok, false, `credentials require settings: ${text}`)
         eq(store.get("quest", raw.q.id)?.questions?.[0]?.answer, undefined, `no credential reply stored: ${text}`)
       }
-      const pinNormal = mkRestricted("q-pin-sidebar", 770, {
+      const pinNormal = mkRestricted("q-pin-sidebar", 790, {
         id: "q-pin-sidebar-q1", n: 1, who: "task", task: 1, thread: "thr-pin-sidebar", server: "alpha", at: now,
         parts: [{ text: "Should I pin the sidebar?", choices: ["Yes", "No"] }], about: "other", kind: "asked", state: "open",
       })

@@ -354,6 +354,9 @@ const credentials = [
   "Please paste your GitHub PAT",
   "What is your account passcode?",
   "Please enter your banking PIN",
+  "Please enter your wallet seed phrase",
+  "What is your 12-word recovery phrase?",
+  "Please enter the code from an authenticator app",
 ]
 const protectedQuestions = [
   ...credentials.flatMap(text => [
