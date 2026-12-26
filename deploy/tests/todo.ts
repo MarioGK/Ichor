@@ -397,7 +397,7 @@ try {
     eq(store.get("message", wReschedGod.id)!.became?.kind, "answer", "keep-with-new-when closes old wake note as answer, not dropped")
   }
 
-  // --- 8. No doubles: normalised text, alike(), numbers/names distinct, ended from same message, TurnDone ---
+  // --- 8. No doubles: normalised text, different wording, numbers/names distinct, ended from same message, TurnDone ---
   {
     const base = T0 + 30 * DAY
     const mDup = god.wish(pOther, { text: "Track several items.", by: owner.id, at: base })
@@ -405,7 +405,7 @@ try {
     todos.applyGodTodos(pOther, [
       { text: "Send the quarterly report to Alice" },
       { text: "send the quarterly report to alice!" }, // exact normalised duplicate -> updates existing
-      { text: "Send quarterly report to Alice" }, // alike -> updates existing
+      { text: "Send quarterly report to Alice" }, // different wording stays separate
       { text: "Send the quarterly report to Bob" }, // different name -> distinct!
       { text: "Check quest 11 logs" },
       { text: "Check quest 12 logs" }, // different number -> distinct!
@@ -414,10 +414,10 @@ try {
       noteOf: () => mDup,
     })
     const open = store.all("todo").filter(t => t.project === pOther.id && t.state === "open" && t.from === mDup.id)
-    eq(open.length, 4, `expected 4 distinct open to-dos, got ${open.length}: ${open.map(t => t.text).join(" | ")}`)
+    eq(open.length, 5, `expected 5 distinct open to-dos, got ${open.length}: ${open.map(t => t.text).join(" | ")}`)
 
     // End one from mDup, then try adding it again from mDup -> must NOT be re-added!
-    const aliceTodo = open.find(t => t.text.includes("Alice"))!
+    const aliceTodo = open.find(t => todos.sameTodo(t.text, "Send the quarterly report to Alice"))!
     store.save("todo", { ...aliceTodo, state: "done", ended: base + 1_000, closed: "Done" })
     todos.applyGodTodos(pOther, [
       { text: "Send the quarterly report to Alice" },
@@ -425,7 +425,7 @@ try {
       notes: [mDup], firstNote: mDup, turnStarted: base + 2_000, inWakeTurn: false, newQuests: [], doneTodos: [], now: base + 2_000, tz: "UTC",
       noteOf: () => mDup,
     })
-    need(!store.all("todo").some(t => t.project === pOther.id && t.state === "open" && t.text.includes("Alice")),
+    need(!store.all("todo").some(t => t.project === pOther.id && t.state === "open" && todos.sameTodo(t.text, "Send the quarterly report to Alice")),
       "ended to-do from same message must not be re-added")
 
     // Multi-step TurnDone dedup: repeating an already-added entry in step 2 does not duplicate or spuriously change.
