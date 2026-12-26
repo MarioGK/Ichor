@@ -15,13 +15,25 @@ const current = () => { try { return readlinkSync(`${root}/current`) } catch { r
 function use(commit: string) { rmSync(`${root}/next`, { force: true }); symlinkSync(commit, `${root}/next`); renameSync(`${root}/next`, `${root}/current`) }
 const same = (a: string, b: string) => { try { return readFileSync(a, "utf8") === readFileSync(b, "utf8") } catch { return false } }
 
+/** What runs reads these from no version: tests, texts and tools for people. All else needs a restart. */
+const QUIET = /^(?:docs\/|[^/]+\.md$|deploy\/(?!follow\.ts$|boot\.sh$|Containerfile$|rent\/))/
+/** True when the version that runs and this one differ only in what does not run. */
+async function quiet(from: string, to: string) {
+  const files = async (c: string) => new Map((await $`git -C ${root}/${c} ls-tree -r HEAD`.quiet().text()).split("\n").filter(Boolean).map(l => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t"))] as const))
+  try {
+    const [a, b] = [await files(from), await files(to)]
+    return a.size > 0 && b.size > 0 && [...new Set([...a.keys(), ...b.keys()])].every(f => a.get(f) === b.get(f) || QUIET.test(f))
+  } catch { return false }
+}
+/** The folder that the running Ichor was started from. It stays while it runs, also when a quiet version came after it. */
+let from = ""
 let app: Bun.Subprocess | undefined, runs = "", ending = false, startedAt = 0, quick = 0
 /** A power cut right after a version was written leaves its files empty, and an empty program ends at once and without an error. */
 const whole = (commit: string) => ["src/main.ts", "src/web/index.html", "deploy/follow.ts", "package.json"].every(f => { try { return statSync(`${root}/${commit}/${f}`).size > 0 } catch { return false } })
 /** The newest other version that is whole. */
 const lastGood = (not: string) => readdirSync(root).filter(d => commitLike.test(d) && d !== not && whole(d)).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs)[0]
 function start(commit: string) {
-  runs = commit
+  runs = from = commit
   startedAt = Date.now()
   app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${root}/${commit}`, env: { ...process.env, ICHOR_VERSION: commit }, stdout: "inherit", stderr: "inherit" })
 }
@@ -101,10 +113,14 @@ for (;; await Bun.sleep(200)) {
     const began = Date.now(), before = runs
     try {
       await get(commit)
-      if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new NoStart(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
+      if (app?.exitCode === null && from && await quiet(from, commit)) {
+        // Ichor says this version from now on, and goes on without a pause.
+        writeFileSync(`${root}/same.new`, `${from} ${commit}`); renameSync(`${root}/same.new`, `${root}/same`)
+        runs = commit
+      } else if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new NoStart(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
       use(commit)
       say(`${commit.slice(0, 9)} is live after ${((Date.now() - began) / 1000).toFixed(1)} s`)
-      for (const old of readdirSync(root).filter(d => commitLike.test(d) && d !== commit).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs).slice(4)) rmSync(`${root}/${old}`, { recursive: true, force: true })
+      for (const old of readdirSync(root).filter(d => commitLike.test(d) && d !== commit && d !== from).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs).slice(4)) rmSync(`${root}/${old}`, { recursive: true, force: true })
       // A new follower takes over. The one that calls it starts it from the live version.
       if (!same(me, `${root}/${commit}/deploy/follow.ts`) && process.env.ICHOR_RELEASES) { await stop(); process.exit(0) }
     } catch (e) {

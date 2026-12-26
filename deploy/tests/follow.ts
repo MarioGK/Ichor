@@ -10,7 +10,7 @@ const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 const git = async (...a: string[]) => (await $`git ${a}`.cwd(repo).quiet().text()).trim()
 /** A tiny Ichor: it answers with its version, or ends at once. */
 const version = async (n: number, ends = false) => {
-  writeFileSync(join(repo, "src/main.ts"), ends ? "process.exit(0)\n" : `Bun.serve({ port: Number(process.env.ICHOR_PORT), fetch: () => Response.json({ version: process.env.ICHOR_VERSION, n: ${n} }) })\n`)
+  writeFileSync(join(repo, "src/main.ts"), ends ? "process.exit(0)\n" : `Bun.serve({ port: Number(process.env.ICHOR_PORT), fetch: () => Response.json({ version: process.env.ICHOR_VERSION, n: ${n}, pid: process.pid }) })\n`)
   await git("add", "-A"); await git("commit", "-qm", `v${n}`)
   return git("rev-parse", "HEAD")
 }
@@ -33,7 +33,17 @@ let code = 0
 try {
   const one = await version(1); run(); await answers(one, "The first version is not live.")
   const two = await version(2); await answers(two, "The second version is not live.")
+  // Only a test changed: the same Ichor runs on and says the new version. The next real one starts it again.
+  const pid = async () => (await fetch(`http://127.0.0.1:${port}/health`).then(r => r.json() as Promise<{ pid: number }>)).pid, before = await pid()
+  await $`mkdir -p ${repo}/deploy/tests`; writeFileSync(join(repo, "deploy/tests/x.ts"), "1\n"); await git("add", "-A"); await git("commit", "-qm", "a test")
+  const same = await git("rev-parse", "HEAD")
+  for (const end = Date.now() + 20_000; !marked(same) && Date.now() < end; await Bun.sleep(100));
+  need(marked(same) && await pid() === before && readFileSync(join(root, "same"), "utf8") === `${two} ${same}`, "A version that changes only a test must not start Ichor again.")
+  await git("reset", "-q", "--hard", two)
+  for (const end = Date.now() + 20_000; !marked(two) && Date.now() < end; await Bun.sleep(100));
+  need(marked(two) && await pid() === before, "Nor does the way back.")
   await end()
+  rmSync(join(root, same), { recursive: true, force: true })
   // The power goes: every file of the newest version is empty, and GitHub cannot be reached yet.
   for (const f of ["src/main.ts", "package.json", "src/web/index.html", "deploy/follow.ts"]) truncateSync(join(root, two, f), 0)
   await $`mv ${repo} ${repo}.away`; run(); await answers(one, "After a power cut the last good version must run.")

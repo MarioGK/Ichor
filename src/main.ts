@@ -1,4 +1,5 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
+import { readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
@@ -59,6 +60,11 @@ import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./typ
 import { view as viewMedia } from "./view.ts"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
+/** The version that is live. It is newer than what was started when only tests or texts changed: then `deploy/follow.ts` does not start Ichor again. */
+const liveNow = () => {
+  if (!process.env.ICHOR_RELEASES) return version
+  try { const [from, to] = readFileSync(`${process.env.ICHOR_RELEASES}/same`, "utf8").trim().split(" "); return from === version && to ? to : version } catch { return version }
+}
 const dev = !!process.env.ICHOR_DEV
 const devHtmlPath = "./web/index.html"
 const devHtml = dev ? (await import(devHtmlPath)).default : undefined
@@ -595,7 +601,7 @@ const stateOf = (p?: Project) => {
     }
   })
   return {
-    version,
+    version: liveNow(),
     projects,
     quests,
     servers: all("server").map(s => ({ ...s, working: running(s.id).length })),
@@ -695,7 +701,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   // The session with which Ichor tries its own page can only look, whatever is asked for.
   if (!reads && session(r)?.trying) return wrong(403, "This session can only look.")
   const [, first = "", rest = "", more, extra] = path.split("/")
-  if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
+  if (path === "/health") return ready && !stopping ? Response.json({ version: liveNow(), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
   if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
   const pdf = reads ? servePdfjs(path) : undefined

@@ -71,7 +71,7 @@ export const shopOpen = (s: Server) => open(s) && shopFits(s)
 export const shopSpare = (p: Project) => may(p).some(s => s.rented && shopOpen(s))
 
 /** When Ichor began, and how long a job waits for the server where it ran before that. */
-export const fresh = { from: Date.now(), ms: 40_000 }
+export const began = { from: Date.now(), ms: 40_000 }
 /**
  * Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. `where` asks for an own
  * server only, or for a rented one only: there nothing else runs, so a long check is quick and nothing fails for want of time.
@@ -81,7 +81,7 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
   const free = shopServers(p).filter(s => open(s) && !(own && s.rented) && !(where === "rented" && !s.rented))
   // After a restart of Ichor its commands still run on the server where they began. There they are waited for, elsewhere they would begin again.
   // What fills a rented machine then is this very test, so it is never too full for it.
-  const early = Date.now() - fresh.from < fresh.ms
+  const early = Date.now() - began.from < began.ms
   const before = free.find(s => s.id === again) ?? (early && again ? shopServers(p).find(s => s.id === again && s.rented && !s.rented.drain) : undefined)
   // In the first seconds the servers are not measured yet, and the first one that was took every test: each release moved them all, and those
   // of four quests began anew eleven times within an hour (25 December 2026).
