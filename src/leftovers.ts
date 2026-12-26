@@ -15,7 +15,9 @@ export const isLeftover = (q: Named) => OURS.test(q.title)
 /** What these leave over becomes no quest by itself. */
 export const makesNone = (q: Named) => isLeftover(q) || REPAIR.test(q.title)
 
-const open = (q: Pick<Quest, "findings">) => (q.findings ?? []).filter(f => f.weight === "later" && f.open)
+/** Begins what only shows once people use it, or on real days. It stands on the page of the quest, and no other quest can do anything about it. */
+export const AFTER_LIVE = "After live:"
+const open = (q: Pick<Quest, "findings">) => (q.findings ?? []).filter(f => f.weight === "later" && f.open && !f.text.startsWith(AFTER_LIVE))
 
 type Source = Pick<Quest, "n" | "title" | "state" | "at" | "ended" | "findings" | "laterQuest">
 /** The quests of one workspace whose leftovers become the next quest now, or none. */
