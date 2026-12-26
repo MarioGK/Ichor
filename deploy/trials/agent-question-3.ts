@@ -366,8 +366,11 @@ throw new Error("Quest did not deliver after ASK_TOOL crash: " + JSON.stringify(
       }),
       builder: async t => {
         if (t.title.includes("Companion task")) {
-          t.write("companion.txt", "ok\n")
-          t.ship("Write companion.txt")
+          // Quest words can reach this builder before its first result is read.
+          if (t.turn === 1) {
+            t.write("companion.txt", "ok\n")
+            t.ship("Write companion.txt")
+          }
           return json({ done: true, summary: "Wrote companion.txt", checks: [{ what: "cat", passed: true, saw: "ok" }] })
         }
         recordHits(t.message)
@@ -436,6 +439,7 @@ throw new Error("Quest did not deliver after ASK_TOOL crash: " + JSON.stringify(
     need(JSON.stringify(seenOrder) === JSON.stringify(expectedOrder),
       `Every word added during ASK_TOOL/answer/sendBack must arrive once in order.\nExpected: ${JSON.stringify(expectedOrder)}\nGot:      ${JSON.stringify(seenOrder)}`)
     need(c.mainFile(p, "midsend.txt") === "final\n", `Expected final content, got: ${JSON.stringify(c.mainFile(p, "midsend.txt"))}`)
+    need(c.mainFile(p, "companion.txt") === "ok\n", "Companion work must land unchanged on main.")
     need(c.tasks(done.id).find(t => t.n === 1)?.tries === 1 && c.tasks(done.id).find(t => t.role === "repair")?.tries === 1,
       `Expected tries=1 on task 1 and repair task, got ${JSON.stringify(c.tasks(done.id).map(t => ({ n: t.n, role: t.role, tries: t.tries })))}`)
   })
