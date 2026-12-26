@@ -4537,8 +4537,16 @@ function leaveOver(q: Kept, left: string[]) {
 
 /** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
 function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
+  // The newest state, so that the words and the count of the words before the cut belong together.
+  const from = fresh(q) ?? q
+  // The rest of a part stays in its campaign: it must not be cut a second time, and the words of the whole wish stay marked as such.
+  const campaign = from.campaign
+    ? { ...from.campaign, order: nextOrder(all("quest").filter(o => o.project === p.id), from.campaign.id) }
+    : undefined
   const made = post(p, {
-    title: `Rest of quest ${q.n}: ${q.title}`, hero: q.hero, words: q.words, media: q.media, by: q.by,
+    title: `Rest of quest ${q.n}: ${q.title}`, hero: q.hero, words: from.words, media: from.media, by: q.by,
+    ...(campaign && { campaign }),
+    ...(from.part && { part: from.part }),
     goal: `The rest of quest ${q.n}, which goes live first with: ${done.join("; ")}.\n\nLeft of the wish:\n${left.map(l => `- ${l}`).join("\n")}\n\nThe whole wish, to understand it (what quest ${q.n} did is no part of this one):\n${q.goal}`.slice(0, 8_000),
   })
   const now = get("quest", made.id) as Kept | undefined
