@@ -4,6 +4,7 @@ import { where } from "../where.ts"
 import { placeWords, type City } from "./cities.ts"
 import { cityPath, type CityCard } from "./city-model.ts"
 import { CityDisclosure, toggleWaits, waitingSource } from "./city-disclosure.tsx"
+import { dependencyReturn, focusDependency, rememberDependency, type CityPosition } from "./city-return.ts"
 import { CityWaitLines } from "./city-wait-lines.tsx"
 import waitCss from "./city-disclosure.css" with { type: "text" }
 import { angelCopy } from "./model.ts"
@@ -22,6 +23,7 @@ type ContentProps = CityProps & {
   deliveredOpen: boolean
   onToggleDelivered: () => void
   scrollRef?: RefObject<HTMLDivElement | null>
+  onDependency?: (source: string) => void
   onVisitQuest?: (id: string) => void
   openId?: string
   onToggleWaits?: (id: string) => void
@@ -29,9 +31,9 @@ type ContentProps = CityProps & {
 
 const labels = { you: "Needs you", run: "Running", wait: "Waiting", done: "Delivered" }
 
-type ListProps = Pick<ContentProps, "cards" | "marked" | "onVisitQuest" | "openId" | "onToggleWaits" | "scrollRef">
+type ListProps = Pick<ContentProps, "cards" | "marked" | "onDependency" | "onVisitQuest" | "openId" | "onToggleWaits" | "scrollRef">
 
-function QuestList({ cards, marked, onVisitQuest, openId, onToggleWaits, scrollRef }: ListProps) {
+function QuestList({ cards, marked, onDependency, onVisitQuest, openId, onToggleWaits, scrollRef }: ListProps) {
   const first = cards[0]
   if (!first) return null
   return <ul className="atlas-city-list" role="list" aria-label={labels[first.group]}>
@@ -56,7 +58,8 @@ function QuestList({ cards, marked, onVisitQuest, openId, onToggleWaits, scrollR
           expanded={openId === quest.id} onToggle={() => onToggleWaits?.(quest.id)}
           onLocal={id => {
             // The router does not remount an address that is already marked.
-            if (marked === id && scrollRef?.current) revealMarked(scrollRef.current)
+            if (marked !== id) onDependency?.(quest.id)
+            else if (scrollRef?.current) revealMarked(scrollRef.current)
           }} />}
       </li>
     })}
@@ -70,12 +73,12 @@ export function waitLinesFor(cards: readonly CityCard[], id?: string) {
 }
 
 export function CityContent({
-  projectId, city, cards, marked, hidden, deliveredOpen, onToggleDelivered, scrollRef, onVisitQuest,
+  projectId, city, cards, marked, hidden, deliveredOpen, onToggleDelivered, scrollRef, onDependency, onVisitQuest,
   openId, onToggleWaits,
 }: ContentProps) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const lines = city && waitLinesFor(cards, openId)
-  const listProps = { marked, onVisitQuest, openId, onToggleWaits, scrollRef }
+  const listProps = { marked, onDependency, onVisitQuest, openId, onToggleWaits, scrollRef }
   const groups: Record<CityCard["group"], CityCard[]> = { you: [], run: [], wait: [], done: [] }
   for (const card of cards) groups[card.group].push(card)
 
@@ -115,15 +118,8 @@ function revealMarked(list: HTMLElement) {
   target.focus({ preventScroll: true })
 }
 
-// Only a trip through a quest may resume a visit. Leaving for the world ends it.
-type Visit = {
-  path: string
-  questPrefix: string
-  top: number
-  open: boolean
-  openId?: string
-  anchor?: { id: string; offset: number }
-}
+// Ordinary quest trips keep their existing in-memory visit.
+type Visit = CityPosition & { questPrefix: string }
 let returning: Visit | undefined
 
 function forgetOnExit() {
@@ -137,9 +133,13 @@ function CityVisit(props: CityProps & { path: string }) {
   const { path, cards, marked } = props
   const questPrefix = `w/${props.projectId}/quest/`
   const scroll = useRef<HTMLDivElement>(null)
-  const [resume] = useState(() => returning?.path === path ? returning : undefined)
-  const [open, setOpen] = useState(() => resume?.open
-    ?? cards.some(card => card.quest.id === marked && card.group === "done"))
+  const [dependency] = useState(() => dependencyReturn(props.projectId, path))
+  const [resume] = useState(() => dependency ?? (returning?.path === path ? returning : undefined))
+  const [open, setOpen] = useState(() => {
+    // The source itself may have been delivered during the trip.
+    if (dependency && cards.some(card => card.quest.id === dependency.source && card.group === "done")) return true
+    return resume?.open ?? cards.some(card => card.quest.id === marked && card.group === "done")
+  })
   const [selected, setSelected] = useState(resume?.openId)
   const openId = waitingSource(cards, selected)?.quest.id
   const disclosure = useRef({ open, openId })
@@ -155,11 +155,15 @@ function CityVisit(props: CityProps & { path: string }) {
     if (list && card) return card.getBoundingClientRect().top - list.getBoundingClientRect().top
   }
 
+  function position(id?: string): CityPosition {
+    const offset = id && offsetOf(id)
+    return { path, top: scroll.current?.scrollTop ?? 0, ...disclosure.current,
+      anchor: id && typeof offset === "number" ? { id, offset } : undefined }
+  }
+
   function save(id = visited.current) {
     visited.current = id
-    const offset = id && offsetOf(id)
-    returning = { path, questPrefix, top: scroll.current?.scrollTop ?? 0, ...disclosure.current,
-      anchor: id && typeof offset === "number" ? { id, offset } : undefined }
+    returning = { ...position(id), questPrefix }
     window.addEventListener("hashchange", forgetOnExit)
   }
 
@@ -175,6 +179,7 @@ function CityVisit(props: CityProps & { path: string }) {
         const offset = offsetOf(resume.anchor.id)
         if (offset !== undefined) list.scrollTop += offset - resume.anchor.offset
       }
+      if (dependency) focusDependency(list, dependency.source)
     } else if (marked) revealMarked(list)
     return () => {
       if (where().startsWith(questPrefix)) save()
@@ -182,6 +187,7 @@ function CityVisit(props: CityProps & { path: string }) {
   }, [path])
 
   return <CityContent {...props} scrollRef={scroll} onVisitQuest={save}
+    onDependency={source => rememberDependency({ ...position(source), projectId: props.projectId, source })}
     openId={openId} onToggleWaits={id => setSelected(toggleWaits(openId, id))}
     deliveredOpen={open} onToggleDelivered={() => setOpen(!open)} />
 }
