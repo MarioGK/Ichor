@@ -77,7 +77,7 @@ need(MIN_TASKS === 10, `Expected MIN_TASKS=10, got ${MIN_TASKS}`)
 
 // 2. Positive net savings (`saved`): includes levels grouped into base model and other's own repairs in other.totalMs.
 {
-  // Cheap (10 tasks): firstMs = 3m each; 2 tasks have a 1.5m repair -> sumRepair = 3m -> repairMs = 18_000ms.
+  // Cheap (10 tasks): firstMs = 3m each; 2 tasks have a 1.5m repair -> mean repair time = 18_000ms.
   // Mean cheap first = 180_000ms, mean cheap total = 198_000ms.
   // Levels (:low, :medium, bare) must group under one DeepSeek base model.
   const cheap: EverydaySample[] = [
@@ -87,7 +87,7 @@ need(MIN_TASKS === 10, `Expected MIN_TASKS=10, got ${MIN_TASKS}`)
     { quest: "df-10", model: `${DS_FLASH}:low`, firstMs: 3 * MIN, totalMs: 4.5 * MIN, complete: true },
   ]
   // Other (10 tasks): firstMs = 4m, totalMs = 5m (1m repair on other's side).
-  // Both firstSavingMs and netSavingMs must use other.totalMs (5m = 300_000ms), not other.firstMs.
+  // DeepSeek saves 60s initially and spends 42s less on repairs (18s vs 60s).
   const other = mkBatch("op", `${OPUS}:medium`, Array(10).fill([4 * MIN, 5 * MIN] as const))
 
   const res = compareEveryday([...cheap, ...other])
@@ -96,8 +96,8 @@ need(MIN_TASKS === 10, `Expected MIN_TASKS=10, got ${MIN_TASKS}`)
     other: OPUS,
     cheapCount: 10,
     otherCount: 10,
-    firstSavingMs: 120_000,
-    repairMs: 18_000,
+    firstSavingMs: 60_000,
+    repairMs: -42_000,
     netSavingMs: 102_000,
     verdict: "saved",
   }], "Positive net savings with levels and other repairs")

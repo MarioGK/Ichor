@@ -16,6 +16,7 @@ export type SavingComparison = {
   cheapCount: number
   otherCount: number
   firstSavingMs: number
+  /** Extra repair and handoff time per task for DeepSeek. Negative means less time. */
   repairMs: number
   netSavingMs: number
   verdict: SavingVerdict
@@ -142,12 +143,13 @@ export function compareEveryday(samples: readonly EverydaySample[]): SavingCompa
 
   const out: SavingComparison[] = []
   for (const [cheap, cb] of cheapBuckets) {
-    const repairMs = cleanZero(cb.sumRepairMs / cb.count)
     for (const [other, ob] of otherBuckets) {
       // Subtract on a common denominator so equal fractional milliseconds cancel before division.
-      const saving = (sum: number) => cleanZero((ob.sumTotalMs * cb.count - sum * ob.count) / (cb.count * ob.count))
-      const firstSavingMs = saving(cb.sumFirstMs)
-      const netSavingMs = saving(cb.sumTotalMs)
+      const saving = (field: "sumFirstMs" | "sumRepairMs" | "sumTotalMs") =>
+        (ob[field] * cb.count - cb[field] * ob.count) / (cb.count * ob.count)
+      const firstSavingMs = cleanZero(saving("sumFirstMs"))
+      const repairMs = cleanZero(-saving("sumRepairMs"))
+      const netSavingMs = cleanZero(saving("sumTotalMs"))
       const verdict = classify(cb.count, ob.count, firstSavingMs, netSavingMs)
       out.push({
         cheap,

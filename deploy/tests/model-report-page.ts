@@ -51,6 +51,14 @@ includes(many, "50 recent delivered quests (up to 50)", "50 completed builder an
   "Needed retries 2 of 10 (20%)", "Measured time 1 h 2 min 3 s", "Attempts timed 8 of 11",
   "Finished 10 of 50 (20%)", "Passed first try 6 of 9 Needed retries", "retired/model-29")
 
+// Exercise the actual comparison through the page when only Opus retries.
+const samples = Array.from({ length: 10 }, (_, i) => [
+  { quest: `ds-${i}`, model: "opencode/deepseek-flash", firstMs: 60_000, totalMs: 60_000, complete: true },
+  { quest: `op-${i}`, model: "claudeAgent/claude-opus", firstMs: 120_000, totalMs: 300_000, complete: true },
+]).flat()
+includes(render({ ...full, samples }), "opencode/deepseek-flash (10) vs claudeAgent/claude-opus (10)",
+  "First attempt 1 min faster.", "Repairs and handoffs took 3 min less.", "Saved 4 min per task overall.")
+
 const pair: SavingComparison = { cheap: "Swift", other: "Strong", cheapCount: 12, otherCount: 14,
   firstSavingMs: 45000, repairMs: 15000, netSavingMs: 30000, verdict: "saved" }
 const saved = render(full, [pair])
