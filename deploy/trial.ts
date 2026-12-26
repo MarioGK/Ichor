@@ -1655,7 +1655,10 @@ try {
     c.act(held, "first")
     c.act(q1, "pause")
     quests.tick()
-    need(c.tasks(q1.id)[0]?.state === "running" && c.store.get("quest", q2.id)?.behind?.includes(q1.n), "Pause must keep the running writer's reservation.")
+    // Fake T3 returns the thread ID only after q1Gate opens, so the task is not yet recorded as running.
+    need(c.store.get("quest", q1.id)?.state === "paused", "Q1 must pause while its builder is still writing.")
+    const blocked = c.store.get("quest", q2.id)
+    need(blocked?.first && blocked.behind?.includes(q1.n) && !q2BuilderStarted, "Pause must keep the running writer's reservation.")
     releaseQ1()
     await c.waitUntil("Q2 starts after the paused writer finishes", () => q2BuilderStarted)
     need(c.tasks(q1.id)[0]?.state === "done", "Q2 started before the paused writer finished.")
