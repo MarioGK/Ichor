@@ -669,7 +669,8 @@ try {
     const wakeReply = store.all("message").find(m => m.project === pShared.id && m.id.startsWith(`reply-${wakeMsg.id}-`))!
     need(wakeReply && wakeReply.text.includes("SECRET_WAKE_REPLY"), "wake reply saved")
 
-    // 2) Fill the list to 20 open items and overflow the 21st mentioning @Sam + secret text.
+    // The reply did not fulfill the wake. Only 19 more entries fit.
+    eq(store.get("todo", tdWake.id)?.state, "open", "ordinary wake reply keeps its slot")
     const mFill = god.wish(store.get("project", pShared.id)!, { text: "Track twenty-one items.", by: owner.id, at: base + 3_000 })
     const batch = Array.from({ length: 20 }, (_, i) => ({ text: `Shared owner item #${i + 1}` }))
     batch.push({ text: "@Sam SECRET_OVERFLOW_TODO" })
@@ -679,8 +680,11 @@ try {
       notes: [{ id: mFill.id.slice(-6), became: "answer" }],
       todo: batch,
     }, mkRun(base + 3_000), base + 3_000)
-    const limitMsg = store.all("message").find(m => m.project === pShared.id && m.id.startsWith("todo-limit-"))!
-    need(limitMsg && limitMsg.text.includes("SECRET_OVERFLOW_TODO"), "todo-limit message saved")
+    const notices = store.all("message").filter(m => m.project === pShared.id && m.id.startsWith("todo-limit-"))
+    eq(notices.length, 2, "one private notice per unsaved item")
+    need(notices.every(m => m.todoOnly) && notices.some(m => m.text.includes("Shared owner item #20")), "first overflow stays private")
+    const limitMsg = notices.find(m => m.text.includes("@Sam SECRET_OVERFLOW_TODO"))
+    need(limitMsg, "todo-limit message saved for the member mention")
 
     // Both messages must be blocked by member() and shared.view().
     eq(member.member(gSeen, "message", wakeReply), undefined, "member() must hide wake reply")
