@@ -256,6 +256,16 @@ try {
       ["turn backups on", "turn off backups"],
       ["Turn automatic nightly backups on", "Turn automatic nightly backups off"],
       ["Turn backups on on Friday", "Turn backups off on Friday"],
+      ["Turn off-site backups on", "Turn off-site backups off"],
+      ["Turn off-site backups off", "Turn off-site backups on"],
+      ["Turn on off-site backups", "Turn off off-site backups"],
+      ["Turn on-call alerts on", "Turn on-call alerts off"],
+      ["Check on-site backups", "Check off-site backups"],
+      ["Turn nightly backups on and alerts off", "Turn nightly backups off and alerts on"],
+      ["Turn nightly backups off and alerts on", "Turn nightly backups on and alerts off"],
+      ["Turn alerts off and nightly backups on", "Turn nightly backups off and alerts on"],
+      ["Turn off-site backups on and off-site alerts off", "Turn off-site backups off and off-site alerts on"],
+      ["Switch backups from off to on", "Switch backups from on to off"],
       ["Enable automatic nightly backups", "Disable automatic nightly backups"],
       ["Scale up nightly workers", "Scale down nightly workers"],
       ["Opt in to beta alerts", "Opt out of beta alerts"],
@@ -269,9 +279,14 @@ try {
       ["Turn backups on", "turn backups on!"],
       ["Turn on backups", "Turn backups on"],
       ["Turn off backups", "Turn backups off"],
+      ["Turn off-site backups on", "Turn on off-site backups"],
+      ["Turn off-site backups off", "Turn off off-site backups"],
+      ["Turn nightly backups on and alerts off", "Turn alerts off and nightly backups on"],
+      ["Turn nightly backups on and alerts off", "Turn on nightly backups and turn off alerts"],
       ["Turn on the nightly backups", "Turn nightly backups on"],
       ["Turn off the nightly backups", "Turn nightly backups off"],
       ["Turn off nightly backups on staging", "Turn off nightly backups"],
+      ["On staging turn off nightly backups", "Turn off nightly backups on staging"],
       ["Send the quarterly report to Alice", "send the quarterly report to alice!"],
       ["Send the quarterly report to Alice", "Send quarterly report to Alice"],
       ["Update the onboarding docs", "Update onboarding docs"],
@@ -343,6 +358,72 @@ try {
     const openGodAfter = wsTodos(pGod.id).filter(t => t.state === "open")
     eq(openGodAfter.length, 2, "applyGodTodos deduplicates genuine variant of 'on' without adding a third item")
     check(openGodAfter.some(t => t.text === "Turn off nightly backups"), "applyGodTodos preserves opposite 'off' todo")
+  })
+
+  // --- 5b. Hyphenated compound toggles (off-site) & dual-polarity clauses through real owner orders ---
+  section("hyphenated off-site toggles and dual-polarity clauses preserve distinct IDs and schedules", () => {
+    const pOffSite = mkProject("p-offsite", "OffSiteWs")
+    const tSiteOn = todos.setOwnerTodo({
+      project: pOffSite.id,
+      text: "Turn off-site backups on",
+      when: { at: T0 + 60_000 },
+    }, T0)
+    const tSiteOff = todos.setOwnerTodo({
+      project: pOffSite.id,
+      text: "Turn off-site backups off",
+      when: { at: T0 + 120_000 },
+    }, T0 + 1_000)
+
+    check(tSiteOff.id !== tSiteOn.id, "off-site backups on vs off must create distinct todo IDs")
+    eq(wsTodos(pOffSite.id).filter(t => t.state === "open").length, 2, "both off-site backups on and off remain open")
+    const savedSiteOn = store.get("todo", tSiteOn.id)
+    const savedSiteOff = store.get("todo", tSiteOff.id)
+    eq(savedSiteOn?.text, "Turn off-site backups on", "first off-site todo preserves its original text")
+    eq((savedSiteOn?.when as { at: number } | undefined)?.at, T0 + 60_000, "first off-site todo preserves its 60000 ms schedule")
+    eq(savedSiteOff?.text, "Turn off-site backups off", "second off-site todo stores its own text")
+    eq((savedSiteOff?.when as { at: number } | undefined)?.at, T0 + 120_000, "second off-site todo stores its 120000 ms schedule")
+
+    // Genuine duplicate variant of the 'on' off-site item updates only the 'on' item and leaves 'off' untouched.
+    const tSiteOnUpdated = todos.setOwnerTodo({
+      project: pOffSite.id,
+      text: "Turn on off-site backups",
+      when: { at: T0 + 180_000 },
+    }, T0 + 2_000)
+    eq(tSiteOnUpdated.id, tSiteOn.id, "genuine off-site 'on' variant updates the existing 'on' todo")
+    eq(wsTodos(pOffSite.id).filter(t => t.state === "open").length, 2, "genuine off-site update keeps count at 2")
+    eq((store.get("todo", tSiteOff.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "off-site 'off' schedule untouched by updating 'on'")
+
+    // Dual-polarity swapped clauses preserve distinct IDs and schedules.
+    const pDual = mkProject("p-dual", "DualWs")
+    const tDualA = todos.setOwnerTodo({
+      project: pDual.id,
+      text: "Turn nightly backups on and alerts off",
+      when: { at: T0 + 60_000 },
+    }, T0)
+    const tDualB = todos.setOwnerTodo({
+      project: pDual.id,
+      text: "Turn nightly backups off and alerts on",
+      when: { at: T0 + 120_000 },
+    }, T0 + 1_000)
+
+    check(tDualB.id !== tDualA.id, "swapped dual-polarity clauses must create distinct todo IDs")
+    eq(wsTodos(pDual.id).filter(t => t.state === "open").length, 2, "both swapped dual-polarity todos remain open")
+    const savedDualA = store.get("todo", tDualA.id)
+    const savedDualB = store.get("todo", tDualB.id)
+    eq(savedDualA?.text, "Turn nightly backups on and alerts off", "first dual-polarity todo keeps its text")
+    eq((savedDualA?.when as { at: number } | undefined)?.at, T0 + 60_000, "first dual-polarity todo keeps its 60000 ms schedule")
+    eq(savedDualB?.text, "Turn nightly backups off and alerts on", "second dual-polarity todo keeps its text")
+    eq((savedDualB?.when as { at: number } | undefined)?.at, T0 + 120_000, "second dual-polarity todo keeps its 120000 ms schedule")
+
+    // Reordered genuine duplicate updates only tDualA without touching tDualB.
+    const tDualAReordered = todos.setOwnerTodo({
+      project: pDual.id,
+      text: "Turn alerts off and nightly backups on",
+      when: { at: T0 + 240_000 },
+    }, T0 + 2_000)
+    eq(tDualAReordered.id, tDualA.id, "reordered same-meaning dual-polarity todo updates matching record")
+    eq(wsTodos(pDual.id).filter(t => t.state === "open").length, 2, "reordered dual-polarity update keeps count at 2")
+    eq((store.get("todo", tDualB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite dual-polarity schedule untouched")
   })
 
   // --- 6. Successful nonconflicting controls & open limit ---
