@@ -543,13 +543,15 @@ export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
   const parked = x.parked
     ? `Unfinished work from an earlier try is on ${x.base}; bring in origin/${questBranch} if newer and continue.${x.conflict ? ` (Conflicting commits on origin/${x.conflict} were left out.)` : ""}`
     : undefined
-  const shape = `{"done":true,"small":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
+  const shape = `{"done":true,"small":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[{"run":"bun deploy/tests/label.ts","exit":0,"minutes":2,"before":true,"files":["deploy/tests/label.ts"]}],"shots":[]}`
   return `Small quest ${q.n} in "${p.name}" (fast lane builder). Branch ${x.branch} from ${x.base}.
 
 Quest: ${q.title}
 ${q.goal}
 ${part("Words:", bullets(q.words))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
 Look at the repository, make the change, prove it (run the checks of the repository; for visible changes save <=3 screenshots in $HOME/ichor/shots/ without committing as {"file":"/abs/path.png","what":"shows"}, else shots:[]), commit and push: git push -u origin HEAD:${x.branch} (no other branch).
+For a completed change, put exactly one short, repeatable command in "proof" that demonstrates this particular change. Replace the example with your actual command, expected exit code and time limit in minutes. Ichor runs it in a fresh checkout with dependencies installed and no running server.
+If a regression test can show the old failure, set before:true and list in "files" only the test files Ichor should copy onto the old code. The command must fail there and pass on the change. Otherwise use before:false and files:[].
 Never in the fast lane: deleting any file, changing more than 8 files, package.json, lock files, .env*, CI workflows, container or infrastructure files, or any path about signing in (auth, login, session, oauth, password), access (access, rights, allow, member, invite, permission), keys (secret, key, token, credential), saved data (store, storage, database, schema, migration, sql), money (money, rent, wallet, cost, payment, billing, invoice, checkout, price), deleting (delete, remove, cleanup, purge) or going live (deploy, release; except deploy/tests/ and deploy/{trial,shots,smoke,push,made-up}.ts). In Ichor itself also never its engine and what guards it: src/quests.ts, god.ts, small.ts, prompts.ts, models.ts, main.ts, git.ts, github.ts, github-app.ts, access.ts, rights.ts, allow.ts, member.ts, shared.ts, rent-*.ts, types.ts and the other files directly in src/ that run agents, servers, proofs or going live. Ichor checks the files you really changed.
 If it is not one clear riskless change in one or two places, or would touch any forbidden place, change nothing more and answer done:false, small:false with what you found in summary.
 
@@ -568,11 +570,11 @@ ${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run agai
 Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, the checks of the repository, and one picture in $HOME/ichor/shots/ (never commit) if visible (when the repo has \`bun run phone\` and the change is visible, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots"). No long trial, no wider review.
 If this is not one clear riskless change in one or two places, set "small":false and explain why in "findings" or "evidence".
 Pass only if no "must", all wishes met, checks pass, ready live.
-"asked": 1/wish; "proof": proving IDs ([]). When "there": false, set "was" and "plain".
+Give one "asked" item per wish. In each item's "proof" array, put the IDs from "Proof Ichor ran" that prove that wish. Use ["P1"] only if P1 proves it. Use [] when no evidence applies, including when no proof was supplied. Never invent IDs or cite unrelated checks. When "there": false, set "was" and "plain".
 "findings": "must" only for what is unsafe, broken, fails a check, or missing from what was asked; else "later". "plain": <=90 chars, user's language, no file/function names.
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
 
-${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":[],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[]}`)}`
+${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[]}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:
