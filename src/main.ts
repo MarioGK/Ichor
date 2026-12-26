@@ -211,7 +211,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     const project = opt(x.project, id)
     return { found: { ask, hits: search(me, { project, text: q }) } }
   },
-  quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
+  quest(x, me) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "", me.owner ? undefined : me.id) },
   "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
   async "agent.say"(x) {
     const q = quest(x.quest)
