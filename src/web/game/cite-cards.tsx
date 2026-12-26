@@ -22,7 +22,7 @@ export function CiteGoneBanner({
   onClose,
 }: {
   cite: CiteTarget
-  onClose: () => void
+  onClose?: () => void
 }) {
   return (
     <aside className="cite-gone-banner" role="status" aria-label="Cited passage is gone or has changed">

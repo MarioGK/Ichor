@@ -10,7 +10,17 @@ import { nameFor } from "./filename.tsx"
 import type { IconName } from "./icons.tsx"
 import { parseKind, parseStoredFile, type StoredFile } from "./outbox.ts"
 import { Icon } from "./ui.tsx"
+import { normalizePeaks } from "./voice-message.tsx"
 import "./chip.css"
+
+function audioFields(f?: { seconds?: number; peaks?: number[] }) {
+  const seconds = f?.seconds
+  const peaks = normalizePeaks(f?.peaks)
+  return {
+    ...(typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? { seconds } : {}),
+    ...(peaks ? { peaks } : {}),
+  }
+}
 
 export const MAX_FILES = 10
 export const MAX_BYTES = MOST
@@ -136,9 +146,11 @@ export function serializeTrayFiles(files: AttachFile[]): Array<Record<string, un
         ...(kind ? { kind } : {}),
         ...(odd ? { odd } : {}),
         ...(macros ? { macros: true } : {}),
+        ...audioFields(f),
         ...(f.quiet ? { quiet: f.quiet } : {}),
       })
-    } else if (!f.ready && !f.error && !f.packing) {
+    } else if (!f.ready && !f.error && !f.packing && !f.takeId) {
+      // IndexedDB restores recordings by take ID. Only other files need a placeholder.
       out.push({
         key: f.key,
         name: f.name,
@@ -168,6 +180,7 @@ export function toStoredFiles(files: AttachFile[]): StoredFile[] {
         ...(kind ? { kind } : {}),
         ...(odd ? { odd } : {}),
         ...(macros ? { macros: true } : {}),
+        ...audioFields(f),
       }
     })
 }
@@ -176,7 +189,7 @@ export function toStoredFiles(files: AttachFile[]): StoredFile[] {
 export function fromOutboxFiles(
   mediaIds: string[] | undefined,
   stored: StoredFile[] | undefined,
-  liveMedia: Array<{ id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean }>,
+  liveMedia: Array<{ id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean; seconds?: number; peaks?: number[] }>,
   makeKey: () => string,
 ): AttachFile[] {
   return (mediaIds ?? []).map(id => {
@@ -185,6 +198,7 @@ export function fromOutboxFiles(
     const odd = typeof info?.odd === "string" && info.odd.trim() ? info.odd : undefined
     const macros = info?.macros === true ? true : undefined
     return {
+      ...audioFields(info),
       key: makeKey(),
       id,
       name: info?.name ?? "Attached file",
@@ -226,7 +240,7 @@ export function parseUploadResponse(responseText: string, status: number, curren
   const odd = typeof media?.odd === "string" && media.odd.trim() ? media.odd : undefined
   const macros = media?.macros === true ? true : undefined
   const blocked = svgOrHtmlKind({ name, type, kind })
-  const keepPreview = !blocked && (kind === "picture" || kind === "video")
+  const keepPreview = !blocked && (kind === "picture" || kind === "video" || kind === "sound")
   const revokePreview = Boolean(current?.preview && !keepPreview)
   const heard = typeof r?.text === "string" ? r.text : typeof media?.text === "string" ? media.text : undefined
 
@@ -241,6 +255,11 @@ export function parseUploadResponse(responseText: string, status: number, curren
       kind,
       odd,
       macros,
+      ...audioFields({
+        seconds: typeof media?.seconds === "number" ? media.seconds : current?.seconds,
+        peaks: Array.isArray(media?.peaks) ? media.peaks : current?.peaks,
+      }),
+      voicePending: false,
       ready: true,
       part: 1,
       label: undefined,
