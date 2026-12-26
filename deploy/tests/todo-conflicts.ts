@@ -522,6 +522,18 @@ try {
       "Turn on backups for public servers and turn off backups for private servers",
       "Turn off backups for public servers and turn on backups for private servers",
       "Turn off backups for private servers and turn on backups for public servers"],
+    ["status",
+      "Turn on backups for open accounts and turn off backups for closed accounts",
+      "Turn off backups for open accounts and turn on backups for closed accounts",
+      "Turn off backups for closed accounts and turn on backups for open accounts"],
+    ["owner",
+      "Turn on backups for my account and turn off backups for your account",
+      "Turn off backups for my account and turn on backups for your account",
+      "Turn off backups for your account and turn on backups for my account"],
+    ["intro",
+      "Turn on backups for staging and turn off backups for production",
+      "For staging, turn off backups and for production, turn on backups",
+      "For production, turn off backups and for staging, turn on backups"],
     ["plus",
       "Turn on nightly backups plus turn off alerts",
       "Turn off nightly backups plus turn on alerts",
@@ -553,6 +565,22 @@ try {
       stored(b.id, inverse, 120_000)
     })
   }
+
+  section("introductory qualifier matches on rename and add", () => {
+    const { id: project } = mkProject("p-staging", "Staging")
+    const first = todos.setOwnerTodo({ project, text: "Turn on backups for staging", when: { at: T0 + 60_000 } }, T0)
+    const other = todos.setOwnerTodo({ project, text: "Review invoices" }, T0)
+    const text = "For staging, turn on backups"
+    const before = snap(wsTodos(project))
+    throwsError(() => todos.setOwnerTodo({ id: other.id, text }, T0), "reject duplicate staging rename")
+    deepEq(wsTodos(project), before, "rejected staging rename preserves both items")
+
+    const when = { at: T0 + 120_000 }
+    eq(todos.setOwnerTodo({ project, text, when }, T0).id, first.id, "staging add reuses the original ID")
+    eq(wsTodos(project).length, 2, "no extra staging item")
+    eq(store.get("todo", first.id)?.text, text, "staging wording updated")
+    deepEq(store.get("todo", first.id)?.when, when, "staging schedule updated")
+  })
 
   // --- 6. Successful nonconflicting controls & open limit ---
   section("successful controls (self-edit, closing, distinct reopen, cross-workspace, ended records, open limit)", () => {

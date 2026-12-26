@@ -80,9 +80,9 @@ const OPPOSITE_WORDS: readonly [ReadonlySet<string>, ReadonlySet<string>][] = [
 const HYPHEN_PREFIX_PAIRS: readonly [string, string][] = [["on-", "off-"]]
 const HYPHEN_SUFFIX_PAIRS: readonly [string, string][] = [["-on", "-off"], ["-in", "-out"], ["-up", "-down"]]
 const TOPIC_SKIP = new Set((
-  "a an and are as at be been being but by can could did do does for from had has have he her here him his how i if in into is it its just " +
-  "may me more most my no not of off on only or our out over same she should so some such than that the their them then there these they this " +
-  "those to too under up us very was we were what when where which while who why will with would you your " +
+  "a an and are as at be been being but by can could did do does for from had has have he here him how i if in into is it just " +
+  "may me more most no not of off on only or out over same she should so some such than that the them then there these they this " +
+  "those to too under up us very was we were what when where which while who why will with would you " +
   "turn turned turning switch switched switching flip flipped flipping toggle toggled toggling power powered powering set setting " +
   "keep kept keeping leave left leaving make made making put get got let back all also still always please"
 ).split(" "))
@@ -112,20 +112,32 @@ function clauseTopics(tokens: readonly string[]): Set<string> {
   const out = new Set<string>()
   for (const [i, w] of tokens.entries()) {
     if (TOPIC_SKIP.has(w)) continue
-    // "Public servers" identifies a target, while "make servers public" sets a state.
+    // A state before a noun can identify the target, as in "open accounts".
     if (POLARITY_WORDS.has(w)) {
       const next = tokens[i + 1]
-      if (!/^(public|private|online|offline)$/.test(w) || !next || TOPIC_SKIP.has(next)) continue
+      if (!next || TOPIC_SKIP.has(next)) continue
     }
     out.add(w)
   }
   return out
 }
 
+function commaClauses(part: string): string[][] {
+  const clauses = part.split(",").map(todoTokens).filter(c => c.length > 0)
+  for (let i = clauses.length - 2; i >= 0; i--) {
+    const prefix = clauses[i]!
+    if (!/^(for|at|in|on)$/.test(prefix[0]!)) continue
+    // Attach "For staging," but keep "For staging turn on backups," as its own action.
+    const rest = prefix.slice(1)
+    if (togglePolarity(rest) || phrasalInOutPolarity(rest)) continue
+    clauses.splice(i, 2, prefix.concat(clauses[i + 1]!))
+  }
+  return clauses
+}
+
 function parseTodoClauses(s: string): ParsedClause[] {
-  return s.split(/[,;\n|—–]+|[.!?]+(?:\s+|$)|\s+[/-]\s+|(?:\s+[&+]\s*|\s*[&+]\s+)|\b(?:and|plus|but|while|then|whereas)\b/iu)
-    .map(todoTokens)
-    .filter(c => c.length > 0)
+  return s.split(/[;\n|—–]+|[.!?]+(?:\s+|$)|\s+[/-]\s+|(?:\s+[&+]\s*|\s*[&+]\s+)|\b(?:and|plus|but|while|then|whereas)\b/iu)
+    .flatMap(commaClauses)
     .map(raw => {
       const tokens = effectiveClauseTokens(raw)
       const negated = raw.some(w => /^(?:not|never|cannot)$|n['’]t$/u.test(w))
