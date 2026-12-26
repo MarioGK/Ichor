@@ -730,6 +730,18 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(mAskSaved!.answers![0], "Lantern icon", "apply answer 1 trimmed")
   eq(mAskSaved!.answers![1], "Third option", "apply must skip an overlong choice without clipping it")
 
+  // Variation selectors do not change the visible bare answer. Check the saved reply,
+  // including a bare answer that follows two otherwise usable choices.
+  const plain = wish(p, { text: "Choose a logo", by: ownerUser.id })
+  apply(p, [plain], {
+    reply: "Which logo should we use?", asks: true,
+    answers: ["Lantern icon", "Owl icon", "Yes\uFE0F"],
+    notes: [{ id: plain.id.slice(-6), became: "answer" }],
+  }, run)
+  const saved = all("message").find(m => m.id === `reply-${plain.id}-${run.started}`)
+  need(saved?.asks === true, "the question must still open in chat")
+  eq(saved?.answers, undefined, "a visually bare Yes must suppress every notification button")
+
   const nNoAsk = wish(p, { text: "Status", by: ownerUser.id })
   apply(p, [nNoAsk], {
     reply: "All done. Shall I also tidy CSS?",
