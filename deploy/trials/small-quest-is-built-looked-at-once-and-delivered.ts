@@ -52,7 +52,7 @@ await scenario("small quest is built, looked at once and delivered", async c => 
     },
     judge: t => {
       judgeModels.push(t.model)
-      if (judgeModels.length === 1) return { text: "", error: "usage limit reached (429)", status: "failed" }
+      if (judgeModels.length === 1) return { text: "", error: "Claude usage limit reached (429)", status: "failed" }
       return json({ passed: true, small: true, built: "Updated copy.txt.", look: "", evidence: ["verified"], asked: [{ of: 1, what: "Update copy", there: true, saw: "ok" }], findings: [], shots: [] })
     },
   }))

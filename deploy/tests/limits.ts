@@ -73,19 +73,32 @@ const failed = { state: "failed" as const, text: "HTTP 429 regression test", lin
 need(!limitHit(failed), "A missing error must not turn assistant text into a provider limit.")
 need(!limitHit({ ...failed, why: 'The agent ended with "failed".' }), "A generic failure is not a provider limit.")
 need(!limitHit({ ...failed, lost: true, why: "HTTP 429" }), "A lost server is not a provider limit.")
-need(limitHit({ ...failed, why: "Rate limit exceeded (429)" }), "A provider error must count.")
+need(limitHit({ ...failed, why: "OpenAI rate limit exceeded (429)" }), "A provider error must count.")
 
 // Launch and retry use LIMIT directly. A failed thread carries the error as JSON.
 for (const why of [
+  "git fetch failed: remote: API rate limit exceeded for GitHub",
+  "HTTP 429 Too Many Requests from registry.npmjs.org",
+  "HTTP 429 Too Many Requests", "Rate limit exceeded (429)", "usage limit reached (429)",
   "EFBIG: file size limit exceeded while writing build.log",
   "Disk quota exceeded", "Disk usage limit exceeded", "Process limit reached", "Cannot open build-429.log",
   "Syntax error at index.ts:429:1", "exit code 429", "HTTP 429 regression test failed",
 ]) {
-  need(!LIMIT.test(why), `Local launch or retry error charged to the model: ${why}`)
-  need(!limitHit({ ...failed, why: JSON.stringify({ message: why }) }), `Local turn error charged to the model: ${why}`)
+  for (const error of [why, JSON.stringify({ message: why }), JSON.stringify({ provider: "github", code: 429, message: why })]) {
+    need(!LIMIT.test(`The server alpha started nothing: ${error}`), `Unrelated launch error: ${error}`)
+    need(!LIMIT.test(`The server alpha did not take the message: ${error}`), `Unrelated retry error: ${error}`)
+    need(!limitHit({ ...failed, why: error }), `Unrelated turn error: ${error}`)
+  }
 }
-for (const why of ["Rate limit exceeded (429)", "rate_limit_error", "usage_limit_reached", "You hit your usage limit", "insufficient_quota", "HTTP 429 Too Many Requests", "HTTP 429 monthly spending limit"]) {
-  need(LIMIT.test(why) && limitHit({ ...failed, why }), `Missed provider limit: ${why}`)
+for (const why of [
+  "Claude API rate limit reached. Try again later.", "You hit your usage limit", "OpenAI: HTTP 429 Too Many Requests",
+  JSON.stringify({ providerInstanceId: "codex", code: "usage_limit_reached" }),
+  JSON.stringify({ provider: "anthropic", type: "rate_limit_error" }),
+  JSON.stringify({ provider: "openai", code: "insufficient_quota" }),
+  JSON.stringify("DeepSeek usage limit reached (429)"),
+]) {
+  need(LIMIT.test(`The server alpha started nothing: ${why}`) && LIMIT.test(`The server alpha did not take the message: ${why}`)
+    && limitHit({ ...failed, why }), `Missed provider limit: ${why}`)
 }
 
 // 5. Pictures: a task that needs one as proof can always give it, however many the quest has already.
