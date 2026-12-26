@@ -758,6 +758,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       body: JSON.stringify({
         parts: rawParts,
         ...(t.project ? { project: t.project } : {}),
+        ...(t.questChat ? { questChat: t.questChat } : {}),
       }),
       signal: controller.signal,
     })

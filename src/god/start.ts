@@ -19,6 +19,7 @@ import * as t3 from "../t3.ts"
 import type { Project, Run, RunTold, RunTurn, TurnDone, Went } from "../types.ts"
 import { blockWake, wakeReason, wakeStarted } from "../wake-block.ts"
 import { addLeaving, saveNotesWent, settleNotes } from "./notes.ts"
+import { chatQuest } from "./quest-chat.ts"
 import { buildTurn, formatNote } from "./prompt.ts"
 import { formatTurnDone, mergeTurnDone, readHasCutSkill } from "./saves.ts"
 import {
@@ -115,6 +116,7 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
   for (const [lane, turn] of entries) {
     const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
     if (!allNotes.length || allNotes.some(heldWake)) continue
+    if (allNotes.some(m => m.questChat && (allNotes.length !== 1 || !chatQuest(p.id, m.questChat, m.by)))) continue
     const open = allNotes.filter(m => m.note === "open")
     if ((turn.missed ?? 0) >= MISSES && !open.some(m => m.retrySeq && !m.state && !m.missed)) continue
     if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
@@ -221,6 +223,7 @@ export async function starting(p: Kept, snapshot: Project) {
       const selection = pick(cur, "god", { eligible: model => canRun(GOD_HOME, model) })
       if ("wait" in selection || "wait" in chosen || selection.model !== chosen.model) return false
     }
+    if (first.questChat && !chatQuest(cur.id, first.questChat, first.by)) return false
     if (carriedTurn || !first.todo) return true
     if (cur.models.god !== p.models.god || get("todo", first.todo.id)?.pickup !== dueAtStart?.pickup) return false
     settleNotes(cur)
@@ -236,7 +239,7 @@ export async function starting(p: Kept, snapshot: Project) {
         ? { transcriptFailedAtRetry: cur.retrySeq ?? 0 }
         : { soundUnknown: error.clientRequestId, soundCheck: uncertainTurns.get(error) ?? cur.soundCheck }
       save("message", { ...cur, missed: MISSES, state: "failed", ...failure } as Note)
-      tellChat(missedId(cur), p.id, error.message, { ownerOnly: privateNote(cur), todoOnly: !!cur.todo })
+      tellChat(missedId(cur), p.id, error.message, { ...(cur.questChat && { questChat: cur.questChat }), ownerOnly: privateNote(cur), todoOnly: !!cur.todo })
     }
     if (carriedTurn) setTurn(p, theirs, undefined, undefined, { lane, turn: { ...carriedTurn, missed: MISSES } })
   }
@@ -253,11 +256,17 @@ export async function starting(p: Kept, snapshot: Project) {
     const run = first.soundCheck && await arrived(p, first.soundCheck).catch(() => undefined)
     const latest = project(p.id)
     if (!latest || latest.archived || latest.reading?.length || changed()) return
+    if (first.questChat && !chatQuest(latest.id, first.questChat, first.by)) return
     if (!run) return holdDelivery(new t3.SoundDeliveryUnknown(first.soundUnknown))
     if (!acceptStart()) return
     for (const note of notes) {
       const cur = get("message", note.id) as Note | undefined
       if (cur?.soundUnknown === first.soundUnknown) save("message", { ...cur, state: undefined, missed: undefined, soundUnknown: undefined, soundCheck: undefined } as Note)
+    }
+    // Receipts omit prompt history. Keep the private audience when reading the recovered reply.
+    if (first.questChat) run.told = {
+      questChat: first.questChat, recoveryOnly: true, abilities: [], quests: {}, memory: {},
+      routines: {}, leaders: {}, gods: {}, routing: "", folder: "",
     }
     saveNotesWent(latest, notes, run.went ?? [])
     setTurn(latest, theirs, { ...run, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
@@ -276,8 +285,10 @@ export async function starting(p: Kept, snapshot: Project) {
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   // Omitting a section cannot remove private entries already in a model's history.
-  const scope = todoScope(p, allNotes)
-  const sameAudience = theirs || (old?.told ? previousScope(old.told) === scope : scope === "private")
+  // Quest chat turns have no to-do ability, even for the owner.
+  const scope = first.questChat ? "none" : todoScope(p, allNotes)
+  const sameAudience = old?.told?.questChat === first.questChat
+    && (theirs || (old?.told ? previousScope(old.told) === scope : scope === "private"))
   if (canStay && sameAudience && old.model === chosen.model) {
     const retryKey = sendRetryKey(p.id, theirs, old)
     const priorRetry = godSendRetry.get(retryKey)

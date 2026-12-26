@@ -382,5 +382,23 @@ assert.equal(get("quest", q.id)?.leader?.heard, 5)
 await step()
 assert.equal(turns.length, beforeLost)
 assert.deepEqual(requests, ["voice.wav"])
+// A lost reply in private quest chat must recover in that chat without another send.
+const chat = { by: owner.id, questChat: q.id, media: [raw.id] }
+const opening = wish(current(), { ...chat, text: "Private recording" })
+await start()
+assertDirect("Private recording")
+finish(opening.id)
+const privateNote = wish(current(), { ...chat, text: "Private retry" })
+const beforeRetry = turns.length
+failure = new t3.SoundDeliveryUnknown("lost-chat")
+await start()
+failure = undefined
+assert.equal(get("message", "missed-" + privateNote.id)?.questChat, q.id)
+retry(privateNote.id)
+await start()
+assert.deepEqual(current().reading, [privateNote.id])
+assert.equal(current().god?.told?.questChat, q.id)
+assert.equal(turns.length, beforeRetry)
+assert.deepEqual(requests, ["voice.wav"])
 console.log("Direct audio, original bytes, late confirmation, mapped Leader and guarded answer", { turns: turns.length, additionalSTT: requests.length - 1 })
 process.exit(0)

@@ -64,6 +64,7 @@ function voiceUrl(rec: TakeRecord, n: number, early: boolean, lang?: string): st
   params.set("early", early ? "1" : "0")
   if (lang) params.set("lang", lang)
   if (rec.target.project) params.set("project", rec.target.project)
+  if (rec.target.questChat) params.set("questChat", rec.target.questChat)
   return `/voice?${params.toString()}`
 }
 
