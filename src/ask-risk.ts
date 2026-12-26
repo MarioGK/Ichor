@@ -149,13 +149,17 @@ const UNICODE_BARE_RE = new RegExp(
 function clauseAsksForSecret(raw: string): boolean {
   const trimmed = raw.trim()
   if (!trimmed) return false
-  const scrubbed = foldLatin(trimmed).replace(NON_SECRET_KEY, " ").replace(NON_SECRET_FEATURE, " ").trim()
+  const scrubbed = foldLatin(trimmed)
+    .replace(NON_SECRET_KEY, " ")
+    .replace(CREDENTIAL_POLICY, " ")
+    // A reset link or code carries a token. Keep it visible to the request checks.
+    .replace(/\bpassword[- ]reset[- ](?:tokens?|links?|codes?|urls?)\b/gi, "token")
+    .replace(NON_SECRET_FEATURE, " ").trim()
   if (!scrubbed) return false
-  if (POLICY_OPEN_RE.test(scrubbed)) return false
   if (SUPPLY_ASK_RE.test(scrubbed) || VALUE_ASK_RE.test(scrubbed)) return true
   if (PAT_WORD_RE.test(scrubbed) && PAT_REQUEST_RE.test(scrubbed)) return true
   if (
-    !NON_PROMPT_START.test(scrubbed)
+    !POLICY_OPEN_RE.test(scrubbed) && !NON_PROMPT_START.test(scrubbed)
     && (/[?:]$/.test(scrubbed) || /^[¿¡\s]*(?:your|my)\b/i.test(scrubbed) || /\b(?:please|here)\b/i.test(scrubbed))
     && ELLIPTICAL_ASK_RE.test(scrubbed)
   ) return true
@@ -168,7 +172,7 @@ export function asksForSecret(text: string): boolean {
   if (!text) return false
   // Normalize only the classification input. Keep the displayed question intact.
   const normalized = text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "")
-  for (const clause of normalized.split(/(?<=[.?!？。\n])\s+/)) {
+  for (const clause of normalized.split(/(?<=[.?!？。])\s+|[;\n]+/)) {
     if (clauseAsksForSecret(clause)) return true
   }
   return false
