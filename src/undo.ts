@@ -4,8 +4,9 @@ import type { Project, UndoFound } from "./types.ts"
 import { undoTouches, type UndoFile } from "./undo-data.ts"
 
 export type UndoQuest = { n: number; title: string; base?: string; tip?: string; commit?: string }
+export type UndoRange = { base: string; tip: string }
 /** taken: it was taken back since then; it is handed over only so that its commits are known, is never named and covers no file. */
-export type UndoLater = UndoQuest & { builds?: boolean; taken?: boolean }
+export type UndoLater = UndoQuest & { earlier?: UndoRange[]; builds?: boolean; taken?: boolean }
 export type UndoLook = { wait: string } | { taken: string } | { found: UndoFound; from?: string; tip?: string }
 
 const NEWER = 5
@@ -19,6 +20,13 @@ const OUTSIDE = "A change made outside of a quest"
 const rev = (x: string | undefined) => {
   const s = x?.trim() ?? ""
   return /^[0-9a-f]{7,64}$/i.test(s) ? s : ""
+}
+
+/** Keep only complete ranges. A tip alone could include unrelated work on main. */
+export function rememberRange(q: UndoLater): UndoRange[] | undefined {
+  const base = rev(q.base), tip = rev(q.tip)
+  if (!base || !tip || base === tip || q.earlier?.some(r => r.base === base && r.tip === tip)) return q.earlier
+  return [...(q.earlier ?? []), { base, tip }]
 }
 
 // Only Git's object names and numbers come in; only object names, numbers, words and base64 go out, so that
@@ -93,7 +101,8 @@ while read -r i base tip gone; do
     if [ -n "\${mine["$f"]:-}" ]; then covered["$f"]=1; shared=1; fi
   done < "$tmp/later"
   if [ -n "$shared" ]; then echo "@later $i"; fi
-done <<< "$LATER"
+done <<< "$LATER
+$EARLIER"
 
 # A file of no later quest must be as it went live. In a shared one, every commit since must be a known one.
 outside=
@@ -164,11 +173,18 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     .filter(x => x.base && x.tip)
     .slice(-COMPARED)
 
+  // Keep a separate bounded value so repairs never displace a current file comparison.
+  const earlier = later.flatMap(x => x.earlier ?? [])
+    .map(x => ({ base: rev(x.base), tip: rev(x.tip) }))
+    .filter(x => x.base && x.tip)
+    .slice(-COMPARED)
+
   const g = await git(p, LOOK, {
     BASE: base,
     TIP: tip,
     COMMIT: commit,
     LATER: compared.map(x => `${x.i} ${x.base} ${x.tip} ${x.taken}`).join("\n"),
+    EARLIER: earlier.map(x => `0 ${x.base} ${x.tip} 1`).join("\n"),
     MAX_FILES: `${FILES}`,
     MAX_FILE: `${FILE_BYTES}`,
     MAX_ALL: `${ALL_BYTES}`,
