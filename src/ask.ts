@@ -3,12 +3,14 @@
  * crash-safe chat messages, storing answers, and closing questions.
  */
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
+import { automaticAnswer, ensureRepeatMessages, ownerAnswer, sameRecording } from "./answer-repeat.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
-import { all, get, save } from "./store.ts"
+import { all, get, save, saveQuiet } from "./store.ts"
 import type { Happened, Message, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, Run, Task } from "./types.ts"
 
+export { ensureRepeatMessages, markQuestionSent, reconcileRepeat } from "./answer-repeat.ts"
 export { formatAnswerForAgent } from "./answer-text.ts"
 export { asksForSecret, secretQuestion, SECRET_CHOICES, SECRET_NOTICE, shownQuestions, waitsForOwner, whoLabel }
 
@@ -401,10 +403,12 @@ export function recordQuestion(
     secret?: boolean
     atRunCount?: number
     atTextHash?: string
+    repeatEligible?: boolean
   },
 ): { quest: Quest; question: KeptQuestion; created: boolean } {
   const cur = get("quest", q.id) ?? q
   const existing = openQuestionForThread(cur, x.run.thread)
+    ?? cur.questions?.find(item => sameRecording(item, x))
   if (existing) {
     ensureQuestionMessage(cur, existing)
     return { quest: cur, question: existing, created: false }
@@ -412,7 +416,7 @@ export function recordQuestion(
   const now = Date.now()
   const n = 1 + Math.max(0, ...(cur.questions ?? []).map(item => item.n))
   const secret = secretQuestion(x)
-  const parts = secret ? settingsParts(x.parts) : x.parts
+  const parts = secret ? settingsParts(x.parts) : structuredClone(x.parts)
   const about: QuestionAbout = secret ? "keys" : x.about
   const question: KeptQuestion = {
     id: `${cur.id}-q${n}`,
@@ -436,9 +440,19 @@ export function recordQuestion(
     ...(x.task !== undefined && { n: x.task }),
     why: x.parts[0]?.text,
   }, now)
-  const saved = save("quest", { ...cur, questions: [...(cur.questions ?? []), question], events })
-  ensureQuestionMessage(saved, question, now)
-  return { quest: saved, question, created: true }
+  const pending = { ...cur, questions: [...(cur.questions ?? []), question], events }
+  const repeat = x.repeatEligible === true && get("quest", cur.id) === cur
+    ? automaticAnswer(saveQuiet("quest", pending), question, x.run) : undefined
+  if (!repeat) {
+    const saved = save("quest", pending)
+    ensureQuestionMessage(saved, question, now)
+    return { quest: saved, question, created: true }
+  }
+  const answered = appendEvent(pending, { what: "answered", who: x.who, n: x.task, why: repeat.answer }, now)
+  const saved = save("quest", { ...pending, questions: [...(cur.questions ?? []), repeat], events: answered })
+  ensureRepeatMessages(saved)
+  onAnswerHook?.(cur.id, question.id)
+  return { quest: saved, question: repeat, created: true }
 }
 
 const normChoice = (s: string) => s.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ").toLowerCase()
@@ -484,6 +498,7 @@ export function answerQuestion(
   text: string,
   by: "owner" | "god",
   _why?: string,
+  noteId?: string,
 ): { ok: boolean; why?: string } {
   if (by !== "owner") return { ok: false, why: "Only the owner can answer this question." }
   const q = get("quest", questId)
@@ -500,7 +515,7 @@ export function answerQuestion(
     }
     return { ok: false, why: q.state === "delivered" ? "This quest is already delivered." : "This quest was stopped." }
   }
-  if (question.state === "answered") return { ok: false, why: "This question was already answered." }
+  if (question.state === "answered" && !(question.by === "god" && question.repeat)) return { ok: false, why: "This question was already answered." }
   if (question.state === "closed") {
     return { ok: false, why: question.why ? `This question is already closed (${question.why}).` : "This question is already closed." }
   }
@@ -509,13 +524,8 @@ export function answerQuestion(
   if (!allowed.ok) return { ok: false, why: allowed.why }
 
   const now = Date.now()
-  const updated: KeptQuestion = {
-    ...question,
-    state: "answered",
-    answer: allowed.text,
-    by,
-    ended: now,
-  }
+  const updated = ownerAnswer(q, question, allowed.text, now, noteId)
+  if (!updated) return { ok: false, why: "Only the owner can answer this question." }
   const nextQuestions = list.map((x, i) => (i === idx ? updated : x))
   const events = appendEvent(q, {
     what: "answered",
@@ -553,19 +563,6 @@ export function closeQuestions(quest: Quest | string, why: string, filter?: (q: 
   })
   if (changed) save("quest", { ...cur, questions: next })
   return closed
-}
-
-/** Marks an answered question as sent. */
-export function markQuestionSent(questId: string, questionId: string) {
-  const cur = get("quest", questId)
-  if (!cur?.questions?.length) return
-  let changed = false
-  const next = (cur.questions as KeptQuestion[]).map(q => {
-    if (q.id !== questionId || q.sent) return q
-    changed = true
-    return { ...q, sent: true }
-  })
-  if (changed) save("quest", { ...cur, questions: next })
 }
 
 /** True when a quest currently has open questions and no other active or ready work left. */
