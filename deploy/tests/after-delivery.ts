@@ -27,7 +27,7 @@ const { afterTick, afterTiming, landed } = await import("../../src/engine/land.t
 const { cutScope } = await import("../../src/proof-scope.ts")
 const { collectQuestProofs, startFirst, mergeQuestProofs } = await import("../../src/proving.ts")
 const { takeShop, shopJobs } = await import("../../src/shop.ts")
-const { REPAIR_TITLE } = await import("../../src/after.ts")
+
 const test = "bun test", phone = "bun run phone", proxy = "bun deploy/voice-proxy.ts", live = "bun deploy/voice-live.ts"
 const first = "a".repeat(40), second = "b".repeat(40), tree = "c".repeat(40)
 const project = (id: string) => get("project", id)!
@@ -35,7 +35,7 @@ const create = (id: string) => save("project", {
   id, name: id, url: "local", branch: "main", rule: "any", servers: [], push: "alone",
   models: { god: "m", leader: "m", party: "m", helper: "m", judge: "m" },
 })
-const repairs = (id: string) => all("quest").filter(q => q.project === id && q.title === REPAIR_TITLE)
+const reports = (id: string) => all("message").filter(m => m.project === id && m.id.startsWith("check-"))
 const result = (run: string, commit = first, bad = false): Proof => ({
   id: "P1", what: { run }, state: bad ? "bad" : "ok",
   now: { key: run, commit, tree, code: bad ? 1 : 0, ms: 10, at: 1, server: "local", last: bad ? `error: ${run} broke` : "passed" },
@@ -105,14 +105,15 @@ for (const [id, bad] of Object.entries(cases)) {
     await tick(id)
     assert.deepEqual(calls(id), [`${id} ${test} ${first}`, `${id} ${phone} ${first}`])
     assert.equal(project(id).after?.state, bad.length ? "bad" : "ok")
-    assert.equal(repairs(id).length, bad.length ? 1 : 0)
+    assert.equal(all("quest").filter(q => q.project === id).length, 1)
+    assert.equal(reports(id).length, bad.length)
     for (const cmd of bad) {
-      const fix = repairs(id)[0]!
-      assert.equal(project(id).after?.quest, fix.n)
-      assert.ok(fix.goal.includes(first) && fix.goal.includes(`error: ${cmd} broke`), fix.goal)
-      assert.equal(fix.goal.split(`$ ${cmd}\n`).length, 2, fix.goal)
+      const report = reports(id).find(m => m.text.includes(`error: ${cmd} broke`))!
+      assert.ok(report.text.includes(first))
+      assert.equal(report.text.split(`$ ${cmd}\n`).length, 2)
+      assert.ok(report.todoOnly && !report.note)
     }
-    console.log(id, calls(id), "repairs", repairs(id).length)
+    console.log(id, calls(id), "reports", reports(id).length)
   }
 }
 
@@ -157,16 +158,17 @@ if (phase === "restart") {
   assert.equal(project("legacy").after?.state, "ok")
   assert.deepEqual(calls("legacy"), [`legacy ${test} ${first}`])
 
-  // The goal was saved, but the process stopped before the project recorded the result.
+  // The report was saved, but the process stopped before the project recorded the result.
   create("replay")
   land("replay", accepted)
   await tick("replay", [test])
   const before = project("replay")
   await tick("replay", [phone])
-  const goal = repairs("replay")[0]!.goal
+  const original = reports("replay")
   save("project", before)
   await tick("replay", [phone])
-  assert.deepEqual(repairs("replay").map(q => q.goal), [goal])
+  assert.equal(original.length, 2)
+  assert.deepEqual(reports("replay"), original)
 
   create("stale")
   land("stale", [waiting(test)])
@@ -175,7 +177,7 @@ if (phase === "restart") {
     save("project", { ...p, after: { ...p.after!, run: { run: phone }, on: undefined } })
   })
   assert.deepEqual(queue("stale"), [[phone, first]])
-  assert.equal(repairs("stale").length, 0)
+  assert.equal(reports("stale").length, 0)
   await tick("stale")
   assert.equal(project("stale").after?.state, "ok")
   console.log("Merged coverage, later landing, legacy retry and stale result passed.")

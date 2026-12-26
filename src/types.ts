@@ -414,7 +414,7 @@ export type Message = {
   todo?: { id: string; why: TodoDueWhy }
   /** Small chat line summarizing changes to the God's to-do list. Never sent to members. */
   todos?: TodoLine[]
-  /** True for a God reply or notice about the God's to-do list (wake answer, wake turn notice, or full-list notice). Only for the owner. */
+  /** Private owner notices, including to-do updates and release diagnostics. Never shared or sent as push previews. */
   todoOnly?: boolean
 }
 

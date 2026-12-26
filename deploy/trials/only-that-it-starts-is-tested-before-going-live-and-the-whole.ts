@@ -4,7 +4,7 @@ import { need, root } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
 import { quests, scenario } from "../trial-kit.ts"
 
-await scenario("only that it starts is tested before going live, and the whole check runs afterwards and becomes one repair", async c => {
+await scenario("only that it starts is tested before going live, and the whole check runs afterwards and waits for an owner request", async c => {
   const log = `${root}/whole.log`
   const p = c.project({ push: "alone" }, {
     "scripts/starts.sh": "if [ -f broken-start ]; then echo 'error: it does not start'; exit 1; fi; echo 'It starts.'\n",
@@ -38,9 +38,13 @@ await scenario("only that it starts is tested before going live, and the whole c
   need(done.round === 2 && wholeAtJudge === 0, `What does not start goes back, and the whole check does not run before the Angel (round ${done.round}, ran ${wholeAtJudge}).`)
   need(done.proofs?.some(x => x.id === "P0" && x.state === "ok") && done.proofs.some(x => x.what.run === "make check" && x.state === "waits"), `The quest must show both: ${JSON.stringify(done.proofs)}`)
   need(judgePrompt.includes("It runs as soon as this is live"), "The Angel must know that the whole check comes later.")
-  const fix = await c.waitUntil("the whole check makes a repair", () => c.store.all("quest").find(x => x.project === p.id && x.title.startsWith("Repair what the whole check found")))
+  await c.waitUntil("the failed check is recorded", () => c.store.get("project", p.id)?.after?.state === "bad")
+  const reports = c.store.all("message").filter(m => m.project === p.id && m.text.includes("bad.txt breaks the whole check"))
+  need(reports.length === 1 && !reports[0]!.note, "Show the failure without queuing a wish.")
+  need(!repairGoal && c.store.all("quest").filter(x => x.project === p.id).length === 1, "No automatic repair.")
+  const fix = c.post(p, { title: "Repair what the whole check found", goal: reports[0]!.text })
   await c.waitFor(fix.id, x => x.state === "delivered" && !!x.cleaned)
-  need(repairGoal.includes("bad.txt breaks the whole check"), "The repair must know what failed.")
+  need(repairGoal.includes("bad.txt breaks the whole check"), "The requested repair must know what failed.")
   await c.waitUntil("the whole check passes on what is live", () => c.store.get("project", p.id)?.after?.state === "ok")
-  need(c.store.all("quest").filter(x => x.project === p.id).length === 2, "One repair, not more.")
+  need(c.store.all("quest").filter(x => x.project === p.id).length === 2, "Only the requested repair.")
 })

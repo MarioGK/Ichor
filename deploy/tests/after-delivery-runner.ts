@@ -20,7 +20,7 @@ assert.ok(!process.env.TS_KEY && !process.env.TS_KEY_FILE)
 const { save, get, all } = await import("../../src/store.ts")
 const { busy, fails } = await import("../../src/quests.ts")
 const { landed, afterTick, afterTiming } = await import("../../src/engine/land.ts")
-const { REPAIR_TITLE } = await import("../../src/after.ts")
+
 
 const repo = `${root}/repo`, log = `${root}/calls`
 mkdirSync(repo)
@@ -80,9 +80,11 @@ await tick()
 const calls = readFileSync(log, "utf8").trim().split("\n")
 assert.deepEqual(calls, [`phone ${commit}`, `test ${commit}`])
 assert.equal(current().after?.state, "bad")
-const repairs = all("quest").filter(x => x.project === p.id && x.title === REPAIR_TITLE)
-assert.equal(repairs.length, 1)
-const fix = repairs[0]!
-assert.equal(current().after?.quest, fix.n)
-for (const evidence of [commit, "$ bun run phone", "phone failed on first invocation"]) assert.ok(fix.goal.includes(evidence), fix.goal)
-console.log(calls, "one repair", fix.n, "for the first phone failure")
+assert.equal(all("quest").filter(x => x.project === p.id).length, 1, "A failed check must not commission a repair")
+assert.equal(current().after?.quest, undefined)
+const notices = all("message").filter(m => m.project === p.id && m.text.includes("phone failed on first invocation"))
+assert.equal(notices.length, 1)
+const notice = notices[0]!
+assert.ok(!notice.note && notice.todoOnly && notice.from === "god")
+for (const evidence of [commit, "$ bun run phone", "phone failed on first invocation"]) assert.ok(notice.text.includes(evidence), notice.text)
+console.log(calls, "one private failure report, zero new quests")

@@ -1,4 +1,5 @@
 /** Step 6: is it live, does the page open, and back when it is broken. */
+import { hide } from "../secret.ts"
 import { git } from "../git.ts"
 import { probe } from "../going.ts"
 import * as liveTry from "../live-try.ts"
@@ -11,7 +12,7 @@ import { tellChat } from "../waits.ts"
 import { type Kept, message, branchOf, fresh } from "./kept.ts"
 import { type Event, writeQuest, move, closeWait } from "./record.ts"
 import { stuck, numbers } from "./say.ts"
-import { post, addRepairTask } from "./orders.ts"
+import { addRepairTask } from "./orders.ts"
 import { markMainMoved } from "./turn.ts"
 import { deliver } from "./land.ts"
 
@@ -47,8 +48,9 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       }
       if (r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
-      if (r?.soft.length && !all("quest").some(o => o.project === p.id && o.title === liveTry.REPAIR_TITLE && !["delivered", "stopped"].includes(o.state)))
-        post(get("project", p.id) ?? now, { title: liveTry.REPAIR_TITLE, goal: liveTry.repairGoal(all_, r.soft) })
+      if (r?.soft.length && all_.length) {
+        tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { todoOnly: true })
+      }
     })().finally(() => liveTries.delete(key)))
   }
   return run

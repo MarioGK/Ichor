@@ -205,9 +205,9 @@ export function afterTick(project: Project, run = prove) {
       const text = pr.state === "bad" ? await proofText(pr, 6_000) : undefined
       const cur = same()
       if (gone || !cur) return
-      const quest = text === undefined ? undefined : reportFailure(cur, text)
+      if (text !== undefined) reportFailure(cur, text)
       const latest = same()
-      if (latest) save("project", { ...latest, after: finishAfter(latest.after!, pr.state, quest) })
+      if (latest) save("project", { ...latest, after: finishAfter(latest.after!, pr.state) })
     } finally { over_ = true; shop.leave(); tell() }
   }, why => console.error("The whole check after going live:", why))
 }
