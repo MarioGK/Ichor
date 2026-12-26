@@ -7,7 +7,11 @@ const MAX_INSPECTS = 256
 const WORD_STOP = new Set([" ", "\t", "\r", "\f", "\v", "\n", ";", "|", "&", "(", ")", "<", ">"])
 const SHELLS = new Set(["sh", "bash", "dash", "zsh", "ksh", "ash", "mksh"])
 const PREFIX_KEYWORDS = new Set(["!", "{", "if", "then", "elif", "else", "while", "until", "do", "coproc", "}", "fi", "done"])
-const TIMEOUT_VAL_OPTS = new Set(["-k", "-s", "--kill-after", "--signal"])
+const TIMEOUT_VAL_OPTS = new Set(["--kill-after", "--signal"])
+const NICE_VAL_OPTS = new Set(["--adjustment"])
+const XARGS_VAL_OPTS = new Set(["--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"])
+const IONICE_VAL_OPTS = new Set(["--class", "--classdata", "--pgid", "--pid", "--uid"])
+const STDBUF_VAL_OPTS = new Set(["--input", "--output", "--error"])
 
 type WordToken = { kind: "word"; value: string; quoted: boolean; assignName?: string; subs: string[] }
 type OpToken = { kind: "op"; value: string }
@@ -395,17 +399,37 @@ function checkShell(args: string[], stdinInputs: string[], depth: number, budget
   return k >= args.length && stdinInputs.some(input => inspectCommand(input, depth + 1, budget))
 }
 
-function skipSimpleOpts(args: string[], valueOpts?: Set<string>): number {
+function skipOpts(args: string[], shortVal = "", longVal?: Set<string>): number {
   let k = 0
   while (k < args.length) {
     const a = args[k]
     if (a === undefined) break
     if (a === "--") return k + 1
-    if (valueOpts?.has(a)) { k += 2; continue }
-    if (a.startsWith("-") && a.length > 1) { k++; continue }
+    if (a.startsWith("--")) { k += !a.includes("=") && longVal?.has(a) ? 2 : 1; continue }
+    if (a.startsWith("-") && a.length > 1) {
+      let takesNext = false
+      for (let j = 1; j < a.length; j++) {
+        if (shortVal.includes(a.charAt(j))) {
+          if (j + 1 >= a.length) takesNext = true
+          break
+        }
+      }
+      k += takesNext ? 2 : 1
+      continue
+    }
     break
   }
   return k
+}
+
+function checkXargs(args: string[], depth: number, budget: Budget): boolean {
+  const k = skipOpts(args, "adEIJLnPRs", XARGS_VAL_OPTS)
+  for (let i = 0; i < k; i++) {
+    const a = args[i]
+    if (a === "--") break
+    if (a === "--process-slot-var=HOME" || (a === "--process-slot-var" && args[i + 1] === "HOME")) return true
+  }
+  return k < args.length && checkCommandStrings(args.slice(k), [], depth, budget)
 }
 
 function checkCommandStrings(words: string[], stdinInputs: string[], depth: number, budget: Budget): boolean {
@@ -419,7 +443,7 @@ function checkCommandStrings(words: string[], stdinInputs: string[], depth: numb
   if (cmd === "unset") return checkUnset(args)
   if (cmd === "eval") return inspectCommand(args.slice(args[0] === "--" ? 1 : 0).join(" "), depth + 1, budget)
   if (cmd === "command") {
-    const k = skipSimpleOpts(args)
+    const k = skipOpts(args)
     for (let i = 0; i < k; i++) {
       const a = args[i]
       if (a === "--") break
@@ -447,8 +471,13 @@ function checkCommandStrings(words: string[], stdinInputs: string[], depth: numb
   if (cmd === "builtin" || ext === "nohup") return runTail(args[0] === "--" ? 1 : 0)
   if (!ext) return false
   if (ext === "env") return checkEnv(args, stdinInputs, depth, budget)
-  if (ext === "setsid") return runTail(skipSimpleOpts(args))
-  if (ext === "timeout") return runTail(skipSimpleOpts(args, TIMEOUT_VAL_OPTS) + 1)
+  if (ext === "setsid") return runTail(skipOpts(args))
+  if (ext === "nice") return runTail(skipOpts(args, "n", NICE_VAL_OPTS))
+  if (ext === "ionice") return runTail(skipOpts(args, "cnPpu", IONICE_VAL_OPTS))
+  if (ext === "stdbuf") return runTail(skipOpts(args, "ioe", STDBUF_VAL_OPTS))
+  if (ext === "taskset") return runTail(skipOpts(args) + 1)
+  if (ext === "timeout") return runTail(skipOpts(args, "ks", TIMEOUT_VAL_OPTS) + 1)
+  if (ext === "xargs") return checkXargs(args, depth, budget)
   return SHELLS.has(ext) ? checkShell(args, stdinInputs, depth, budget) : false
 }
 
