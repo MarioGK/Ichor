@@ -39,6 +39,7 @@ const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "di
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const QuotaPage = later(async () => (await import("./game/quota.tsx")).Quota, "div")
+const SkillsPage = later(async () => (await import("./skills.tsx")).SkillsPage, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
 const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
@@ -150,6 +151,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
   quota: () => <main><QuotaPage /></main>,
+  skills: () => <main><SkillsPage /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   settings: ({ route }) => <main><SettingsPage place="ichor" tab={route.id} target={route.target} /></main>,

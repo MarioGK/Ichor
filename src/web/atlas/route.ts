@@ -112,6 +112,6 @@ export function escapeTarget(route: Route, questOpen: boolean, backTo: string): 
     if (route.view && route.view !== "atlas") return `w/${route.id}`
     return undefined
   }
-  if (route.at === "servers" || route.at === "quota" || route.at === "settings") return ""
+  if (route.at === "servers" || route.at === "quota" || route.at === "skills" || route.at === "settings") return ""
   return undefined
 }

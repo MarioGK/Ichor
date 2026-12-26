@@ -337,6 +337,10 @@
   border-color: var(--seam-2);
 }
 
+.mn-foot-badge {
+  margin-left: auto;
+}
+
 .mn-foot-meta {
   margin-left: auto;
   font-size: 12px;
