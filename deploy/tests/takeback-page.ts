@@ -45,6 +45,11 @@ const UNDOS: Record<string, Undo | undefined> = {
   taking: { state: "taking", at: NOW, found: found() },
   taken: { state: "taken", at: NOW, back: "made-up" },
   bringing: { state: "bringing", at: NOW },
+  // Quests that went live together with others. New states go at the end: the numbers of the quests come from the order.
+  trainAsks: { state: "asks", at: NOW, found: found({ with: [{ n: 8, title: "New prices" }, { n: 9, title: "A shorter form" }] }) },
+  trainClash: { state: "asks", at: NOW, found: found({ can: "clash", with: fiveLong.slice(0, 4), newer: [{ n: 21, title: "New colours" }] }) },
+  trainUnknown: { state: "asks", at: NOW, found: found({ can: "unknown", with: [{ n: 8, title: "New prices" }, { n: 9, title: "A shorter form" }] }) },
+  trainMade: { state: "asks", at: NOW, made: 23, found: found({ can: "clash", with: [{ n: 8, title: "New prices" }] }) },
 }
 const NAMES = Object.keys(UNDOS)
 
@@ -102,9 +107,35 @@ const questOf = (name: string): Quest => {
   eq(undoView({ n: 7, undo: { state: "taken", at: NOW, why: "The server did not answer." } }, {})!.warns, ["The server did not answer."], "taken with a why")
   eq([view("bringing").lines, view("bringing").busy], [["Its work is brought back for the repair."], true], "bringing")
 
+  // A quest that went live together with others.
+  const a = { n: 8, title: "A" }, b = { n: 9, title: "B" }
+  const both = "quest 8 (A) and quest 9 (B)"
+  eq(asked({ with: [a] }), { title: "Take quest 7 back?", lines: [out, "Quest 8 (A) went live together with it and stays.", data], warns: [], yes: "Take it back", no: "Keep it live" }, "train, one other")
+  eq(asked({ with: [a, b] }).lines, [out, "Quest 8 (A) and quest 9 (B) went live together with it and stay.", data], "train, several")
+  eq(asked({ with: [] }).lines, [out, data], "train, nobody to name")
+  eq(asked({ with: [a], data: "yes" }).yes, "Take it back anyway", "train with a warning")
+
+  const stuck = "It cannot be taken back by itself"
+  const clashes = "Other work changed the same places, so it does not come out alone. Nothing was changed."
+  const unsure = "Ichor does not know exactly which changes are its own, so it does not come out alone. Nothing was changed."
+  const offer = "A new quest can take it out and keep the others and all newer work."
+  const make = "Make a quest for it"
+  eq(asked({ can: "clash", with: [a, b] }), { title: stuck, lines: [`It went live together with ${both}.`, clashes, offer], warns: [], no: "Close", make }, "train clash")
+  eq(asked({ can: "clash", with: [a], newer: [{ n: 15, title: "New prices" }] }).lines,
+    ["It went live together with quest 8 (A).", clashes, "Newer work in the same files: quest 15 (New prices).", offer], "train clash with newer work")
+  eq(asked({ can: "unknown", with: [a, b], newer: [{ n: 15, title: "New prices" }] }), { title: stuck, lines: [`It went live together with ${both}.`, unsure, offer], warns: [], no: "Close", make }, "train unknown")
+  eq(asked({ can: "unknown", with: [] }).lines, ["It went live together with other quests.", unsure, offer], "train, unknown who")
+  eq(asked({ can: "clash", with: [a] }, "It changed meanwhile.").warns, ["It changed meanwhile."], "train with a why")
+  eq(view("trainMade"), {
+    title: stuck,
+    lines: ["It went live together with quest 8 (New prices).", clashes, "Quest 23 takes it out and keeps the others. This one stays live until then."],
+    warns: [], no: "Close",
+  }, "train, a quest was made")
+  need(view("trainClash").lines[0]!.length < 300, "long names of the others are cut")
+
   for (const name of NAMES.slice(1)) {
     const v = view(name)
-    const text = [v.title, ...v.lines, ...v.warns, v.yes, v.no, v.repair].join(" ")
+    const text = [v.title, ...v.lines, ...v.warns, v.yes, v.no, v.repair, v.make].join(" ")
     need(!/\b(safe|commit|branch|merge|revert|push|main)\b|\.tsx?\b/i.test(text), `${name}: forbidden word in ${text}`)
   }
 }
@@ -124,6 +155,7 @@ const acts = (html: string) => html.includes("tb-open") || answers(html).length 
   const wanted: Record<string, string[]> = {
     live: [], looking: ["no"], asks: ["yes", "no"], warns: ["yes", "no"], clash: ["no"], unknown: ["no"],
     failed: ["yes", "no"], taking: [], taken: ["repair"], bringing: [],
+    trainAsks: ["yes", "no"], trainClash: ["quest", "no"], trainUnknown: ["quest", "no"], trainMade: ["no"],
   }
   for (const name of NAMES) {
     const q = questOf(name), html = page(q)
@@ -240,7 +272,12 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
   for (const name of NAMES) {
     await open(name)
     await fits(name)
-    if (["live", "asks", "warns", "clash", "taken"].includes(name)) await picture(name)
+    if (name.startsWith("train")) {
+      const cut = await tab.eval<string[]>(`[...document.querySelectorAll(".tb-focus .gk-btn-label")]
+        .filter(l => l.scrollWidth > l.clientWidth + 1 || l.scrollHeight > l.clientHeight + 1).map(l => l.textContent)`)
+      eq(cut, [], `${at} ${name}: cut button texts`)
+    }
+    if (["live", "asks", "warns", "clash", "taken", "trainAsks", "trainClash", "trainMade"].includes(name)) await picture(name)
   }
 
   await open("live")
@@ -252,6 +289,9 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
   await sends('[data-answer="no"]', "no", "warns")
   await open("failed")
   await sends('[data-answer="yes"]', "", "failed")
+  await open("trainClash")
+  await sends('[data-answer="quest"]', "quest", "trainClash")
+  need(await tab.eval<boolean>(`document.querySelector('[data-answer="quest"]').disabled`), `${at}: no second quest`)
 
   const kept = `localStorage.getItem("text quest q-tb-taken repair")`
   const words = "The prices must stay as before."
