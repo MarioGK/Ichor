@@ -16,6 +16,7 @@ import { change, order, useAllTasks, useLiveSlice, type State } from "../live.ts
 import { useOutbox, useSendingId } from "../outbox.ts"
 import { go, questPath, Tile, useRoute, type Route } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
+import { cathedralReviews } from "./cathedral-model.ts"
 import { citadelRoute } from "./citadel-route.ts"
 import { remember, worldModel, type City, type SlotMemory } from "./cities.ts"
 import { activateCity, questSheet } from "./city-activation.ts"
@@ -420,6 +421,11 @@ export default function Atlas({ project }: { project: Project }) {
       now: etaNow,
     }),
     [project, live.quest, tasks, live.message, sending, live.leader, live.server, etaNow],
+  )
+
+  const reviews = useMemo(
+    () => cathedralReviews(project.id, live.quest, tasks),
+    [project.id, live.quest, tasks],
   )
 
   const localMemory = slotState.projectId === project.id ? slotState.memory : readSlotMemory(project.id)
@@ -840,6 +846,7 @@ export default function Atlas({ project }: { project: Project }) {
         /> : <p role="status">Opening city…</p>) : <WorldMap
           project={project}
           world={world}
+          reviews={reviews}
           realmStyle={realm.style}
           selectedId={sheetOpen ? activeSelectedId : null}
           announcement={announcement}
