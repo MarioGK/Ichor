@@ -76,7 +76,7 @@ export function parseDraftReply(x: unknown): DraftReply | undefined {
   return { ...(message ? { message } : { quest: quest! }), who, text }
 }
 
-function parseDraftCiteChange(x: unknown): DraftCiteChange | undefined {
+export function parseDraftCiteChange(x: unknown): DraftCiteChange | undefined {
   if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
   const o = x as Record<string, unknown>
   const view = typeof o.view === "string" && o.view ? o.view : undefined
