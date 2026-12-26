@@ -370,7 +370,9 @@ node -e '
 const fs = require("fs"), home = process.env.HOME
 let ids = []; try { ids = JSON.parse(fs.readFileSync(home + "/.ichor/models.json")).data.map(m => m.id) } catch {}
 fs.writeFileSync(home + "/.config/opencode/opencode.json", JSON.stringify({ provider: { cliproxy: { npm: "@ai-sdk/openai", name: "CLI proxy",
-  options: { baseURL: process.env.ANTHROPIC_BASE_URL + "/v1", apiKey: "{env:ICHOR_MODEL_KEY}" }, models: Object.fromEntries(ids.map(id => [id, {}])) } } }))'
+  options: { baseURL: process.env.ANTHROPIC_BASE_URL + "/v1", apiKey: "{env:ICHOR_MODEL_KEY}" }, models: Object.fromEntries(ids.map(id => [id,
+    // Flash can finish without sending its tool calls over Responses.
+    id === "opencode-go/deepseek-v4.1-flash" ? { provider: { npm: "@ai-sdk/openai-compatible" } } : {}])) } } }))'
 up() { [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)" = 200 ]; }
 [ -z "$changed" ] || pkill -f 't3 serve' && sleep 2 || true
 up || { . ~/.ichor/env; cd ~; nohup setsid t3 serve --host 127.0.0.1 --port 3773 --no-browser >~/.ichor/t3.log 2>&1 </dev/null 9>&- & }

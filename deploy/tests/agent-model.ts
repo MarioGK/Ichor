@@ -14,7 +14,14 @@ let silent = new Set<string>()
 const asked: string[] = []
 const away = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(r) {
   const u = new URL(r.url)
-  if (u.pathname.startsWith("/v1/")) { const { model } = await r.json() as { model: string }; asked.push(`${u.pathname.slice(4)} ${model}`); return new Response("{}", { status: silent.has(model) || (model.includes("neon") && !u.pathname.includes("chat")) ? 502 : 200 }) }
+  if (u.pathname.startsWith("/v1/")) {
+    const { model } = await r.json() as { model: string }; asked.push(`${u.pathname.slice(4)} ${model}`)
+    if (silent.has(model)) return new Response("{}", { status: 502 })
+    if (model === "empty") return Response.json({})
+    if (u.pathname.endsWith("/messages")) return Response.json({ content: [{ type: "text", text: "ok" }] })
+    if (u.pathname.endsWith("/chat/completions")) return Response.json({ choices: [{ message: { content: "ok" } }] })
+    return Response.json({ output: [{ content: [{ type: "output_text", text: "ok" }] }] })
+  }
   const { command } = await r.json() as { command: string }
   const p = Bun.spawn(["bash", "-c", command], { stdout: "pipe", stderr: "pipe", env: { PATH: `${home}/bin:${process.env.PATH}`, HOME: home } })
   const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
@@ -27,8 +34,15 @@ let code = 0
 try {
   const { save, get } = await import("../../src/store.ts"), { pick, spent, clearLimits } = await import("../../src/models.ts"), { canRun } = await import("../../src/catalog.ts")
   const { place, wanting, forgetWaiting } = await import("../../src/servers.ts"), { ask, timing, wants } = await import("../../src/rent-answers.ts")
+  const { SETUP } = await import("../../src/elastic.ts")
+  const flash = "opencode-go/deepseek-v4.1-flash"
+  mkdirSync(join(home, ".config/opencode"), { recursive: true })
+  writeFileSync(join(home, ".ichor/models.json"), JSON.stringify({ data: [flash, "empty", "gemini-4-neon", "gemini-4-neon-medium"].map(id => ({ id })) }))
+  writeFileSync(join(home, "bin/node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 })
+  const config = SETUP.slice(SETUP.indexOf("node -e '\nconst fs"), SETUP.indexOf("up() {"))
+  need(Bun.spawnSync(["bash", "-c", config], { env: { HOME: home, PATH: `${home}/bin:${process.env.PATH}` } }).exitCode === 0, "Cannot configure OpenCode.")
   const models = { god: OPUS, leader: ASTRA, party: ASTRA, judge: ASTRA, helper: ASTRA }
-  const p = save("project", { id: "p", name: "P", url: "https://example.test/p", branch: "main", rule: "any", servers: [], push: "ask", models, allowed: { judge: [OPUS], party: [NEON] }, fallback: "auto" })
+  const p = save("project", { id: "p", name: "P", url: "https://example.test/p", branch: "main", rule: "any", servers: [], push: "ask", models, allowed: { judge: [OPUS], party: [NEON, `opencode/cliproxy/${flash}`, "opencode/cliproxy/empty", "opencode/cliproxy/missing"] }, fallback: "auto" })
   save("settings", { id: "main", rent: { on: true, day_usd: 1, month_usd: 1, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 1, delete_days: 1, use: "both" } })
   const load = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
   const own = save("server", { id: "own", ssh: null, on: true, load: load() })
@@ -70,10 +84,17 @@ try {
   need(model() === ASTRA && !canRun("far", ASTRA) && at(ASTRA) === "own", `Astra is missing there: ${model()} on ${at(ASTRA)}`)
   placements(false)
   need(canRun("far", OPUS) && canRun("far", NEON), `What answers is not known: ${JSON.stringify(get("server", "far")!.rented!.answers)}`)
-  need(asked.includes("chat/completions gemini-4-neon") && asked.includes("messages claude-opus-5-6"), `Asked in the wrong language: ${asked}`)
+  need(canRun("far", `opencode/cliproxy/${flash}`) && asked.includes(`chat/completions ${flash}`), "Flash needs chat tool calls.")
+  need(!canRun("far", "opencode/cliproxy/empty") && !canRun("far", "opencode/cliproxy/missing"), "Empty or unconfigured model passed.")
+  need(asked.includes("responses gemini-4-neon") && asked.includes("messages claude-opus-5-6"), `Asked in the wrong language: ${asked}`)
+  const medium = NEON + ":medium"
+  need(!canRun("far", medium) && wants("p").includes(medium), "Base Neon incorrectly certifies Medium.")
+  silent.add("gemini-4-neon-medium"); await ask("far")
+  need(asked.includes("responses gemini-4-neon-medium") && !canRun("far", medium) && canRun("far", NEON), "Neon levels share availability.")
   const n = asked.length; await ask("far"); need(asked.length === n, "It asks again and again.")
   // It answers now, and the agent may go there.
   silent = new Set(); await ask("far", Date.now() + timing.againMs + 1)
+  need(canRun("far", medium), "Medium was not retried.")
   need(model() === ASTRA && canRun("far", ASTRA) && at(ASTRA, "far") === "far", "What answers there does not go there.")
   // Only a limit brings the stand-in.
   spent(ASTRA); need(model() === OPUS, `At its limit: ${model()}`); clearLimits(); need(model() === ASTRA, "The stand-in stays after the limit.")

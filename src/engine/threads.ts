@@ -334,7 +334,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     if ("wait" in m) return m
     if (x.task && m.model !== x.model) return { wait: "The task model changed. Choosing again." }
     const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
-    const s = place(p, quest, m.model, sv => supports(sv, m.model))
+    const s = place(p, quest, runModel, sv => supports(sv, runModel))
     if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
     return launch(p, tier, quest, x, m.model, runModel, s, reserve(s.id, x.title), () => decide(undefined, true), supports)
   }
@@ -394,7 +394,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         const current = decide()
         if ("wait" in current) return current
         const server = get("server", s.id)
-        if (current.model !== pickedModel || !server?.on || !(x.task ? takes(get("project", p.id) ?? p, server) : forGods(server)) || !supports(server, pickedModel))
+        if (current.model !== pickedModel || !server?.on || !(x.task ? takes(get("project", p.id) ?? p, server) : forGods(server)) || !supports(server, runModel))
           return { wait: "Model availability changed. Choosing again." }
       }
       const starting = t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: runModel, message: x.message(files, extra), sound: soundOpt })

@@ -27,4 +27,6 @@ Set Agent 37 size, price and spending limits globally and per workspace. **Wake 
 
 An idle workspace can release account memory for another after 30 seconds. Disks and credentials stay separate. Quiet machines sleep within two minutes unless pending checks extend the window. The [relay](../../src/relay.ts) scopes Git and provider access. Treat a connected rental as having network access. **Terminal & logs** runs short commands in a fresh shell on an awake machine. Only the requesting owner session gets output. Commands can change files, so keep credentials out of them.
 
+Rentals use the [Ichor relay](../../src/relay.ts) to reach CLIProxy. Claude Code and Codex use their own clients. OpenCode runs Antigravity Neon at the selected level and uses chat completions for DeepSeek V4.1 Flash. A [model check](../../src/rent-answers.ts) requires a nonempty answer on the configured route. A listed model can still lack quota or fail a longer task. Verify [separate level and adapter checks](../../deploy/tests/agent-model.ts).
+
 Verify [server roles](../../src/server-role.ts), [Angel placement](../../src/engine/angel-place.ts), [God routing](../../deploy/tests/gods-home.ts), [review dispatch](../../deploy/tests/angel-project-dispatch.ts), [rental lifecycle](../../deploy/tests/rent-life.ts) and [console privacy](../../deploy/tests/rent-wire.ts).

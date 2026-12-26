@@ -13,13 +13,19 @@ export function rentedName(model: string): { model: string; effort?: string } | 
 export const onRented = (model: string) => rentedName(model)?.model
 export const rentedCan = (model?: string) => !model || onRented(model) !== undefined
 
+/** Keep effort only where it selects a distinct proxy model. */
+export function probeKey(model: string): string {
+  const base = model.split(":")[0]!, level = rentedName(model)?.effort
+  return level ? `${base}:${level}` : base
+}
+
 /** Models that a workspace wanted on a rented machine without having them in its settings. They are asked there too. */
 export const wished = new Map<string, Set<string>>()
 type Asked = { rented?: { project?: string; answers?: Record<string, number> } }
 /** Whether this machine has seen the model answer: yes, no, or nobody has asked it yet. */
 export function answers(s: Asked, model: string): boolean | undefined {
   if (!rentedCan(model)) return false
-  const key = model.split(":")[0]!, at = s.rented?.answers?.[key]
+  const key = probeKey(model), at = s.rented?.answers?.[key]
   if (at === undefined) { const p = s.rented?.project ?? ""; wished.set(p, (wished.get(p) ?? new Set()).add(key)) }
   return at === undefined ? undefined : at > 0
 }
