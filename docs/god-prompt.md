@@ -12,6 +12,7 @@ Honest before/after measure for shrinking the God's prompt without losing accura
 - **Raw answers (BEFORE, `538843bc`, notes #28–#33):** saved outside the repository (`~/.cache/ichor-notes/before-538843bc-q11-7/`).
 - **Raw answers (AFTER, historical Quest 11 task 13, original 40-note / 240-turn comparison):** saved outside the repository (`~/.cache/ichor-notes/after-q11-13/`), captured before two later `src/god.ts` changes (`2da422d8`, `16792535`).
 - **Later Quest 11 verification (measured commit `5c29d957`):** after `src/god.ts` changed in `2da422d8` and `16792535`, the reported later verification on `5c29d957` passed **88 of 88 runs** with unchanged prompt sizes; this verification is separate from the historical 240-turn raw answers in `~/.cache/ichor-notes/after-q11-13/`.
+- **Raw answers (AFTER, Quest 48 task 3, with `cut` ability and `skills/cut-a-wish/SKILL.md` active):** all 40 notes × 1 run both forms (`~/.cache/ichor-notes/notes-q48-v3-all40/`) and `--only wish` × 3 runs both forms (`~/.cache/ichor-notes/notes-q48-v3-wish/`).
 - **Raw answers (Quest 27 task 4, real runs before stop-measuring rule):** saved outside the repository (`~/.cache/ichor-notes/q27-4-todo-only-1/`, `~/.cache/ichor-notes/q27-4-todo-only-2/`, `~/.cache/ichor-notes/q27-4-all-43-1/`, `~/.cache/ichor-notes/q27-4-check-stop2-todo/`).
 
 ## How to run
@@ -164,8 +165,17 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 | **All 40 notes, First turn (120)** | **—** | **—** | **—** | **120 of 120** | **0** | **0** |
 | **All 40 notes, Later turn (120)** | **—** | **—** | **—** | **120 of 120** | **0** | **0** |
 | **All 40 notes, Overall (240)** | **194 of 198 (`6348f0f1`, #1–#33)** | **0** | **4** | **240 of 240** | **0** | **0** |
+| **Quest 48 re-check: All 40 notes × 1, both forms (80)** | **—** | **—** | **—** | **80 of 80** | **0** | **0** |
+| **Quest 48 re-check: `--only wish` × 3, both forms (30)** | **—** | **—** | **—** | **30 of 30** | **0** | **0** |
 
-The totals above belong to the historical Quest 11 task 13 comparison (`~/.cache/ichor-notes/after-q11-13/`, 240 turns across all 40 notes). Separately, after `src/god.ts` changed in `2da422d8` and `16792535`, the reported later verification measured at commit `5c29d957` passed **88 of 88 runs** with unchanged prompt sizes.
+The 240-turn totals above belong to the historical Quest 11 task 13 comparison (`~/.cache/ichor-notes/after-q11-13/`, 240 turns across all 40 notes). Separately, after `src/god.ts` changed in `2da422d8` and `16792535`, the reported later verification measured at commit `5c29d957` passed **88 of 88 runs** with unchanged prompt sizes.
+
+### Quest 48 re-measurement (with `cut` ability and `skills/cut-a-wish/SKILL.md` seeded)
+
+After adding the `cut` ability line, `CUT_FORM`, and seeding `skills/cut-a-wish/SKILL.md` before the turn snapshot, the 40-note suite was measured again on `claudeAgent/claude-opus-5-6:medium`:
+
+- `bun deploy/notes.ts --src . --runs 1 --form both --concurrency 5 --raw ~/.cache/ichor-notes/notes-q48-v3-all40`: **80/80 passed** (40/40 first turn, 40/40 later turn, 0 left out, 0 wrongly understood, 0 unexpected campaigns).
+- `bun deploy/notes.ts --src . --only wish --runs 3 --form both --concurrency 3 --raw ~/.cache/ichor-notes/notes-q48-v3-wish`: **30/30 passed** (15/15 first turn, 15/15 later turn, 0 left out, 0 wrongly understood, 0 unexpected campaigns — every single clear wish stayed 1 quest and every two-unrelated-wishes note stayed 2 quests without a campaign).
 
 ## Quest 27: The God's own to-do list (original notes #41–#43, now #47–#49, plus regression checks)
 
@@ -246,6 +256,7 @@ The nine current ability lines total **1,100 characters** including newlines, at
   - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on): 7 lines = **787** characters (**800** characters including section header and newlines).
   - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 3 lines (`small`, `routines`, `remember`) = **326** characters (**339** characters with header).
   - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
+- **Cut campaign guide (`prompts.CUT_FORM`):** **888** characters, appended only on the follow-up turn after the God reads `skills/cut-a-wish/SKILL.md` (0 characters on all other turns).
 - **Proven turn lengths on the standing state:**
   - **First turn:** **3,204** characters (399 fixed + 800 abilities + 643 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+948** characters over `6348f0f1` (**2,256**), because the first turn now includes 643 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 7 state-allowed ability lines without keyword guessing (including `small`), and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
   - **Later turn (unchanged state):** **172** characters (51 fixed + 121 note), down **-80%** from **851** characters at `6348f0f1`.
@@ -277,6 +288,27 @@ The nine current ability lines total **1,100 characters** including newlines, at
 The three in both of the middle rows are one message, `else-mail-de` ("email me every Monday what went live"): the God made a weekly routine of it, as its rules say for repeating wishes, where a quest was written down as right. It stays counted as wrong. It was not told that somebody does it.
 
 The rule stands in the list of outcomes inside the JSON of the fixed prompt, which made room for it. "Close all notes" left the fixed prompt because each message already says "handle every one".
+
+### Quest 48 measurements before joining main
+
+Measured on the fixed standing state with note #1 (`wish-1`) for both the first turn and an unchanged later turn (no model calls), with `skills/cut-a-wish/SKILL.md` seeded in the local bare home repository (`bun deploy/notes.ts --src . --sizes-only`).
+
+- **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
+- **Single-ability lines (`prompts.ABILITIES`):** all **8** combined (`steer`, `leader`, `tell`, `routines`, `remember`, `folder`, `cut`, `room`) are **695** characters (limit: 700), decided strictly by workspace state and sent once on the first turn of a thread:
+  - In a populated non-room workspace (open quests, Leaders, other Gods, folder on with `cut-a-wish` skill): 7 lines = **643** characters (**656** characters including section header and newlines).
+  - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 2 lines (`routines`, `remember`) = **133** characters (**146** characters with header).
+  - **First turn:** **3,357** characters (399 fixed + 656 abilities + 806 folder instructions including `FIRST_INSTRUCTIONS` and the `cut-a-wish` skill summary + 1,089 state with Quest 9 plain status sentences and Quest 32 proof rule + 286 chat + 121 note).
+  - **Later turn (unchanged state):** **172** characters (51 fixed + 121 note), down **-80%** from **851** characters at `6348f0f1`.
+
+| Part | Before `6348f0f1` First | Before `6348f0f1` Later | Keyword-gated `538843bc` First | Keyword-gated `538843bc` Later | Quest 11 First | Quest 11 Later | Quest 48 First | Quest 48 Later |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 | 399 | 51 |
+| Descriptions of single abilities | 0 | 0 | 0 | 0 | 643 | 0 | 656 | 0 |
+| Instructions from the folder | 0 | 0 | 644 | 0 | 643 | 0 | 806 | 0 |
+| State | 738 | 654 | 754 | 0 | 955 | 0 | 1,089 | 0 |
+| Chat | 286 | 0 | 286 | 0 | 286 | 0 | 286 | 0 |
+| Notes | 121 | 121 | 121 | 121 | 121 | 121 | 121 | 121 |
+| **Total** | **2,256** | **851** | **2,204** | **172** | **3,047** | **172** | **3,357** | **172** |
 
 ## Quest 49: additions become the next quest
 
