@@ -116,7 +116,15 @@ function fileConflicts(quests: readonly LineQuest[]) {
     return list
   }
   const samples = new Map<string, string[][]>()
+  const commonPaths = new Map<string, Map<string, boolean>>()
   const common = (project: string, path: string) => {
+    let cached = commonPaths.get(project)
+    if (!cached) {
+      cached = new Map()
+      commonPaths.set(project, cached)
+    }
+    const known = cached.get(path)
+    if (known !== undefined) return known
     let sample = samples.get(project)
     if (!sample) {
       const plans = quests.filter(q => q.project === project && files(q).length)
@@ -129,7 +137,9 @@ function fileConflicts(quests: readonly LineQuest[]) {
       samples.set(project, sample)
     }
     const count = sample.filter(plan => plan.some(f => touches(f, path))).length
-    return count >= 4 && count * 3 > sample.length
+    const result = count >= 4 && count * 3 > sample.length
+    cached.set(path, result)
+    return result
   }
   return (q: LineQuest, other: LineQuest) => q.project === other.project
     && files(q).some(a => files(other).some(b => touches(a, b) && !common(q.project, covers(a, b) ? b : a)))
