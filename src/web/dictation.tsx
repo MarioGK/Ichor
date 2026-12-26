@@ -9,6 +9,7 @@ import { isOwner } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
 import type { Project, Quest } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
+import { reducedMotion } from "./effects/prefs.ts"
 import { notice, order, useLive } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
 import { Icon, type Route } from "./ui.tsx"
@@ -393,7 +394,7 @@ function VoiceWave({ active }: { active: boolean }) {
     const ctx = canvas.getContext("2d")
     if (!ctx) return
 
-    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    const reduced = reducedMotion()
     const bars = 28
     const samples = new Float32Array(bars)
     let latest = 0
