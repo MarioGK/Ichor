@@ -8,8 +8,7 @@ import { landmarkLayout } from "../../src/web/atlas/landmarks.ts"
 import { skyline } from "../../src/web/atlas/sky.ts"
 import { tradeRoads } from "../../src/web/atlas/trade-roads.ts"
 
-import { roadNetwork } from "../../src/web/atlas/road-geometry.ts"
-import { riverField } from "../../src/web/atlas/river-field.ts"
+import { existsSync } from "node:fs"
 import { territory } from "../../src/web/atlas/territory.ts"
 import type { Box } from "../../src/web/atlas/cities.ts"
 
@@ -60,6 +59,37 @@ function check(before: string,after: string,boxes: Box[]) {
   return points
 }
 
+// Owner's reference: Scheduling's approach disappears behind General.
+// Keep the two gate anchors just inside their respective walls.
+const reference = landmarkLayout({...world,cities:world.cities.slice(0,2)},{width:899,height:715})
+const general = { x:407,y:377,w:160,h:109 }
+const fort = { x:419,y:249,w:136,h:128 }
+const approach = "M 615 548 C 399 607 424 170 252 239"
+const scene = {
+  ...reference,
+  citadel: { ...reference.citadel,box:{x:580,y:560,w:187,h:78},art:{x:30,y:-131,w:135,h:131} },
+  cities: [
+    { ...reference.cities[0]!,box:{x:108,y:254,w:168,h:107},art:{x:16,y:-135,w:136,h:135} },
+    { ...reference.cities[1]!,box:general,art:{x:12,y:-128,w:136,h:128} },
+  ],
+  roads: [{ ...reference.roads[0]!,d:approach }],
+}
+assert.ok(sample(approach).some(p => inside(p,general,0)))
+// Before refinement the map painted layout.roads directly. Exercise that
+// same path on the baseline, before loading either new module.
+const roadNetwork = existsSync(new URL("../../src/web/atlas/road-geometry.ts",import.meta.url))
+  ? (await import("../../src/web/atlas/road-geometry.ts")).roadNetwork : undefined
+const shown = roadNetwork ? roadNetwork(scene,territory(scene,0),[],[]).layout : scene
+const rerouted = shown.roads[0]!.d
+const route = check(approach,rerouted,[general,fort,scene.citadel.box,scene.cities[0]!.box])
+for (const p of route) {
+  assert.ok(!inside(p,general,3) && !inside(p,fort,3),"General needs room for the painted road edge")
+  if (dist(p,route[0]!) > 6) assert.ok(!inside(p,{x:610,y:429,w:135,h:131},0))
+  if (dist(p,route.at(-1)!) > 9) assert.ok(!inside(p,{x:124,y:119,w:136,h:135},0))
+}
+console.log("Scheduling reaches its gate without crossing General's label or fort.")
+assert.ok(roadNetwork)
+
 for (const [width,height,count,delivered] of [[360,518,4,0],[390,558,7,5],[1440,880,6,0],[360,518,24,0],[1440,880,12,150]] as const) {
   const cities = Array.from({length:count},(_,slot) => ({ ...world.cities[slot%7]!,id:String(slot),slot }))
   const layout = landmarkLayout({ ...world,cities },{width,height})
@@ -99,6 +129,7 @@ for (const [width,height,count,delivered] of [[360,518,4,0],[390,558,7,5],[1440,
 // channel. Find banks by scanning rows, without using router internals.
 const layout = landmarkLayout({...world,cities:[]},{width:720,height:700})
 const land = territory(layout,100)
+const { riverField } = await import("../../src/web/atlas/river-field.ts")
 const wet = riverField(land,true)
 const hub = layout.citadel.box
 const level = hub.y+hub.h/2
@@ -143,28 +174,3 @@ for (const [paths,offset] of [[spans.bridges,0],[spans.outerBridges,land.offset]
 const touch = `M ${first.left-8} ${first.y} H${first.left+1} H${first.left-8}`
 assert.deepEqual(roadNetwork(layout,land,[touch],[]).bridges,[])
 console.log("Repeated crossings in both coordinate systems, duplicate spans and a same-bank return checked.")
-
-// Owner's reference: Scheduling's approach disappears behind General.
-// Keep the two gate anchors just inside their respective walls.
-const reference = landmarkLayout({...world,cities:world.cities.slice(0,2)},{width:899,height:715})
-const general = { x:407,y:377,w:160,h:109 }
-const fort = { x:419,y:249,w:136,h:128 }
-const approach = "M 615 548 C 399 607 424 170 252 239"
-const scene = {
-  ...reference,
-  citadel: { ...reference.citadel,box:{x:580,y:560,w:187,h:78},art:{x:30,y:-131,w:135,h:131} },
-  cities: [
-    { ...reference.cities[0]!,box:{x:108,y:254,w:168,h:107},art:{x:16,y:-135,w:136,h:135} },
-    { ...reference.cities[1]!,box:general,art:{x:12,y:-128,w:136,h:128} },
-  ],
-  roads: [{ ...reference.roads[0]!,d:approach }],
-}
-assert.ok(sample(approach).some(p => inside(p,general,0)))
-const rerouted = roadNetwork(scene,territory(scene,0),[],[]).layout.roads[0]!.d
-const route = check(approach,rerouted,[general,fort,scene.citadel.box,scene.cities[0]!.box])
-for (const p of route) {
-  assert.ok(!inside(p,general,3) && !inside(p,fort,3),"General needs room for the painted road edge")
-  if (dist(p,route[0]!) > 6) assert.ok(!inside(p,{x:610,y:429,w:135,h:131},0))
-  if (dist(p,route.at(-1)!) > 9) assert.ok(!inside(p,{x:124,y:119,w:136,h:135},0))
-}
-console.log("Scheduling reaches its gate without crossing General's label or fort.")
