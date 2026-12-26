@@ -39,7 +39,7 @@ if (!root) {
     env: {
       PATH: `${binDir}:${process.env.PATH!}`,
       HOME: tmp,
-      ICHOR_HOME: `${tmp}/ichor`,
+      ICHOR_HOME: `${tmp}/ichor-home`,
       T3CODE_HOME: `${tmp}/t3`,
       ICHOR_EMPTY: "1",
       ICHOR_TEST: "1",
