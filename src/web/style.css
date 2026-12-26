@@ -612,7 +612,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .timeline-item[data-kind=stuck] .timeline-why { border-left-color: var(--ask) }
 .timeline-note { font-size: 13px; color: var(--text); margin-top: 2px; border-left: 2px solid var(--blood); padding-left: 8px; white-space: pre-wrap; overflow-wrap: anywhere }
 
-/* --- Leaders and the tavern --- */
+/* --- Leaders --- */
 
 .leader > header { display: flex; gap: 12px; align-items: center } .leader > header > div { flex: 1; min-width: 0; display: grid }
 .leader header input { background: none; border-color: transparent; padding: 1px 6px; min-height: 0; margin-left: -6px; text-overflow: ellipsis } .leader header input:hover, .leader header input:focus { border-color: var(--seam-2) }
@@ -621,10 +621,6 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .xp { height: 6px; border-radius: 6px; background: var(--seam); overflow: hidden } .xp i { display: block; height: 100%; background: linear-gradient(90deg, #7a0715, var(--blood), #ff5565); transition: width .6s }
 .known summary, .rent summary, .tier summary { cursor: pointer; font-size: 13px; color: var(--dim); min-height: 28px; padding-top: 4px } .known summary span { margin-left: 4px }
 .known li { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; border-top: 1px solid var(--seam); padding: 8px 0 } .known li > div { display: grid; gap: 2px; min-width: 0; font-size: 13.5px } .known li button { font-size: 12.5px; min-height: 30px; padding: 2px 8px }
-.tavern { display: grid; gap: 4px } .tavern ol { display: grid; gap: 14px }
-.said { display: flex; gap: 10px; align-items: flex-start; font-size: 14px } .said > div { min-width: 0; flex: 1 } .said .author a { font-size: 12.5px; color: var(--dim) }
-.tavern [data-kind=ichor] .said { color: var(--dim) }
-.tavern > .stack { position: sticky; bottom: -14px; background: var(--ground); padding: 8px 0 14px; margin: 6px 0 -14px } .tavern textarea { resize: none } .tavern .go { justify-self: end }
 
 /* --- Servers and settings --- */
 
@@ -650,7 +646,6 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .limits { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 11px; margin-top: 8px } .limits .orders { grid-column: 1 / -1 } .limits label > span { align-items: center }
 .tier { display: grid; gap: 2px } .tier .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
 .chips li { display: flex; align-items: center; gap: 2px; background: var(--raise); border-radius: 20px; padding: 1px 3px 1px 11px; font-size: 12.5px; overflow-wrap: anywhere } .chips .icon-button { width: 26px; height: 26px }
-.routines { display: grid; gap: 10px } .routines li { border: 1px solid var(--seam); border-radius: 12px; padding: 10px 13px; display: grid; gap: 4px; font-size: 13.5px; overflow-wrap: anywhere } .routines li > div { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap } .routines li > div button { margin-left: auto; min-height: 30px; padding: 2px 10px } .routines li[data-state=undone] ul { text-decoration: line-through; color: var(--dim) } .routines ul { list-style: disc; padding-left: 18px }
 .people { display: grid; gap: 8px } .people li { display: flex; align-items: center; gap: 11px } .people li > span:nth-child(2) { display: grid; flex: 1; min-width: 0 } .people b { font-weight: 600 } .people small { overflow-wrap: anywhere }
 
 /* --- Before there is anything, and what comes over everything --- */
@@ -737,24 +732,6 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
   }
 }
 
-/* --- Owner routines (habits) --- */
-
-.habits { display: grid; gap: 10px }
-.habit { background: var(--plate); border: 1px solid var(--seam); border-radius: 13px; padding: 12px 13px; display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere }
-.habit[data-off] { background: color-mix(in srgb, var(--plate) 55%, var(--ground)); border-style: dashed; border-color: var(--seam-2) }
-.habit-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0 }
-.habit-text { font-size: 14.5px; font-weight: 550; min-width: 0; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere }
-.habit-toggle { flex: none; min-height: 24px }
-.habit-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--dim) }
-.habit-runs { display: flex; flex-wrap: wrap; gap: 2px 14px }
-.habit > .orders { margin-top: 2px }
-.habit > .orders button { min-height: 30px; padding: 2px 9px; font-size: 13px }
-.habit-form { width: 100%; min-width: 0 }
-.habit-form .two > label { min-width: 0 }
-.habit-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; width: 100% }
-.habit-day { min-width: 0; min-height: 34px; padding: 4px 2px; font-size: 12.5px; font-weight: 550; background: var(--plate); color: var(--dim) }
-.habit-day[aria-pressed=true] { background: var(--mine); border-color: var(--mine-seam); color: var(--text) }
-.habit-tag { color: var(--dim); font-weight: 550 }
 .saved-item { max-width: 100%; min-width: 0; overflow-wrap: anywhere }
 .saved-line a { text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere }
 @media (max-width: 759px), (pointer: coarse) {
@@ -873,9 +850,8 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
   button, .button, select, input:not([type=checkbox], [type=radio], [type=range]), .write textarea { min-height: 44px }
   .icon-button, .send { width: 44px; height: 44px; min-height: 44px }
   .switch input { min-height: 0; height: 22px }
-  .check, .switch, .habit-toggle { min-height: 44px }
-  .habit-toggle { min-width: 44px; justify-content: center }
-  .qp-back, .row-page, .more-btn, .round-mark, .logo-upload-bar button, .habit-day, .habit > .orders button, .leader-archive button, .known li button, .routines li > div button, .outbox-actions button, .notices button, .quest .open { min-height: 44px }
+  .check, .switch { min-height: 44px }
+  .qp-back, .row-page, .more-btn, .round-mark, .logo-upload-bar button, .leader-archive button, .known li button, .outbox-actions button, .notices button, .quest .open { min-height: 44px }
   .quest-title-link, .archive-list a { display: inline-flex; align-items: center; min-height: 44px }
   .way-close, .chips .icon-button, .notices .notice-dismiss { width: 44px; height: 44px; min-height: 44px }
   /* Not flex, which would take away the triangle that says it opens. */
@@ -883,6 +859,8 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
   .leader header input { min-height: 44px; padding-top: 6px; padding-bottom: 6px }
 }
 
-@media (max-width: 759px), (pointer: coarse) {
-  .care-history a { display: inline-flex; align-items: center; min-height: 44px }
-}
+.quest-additions { display: grid; gap: 4px; min-width: 0 }
+.quest-addition { margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere; min-width: 0 }
+.quest-addition-words { color: var(--text) }
+.quest-addition a { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; max-width: 100% }
+.quest-addition a:hover { color: var(--bright) }

@@ -337,6 +337,10 @@
   border-color: var(--seam-2);
 }
 
+.mn-foot-badge {
+  margin-left: auto;
+}
+
 .mn-foot-meta {
   margin-left: auto;
   font-size: 12px;
@@ -356,24 +360,6 @@
 
 .mn-foot-meta[data-tone="run"] {
   color: var(--blood-bright);
-}
-
-/* Quota fallback sheet content */
-.mn-quota-list {
-  display: grid;
-  gap: 8px;
-}
-
-.mn-quota-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 11px;
-  border: 1px solid var(--seam);
-  border-radius: 3px;
-  background: var(--plate-2);
-  font-size: 13px;
 }
 
 /* ==========================================================================

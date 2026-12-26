@@ -5,7 +5,7 @@
  * with a real look, and whenever hearing does not work Ichor looks as before.
  */
 import { join } from "node:path"
-import { byItself, heardLoad, link } from "./servers.ts"
+import { heardLoad, link, setHears } from "./servers.ts"
 import { all, get, show } from "./store.ts"
 import type { Run, Server } from "./types.ts"
 
@@ -191,8 +191,8 @@ export async function hearing(): Promise<never> {
     await Bun.sleep(1_000)
   }
 }
-/** A rented machine sleeps and is reached in another way, so it is looked at as before. */
-const servers = () => all("server").filter(s => s.on && !s.rented)
+/** A rented machine sleeps and an agent-only server has no ssh address, so both are reached in another way and looked at as before. */
+const servers = () => all("server").filter(s => s.on && !s.rented && !s.agent?.only)
 
 let wake = () => {}
 onEnd(() => wake())
@@ -200,4 +200,4 @@ onEnd(() => wake())
 export const ended = (ms: number) => Promise.race([Bun.sleep(ms), new Promise<void>(done => { wake = done })]).then(() => Bun.sleep(20))
 
 onLoad(heardLoad)
-byItself.hears = hears
+setHears(hears)

@@ -16,5 +16,8 @@ for (const [focus, who, is, what] of [
   ["plain", owner, false, "an ordinary message for the owner"], ["asked", owner, true, "a question to the owner, opened again after the answer"],
   ["asked", member, false, "a question to the owner, seen by a member"], ["mika", member, true, "a question to the member"],
 ] as const) if (golden(focus, who) !== is) throw new Error(`Opened at ${what}: it should ${is ? "" : "not "}wait for an answer.`)
+/** Without a word about who looks it is the owner, and a guest owes no answer. */
+for (const [focus, guest, is] of [["plain", false, false], ["asked", false, true], ["asked", true, false]] as const)
+  if (golden(focus, { guest }) !== is) throw new Error(`Opened at ${focus} by ${guest ? "a guest" : "the owner"}: it should ${is ? "" : "not "}wait for an answer.`)
 console.log("The chat opens at one message.")
 process.exit(0)

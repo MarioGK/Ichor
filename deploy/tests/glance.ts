@@ -13,7 +13,7 @@ import { existsSync } from "node:fs"
 import { past } from "../../src/history.ts"
 import { levelOf } from "../../src/level.ts"
 import { needsYou } from "../../src/status.ts"
-import type { Finding, Leader, Project, Quest, QuestState, Server, Task } from "../../src/types.ts"
+import type { Finding, Happened, Leader, Project, Quest, QuestState, Server, Task } from "../../src/types.ts"
 import {
   estimateEta,
   etaModel,
@@ -359,6 +359,405 @@ const sampleServers: Server[] = [
   const smallModel = etaModel(smallHistory, tasks, project.id)
   const qW = byKey.working_tasks!
   eq(estimateEta(qW, tasks.filter(t => t.quest === qW.id), smallModel, NOW), undefined, "ETA abstains with <4 delivered quests")
+}
+
+// 4b. Joining texts: putting in a part never reads as joining; step "join" without n does; one round has one unbroken stretch of joining.
+{
+  const M = 60_000
+  const base = byKey.working_joining!
+
+  // Putting in a finished part uses "Putting in finished part: ..." and fits <= 90 chars even for a long title.
+  const tPutIn: Task = {
+    id: "q-put-in-1",
+    quest: "q-put-in",
+    n: 1,
+    title: "Update the weekly reading summary layout and compact card margins so narrow phone screens stay calm and clear",
+    brief: "Update layout.",
+    role: "builder",
+    after: [],
+    state: "running",
+    checked: "c0ffee1",
+    tries: 1,
+    run: { server: "north", thread: "th-pi-1", link: "", model: "atelier/spark:medium", started: NOW - 8 * M, ended: NOW - M },
+  }
+  const qPutIn: Quest = {
+    ...base,
+    id: "q-put-in",
+    n: 211,
+    state: "working",
+    hero: "lead-sable",
+    judge: undefined,
+    events: [
+      { at: NOW - 10 * M, what: "posted" },
+      { at: NOW - 9 * M, what: "planned" },
+      { at: NOW - M, what: "step", step: "join", n: 1 },
+    ],
+  }
+  const gPutIn = questGlance(qPutIn, { tasks: [tPutIn], project, leaders, now: NOW })
+  checkQuestGlance(gPutIn, "putting-in-part")
+  eq(gPutIn.state, "Being built", "putting in part keeps Being built badge")
+  eq(gPutIn.now.length, 1, "putting in part shows one Ichor line")
+  need(gPutIn.now[0]!.does.startsWith("Putting in finished part: "), `expected Putting in finished part, got: ${gPutIn.now[0]!.does}`)
+  need(!/\bjoin/i.test(`${gPutIn.state} ${gPutIn.now[0]!.does}`), `putting in part must not say join: ${gPutIn.now[0]!.does}`)
+
+  // Working quest without a running task: step "join" with n: 1 says nothing about join; without n says join.
+  const tDone1: Task = {
+    id: "q-step-join-1",
+    quest: "q-step-join",
+    n: 1,
+    title: "Tighten card spacing",
+    brief: "Tighten spacing.",
+    role: "builder",
+    after: [],
+    state: "done",
+    tries: 1,
+    result: "Card spacing is tighter.",
+    run: { server: "north", thread: "th-sj-1", link: "", model: "atelier/spark:medium", started: NOW - 8 * M, ended: NOW - 2 * M },
+  }
+  const tWait2: Task = {
+    id: "q-step-join-2",
+    quest: "q-step-join",
+    n: 2,
+    title: "Check phone widths",
+    brief: "Check widths.",
+    role: "builder",
+    after: [1],
+    state: "waiting",
+    tries: 0,
+  }
+  const tDone2: Task = { ...tWait2, state: "done", tries: 1, result: "Phone widths look right." }
+
+  const qStepPart: Quest = {
+    ...base,
+    id: "q-step-join",
+    n: 212,
+    state: "working",
+    hero: "lead-sable",
+    judge: undefined,
+    events: [
+      { at: NOW - 10 * M, what: "posted" },
+      { at: NOW - 9 * M, what: "planned" },
+      { at: NOW - M, what: "step", step: "join", n: 1 },
+    ],
+  }
+  const allGlanceTexts = (g: QuestGlance) => [
+    g.gets,
+    g.state,
+    ...g.now.map(d => `${d.who} ${d.does}`),
+    ...g.left.map(l => l.text),
+    ...g.done.map(d => d.text),
+    g.why ?? "",
+  ].join(" ")
+
+  const gStepPart = questGlance(qStepPart, { tasks: [tDone1, tWait2], project, leaders, now: NOW })
+  checkQuestGlance(gStepPart, "working-step-join-n")
+  eq(gStepPart.state, "Being built", "working step join with n keeps Being built badge")
+  need(!/\bjoin/i.test(allGlanceTexts(gStepPart)), `working step join with n must not say join anywhere: ${allGlanceTexts(gStepPart)}`)
+
+  const gStepPartAllDone = questGlance(qStepPart, { tasks: [tDone1, tDone2], project, leaders, now: NOW })
+  checkQuestGlance(gStepPartAllDone, "working-step-join-n-all-done")
+  eq(gStepPartAllDone.now[0]?.does, "Preparing the finished work for the Angel", "working step join with n and all done prepares Angel")
+  need(!/\bjoin/i.test(allGlanceTexts(gStepPartAllDone)), `working step join with n all done must not say join: ${allGlanceTexts(gStepPartAllDone)}`)
+
+  const qStepReal: Quest = {
+    ...qStepPart,
+    id: "q-step-join-real",
+    events: [
+      { at: NOW - 10 * M, what: "posted" },
+      { at: NOW - 9 * M, what: "planned" },
+      { at: NOW - M, what: "step", step: "join" },
+    ],
+  }
+  const gStepReal = questGlance(qStepReal, {
+    tasks: [{ ...tDone1, quest: qStepReal.id }, { ...tWait2, quest: qStepReal.id }],
+    project,
+    leaders,
+    now: NOW,
+  })
+  checkQuestGlance(gStepReal, "working-step-join-real")
+  eq(gStepReal.state, "Being built", "badge Joining comes only from a running join task")
+  need(
+    gStepReal.now.some(d => d.key === `join-${qStepReal.id}` && /\bjoin/i.test(d.does)),
+    `working step join without n must say join: ${JSON.stringify(gStepReal.now)}`,
+  )
+
+  // Judging without q.judge: step "join" with n prepares the Angel; without n says join.
+  const qJudgePart: Quest = { ...qStepPart, id: "q-judge-step-part", state: "judging", judge: undefined }
+  const gJudgePart = questGlance(qJudgePart, {
+    tasks: [{ ...tDone1, quest: qJudgePart.id }, { ...tDone2, quest: qJudgePart.id }],
+    project,
+    leaders,
+    now: NOW,
+  })
+  checkQuestGlance(gJudgePart, "judging-step-join-n")
+  eq(gJudgePart.now[0]?.does, "Preparing the Angel", "judging step join with n prepares Angel")
+  need(!/\bjoin/i.test(allGlanceTexts(gJudgePart)), `judging step join with n must not say join: ${allGlanceTexts(gJudgePart)}`)
+
+  const qJudgeReal: Quest = { ...qStepReal, id: "q-judge-step-real", state: "judging", judge: undefined }
+  const gJudgeReal = questGlance(qJudgeReal, {
+    tasks: [{ ...tDone1, quest: qJudgeReal.id }, { ...tDone2, quest: qJudgeReal.id }],
+    project,
+    leaders,
+    now: NOW,
+  })
+  checkQuestGlance(gJudgeReal, "judging-step-join-real")
+  eq(gJudgeReal.state, "Angel", "judging step join without n keeps Angel badge")
+  need(gJudgeReal.now.some(d => /\bjoin/i.test(d.does)), `judging step join without n must say join: ${JSON.stringify(gJudgeReal.now)}`)
+
+  // Whole round: parts put in, one join task, a second clash right after it, then the Angel -> exactly one unbroken stretch of joining.
+  const t0 = NOW - 30 * M
+  const at = (min: number) => t0 + min * M
+  const qid = "q-glance-round-join"
+  const mkT = (n: number, title: string, over: Partial<Task> = {}): Task => ({
+    id: `${qid}-${n}`,
+    quest: qid,
+    n,
+    title,
+    brief: title,
+    role: "builder",
+    after: [],
+    state: "waiting",
+    tries: 1,
+    ...over,
+  })
+  const t1Run = { server: "north", thread: "th-gr-1", link: "", model: "atelier/spark:medium", started: at(2) }
+  const t2Run = { server: "south", thread: "th-gr-2", link: "", model: "atelier/spark:medium", started: at(7) }
+  const t3Run = { server: "north", thread: "th-gr-3", link: "", model: "atelier/spark:medium", started: at(13) }
+  const t3Chk = { server: "west", thread: "th-gr-3c", link: "", model: "atelier/reed:low", started: at(15) }
+  const t4Run = { server: "south", thread: "th-gr-4", link: "", model: "atelier/spark:medium", started: at(20) }
+
+  const roundEvents: Happened[] = [
+    { at: at(0), what: "posted" },
+    { at: at(1), what: "planned" },
+  ]
+  const roundStages: {
+    label: string
+    add: Happened[]
+    state: QuestState
+    judge?: Quest["judge"]
+    tasks: Task[]
+    expectJoin: boolean
+    expectBadgeJoining: boolean
+  }[] = [
+    {
+      label: "part 1 building",
+      add: [{ at: at(2), what: "begun", n: 1, server: "north", model: "atelier/spark:medium" }],
+      state: "working",
+      tasks: [mkT(1, "Build part 1", { state: "running", run: t1Run }), mkT(2, "Build part 2")],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "part 1 put in (running checked)",
+      add: [{ at: at(4), what: "step", step: "join", n: 1 }],
+      state: "working",
+      tasks: [mkT(1, "Build part 1", { state: "running", checked: "c0ffee1", run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2")],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "part 1 put in (no running task)",
+      add: [],
+      state: "working",
+      tasks: [mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2")],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "part 1 done",
+      add: [{ at: at(5), what: "done", n: 1, server: "north" }],
+      state: "working",
+      tasks: [mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2")],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "part 2 building",
+      add: [{ at: at(7), what: "begun", n: 2, server: "south", model: "atelier/spark:medium" }],
+      state: "working",
+      tasks: [mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2", { state: "running", run: t2Run })],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "part 2 put in (no running task)",
+      add: [{ at: at(9), what: "step", step: "join", n: 2 }],
+      state: "working",
+      tasks: [mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } })],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "part 2 done",
+      add: [{ at: at(10), what: "done", n: 2, server: "south" }],
+      state: "working",
+      tasks: [mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } })],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "judging join with other work",
+      add: [{ at: at(11), what: "step", step: "join" }],
+      state: "judging",
+      tasks: [mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }), mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } })],
+      expectJoin: true,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "first clash waiting for join task",
+      add: [{ at: at(12), what: "back", n: 1, cause: "merge", from: "quest", why: "The branch no longer merges with main." }],
+      state: "working",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "waiting" }),
+      ],
+      expectJoin: true,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "first join task running",
+      add: [{ at: at(13), what: "begun", n: 3, server: "north", model: "atelier/spark:medium" }],
+      state: "working",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "running", run: t3Run }),
+      ],
+      expectJoin: true,
+      expectBadgeJoining: true,
+    },
+    {
+      label: "first join task checked",
+      add: [{ at: at(15), what: "check", n: 3, server: "west", model: "atelier/reed:low" }],
+      state: "working",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "running", run: { ...t3Run, ended: at(15) }, check: t3Chk }),
+      ],
+      expectJoin: true,
+      expectBadgeJoining: true,
+    },
+    {
+      label: "first join task put in",
+      add: [{ at: at(16), what: "step", step: "join", n: 3 }],
+      state: "working",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "running", checked: "c0ffee1", run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
+      ],
+      expectJoin: true,
+      expectBadgeJoining: true,
+    },
+    {
+      label: "between first join task and second clash (judging step join)",
+      add: [{ at: at(17), what: "done", n: 3, server: "north" }, { at: at(18), what: "step", step: "join" }],
+      state: "judging",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
+      ],
+      expectJoin: true,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "second clash right after first join",
+      add: [{ at: at(19), what: "back", n: 1, cause: "merge", from: "quest", why: "The branch no longer merges with main." }],
+      state: "working",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
+        mkT(4, "Bring it together with what others changed", { role: "repair", state: "waiting" }),
+      ],
+      expectJoin: true,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "second join task running",
+      add: [{ at: at(20), what: "begun", n: 4, server: "south", model: "atelier/spark:medium" }],
+      state: "working",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
+        mkT(4, "Bring it together with what others changed", { role: "repair", state: "running", run: t4Run }),
+      ],
+      expectJoin: true,
+      expectBadgeJoining: true,
+    },
+    {
+      label: "after second join task before shared test",
+      add: [{ at: at(22), what: "done", n: 4, server: "south" }, { at: at(23), what: "step", step: "join" }],
+      state: "judging",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
+        mkT(4, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t4Run, ended: at(22) } }),
+      ],
+      expectJoin: true,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "shared test before Angel",
+      add: [{ at: at(24), what: "step", step: "test" }],
+      state: "judging",
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
+        mkT(4, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t4Run, ended: at(22) } }),
+      ],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+    {
+      label: "Angel runs",
+      add: [{ at: at(26), what: "judge", n: 1, server: "south", model: "atelier/quill:high" }],
+      state: "judging",
+      judge: { server: "south", thread: "th-gr-j", link: "", model: "atelier/quill:high", started: at(26) },
+      tasks: [
+        mkT(1, "Build part 1", { state: "done", result: "Part 1 is ready.", run: { ...t1Run, ended: at(4) } }),
+        mkT(2, "Build part 2", { state: "done", result: "Part 2 is ready.", run: { ...t2Run, ended: at(9) } }),
+        mkT(3, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t3Run, ended: at(15) }, check: { ...t3Chk, ended: at(16) } }),
+        mkT(4, "Bring it together with what others changed", { role: "repair", state: "done", run: { ...t4Run, ended: at(22) } }),
+      ],
+      expectJoin: false,
+      expectBadgeJoining: false,
+    },
+  ]
+
+  const joinFlags: boolean[] = []
+  for (const st of roundStages) {
+    roundEvents.push(...st.add)
+    const qRound: Quest = {
+      id: qid,
+      n: 213,
+      project: project.id,
+      title: "Tighten card spacing on narrow phones",
+      goal: "Tighten card spacing.",
+      state: st.state,
+      hero: "lead-sable",
+      round: 1,
+      at: at(0),
+      ...(st.judge && { judge: st.judge }),
+      events: [...roundEvents],
+    }
+    const g = questGlance(qRound, { tasks: st.tasks, project, leaders, now: roundEvents.at(-1)!.at })
+    checkQuestGlance(g, `round[${st.label}]`)
+    eq(g.state === "Joining", st.expectBadgeJoining, `round[${st.label}] badge Joining (${g.state})`)
+    const liveText = [g.state, ...g.now.map(d => d.does)].join(" ")
+    const isJoining = /\bjoin/i.test(liveText)
+    eq(isJoining, st.expectJoin, `round[${st.label}] joining flag (${liveText})`)
+    joinFlags.push(isJoining)
+  }
+  let stretches = 0
+  for (let i = 0; i < joinFlags.length; i++) if (joinFlags[i] && !joinFlags[i - 1]) stretches++
+  eq(stretches, 1, `whole round must have exactly 1 unbroken stretch of joining, got ${stretches}`)
 }
 
 // 5. Optional real quests when a folder is passed as an argument (`bun deploy/tests/glance.ts DIR`).

@@ -10,7 +10,7 @@ import type { Message, Project, Quest, Server, Task } from "../src/types.ts"
 import { laneRow, tellLane, type LaneQuest, type LaneRow } from "../src/lane.ts"
 
 export type QuestWithSay = Quest & { say?: Status; eta?: QuestEta }
-export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[] }
+export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[]; /** What each workshop compiles and tests, and since when. */ shops?: { server: string; what: string; since: number }[] }
 export type Full = QuestWithSay & { tasks: Task[] }
 
 /** States in which nothing goes on without somebody. */
@@ -68,6 +68,8 @@ export function formatState(s: State, opts: { now?: number } = {}): string {
   const lines: string[] = [`Ichor ${s.version.slice(0, 9)}`]
   for (const x of s.servers) {
     lines.push(`  ${x.id}: ${!x.on ? "off" : x.load?.online ? `${x.working ? `${x.working} at work` : "free"}, ${x.load.load1.toFixed(1)} of ${x.load.cores} cores, ${x.load.freeGb.toFixed(0)} GB free` : `away ${x.load?.error ?? ""}`}`)
+    const job = s.shops?.find(j => j.server === x.id)
+    if (job) lines.push(`    Workshop: ${job.what}, for ${Math.max(0, Math.round(((opts.now ?? Date.now()) - job.since) / 60_000))} min`)
   }
   for (const p of s.projects) {
     lines.push(p.archived ? `${p.name} (archived)` : p.name)

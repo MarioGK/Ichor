@@ -2,6 +2,7 @@
 import { memo, useId } from "react"
 import { eta, steps, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
 import type { Quest, Task } from "../types.ts"
+import { useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
 import { Icon, over, span, useNow } from "./ui.tsx"
 
@@ -20,12 +21,12 @@ export const NowNext = memo(function NowNext({ status, large }: { status: Status
   && a.status.needs === b.status.needs,
 )
 
-function StepMark({ step, state }: { step: QuestStep["step"]; state: QuestStep["state"] }) {
+function StepMark({ step, state, first }: { step: QuestStep["step"]; state: QuestStep["state"]; first?: boolean }) {
   const name = state === "done" ? "check" : state === "now" ? "now" : state === "stuck" ? "alert" : "empty"
   return <span
     className="step-mark"
     data-step-state={state}
-    data-way-start={step === "plan" ? "" : undefined}
+    data-way-start={first ? "" : undefined}
     data-goal={step === "live" ? "" : undefined}
     aria-hidden="true"
   >
@@ -76,6 +77,7 @@ function StepLineBody({
   guest,
   large,
   now,
+  etaNow,
 }: {
   q: Quest
   tasks: Task[]
@@ -85,19 +87,20 @@ function StepLineBody({
   guest?: boolean
   large?: boolean
   now: number
+  etaNow?: number
 }) {
   const noteId = useId()
   const list = steps(q, tasks, now)
   const questEta = eta(q, tasks, usualMap, {
-    now,
+    now: etaNow ?? now,
     guest,
     live: live ?? usualMap?.live,
     archived,
   })
 
   return <div className="stepline-wrap" data-large={large || undefined} data-guest={guest || undefined}>
-    <ol className="stepline" data-way="" aria-label="Quest steps">
-      {list.map(s => {
+    <ol className="stepline" data-way="" data-steps={list.length} aria-label="Quest steps">
+      {list.map((s, i) => {
         const isCurrent = s.state === "now" || s.state === "stuck"
         const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCurrent)
         return <li
@@ -109,7 +112,7 @@ function StepLineBody({
           aria-describedby={isCurrent && questEta ? noteId : undefined}
         >
           <span className="step-head">
-            <StepMark step={s.step} state={s.state} />
+            <StepMark step={s.step} state={s.state} first={i === 0} />
           </span>
           <span className="step-label">{s.label}</span>
           {showMs && <small className="step-time">{span(s.ms!)}</small>}
@@ -136,7 +139,8 @@ function StepLineLive({
   large?: boolean
 }) {
   const now = useNow()
-  return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} large={large} now={now} />
+  const etaNow = useSlowClock()
+  return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} large={large} now={now} etaNow={etaNow} />
 }
 
 /** Plan, Build, Check, Angel, Live as one ordered list. Guests see the steps without times. */

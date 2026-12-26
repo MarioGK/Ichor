@@ -9,7 +9,8 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
 import { NEWS_KEY } from "../src/reply.ts"
-import type { Habit, Leader, Message, Project, Quest, Routine, Server, Settings, Task, Tavern, User } from "../src/types.ts"
+import type { Habit, Leader, Message, Project, Quest, Routine, Schedule, Server, Settings, Task, Tavern, User } from "../src/types.ts"
+import { makeGoLiveData, writeGoLiveMedia } from "./golive-data.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
 
 export type DatasetKind = "little" | "much" | "empty"
@@ -31,6 +32,8 @@ export type SeededDb = {
     turn: string
     file: string
   }
+  /** Made-up pre-"Go live" quests seeded in MUCH so the phone test opens and audits each one. */
+  goLiveQuests?: { id: string; key: string }[]
 }
 
 function seedFolderRepo(ichorHome: string, files: Record<string, string>): string {
@@ -276,7 +279,7 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     "| --- | ---: | ---: | ---: | --- | --- |",
     "| First paint | 412 ms | 380 ms | -7.8% | north-primary-eu | Cached stylesheets and compact shell |",
     `| Bundle weight | 118 KB | 121 KB | +2.5% | south-secondary-us | ${longUnbroken.slice(0, 42)} |`,
-    "| Search latency | 18 ms | 14 ms | -22.2% | north-primary-eu | Indexed quests, tasks and tavern |",
+    "| Search latency | 18 ms | 14 ms | -22.2% | north-primary-eu | Indexed quests, tasks and notes |",
   ].join("\n")
 
   const muchGodStarted = min(18)
@@ -373,6 +376,14 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   for (const t of baseTasks) {
     put("task", { ...t, run: shiftRun(t.run), check: shiftRun(t.check) })
   }
+
+  // Pre-"Go live" quests from deploy/golive-data.ts (kept separate from deploy/made-up.ts).
+  const goLive = makeGoLiveData({ projectId: lanternProject.id, now })
+  writeGoLiveMedia(ichorHome)
+  for (const gq of goLive.quests) put("quest", gq)
+  for (const gt of goLive.tasks) put("task", gt)
+  for (const gm of goLive.media) put("media", gm)
+  for (const gmsg of goLive.messages) put("message", gmsg)
 
   // Quests of the shared God in several states, so that its board and quest pages are full too.
   const sharedQuests: Quest[] = [
@@ -653,16 +664,17 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
     } satisfies Message)
   }
 
-  // Tavern entries (110 entries, with markdown, long tokens, quest refs)
+  // Notes (110 entries: 80 on working_tasks, 25 without a quest, 5 with a deleted quest; asking stays without notes)
   for (let i = 0; i < 110; i++) {
     const kind = i % 4 === 0 ? "leader" : i % 4 === 1 ? "you" : i % 4 === 2 ? "god" : "ichor"
-    const text = i === 108
-      ? `Long token in tavern: ${longUnbroken}\n\n${wideCode}`
-      : `Tavern note ${i}: keeping phone layouts crisp across 360px and 390px widths.`
+    const text = i === 78 || i === 108
+      ? `Long token in note: ${longUnbroken}\n\n${wideCode}`
+      : `Note ${i}: keeping phone layouts crisp across 360px and 390px widths.`
+    const quest = i < 80 ? byKey.working_tasks!.id : i >= 105 ? "q-missing-old" : undefined
     put("tavern", {
       id: `tv-${String(i).padStart(3, "0")}`,
       project: "lantern",
-      ...(i % 7 === 0 ? { quest: byKey.working_tasks!.id } : {}),
+      ...(quest ? { quest } : {}),
       from: kind === "leader" ? "lead-sable" : kind === "you" ? "owner" : kind,
       kind,
       text,
@@ -704,13 +716,65 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   ]
   for (const h of habits) put("habit", h)
 
-  // Care routines (done with undo, failed, undone)
+  // Care & thread cleanup routines (done with undo, failed, undone)
   const routines: Routine[] = [
     { id: "rt-1", project: "lantern", kind: "tidy", state: "done", at: min(900), ended: min(894), changes: ["Merged two duplicate phone-layout memories.", "Archived stale draft note."], undo: [{ kind: "project", doc: lanternProject }] },
     { id: "rt-2", project: "lantern", kind: "improve", state: "failed", at: min(1_500), ended: min(1_495), why: "Temporary timeout waiting for model response." },
     { id: "rt-3", project: "lantern", kind: "tidy", state: "undone", at: min(2_400), ended: min(2_392), changes: ["Shortened Sable's first skill description."] },
+    {
+      id: "rt-4",
+      project: "",
+      kind: "threads",
+      state: "done",
+      at: min(240),
+      ended: min(239),
+      changes: ["Settled 3 finished quest threads and removed 2 safe folders."],
+      threads: [{ server: "north", thread: "th-done-1", title: "Quest 4: finished" }],
+    },
   ]
   for (const r of routines) put("routine", r)
+
+  const schedules: Schedule[] = [
+    {
+      id: "memory",
+      on: true,
+      tz: "UTC",
+      when: { days: [0, 1, 2, 3, 4, 5, 6], at: "03:00" },
+      from: min(2_000),
+      last: min(900),
+      next: now + 6 * 3_600_000,
+      said: "2 changes.",
+      places: {
+        lantern: { waits: { since: min(35), why: "Quest 12 is being built" } },
+        cinder: { skipped: { at: min(1_440), why: "No own server had room before the next run." } },
+      },
+    },
+    {
+      id: "learn",
+      on: true,
+      tz: "UTC",
+      when: { days: [0, 1, 2, 3, 4, 5, 6], at: "03:30" },
+      from: min(2_000),
+      last: min(1_500),
+      next: now + 6.5 * 3_600_000,
+      said: "Failed: Temporary timeout waiting for model response.",
+    },
+    {
+      id: "threads",
+      on: true,
+      tz: "UTC",
+      when: { days: [0, 1, 2, 3, 4, 5, 6], every: 360 },
+      from: min(2_000),
+      last: min(240),
+      next: now + 2 * 3_600_000,
+      said: "Settled 3 finished quest threads and removed 2 safe folders.",
+      own: {
+        north: { at: min(240), quiet: 41, days: 7 },
+        "west-away": { at: min(240), quiet: 0, days: 7, why: "Could not reach west-away over SSH." },
+      },
+    },
+  ]
+  for (const sc of schedules) put("schedule", sc)
 
   db.close()
 
@@ -729,5 +793,13 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       turn: String(muchGodStarted),
       file: "god/INSTRUCTIONS.md",
     },
+    goLiveQuests: [
+      { id: goLive.byKey.harmless.id, key: "harmless" },
+      { id: goLive.byKey.payments.id, key: "payments" },
+      { id: goLive.byKey.data.id, key: "data" },
+      { id: goLive.byKey.unsure.id, key: "unsure" },
+      { id: goLive.byKey.reading.id, key: "reading" },
+      { id: goLive.byKey.longWords.id, key: "long" },
+    ],
   }
 }

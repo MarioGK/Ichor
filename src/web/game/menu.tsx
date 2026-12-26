@@ -5,11 +5,11 @@
  * Round 2 discipline:
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
- * - Footer: Servers, Quota (dedicated slot between Servers and Settings), Settings.
+ * - Footer: Servers, Quota, Settings.
  * - Phone bottom bar: Gods, God, Quests (and Inbox when Quest 17 wires onOpenInbox) — at most 4.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { godAt } from "../device.ts"
 import { plain } from "../../blocks.ts"
 import { spaceLine } from "../../status.ts"
@@ -24,7 +24,6 @@ import { projectSummary, useRailOrder } from "../order.ts"
 import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
 import { SigilFrame, Tag } from "./kit.tsx"
-import { QuotaEntry } from "../quota-entry.tsx"
 import { SearchTrigger } from "./search.tsx"
 import { ArtIcon, godSigilNumber } from "./world.tsx"
 import "./menu.css"
@@ -45,8 +44,6 @@ function useHalfMinute(override?: number): number {
   }, [override])
   return override ?? now
 }
-
-export const QUOTA_EVENT = "ichor:open-quota"
 
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
   live.message.reduce<State["message"][number] | undefined>((a, m) => (match(m) && (!a || m.at > a.at) ? m : a), undefined)
@@ -85,9 +82,6 @@ export type MenuProps = {
   onGo?: (to: string) => void
 }
 
-/** A member sees how much is left, and no accounts. */
-const loadMemberQuota = () => import("../quota-left.tsx")
-
 export function Menu({
   route,
   current,
@@ -116,6 +110,23 @@ export function Menu({
 
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
+  const archivedProjects = useMemo(() => new Set(live.project.filter(p => p.archived).map(p => p.id)), [live.project])
+  const scheduleMark = useMemo(() => {
+    if (!owner) return undefined
+    const failed = live.schedule.some(s => s.said?.startsWith("Failed"))
+      || (["tidy", "improve", "threads"] as const).some(kind => {
+        const latest = live.routine
+          .filter(r => r.kind === kind && r.state !== "running" && (!r.project || !archivedProjects.has(r.project)))
+          .sort((a, b) => b.at - a.at)[0]
+        return latest?.state === "failed"
+      })
+    if (failed) return { tone: "bad" as const, text: "Failed" }
+    const waiting = live.schedule.some(s =>
+      Object.entries(s.places ?? {}).some(([pid, pl]) => !!pl.waits && !archivedProjects.has(pid)),
+    )
+    if (waiting) return { tone: "you" as const, text: "Waiting" }
+    return undefined
+  }, [owner, live.schedule, live.routine, archivedProjects])
 
   const isWorldPage = route.at === "home" && !current
 
@@ -263,7 +274,7 @@ export function Menu({
         )}
       </div>
 
-      {/* FOOTER: Servers -> Quota (dedicated slot) -> Settings */}
+      {/* FOOTER: Servers -> Quota -> Settings */}
       <footer className="mn-foot">
         {!guest && (
           <button
@@ -298,6 +309,26 @@ export function Menu({
           <button
             type="button"
             className="mn-foot-btn"
+            aria-current={route.at === "skills" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("skills")
+            }}
+          >
+            <ArtIcon name="repo" size={17} tone={tone} />
+            <span>Skills</span>
+            {(live.skillsWaiting ?? 0) > 0 && (
+              <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={`${live.skillsWaiting} waiting`}>
+                {live.skillsWaiting}
+              </span>
+            )}
+          </button>
+        )}
+
+        {owner && (
+          <button
+            type="button"
+            className="mn-foot-btn"
             aria-current={route.at === "folder" ? "page" : undefined}
             onClick={() => {
               feel("switch")
@@ -312,7 +343,40 @@ export function Menu({
           </button>
         )}
 
-        {!guest && <QuotaEntry load={owner ? undefined : loadMemberQuota} className="mn-foot-btn" icon={<ArtIcon name="cost" size={17} tone={tone} />} />}
+        {owner && (
+          <button
+            type="button"
+            className="mn-foot-btn"
+            aria-current={route.at === "schedules" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("schedules")
+            }}
+          >
+            <ArtIcon name="schedule" size={17} tone={tone} />
+            <span>Schedules</span>
+            {scheduleMark && (
+              <span className="mn-foot-meta" data-tone={scheduleMark.tone} data-mark="">
+                {scheduleMark.text}
+              </span>
+            )}
+          </button>
+        )}
+
+        {!guest && (
+          <button
+            type="button"
+            className="mn-foot-btn"
+            aria-current={route.at === "quota" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("quota")
+            }}
+          >
+            <ArtIcon name="cost" size={17} tone={tone} />
+            <span>Quota</span>
+          </button>
+        )}
 
         <button
           type="button"
