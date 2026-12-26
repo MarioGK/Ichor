@@ -71,7 +71,7 @@ try {
 
   const gone = run("lane", "Demo", "2")
   need(gone.code === 0, `A missing message must only be left out: ${gone.err}`)
-  need(gone.out.includes("Message gone") && gone.out.includes("not recorded"), `Q2 has no recorded wish:\n${gone.out}`)
+  need(gone.out.includes("Message gone") && gone.out.includes("the time of the wish is not recorded"), `Q2 has no recorded wish:\n${gone.out}`)
 
   const open = run("lane", "Demo", "Q3")
   need(open.code === 1 && open.err.includes("Q3 is not live yet."), `An open quest must end with 1: ${open.code} ${open.err}`)
