@@ -19,7 +19,7 @@ await scenario("proof: hanging command stops at time limit, goes back, and leave
           tasks: [{
             n: 1, title: "Slow task", brief: "Write 1 to hang.txt", role: "builder",
             done_means: "hang.txt says 1",
-            proof: [{ run: `setsid bash -c 'exec -a ${marker} sleep 120' </dev/null >/dev/null 2>&1 & exec -a ${marker}_main sleep 120`, why: "test timeout" }],
+            proof: [{ run: `grep -qx 1 hang.txt || exit 1; setsid bash -c 'exec -a ${marker} sleep 120' </dev/null >/dev/null 2>&1 & exec -a ${marker}_main sleep 120`, before: true, why: "test timeout" }],
             files: ["hang.txt"], after: [],
           }],
           tests: ["hang.txt says 1"],

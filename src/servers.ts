@@ -326,11 +326,14 @@ const STILL_ASKS = { full: "The rented machine still checks whether the model an
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
   const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
   const able = can ? may.filter(can) : may, well = able.filter(s => !isIll(s, p.id))
+  const modelWait = () => {
+    if (!can || !may.length || able.length) return
+    if (model && may.some(s => s.rented && answers(s, model) === undefined)) return STILL_ASKS
+    return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true } as const
+  }
   if (able.length && !well.length) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
   // Where this quest was refused twice it goes last.
   const others = well.filter(s => !shuns(s.id, p.id, quest)), fit = others.length ? others : well
-  /** A rented machine that has just come still asks its models. */
-  const asks = () => !!can && !able.length && !!model && may.some(s => s.rented && answers(s, model) === undefined)
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
   if (!quest) {
     const best = bestOf(fit.map(s => ({ s, r: room(s) })))
@@ -338,10 +341,8 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
       if (!ask) waiting.delete(p.id)
       return best.s
     }
-    if (asks()) return STILL_ASKS
-    if (can && may.length && !fit.length) {
-      return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
-    }
+    const unavailable = modelWait()
+    if (unavailable) return unavailable
     if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
     if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
     const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on && rentOf(p.id).use !== "tests" ? rentWait(p.id) ?? COMING : undefined
@@ -379,10 +380,8 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (!ask) waiting.delete(p.id)
     return best.s
   }
-  if (asks()) return STILL_ASKS
-  if (can && may.length && !fit.length) {
-    return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
-  }
+  const unavailable = modelWait()
+  if (unavailable) return unavailable
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
   if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.

@@ -160,6 +160,15 @@ export const beside = async (name: string): Promise<Move> => (await import(join(
 if (import.meta.main) {
   const args = process.argv.slice(2)
   try {
+    if (args[0] === "--undo-range") {
+      const [main, from, tip] = args.slice(1).map(ref => line(["rev-parse", `${ref}^{commit}`])) as [string, string, string]
+      // Only carry a change across later splits. Never erase a split made by the quest itself.
+      const had = doneIn(from), after = doneIn(tip)
+      if (had.join() !== after.join()) throw new Error("The quest itself changed the file layout.")
+      const moves = await Promise.all(doneIn(main).filter(name => !had.includes(name)).map(async name => ({ name, move: await beside(name) })))
+      console.log(await reshape(from, moves), await reshape(tip, moves))
+      process.exit(0)
+    }
     if (args[0] === "--look") {
       const r = await look(line(["rev-parse", `${args[1]}^{commit}`]), line(["rev-parse", `${args[2]}^{commit}`]), beside)
       console.log([r.tree, ...r.files.map(f => `CONFLICT in ${f}`)].join("\n"))

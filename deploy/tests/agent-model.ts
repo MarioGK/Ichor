@@ -26,22 +26,49 @@ Object.assign(process.env, { ICHOR_HOME: join(dir, "ichor"), ICHOR_TEST: "1", AG
 let code = 0
 try {
   const { save, get } = await import("../../src/store.ts"), { pick, spent, clearLimits } = await import("../../src/models.ts"), { canRun } = await import("../../src/catalog.ts")
-  const { place } = await import("../../src/servers.ts"), { ask, timing, wants } = await import("../../src/rent-answers.ts")
+  const { place, wanting, forgetWaiting } = await import("../../src/servers.ts"), { ask, timing, wants } = await import("../../src/rent-answers.ts")
   const models = { god: OPUS, leader: ASTRA, party: ASTRA, judge: ASTRA, helper: ASTRA }
   const p = save("project", { id: "p", name: "P", url: "https://example.test/p", branch: "main", rule: "any", servers: [], push: "ask", models, allowed: { judge: [OPUS], party: [NEON] }, fallback: "auto" })
   save("settings", { id: "main", rent: { on: true, day_usd: 1, month_usd: 1, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 1, delete_days: 1, use: "both" } })
   const load = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
-  save("server", { id: "own", ssh: null, on: true, load: load() })
+  const own = save("server", { id: "own", ssh: null, on: true, load: load() })
   save("server", { id: "far", ssh: null, on: true, load: load(), rented: { instance: "i1", state: "awake", made: Date.now(), project: "p", shop: true, from: "ichor-tools@1" } })
   const model = () => { const m = pick(p, "judge", { avoid: ["codex/gpt-6.3-astra"] }); if ("wait" in m) throw new Error(m.wait); return m.model }
   const at = (m: string, only?: string) => { const s = place(p, undefined, m, sv => (!only || sv.id === only) && canRun(sv, m), true); return "full" in s ? s.full : s.id }
 
+  const placements = (checking: boolean) => {
+    for (const quest of [undefined, "q"]) {
+      const far = place(p, quest, ASTRA, s => s.id === "far" && canRun(s, ASTRA), true)
+      const where = quest ?? "without a quest"
+      if (checking) {
+        need("full" in far && far.full === "The rented machine still checks whether the model answers there." &&
+          far.cause === "room" && !("none" in far), `Still checking (${where}): ${JSON.stringify(far)}`)
+      } else {
+        need("full" in far && far.full === "No server that this workspace may use has that model. Choose another one in the settings." &&
+          far.cause === "owner" && far.none === true, `Confirmed missing (${where}): ${JSON.stringify(far)}`)
+      }
+      need(!wanting().projects.includes(p.id), `Looking created demand (${where}).`)
+
+      // Real work waits for memory. Looking again when room opens must leave that demand alone.
+      save("server", { ...own, load: { ...load(), freeGb: 0 } })
+      const busy = place(p, quest, ASTRA, s => canRun(s, ASTRA))
+      need("full" in busy && busy.cause === "room" && wanting().projects.includes(p.id), `No memory wait (${where}).`)
+      save("server", own)
+      const free = place(p, quest, ASTRA, s => canRun(s, ASTRA), true)
+      need("id" in free && free.id === "own", `Skipped the alternative (${where}): ${JSON.stringify(free)}`)
+      need(wanting().projects.includes(p.id), `Looking cleared demand (${where}).`)
+      forgetWaiting(p.id)
+    }
+  }
+
   // Nobody has asked the machine yet: the same model, at home.
   need(model() === ASTRA && !canRun("far", ASTRA) && at(ASTRA) === "own", `Not asked yet: ${model()} on ${at(ASTRA)}`)
   need(/still checks/.test(at(ASTRA, "far")), `Where only that machine may be used it is not said that it still checks: ${at(ASTRA, "far")}`)
+  placements(true)
   // The machine has no Astra: the same model, at home.
   silent = new Set(["gpt-6.3-astra"]); await ask("far")
   need(model() === ASTRA && !canRun("far", ASTRA) && at(ASTRA) === "own", `Astra is missing there: ${model()} on ${at(ASTRA)}`)
+  placements(false)
   need(canRun("far", OPUS) && canRun("far", NEON), `What answers is not known: ${JSON.stringify(get("server", "far")!.rented!.answers)}`)
   need(asked.includes("chat/completions gemini-4-neon") && asked.includes("messages claude-opus-5-6"), `Asked in the wrong language: ${asked}`)
   const n = asked.length; await ask("far"); need(asked.length === n, "It asks again and again.")
