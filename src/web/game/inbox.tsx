@@ -6,6 +6,8 @@ import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, questPath, span } from "../ui.tsx"
+import { InboxProjectPicker } from "./inbox-project-picker.tsx"
+import { entry, inboxProjects, selectInbox } from "./inbox-projects.ts"
 import { InboxDecision } from "./inbox-decision.tsx"
 import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
 import { clearQuestionDraft, QuestionCard } from "./question.tsx"
@@ -14,7 +16,6 @@ import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
 import css from "./inbox.css" with { type: "text" }
 
 const PAGE = 30
-const entry = (n: Need) => n.question ?? n.message ?? n.key
 const draftKey = (n: Need) => n.question ?? (n.message ? "god:" + n.message : n.quest ? "act:" + n.quest : n.key)
 
 export { replyToGod } from "./god-question.tsx"
@@ -55,79 +56,85 @@ export function Inbox({ focus }: { focus?: string }) {
 }
 
 export function InboxView(props: Props) {
-  return isOwner(props.live.me) ? <OwnerInbox {...props} /> : null
+  return isOwner(props.live.me) ? <OwnerInbox key={props.live.me?.id} {...props} /> : null
 }
 
-function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Props) {
+export function saveInboxProject(person: string | undefined, id: string) {
+  if (!person) return
+  try {
+    if (id) localStorage.setItem("inbox-project:" + person, id)
+    else localStorage.removeItem("inbox-project:" + person)
+  } catch { /* Keep the in-memory choice when storage is unavailable. */ }
+}
+
+function OwnerInbox({ live, needs: pending, focus: routeFocus, now, outbox, answer, reply, act }: Props) {
   const page = useRef<HTMLElement>(null)
-  const previous = useRef<{ focus?: string; needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
+  const previous = useRef<{ needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
   const active = useRef<string | undefined>(undefined)
   const deferred = useRef(false)
   const lastSessionKey = useRef<string | undefined>(undefined)
-  const prevFilterDeps = useRef({ focus: undefined as string | undefined, mixed: undefined as boolean | undefined })
+  const person = live.me?.id
+  const [preference, setPreference] = useState(() => {
+    try { return person ? localStorage.getItem("inbox-project:" + person) ?? "" : "" } catch { return "" }
+  })
+  function chooseProject(id: string) {
+    setPreference(id)
+    saveInboxProject(person, id)
+  }
+  const [link, setLink] = useState<{ focus?: string; handled: boolean; showAll: boolean }>({
+    handled: false, showAll: false,
+  })
   const [sessionTick, setSessionTick] = useState(0)
   const [limit, setLimit] = useState(PAGE)
   const [filter, setFilter] = useState("all")
   useEffect(() => subscribeAnswer(() => setSessionTick(t => t + 1)), [])
   const connected = live.state === "open"
-  const quests = new Map(live.quest.map(q => [q.id, q]))
+  const queue = useMemo(() => inboxProjects(live, pending), [live.project, live.quest, live.message, pending])
+  const { projects, quests, messages, eligible } = queue
   const isHelp = (n: Need) => {
     const q = n.quest ? quests.get(n.quest) : undefined
     return !!q && !n.question && (n.kind === "stuck" || n.kind === "question") && hasHelpAnswer(q)
   }
   const isQuestion = (n: Need) => n.kind === "question" || isHelp(n)
-  const ordered = [...needs].sort((a, b) => {
-    const aq = isQuestion(a) ? 0 : 1
-    const bq = isQuestion(b) ? 0 : 1
-    return aq - bq || a.at - b.at || entry(a).localeCompare(entry(b))
-  })
-  const questions = needs.filter(isQuestion).length
-  const decisions = needs.length - questions
-  const mixed = questions > 0 && decisions > 0
-  const index = focus ? ordered.findIndex(n => entry(n) === focus || n.key === focus) : -1
-  if (index > 0) ordered.unshift(...ordered.splice(index, 1))
+  // Defer a new route while typing. Once revealed, a link yields to manual filters.
+  const session = activeAnswer()
+  const guarded = !!session && !!page.current?.contains(session.root)
+  const focus = guarded ? link.focus : routeFocus
+  const sameLink = link.focus === focus
+  const reveal = !guarded && !!focus && (!sameLink || !link.handled)
+  const { preferred, project, needs, questions, decisions, mixed, selected, visible, target } =
+    selectInbox(queue, sameLink && link.showAll ? "" : preference, filter, isQuestion, focus, reveal)
+  const arriving = reveal && !!target
   const tabs = [
     { id: "all", label: "All", count: needs.length },
     { id: "questions", label: "Questions", count: questions },
     { id: "decisions", label: "Decisions", count: decisions },
   ]
-  const selected = mixed ? filter : "all"
-  const visible = selected === "all" ? ordered : ordered.filter(n => isQuestion(n) === (selected === "questions"))
   const shown = visible.slice(0, limit)
   const runAct = act ?? (() => false)
 
   useEffect(() => {
-    const prev = prevFilterDeps.current
-    if (prev.focus === focus && prev.mixed === mixed) return
-    const root = page.current
-    const session = activeAnswer()
-    if (root && session && root.contains(session.root)) return
-    prevFilterDeps.current = { focus, mixed }
-    setFilter("all")
-  }, [focus, mixed, sessionTick])
+    // Only a completed hello makes a missing project authoritative.
+    if (connected && preference && !projects.has(preference)) chooseProject("")
+  }, [connected, preference, projects])
 
   useEffect(() => {
     const root = page.current
     const session = activeAnswer()
-    const guarded = !!root && !!session && root.contains(session.root)
-    if (guarded) {
+    if (session && root?.contains(session.root)) {
       lastSessionKey.current = session.key
       deferred.current = true
       return
     }
+    if (!sameLink || arriving) setLink({ focus, handled: arriving, showAll: arriving && project !== preferred })
+    if (arriving || !mixed) setFilter("all")
     const catchingUp = deferred.current
     deferred.current = false
     const protectedKey = catchingUp ? lastSessionKey.current : undefined
     if (catchingUp) lastSessionKey.current = undefined
     const before = previous.current
-    const arriving = (!catchingUp || before.focus !== focus) && focus && index >= 0 && (before.focus !== focus ||
-      !before.needs.some(n => entry(n) === focus || n.key === focus))
-    if (arriving && selected !== "all") {
-      setFilter("all")
-      return
-    }
-    previous.current = { focus, needs, shown: shown.map(entry) }
-    const open = new Set(needs.map(entry))
+    previous.current = { needs: eligible, shown: shown.map(entry) }
+    const open = new Set(eligible.map(entry))
     const gone = before.needs.filter(n => !open.has(entry(n)))
     if (connected) {
       for (const n of gone) {
@@ -151,7 +158,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     next?.focus({ preventScroll: true })
     if (slot <= 0) root.scrollTop = 0
     else item?.scrollIntoView({ block: "start" })
-  }, [focus, needs, connected, selected, limit, sessionTick])
+  }, [focus, eligible, connected, project, selected, mixed, limit, sessionTick, arriving, guarded])
 
   // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {
@@ -177,8 +184,6 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     }
   }, [])
 
-  const messages = new Map(live.message.map(m => [m.id, m]))
-  const projects = new Map(live.project.map(p => [p.id, p]))
   const replies = new Map<string, OutboxItem>()
   for (const item of outbox) {
     if (item.person === live.me?.id && item.re?.message) replies.set(item.re.message, item)
@@ -199,7 +204,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
       const m = messages.get(n.message)
       if (!m) return null
       return <GodQuestionView note={m} connected={connected} person={live.me?.id}
-        projects={live.project} quests={live.quest} pending={replies.get(m.id)} since={since} reply={reply} />
+        projects={queue.accessible} quests={queue.accessibleQuests} pending={replies.get(m.id)} since={since} reply={reply} />
     }
     const quest = n.quest ? quests.get(n.quest) : undefined
     const project = projects.get(quest?.project ?? n.project ?? "")
@@ -221,18 +226,26 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     <div className="ib-body">
       <header className="ib-head">
         <h1 tabIndex={-1}>Inbox <span className={mixed ? "gk-sr" : "ib-total"} aria-live="polite">{needs.length}</span></h1>
+        <InboxProjectPicker options={queue.options} value={project} onChange={id => {
+          chooseProject(id)
+          setLink({ focus: routeFocus, handled: true, showAll: false })
+          setLimit(PAGE)
+          if (page.current) page.current.scrollTop = 0
+        }} />
         {mixed && <Tabs className="ib-filters" label="Filter inbox" items={tabs} value={selected}
           onChange={id => {
             setFilter(id)
             if (page.current) page.current.scrollTop = 0
           }} />}
         {!!needs.length && <p className="ib-description">{mixed
-          ? "Across all workspaces"
+          ? project ? "Questions and decisions" : "Across all workspaces"
           : questions ? "Every question that waits for your answer." : "Decisions waiting for review"}</p>}
       </header>
       {!connected && <p role="status">Offline. Answers wait for the connection.</p>}
-      {focus && index < 0 && <p role="status">That question is already answered.</p>}
-      {!needs.length ? <Empty className="ib-empty" title="Nothing waits for you."
+      {focus && !target && <p role="status">That question is already answered.</p>}
+      {!needs.length && project && eligible.length > 0 ? <Empty className="ib-empty" title="Nothing waits in this project."
+        text="Choose All projects to see what’s waiting elsewhere." /> :
+        !needs.length ? <Empty className="ib-empty" title="Nothing waits for you."
         text="When an agent or a God asks something, it stands here." /> :
         <div className="ib-list" role={mixed ? "tabpanel" : undefined}
           aria-label={mixed ? tabs.find(t => t.id === selected)?.label : undefined}>
