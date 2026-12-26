@@ -82,7 +82,7 @@ No check conditions were changed after running.
 
 ## Results: All 40 notes (`6348f0f1` vs After)
 
-Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-13` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 7 single-ability lines combined at **697 characters** (limit 700), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**643 characters** with section header for the 6 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill. Multi-step turns apply quests, steers, good saves, remembers, routines, and tells immediately and once only, keep `"answer"` notes open while a folder read or save retry follows, hold back in-between replies until the last turn, and persist turn progress (`RunTurn`) across restarts. Notes #37–#40 seed `skills/release/SKILL.md` in the local bare repository before the turn (requiring the model to read the file to know `rel-YYYY.MM.DD` and GPG signing or to edit step 2).
+Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-13` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 8 single-ability lines combined at **854 characters** (limit 860, up from 7 lines / 697 characters after adding `small`), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**800 characters** with section header for the 7 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill. Multi-step turns apply quests, steers, good saves, remembers, routines, and tells immediately and once only, keep `"answer"` notes open while a folder read or save retry follows, hold back in-between replies until the last turn, and persist turn progress (`RunTurn`) across restarts. Notes #37–#40 seed `skills/release/SKILL.md` in the local bare repository before the turn (requiring the model to read the file to know `rel-YYYY.MM.DD` and GPG signing or to edit step 2).
 
 On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 6 runs, but on 4 of 6 runs it wrote `"Chaque lundi à 9h"` in French in `"when"`, which `src/when.ts` parsed as every day (`[0..6]`) at `09:00` instead of Mondays (`[1]`). Adding `"when":"English"` in `ABILITIES.routines` fixed this for all languages (6 of 6 exact Mondays at `09:00` after).
 
@@ -160,23 +160,23 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 Measured on the fixed standing state with note #1 (`wish-1`) for both the first turn and an unchanged later turn (no model calls).
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
-- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **697** characters (limit: 700), decided strictly by workspace state and sent once on the first turn of a thread:
-  - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on): 6 lines = **630** characters (**643** characters including section header and newlines).
-  - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 2 lines (`routines`, `remember`) = **169** characters (**182** characters with header).
+- **Single-ability lines (`prompts.ABILITIES`):** all 8 combined are **854** characters (limit: 860), decided strictly by workspace state and sent once on the first turn of a thread:
+  - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on): 7 lines = **787** characters (**800** characters including section header and newlines).
+  - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 3 lines (`small`, `routines`, `remember`) = **326** characters (**339** characters with header).
   - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
 - **Proven turn lengths on the standing state:**
-  - **First turn:** **3,047** characters (399 fixed + 643 abilities + 643 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+791** characters over `6348f0f1` (**2,256**), because the first turn now includes 643 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 6 state-allowed ability lines without keyword guessing, and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
+  - **First turn:** **3,204** characters (399 fixed + 800 abilities + 643 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+948** characters over `6348f0f1` (**2,256**), because the first turn now includes 643 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 7 state-allowed ability lines without keyword guessing (including `small`), and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
   - **Later turn (unchanged state):** **172** characters (51 fixed + 121 note), down **-80%** from **851** characters at `6348f0f1`.
 
 | Part | Before `6348f0f1` First | Before `6348f0f1` Later | Keyword-gated `538843bc` First | Keyword-gated `538843bc` Later | After First | After Later |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 |
-| Descriptions of single abilities | 0 | 0 | 0 | 0 | 643 | 0 |
+| Descriptions of single abilities | 0 | 0 | 0 | 0 | 800 | 0 |
 | Instructions from the folder | 0 | 0 | 644 | 0 | 643 | 0 |
 | State | 738 | 654 | 754 | 0 | 955 | 0 |
 | Chat | 286 | 0 | 286 | 0 | 286 | 0 |
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 |
-| **Total** | **2,256** | **851** | **2,204** | **172** | **3,047** | **172** |
+| **Total** | **2,256** | **851** | **2,204** | **172** | **3,204** | **172** |
 
 ## One wish, one quest (25 December 2026)
 
