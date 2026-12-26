@@ -93,17 +93,32 @@ export async function refresh(s: Server, p: Project, branch: string | undefined)
 
 export type Listed = {
   threadId: string
+  projectId?: string
   title: string
   status: string
   link: string
+  createdAt?: string
   updatedAt: string
   settled?: boolean
-  pendingBackgroundTasks?: number
+  snoozed?: boolean
+  pinned?: boolean
+  blockedOnThreadWait?: boolean
+  pendingBackgroundTasks?: readonly unknown[] | number | null
+  waitingForInput?: boolean
+  parentThreadId?: string | null
 }
 
 /** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
 export async function listThreads(s: Server, p: Project): Promise<Listed[] | undefined> {
   const r = await cli(s, `${FOLDER}; [ -d "$d/.git" ] || { echo '[]'; exit 0; }; "$T3" thread list --project "$d" --json`, { ID: p.id }, "", 30_000)
+  const list = r.ok ? read(r.out, "[") : undefined
+  if (!Array.isArray(list)) return
+  return list as Listed[]
+}
+
+/** Every thread of a T3 Code project (by project id or folder) on this server. `undefined` means the server did not say. */
+export async function listProjectThreads(s: Server, project: string): Promise<Listed[] | undefined> {
+  const r = await cli(s, `"$T3" thread list --project "$PROJ" --json`, { PROJ: project }, "", 30_000)
   const list = r.ok ? read(r.out, "[") : undefined
   if (!Array.isArray(list)) return
   return list as Listed[]
@@ -128,18 +143,27 @@ export type ThreadMessage = {
   senderThreadId?: string
 }
 
+type ShownThread = {
+  status: string
+  link: string
+  branch?: string | null
+  worktreePath?: string | null
+  createdAt?: string
+  updatedAt: string
+  settled?: boolean
+  snoozed?: boolean
+  pinned?: boolean
+  waitingForInput?: boolean
+  blockedOnThreadWait?: boolean
+  pendingBackgroundTasks?: readonly unknown[] | number | null
+  runCount?: number
+  pendingRequestCount?: number
+  pendingQuestionRequestIds?: string[] | null
+  pendingRequests?: unknown[]
+}
+
 export type ThreadShown = {
-  thread: {
-    status: string
-    link: string
-    branch?: string | null
-    worktreePath?: string | null
-    updatedAt: string
-    runCount?: number
-    pendingRequestCount?: number
-    pendingQuestionRequestIds?: string[] | null
-    pendingRequests?: unknown[]
-  }
+  thread: ShownThread
   messages?: ThreadMessage[]
   error?: unknown
 }
@@ -148,6 +172,15 @@ async function show(s: Server, thread: string, messages = 0): Promise<ThreadShow
   const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", 25_000)
   const d = read(r.out) as ThreadShown | undefined
   return d?.thread ? d : r
+}
+
+export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
+
+/** Fresh details of one thread via `t3 thread show`. */
+export async function threadInfo(s: Server, thread: string): Promise<ThreadInfo> {
+  const d = await show(s, thread, 0)
+  if ("thread" in d) return { ok: true, thread: d.thread }
+  return { ok: false, gone: GONE.test(said(d)), why: short(d) }
 }
 
 export type FetchMessagesResult =
@@ -429,6 +462,21 @@ export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
     console.warn("Not settled:", why)
+    return { ok: false, why }
+  }
+}
+
+/** Brings a settled thread back in T3 Code. */
+export async function unsettle(r: Pick<Run, "server" | "thread">): Promise<Settled> {
+  try {
+    const x = await cli(at(r), `"$T3" thread unsettle "$ID"`, { ID: r.thread }, "", 30_000)
+    if (x.ok) return { ok: true }
+    const why = short(x)
+    console.warn(`The thread ${r.thread} on ${r.server} was not unsettled:`, why)
+    return { ok: false, why }
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e)
+    console.warn("Not unsettled:", why)
     return { ok: false, why }
   }
 }

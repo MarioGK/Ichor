@@ -33,7 +33,7 @@ park() {
   t=$(mktemp -d)
   cp "$(git rev-parse --git-path index)" "$t/index" 2>/dev/null
   tree=$(GIT_INDEX_FILE="$t/index" git add -A && GIT_INDEX_FILE="$t/index" git write-tree)
-  rm -rf "$t"
+  rm -f "$t/index" "$t/index.lock"; rmdir "$t" 2>/dev/null || true
   [ -n "$tree" ] || { no "Git could not put its files together"; return; }
   c=$(git rev-parse HEAD)
   [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }

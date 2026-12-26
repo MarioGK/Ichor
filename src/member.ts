@@ -115,7 +115,6 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
   for (const p of all("project")) if (gods.has(p.id)) { add(p.god); add(p.memberGod) }
   for (const q of all("quest")) if (gods.has(q.project)) { add(q.leader); add(q.judge) }
   for (const t of all("task")) if (gods.has(get("quest", t.quest)?.project ?? "")) { add(t.run); add(t.check) }
-  for (const r of all("routine")) if (gods.has(r.project)) add(r.run)
   return running(server).filter(r => !own.has(r)).length
 }
 
@@ -194,6 +193,22 @@ function visibleQuestionsOf(s: Seen, q: Quest): Question[] | undefined {
     })) as Question[]
   return visible.length ? visible : undefined
 }
+const isPrivateSuggest = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill"
+
+/** True for owner-only care cards (rule, skill) and any reply chain that quotes one. */
+export function ownerOnlyMessage(m: Message): boolean {
+  if (isPrivateSuggest(m)) return true
+  const visited = new Set<string>([m.id])
+  let ref = m.re?.message
+  while (ref && !visited.has(ref)) {
+    visited.add(ref)
+    const target = get("message", ref)
+    if (!target) break
+    if (isPrivateSuggest(target)) return true
+    ref = target.re?.message
+  }
+  return false
+}
 
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 const messageOf = (m: Message): Message => ({
@@ -234,15 +249,6 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const t = doc as Docs["tavern"]
       return s.gods.has(t.project) ? once(s, t, () => deep(pick(t, "id", "project", "quest", "from", "kind", "text", "at")) as Docs["tavern"]) : undefined
     }
-    case "routine": {
-      const r = doc as Docs["routine"]
-      if (!s.gods.has(r.project)) return
-      return once(s, r, () => ({ ...deep(pick(r, "id", "project", "kind", "state", "at", "ended", "changes", "why")), ...(r.run && { run: agent(r.run) }) }) as Docs["routine"])
-    }
-    case "habit": {
-      const h = doc as Docs["habit"]
-      return s.gods.has(h.project) ? once(s, h, () => deep(pick(h, "id", "project", "text", "by", "on", "tz", "when", "at", "last", "next", "skipped")) as Docs["habit"]) : undefined
-    }
     case "media": {
       const m = doc as Media
       return !!m.project && s.gods.has(m.project) ? once(s, m, () => pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros") as Media) : undefined
@@ -254,12 +260,13 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     case "message": {
       const m = doc as Message
       // What two Gods say to each other is only for who belongs to both. What Ichor tells the God about a stuck quest never leaves the server.
-      if (!s.gods.has(m.project) || m.wake || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
+      // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
+      if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
       return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
     }
-    // Money, the God's folder and the models at their limit are the owner's.
-    case "settings": case "room": return
+    // Money, schedules, care runs, routines, the God's folder and the models at their limit are the owner's.
+    case "settings": case "room": case "schedule": case "routine": case "habit": return
     default: return undecided(kind)
   }
 }

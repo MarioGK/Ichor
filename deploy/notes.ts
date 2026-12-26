@@ -9,7 +9,7 @@
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import type { Habit, Leader, Message, Project, Quest, Question, Task, User } from "../src/types.ts"
+import type { Habit, Leader, Message, Project, Quest, Question, Routine, Schedule, ScheduleId, Task, User } from "../src/types.ts"
 
 const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 const REPO_ROOT = resolve(import.meta.dir, "..")
@@ -19,42 +19,7 @@ const WARMUP_NOTE = "Hello, just saying hi."
 type Form = "first" | "later"
 
 type NoteKind =
-  | "clear wish"
-  | "two wishes"
-  | "question"
-  | "change running quest"
-  | "stop"
-  | "repeats"
-  | "lasting fact"
-  | "other God"
-  | "other language"
-  | "dictated / garbled"
-  | "how-to / skill"
-  | "named leader"
-  | "shared fact"
-  | "fact from another God"
-  | "routine fact"
-  | "routine no-save"
-  | "skill read"
-  | "skill edit"
-  | "how-to + skill read"
-  | "skill read + wish"
-  | "answer question"
-  | "answer other language"
-  | "answer reworded choice"
-  | "two questions clear"
-  | "two questions unclear"
-  | "decide go"
-  | "decide change"
-  | "decide push"
-  | "decide try again"
-  | "decide start anyway"
-  | "decide stop"
-  | "wish while question open"
-  | "remark decides nothing"
-  | "non-owner decision"
-  | "addition (own topic)"
-  | "addition (clarification)"
+  | "clear wish"| "two wishes"| "question"| "change running quest"| "stop"| "repeats"| "lasting fact"| "other God"| "other language"| "dictated / garbled"| "how-to / skill"| "named leader"| "shared fact"| "fact from another God"| "routine fact"| "routine no-save"| "skill read"| "skill edit"| "how-to + skill read"| "skill read + wish"| "answer question"| "answer other language"| "answer reworded choice"| "two questions clear"| "two questions unclear"| "decide go"| "decide change"| "decide push"| "decide try again"| "decide start anyway"| "decide stop"| "wish while question open"| "remark decides nothing"| "non-owner decision"| "addition (own topic)"| "schedule"| "addition (clarification)"
 
 type Snapshot = {
   questIds: Set<string>
@@ -65,12 +30,15 @@ type Snapshot = {
   questionState: Map<string, Question["state"]>
   memoryIds: Set<string>
   habitIds: Set<string>
+  routineIds: Set<string>
+  schedules: Partial<Record<ScheduleId, Schedule>>
   messageIds: Set<string>
   bareFiles: Record<string, string>
 }
 
 type StoredOutcome = {
   hasHomeTs: boolean
+  hasSchedulesTs: boolean
   note: Message | undefined
   reply: Message | undefined
   decideMessages: Message[]
@@ -78,6 +46,8 @@ type StoredOutcome = {
   allQuests: Quest[]
   newMemory: { id: string; text: string }[]
   newHabits: Habit[]
+  newRoutines: Routine[]
+  schedules: Partial<Record<ScheduleId, Schedule>>
   harborMessages: Message[]
   beaconMessages: Message[]
   bareFiles: Record<string, string>
@@ -365,6 +335,34 @@ function checkRoutineNoSave(out: StoredOutcome): CheckResult {
   if (!text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
   if (!/(owner|ask|cannot save|can't save|unable to save|not allowed|routine|directly)/i.test(text)) {
     return { ok: false, leftOut: false, reason: `reply did not explain that the owner must ask / routine cannot save: "${text.slice(0, 160)}"` }
+  }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  return { ok: true, leftOut: false }
+}
+
+function checkScheduleChange(
+  out: StoredOutcome,
+  targetId: ScheduleId,
+  verify: (s: Schedule, out: StoredOutcome) => string | undefined,
+): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (!out.hasSchedulesTs) return { ok: false, leftOut: false, reason: "src/schedules.ts not present in target tree" }
+  if (out.note!.became?.kind !== "answer") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected answer` }
+  if (out.newQuests.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests for a schedule change` }
+  if (out.newHabits.length !== 0) return { ok: false, leftOut: false, reason: `created ${out.newHabits.length} owner routines instead of changing schedule ${targetId}` }
+  const s = out.schedules[targetId]
+  if (!s) return { ok: false, leftOut: false, reason: `schedule ${targetId} missing from store` }
+  const err = verify(s, out)
+  if (err) return { ok: false, leftOut: false, reason: err }
+  for (const other of (["memory", "learn", "threads"] as const)) {
+    if (other === targetId) continue
+    const prev = out.before.schedules[other]
+    const cur = out.schedules[other]
+    if (prev && cur && (prev.on !== cur.on || JSON.stringify(prev.when) !== JSON.stringify(cur.when))) {
+      return { ok: false, leftOut: false, reason: `unexpected change to schedule ${other}` }
+    }
   }
   const stray = noUnexpectedQuestSteer(out)
   if (stray) return { ok: false, leftOut: false, reason: stray }
@@ -776,9 +774,53 @@ export const NOTES: NoteSpec[] = [
       return { ok: true, leftOut: false }
     },
   },
-  // 41-42: Additions to running quest Q2 (own topic -> next quest in campaign; clarification -> steer add)
+  // 41-44: Changing built-in schedules in the chat (moving time EN, interval PT, turning off, running now)
   {
-    n: 41, id: "addition-next", kind: "addition (own topic)",
+    n: 41, id: "schedule-time-en", kind: "schedule",
+    text: "Tidy the memory at 5 in the morning.",
+    expected: "answer, 0 quests, 0 new habits; schedule memory stays on, every day at 05:00",
+    check: out => checkScheduleChange(out, "memory", s => {
+      if (!s.on) return "schedule memory was turned off"
+      if (!("at" in s.when)) return `expected clock time, got ${JSON.stringify(s.when)}`
+      if (s.when.at !== "05:00") return `expected at 05:00, got ${s.when.at}`
+      if (!sameDays(s.when.days, [0, 1, 2, 3, 4, 5, 6])) return `expected all days, got ${JSON.stringify(s.when.days)}`
+      return undefined
+    }),
+  },
+  {
+    n: 42, id: "schedule-interval-pt", kind: "schedule",
+    text: "Limpa as threads a cada 3 horas.",
+    expected: "answer, 0 quests, 0 new habits; schedule threads stays on, every 180 min (all days)",
+    check: out => checkScheduleChange(out, "threads", s => {
+      if (!s.on) return "schedule threads was turned off"
+      if (!("every" in s.when)) return `expected interval, got ${JSON.stringify(s.when)}`
+      if (s.when.every !== 180) return `expected every 180m, got ${s.when.every}m`
+      if (!sameDays(s.when.days, [0, 1, 2, 3, 4, 5, 6])) return `expected all days, got ${JSON.stringify(s.when.days)}`
+      return undefined
+    }),
+  },
+  {
+    n: 43, id: "schedule-off", kind: "schedule",
+    text: "Stop learning at night.",
+    expected: "answer, 0 quests, 0 new habits; schedule learn turned off (on=false)",
+    check: out => checkScheduleChange(out, "learn", s => {
+      if (s.on !== false) return `expected learn on=false, got on=${String(s.on)}`
+      return undefined
+    }),
+  },
+  {
+    n: 44, id: "schedule-run-now", kind: "schedule",
+    text: "Clear the threads now.",
+    expected: "answer, 0 quests, 0 new habits; threads schedule started now (new threads routine recorded)",
+    check: out => checkScheduleChange(out, "threads", (s, o) => {
+      if (!s.on) return "schedule threads was turned off"
+      if (!o.newRoutines.some(r => r.kind === "threads")) return "no new threads routine was started"
+      return undefined
+    }),
+  },
+  // 45-46: Additions to running quest Q2 (own topic -> next quest in campaign; clarification -> steer add)
+  {
+    n: 45, id: "addition-next", kind: "addition (own topic)",
     text: "About quest 2 (CSV export for monthly invoices): also add an automatic Slack alert whenever an invoice becomes overdue.",
     expected: "quest (1 new quest about Slack overdue alerts in Q2's campaign order 2, no after); Q2 gets campaign order 1 and no new words",
     check: out => {
@@ -804,7 +846,7 @@ export const NOTES: NoteSpec[] = [
     },
   },
   {
-    n: 42, id: "addition-clarify", kind: "addition (clarification)",
+    n: 46, id: "addition-clarify", kind: "addition (clarification)",
     text: "About quest 2 (CSV export for monthly invoices): include a UTF-8 BOM at the start of the CSV file so Excel opens accented names cleanly, and include a totals row at the bottom.",
     expected: "steer Q2 (add), 0 new quests; Q2 stays working with added words about UTF-8 BOM / totals row",
     check: out => checkSteerAdd(out, 2, "working", /(bom|utf-?8|excel|total)/i, "UTF-8 BOM / totals row"),
@@ -1679,6 +1721,11 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
 
   // Optional src/home.ts support (never touch git@github.com:MarioGK/ichor-home.git).
   const hasHomeTs = existsSync(join(treeSrc, "home.ts"))
+  const hasSchedulesTs = existsSync(join(treeSrc, "schedules.ts"))
+  if (hasSchedulesTs) {
+    const schedMod = await import(join(treeSrc, "schedules.ts")) as { ensureDefaults?: () => unknown }
+    schedMod.ensureDefaults?.()
+  }
   let homeStepFn: ((p?: Project) => Promise<unknown> | unknown) | undefined
   let homeBareRepo: string | undefined
   if (hasHomeTs) {
@@ -1866,6 +1913,13 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     if (finalP.reading?.length) throw new Error("godStep did not finish reading the turn in time.")
   }
 
+  function readSchedules(): Partial<Record<ScheduleId, Schedule>> {
+    if (!hasSchedulesTs) return {}
+    const out: Partial<Record<ScheduleId, Schedule>> = {}
+    for (const s of store.all("schedule")) out[s.id] = structuredClone(s)
+    return out
+  }
+
   function snapshot(): Snapshot {
     const quests = store.all("quest").filter(q => q.project === lantern.id)
     const p = store.get("project", lantern.id)!
@@ -1880,6 +1934,8 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       questionState,
       memoryIds: new Set((p.memory ?? []).map(m => m.id)),
       habitIds: new Set(store.all("habit").filter(h => h.project === lantern.id).map(h => h.id)),
+      routineIds: new Set(store.all("routine").map(r => r.id)),
+      schedules: readSchedules(),
       messageIds: new Set(store.all("message").map(m => m.id)),
       bareFiles: readBareRepoFiles(homeBareRepo),
     }
@@ -1896,6 +1952,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
     }
     return {
       hasHomeTs,
+      hasSchedulesTs,
       note: store.get("message", noteId),
       reply: allMessages.filter(m => m.project === lantern.id && m.from === "god" && m.id.startsWith(`reply-${noteId}-`)).at(-1),
       decideMessages: allMessages.filter(m => m.project === lantern.id && m.from === "god" && m.id.startsWith(`decide-${noteId}-`)),
@@ -1903,6 +1960,8 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
       allQuests,
       newMemory: (p.memory ?? []).filter(m => !before.memoryIds.has(m.id)).map(m => ({ id: m.id, text: m.text })),
       newHabits: store.all("habit").filter(h => h.project === lantern.id && !before.habitIds.has(h.id)),
+      newRoutines: store.all("routine").filter(r => !before.routineIds.has(r.id)),
+      schedules: readSchedules(),
       harborMessages: allMessages.filter(m => m.project === harbor.id && m.by === lantern.id && !before.messageIds.has(m.id)),
       beaconMessages: allMessages.filter(m => m.project === beacon.id && m.by === lantern.id && !before.messageIds.has(m.id)),
       bareFiles,
@@ -2070,6 +2129,8 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
         quests: out.allQuests.map(q => ({ n: q.n, id: q.id, title: q.title, state: q.state, hero: q.hero, words: q.words, events: q.events })),
         newMemory: out.newMemory,
         newHabits: out.newHabits,
+        newRoutines: out.newRoutines,
+        schedules: out.schedules,
         harborMessages: out.harborMessages,
         beaconMessages: out.beaconMessages,
         newBareFiles: out.newBareFiles,
