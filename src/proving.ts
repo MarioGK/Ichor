@@ -481,8 +481,8 @@ ms=$((t1 - t0))
 got=$(cat "$rcf" 2>/dev/null || true)
 late=0
 code="$got"
-# Killed long before its time was over: somebody needed the place. That says nothing about the test, so it waits for its turn again.
-if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 900)) ]; then
+# Killed before its time was over: somebody needed the place. That says nothing about the test, so it waits for its turn again.
+if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 1000)) ]; then
   echo "@busy"; exit 0
 fi
 if [ -z "$got" ] && { [ "$trc" -eq 124 ] || [ "$trc" -eq 137 ]; }; then
