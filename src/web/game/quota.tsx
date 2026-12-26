@@ -1,14 +1,11 @@
 /** The quota. The owner sees quota.mariogk.com itself in a frame; a member sees only how much of each kind of model is left. */
-import { useEffect, useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { isOwner } from "../../rights.ts"
 import type { LeftOf, MemberQuota, OwnerLine, OwnerQuota } from "../../quota-member.ts"
 import { holds, onQuota, useLive } from "../live.ts"
 import { clock, go, short, useNow } from "../ui.tsx"
 import { Button, Meter, Skeleton } from "./kit.tsx"
-import "./quota.css"
-
-/** A frame says nothing when its page does not come. After this long Ichor says it. */
-const SLOW_MS = 20_000
+import quotaCss from "./quota.css" with { type: "text" }
 
 const about = (ms: number) => ms < 5_400_000 ? `${Math.max(5, Math.round(ms / 300_000) * 5)} more minutes` : ms < 129_600_000 ? `${Math.round(ms / 3_600_000)} more hours` : `${Math.round(ms / 86_400_000)} more days`
 const when = (at: number, now: number) => at - now < 72_000_000 ? clock(at) : `${short(at)}, ${clock(at)}`
@@ -108,38 +105,84 @@ export function QuotaRecovery({ line, now, open, busy, wrong, send, toggle }: Re
 const WHY = {
   ichor: "Ichor is not reachable right now.",
   away: "The quota page does not answer right now.",
-  slow: "The quota page takes very long. Your connection may be weak.",
+  slow: "Quota is taking too long. Your connection may be slow.",
   refused: "The quota page does not let Ichor show it here yet. It opens in a new tab.",
 }
 
+type Result = "here" | keyof typeof WHY
+const DEADLINE_MS = 5_000
+type Attempt = { id: number; deadline: number; controller: AbortController; timer: ReturnType<typeof setTimeout>; newerLine: boolean }
+
+/** Only the current attempt may finish. An owner response without a reason leaves
+ * the same five-second clock running until its frame loads. */
+function useReading<T>(accept: (data: T, attempt: Attempt) => Result | undefined) {
+  const active = useRef<Attempt | null>(null), sequence = useRef(0)
+  const [state, setState] = useState<"wait" | Result>("wait")
+  function clearAttempt() {
+    const attempt = active.current
+    if (!attempt) return
+    active.current = null
+    clearTimeout(attempt.timer)
+    return attempt.controller
+  }
+  function cancel() { clearAttempt()?.abort() }
+  function finish(id: number, result: Result) {
+    if (active.current?.id !== id) return
+    if (performance.now() >= active.current.deadline) result = "slow"
+    if (result === "slow" || result === "ichor") cancel()
+    else clearAttempt()
+    setState(result)
+  }
+  function read() {
+    cancel()
+    setState("wait")
+    const id = ++sequence.current, controller = new AbortController()
+    const deadline = performance.now() + DEADLINE_MS
+    const timer = setTimeout(() => finish(id, "slow"), DEADLINE_MS)
+    const attempt: Attempt = { id, deadline, controller, timer, newerLine: false }
+    active.current = attempt
+    fetch("/quota", { signal: controller.signal }).then(async r => {
+      if (active.current !== attempt) return
+      if (!r.ok) throw new Error()
+      const data = await r.json() as T
+      if (active.current !== attempt) return
+      if (performance.now() >= deadline) return finish(id, "slow")
+      const result = accept(data, attempt)
+      if (result) finish(id, result)
+    }).catch(() => finish(id, "ichor"))
+  }
+  useEffect(() => { read(); return cancel }, [])
+  return { active, state, read, finish, cancel }
+}
+
 function Framed() {
-  const [quota, setQuota] = useState<OwnerQuota>(), [line, setLine] = useState<OwnerLine>(), [round, setRound] = useState(0)
-  const [state, setState] = useState<"wait" | "here" | keyof typeof WHY>("wait"), now = useNow()
+  const [frame, setFrame] = useState<{ url: string; id?: number }>(), [line, setLine] = useState<OwnerLine>()
+  const now = useNow()
+  const { active, state, read, finish } = useReading<OwnerQuota>((q, attempt) => {
+    setFrame({ url: q.url, id: q.why ? undefined : attempt.id })
+    if (!attempt.newerLine) setLine(q.line)
+    return q.why
+  })
   // A new version of Ichor does not reload the page while somebody signs in or reads in the frame.
   useEffect(() => { const hold = () => true; holds.add(hold); return () => { holds.delete(hold) } }, [])
-  useEffect(() => onQuota(q => { if ("quota" in q) setLine(q.quota) }), [])
-  useEffect(() => {
-    let here = true
-    setState("wait")
-    const slow = setTimeout(() => { if (here) setState(s => s === "wait" ? "slow" : s) }, SLOW_MS)
-    fetch("/quota").then(async r => {
-      if (!r.ok) throw new Error()
-      const q = await r.json() as OwnerQuota
-      if (!here) return
-      setQuota(q); setLine(q.line)
-      if (q.why) setState(q.why)
-    }).catch(() => { if (here) setState("ichor") })
-    return () => { here = false; clearTimeout(slow) }
-  }, [round])
-  const framed = quota && !quota.why && (state === "wait" || state === "here")
+  function updateLine(next: OwnerLine) {
+    if (active.current) active.current.newerLine = true
+    setLine(next)
+  }
+  useEffect(() => onQuota(q => { if ("quota" in q) updateLine(q.quota) }), [])
+  const frameId = frame?.id
+  function retry() {
+    if (frame) setFrame({ url: frame.url })
+    read()
+  }
   return <div className="qf-page">
-    <Head>{quota && <a className="qf-tab" href={quota.url} target="_blank" rel="noopener noreferrer">Open in a new tab</a>}</Head>
-    {line && <OwnerStatus key={String(line.reads)} line={line} now={now} done={setLine} />}
+    <Head>{frame && <a className="qf-tab" href={frame.url} target="_blank" rel="noopener noreferrer">Open in a new tab</a>}</Head>
+    {line && <OwnerStatus key={String(line.reads)} line={line} now={now} done={updateLine} />}
     <div className="qf-box">
-      {framed && <iframe key={round} src={quota.url} title="Quota" referrerPolicy="no-referrer" data-here={state === "here" || undefined}
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" onLoad={() => setState("here")} />}
+      {frame && frameId !== undefined && (state === "wait" || state === "here") && <iframe key={frameId} src={frame.url} title="Quota" referrerPolicy="no-referrer" data-here={state === "here" || undefined}
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" onLoad={() => finish(frameId, "here")} />}
       {state === "wait" && <div className="qf-over" role="status"><p>Opening the quota…</p><Skeleton lines={6} /></div>}
-      {state !== "wait" && state !== "here" && <div className="qf-over" role="alert"><p>{WHY[state]}</p><Button kind="main" onClick={() => setRound(n => n + 1)}>Try again</Button></div>}
+      {state !== "wait" && state !== "here" && <div className="qf-over" role="alert"><p>{WHY[state]}</p><Button kind="main" onClick={retry}>Try again</Button></div>}
     </div>
   </div>
 }
@@ -162,25 +205,21 @@ export function QuotaLeft({ quota, now }: { quota: MemberQuota; now: number }) {
 }
 
 function Left() {
-  const now = useNow(), [quota, setQuota] = useState<MemberQuota>(), [failed, setFailed] = useState(false)
-  const read = () => {
-    setFailed(false)
-    fetch("/quota").then(async r => { if (!r.ok) throw new Error(); setQuota(await r.json() as MemberQuota) }).catch(() => setFailed(true))
-  }
-  // Ichor reads it once for all and sends each change here.
-  useEffect(() => onQuota(q => { if ("left" in q) { setQuota(q.left); setFailed(false) } }), [])
-  useEffect(read, [])
+  const now = useNow(), [quota, setQuota] = useState<MemberQuota>()
+  const { state, read, cancel } = useReading<MemberQuota>(q => { setQuota(q); return "here" })
+  // A live reading replaces the whole pending answer for a member.
+  useEffect(() => onQuota(q => { if ("left" in q) { cancel(); setQuota(q.left) } }), [])
   return <div className="qf-page">
     <Head />
     <div className="qf-left">
       <p className="qf-dim">What is left of the models that work for you.</p>
       {quota ? <QuotaLeft quota={quota} now={now} />
-        : failed ? <><p role="alert">Ichor is not reachable right now.</p><Button kind="main" onClick={read}>Try again</Button></>
+        : state !== "wait" && state !== "here" ? <><p role="alert">{WHY[state]}</p><Button kind="main" onClick={read}>Try again</Button></>
         : <p className="qf-dim" role="status">Looking…</p>}
     </div>
   </div>
 }
 
 export function Quota() {
-  return isOwner(useLive().me) ? <Framed /> : <Left />
+  return <><style>{quotaCss}</style>{isOwner(useLive().me) ? <Framed /> : <Left />}</>
 }

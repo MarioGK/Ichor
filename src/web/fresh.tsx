@@ -1,5 +1,6 @@
 /** Start fresh controls: head actions (with phone menu), confirmation dialog, divider line with Undo, and settings section. */
 import { useEffect, useId, useRef, useState } from "react"
+import { dropFits, freshNoteIds } from "../fresh-notes.ts"
 import type { Fresh, Message, Project, Routine } from "../types.ts"
 import { holds, order, useOwner } from "./live.ts"
 import { clock, day, go, Icon, short } from "./ui.tsx"
@@ -28,7 +29,7 @@ export function FreshDialog({
   const titleId = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const priorFocus = useRef<HTMLElement | null>(null)
-  const [dropOpen, setDropOpen] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>()
   const [forget, setForget] = useState(false)
 
   const close = () => {
@@ -52,7 +53,7 @@ export function FreshDialog({
       return
     }
     priorFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setDropOpen(false)
+    setSelected(undefined)
     setForget(false)
     const d = dialogRef.current
     if (d && !d.open) d.showModal()
@@ -74,14 +75,19 @@ export function FreshDialog({
     }
   }, [open])
 
-  const openCount = openNotes.length
+  const ids = open && project ? freshNoteIds(project.id, openNotes) : []
+  const openCount = ids.length
+  // Only drop messages that were already here when the owner checked the box.
+  const drop = selected ? ids.filter(id => selected.has(id)) : []
+  const tooMany = !dropFits(drop)
   const showMemory = factCount > 0
 
   const confirm = () => {
+    if (tooMany) return
     const sent = order("fresh", {
       project: project!.id,
       after: currentFreshId,
-      ...(dropOpen && openCount > 0 ? { drop: openNotes.map(m => m.id) } : {}),
+      ...(drop.length ? { drop } : {}),
       ...(showMemory && forget ? { forget: true } : {}),
     })
     if (sent) close()
@@ -110,10 +116,11 @@ export function FreshDialog({
           ? "1 open message is not dealt with yet. It goes to the fresh God."
           : `${openCount} open messages are not dealt with yet. They go to the fresh God.`}</p>
         <label className="check">
-          <input type="checkbox" checked={dropOpen} onChange={e => setDropOpen(e.target.checked)} />
-          <span>Drop them instead</span>
+          <input type="checkbox" checked={!!selected} onChange={e => setSelected(e.target.checked ? new Set(ids) : undefined)} />
+          <span>{selected && drop.length < openCount ? `Drop ${drop.length} and keep ${openCount - drop.length} new` : "Drop them instead"}</span>
         </label>
       </div>}
+      {tooMany && <p role="alert">Too many messages to drop at once. Uncheck the box to keep them.</p>}
       {showMemory && <div className="fresh-choice boxed">
         <label className="check">
           <input type="checkbox" checked={forget} onChange={e => setForget(e.target.checked)} />
@@ -123,7 +130,7 @@ export function FreshDialog({
       </div>}
       <div className="orders fresh-dialog-actions">
         <button type="button" className="quiet" data-fresh-focus="" onClick={close}>Cancel</button>
-        <button type="button" className="go" onClick={confirm}>Start fresh</button>
+        <button type="button" className="go" disabled={tooMany} onClick={confirm}>Start fresh</button>
       </div>
     </div>}
   </dialog>
