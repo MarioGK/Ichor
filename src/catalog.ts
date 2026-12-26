@@ -490,6 +490,19 @@ function queryable(s: Server, requireMeasured: boolean): boolean {
   return true
 }
 
+/** A new worker needs its own T3 listing before catalog-checked tasks can start. */
+export async function refreshRental(id: string) {
+  const s = get("server", id)
+  if (!s?.on || s.rented?.state !== "awake") return
+  const started = Date.now()
+  const snap = await readServer(s)
+  const current = get("server", id)
+  if (!current?.on || current.rented?.instance !== s.rented.instance || current.rented.state !== "awake") return
+  if ((snapshots.get(id)?.goodAt ?? 0) > started) return
+  snapshots.set(id, snap)
+  saveCache()
+}
+
 /** Refreshes the catalog from all online, enabled servers. Concurrent calls share one refresh. */
 export function refreshModels(opts: { requireMeasured?: boolean } = {}): Promise<ModelList> {
   if (inflight) return inflight

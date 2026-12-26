@@ -8,6 +8,7 @@
  * only ever touched with the key it was made with.
  */
 import { readFileSync } from "node:fs"
+import { refreshRental } from "./catalog.ts"
 import { consoleBusy } from "./rent-console.ts"
 import { upcoming, releaseCandidate } from "./rent-demand.ts"
 import * as a37 from "./agent37.ts"
@@ -553,6 +554,7 @@ async function make(l: Lane, p: Project, opts: Timing) {
     time.end()
     if (halted) return
     change(id, { on: true }, { state: "awake", made: Date.now() })
+    void refreshRental(id).catch(() => console.warn("Agent 37: no T3 catalog from", id))
     fitOut(id)
     l.grown = Date.now()
     l.problem = undefined
@@ -676,6 +678,7 @@ async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery = false
     time.end()
     if (halted) return
     change(s.id, { on: true }, { state: "awake", why: undefined })
+    void refreshRental(s.id).catch(() => console.warn("Agent 37: no T3 catalog from", s.id))
     fitOut(s.id)
     l.grown = Date.now()
     l.problem = undefined

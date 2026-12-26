@@ -538,6 +538,14 @@ try {
     if (wantWork) servers.place(p1, undefined, "claudeAgent/x")
   }, 25)
 
+  const catalogReads: string[] = [], throughAgent = servers.byAgent.run
+  servers.byAgent.run = async (s, script, env, input, ms) => {
+    if (s.rented && script.includes("@ichor-cap-begin")) {
+      catalogReads.push(s.id)
+      return { ok: true, out: '@ichor-cap-begin\n{"result":{"providers":[]}}\n@ichor-cap-end\n', err: "" }
+    }
+    return throughAgent?.(s, script, env, input, ms)
+  }
   const elasticLoop = elastic.runElastic({
     tickMs: 25,
     patienceMs: 40,
@@ -566,6 +574,7 @@ try {
   servers.forgetWaiting("p1")
 
   const srv1Id = srv1.id
+  need(catalogReads.includes(srv1Id), "A newly created sandbox waits for the periodic catalog refresh.")
   const inst1Id = srv1.rented!.instance
   const inst1 = instances.get(inst1Id)!
   const keyFile1 = join(inst1.home, ".ichor/agent/key")
@@ -661,6 +670,7 @@ try {
   // ============================================================================
   // 6. Wake with fresh memory (process gone): agent runs again with the SAME key
   // ============================================================================
+  const checksBeforeWake = catalogReads.length
   const oldPidFresh = readKeepPid(inst1.home)
   if (oldPidFresh) await until("Expected agent process to be gone after fresh-memory sleep", () => !pidAlive(oldPidFresh), 5_000)
   const joinsBeforeFreshWake = agents.list().filter(j => j.server === srv1Id).length
@@ -675,6 +685,7 @@ try {
 
   await until("Machine did not become a workshop", () => store.get("server", srv1Id)?.rented?.shop === true)
   need(apiLog.filter(a => a.what === "start" && a.inst === inst1Id).length === 1, "Expected start call on fresh-memory wake")
+  need(catalogReads.length > checksBeforeWake, "No fresh T3 listing on wake.")
   need(readFileSync(keyFile1, "utf8").trim() === key1, "Fresh-memory wake replaced the agent key instead of keeping the same key")
   need(agents.list().filter(j => j.server === srv1Id).length === joinsBeforeFreshWake, "Fresh-memory wake created a duplicate join instead of reusing working key")
   const execBeforeFreshCmd = execLog.filter(e => e.inst === inst1Id).length
