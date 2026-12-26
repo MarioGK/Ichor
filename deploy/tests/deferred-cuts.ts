@@ -164,6 +164,30 @@ for (const state of ["stopped", "missing", "delivered"] as const) await scenario
   assert.ok(events(q)[1]?.startsWith(page) && events(q)[1]?.includes(chart))
 })
 
+await scenario("stopped child keeps each prerequisite with its work and all replays stay silent", async () => {
+  const q = post()
+  const cuts = [
+    ["Add charts.\nTrue when done: show sales by month.", "Sales are final"],
+    ["Add sources.\nTrue when done: cite every figure.", "Editor signs off"],
+    ["Export PDF.\nTrue when done: download the report.", "Fonts arrive"],
+  ] as const
+  await plan(q, ...cuts[0])
+  await plan(q, ...cuts[1])
+  save("quest", { ...linked(q), state: "stopped", why: undefined })
+  const fallback = await plan(q, ...cuts[2])
+  const expected = cuts.map(([work, wait]) => `${work}\nResume when: ${wait}`)
+  assert.deepEqual(fallback.findings?.filter(f => f.open && f.weight === "later").map(f => f.text), expected)
+  const notices = events(q)
+  assert.equal(notices.length, 3)
+  assert.equal(notices[2], [page, ...expected].join("\n"))
+  for (const [work, wait] of cuts) {
+    const replay = await plan(q, work, wait)
+    assert.deepEqual(replay.findings, fallback.findings)
+    assert.deepEqual(replay.rest, fallback.rest)
+    assert.deepEqual(events(q), notices)
+  }
+})
+
 await scenario("page leftovers merge prerequisites and hour work without duplicating findings", async () => {
   const q = post("Small things left from quest 9")
   const count = all("quest").length

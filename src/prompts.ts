@@ -279,6 +279,8 @@ export type Rest = NonNullable<Quest["rest"]> & {
   pageOnly?: boolean
   omitted?: string[]
   waits?: string[]
+  /** Prerequisites in the same order as what, including items with no wait. */
+  waitsByItem?: string[][]
   /** The first items were delivered before further work was left on the page. */
   delivered?: { quest: number; count: number }
 }

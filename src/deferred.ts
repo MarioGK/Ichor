@@ -19,7 +19,7 @@ const resume = "Resume when: "
 const reasons = (why = "") => why.split("\n").filter(line => line.startsWith(resume))
 
 /** Keep a page finding's number and history when only its prerequisite changes. */
-function onPage(q: Quest, items: string[], work: string, reason: string, inherited: string[]) {
+function onPage(q: Quest, items: string[], waitsFor: (item: string) => string[]) {
   const findings = [...(q.findings ?? [])]
   let n = Math.max(0, ...findings.map(f => f.n))
   let changed = false
@@ -27,11 +27,7 @@ function onPage(q: Quest, items: string[], work: string, reason: string, inherit
     const i = findings.findIndex(f => f.open && f.weight === "later" &&
       (key(f.text) === key(item) || key(f.text.split("\nResume when: ")[0]!) === key(item)))
     const prior = findings[i]
-    const waits = uniqueItems([
-      ...(item === items[0] ? inherited : []),
-      ...(reason && key(item) === key(work) ? [reason] : []),
-    ])
-    const extra = waits.filter(line => !contains(reasons(prior?.text), line))
+    const extra = waitsFor(item).filter(line => !contains(reasons(prior?.text), line))
     if (prior && !extra.length) continue
     const text = [prior?.text ?? item, ...extra].join("\n")
     if (prior) findings[i] = { ...prior, text }
@@ -56,21 +52,32 @@ export function deferred(q: Quest & { rest?: Rest }, cut: Deferred, child?: Ques
   const inherited = uniqueItems([...(old?.waits ?? []), ...reasons(linked?.why)])
   const newWait = reason && !contains(inherited, reason) ? reason : ""
   const waits = newWait ? [...inherited, newWait] : inherited
+  // A child's banner combines waits. Keep the individual associations even when two items share a wait.
+  const assigned = old?.waitsByItem?.flat() ?? []
+  const shared = inherited.filter(line => !contains(assigned, line))
+  const byItem = new Map<string, string[]>()
+  const waitsFor = (item: string) => byItem.get(key(item)) ?? []
+  if (!delivered) prior.forEach((item, index) => {
+    byItem.set(key(item), uniqueItems([...(old?.waitsByItem?.[index] ?? []), ...shared]))
+  })
+  const work = items[0]!
+  const newAssociation = reason && !contains(waitsFor(work), reason)
+  if (newAssociation) byItem.set(key(work), [...waitsFor(work), reason])
   const rest: Rest = {
     what, omitted, movedFindings,
-    ...(child ? { quest: child.n, waits } : { pageOnly: true, delivered }),
+    ...(child ? { quest: child.n, waits, waitsByItem: what.map(waitsFor) } : { pageOnly: true, delivered }),
   }
   const remaining = q.left?.findings.filter(n => !cut.moved.includes(n))
   const left = !cut.moved.length ? q.left : remaining?.length ? { ...q.left, findings: remaining } : undefined
   const deliveredItems = what.slice(0, delivered?.count ?? 0)
   const outstanding = (fallback ? what : items).filter(item => !contains(deliveredItems, item))
-  const page = child ? undefined : onPage(q, outstanding, items[0]!, reason, delivered ? [] : inherited)
+  const page = child ? undefined : onPage(q, outstanding, waitsFor)
   const findings = (page?.findings ?? q.findings)?.map(f => cut.moved.includes(f.n) ? { ...f, open: false } : f)
-  const changed = (fallback && outstanding.length) || page?.changed || added.length || (child && newWait) ||
+  const changed = (fallback && outstanding.length) || page?.changed || added.length || (child && newAssociation) ||
     cut.moved.some(n => !old?.movedFindings?.includes(n))
   const where = child ? `Deferred to quest ${child.n}.` : "Deferred on this quest’s page."
-  const prerequisites = child || (fallback && !delivered) ? waits : [reason]
-  const notice = changed ? [where, ...outstanding, ...prerequisites].filter(Boolean).join("\n") : undefined
+  const detail = child ? [...outstanding, ...waits] : outstanding.flatMap(item => [item, ...waitsFor(item)])
+  const notice = changed ? [where, ...detail].join("\n") : undefined
   return { parent: { rest, findings, left }, notice, added, newWait }
 }
 
