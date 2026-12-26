@@ -720,7 +720,14 @@ try {
 
         g.savePrefs({ sound: true, volume: 70, strength: "strong" });
         g.resetStats();
-        for (let i = 0; i < 10; i++) g.feel("tick");
+        // Keep the burst simultaneous even if the browser stalls between ticks.
+        const tickAt = performance.now();
+        performance.now = () => tickAt;
+        try {
+          for (let i = 0; i < 10; i++) g.feel("tick");
+        } finally {
+          delete performance.now;
+        }
         await new Promise(r => setTimeout(r, 40));
         const fs = g.feelStats();
         const as = g.audioState();
