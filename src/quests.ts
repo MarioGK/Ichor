@@ -687,7 +687,7 @@ const sameWait = (q: Quest, w: Wait) => q.why === w.wait && sameWants(q.wants, w
 /** What a working quest still waits for across its tasks: a model choice comes before full servers or git. */
 function currentWait(p: Project, q: Quest): Wait | undefined {
   if (q.state !== "working") return
-  const tasks = tasksOf(q)
+  const tasks = tasksOf(q) as KeptTask[]
   const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
   let owner: Wait | undefined
   for (const t of tasks) {
@@ -2712,7 +2712,7 @@ async function tooSlow(q: Kept, t: KeptTask, r: KeptRun) {
 }
 
 /** Says on the task that another model does it because its own is at its limit, and takes that away when its own runs it again. */
-export function standsAfter(p: Project, q: Quest, t: Task, ran: string): Task["stands"] {
+export function standsAfter(p: Project, q: Quest, t: Task & Pick<KeptTask, "merge">, ran: string): Task["stands"] {
   if (t.merge || !t.model) return t.stands
   const own = splitModel(t.model).key
   if (splitModel(ran).key === own) return t.stands?.why === "limit" ? undefined : t.stands
@@ -3052,7 +3052,7 @@ async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
-  const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), at = new Map<string, number>()
+  const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), news = new Set<number>(), at = new Map<string, number>()
   const plans = group.map(q => {
     const now = fresh(q) ?? q
     const plan = startFirst(collectQuestProofs(tasksOf(now), now.proofs), j.starts, landing, j.older)
@@ -3066,6 +3066,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
       let k = at.get(key)
       if (k === undefined) { k = wants.push(w) - 1; bases.push(plan.runBases[i] === OLD_MAIN ? j.main : plan.runBases[i]); at.set(key, k) }
       if (failed.has(plan.runIds[i]!)) first.add(k)
+      if (full.before) news.add(k)
       return k
     })
     return { q, plan, where }
@@ -3076,7 +3077,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
     for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main }), onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news: [...news] }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
