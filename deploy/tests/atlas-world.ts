@@ -240,7 +240,7 @@ for (const cities of CITY_COUNTS) {
       for (const city of world.cities) {
         const btn = buttonByPlace.get(city.id)
         need(btn, `${label}: missing button for city ${city.id} (${city.name})`)
-        assertCard(btn, layout.cities.find(item => item.id === city.id)!, `${label} ${city.id}`)
+        assertCard(btn, layout.cities.find(item => item.id === city.id)!, `${label} ${city.name}`)
         const openTag = btn.slice(0, btn.indexOf(">") + 1)
         need(readAttr(openTag, "data-tone") === city.tone, `${label}: city ${city.id} tone mismatch`)
         need(readAttr(openTag, "data-stage") === String(city.stage), `${label}: city ${city.id} stage mismatch`)
@@ -325,52 +325,6 @@ for (const cities of CITY_COUNTS) {
   }
 }
 
-// Exercise each tone in both modes, including the busy citadel on the short phone.
-{
-  const { project, world } = renderWorld({ cities: 7, quests: 150 }, { width: 360, height: 414 })
-  const views = [
-    { width: 360, height: 414, size: "tight" },
-    { width: 1440, height: 900, size: "normal" },
-  ]
-  for (const view of views) {
-    for (const tone of ["you", "run", "calm"] as const) {
-      const counts = {
-        tone, needs: tone === "you" ? 1 : 0, running: tone === "calm" ? 0 : 10,
-        waiting: 3, eta: tone === "calm" ? undefined : "~45 min",
-      }
-      const busy = {
-        citadel: { ...world.citadel, ...counts, stuck: counts.needs },
-        cities: world.cities.map(city => ({ ...city, ...counts })),
-      }
-      const layout = worldLayout(busy, view)
-      need(layout.size === view.size, `Expected ${view.size} layout for ${tone}`)
-      const draw = () => renderToStaticMarkup(createElement(WorldView, {
-        project, world: busy, layout, selectedId: null, onSelectCity: noop, onSelectCitadel: noop,
-      }))
-      function check(html: string) {
-        for (const kind of ["citadel", "city"] as const) {
-          const button = html.match(new RegExp(`<button[^>]*class="atlas-${kind}"[^>]*>.*?</button>`, "s"))?.[0]
-          need(button, `Missing ${kind}`)
-          assertCard(button, kind === "city" ? layout.cities[0]! : layout.citadel, `${view.size} ${tone} ${kind}`)
-        }
-      }
-      check(draw())
-      if (tone !== "you" || view.size !== "tight") continue
-
-      // With only 54 px beside the picture the old renderer guessed "below" for both.
-      const narrow = {
-        box: { x: 20, y: 10, w: 88, h: 54 }, art: { x: 4, y: 15, w: 30, h: 24 },
-        body: { x: 36, y: 4, w: 49, h: 46 }, font: 12.5, lineH: 14,
-        rowGap: 3, partGap: 5, iconGap: 1, iconSize: 10,
-        numbers: [[{ kind: "needs" as const, text: "1" }]],
-      }
-      Object.assign(layout.citadel, narrow, { captionLines: ["1", "stuck"] })
-      Object.assign(layout.cities[0]!, narrow, { box: { ...narrow.box, y: 80 }, nameLines: ["UI"] })
-      check(draw())
-    }
-  }
-}
-
 // =========================================================================
 // 2. Empty world notes (0 cities, 0 quests: active vs archived) & Whole world enabled when !isWhole
 // =========================================================================
@@ -399,8 +353,8 @@ for (const cities of CITY_COUNTS) {
   const citadelLayout = {
     box: { x: 120, y: 120, w: 150, h: 132 },
     art: { x: 23, y: 8, w: 104, h: 72 },
-    body: { x: 5, y: 82, w: 140, h: 46 },
-    lineH: 16, rowGap: 2, partGap: 7, iconGap: 3, iconSize: 12,
+    body: { x: 5, y: 84, w: 140, h: 42 },
+    lineH: 16, rowGap: 3, partGap: 6, iconGap: 2, iconSize: 11,
     font: 13,
   }
 
@@ -449,7 +403,7 @@ for (const cities of CITY_COUNTS) {
       layout: {
         ...citadelLayout,
         border: c.place.tone === "you" ? 2 : 1,
-        captionLines: [c.expectedCap],
+        captionLines: [cap.text],
         numbers: c.place.tone === "you"
           ? [[{ kind: "needs", text: "1 needs you" }]]
           : c.place.tone === "run"
@@ -472,6 +426,55 @@ for (const cities of CITY_COUNTS) {
   }
 }
 
+// Check every tone in each mode, including a busy citadel on a short phone.
+for (const tone of ["you", "run", "calm"] as const) {
+  const { project, world } = renderWorld({ cities: 7, quests: 150 }, { width: 360, height: 414 })
+  const counts = {
+    tone, needs: tone === "you" ? 2 : 0, running: tone === "calm" ? 0 : 10,
+    waiting: 4, eta: tone === "calm" ? undefined : "~45 min",
+  }
+  Object.assign(world.citadel, counts)
+  Object.assign(world.cities[0]!, counts)
+  for (const size of ["tight", "normal"] as const) {
+    const layout = worldLayout(world, size === "tight" ? { width: 360, height: 414 } : { width: 1440, height: 900 })
+    need(layout.size === size, `Expected ${size} layout for ${tone}`)
+    const html = renderToStaticMarkup(createElement(WorldView, {
+      project, world, layout, selectedId: null, onSelectCity: noop, onSelectCitadel: noop,
+    }))
+    const buttons = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map(m => m[0])
+    for (const item of [layout.citadel, ...layout.cities]) {
+      const id = "id" in item ? item.id : "citadel"
+      const button = buttons.find(b => readAttr(b, "data-place") === id)
+      need(button, `Missing ${id}`)
+      assertCard(button, item, `${size} ${tone} ${id}`)
+    }
+  }
+}
+
+// Both cards have only 54px beside the art and 4px below. Use the supplied
+// side column even here, with deliberately distinct gaps and split headings.
+{
+  const { project, world, layout } = renderWorld({ cities: 1, quests: 3 }, { width: 360, height: 414 })
+  const city = layout.cities[0]!
+  const side = {
+    art: { x: 4, y: 4, w: 42, h: 54 }, body: { x: 49, y: 5, w: 48, h: 52 },
+    font: 12.5, lineH: 15, rowGap: 3, partGap: 5, iconGap: 1, iconSize: 10,
+    numbers: [[{ kind: "waiting" as const, text: "1" }]],
+  }
+  Object.assign(world.citadel, { stuck: 1, waiting: 1 })
+  Object.assign(world.cities[0]!, { name: "Old Port", waiting: 1 })
+  layout.citadel = { ...layout.citadel, ...side, box: { x: 110, y: 90, w: 100, h: 62 }, captionLines: ["1", "stuck"] }
+  layout.cities[0] = { ...city, ...side, box: { x: 110, y: 10, w: 100, h: 62 }, nameLines: ["Old", "Port"] }
+  const html = renderToStaticMarkup(createElement(WorldView, {
+    project, world, layout, selectedId: null, onSelectCity: noop, onSelectCitadel: noop,
+  }))
+  for (const kind of ["citadel", "city"] as const) {
+    const button = html.match(new RegExp(`<button[^>]*class="atlas-${kind}"[^>]*>.*?</button>`, "s"))?.[0]
+    need(button, `Missing low-row ${kind}`)
+    assertCard(button, kind === "citadel" ? layout.citadel : layout.cities[0]!, kind)
+  }
+}
+
 // =========================================================================
 // 4. CSS and source hygiene (world-map.css, world-map.tsx, citadel.tsx)
 // =========================================================================
@@ -491,7 +494,7 @@ for (const cities of CITY_COUNTS) {
 
   // Heading lines and numbers inherit the measured pixel values from the body.
   const textRules = css.slice(css.indexOf(".atlas-city-body"), css.indexOf(".atlas-empty-note"))
-  need(textRules.includes("padding: 0;") && textRules.includes("flex-shrink: 0;"), "Card text must keep its measured size")
+  need(textRules.includes("padding: 0;") && textRules.includes("flex: none;"), "Card text must keep its measured size")
   need(!/\b(?:font|font-size|line-height|gap|row-gap|column-gap|overflow|text-overflow)\s*:/.test(textRules),
     "Card CSS must not override measured typography or gaps, or clip text")
 

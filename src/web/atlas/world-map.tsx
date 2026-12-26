@@ -19,7 +19,7 @@ import { Button } from "../game/kit.tsx"
 import { cityBuilding, cityGlow } from "../game/sigil/city.ts"
 import { mapGround } from "../game/sigil/world.ts"
 import { useCamera } from "./camera.ts"
-import { Citadel, PlaceNumbers, cardBoxStyle, cardTextStyle } from "./citadel.tsx"
+import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
 import {
   CONTROLS_H,
   placeWords,
@@ -95,8 +95,7 @@ const CityCard = memo(function CityCard({
   onSelect: (id: string) => void
   onFocus?: (box: Box) => void
 }) {
-  const { box, art, border, nameLines } = item
-
+  const { box, art, border } = item
   const buildingSrc = useMemo(
     () => svgUrl(cityBuilding(city.slot, city.stage, city.tone, { tone: "dark" })),
     [city.slot, city.stage, city.tone],
@@ -120,7 +119,7 @@ const CityCard = memo(function CityCard({
         data-selected={selected || undefined}
         data-holds={city.holds.join(" ")}
         aria-label={ariaLabel}
-        style={{ ...cardBoxStyle(box), borderWidth: `${border}px` }}
+        style={{ ...boxStyle(box), borderWidth: `${border}px` }}
         onClick={e => {
           e.stopPropagation()
           onSelect(city.id)
@@ -129,7 +128,7 @@ const CityCard = memo(function CityCard({
       >
         <span
           className="atlas-city-frame"
-          style={cardBoxStyle(art, border)}
+          style={boxStyle(art, border)}
           aria-hidden="true"
         >
           <img
@@ -151,14 +150,7 @@ const CityCard = memo(function CityCard({
             />
           )}
         </span>
-        <span className="atlas-city-body" style={cardTextStyle(item)}>
-          <span className="atlas-city-name">
-            {nameLines.map((line, i) => (
-              <span key={i} className="atlas-city-line">{line}</span>
-            ))}
-          </span>
-          <PlaceNumbers layout={item} />
-        </span>
+        <PlaceBody layout={item} />
       </button>
     </li>
   )

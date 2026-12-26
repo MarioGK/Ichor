@@ -13,8 +13,6 @@ import {
   type WorldLayout,
 } from "./cities.ts"
 
-export { citadelCaption }
-
 export type CitadelStage = "young" | "rising" | "grown"
 
 export function citadelStage(delivered: number): CitadelStage {
@@ -24,6 +22,8 @@ export function citadelStage(delivered: number): CitadelStage {
   return "grown"
 }
 
+export { citadelCaption }
+
 const NUMBER_GLYPH: Record<NumberPart["kind"], GlyphName> = {
   needs: "you",
   running: "now",
@@ -31,10 +31,8 @@ const NUMBER_GLYPH: Record<NumberPart["kind"], GlyphName> = {
   eta: "next",
 }
 
-type CardLayout = WorldLayout["citadel"] | WorldLayout["cities"][number]
-
-// Absolute children start at the padding edge. Layout boxes start at the outer border.
-export function cardBoxStyle(box: Box, border = 0): CSSProperties {
+// Absolute children start at the inside edge of the button border.
+export function boxStyle(box: Box, border = 0): CSSProperties {
   return {
     left: `${box.x - border}px`,
     top: `${box.y - border}px`,
@@ -43,17 +41,37 @@ export function cardBoxStyle(box: Box, border = 0): CSSProperties {
   }
 }
 
-export function cardTextStyle(layout: CardLayout): CSSProperties {
-  return {
-    ...cardBoxStyle(layout.body, layout.border),
-    fontSize: `${layout.font}px`,
-    lineHeight: `${layout.lineH}px`,
-    gap: `${layout.rowGap}px`,
-  }
+type PlaceLayout = WorldLayout["citadel"] | WorldLayout["cities"][number]
+
+export function PlaceBody({ layout, damaged }: { layout: PlaceLayout; damaged?: boolean }) {
+  const { body, border, font, lineH, rowGap } = layout
+  const citadel = "captionLines" in layout
+  const lines = citadel ? layout.captionLines : layout.nameLines
+  return (
+    <span
+      className={citadel ? "atlas-citadel-body" : "atlas-city-body"}
+      style={{
+        ...boxStyle(body, border),
+        fontSize: `${font}px`,
+        lineHeight: `${lineH}px`,
+        gap: `${rowGap}px`,
+      }}
+    >
+      <span
+        className={citadel ? "atlas-citadel-caption" : "atlas-city-name"}
+        data-damaged={damaged || undefined}
+      >
+        {lines.map((line, i) => (
+          <span key={i} className={citadel ? "atlas-citadel-line" : "atlas-city-line"}>{line}</span>
+        ))}
+      </span>
+      <PlaceNumbers layout={layout} />
+    </span>
+  )
 }
 
 /** Rows of place counts and next-live time, each preceded by its single-colour Glyph. */
-export const PlaceNumbers = memo(function PlaceNumbers({ layout }: { layout: CardLayout }) {
+function PlaceNumbers({ layout }: { layout: PlaceLayout }) {
   const { numbers, rowGap, partGap, iconGap, iconSize } = layout
   if (!numbers.length) return null
   return (
@@ -70,7 +88,7 @@ export const PlaceNumbers = memo(function PlaceNumbers({ layout }: { layout: Car
       ))}
     </span>
   )
-})
+}
 
 export type CitadelProps = {
   name: string
@@ -95,7 +113,7 @@ export const Citadel = memo(function Citadel({
   const artStage = citadelStageFor(live)
   const artState: CitadelState = stuckCount > 0 ? "cracked" : place.tone === "run" || place.running > 0 ? "night" : "whole"
   const { damaged } = citadelCaption(live, stuckCount)
-  const { box, art, border, captionLines } = layout
+  const { box, art, border } = layout
   const pulses = place.tone === "run" && artState === "night"
 
   const { baseSrc, glowSrc } = useMemo(() => {
@@ -128,7 +146,7 @@ export const Citadel = memo(function Citadel({
       data-cracked={damaged || undefined}
       data-selected={selected || undefined}
       aria-label={ariaLabel}
-      style={{ ...cardBoxStyle(box), borderWidth: `${border}px` }}
+      style={{ ...boxStyle(box), borderWidth: `${border}px` }}
       onClick={e => {
         e.stopPropagation()
         onSelect()
@@ -137,7 +155,7 @@ export const Citadel = memo(function Citadel({
     >
       <span
         className="atlas-citadel-frame"
-        style={cardBoxStyle(art, border)}
+        style={boxStyle(art, border)}
         aria-hidden="true"
       >
         <img
@@ -159,14 +177,7 @@ export const Citadel = memo(function Citadel({
           />
         )}
       </span>
-      <span className="atlas-citadel-body" style={cardTextStyle(layout)}>
-        <span className="atlas-citadel-caption" data-damaged={damaged || undefined}>
-          {captionLines.map((line, i) => (
-            <span key={i} className="atlas-citadel-line">{line}</span>
-          ))}
-        </span>
-        <PlaceNumbers layout={layout} />
-      </span>
+      <PlaceBody layout={layout} damaged={damaged} />
     </button>
   )
 })
