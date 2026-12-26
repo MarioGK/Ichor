@@ -13,6 +13,7 @@ import { join, resolve } from "node:path"
 import { findChromium } from "../logo-shots.ts"
 import { byKey, leaders, project, tasks } from "../made-up.ts"
 import { freePort } from "../side.ts"
+import { SECRET_NOTICE } from "../../src/ask-risk.ts"
 import { looksSecret } from "../../src/secret.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
@@ -82,6 +83,19 @@ need(looksSecret(DUMMY_SECRET), "Test dummy secret must be recognized by product
       qMod.setQuestionPartDrafts(mId, { 1: "夜の読書" })
       qMod.clearQuestionDraft(mId)
       eq(fakeStorage.getItem(`ichor:qparts:${mId}`), null, "clearQuestionDraft must remove multipart drafts from sessionStorage")
+
+      // A draft restored from storage can be shared with an in-memory editor.
+      const key = `ichor:qparts:${mId}`
+      const safe = { 1: "夜の読書" }
+      fakeStorage.setItem(key, JSON.stringify(safe))
+      const restored = qMod.getQuestionPartDrafts(mId)
+      restored[2] = DUMMY_SECRET
+      fakeStorage.setItem(key, JSON.stringify(restored))
+      const reread = qMod.getQuestionPartDrafts(mId)
+      eq(reread[2], undefined, "A stale secret in cached multipart text must be scrubbed")
+      eq(reread[1], safe[1], "Scrubbing must preserve unrelated answers")
+      eq(fakeStorage.getItem(key), JSON.stringify(safe), "Scrubbing must repair the stored copy")
+      qMod.clearQuestionDraft(mId)
     }
   } finally {
     if (prevStorage) Object.defineProperty(globalThis, "sessionStorage", prevStorage)
@@ -284,6 +298,45 @@ try {
     await waitFor(`!window.__ichorReloadMarker && document.querySelector(${JSON.stringify(selector)})`, label)
   }
 
+  // Simulate a stricter server by changing only the outgoing answer after client validation.
+  // The real order handler must refuse it while the card still has a persisted pending draft.
+  async function checkServerRefusal(id: string, selector: string, multipart: boolean) {
+    const key = JSON.stringify(`ichor:${multipart ? "qparts" : "qdraft"}:${id}`)
+    const field = `document.querySelector(${JSON.stringify(selector)})`
+    const card = `document.querySelector('[data-question="${id}"]')`
+    await waitFor(`!${field}.disabled`, "connected answer field")
+    await cdp.eval(`${field}.focus()`)
+    await cdp.send("Input.insertText", { text: "Pending reply" })
+    await waitFor(`sessionStorage.getItem(${key})?.includes("Pending reply")`, "pending draft saved")
+    const sent = await cdp.eval<boolean>(`(() => {
+      const send = WebSocket.prototype.send
+      let intercepted = false
+      WebSocket.prototype.send = function(data) {
+        if (typeof data === "string" && data.startsWith("{")) {
+          const msg = JSON.parse(data)
+          if (msg.order === "answer" && msg.question === ${JSON.stringify(id)} && msg.text.includes("Pending reply")) {
+            intercepted = true
+            data = JSON.stringify({ ...msg, text: ${JSON.stringify(DUMMY_SECRET)} })
+          }
+        }
+        return send.call(this, data)
+      }
+      try {
+        const button = [...${card}.querySelectorAll("button")].find(b => b.textContent.trim() === "${multipart ? "Send" : "Send answer"}")
+        button.click()
+        return intercepted
+      } finally {
+        WebSocket.prototype.send = send
+      }
+    })()`)
+    need(sent, "Pending reply must reach the answer socket")
+    await waitFor(`${card}.querySelector(".gask-status-err")?.textContent.includes(${JSON.stringify(SECRET_NOTICE)})`, "server secret refusal")
+    eq(await cdp.eval(`${field}.value`), "", "Server refusal must clear the pending field")
+    eq(await cdp.eval(`sessionStorage.getItem(${key})`), null, "Server refusal must erase the pending draft")
+    await reloadAndWait(selector, "question still open after server refusal")
+    eq(await cdp.eval(`${field}.value`), "", "Reload must not restore a server-rejected draft")
+  }
+
   // Sign in once via /open/<key>
   await cdp.send("Page.navigate", { url: `${baseUrl}/open/${key}` })
   await waitFor(`document.querySelector(".rail, .gchat, .gb-shell, .atlas-shell")`, "app loaded")
@@ -317,6 +370,8 @@ try {
   await reloadAndWait(freeSel, "single-part textarea after reload")
   const afterReloadFree = await cdp.eval<string>(`document.querySelector(${JSON.stringify(freeSel)}).value`)
   eq(afterReloadFree, "", "Reload must not restore rejected secret draft in answer field")
+
+  await checkServerRefusal(qChoicesAsk.id, freeSel, false)
 
   // 2b. Non-secret multipart draft ("Markdown" + "夜の読書") survives reload with Send enabled, then clears when answered.
   await cdp.send("Page.navigate", { url: `${baseUrl}/#w/${project.id}/board/${qMulti.id}` })
@@ -402,8 +457,19 @@ try {
   const afterReloadMultiSecret = await cdp.eval<string>(`document.querySelector(${JSON.stringify(multiSecretSel)}).value`)
   eq(afterReloadMultiSecret, "", "Reload must not restore secret multipart draft")
 
+  await checkServerRefusal(qMultiSecretAsk.id, multiSecretSel, true)
+
+  // Older clients stored parts independently. Neither half alone looks like a credential.
+  const split = ["Bearer", "1234567890abcdef"]
+  need(!split.some(looksSecret) && looksSecret(split.join("\n")), "Split fixture must only match together")
+  const staleKey = JSON.stringify(`ichor:qparts:${qMultiSecretAsk.id}`)
+  await cdp.eval(`sessionStorage.setItem(${staleKey}, ${JSON.stringify(JSON.stringify({ 0: split[0], 1: split[1] }))})`)
+  await reloadAndWait(multiSecretSel, "multipart question with stale split credential")
+  eq(await cdp.eval(`document.querySelector(${JSON.stringify(multiSecretSel)}).value`), "", "Split credential must not return to the editor")
+  eq(await cdp.eval(`sessionStorage.getItem(${staleKey})`), null, "Split credential must be erased from storage")
+
   cdp.close()
-  console.log("Question draft persistence and secret-draft scrubbing checks passed (unit + real Chromium reload).")
+  console.log("Question drafts passed: stale secrets, multipart reload, local and WebSocket refusals (unit + Chromium).")
 } finally {
   chromeProc?.kill()
   serverProc?.kill()
