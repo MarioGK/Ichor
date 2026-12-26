@@ -43,14 +43,14 @@ const REPO = resolve(import.meta.dir, "../..")
     "workspace-tavern must be removed from src/web/routes.ts",
   )
 
-  // 1b. Board tabs must be Quests, Heroes, Trophies (no Tavern)
+  // 1b. Board tabs must be Quests, To-do, Heroes, Trophies (no Tavern)
   const boardTabs = (boardMod as { BOARD_TABS?: readonly { id: string; label: string }[] }).BOARD_TABS
   if (boardTabs) {
     const ids = boardTabs.map(t => t.id)
     const labels = boardTabs.map(t => t.label)
     need(
-      ids.join(",") === "board,leaders,trophies" && labels.join(",") === "Quests,Heroes,Trophies",
-      `Expected BOARD_TABS to be Quests, Heroes, Trophies, got ${JSON.stringify(boardTabs)}`,
+      ids.join(",") === "board,todo,leaders,trophies" && labels.join(",") === "Quests,To-do,Heroes,Trophies",
+      `Expected BOARD_TABS to be Quests, To-do, Heroes, Trophies, got ${JSON.stringify(boardTabs)}`,
     )
   } else {
     const src = readFileSync(join(REPO, "src/web/game/board.tsx"), "utf8")

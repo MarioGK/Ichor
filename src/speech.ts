@@ -129,7 +129,7 @@ export function vocabulary(me: Me, x: { project?: string } = {}): Word[] {
   for (const l of leaders) if (currentProject && l.project === currentProject.id) add(l.name)
   for (const l of leaders) if (!currentProject || l.project !== currentProject.id) add(l.name)
 
-  // Distinctive names in titles of open quests (current workspace/room first)
+  // Distinctive names in titles of open quests (current workspace first)
   const quests = all("quest").filter(openQuest)
   const isCurrentQuest = (q: Quest) =>
     !!currentProject && q.project === currentProject.id
@@ -251,6 +251,7 @@ function pumpQueue() {
 }
 
 async function acquireSlot(user: string, opts: { early?: boolean; deadline: number; signal?: AbortSignal }): Promise<() => void> {
+  if (opts.signal?.aborted) throw new VoiceRetryError("Cancelled.", 1, 503)
   throwIfQuotaCooldown()
   const now = Date.now()
   if (opts.early) {
@@ -707,7 +708,7 @@ async function callProxy(
   for (let attempt = 0; ; attempt++) {
     throwIfQuotaCooldown()
     const remaining = opts.deadline - Date.now()
-    if (remaining <= 200) throw new VoiceRetryError("The speech service took too long. Try again.", 2, 503)
+    if (remaining <= (attempt === 0 ? 0 : 200)) throw new VoiceRetryError("The speech service took too long. Try again.", 2, 503)
 
     const form = new FormData()
     form.set("model", s.model || "whisper-large-v3-turbo")
@@ -723,8 +724,11 @@ async function callProxy(
     let res: Response
     try {
       res = await fetch(endpoint, { method: "POST", body: form, redirect: "error", signal, headers })
-    } catch {
+    } catch (e) {
       if (opts.signal?.aborted) throw new VoiceRetryError("Cancelled.", 1, 503)
+      if (timeout.aborted || Date.now() >= opts.deadline || (e instanceof Error && e.name === "TimeoutError")) {
+        throw new VoiceRetryError("The speech service took too long. Try again.", 2, 503)
+      }
       throw new VoiceRetryError("The speech service could not be reached.", 3, 503)
     }
 
@@ -759,6 +763,10 @@ async function callProxy(
 
     const parsed = await res.json().catch(() => undefined) as WhisperVerbose | undefined
     if (!parsed || typeof parsed !== "object") {
+      if (opts.signal?.aborted) throw new VoiceRetryError("Cancelled.", 1, 503)
+      if (timeout.aborted || Date.now() >= opts.deadline) {
+        throw new VoiceRetryError("The speech service took too long. Try again.", 2, 503)
+      }
       throw new VoiceRetryError("The speech service answered without readable text.", 2, 503)
     }
     return parsed
@@ -841,35 +849,54 @@ export async function transcribePiece(
   }
 }
 
-/** The words of a stored whole recording (fallback path & POST /media), through the shared proxy gate. */
-export async function transcribe(id: string, opts: { me?: Me; project?: string } = {}): Promise<string> {
+/** The words of audio or video bytes, through the shared proxy gate. */
+export async function transcribeBytes(
+  bytes: Uint8Array,
+  name: string,
+  type: string,
+  opts: { me?: Me; project?: string; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<string> {
   const s = speaking()
   if (!s) throw new Error("No speech service is set up, so the recording stays as sound.")
-  const got = await readMedia(id)
-  if (!got || !/^(audio|video)\//.test(got.doc.type)) throw new Error("That is no recording.")
+  if (!/^(audio|video)\//.test(type)) throw new Error("That is no recording.")
 
   throwIfQuotaCooldown()
 
   const prompt = opts.me
     ? buildPrompt(vocabulary(opts.me, { project: opts.project }))
     : buildPrompt(BUILT_IN)
-  const deadline = Date.now() + TRANSCRIBE_TIMEOUT_MS
-  const done = await acquireSlot(opts.me?.id ?? "transcribe", { deadline })
+  const deadline = Date.now() + (opts.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS)
+  const done = await acquireSlot(opts.me?.id ?? "transcribe", { deadline, signal: opts.signal })
 
   try {
-    const file = new File([got.bytes as BlobPart], got.doc.name, { type: got.doc.type })
+    const file = new File([bytes as BlobPart], name, { type })
     const data = await callProxy(s, {
       file,
       prompt,
       responseFormat: "json",
       deadline,
       maxRetries: 3,
+      signal: opts.signal,
     })
     if (typeof data.text !== "string") throw new Error("The speech service answered without text.")
     return hide(data.text.trim()).slice(0, 20_000)
+  } catch (e) {
+    const used = e instanceof VoiceRetryError && e.used
+    if (!used && !opts.signal?.aborted && (Date.now() >= deadline || (e instanceof Error && /took too long/i.test(e.message)))) {
+      throw new VoiceRetryError("The speech service took too long.", 2, 503)
+    }
+    throw e
   } finally {
     done()
   }
+}
+
+/** The words of a stored whole recording (fallback path & POST /media), through the shared proxy gate. */
+export async function transcribe(id: string, opts: { me?: Me; project?: string } = {}): Promise<string> {
+  if (!speaking()) throw new Error("No speech service is set up, so the recording stays as sound.")
+  const got = await readMedia(id)
+  if (!got || !/^(audio|video)\//.test(got.doc.type)) throw new Error("That is no recording.")
+  return transcribeBytes(got.bytes, got.doc.name, got.doc.type, opts)
 }
 
 // --- Post-stop repair: fixed rules first, then small fast model with strict code validation ---

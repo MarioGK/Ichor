@@ -242,6 +242,7 @@ function makeServersFixture(now = NOW): State {
     routine: [],
     habit: [],
     schedule: [],
+    todo: [],
     settings: [{ id: "main", rent: { ...rentDefaults }, home: "git@example.invalid:owner/ichor-home.git" }],
   }
 }
@@ -620,6 +621,7 @@ try {
       routine: [],
       habit: [],
       schedule: [],
+      todo: [],
     })};
     let SKILLS_VIEW = ${JSON.stringify(richSkills)};
     const JOINS = ${JSON.stringify(mockJoins)};
@@ -648,7 +650,7 @@ try {
             ? { id: "u-guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: Date.now() }
             : { id: "u-owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: Date.now() };
           const docs = isGuest
-            ? { project: [], server: [], user: [me], settings: [], quest: [], task: [], leader: [], tavern: [], room: [], message: [], media: [], routine: [], habit: [], schedule: [] }
+            ? { project: [], server: [], user: [me], settings: [], quest: [], task: [], leader: [], tavern: [], room: [], message: [], media: [], routine: [], habit: [], schedule: [], todo: [] }
             : BASE_DOCS;
           const hello = {
             hello: "mock-v1",

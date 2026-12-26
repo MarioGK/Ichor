@@ -35,6 +35,8 @@ export const ORDERS = {
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, schedule: owner, "schedule.run": owner, "routine.undo": owner, suggestion: owner, habit: owner, "habit.gone": owner,
   // The God's own folder holds things of all Gods.
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
+  // The God's own to-do list stays the owner's.
+  todo: owner,
   // Skills: the library and server sync stay owner-only.
   "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
   // People and access.

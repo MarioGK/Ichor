@@ -36,6 +36,26 @@ export function later<P extends object>(get: () => Promise<ComponentType<P>>, as
   return Object.assign(Page, { load })
 }
 
+/** A part that lies over the page. It shows nothing until its file is there, and tries again with the next connection. */
+export function quiet<P extends object>(get: () => Promise<ComponentType<P>>): Later<P> {
+  let ready: ComponentType<P> | undefined, pending: Promise<unknown> | undefined
+  const load = () => pending ??= get().then(c => { ready = c }, e => { pending = undefined; throw e })
+  const Part = (props: P) => {
+    const [, setRound] = useState(0)
+    useEffect(() => {
+      let here = true
+      const fetch = () => { if (!ready) load().then(() => { if (here) setRound(n => n + 1) }, () => {}) }
+      fetch()
+      addEventListener("online", fetch)
+      return () => { here = false; removeEventListener("online", fetch) }
+    }, [])
+    if (!ready) return null
+    const C = ready
+    return <C {...props} />
+  }
+  return Object.assign(Part, { load })
+}
+
 /** Fetches the other pages one after the other while nothing else is to do. Not when somebody saves data. */
 export function loadRest(pages: readonly { load: () => Promise<unknown> }[]): () => void {
   if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return () => {}

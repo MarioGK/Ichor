@@ -6,7 +6,17 @@ import { DIFF_LANGUAGES, DIFF_WORKER_PREFIX, DIFF_WORKER_URL } from "./web/diff-
 
 export { DIFF_WORKER_PREFIX, DIFF_WORKER_URL }
 
-export type BundledFile = { body: Blob; cache: string }
+export type BundledFile = { body: Blob; cache: string; type?: string; lazyChunk?: string }
+
+function builtContentType(path: string, type: string): string {
+  if (type && type !== "application/octet-stream") return type
+  if (path.endsWith(".js") || path.endsWith(".mjs")) return "text/javascript;charset=utf-8"
+  if (path.endsWith(".css")) return "text/css;charset=utf-8"
+  if (path.endsWith(".html")) return "text/html;charset=utf-8"
+  if (path.endsWith(".svg")) return "image/svg+xml"
+  if (path.endsWith(".wasm")) return "application/wasm"
+  return type || "application/octet-stream"
+}
 
 export type BundleOptions = {
   /** In development Bun serves the page with hot reload, so only the worker is bundled. */
@@ -103,9 +113,15 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
     })
     failIfBroken("page", page)
     for (const o of page.outputs) {
-      const path = o.path.replace(/^\./, "")
-      if (path.endsWith(".html")) files.set("/", { body: o, cache: NO_CACHE })
-      else files.set(path, { body: o, cache: IMMUTABLE })
+      const path = o.path.startsWith("./") ? o.path.slice(1) : o.path.startsWith("/") ? o.path : `/${o.path}`
+      const type = builtContentType(path, o.type)
+      if (path.endsWith(".html")) files.set("/", { body: o, cache: NO_CACHE, type })
+      else files.set(path, {
+        body: o,
+        cache: IMMUTABLE,
+        type,
+        ...(o.kind === "chunk" && path.endsWith(".js") ? { lazyChunk: await o.text() } : {}),
+      })
     }
   }
 
@@ -129,7 +145,7 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
     const rel = o.path.replace(/^\.\/?/, "")
     const path = `${DIFF_WORKER_PREFIX}${rel}`
     const isEntry = path === DIFF_WORKER_URL
-    files.set(path, { body: o, cache: dev || isEntry ? NO_CACHE : IMMUTABLE })
+    files.set(path, { body: o, cache: dev || isEntry ? NO_CACHE : IMMUTABLE, type: builtContentType(path, o.type) })
   }
 
   return files
