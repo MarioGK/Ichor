@@ -85,7 +85,7 @@ try {
       "1. Change one label.\n2. Keep the shortcut.",
       "Edit, commit and push nothing",
       "No long trial, no wider review",
-      "one picture of the changed place at 390 px",
+      "one picture of the changed place at 390 px and one at 1440 px",
       'set "small":false',
       'one "asked" item per wish',
       `each item's "proof" array`,
