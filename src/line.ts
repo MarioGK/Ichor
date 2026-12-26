@@ -148,7 +148,8 @@ function fileConflicts(quests: readonly LineQuest[]) {
   return (q: LineQuest, other: LineQuest) => {
     if (q.project !== other.project) return false
     const left = files(q), right = files(other)
-    if (left.length === 1 && right.length === 1) return touches(left[0]!, right[0]!)
+    if (!left.length || !right.length) return false
+    if (left.every(a => right.some(b => touches(a, b))) && right.every(b => left.some(a => touches(a, b)))) return true
     return left.some(a => right.some(b => touches(a, b) && !common(q.project, covers(a, b) ? b : a)))
   }
 }

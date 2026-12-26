@@ -75,6 +75,24 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   eq(decideLine([resume, next], opts)[0]?.action, "files", "Resume waits for the new writer")
   eq(decideLine([resume, mk(3, checkout)], opts).map(d => d.action).join(), "admit,files", "Resume reclaims the file before another start")
 
+  // Identical multi-file plans stay exclusive even after delivered history touches both files, while differing plans sharing common infrastructure stay parallel.
+  const pair = ["checkout.ts", "tax.ts"]
+  const pairHistory = [21, 22, 23, 24].map(n => mk(n, { state: "delivered", ended: NOW - 10_000 + n, files: pair }))
+  const runningPair = mk(26, { begun: true, liveAgent: true, files: pair })
+  const markedPair = mk(25, { files: pair, first: { at: NOW, with: [] } })
+  const markedPairReordered = mk(27, { files: ["./tax.ts", "checkout.ts"], first: { at: NOW, with: [] } })
+  const pairDec = decideLine([...pairHistory, runningPair, markedPair], opts)
+  need(pairDec[0]?.action === "files" && pairDec[0].blockers.join() === "26", `identical multi-file plan must wait behind running writer: ${JSON.stringify(pairDec)}`)
+  eq(decideLine([...pairHistory, runningPair, markedPairReordered], opts)[0]?.action, "files", "reordered identical multi-file plan stays exclusive")
+
+  const infraHistory = [31, 32, 33, 34].map(n => mk(n, { state: "delivered", ended: NOW - 10_000 + n, files: ["src/types.ts", "src/shared.ts", `src/feature-${n}.ts`] }))
+  const infraRunning = mk(35, { begun: true, liveAgent: true, files: ["src/types.ts", "src/shared.ts", "src/cart.ts"] })
+  const infraOther = mk(36, { files: ["src/types.ts", "src/shared.ts", "src/profile.ts"] })
+  eq(decideLine([...infraHistory, infraRunning, infraOther], opts)[0]?.action, "admit", "differing plans sharing common infrastructure stay parallel")
+  const infraIdenticalRun = mk(37, { begun: true, liveAgent: true, files: ["src/types.ts", "src/shared.ts"] })
+  const infraIdenticalWait = mk(38, { files: ["src/types.ts", "src/shared.ts"], first: { at: NOW, with: [] } })
+  eq(decideLine([...infraHistory, infraIdenticalRun, infraIdenticalWait], opts)[0]?.action, "files", "identical multi-file plan of common files stays exclusive")
+
   // A quest that names another waits for it, also when that one is stuck, but not once it is on the main branch.
   const named = mk(2, { buildsOn: [1], files: ["src/y.ts"] })
   eq(decideLine([mk(1, { begun: true, liveAgent: true }), named], { now: NOW, agentsFit: () => 9 })[0]?.action, "named", "a quest waits for the one it builds on")
