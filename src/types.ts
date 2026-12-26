@@ -321,6 +321,8 @@ export type CiteChange = {
 /** One cited passage attached to a message: pointer, server-built place snapshot, passage and optional comment. */
 export type Cite = {
   message?: string
+  /** Source message time in epoch milliseconds, when saved by the server. */
+  sourceAt?: number
   quest?: string
   project?: string
   from: "you" | "god" | "quest"

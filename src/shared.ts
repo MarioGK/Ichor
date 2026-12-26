@@ -487,6 +487,7 @@ export function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, p
         project: t.project,
         from: t.from,
         ...(t.by && { by: t.by }),
+        sourceAt: t.message.at,
         where: messageWhere(t.message, t.questId),
       }
     } else if (input.quest !== undefined && input.agent !== undefined) {
