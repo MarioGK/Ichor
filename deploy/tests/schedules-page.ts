@@ -662,6 +662,9 @@ try {
         const row = id => card.querySelector('[data-routine="' + id + '"]');
         const partial = row("rt-partial");
         if (/T3 Code|sqlite3/i.test(card.innerText)) return "Technical project error in history";
+        for (const id of ["rt-partial", "rt-empty"]) {
+          if (row(id).querySelector(".why")?.textContent !== "Could not read the project list.") return "Wrong saved reason for " + id;
+        }
         if (!card.querySelector(".sched-run-line").innerText.includes("Failed: Could not read the project list.")) return "Missing last failure";
         if (!card.querySelector('[data-server="delta"] .why').innerText.includes("Could not find the project list.")) return "Missing server reason";
         if (!partial.innerText.includes("Could not read the project list.") ||

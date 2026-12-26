@@ -62,16 +62,16 @@ function lowerLead(why: string): string {
   return s
 }
 
-// Older runs kept the original project lookup errors in the schedule and its history.
+// Schedules keep the original errors. The owner view already rewrites routine reasons.
 function threadText(text: string): string {
   const unreadable = "Could not read the project list."
   return text
-    .replaceAll("T3 Code database was not found.", "Could not find the project list.")
-    .replaceAll("Unexpected project list from T3 Code database.", "The project list has an unexpected format.")
-    .replaceAll("Neither python3, sqlite3 nor node could read the T3 Code database.", unreadable)
-    .replaceAll("Could not read project list from T3 Code database.", unreadable)
-    .replaceAll("Could not read T3 Code database.", unreadable)
-    .replaceAll("T3 Code database cannot be read.", unreadable)
+    .replace(/(?:T3 Code|the server) database was not found\./g, "Could not find the project list.")
+    .replace(/Unexpected project list (?:from T3 Code|on the server) database\./g, "The project list has an unexpected format.")
+    .replace(/Neither python3, sqlite3 nor node could read the (?:T3 Code|the server) database\./g, unreadable)
+    .replace(/Could not read project list (?:from T3 Code|on the server) database\./g, unreadable)
+    .replace(/Could not read (?:T3 Code|the server) database\./g, unreadable)
+    .replace(/(?:T3 Code|the server) database cannot be read\./g, unreadable)
 }
 
 function canTakeBack(r: Routine): boolean {
