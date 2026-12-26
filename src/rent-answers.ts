@@ -25,19 +25,23 @@ async function probe() {
     if (!Object.hasOwn(cfg.models, model)) return "missing"
     if ((cfg.models[model].provider?.npm ?? cfg.npm) === "@ai-sdk/openai-compatible") route = "chat/completions"
   }
-  const prompt = "Say ok."
-  const body = route === "responses" ? { model, input: prompt } :
-    { model, messages: [{ role: "user", content: prompt }], ...(route === "messages" && { max_tokens: 512 }) }
+  const messages = [{ role: "user", content: "Call sum with a=73 and b=29. No text." }]
+  const parameters = { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } }, required: ["a", "b"] }
+  const fn = { name: "sum", description: "Add two integers.", parameters }
+  const body = route === "responses" ? { model, input: messages, tools: [{ type: "function", ...fn }] } :
+    route === "messages" ? { model, messages, max_tokens: 512, tools: [{ name: fn.name, description: fn.description, input_schema: parameters }] } :
+    { model, messages, tools: [{ type: "function", function: fn }] }
   const r = await fetch(env.ANTHROPIC_BASE_URL + "/v1/" + route, {
     method: "POST", signal: AbortSignal.timeout(45000), body: JSON.stringify(body),
     headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", ...(route === "messages" && { "anthropic-version": "2023-06-01" }) }
   })
   if (!r.ok) return r.status
   const data = await r.json()
-  const text = route === "messages" ? data.content?.find(x => x.type === "text")?.text :
-    route === "responses" ? data.output?.flatMap(x => x.content ?? []).find(x => x.type === "output_text")?.text :
-    data.choices?.[0]?.message?.content
-  return !data.error && text?.trim() ? "ok" : "empty"
+  const call = route === "messages" ? data.content?.find(x => x.type === "tool_use") :
+    route === "responses" ? data.output?.find(x => x.type === "function_call") :
+    data.choices?.[0]?.message?.tool_calls?.[0]?.function
+  const args = call?.input ?? JSON.parse(call?.arguments || "{}")
+  return !data.error && call?.name === "sum" && args.a === 73 && args.b === 29 ? "ok" : "no-tool-call"
 }
 probe().then(console.log, () => console.log("failed"))' "$tool" "$m")
   fi
@@ -57,7 +61,9 @@ export async function ask(id: string, now = Date.now(), retry = false) {
   if (retry && asking.has(id)) throw new Error("Model checks are already running.")
   if (!s?.rented || !instance || asking.has(id) || (s.rented.state !== "awake" && s.rented.state !== "making")) return
   const old = s.rented.answers ?? {}
-  const open = wants(s.rented.project).filter(k => !(old[k] && now - old[k]! < timing.freshMs) && (old[k] === undefined || now - (asked.get(`${instance} ${k}`) ?? 0) > (retry ? 15_000 : timing.againMs)))
+  const due = wants(s.rented.project).filter(k => !(old[k] && now - old[k]! < timing.freshMs) && (old[k] === undefined || now - (asked.get(`${instance} ${k}`) ?? 0) > (retry ? 15_000 : timing.againMs)))
+  // Leave half the relay slots for running agents. The next look picks up models still waiting.
+  const open = due.sort((a, b) => (asked.get(`${instance} ${a}`) ?? 0) - (asked.get(`${instance} ${b}`) ?? 0)).slice(0, 8)
   if (!open.length) { if (retry) throw new Error("No failed model is due for a retry. Wait at least 15 seconds."); return }
   asking.add(id)
   for (const k of open) asked.set(`${instance} ${k}`, now)

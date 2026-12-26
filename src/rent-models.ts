@@ -1,14 +1,18 @@
 /**
  * Which model runs on a rented machine, and under which name. No login lies there: Claude Code, Codex and OpenCode reach every model through the relay
- * of Ichor. Neon has its own program on our servers (Antigravity, with a login); there OpenCode runs it, and the level is part of its name.
+ * of Ichor. Gemini has its own program on our servers (Antigravity, with a login); there OpenCode runs it, and the level is part of its name.
  */
 const LEVELS: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "xhigh" }
 
 /** The same model as a rented machine knows it, with the effort that this name carries there, or nothing when none of its programs has it. */
 export function rentedName(model: string): { model: string; effort?: string } | undefined {
   if (/^(claudeAgent|codex|opencode\/cliproxy)\//.test(model)) return { model }
-  const neon = /^antigravity\/(gemini-4-neon)(?::(\w+))?$/.exec(model)
-  if (neon) { const effort = LEVELS[neon[2] ?? ""]; return { model: `opencode/cliproxy/${neon[1]}${effort ? `-${effort}` : ""}`, effort } }
+  const gemini = /^antigravity\/(gemini-(?:4-(?:neon|hydrogen|carbon|helium)|helium))(?::(low|medium|high|xhigh|max))?$/.exec(model)
+  if (!gemini) return
+  const name = gemini[1] === "gemini-4-helium" ? "gemini-helium" : gemini[1]
+  const effort = LEVELS[gemini[2] ?? ""]
+  if (name === "gemini-4-carbon" && effort === "xhigh") return
+  return { model: `opencode/cliproxy/${name}${effort ? `-${effort}` : ""}`, effort }
 }
 export const onRented = (model: string) => rentedName(model)?.model
 export const rentedCan = (model?: string) => !model || onRented(model) !== undefined

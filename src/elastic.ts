@@ -381,7 +381,28 @@ fs.writeFileSync(config + ".new", JSON.stringify({ provider: { cliproxy: { npm: 
   options: { baseURL: process.env.ANTHROPIC_BASE_URL + "/v1", apiKey: "{env:ICHOR_MODEL_KEY}" }, models: Object.fromEntries(ids.map(id => [id,
     // OpenCode Go models can finish without sending its tool calls over Responses.
     id.startsWith("opencode-go/") ? { provider: { npm: "@ai-sdk/openai-compatible" } } : {}])) } } }))
-fs.renameSync(config + ".new", config)'
+fs.renameSync(config + ".new", config)
+// An installed CLI alone does not register the optional provider in T3.
+const data = (process.env.T3CODE_HOME || home + "/.t3") + "/userdata"
+fs.mkdirSync(data, { recursive: true })
+const file = data + "/settings.json"
+let settings = {}
+try {
+  if (fs.existsSync(file)) settings = JSON.parse(fs.readFileSync(file, "utf8"))
+  for (const entry of [settings, settings.providerInstances ?? {}]) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw Error()
+  }
+} catch {
+  console.error("T3 settings are invalid. Existing settings were left unchanged.")
+  process.exit(3)
+}
+const providers = settings.providerInstances ??= {}
+if (!Object.hasOwn(providers, "opencode")) {
+  providers.opencode = { driver: "opencode", enabled: true }
+  const tmp = file + "." + process.pid
+  fs.writeFileSync(tmp, JSON.stringify(settings), { mode: 0o600, flag: "wx" })
+  fs.renameSync(tmp, file)
+}'
 up() { [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)" = 200 ]; }
 [ -z "$changed" ] || pkill -f 't3 serve' && sleep 2 || true
 up || { . ~/.ichor/env; cd ~; nohup setsid t3 serve --host 127.0.0.1 --port 3773 --no-browser >~/.ichor/t3.log 2>&1 </dev/null 9>&- & }

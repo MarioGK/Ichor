@@ -18,10 +18,11 @@ const away = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(r) {
     const { model } = await r.json() as { model: string }; asked.push(`${u.pathname.slice(4)} ${model}`)
     if (u.pathname.endsWith("/messages") !== r.headers.has("anthropic-version")) return new Response("Wrong protocol", { status: 400 })
     if (silent.has(model)) return new Response("{}", { status: 502 })
-    if (model === "empty") return Response.json({})
-    if (u.pathname.endsWith("/messages")) return Response.json({ content: [{ type: "text", text: "ok" }] })
-    if (u.pathname.endsWith("/chat/completions")) return Response.json({ choices: [{ message: { content: "ok" } }] })
-    return Response.json({ output: [{ content: [{ type: "output_text", text: "ok" }] }] })
+    if (model === "empty") return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }] })
+    const input = { a: 73, b: 29 }, fn = { name: "sum", arguments: JSON.stringify(input) }
+    if (u.pathname.endsWith("/messages")) return Response.json({ content: [{ type: "tool_use", name: "sum", input }] })
+    if (u.pathname.endsWith("/chat/completions")) return Response.json({ choices: [{ message: { tool_calls: [{ function: fn }] } }] })
+    return Response.json({ output: [{ type: "function_call", ...fn }] })
   }
   const { command } = await r.json() as { command: string }
   const p = Bun.spawn(["bash", "-c", command], { stdout: "pipe", stderr: "pipe", env: { PATH: `${home}/bin:${process.env.PATH}`, HOME: home } })
@@ -38,11 +39,16 @@ try {
   const { SETUP } = await import("../../src/elastic.ts")
   const flash = "opencode-go/deepseek-v4.1-flash", glm = "opencode-go/glm-5.3-fast"
   mkdirSync(join(home, ".config/opencode"), { recursive: true })
-  writeFileSync(join(home, ".ichor/models.json"), JSON.stringify({ data: [flash, glm, "empty", "gemini-4-neon", "gemini-4-neon-medium"].map(id => ({ id })) }))
+  writeFileSync(join(home, ".ichor/models.json"), JSON.stringify({ data: [flash, glm, "gemini-helium-low", "empty", "gemini-4-neon", "gemini-4-neon-medium"].map(id => ({ id })) }))
   writeFileSync(join(home, "bin/node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 })
   const config = SETUP.slice(SETUP.indexOf("node -e '\nconst fs"), SETUP.indexOf("up() {"))
   const configure = () => Bun.spawnSync(["bash", "-ec", config], { env: { HOME: home, PATH: `${home}/bin:${process.env.PATH}`, ANTHROPIC_BASE_URL: "https://relay.test" } }).exitCode
   need(configure() === 0, "Cannot configure OpenCode.")
+  const settings = join(home, ".t3/userdata/settings.json")
+  need(JSON.parse(readFileSync(settings, "utf8")).providerInstances.opencode.enabled, "OpenCode was not registered in T3.")
+  const restricted = JSON.stringify({ providerInstances: { opencode: { driver: "opencode", enabled: false } }, projectSettingsOverrides: { p: { providerInstances: { opencode: { enabled: false } } } } })
+  writeFileSync(settings, restricted)
+  need(configure() === 0 && readFileSync(settings, "utf8") === restricted, "Setup changed provider restrictions.")
   const installed = () => readFileSync(join(home, ".config/opencode/opencode.json"), "utf8")
   const previous = installed()
   for (const invalid of ["{}", "not json", '{"data":[]}', '{"data":[{"id":"a"},{}]}']) {
@@ -96,6 +102,10 @@ try {
   need(canRun("far", `opencode/cliproxy/${flash}`) && asked.includes(`chat/completions ${flash}`), "Flash needs chat tool calls.")
   need(!canRun("far", "opencode/cliproxy/empty") && !canRun("far", "opencode/cliproxy/missing"), "Empty or unconfigured model passed.")
   need(asked.includes("responses gemini-4-neon") && asked.includes("messages claude-opus-5-6"), `Asked in the wrong language: ${asked}`)
+  const helium = "antigravity/gemini-helium:low"
+  need(!canRun("far", helium) && wants("p").includes(helium), "Helium never reaches rental checks.")
+  await ask("far")
+  need(asked.includes("responses gemini-helium-low") && canRun("far", helium) && !canRun("far", "antigravity/gemini-helium:high"), "Helium level mismatch.")
   const medium = NEON + ":medium"
   need(!canRun("far", medium) && wants("p").includes(medium), "Base Neon incorrectly certifies Medium.")
   silent.add("gemini-4-neon-medium"); await ask("far")

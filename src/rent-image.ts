@@ -63,7 +63,10 @@ try {
   const ids = require(home + "/.ichor/models.json").data.map(m => m.id)
   const base = process.env.ANTHROPIC_BASE_URL + "/v1"
   const codex = fs.readFileSync(home + "/.codex/config.toml", "utf8")
-  const ok = process.env.ICHOR_MODEL_KEY && process.env.ANTHROPIC_AUTH_TOKEN && ids.length &&
+  const settings = require((process.env.T3CODE_HOME || home + "/.t3") + "/userdata/settings.json")
+  const opencode = settings.providerInstances?.opencode
+  const ok = opencode?.driver === "opencode" && opencode.enabled === true && opencode.config?.enabled !== false &&
+    process.env.ICHOR_MODEL_KEY && process.env.ANTHROPIC_AUTH_TOKEN && ids.length &&
     ids.every(id => Object.hasOwn(proxy.models, id)) && proxy.options.baseURL === base &&
     proxy.options.apiKey === "{env:ICHOR_MODEL_KEY}" && codex.includes("base_url = " + JSON.stringify(base)) &&
     codex.includes('env_key = "ICHOR_MODEL_KEY"')

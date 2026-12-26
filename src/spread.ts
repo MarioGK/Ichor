@@ -25,26 +25,29 @@ type Pressure = { cpu: number; memory: number }
 export function pressure(s: Server, quest?: string, c = crowd(s.id, quest)): Pressure & { siblings: number; agents: number } {
   const l = s.load!
   // What has just begun is not in the numbers yet, and a writer that waits for its model needs its cores a moment later.
-  const cpu = (Math.max(l.load1, c.agents * AGENT_CORES) + (c.fresh + 1) * AGENT_CORES) / Math.max(1, l.cores)
+  // On paid capacity count each starting thread once. Keep the conservative startup weight for spreading owned work.
+  const active = s.rented ? c.agents - c.fresh : c.agents
+  const cpu = (Math.max(l.load1, active * AGENT_CORES) + (c.fresh + 1) * AGENT_CORES) / Math.max(1, l.cores)
   const memory = 1 - (l.freeGb - (c.fresh + 1) * AGENT_GB) / Math.max(1, l.totalGb)
   return { cpu, memory, siblings: c.siblings, agents: c.agents }
 }
 
-const score = (s: Server, quest?: string, occupancy?: ReturnType<typeof crowd>) => {
-  const p = pressure(s, quest, occupancy)
-  // Parts of one quest go to different servers, so that a lost one does not stop all of it.
-  return 1 - Math.max(p.cpu, p.memory) - p.siblings * 0.15
-}
-
-/** The best of the servers that have room (`r` above 0). Own ones come first, a rented one when they are all fully at work. */
+/** Keep a paid worker busy while it has headroom. The normal score spreads work across owned servers. */
 export function best<T extends { s: Server; r: number; occupancy?: ReturnType<typeof crowd> }>(list: T[], quest?: string): T | undefined {
-  const free = list.filter(x => x.r > 0 && x.s.load).map(x => ({ x, v: score(x.s, quest, x.occupancy) })).sort((a, b) => b.v - a.v)
+  const free = list.filter(x => x.r > 0 && x.s.load && (!x.s.rented || (x.s.rented.state === "awake" && !x.s.rented.drain))).map(x => {
+    const p = pressure(x.s, quest, x.occupancy)
+    const load = Math.max(p.cpu, p.memory)
+    return { x, load, agents: p.agents, score: 1 - load - p.siblings * 0.15 }
+  }).sort((a, b) => b.score - a.score)
   const own = free.find(f => !f.x.s.rented)
-  const paid = free.find(f => f.x.s.rented && !f.x.s.rented.drain && f.x.s.rented.state === "awake")
-  // Only use paid capacity already running, and avoid a slower or memory-starved machine.
-  if (quest && paid && own && paid.v >= own.v - 0.1 && paid.v > 0) {
-    const rent = rentOf(paid.x.s.rented?.project)
-    if (rent.on && rent.adaptive) return paid.x
+  if (quest) {
+    // Fill a running sandbox before spreading onto another so idle rentals can sleep.
+    const paid = free.filter(f => f.x.s.rented && f.load <= CALM)
+      .sort((a, b) => b.agents - a.agents)[0]
+    if (paid) {
+      const rent = rentOf(paid.x.s.rented?.project)
+      if (rent.on && rent.adaptive) return paid.x
+    }
   }
   return (own ?? free[0])?.x
 }

@@ -57,6 +57,36 @@ try {
     assert.equal(new Set(assignments).size, count, "Ready tasks should use every allowed worker.")
     assert.equal(assignments.length, count * 2, "Honor available memory, including reservations.")
   }
+  const { defaults } = await import("../../src/rent-sizes.ts")
+  const adaptive = (on: boolean) => save("settings", { id: "main", rent: { ...defaults, on: true, adaptive: on } })
+  const project = { ...p, servers: ["owned", "paid"] }
+  const load = { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 7, totalGb: 8, diskGb: 100 }
+  save("server", { id: "owned", ssh: null, on: true, load: { ...load, cores: 32, freeGb: 60, totalGb: 64 } })
+  const rental = (load1 = 0, freeGb = 7, drain = false) => save("server", { id: "paid", ssh: null, on: true, load: { ...load, load1, freeGb },
+    rented: { instance: "trial", state: "awake", project: p.id, made: Date.now(), drain } })
+  const next = () => {
+    const s = place(project, "q1")
+    assert.ok("id" in s)
+    return s.id
+  }
+  adaptive(true)
+  assert.equal(next(), "owned")
+  rental()
+  const holds: (() => void)[] = [], burst = []
+  try {
+    for (let i = 0; i < 8; i++) {
+      const id = next()
+      burst.push(id)
+      holds.push(reserve(id, "[Q1] build"))
+    }
+  } finally { for (const release of holds) release() }
+  console.log("Adaptive burst:", burst.join(" "))
+  assert.deepEqual(burst, [...Array(6).fill("paid"), "owned", "owned"])
+  rental(3.5); assert.equal(next(), "owned")
+  rental(0, 1.8); assert.equal(next(), "owned")
+  rental(0, 7, true); assert.equal(next(), "owned")
+  rental(); adaptive(false); assert.equal(next(), "owned")
+
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

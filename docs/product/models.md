@@ -31,6 +31,8 @@ The [Leader](../../src/prompts.ts) chooses a saved card for each builder. The [d
 
 A planned Flash edit needs the approved CLI Proxy route, a current worker listing and named files outside the [sensitive paths](../../src/small.ts). It still goes through combined checks and Angel review. The separate everyday card applies only to safe, God-marked small quests. See the [routing checks](../../deploy/tests/quest-task-routing.ts) and [six-task trial](../../deploy/trials/large-wish-to-live.ts).
 
+On Agent 37, [coding model checks](../../src/rent-answers.ts) ask for a specific tool call through CLIProxy. Up to eight models are checked at once so active threads can still use the relay. A passing check confirms that route can return a tool call. Longer tasks can still run into quota or capacity limits. See [routing and tool checks](../../deploy/tests/agent-model.ts).
+
 ## Why work waits
 
 1. Check which server can perform the role. A successful worker probe does not prove that the dedicated review environment can use the same provider.
