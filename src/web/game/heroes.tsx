@@ -1,32 +1,26 @@
 /**
- * Leaders as sculpted Beings (game character-select roster + large engraved hero stage)
- * and the Tavern (short Leader talk with Beings and quest topic context).
+ * Leaders as sculpted Beings (game character-select roster + large engraved hero stage).
  * Built on src/web/game/sigil/being.ts, levels.ts, world.ts, glance.ts, kit.tsx, and src/level.ts.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react"
-import { sends } from "../device.ts"
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { levelOf, memoryRoom } from "../../level.ts"
-import { badge, needsYou } from "../../status.ts"
-import type { Leader, Project, Quest, Task, Tavern, User } from "../../types.ts"
+import { badge } from "../../status.ts"
+import type { Leader, Project, Quest, Task } from "../../types.ts"
 import { counts, type CountGroup } from "../counts.ts"
-import { Dictation, notifySent } from "../dictation.tsx"
-import { useKeptText } from "../kept-text.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLive, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
 import { useJumpSeq } from "./search.tsx"
-import { clock, day, Field, go, mark, over } from "../ui.tsx"
+import { Field, go, over } from "../ui.tsx"
 import { leaderGlance, passedFirstTry } from "./glance.ts"
 import {
   Button,
   Empty,
   formatSince,
-  Glyph,
   Meter,
   Plate,
   Sheet,
-  SigilFrame,
   Tag,
   Tip,
   useClock,
@@ -1041,300 +1035,7 @@ function HeroStage({
 }
 
 // ==========================================================================
-// TAVERN FEED (Beings instead of small signs, clean ground rows, short head)
-// ==========================================================================
-
-export type TavernFeedProps = {
-  project: Project
-  entries: readonly Tavern[]
-  leaders: readonly Leader[]
-  quests: readonly Quest[]
-  me?: User
-  chosen?: string
-  jumpSeq?: number
-  guest?: boolean
-  questHref?: (q: Quest) => string
-  onSend?: (text: string) => boolean
-}
-
-export const TavernFeed = memo(function TavernFeed({
-  project,
-  entries,
-  leaders,
-  quests,
-  me,
-  chosen,
-  jumpSeq = 0,
-  guest,
-  questHref,
-  onSend,
-}: TavernFeedProps) {
-  const theme = useSvgTheme()
-  const [flashed, setFlashed] = useState<string | undefined>()
-  const [topicFilter, setTopicFilter] = useState<string>("all")
-  const [text, setText] = useKeptText(`tavern ${project.id}`)
-  const textRef = useRef(text)
-  textRef.current = text
-  const areaRef = useRef<HTMLTextAreaElement>(null)
-  const type = (t: string) => { textRef.current = t; setText(t) }
-  const tavernField = `tavern ${project.id}`
-  const tavernTarget = useMemo(() => ({ project: project.id }), [project.id])
-  const endRef = useRef<HTMLDivElement>(null)
-
-  const allSaid = useMemo(
-    () => entries.filter(t => t.project === project.id).sort((a, b) => a.at - b.at),
-    [entries, project.id],
-  )
-
-  const questById = useMemo(() => new Map(quests.map(q => [q.id, q])), [quests])
-  const leaderByIdOrName = useMemo(() => {
-    const m = new Map<string, Leader>()
-    for (const l of leaders) {
-      m.set(l.id, l)
-      m.set(l.name, l)
-    }
-    return m
-  }, [leaders])
-
-  const windowed = useMemo(() => {
-    const start = Math.max(0, allSaid.length - 100)
-    if (!chosen) return allSaid.slice(start)
-    const idx = allSaid.findIndex(t => t.id === chosen)
-    return idx >= 0 && idx < start ? allSaid.slice(Math.max(0, idx - 10)) : allSaid.slice(start)
-  }, [allSaid, chosen])
-
-  const topics = useMemo(() => {
-    const seen = new Set<string>()
-    const list: { id: string; label: string; count: number }[] = []
-    for (let i = windowed.length - 1; i >= 0; i--) {
-      const qid = windowed[i]!.quest
-      if (!qid || seen.has(qid)) continue
-      seen.add(qid)
-      const q = questById.get(qid)
-      if (!q) continue
-      const count = windowed.filter(x => x.quest === qid).length
-      list.push({ id: q.id, label: `#${q.n} ${q.title}`, count })
-      if (list.length >= 5) break
-    }
-    return list
-  }, [windowed, questById])
-
-  const effectiveTopic = chosen && windowed.some(t => t.id === chosen && t.quest !== topicFilter) ? "all" : topicFilter
-  const said = useMemo(
-    () => (effectiveTopic === "all" ? windowed : windowed.filter(t => t.quest === effectiveTopic)),
-    [windowed, effectiveTopic],
-  )
-
-  const prevCount = useRef(said.length)
-  useEffect(() => {
-    if (!chosen && said.length > prevCount.current) {
-      endRef.current?.scrollIntoView({ block: "nearest" })
-    }
-    prevCount.current = said.length
-  }, [said.length, chosen])
-
-  useEffect(() => {
-    if (!chosen) return
-    const el = document.querySelector<HTMLElement>(`.gh-tavern li[data-tavern="${CSS.escape(chosen)}"]`)
-    if (!el) return
-    el.scrollIntoView({ block: "center" })
-    setFlashed(undefined)
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const raf = requestAnimationFrame(() => {
-      setFlashed(chosen)
-      timer = setTimeout(() => setFlashed(prev => (prev === chosen ? undefined : prev)), 2500)
-    })
-    return () => {
-      cancelAnimationFrame(raf)
-      clearTimeout(timer)
-    }
-  }, [chosen, jumpSeq, said.length])
-
-  if (guest) {
-    return (
-      <div className="gh-wrap">
-        <Empty
-          title="The tavern is for the workspace owner"
-          text="Leaders share short coordination notes here."
-        />
-      </div>
-    )
-  }
-
-  const authorOf = (t: Tavern) => {
-    if (t.kind === "ichor") return "Ichor"
-    if (t.kind === "you") return "You"
-    if (t.kind === "god") return "God"
-    return leaderByIdOrName.get(t.from)?.name ?? t.from
-  }
-
-  const hrefOf = (q: Quest) => (questHref ? questHref(q) : `#w/${q.project}/quest/${q.id}`)
-
-  const send = () => {
-    const trimmed = textRef.current.trim()
-    if (!trimmed) return
-    const ok = onSend ? onSend(trimmed) : order("tavern", { project: project.id, text: trimmed })
-    if (ok) {
-      notifySent(tavernField, trimmed)
-      feel("send")
-      type("")
-    }
-  }
-  const submit = (e: FormEvent) => { e.preventDefault(); send() }
-
-  return (
-    <div className="gh-wrap gh-tavern">
-      {/* Compact ground header <= 96px on phone */}
-      <header className="gh-topbar">
-        <div className="gh-topbar-row">
-          <h1 className="gh-title">Tavern</h1>
-          <span className="gh-topbar-nums">Short notes between Leaders</span>
-        </div>
-
-        {topics.length > 0 && (
-          <div className="gh-topic-bar" role="tablist" aria-label="Filter tavern by quest">
-            <button
-              type="button"
-              role="tab"
-              className="gh-topic-pill"
-              aria-selected={effectiveTopic === "all"}
-              onClick={() => {
-                feel("switch")
-                setTopicFilter("all")
-              }}
-            >
-              All ({windowed.length})
-            </button>
-            {topics.map(t => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                className="gh-topic-pill"
-                aria-selected={effectiveTopic === t.id}
-                onClick={() => {
-                  feel("switch")
-                  setTopicFilter(t.id)
-                }}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </header>
-
-      {!said.length ? (
-        <Empty
-          title="The tavern is quiet"
-          text="Leaders write here what the others should know. You can write too."
-          icon={<img src={mark} alt="" width={36} height={36} />}
-        />
-      ) : (
-        <ol className="gh-tavern-list" aria-label="Tavern">
-          {said.map((t, i) => {
-            const q = t.quest ? questById.get(t.quest) : undefined
-            const leader = t.kind === "leader" ? leaderByIdOrName.get(t.from) : undefined
-            const showDay = !said[i - 1] || new Date(said[i - 1]!.at).toDateString() !== new Date(t.at).toDateString()
-            const leaderLevel = leader ? levelOf(leader.xp).level : 1
-            const leaderBeing = leader ? pickBeingForLeader(leader) : undefined
-            const leaderActive = leader ? quests.some(x => x.id === leader.quest && !over(x)) : false
-
-            return (
-              <li
-                key={t.id}
-                className="gh-tavern-entry"
-                data-kind={t.kind}
-                data-tavern={t.id}
-                data-flash={flashed === t.id ? "true" : undefined}
-              >
-                {showDay && (
-                  <p className="gh-day">
-                    <span>{day(t.at)}</span>
-                  </p>
-                )}
-
-                <div className="gh-said-row" data-kind={t.kind}>
-                  {t.kind === "leader" && leaderBeing ? (
-                    <BeingArt
-                      being={leaderBeing}
-                      level={leaderLevel}
-                      state={leaderActive ? "working" : "resting"}
-                      theme={theme}
-                      size={38}
-                    />
-                  ) : t.kind === "you" ? (
-                    <SigilFrame kind="person" tone="calm" size={34} sigil={me ? (me.id.charCodeAt(0) % 46) + 1 : 1} />
-                  ) : (
-                    <span className="gh-ichor-mark" aria-hidden="true">
-                      <img src={mark} alt="" width={26} height={26} />
-                    </span>
-                  )}
-
-                  <div className="gh-said-main">
-                    <div className="gh-said-head">
-                      <strong className="gh-said-author">{authorOf(t)}</strong>
-                      {leader?.field && <span className="gh-said-role">{leader.field}</span>}
-                      <time className="gh-said-time gk-num">{clock(t.at)}</time>
-                    </div>
-
-                    {q && (
-                      <div className="gh-said-topic">
-                        <Tip text={q.goal} title={`Quest #${q.n}: ${q.title}`}>
-                          <a className="gh-topic-link" href={hrefOf(q)}>
-                            <span className="gh-topic-num gk-num">#{q.n}</span>
-                            <span className="gh-topic-title">{q.title}</span>
-                          </a>
-                        </Tip>
-                        <Tag
-                          tone={q.state === "delivered" ? "run" : needsYou(q) ? "you" : "calm"}
-                          shape="none"
-                        >
-                          {sayAngel(badge(q))}
-                        </Tag>
-                      </div>
-                    )}
-
-                    <div className="gh-said-text">
-                      <Markdown text={t.text} />
-                    </div>
-                  </div>
-                </div>
-              </li>
-            )
-          })}
-        </ol>
-      )}
-
-      <div ref={endRef} />
-
-      {!project.archived && (
-        <form className="gh-tavern-form" onSubmit={submit}>
-          <textarea
-            ref={areaRef}
-            className="gh-tavern-input"
-            value={text}
-            rows={1}
-            maxLength={1000}
-            placeholder="Write to the Leaders"
-            aria-label="Write into the tavern"
-            onChange={e => type(e.target.value)}
-            onKeyDown={e => {
-              if (sends(e)) submit(e)
-            }}
-          />
-          <Button type="submit" kind="main" disabled={!text.trim()}>
-            Write
-          </Button>
-          <Dictation field={tavernField} target={tavernTarget} value={text} onChange={type} textarea={areaRef} onSend={send} />
-        </form>
-      )}
-    </div>
-  )
-})
-
-// ==========================================================================
-// DROP-IN LIVE WRAPPERS (exact same signatures as src/web/board.tsx)
+// DROP-IN LIVE WRAPPER
 // ==========================================================================
 
 export function Leaders({ project, chosen }: { project: Project; chosen?: string }) {
@@ -1347,23 +1048,6 @@ export function Leaders({ project, chosen }: { project: Project; chosen?: string
       leaders={live.leader}
       quests={live.quest}
       tasks={tasks}
-      chosen={chosen}
-      jumpSeq={jumpSeq}
-      guest={live.me?.role === "guest"}
-    />
-  )
-}
-
-export function TavernView({ project, chosen }: { project: Project; chosen?: string }) {
-  const live = useLive()
-  const jumpSeq = useJumpSeq()
-  return (
-    <TavernFeed
-      project={project}
-      entries={live.tavern}
-      leaders={live.leader}
-      quests={live.quest}
-      me={live.me}
       chosen={chosen}
       jumpSeq={jumpSeq}
       guest={live.me?.role === "guest"}
