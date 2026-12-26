@@ -13,6 +13,7 @@ import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf, nextHour, 
 import { saidSoFar } from "./said-so-far.ts"
 import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
 import { git, type Git } from "./git.ts"
+import { blames, due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
 import { ended, heard } from "./hear.ts"
@@ -157,7 +158,7 @@ export type Kept = Quest & {
   /** Tests that were wrong themselves and were put right, in the words of those who did it. The Angel looks at exactly these. */
   testsRighted?: string[]
   /** The Leader or the Angel was replaced once because it took too long. */
-  slow?: { leader?: boolean; judge?: boolean; /** What the Leader that took too long had found. */ said?: string }
+  slow?: { leader?: boolean; judge?: boolean; /** The Angel of a small quest was asked for its answer. */ told?: boolean; /** What the Leader that took too long had found. */ said?: string }
   /** The version that the Angel passed. When only a join with main came after it, the Angel looks at that join alone. */
   passed?: string
   /** It failed together with others, so it is tried by itself before it goes live. */
@@ -755,6 +756,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       }
       return run
     } catch (e) {
+      if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
       if (!LIMIT.test(message(e))) throw e
       spent(pickedModel, message(e))
       const next = pickFor(p, tier, quest ? get("quest", quest) : undefined, x.model, x.instead, x.fit, x.avoid)
@@ -2064,10 +2066,10 @@ function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> } {
         behindStopped: undefined,
         why: undefined,
       }, ...closeWait(q))
-    } else if (d.action === "named" || d.action === "files") {
+    } else if (d.action === "named") {
       const blockers = d.blockers.map(n => byProjectN.get(`${q.project}:${n}`)).filter((o): o is Kept => !!o)
-      const why = d.action === "files" ? `Waits for ${questNumsText(d.blockers)} to finish work on the same files.` : buildsOnWhy(blockers)
-      if (blockers.length) holdBehind(q, blockers, { why, recordWaited: d.action === "named", ...(q.ready === undefined && { ready: now }) })
+      const why = buildsOnWhy(blockers)
+      if (blockers.length) holdBehind(q, blockers, { why, recordWaited: true, ...(q.ready === undefined && { ready: now }) })
     } else {
       holdRoom(q, now)
     }
@@ -3732,10 +3734,17 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const { q: now, run: r, look: l } = att
   if (l.state === "busy") {
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...r, link: l.link } }) as Kept : now
-    const overMs = Date.now() - runSince(r) - HOUR.angel
+    if (cur.small && !cur.slow?.told && Date.now() - runSince(r) > HOUR.look) {
+      save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
+      tellRun(r, () => prompts.LOOK_NOW, keepJudge(cur)).catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
+      return
+    }
+    // Its time begins anew once the question has arrived.
+    if (sending.has(r.thread)) return
+    const overMs = Date.now() - runSince(r) - (cur.small ? HOUR.look : HOUR.angel)
     if (!cur.slow?.judge && overMs > 0 && clockMayReplace(cur, "judge", r, overMs)) {
-      const why = replacedWhy("judge")
-      if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
+      const why = replacedWhy("judge", cur.small ? 2 * HOUR.look : HOUR.angel)
+      if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true, told: undefined }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
     return
   }
@@ -5098,7 +5107,17 @@ function wakeTask(questId: string, taskId: string) {
   else startTask(questId, taskId)
 }
 
+/** A server that could not start work gets a small check from time to time, and new work as soon as that passes. */
+function illTick() {
+  for (const { server, project } of illDue()) {
+    const p = get("project", project)
+    if (!p || p.archived) { well(server.id, project); continue }
+    once(`ill ${server.id} ${project}`, async () => { try { await t3.ready(server, p); well(server.id, project) } catch (e) { mark(server.id, project, message(e)) } }, () => {})
+  }
+}
+
 export function tick() {
+  illTick()
   homeTick()
   const { orderedGroupIds, groupIds } = admitLine()
   todosDue()

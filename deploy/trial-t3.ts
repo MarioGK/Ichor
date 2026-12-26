@@ -127,6 +127,7 @@ async function askAgent(payload: Record<string, unknown>, onFail?: () => void) {
 const [cmd, sub] = args
 if (cmd === "project" && sub === "add") {
   const dir = args[2]!, title = flag("--title") ?? ""
+  if (existsSync(process.env.T3CODE_HOME + "/refuses")) { console.error("ERROR  This T3 Code says something new for '" + dir + "'."); process.exit(1) }
   const list = readProjects()
   if (list.some(p => p.dir === dir)) { console.error("ERROR  An active project already exists for '" + dir + "'."); process.exit(1) }
   const id = \`proj-\${crypto.randomUUID().slice(0, 8)}\`
@@ -141,6 +142,7 @@ if (cmd === "project" && sub === "add") {
 }
 
 if (cmd === "thread" && sub === "list") {
+  if (existsSync(process.env.T3CODE_HOME + "/refuses")) process.exit(1)
   const project = flag("--project")
   const projects = readProjects()
   const matchedProj = project ? projects.find(p => p.dir === project || p.id === project) : undefined

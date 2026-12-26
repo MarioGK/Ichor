@@ -8,13 +8,11 @@ import { COMING } from "./rent-words.ts"
 import { best as bestOf } from "./spread.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
+import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
+import { illWait, isIll, shuns } from "./ill.ts"
 
 const MEASURE_MS = 5_000
-/** A server with less free memory or disk takes nothing new. A small machine may go lower with its memory. */
-const LEAST_GB = 4
 export const LEAST_DISK_GB = 8
-/** What a writing agent takes, measured on gamma on 25 December 2026: 200 to 370 MB itself and about 220 MB for its small helpers. */
-const AGENT_GB = 0.6
 /** Work that has just begun is not in the numbers yet. */
 const WARMING_MS = 60_000
 /** So many threads are being started at the same moment on one server, so that git, ssh and T3 Code keep up. The others follow in seconds. */
@@ -213,7 +211,7 @@ export const running = (server?: string): Run[] => work().map(x => x.run).filter
 
 const reserved = new Set<{ server: string; quest?: string }>()
 /** Memory or disk are so short that work there is in danger. */
-export const tight = ({ load: l }: Server) => !!l?.online && (l.freeGb < Math.min(LEAST_GB, l.totalGb * 0.2) || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB))
+export const tight = ({ load: l }: Server) => !!l?.online && (memoryHeadroom(l) < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB))
 /** Who works on a server: all agents, those that have just begun, and those of the same quest. */
 export function crowd(server: string, quest?: string) {
   const here = work().filter(x => x.run.server === server), held = [...reserved].filter(x => x.server === server)
@@ -252,12 +250,12 @@ export async function wave(server: string): Promise<() => void> {
 function serverHeadroom(s: Server) {
   const l = s.load
   if (!s.on || (s.rented && s.rented.state !== "awake") || !l?.online || Date.now() - l.at > STALE_MS) return undefined
-  const least = Math.min(LEAST_GB, l.totalGb * 0.2)
-  if (l.freeGb < least || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
+  const headroom = memoryHeadroom(l)
+  if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
   const here = work().filter(x => x.run.server === s.id)
   const held = [...reserved].filter(x => x.server === s.id)
   const warming = here.filter(x => Date.now() - x.run.started < WARMING_MS).length + held.length
-  return { l, here, held, memHead: l.freeGb - least - warming * AGENT_GB }
+  return { l, here, held, memHead: headroom - warming * AGENT_GB }
 }
 
 /** How well new work fits on a server: 0 when memory or disk is short, else up to 1. A busy server comes later, but it is never full because of its cores. */
@@ -331,7 +329,10 @@ export function firstClaimActive(now = Date.now()): FirstClaim | undefined {
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
   const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
-  const fit = can ? may.filter(can) : may
+  const able = can ? may.filter(can) : may, well = able.filter(s => !isIll(s, p.id))
+  if (able.length && !well.length) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
+  // Where this quest was refused twice it goes last.
+  const others = well.filter(s => !shuns(s.id, p.id, quest)), fit = others.length ? others : well
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
   if (!quest) {
     const best = bestOf(fit.map(s => ({ s, r: room(s) })))

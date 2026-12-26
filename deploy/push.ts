@@ -2,8 +2,10 @@
  *  v2 prefs, guest limits, visibility ("looking"), quiet hours, retries, 410 removal, sign-out, restart,
  *  quick answer route and zero secret leaks. */
 import { createDecipheriv, createHash, createHmac } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { Database } from "bun:sqlite"
+import { ownTmp } from "./own-tmp.ts"
+import { pushUnit, startupWork } from "./startup-work.ts"
 import { freePort } from "./side.ts"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
@@ -81,15 +83,13 @@ async function verifyVapid(authHeader: string, expectedPub: string, expectedAud:
 // PART 1: Isolated in-process verification (protocol, quiet hours, openNeeds, guest limits, retries)
 // =================================================================================================
 
-const unitHome = mkdtempSync("/tmp/ichor-push-unit-")
-const subHome = mkdtempSync("/tmp/ichor-push-sub-")
+await ownTmp()
+const work = startupWork("push")
+const { home: subHome, other: unitHome } = work
 let code = 0
-let app: ReturnType<typeof Bun.spawn> | undefined
-let fakePush: ReturnType<typeof Bun.serve> | undefined
-let fakeTs: ReturnType<typeof Bun.serve> | undefined
 
 try {
-  process.env.ICHOR_HOME = unitHome
+  pushUnit(unitHome)
   process.env.ICHOR_OWNER = "owner@example.com"
   process.env.ICHOR_ORIGIN = "https://ichor.example.test"
 
@@ -211,14 +211,16 @@ try {
       return new Response(null, { status: 302, headers: { location: new URL("/nope", r.url).href } })
     },
   })
-  const prevEmpty = process.env.ICHOR_EMPTY, prevPushUrl = process.env.ICHOR_PUSH_URL
+  work.fakes.add(redirectSrv)
+  const prevEmpty = process.env.ICHOR_EMPTY
   process.env.ICHOR_EMPTY = "1"
   process.env.ICHOR_PUSH_URL = `http://127.0.0.1:${redirectSrv.port}`
   const redirStatus = await webpush.send({ endpoint: allowed[0]!, p256dh: browser.p256dh, auth: browser.authB64 }, "hi", { keys: vapid, subject: "https://ichor.example.test", tag: "redir" })
-  process.env.ICHOR_EMPTY = prevEmpty
-  if (prevPushUrl === undefined) delete process.env.ICHOR_PUSH_URL
-  else process.env.ICHOR_PUSH_URL = prevPushUrl
-  redirectSrv.stop(true)
+  if (prevEmpty === undefined) delete process.env.ICHOR_EMPTY
+  else process.env.ICHOR_EMPTY = prevEmpty
+  delete process.env.ICHOR_PUSH_URL
+  await redirectSrv.stop(true)
+  work.fakes.delete(redirectSrv)
   need(redirStatus === 302 && !redirectFollowed, `send() followed a redirect or wrong status: ${redirStatus}`)
 
   // 3. Quiet hours (with Intl, over midnight, time zones)
@@ -551,7 +553,7 @@ try {
 
   const received: { path: string; headers: Headers; body: Uint8Array }[] = []
   let pushReplyStatus = 201
-  fakePush = Bun.serve({
+  const fakePush = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(r) {
       received.push({ path: new URL(r.url).pathname, headers: r.headers, body: new Uint8Array(await r.arrayBuffer()) })
@@ -560,37 +562,23 @@ try {
   })
 
   let asked = new URLSearchParams()
-  fakeTs = Bun.serve({
+  work.fakes.add(fakePush)
+  const fakeTs: ReturnType<typeof Bun.serve> = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(r) {
       const path = new URL(r.url).pathname
       if (path === "/oauth/userinfo") return Response.json({ sub: "owner-ts", email: "owner@example.com", email_verified: true, name: "Owner" })
       const form = new URLSearchParams(await r.text())
       if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
-      const claims = { iss: `http://127.0.0.1:${fakeTs!.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "owner-ts", nonce: asked.get("nonce") }
+      const claims = { iss: `http://127.0.0.1:${fakeTs.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "owner-ts", nonce: asked.get("nonce") }
       return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
     },
   })
 
   const port = freePort()
   const url = `http://127.0.0.1:${port}`
-  const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
-    cwd: `${import.meta.dir}/..`, stdout: "ignore", stderr: "inherit",
-    env: {
-      PATH: process.env.PATH!, HOME: subHome, ICHOR_HOME: subHome, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1",
-      ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1",
-      ICHOR_PUSH_URL: `http://127.0.0.1:${fakePush!.port}`,
-      TS_URL: `http://127.0.0.1:${fakeTs!.port}`,
-      TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
-    },
-  })
-  const waitUp = async () => {
-    for (const end = Date.now() + 90_000; ; ) {
-      if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-      need(Date.now() < end && app!.exitCode === null, `Ichor subprocess did not start (exit=${app!.exitCode}).`)
-      await Bun.sleep(25)
-    }
-  }
+  work.fakes.add(fakeTs)
+  const spawnApp = () => work.start(port, `http://127.0.0.1:${fakeTs.port}`, `http://127.0.0.1:${fakePush.port}`)
   const waitFor = async <T>(what: string, fn: () => T | undefined | Promise<T | undefined>, ms = 15_000): Promise<T> => {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) { const x = await fn(); if (x !== undefined) return x }
     throw new Error(what)
@@ -600,8 +588,7 @@ try {
     method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body),
   })
 
-  app = spawnApp()
-  await waitUp()
+  await spawnApp()
 
   const subKey = readFileSync(`${subHome}/key`, "utf8").trim()
   const ownerCookie = cookieOf(await fetch(`${url}/open/${subKey}`, { redirect: "manual" }), "ichor")
@@ -656,8 +643,7 @@ try {
 
   // Restart test: stop app, seed a stuck quest whose push_seen is already >2m old (simulating crash before delivery)
   // AND an already-told quest -> restart app -> due need delivers with actions, already-told quest is NOT re-announced!
-  app.kill()
-  await app.exited
+  await work.stop()
 
   const nowMs = Date.now()
   const q1At = nowMs - 180_000
@@ -676,8 +662,7 @@ try {
   authDb.run("INSERT OR REPLACE INTO push_told VALUES (?, ?, ?, ?, '')", [devId, qOldKey, nowMs - 60_000, nowMs - 60_000])
   authDb.close()
 
-  app = spawnApp()
-  await waitUp()
+  await spawnApp()
 
   // Same VAPID key after restart
   const { key: pubKey2 } = await (await fetch(`${url}/push/key`, { headers: { cookie: ownerCookie } })).json() as { key: string }
@@ -775,9 +760,4 @@ try {
   code = 1
 }
 
-if (app) { app.kill(); await app.exited }
-fakePush?.stop(true)
-fakeTs?.stop(true)
-rmSync(unitHome, { recursive: true, force: true })
-rmSync(subHome, { recursive: true, force: true })
-process.exit(code)
+await work.finish(code)

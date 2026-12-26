@@ -350,7 +350,7 @@ export function apply(p: Project, r: Routine, a: object, learnCtx?: LessonContex
   }
   if (cut) {
     const saved = home.queueSave([cut.op], cut.why, "Ichor", `cut-${r.id}`)
-    if (!saved.ok) {
+    if (!saved.ok || !saved.inserted) {
       const idx = changes.indexOf(cut.changeLine)
       if (idx >= 0) changes.splice(idx, 1)
     }

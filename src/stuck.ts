@@ -4,6 +4,7 @@
  * executes the God's decision safely and idempotently, and falls back to asking the owner.
  */
 import { HOUR } from "./clock.ts"
+import { ownWords, wholeWords } from "./cut.ts"
 import { git } from "./git.ts"
 import { inferCause } from "./history.ts"
 import { alike } from "./leaders.ts"
@@ -1364,8 +1365,18 @@ export async function buildWakeFiles(
     "## Goal",
     q.goal || "(none)",
   ]
-  if (q.words?.length) {
-    goalParts.push("", "## Person's words", ...q.words.map((w, i) => `${i + 1}. ${w}`))
+  const own = ownWords(q)
+  const whole = wholeWords(q)
+  if (own.length) {
+    goalParts.push("", "## Person's words", ...own.map((w, i) => `${i + 1}. ${w}`))
+  }
+  if (whole.length) {
+    goalParts.push(
+      "",
+      "## Whole campaign wish",
+      "For orientation only. Repair only this quest's goal. Do not repair other parts of the campaign.",
+      ...whole.map(w => `- ${w}`),
+    )
   }
   if (q.plan) {
     goalParts.push("", "## Plan summary", q.plan.summary || "(none)")

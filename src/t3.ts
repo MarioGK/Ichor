@@ -1,5 +1,4 @@
 /** Threads of T3 Code, on any server, over its own command line. */
-import { onRented } from "./rent-models.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
@@ -10,6 +9,7 @@ import { all } from "./store.ts"
 import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
+import { rentedName } from "./rent-models.ts"
 
 /**
  * After T3 Code updates itself, the `t3` of the PATH can be older than the running server and then refuses to work.
@@ -250,13 +250,16 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
   try {
     await ready(s, p)
     // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
-    const there = s.rented || s.proxied ? onRented(x.model) ?? x.model : x.model
+    const rented = s.rented || s.proxied ? rentedName(x.model) : undefined
+    const there = rented?.model ?? x.model
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
     const optEnv = { OPT_ID: opt.id, OPT_VAL: level ?? "" }
     const req = splitModel(x.model)
-    const effectiveModel = level ? `${req.key}:${level}` : req.key
+    // An effort that the name there carries is no option, and still the one that ran.
+    const effort = rented?.effort ?? level
+    const effectiveModel = effort ? `${req.key}:${effort}` : req.key
     const made = (thread: string, link: string, branch = x.branch): Run => ({ server: s.id, thread, link, model: effectiveModel, branch, started: Date.now() })
     let replaceOld: Listed | undefined
 
