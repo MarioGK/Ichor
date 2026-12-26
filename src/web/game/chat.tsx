@@ -1104,7 +1104,7 @@ export const GodHead = memo(function GodHead({
           </span>
         </button>
 
-        {!guest && <ChatModels project={project} archived={archived} />}
+        {!guest && <ChatModels project={project} gods={gods} archived={archived} />}
 
         {!guest && devChips.length > 0 && (
           <div className="gchat-devbar" role="group" aria-label="God status numbers">

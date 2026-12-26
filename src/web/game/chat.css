@@ -37,6 +37,48 @@
   min-width: 0;
 }
 
+/* Keep the actions beside the title and give the Gods the whole chat column. */
+.gchat-head:has(.mp-head-models[data-multiple]) {
+  flex-wrap: wrap;
+}
+
+.gchat-head .mp-head-models[data-multiple] {
+  order: 1;
+  flex: 0 0 100%;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+}
+
+.mp-head-god {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@container gchat-head (min-width: 560px) {
+  .mp-head-god {
+    grid-template-columns: fit-content(35%) minmax(0, 1fr);
+    gap: 8px;
+  }
+}
+
+.mp-head-god .mp-head-btn.mp-trigger {
+  height: auto;
+  width: 100%;
+  padding-block: 4px;
+}
+
+.mp-head-god .mp-head-btn .mp-trigger-val,
+.mp-head-god .mp-head-val {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+}
+
 .gchat-head[data-tone="run"] {
   border-bottom-color: color-mix(in srgb, var(--blood) 50%, var(--seam));
 }
@@ -1378,15 +1420,19 @@ a.gchat-sline-text {
 
   /* A long count line stands under the name row, from the sign to the edge, so that all of it is read.
      It stays inside the name button: a tap on it opens the sheet. */
-  .gchat-head[data-wide] {
+  .gchat-head[data-wide]:not(:has(.mp-head-models[data-multiple])) {
     padding-bottom: 20px;
   }
 
-  .gchat-head[data-wide] .gchat-head-line {
+  .gchat-head[data-wide]:not(:has(.mp-head-models[data-multiple])) .gchat-head-line {
     position: absolute;
     left: 56px;
     right: 10px;
     bottom: 4px;
+  }
+
+  .gchat-head:has(.mp-head-models[data-multiple]) .gchat-head-line {
+    white-space: normal;
   }
 
   .gchat-icon-btn.gchat-back {
