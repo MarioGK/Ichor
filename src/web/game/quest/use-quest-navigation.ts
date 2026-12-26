@@ -195,7 +195,7 @@ export function useQuestNavigation({
       setDetailsOpen(true)
       if (q.state === "delivered") setVictoryMoreOpen(true)
       selector = `[data-target="${CSS.escape(target)}"]`
-    } else if (target !== "agents" && target !== "changes" && !target.startsWith("changes/")) {
+    } else if (target !== "agents" && target !== "chat" && target !== "changes" && !target.startsWith("changes/")) {
       selector = `[data-target="${CSS.escape(target)}"]`
     }
 

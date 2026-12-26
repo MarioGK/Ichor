@@ -91,6 +91,10 @@ try {
     save("todo", due)
     todosDue(now + 6)
     linked(q.id)
+    // A closed wake can also survive without its due pointer.
+    save("todo", { ...due, due: undefined })
+    todosDue(now + 6)
+    linked(q.id)
     save("quest", { ...get("quest", q.id)!, state: "delivered", ended: now + 7 })
     todosDue(now + 8)
     equal(current().state, "done")
