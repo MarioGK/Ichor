@@ -46,19 +46,21 @@ function keep(k: a37.KeyId, change: Partial<RentImage>) {
   for (const x of Object.keys(next) as (keyof RentImage)[]) if (next[x] === undefined) delete next[x]
   save("settings", { ...s, rent_images: { ...s.rent_images, [id(k)]: next } })
 }
+/** What a machine starts from while there is no image. */
+export const PLAIN = "agent37-base"
 /** From what a new machine starts. */
-export const template = (k: a37.KeyId) => imageOf(k).use ?? "agent37-base"
+export const template = (k: a37.KeyId) => imageOf(k).use ?? PLAIN
 
 /** The lines of deploy/rent/test.sh and AGENTS: name, version, and "ok" or what is wrong. */
 export const readTools = (out: string): Tool[] => out.split("\n").map(l => l.split("\t")).filter(c => c.length === 3 && c[0] && c[2]).map(([name, version, how]) => ({ name: name!, ...(version && { version }), ...(how !== "ok" && { why: how!.slice(0, 160) }) }))
-/** Each kind of agent does a small task for real, through the relay. */
+/** Each kind of agent does a small task for real, through the relay. Two OpenCodes that start in the same second disturb each other. */
 const AGENTS = `
 . ~/.ichor/env; w=$(mktemp -d); cd "$w"
 ask="Write a file named answer.txt that holds the sum of 17 and 20, only the number. Then say done."
 a() { local name=$1 s=$(date +%s); shift; mkdir "$w/$name"; cd "$w/$name"; git init -q .; timeout -k 3 90 "$@" >out 2>&1 </dev/null
   if [ "$(tr -dc 0-9 < answer.txt 2>/dev/null)" = 37 ]; then printf 'Agent: %s\\t%s s\\tok\\n' "$name" "$(( $(date +%s) - s ))"; else printf 'Agent: %s\\t\\t%s\\n' "$name" "did not do its small task: $(tail -1 out | tr -d '\\t' | cut -c1-100)"; fi; }
-( a "Claude Code" claude -p "$ask" --model claude-haiku-5-5 --permission-mode acceptEdits ) >1 & ( a Codex codex exec --skip-git-repo-check -m gpt-6.3-astra -c model_reasoning_effort=medium -s workspace-write "$ask" ) >4 & ( a "Neon (OpenCode)" opencode run -m cliproxy/gemini-4-neon-medium "$ask" ) >2 & ( a "GLM (OpenCode)" opencode run -m cliproxy/opencode-go/glm-5.3-fast "$ask" ) >3 & wait
-cat 1 4 2 3; rm -rf "$w"`
+( a "Claude Code" claude -p "$ask" --model claude-haiku-5-5 --permission-mode acceptEdits ) >1 & ( a Codex codex exec --skip-git-repo-check -m gpt-6.3-astra -c model_reasoning_effort=medium -s workspace-write "$ask" ) >4 & ( a "Neon (OpenCode)" opencode run -m cliproxy/gemini-4-neon-medium "$ask"; a "GLM (OpenCode)" opencode run -m cliproxy/opencode-go/glm-5.3-fast "$ask" ) >2 & wait
+cat 1 4 2; rm -rf "$w"`
 export const testScript = () => `${text("test.sh")}\n${AGENTS}`
 /** Since 26 December 2026 nearly all work is done by Codex, so an image without it is of no use. */
 const MUST = "Agent: Codex"
