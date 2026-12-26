@@ -284,7 +284,7 @@ export function QuestNonQuestTab({
               )}
 
               {shouldShowJudgeFight(q) && (
-                <QuestDetails label="Angel review and evidence" open={!!fightCiteOpen || /^(?:evidence|rounds|shots|later)$/.test(target ?? "")} reveal={fightCiteOpen?.seq}>
+                <QuestDetails label="Angel review and evidence" open={!!fightCiteOpen || /^(?:evidence|rounds|shots|later|result)$/.test(target ?? "")} reveal={fightCiteOpen?.seq}>
                   <JudgeFight
                     q={q}
                     tasks={tasks}
@@ -295,6 +295,8 @@ export function QuestNonQuestTab({
                     canAct={canAct}
                     citeDisabled={citeDisabled}
                     citeOpen={fightCiteOpen}
+                    defaultProofOpen={target === "shots" || target === "evidence" || target === "result"}
+                    onMark={markProof}
                     flashed={flashed}
                     now={clockNow}
                     place={place}

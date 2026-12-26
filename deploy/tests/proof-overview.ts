@@ -1,5 +1,6 @@
 /** The Proof tab keeps its verdict visible and technical content folded until requested. */
 import { strict as assert } from "node:assert"
+import type { Quest } from "../../src/types.ts"
 import { byKey, project, tasks } from "../made-up.ts"
 import { findChromium, startIchor, withPage } from "../page-kit.ts"
 
@@ -8,11 +9,20 @@ if (!findChromium()) {
   process.exit(0)
 }
 
-const fixtures = [byKey.proof_all!, byKey.proof_failed!]
+const shotId = "0000000000000000000000fe"
+const shotFile = `${import.meta.dir}/samples/screen.png`
+const fixtures: Quest[] = [
+  { ...byKey.proof_all!, shots: [{ id: shotId, what: "Verified export preview", by: "judge" }] },
+  byKey.proof_failed!,
+]
 const parts = tasks.filter(t => fixtures.some(q => t.quest === q.id))
 const app = await startIchor({
+  media: { [shotId]: shotFile },
   docs: [
     { kind: "project", id: project.id, doc: project },
+    { kind: "media", id: shotId, doc: {
+      project: project.id, type: "image/png", name: "proof.png", by: "owner", at: Date.now(), size: Bun.file(shotFile).size,
+    } },
     ...fixtures.map(doc => ({ kind: "quest" as const, id: doc.id, doc })),
     ...parts.map(doc => ({ kind: "task" as const, id: doc.id, doc })),
   ],
@@ -50,10 +60,14 @@ try {
     const start = await page.eval<string>("location.origin")
     await page.goto(start + "/#" + route(fixtures[0]!.id, "rounds"))
     await page.waitFor('document.querySelector(".qp-proof-tab > details[open] [data-target=rounds]")?.getClientRects().length', { label: "deep link opens Angel review" })
+    await page.goto(start + "/#" + route(fixtures[0]!.id, "shots"))
+    await page.waitFor('document.querySelector(".qp-proof-tab .jf-shot-btn")?.getClientRects().length', { label: "pictures deep link opens gallery" })
+    await page.eval('document.querySelector(".qp-proof-tab .jf-shot-btn").click()')
+    await page.waitFor('!!document.querySelector(".pic-dialog[open] .pic-photo")', { label: "proof picture opens in viewer" })
     await page.goto(start + "/#" + route(fixtures[1]!.id))
     await page.waitFor('document.querySelector(".qp-proof-overview")?.innerText.includes("A proof check failed")', { label: "Failed verdict" })
     assert.match(await page.eval<string>('document.querySelector(".qp-proof-overview").innerText'), /2 failed/)
-    console.log("Opening proof details reveals commands. The rounds link opens Angel review. Failed checks are visible in the overview.")
+    console.log("Opening proof details reveals commands. The rounds link opens Angel review and the pictures link opens the gallery. Failed checks are visible in the overview.")
   })
 } finally {
   await app.close()

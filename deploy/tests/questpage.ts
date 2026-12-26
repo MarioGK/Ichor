@@ -448,7 +448,10 @@ for (const q of quests) {
   need(delivAgentsHtml.includes('data-tab="agents" aria-selected="true"') && delivAgentsHtml.includes("th-left-known"), "delivered Agents: missing agent list entry")
 
   const delivProofHtml = renderPage(richDelivered, { target: "proof" })
-  need(delivProofHtml.includes('data-tab="proof" aria-selected="true"') && delivProofHtml.includes("Collapsed sections in light mode"), "delivered Proof: missing proof pictures")
+  need(delivProofHtml.includes('data-tab="proof" aria-selected="true"') && delivProofHtml.includes("Angel review and evidence"), "delivered Proof: missing the Angel disclosure")
+  need(!delivProofHtml.includes("Collapsed sections in light mode"), "delivered Proof: the gallery must wait until requested")
+  const delivPicturesHtml = renderPage(richDelivered, { target: "shots" })
+  need(delivPicturesHtml.includes('data-tab="proof" aria-selected="true"') && delivPicturesHtml.includes("Collapsed sections in light mode"), "delivered Proof: the pictures link must open the gallery")
 
   // Proven by Ichor: the same words may be green. A picture a proof row shows is not shown again.
   const proven: Quest = { ...byKey.proof_all!, state: "delivered", evidence: ["Seen working."] }
@@ -521,7 +524,7 @@ for (const q of quests) {
   need(placeQuestHtml.includes(`href="#w/${project.id}/quest/${placeQuest.id}/changes/quest/src%2Fweb%2Fapp.tsx?line=12"`), "place in built did not link changed file with line")
   need(placeQuestHtml.includes(`href="#w/${project.id}/quest/${placeQuest.id}/changes/quest/src%2Fweb%2Fgame%2Fquest.tsx?line=5"`), "place in look did not link changed file with line")
   need(!placeQuestHtml.includes("file:///home/dev") && !placeQuestHtml.includes("/home/dev/.t3/worktrees"), "place leaked raw file:// or worktree path")
-  const placeProofHtml = renderPage(placeQuest, { changedFiles: changed, target: "proof" })
+  const placeProofHtml = renderPage(placeQuest, { changedFiles: changed, target: "evidence" })
   need(placeProofHtml.includes(`href="#w/${project.id}/quest/${placeQuest.id}/changes/quest/src%2Fweb%2Fapp.tsx"`), "place in evidence did not link changed file")
 }
 

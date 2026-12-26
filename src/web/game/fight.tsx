@@ -913,10 +913,10 @@ export const JudgeFight = memo(function JudgeFight({
   const [healedOpen, setHealedOpen] = useState<boolean>(false)
 
   useEffect(() => {
-    if (flashed === "evidence" || flashed === "result" || flashed === "rounds") {
+    if (defaultProofOpen || flashed === "evidence" || flashed === "result" || flashed === "rounds") {
       setProofOpen(true)
     }
-  }, [flashed])
+  }, [defaultProofOpen, flashed])
 
   useEffect(() => {
     if (!citeOpen) return
