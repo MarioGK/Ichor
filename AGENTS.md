@@ -44,3 +44,5 @@ The owner uses Ichor mostly on the phone. A change that shows on a page is done 
 - It must also work in Safari on the iPhone. Say plainly what you could not try on a real phone.
 
 Then the same at 1440 px.
+
+Icons come only from the one set in `src/web/game/sigil/` through `Icon` (names and meanings: `docs/sigils/icons.md`): one solid colour (the colour of the text), no red or grey parts, heavy straight edges like the voice icon, no thin or round lines, no emoji; `bun deploy/icons.ts` draws them all.
