@@ -1,9 +1,9 @@
-/** History and the Angel fight should ship with their pages, including on browserless hosts. */
+/** Check deferred page styles even on browserless hosts. */
 import { bundleWeb } from "../../src/bundle.ts"
 
 const files = await bundleWeb()
 const html = await files.get("/")!.body.text()
-const selectors = [".ghist-column", ".jf-qsigil"]
+const selectors = [".ghist-column", ".jf-qsigil", ".folder-column", ".sk-shell"]
 const deferred = new Set<string>()
 for (const [path, file] of files) {
   if (!path.endsWith(".css") && !path.endsWith(".js")) continue
@@ -17,4 +17,4 @@ for (const [path, file] of files) {
 for (const selector of selectors) {
   if (!deferred.has(selector)) throw new Error(`Missing deferred styles for ${selector}`)
 }
-console.log("History and Angel fight styles load with their pages.")
+console.log("History, Angel fight, folder and Skills styles load with their pages.")
