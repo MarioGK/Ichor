@@ -31,7 +31,7 @@ export const liveTries = new Map<string, Promise<void>>()
 
 /** A group goes live together. Share only the in-flight read, never a previous answer. */
 const checking = new Map<string, ReturnType<typeof probe.running>>()
-function releaseProbe(project: string, commit: string, url: string) {
+export function releaseProbe(project: string, commit: string, url: string) {
   const key = JSON.stringify([project, commit, url])
   const current = checking.get(key)
   if (current) return current
@@ -41,7 +41,7 @@ function releaseProbe(project: string, commit: string, url: string) {
 }
 
 /** It is live: the page is opened once for all that went live with this version, and what is seen decides how it goes on. */
-export function afterLive(p: Project, q: Kept): Promise<void> {
+export function afterLive(p: Project, q: Kept, recovering = false): Promise<void> {
   const commit = q.commit ?? "", key = `${p.id} ${commit}`
   let run = liveTries.get(key)
   if (!run) {
@@ -53,11 +53,12 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       if (!now || now.archived || !now.live) return
       const all_ = mates(now, commit)
       if (r?.hard.length) {
-        if (!manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
+        // A fault seen during historical reconciliation may belong to a newer release.
+        if (!recovering && !manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
         for (const o of all_) stuck(o, liveTry.askBack(r.hard), "live", { broke: { saw: r.hard, at: Date.now() } })
         return
       }
-      if (r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
+      if (!recovering && r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
       if (r?.soft.length && all_.length) {
         tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { ownerOnly: true })
@@ -150,6 +151,17 @@ export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept |
   return deliver(get("project", p.id) ?? p, fresh(q) ?? q)
 }
 
+/** Unknown revisions and unavailable Git must be retried even when the host reports the same version. */
+export async function liveAncestry(p: Project, commit: string, running: string): Promise<boolean | undefined> {
+  if (!/^[a-f0-9]{7,64}$/i.test(commit) || !/^[a-f0-9]{7,64}$/i.test(running)) return
+  const g = await git(p, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
+git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @not`,
+    { RUN: running, COMMIT: commit })
+  if (!g.ready || !g.ok) return
+  if (/^@live$/m.test(g.out)) return true
+  if (/^@not$/m.test(g.out)) return false
+}
+
 export async function going(p: Project, q: Kept) {
   const proj = get("project", p.id) ?? p
   if (proj.archived) return
@@ -180,18 +192,14 @@ export async function going(p: Project, q: Kept) {
     const running = res.commit.trim().toLowerCase()
     const want = (now.commit ?? commit).toLowerCase()
     if (/^[0-9a-f]{7,64}$/.test(running) && want.startsWith(running)) return void await afterLive(curProj, now)
-    if (/^[0-9a-f]{7,64}$/.test(running) && seen !== running) {
-      const g = await git(curProj, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
-git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @not`,
-        { RUN: running, COMMIT: want })
+    if (/^[0-9a-f]{7,64}$/.test(running) && (seen !== running || Date.now() - pushed >= liveTiming.waitMs)) {
+      const result = await liveAncestry(curProj, want, running)
       now = fresh(now)
       curProj = get("project", p.id) ?? curProj
       if (curProj.archived || !now || now.state !== "going") { goingState.delete(q.id); return }
       if (!curProj.live) return void deliver(curProj, now)
-      if (g.ready && g.ok) {
-        if (/^@live$/m.test(g.out)) return void await afterLive(curProj, now)
-        seen = running
-      }
+      if (result === true) return void await afterLive(curProj, now)
+      if (result === false) seen = running
     }
   }
 
