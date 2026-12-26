@@ -931,7 +931,7 @@ const answers = (m: Message) => m.from === "you" && m.re?.message ? get("message
 export function buildCalledPayload(me: Me, messageId: string): { payload: AlertPayload; urgency: Urgency } | undefined {
   if (me.owner) return
   const raw = get("message", messageId)
-  if (!raw || raw.wake || raw.todo || raw.todos || isOwnMessage(me, raw)) return
+  if (!raw || raw.wake || raw.todo || raw.todos || raw.todoOnly || isOwnMessage(me, raw)) return
   const rawProject = get("project", raw.project)
   if (!rawProject || rawProject.archived || !belongs(me, rawProject.id)) return
   const m = view(me, "message", raw), p = view(me, "project", rawProject)
@@ -985,7 +985,7 @@ function onQuest(q: Quest) {
 }
 
 function onMessage(m: Message) {
-  if (m.wake || m.todo || m.todos) return
+  if (m.wake || m.todo || m.todos || m.todoOnly) return
   if (seenMessages.has(m.id)) return
   seenMessages.add(m.id)
   const now = nowFn()

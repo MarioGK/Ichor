@@ -27,6 +27,7 @@ try {
   const todos = await import("../../src/todos.ts")
   const words = await import("../../src/todowords.ts")
   const searchMod = await import("../../src/search.ts")
+  const pushMod = await import("../../src/push.ts")
   const needsMod = await import("../../src/needs.ts")
   const seenMod = await import("../../src/web/seen.ts")
   const atlasSeen = await import("../../src/web/atlas/seen.ts")
@@ -622,12 +623,197 @@ try {
     store.savePeople(p.id, [], [])
   }
 
+  // --- 12b. Shared God: wake reply and full-list notice stay hidden from members across member(), docsFor, older, chatOf, search, and push ---
+  {
+    const pShared: Project = store.save("project", {
+      id: "p-shared-todo", name: "SharedWs", url: "https://example.invalid/shared.git", branch: "main",
+      rule: "any", servers: [], push: "ask", models,
+    })
+    const base = T0 + 75 * DAY
+    store.savePeople(pShared.id, [guest.id], [])
+    const gMe = { id: guest.id, owner: false, session: "s-shared-todo" }
+    const ownerMe = { id: owner.id, owner: true, session: "s-owner-todo" }
+    const gSeen = member.seen(gMe)
+
+    // Positive control: a normal owner chat message mentioning @Sam IS visible and callable for the member.
+    const normalCall = store.save("message", {
+      id: "m-shared-normal-call", project: pShared.id, from: "you", by: owner.id,
+      text: "Hey @Sam normal message here.", at: base, note: "done",
+    })
+
+    // 1) Wake a to-do and have the God answer the wake mentioning @Sam + secret text.
+    const tdWake = store.save("todo", {
+      id: "td-shared-wake", project: pShared.id, text: "SECRET_WAKE_TODO", by: "god", state: "open",
+      when: { now: true }, order: 1, at: base + 1_000, changed: base + 1_000,
+    })
+    const wakeList = todos.todosDue(base + 1_000).filter(m => m.project === pShared.id)
+    eq(wakeList.length, 1, "shared God wake created")
+    const wakeMsg = wakeList[0]!
+    god.apply(store.get("project", pShared.id)!, [wakeMsg], {
+      reply: "Handled @Sam SECRET_WAKE_REPLY privately.",
+      asks: false,
+      notes: [{ id: wakeMsg.id.slice(-6), became: "answer" }],
+    }, mkRun(base + 2_000), base + 2_000)
+    const wakeReply = store.all("message").find(m => m.project === pShared.id && m.id.startsWith(`reply-${wakeMsg.id}-`))!
+    need(wakeReply && wakeReply.text.includes("SECRET_WAKE_REPLY"), "wake reply saved")
+
+    // 2) Fill the list to 20 open items and overflow the 21st mentioning @Sam + secret text.
+    const mFill = god.wish(store.get("project", pShared.id)!, { text: "Track twenty-one items.", by: owner.id, at: base + 3_000 })
+    const batch = Array.from({ length: 20 }, (_, i) => ({ text: `Shared owner item #${i + 1}` }))
+    batch.push({ text: "@Sam SECRET_OVERFLOW_TODO" })
+    god.apply(store.get("project", pShared.id)!, [mFill], {
+      reply: "Noted what fit.",
+      asks: false,
+      notes: [{ id: mFill.id.slice(-6), became: "answer" }],
+      todo: batch,
+    }, mkRun(base + 3_000), base + 3_000)
+    const limitMsg = store.all("message").find(m => m.project === pShared.id && m.id.startsWith("todo-limit-"))!
+    need(limitMsg && limitMsg.text.includes("SECRET_OVERFLOW_TODO"), "todo-limit message saved")
+
+    // Both messages must be blocked by member() and shared.view().
+    eq(member.member(gSeen, "message", wakeReply), undefined, "member() must hide wake reply")
+    eq(member.member(gSeen, "message", limitMsg), undefined, "member() must hide todo-limit notice")
+    eq(shared.view(gMe, "message", wakeReply), undefined, "shared.view() must hide wake reply")
+    eq(shared.view(gMe, "message", limitMsg), undefined, "shared.view() must hide todo-limit notice")
+
+    // docsFor and older must exclude wake note, wake reply, todo-limit, and todo lines for member (while keeping normal message).
+    const gDocs = shared.docsFor(gMe)
+    eq(gDocs.todo.length, 0, "docsFor(member) returns zero todos")
+    need(gDocs.message.some(m => m.id === normalCall.id), "docsFor(member) keeps normal message")
+    const gDocsText = JSON.stringify(gDocs)
+    need(!gDocsText.includes("SECRET_WAKE_TODO") && !gDocsText.includes("SECRET_WAKE_REPLY") && !gDocsText.includes("SECRET_OVERFLOW_TODO"),
+      `docsFor(member) leaked todo content: ${gDocsText}`)
+    const gOlder = shared.older(gMe, pShared.id, Number.MAX_SAFE_INTEGER)
+    const gOlderText = JSON.stringify(gOlder)
+    need(!gOlder.some(m => m.id === wakeMsg.id || m.id === wakeReply.id || m.id === limitMsg.id)
+      && !gOlderText.includes("SECRET_WAKE_TODO") && !gOlderText.includes("SECRET_WAKE_REPLY") && !gOlderText.includes("SECRET_OVERFLOW_TODO"),
+      `older(member) leaked todo content: ${gOlderText}`)
+
+    // search must exclude wake note, wake reply, and todo-limit for members (while owner search still finds wake reply).
+    eq(searchMod.search(gMe, { project: pShared.id, text: "SECRET_WAKE_REPLY" }).length, 0, "member search must not find wake reply")
+    eq(searchMod.search(gMe, { project: pShared.id, text: "SECRET_OVERFLOW_TODO" }).length, 0, "member search must not find todo-limit notice")
+    eq(searchMod.search(gMe, { project: pShared.id, text: "SECRET_WAKE_TODO" }).length, 0, "member search must not find wake note")
+    need(searchMod.search(ownerMe, { project: pShared.id, text: "SECRET_WAKE_REPLY" }).length >= 1, "owner search still finds wake reply")
+
+    // push called payload must ignore wake reply, todo-limit, and wake note for members (while working for normal call).
+    need(pushMod.buildCalledPayload(gMe, normalCall.id) !== undefined, "control normal @Sam message produces called push payload")
+    eq(pushMod.buildCalledPayload(gMe, wakeReply.id), undefined, "push must not fire for wake reply")
+    eq(pushMod.buildCalledPayload(gMe, limitMsg.id), undefined, "push must not fire for todo-limit notice")
+    eq(pushMod.buildCalledPayload(gMe, wakeMsg.id), undefined, "push must not fire for wake note")
+
+    // chatOf in member God turns (both full and delta) must never include wake reply or todo-limit notice.
+    const gNote1 = god.wish(store.get("project", pShared.id)!, { text: "Member full turn.", by: guest.id, at: base + 10_000 })
+    const bFull = god.buildTurn(store.get("project", pShared.id)!, [gNote1], "", { on: false, skills: [] }, undefined, undefined, undefined, base + 10_000)
+    need(!bFull.message.includes("SECRET_WAKE_TODO") && !bFull.message.includes("SECRET_WAKE_REPLY") && !bFull.message.includes("SECRET_OVERFLOW_TODO"),
+      `member full turn chatOf leaked todo content:\n${bFull.message}`)
+
+    // Now produce a second wake reply AFTER bFull.told.chat and check member delta turn chatOf too!
+    const openOne = store.all("todo").find(t => t.project === pShared.id && t.state === "open")!
+    todos.setOwnerTodo({ id: openOne.id, state: "done" }, base + 20_000)
+    const tdWake2 = store.save("todo", {
+      id: "td-shared-wake-2", project: pShared.id, text: "SECRET_WAKE_TODO_DELTA", by: "god", state: "open",
+      when: { now: true }, order: 0, at: base + 21_000, changed: base + 21_000,
+    })
+    const wake2 = todos.todosDue(base + 21_000).find(m => m.todo?.id === tdWake2.id)!
+    need(wake2, "second wake created")
+    god.apply(store.get("project", pShared.id)!, [wake2], {
+      reply: "Handled @Sam SECRET_WAKE_REPLY_DELTA privately.",
+      asks: false,
+      notes: [{ id: wake2.id.slice(-6), became: "answer" }],
+    }, mkRun(base + 22_000), base + 22_000)
+    const wakeReply2 = store.all("message").find(m => m.project === pShared.id && m.id.startsWith(`reply-${wake2.id}-`))!
+    need(wakeReply2 && wakeReply2.text.includes("SECRET_WAKE_REPLY_DELTA"), "second wake reply saved")
+    const gNote2 = god.wish(store.get("project", pShared.id)!, { text: "Member delta turn.", by: guest.id, at: wakeReply2.at + 1_000 })
+    const bDelta = god.buildTurn(store.get("project", pShared.id)!, [gNote2], "", { on: false, skills: [] }, { ...bFull.told, chat: wakeReply2.at - 1 }, undefined, undefined, wakeReply2.at + 1_000)
+    need(!bDelta.message.includes("SECRET_WAKE_TODO_DELTA") && !bDelta.message.includes("SECRET_WAKE_REPLY_DELTA"),
+      `member delta turn chatOf leaked todo content:\n${bDelta.message}`)
+  }
+
   // --- 13. Archived workspace skipped by todosDue ---
   {
     const base = T0 + 80 * DAY
     store.save("todo", { id: "t-arch-1", project: pArch.id, text: "Archived now", by: "god", state: "open", when: { now: true }, order: 1, at: base, changed: base })
     eq(todos.todosDue(base + 1_000).filter(m => m.project === pArch.id).length, 0, "todosDue must skip archived workspaces")
     eq(store.get("todo", "t-arch-1")!.due, undefined, "archived workspace todo stays untouched")
+  }
+
+  // --- 14. Put back (reopen) holds across all four fired cases (at, after, with, stopped) and keeps still-future dates ---
+  {
+    const pReopen: Project = store.save("project", {
+      id: "p-reopen", name: "ReopenWs", url: "https://example.invalid/reopen.git", branch: "main",
+      rule: "any", servers: [], push: "ask", models,
+    })
+    const base = T0 + 90 * DAY
+    const qDel = store.save("quest", { id: "q-reopen-del", n: 1, project: pReopen.id, title: "Delivered Q", goal: "g", state: "working", round: 1, at: base })
+    const qStop = store.save("quest", { id: "q-reopen-stop", n: 2, project: pReopen.id, title: "Stopped Q", goal: "g", state: "working", round: 1, at: base })
+
+    // 1) `at` (past time)
+    const tAt = todos.setOwnerTodo({ project: pReopen.id, text: "Reopen timed item", when: { at: base + HOUR } }, base)
+    // 2) `after` (delivered quest) & 3) `with` (delivered quest)
+    const tAfter = todos.setOwnerTodo({ project: pReopen.id, text: "Reopen after delivered", when: { after: qDel.id } }, base)
+    const tWith = store.save("todo", {
+      id: "td-reopen-with", project: pReopen.id, text: "Reopen with delivered", by: "god", state: "open",
+      when: { with: qDel.id }, order: 50, at: base, changed: base,
+    })
+    // 4) `stopped` (both `after` and `with`)
+    const tStopAfter = todos.setOwnerTodo({ project: pReopen.id, text: "Reopen after stopped", when: { after: qStop.id } }, base)
+    const tStopWith = store.save("todo", {
+      id: "td-reopen-stop-with", project: pReopen.id, text: "Reopen with stopped", by: "god", state: "open",
+      when: { with: qStop.id }, order: 60, at: base, changed: base,
+    })
+    // Control: still-future `at` manually closed and reopened before its time must keep its future date.
+    const tFutureKeep = todos.setOwnerTodo({ project: pReopen.id, text: "Reopen still future", when: { at: base + 10 * HOUR } }, base)
+
+    // Fire all four cases at base + HOUR.
+    store.save("quest", { ...qDel, state: "delivered", ended: base + HOUR })
+    store.save("quest", { ...qStop, state: "stopped", ended: base + HOUR })
+    const firedWakes = todos.todosDue(base + HOUR).filter(m => m.project === pReopen.id)
+    eq(firedWakes.length, 4, "at, after(delivered), after(stopped), and with(stopped) each wake once")
+    eq(store.get("todo", tWith.id)!.state, "done", "with(delivered) closed on delivery")
+
+    // Answer all four wakes so they close under Done/Dropped.
+    for (let i = 0; i < firedWakes.length; i++) {
+      const w = firedWakes[i]!
+      const drop = w.todo?.id === tStopWith.id
+      god.apply(pReopen, [w], {
+        reply: drop ? "Dropping stopped item." : "Handled fired item.",
+        asks: false,
+        notes: [{ id: w.id.slice(-6), became: "answer" }],
+        ...(drop ? { todo: [{ id: w.todo!.id.slice(-6), do: "drop" }] } : {}),
+      }, mkRun(base + HOUR + (i + 1) * 1_000), base + HOUR + (i + 1) * 1_000)
+    }
+    todos.setOwnerTodo({ id: tFutureKeep.id, state: "done" }, base + HOUR + 5_000)
+
+    for (const id of [tAt.id, tAfter.id, tWith.id, tStopAfter.id, tFutureKeep.id]) {
+      eq(store.get("todo", id)!.state, "done", `expected ${id} done before Put back`)
+    }
+    eq(store.get("todo", tStopWith.id)!.state, "dropped", "expected tStopWith dropped before Put back")
+
+    // Owner clicks Put back on all of them at base + 2 * HOUR.
+    const wakeCountBefore = store.all("message").filter(m => m.project === pReopen.id && !!m.todo).length
+    for (const id of [tAt.id, tAfter.id, tWith.id, tStopAfter.id, tStopWith.id, tFutureKeep.id]) {
+      todos.setOwnerTodo({ id, state: "open" }, base + 2 * HOUR)
+    }
+
+    // Fired schedules cleared; still-future schedule preserved.
+    for (const id of [tAt.id, tAfter.id, tWith.id, tStopAfter.id, tStopWith.id]) {
+      eq(store.get("todo", id)!.when, undefined, `fired when must be cleared on Put back for ${id}`)
+    }
+    need(store.get("todo", tFutureKeep.id)!.when && "at" in store.get("todo", tFutureKeep.id)!.when!
+      && (store.get("todo", tFutureKeep.id)!.when as { at: number }).at === base + 10 * HOUR,
+      "still-future when must be preserved on Put back")
+
+    // Pump 3 ticks of todosDue: every reopened item must stay open with 0 new wakes!
+    for (let tick = 1; tick <= 3; tick++) {
+      const extra = todos.todosDue(base + 2 * HOUR + tick * 10_000).filter(m => m.project === pReopen.id)
+      eq(extra.length, 0, `no spurious wakes on tick ${tick} after Put back`)
+    }
+    eq(store.all("message").filter(m => m.project === pReopen.id && !!m.todo).length, wakeCountBefore, "zero new wakes after Put back")
+    for (const id of [tAt.id, tAfter.id, tWith.id, tStopAfter.id, tStopWith.id, tFutureKeep.id]) {
+      const cur = store.get("todo", id)!
+      eq(cur.state, "open", `${id} must stay open after Put back and 3 ticks`)
+      eq(cur.due, undefined, `${id} must stay not due after Put back and 3 ticks`)
+    }
   }
 
   console.log("All to-do engine checks passed (limits, todowords, after/with/stopped/time/now-no-circle, 3-day once, 7-day Done, no doubles, max 20, owner order + fresh start, wake original words/media/author, chat lines, rooms/guests).")

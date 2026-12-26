@@ -552,7 +552,7 @@ function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
 }
 
 function recordTodoMissed(projectId: string, text: string, firstNoteId: string, idx: number) {
-  tellChat(`todo-limit-${firstNoteId}-${idx}`, projectId, `To-do list is full (${MAX_OPEN} open); not noted: ${text}`)
+  tellChat(`todo-limit-${firstNoteId}-${idx}`, projectId, `To-do list is full (${MAX_OPEN} open); not noted: ${text}`, { todoOnly: true })
   const cur = get("project", projectId)
   if (!cur) return
   const prev = cur.todoMissed ?? []
@@ -819,6 +819,18 @@ function parseOwnerWhen(v: unknown, projectId: string, now: number): TodoWhen {
   return { after: q.id }
 }
 
+function whenAlreadyFired(when: TodoWhen | undefined, now: number): boolean {
+  if (!when) return false
+  if ("now" in when) return true
+  if ("at" in when) return when.at <= now
+  if ("after" in when) {
+    const q = get("quest", when.after)
+    return !q || q.state === "delivered" || q.state === "stopped"
+  }
+  const q = get("quest", when.with)
+  return !q || q.state === "delivered" || q.state === "stopped"
+}
+
 /** Creates or changes a to-do from the owner's `"todo"` order. Sets `news` and `touched` and never starts a turn. */
 export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()): Todo {
   const tz = defaultZone()
@@ -872,6 +884,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
       due = undefined
       ended = undefined
       closed = undefined
+      if (!whenChanged && whenAlreadyFired(nextWhen, now)) nextWhen = undefined
     } else if (whenChanged && !sameWhen(nextWhen, old.when)) {
       closeWake = { why: "Owner changed to-do schedule", kind: "answer", note: old.due?.note }
       due = undefined

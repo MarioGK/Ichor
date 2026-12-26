@@ -216,7 +216,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     case "message": {
       const m = doc as Message
       // What two Gods say to each other is only for who belongs to both. What Ichor tells the God about a stuck quest or a to-do never goes to members.
-      if (!s.gods.has(m.project) || m.wake || m.todo || m.todos || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
+      if (!s.gods.has(m.project) || m.wake || m.todo || m.todos || m.todoOnly || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
       return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
     }

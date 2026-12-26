@@ -322,10 +322,12 @@ export type Message = {
   done?: TurnDone
   /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
   wake?: { quest: string; n: number }
-  /** Wake note sent by Ichor to the God when a to-do is due. Never in rooms or sent to guests. */
+  /** Wake note sent by Ichor to the God when a to-do is due. Never sent to members. */
   todo?: { id: string; why: TodoDueWhy }
-  /** Small chat line summarizing changes to the God's to-do list. Never in rooms or sent to guests. */
+  /** Small chat line summarizing changes to the God's to-do list. Never sent to members. */
   todos?: TodoLine[]
+  /** True for a God reply or notice about the God's to-do list (wake answer, wake turn notice, or full-list notice). Only for the owner. */
+  todoOnly?: boolean
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
