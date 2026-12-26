@@ -58,6 +58,7 @@ const {
   wordsTotal,
 } = await import("../../src/ask.ts")
 const { past, PARTS } = await import("../../src/history.ts")
+const { openNeeds } = await import("../../src/needs.ts")
 const prompts = await import("../../src/prompts.ts")
 const memberMod = await import("../../src/member.ts")
 const { room, running } = await import("../../src/servers.ts")
@@ -83,7 +84,7 @@ try {
 
   const parsed = parseAsk({
     ask: [
-      { question: "Pick one?", choices: ["A", "B", "b", "C", "D", "E", "F", "G"] },
+      { question: "Pick one?", choices: ["A", "B", "B", "b", "README", "readme", "G"] },
       { question: "Second with sk_live_1234567890abcdef123456?", choices: ["ok"], multi: true },
       { question: "Third?", choices: ["X", "Y"], multiSelect: true },
       { question: "Fourth?", multi: true },
@@ -93,8 +94,12 @@ try {
   })
   need(parsed, "valid ask array should parse")
   eq(parsed.parts.length, 5, "all 5 parts preserved without truncation")
-  eq(parsed.parts[0]!.choices.length, 7, "all 7 deduplicated choices preserved without truncation")
-  eq(JSON.stringify(parsed.parts[0]!.choices), JSON.stringify(["A", "B", "C", "D", "E", "F", "G"]), "choice order and full set preserved")
+  eq(parsed.parts[0]!.choices.length, 6, "exact duplicate dropped while case-distinct choices preserved")
+  eq(
+    JSON.stringify(parsed.parts[0]!.choices),
+    JSON.stringify(["A", "B", "b", "README", "readme", "G"]),
+    "choice order and case-distinct labels preserved",
+  )
   eq(parsed.parts[0]!.multi, undefined, "single-select part leaves multi unset")
   eq(parsed.parts[1]!.multi, true, "multi:true preserved when choices exist")
   eq(parsed.parts[2]!.multi, true, "multiSelect:true normalized to multi:true")
@@ -104,11 +109,33 @@ try {
   eq(parsed.about, "other", "known about preserved")
   eq(isRisky({ about: parsed.about, secret: parsed.secret, kind: "asked" }), false, "about=other non-secret is not risky")
 
-  // 1b. parsePendingRequests: complete recovery preserves all parts & choices; incomplete/opaque/approval returns undefined.
+  // Template [""] in JSON ask yields free-text; incomplete parts or choices return undefined instead of silently dropping.
+  const freeFromTemplate = parseAsk({ ask: [{ question: "Which port?", choices: [""] }], about: "other" })
+  need(freeFromTemplate && freeFromTemplate.parts.length === 1 && freeFromTemplate.parts[0]!.choices.length === 0,
+    "single empty string choice in JSON ask template parses as free-text")
+  eq(parseAsk({ ask: [{ question: "Q1?" }, { question: "" }], about: "other" }), undefined,
+    "incomplete ask part returns undefined instead of silently dropping")
+  eq(parseAsk({ ask: [{ question: "Q1?", choices: ["ok", ""] }], about: "other" }), undefined,
+    "unreadable empty choice among real choices returns undefined")
+
+  // 1b. parsePendingRequests: complete recovery preserves all parts, case-distinct choices & long text; incomplete/over-cap returns undefined.
+  const longChoice = `Keep ${"detailed-option-".repeat(16)}end`
+  const longQuestion = `Explain: ${"context words ".repeat(160)}?`
   const recovered = parsePendingRequests([{
     requestId: "req-1",
     questions: [
-      { question: "Color?", options: [{ label: "C1" }, { label: "C2" }, { label: "C3" }, { label: "C4" }, { label: "C5" }, { label: "C6" }, { label: "C7" }] },
+      {
+        question: longQuestion,
+        options: [
+          { label: "README" },
+          { label: "readme" },
+          { label: "C3" },
+          { label: "C4" },
+          { label: "C5" },
+          { label: "C6" },
+          { label: longChoice },
+        ],
+      },
       { question: "Animals?", options: ["Otter", "Falcon", "Fox"], multiSelect: true },
       { question: "Port?" },
       { question: "Region?" },
@@ -117,7 +144,11 @@ try {
   }], 1)
   need(recovered, "complete multi-question pendingRequests should recover")
   eq(recovered.parts.length, 5, "parsePendingRequests preserves all 5 parts")
-  eq(recovered.parts[0]!.choices.length, 7, "parsePendingRequests preserves all 7 choices")
+  eq(recovered.parts[0]!.text, longQuestion, "question text > 2,000 chars preserved without silent clipping")
+  eq(recovered.parts[0]!.choices.length, 7, "parsePendingRequests preserves all 7 distinct choices including README and readme")
+  eq(recovered.parts[0]!.choices[0], "README", "README preserved")
+  eq(recovered.parts[0]!.choices[1], "readme", "readme preserved beside README")
+  eq(recovered.parts[0]!.choices[6], longChoice, "choice label > 200 chars preserved without silent clipping")
   eq(recovered.parts[1]!.multi, true, "parsePendingRequests preserves multiSelect")
   eq(recovered.about, "unknown", "tool requests default to unknown (risky, owner-only)")
 
@@ -131,6 +162,9 @@ try {
   eq(parsePendingRequests([], 1), undefined, "empty pendingRequests returns undefined")
   eq(parsePendingRequests([{ question: "Only one?" }], 2), undefined, "fewer parts than expectedMinParts returns undefined")
   eq(parsePendingRequests([{ questions: [{ question: "Q1?" }, { question: "" }] }], 1), undefined, "missing sub-question text returns undefined")
+  eq(parsePendingRequests([{ questions: [{ question: "Q1?", options: ["ok", {}] }] }], 1), undefined, "unreadable choice entry returns undefined")
+  eq(parsePendingRequests([{ questions: [{ question: "Q1?", options: ["ok", "x".repeat(2_001)] }] }], 1), undefined, "over-cap choice label returns undefined instead of silently clipping")
+  eq(parsePendingRequests([{ questions: [{ question: "q".repeat(20_001) }] }], 1), undefined, "over-cap question text returns undefined instead of silently clipping")
   eq(parsePendingRequests([{ questionCount: 2, questions: [{ question: "Q1?" }] }], 1), undefined, "declared questionCount > extracted returns undefined")
   eq(parsePendingRequests([{ kind: "approval", message: "Run bash?" }], 1), undefined, "approval pendingRequest returns undefined")
 
@@ -151,13 +185,42 @@ try {
     eq(isRisky({ about: risky, kind: "asked" }), true, `about=${risky} is risky`)
   }
 
-  // 2. Secret detection: positive and negative cases, fixed choices.
+  // 2. Secret detection: positive and negative cases across supported languages, fixed choices.
   need(asksForSecret("What is the API key for Stripe?"), "api key detected")
   need(asksForSecret("Please enter the database password."), "password detected")
   need(asksForSecret("Share your GitHub token to continue."), "github token detected")
   need(!asksForSecret("Should id be the primary key or foreign key?"), "primary/foreign key must not trigger secret")
   need(!asksForSecret("Which shortcut key should open search?"), "shortcut key must not trigger secret")
   need(!asksForSecret("What max tokens limit should we configure?"), "max tokens must not trigger secret")
+  need(!asksForSecret("¿Debería ser clave primaria o clave foránea?"), "Spanish primary/foreign key must not trigger secret")
+  need(!asksForSecret("¿Qué palabra clave debemos usar?"), "Spanish keyword must not trigger secret")
+  need(!asksForSecret("Qual chave primária devemos usar?"), "Portuguese primary key must not trigger secret")
+
+  for (const qText of [
+    "¿Cuál es la contraseña de la cuenta?",
+    "Qual é a senha da conta?",
+    "Quel est le mot de passe du compte ?",
+    "Wie lautet das Passwort für das Konto?",
+    "Qual è la parola d'ordine dell'account?",
+    "Wat is het wachtwoord van het account?",
+    "Какой пароль от аккаунта?",
+    "アカウントのパスワードは何ですか？",
+    "账户的密码是什么？",
+    "계정 비밀번호가 무엇인가요?",
+    "Jakie jest hasło do konta?",
+    "Hesap şifresi nedir?",
+    "ما هي كلمة المرور للحساب؟",
+    "¿Cuál es la clave secreta del webhook?",
+    "Quelle est la clé API ?",
+    "Wie lautet der API-Schlüssel?",
+  ]) {
+    need(asksForSecret(qText), `multilingual credential ask must be detected: ${qText}`)
+    const pSec = parseAsk({ ask: [{ question: qText, choices: ["a", "b"] }], about: "other" })
+    need(pSec && pSec.secret === true && pSec.about === "keys",
+      `mislabeled multilingual secret must become secret/keys: ${qText} -> ${JSON.stringify(pSec)}`)
+    eq(JSON.stringify(pSec.parts[0]!.choices), JSON.stringify([...SECRET_CHOICES]),
+      `multilingual secret gets fixed choices: ${qText}`)
+  }
 
   const secAsk = parseAsk({ ask: [{ question: "What is the webhook secret?", choices: ["a", "b", "c"] }], about: "other" })
   need(secAsk && secAsk.secret === true, "question asking for secret marks secret=true")
@@ -701,6 +764,37 @@ process.exit(1)
       eq(answerQuestion(keysOnly.q.id, "q-restrict-keys-q1", "my-custom-value", "owner").ok, false, "about=keys question must refuse arbitrary text")
       eq(answerQuestion(keysOnly.q.id, "q-restrict-keys-q1", SECRET_CHOICES[0], "owner").ok, true, "about=keys question accepts settings choice")
 
+      // Non-English credential ask labeled about:"other" must be flagged before presenting an answer field and refuse storing 'pretend-pass-27'.
+      const esQuest = store.save("quest", {
+        id: "q-restrict-es", n: 702, project: proj.id, title: "Spanish secret", goal: "Block Spanish password",
+        state: "working", round: 1, at: now - 10_000,
+      })
+      const esRec = recordQuestion(esQuest, {
+        who: "task", task: 1,
+        run: { server: "alpha", thread: "thr-r-es", link: "t3://es", model: "m", started: now - 5_000 },
+        parts: [{ text: "¿Cuál es la contraseña de la cuenta?", choices: [] }],
+        about: "other", kind: "asked",
+      })
+      eq(esRec.question.secret, true, "recordQuestion must flag Spanish password ask as secret even when labeled other")
+      eq(esRec.question.about, "keys", "recordQuestion must upgrade Spanish password ask about to keys")
+      eq(JSON.stringify(esRec.question.parts[0]!.choices), JSON.stringify([...SECRET_CHOICES]), "recordQuestion must replace choices with SECRET_CHOICES")
+      const esBad = answerQuestion(esQuest.id, esRec.question.id, "pretend-pass-27", "owner")
+      eq(esBad.ok, false, "Spanish password ask must refuse 'pretend-pass-27'")
+      eq(store.get("quest", esQuest.id)?.questions?.[0]?.state, "open", "refused Spanish secret question must stay open")
+      eq(store.get("quest", esQuest.id)?.questions?.[0]?.answer, undefined, "refused Spanish password value must never be stored")
+      eq(answerQuestion(esQuest.id, esRec.question.id, SECRET_CHOICES[0], "owner").ok, true, "Spanish secret question accepts settings choice")
+
+      // Even if a stored Question bypassed parseAsk and recordQuestion with about:"other" and no secret flag, answerQuestion still blocks it.
+      const esBypass = mkRestricted("q-restrict-es-raw", 703, {
+        id: "q-restrict-es-raw-q1", n: 1, who: "task", task: 1, thread: "thr-r-es-raw", server: "alpha", at: now - 4_000,
+        parts: [{ text: "¿Cuál es la contraseña de la cuenta?", choices: [] }],
+        about: "other", kind: "asked", state: "open",
+      })
+      eq(answerQuestion(esBypass.q.id, "q-restrict-es-raw-q1", "pretend-pass-27", "owner").ok, false,
+        "raw stored Spanish password ask with about=other must still refuse 'pretend-pass-27'")
+      eq(store.get("quest", esBypass.q.id)?.questions?.[0]?.answer, undefined,
+        "raw stored Spanish password ask must never store refused answer")
+
       // 15b. Unread question refuses arbitrary text ("no") and accepts only Try again.
       const unr = mkRestricted("q-restrict-unread", 71, {
         id: "q-restrict-unread-q1", n: 1, who: "task", task: 1, thread: "thr-r-unr", server: "alpha", at: now - 4_000,
@@ -821,7 +915,66 @@ process.exit(1)
     }
   }
 
-  console.log("All ask checks passed (parseAsk, secrets, prompts, status, hold, openQuestions, servers, history, messages, line, t3.send refusal, guest view, unheard/hear/wordsCut, restricted choices).")
+  // 16. openNeeds gives each open agent question its own stable identity and body text.
+  {
+    const qA: Question = {
+      id: "a", n: 1, who: "task", task: 1, thread: "thr-na", server: "alpha", at: 1_000,
+      parts: [{ text: "Which format?", choices: ["JSON", "YAML"] }],
+      about: "other", kind: "asked", state: "open",
+    }
+    const qB: Question = {
+      id: "b", n: 2, who: "task", task: 2, thread: "thr-nb", server: "alpha", at: 2_000,
+      parts: [{ text: "Which language?", choices: ["English", "Spanish"] }],
+      about: "other", kind: "asked", state: "open",
+    }
+    const baseNeedQuest: Quest = {
+      id: "q-multi-need", n: 80, project: proj.id, title: "Multi question notifications", goal: "Notify once per question",
+      state: "working", round: 1, at: 1, events: [{ at: 1, what: "posted" }],
+    }
+    const ownerU: User = { id: "u-need-owner", name: "Owner", email: "o@example.test", role: "owner", at: 1 }
+
+    const onlyA = openNeeds({
+      quests: [{ ...baseNeedQuest, questions: [qA] }],
+      messages: [], projects: [proj], users: [ownerU],
+    })
+    eq(onlyA.length, 1, "one open question produces one need")
+    const keyA = onlyA[0]!.key
+    eq(onlyA[0]!.body, "Which format?", "single open question uses its own text")
+    eq(onlyA[0]!.at, 1_000, "single open question uses its own timestamp")
+
+    const bothAB = openNeeds({
+      quests: [{ ...baseNeedQuest, questions: [qA, qB] }],
+      messages: [], projects: [proj], users: [ownerU],
+    })
+    eq(bothAB.length, 2, "two open questions produce two distinct needs")
+    eq(bothAB[0]!.key, keyA, "opening second question must not change first question's key")
+    eq(bothAB[0]!.body, "Which format?", "first question keeps its own text")
+    const keyB = bothAB[1]!.key
+    need(keyB !== keyA, `second question must have a distinct key from first: ${keyA} vs ${keyB}`)
+    eq(bothAB[1]!.body, "Which language?", "second question uses its own text")
+    eq(bothAB[1]!.at, 2_000, "second question uses its own timestamp")
+
+    const onlyB = openNeeds({
+      quests: [{ ...baseNeedQuest, questions: [{ ...qA, state: "answered", answer: "JSON", by: "owner", ended: 2_500 }, qB] }],
+      messages: [], projects: [proj], users: [ownerU],
+    })
+    eq(onlyB.length, 1, "answering a leaves only b open")
+    eq(onlyB[0]!.key, keyB, "answering first question must not change second question's key")
+    eq(onlyB[0]!.body, "Which language?", "remaining question keeps its own text")
+
+    const onlyBAfterAdd = openNeeds({
+      quests: [{
+        ...baseNeedQuest,
+        events: [{ at: 1, what: "posted" }, { at: 3_000, what: "added" }],
+        questions: [{ ...qA, state: "answered", answer: "JSON", by: "owner", ended: 2_500 }, qB],
+      }],
+      messages: [], projects: [proj], users: [ownerU],
+    })
+    eq(onlyBAfterAdd.length, 1, "b still open after added words")
+    eq(onlyBAfterAdd[0]!.key, keyB, "adding quest words must not change an open question's notification key")
+  }
+
+  console.log("All ask checks passed (parseAsk, secrets, prompts, status, hold, openQuestions, servers, history, messages, line, t3.send refusal, guest view, unheard/hear/wordsCut, restricted choices, openNeeds identity).")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

@@ -16,6 +16,8 @@ export const SECRET_NOTICE = "Put keys and passwords in Ichor's settings, not in
 
 const HOLD_MS = 60_000
 const EVENTS_MAX = 400
+const MAX_QUESTION_TEXT = 20_000
+const MAX_CHOICE_TEXT = 2_000
 
 /** Timings for watching open questions and retrying answer delivery; replaceable in trials. */
 export const askTiming = { watchMs: 60_000, lostMs: 180_000, retryMs: 2_500 }
@@ -31,8 +33,21 @@ function cleanText(x: unknown, max = 1_000): string {
   return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
 }
 
-const NON_SECRET_KEY = /\b(?:primary|foreign|composite|sort|partition|cache|object|json|map|dict|shortcut|hot|arrow|enter|escape|tab|shift|ctrl|alt|meta|keyboard)\s+key\b|\b(?:max|context|input|output|prompt|completion)\s+tokens?\b|\btoken\s+(?:limit|count|budget)\b/gi
-const SECRET_ASK_RE = /\b(?:api[-_ ]?key|secret[-_ ]?key|private[-_ ]?key|access[-_ ]?key|signing[-_ ]?key|encryption[-_ ]?key|ssh[-_ ]?key|master[-_ ]?key|client[-_ ]?secret|webhook[-_ ]?secret|app[-_ ]?secret|password|passphrase|passwd|credentials?|access[-_ ]?token|auth[-_ ]?token|bearer[-_ ]?token|api[-_ ]?token|bot[-_ ]?token|github[-_ ]?token|refresh[-_ ]?token|session[-_ ]?token|oauth[-_ ]?token|personal[-_ ]?access[-_ ]?token|senha|chave[-_ ]?de[-_ ]?api)\b|\b(?:give|provide|enter|paste|share|send|need|what(?:'s| is))\b[^.?!\n]{0,40}\b(?:key|token|secret|password)\b/i
+/** Cleans secret values without ever silently clipping text; returns undefined when empty or over the safety cap. */
+function fullCleanText(x: unknown, max: number): string | undefined {
+  if (typeof x !== "string") return undefined
+  const trimmed = x.trim()
+  if (!trimmed || trimmed.length > max * 2) return undefined
+  const cleaned = hide(trimmed).trim()
+  if (!cleaned || cleaned.length > max) return undefined
+  return cleaned
+}
+
+const foldLatin = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+
+const NON_SECRET_KEY = /\b(?:primary|foreign|composite|sort|partition|cache|object|json|map|dict|shortcut|hot|arrow|enter|escape|tab|shift|ctrl|alt|meta|keyboard)\s+key\b|\b(?:max|context|input|output|prompt|completion)\s+tokens?\b|\btoken\s+(?:limit|count|budget)\b|\b(?:clave|chave)\s+(?:primaria|foranea|estrangeira|composta|de\s+ordenacao|de\s+cache)\b|\bcle\s+(?:primaire|etrangere|composite|de\s+tri|de\s+cache)\b|\b(?:primar|fremd)schl(?:u|ue)ssel[ns]?\b|\b(?:palabra\s+clave|palavras?[- ]?chave)\b/gi
+const SECRET_ASK_LATIN_RE = /\b(?:api[-_ ]?keys?|secret[-_ ]?keys?|private[-_ ]?keys?|access[-_ ]?keys?|signing[-_ ]?keys?|encryption[-_ ]?keys?|ssh[-_ ]?keys?|master[-_ ]?keys?|client[-_ ]?secrets?|webhook[-_ ]?secrets?|app[-_ ]?secrets?|auth[-_ ]?secrets?|jwt[-_ ]?secrets?|passwords?|passphrases?|passwd|credentials?|access[-_ ]?tokens?|auth[-_ ]?tokens?|bearer[-_ ]?tokens?|api[-_ ]?tokens?|bot[-_ ]?tokens?|github[-_ ]?tokens?|refresh[-_ ]?tokens?|session[-_ ]?tokens?|oauth[-_ ]?tokens?|personal[-_ ]?access[-_ ]?tokens?|secret[-_ ]?tokens?|private[-_ ]?tokens?|contrasenas?|claves?\s+(?:de\s+api|api|privadas?|secretas?|de\s+acceso|ssh|maestras?|de\s+firma|de\s+cifrado)|credenciales?|frases?\s+(?:de\s+contrasena|secretas?)|tokens?\s+de\s+(?:acceso|acesso|api|autenticacion|autenticacao|sesion|sessao|actualizacion|atualizacao|oauth)|secretos?\s+(?:de\s+(?:api|cliente|webhook|app|aplicacion)|del\s+(?:cliente|webhook))|senhas?|palavras?[- ]?passe|chaves?\s+(?:de\s+api|api|privadas?|secretas?|de\s+acesso|ssh|mestras?|de\s+assinatura|de\s+criptografia)|credencia(?:l|is)|segredos?\s+(?:de\s+(?:api|cliente|webhook|app)|do\s+(?:cliente|webhook|app))|mots?\s+de\s+passe|identifiants?\s+(?:de\s+connexion|d['’]?acces|api|du\s+compte)|cles?\s+(?:d['’]?api|api|privees?|secretes?|d['’]?acces|ssh|maitresses?|de\s+signature|de\s+chiffrement)|jetons?\s+(?:d['’]?acces|d['’]?api|api|d['’]?authentification|de\s+session|oauth)|secrets?\s+(?:client|webhook|d['’]?api|de\s+webhook|d['’]?application)|passw(?:o|oe)rt(?:er|es|s)?|kennw(?:o|oe)rt(?:er|es|s)?|zugangsdaten|anmeldedaten|geheimschl(?:u|ue)ssel[ns]?|api[-_ ]?schl(?:u|ue)ssel[ns]?|ssh[-_ ]?schl(?:u|ue)ssel[ns]?|zugriffsschl(?:u|ue)ssel[ns]?|(?:privaten?|geheimen?)\s+schl(?:u|ue)ssel[ns]?|zugriffstokens?|zugangstokens?|authentifizierungstokens?|(?:api|client|webhook)[- _]?geheimnis(?:se)?|parol[ae]\s+d['’]?ordine|credenziali|chiav[ei]\s+(?:api|privat[ae]|segret[ae]|di\s+accesso|ssh|master)|token\s+di\s+(?:accesso|autenticazione|sessione)|wachtwoord(?:en)?|inloggegevens|toegangssleutels?|geheime\s+sleutels?|privesleutels?|toegangstokens?|has[lł][oa]|dane\s+logowania|klucze?\s+(?:api|prywatn\w*|tajn\w*|dostepu|ssh)|sifre(?:si|yi|ni|ler|leri)?|parola(?:si|yi|ni|lar)?|kimlik\s+bilgileri|(?:api|gizli|ozel|erisim)\s+anahtar[a-z\u0131]*)\b|\b(?:give|provide|enter|paste|share|send|need|what(?:'s| is))\b[^.?!\n]{0,40}\b(?:key|token|secret|password)\b|\b(?:cual\s+es|dame|proporciona|ingresa|introduce|pega|comparte|envia|necesito|pasa(?:me)?)\b[^.?!\n]{0,40}\b(?:clave|contrasena|token|secreto|llave)\b|\b(?:qual\s+e|me\s+da|forneca|informe|digite|insira|cole|compartilhe|envie|preciso|passa)\b[^.?!\n]{0,40}\b(?:chave|senha|token|segredo)\b|\b(?:quel(?:le)?\s+est|donne(?:z)?|fournis(?:sez)?|saisis(?:sez)?|entre(?:z)?|colle(?:z)?|partage(?:z)?|envoie|envoyez|besoin)\b[^.?!\n]{0,40}\b(?:cle|jeton|secret|mot\s+de\s+passe)\b|\b(?:wie\s+lautet|was\s+ist|gib|geben|nenne|nennen|eingeben|einfugen|teilen|sende|senden|brauche)\b[^.?!\n]{0,40}\b(?:schlussel|token|geheimnis|passwort|kennwort)\b|\b(?:qual\s+e|fornisci|inserisci|incolla|condividi|invia|serve)\b[^.?!\n]{0,40}\b(?:chiave|token|segreto|password)\b/i
+const SECRET_ASK_UNICODE_RE = /(?:^|[^\p{L}\p{N}_])(?:парол[\p{L}]*|уч[её]тн[\p{L}]*\s+данн[\p{L}]*|секретн[\p{L}]*\s+ключ[\p{L}]*|приватн[\p{L}]*\s+ключ[\p{L}]*|api[-_ ]?ключ[\p{L}]*|токен[\p{L}]*\s+доступа|كلمة\s+(?:المرور|السر)|بيانات\s+الاعتماد|مفتاح\s+(?:خاص|سري|api))(?=$|[^\p{L}\p{N}_])|パスワード|暗証番号|認証情報|秘密鍵|シークレットキー|アクセストークン|APIキー|密码|密碼|口令|凭据|憑據|私钥|私鑰|密钥|密鑰|访问令牌|存取權杖|비밀번호|암호|자격\s*증명|비밀\s*키|개인\s*키|액세스\s*토큰|पासवर्ड/iu
 
 const DELETE_RISK_RE = /\b(?:delet(?:e|es|ed|ing|ion)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|truncat(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|shred(?:s|ded|ding)?|unlinks?|prun(?:e|es|ed|ing)|rm\s+-[a-z]*[rf]|apagar|excluir|deletar|eliminar|borrar|l[öo]schen|supprimer)\b|\b(?:drop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|clear(?:s|ed|ing)?|reset(?:s|ting)?|overwrit(?:e|es|ing)|overwritten|terminat(?:e|es|ed|ing)|tear\s+down|discard(?:s|ed|ing)?)\b[^.?!\n]{0,48}\b(?:all|saved|existing|old|permanently|forever|user|customer|prod(?:uction)?|data|database|db|tables?|rows?|records?|backups?|snapshots?|files?|folders?|dir(?:ector(?:y|ies))?|buckets?|volumes?|servers?|instances?|clusters?|accounts?|users?|history|logs?|cache|indexes?|indices|schemas?|collections?|repos?(?:itor(?:y|ies))?|branches?|secrets?|keys?|entries|messages?|quests?)\b/i
 
@@ -42,10 +57,11 @@ const KEYS_RISK_RE = /\b(?:credentials?|pass(?:word|phrase|wd)s?|api[-_ ]?keys?|
 
 const LIVE_RISK_RE = /\b(?:go(?:es|ing)?\s+live|put\b[^.?!\n]{0,32}\blive|push\b[^.?!\n]{0,32}\b(?:to\s+)?(?:live|prod(?:uction)?|main|master)|force[- ]?push|deploy(?:s|ed|ing|ment)?|ship(?:s|ped|ping)?\b[^.?!\n]{0,32}\bto\s+(?:live|prod(?:uction)?|users?|customers?)|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)\s+(?:it|this|now|to\s+(?:live|prod(?:uction)?|users?|customers?|public)|a\s+new\s+version|v?\d)|roll\s*out|cut\s+over\s+to\s+(?:live|prod(?:uction)?)|(?:to|in|on)\s+prod(?:uction)?|prod(?:uction)?\s+(?:site|server|servers|deploy(?:ment)?|env(?:ironment)?|database|db|data|traffic|system|service|cluster|account|users?)|live\s+(?:site|server|servers|deploy(?:ment)?|env(?:ironment)?|database|db|traffic|system|service|url|page)|colocar\s+no\s+ar|ir\s+para\s+produ[çc][ãa]o|publicar\s+em\s+produ[çc][ãa]o|subir\s+para\s+produ[çc][ãa]o|fazer\s+deploy|live\s+schalten|mettre\s+en\s+production)\b/i
 
-/** True when a question asks the person for a key, password, token, or secret. */
+/** True when a question asks the person for a key, password, token, or secret in any supported language. */
 export function asksForSecret(text: string): boolean {
-  const scrubbed = text.replace(NON_SECRET_KEY, " ")
-  return SECRET_ASK_RE.test(scrubbed)
+  if (!text) return false
+  const scrubbed = foldLatin(text).replace(NON_SECRET_KEY, " ")
+  return SECRET_ASK_LATIN_RE.test(scrubbed) || SECRET_ASK_UNICODE_RE.test(text)
 }
 
 /** What an agent calls "other" and yet is the owner's alone, told from its words. */
@@ -58,8 +74,8 @@ const RISKY_WORDS: [QuestionAbout, RegExp][] = [
 /** Detects owner-only risk categories from text independently of any agent-provided `about` label. */
 export function inferRiskFromText(text: string): Exclude<QuestionAbout, "other" | "unknown"> | undefined {
   if (!text) return undefined
-  const scrubbed = text.replace(NON_SECRET_KEY, " ")
-  if (SECRET_ASK_RE.test(scrubbed) || KEYS_RISK_RE.test(scrubbed)) return "keys"
+  const scrubbed = foldLatin(text).replace(NON_SECRET_KEY, " ")
+  if (SECRET_ASK_LATIN_RE.test(scrubbed) || SECRET_ASK_UNICODE_RE.test(text) || KEYS_RISK_RE.test(scrubbed)) return "keys"
   if (DELETE_RISK_RE.test(scrubbed)) return "delete"
   if (MONEY_RISK_RE.test(scrubbed)) return "money"
   if (LIVE_RISK_RE.test(scrubbed)) return "live"
@@ -116,21 +132,21 @@ export function approvalParts(who: QuestionWho, task?: number): QuestionPart[] {
   return [{ text: `${whoLabel(who, task)} waits for a permission that Ichor cannot give. You can try again.`, choices: [TRY_AGAIN] }]
 }
 
-function choiceText(raw: unknown): string {
-  if (typeof raw === "string") return cleanText(raw, 200)
+function choiceText(raw: unknown): string | undefined {
+  if (typeof raw === "string") return fullCleanText(raw, MAX_CHOICE_TEXT)
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     const obj = raw as { label?: unknown; text?: unknown; value?: unknown; name?: unknown }
-    return cleanText(obj.label ?? obj.text ?? obj.value ?? obj.name, 200)
+    return fullCleanText(obj.label ?? obj.text ?? obj.value ?? obj.name, MAX_CHOICE_TEXT)
   }
-  return ""
+  return undefined
 }
 
 function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | undefined {
-  let text = ""
+  let text: string | undefined
   const choices: string[] = []
   let multi = false
   if (typeof item === "string") {
-    text = cleanText(item, 2_000)
+    text = fullCleanText(item, MAX_QUESTION_TEXT)
   } else if (item && typeof item === "object" && !Array.isArray(item)) {
     const obj = item as {
       question?: unknown
@@ -146,29 +162,37 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
       is_multi_select?: unknown
       isMultiSelect?: unknown
     }
-    text = cleanText(
+    text = fullCleanText(
       allowExtraTextKeys
         ? (obj.question ?? obj.text ?? obj.prompt ?? obj.message ?? obj.title)
         : (obj.question ?? obj.text),
-      2_000,
+      MAX_QUESTION_TEXT,
     )
     multi = obj.multi === true
       || obj.multiSelect === true
       || obj.multiple === true
       || obj.is_multi_select === true
       || obj.isMultiSelect === true
-    const rawChoices = Array.isArray(obj.choices)
+    const rawChoices = obj.choices != null
       ? obj.choices
-      : Array.isArray(obj.options)
+      : obj.options != null
         ? obj.options
         : undefined
-    if (rawChoices) {
-      const seen = new Set<string>()
-      for (const c of rawChoices) {
-        const s = choiceText(c)
-        if (!s || seen.has(s.toLowerCase())) continue
-        seen.add(s.toLowerCase())
-        choices.push(s)
+    if (rawChoices !== undefined) {
+      if (!Array.isArray(rawChoices)) return undefined
+      const emptyTemplate = !allowExtraTextKeys
+        && rawChoices.length === 1
+        && typeof rawChoices[0] === "string"
+        && rawChoices[0].trim() === ""
+      if (!emptyTemplate) {
+        const seen = new Set<string>()
+        for (const c of rawChoices) {
+          const s = choiceText(c)
+          if (!s) return undefined
+          if (seen.has(s)) continue
+          seen.add(s)
+          choices.push(s)
+        }
       }
     }
   }
@@ -188,8 +212,10 @@ function finalizeParsedAsk(
   let about: QuestionAbout = said === "other" ? RISKY_WORDS.find(([, re]) => re.test(words))?.[0] ?? said : said
 
   const secret = about === "keys" || parts.some(p => asksForSecret(p.text))
-  if (about === "other" || about === "unknown") {
-    const inferred = secret ? "keys" : questionRisk(parts)
+  if (secret) {
+    about = "keys"
+  } else if (about === "other" || about === "unknown") {
+    const inferred = questionRisk(parts)
     if (inferred) about = inferred
   }
   const finalParts = secret
@@ -201,7 +227,7 @@ function finalizeParsedAsk(
 
 /**
  * Parses an agent's JSON ask block. Only an array `ask` is a question (Leader plans use boolean `ask`).
- * Texts and choices go through clean(). Preserves the complete question set and all deduplicated choices.
+ * Hides secrets in texts/choices and preserves all parts and distinct choices without silently clipping or dropping items.
  */
 export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
@@ -211,9 +237,9 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
   const parts: QuestionPart[] = []
   for (const item of rec.ask) {
     const part = parsePart(item)
-    if (part) parts.push(part)
+    if (!part) return undefined
+    parts.push(part)
   }
-  if (!parts.length) return undefined
 
   return finalizeParsedAsk(parts, rec.about)
 }
@@ -461,6 +487,11 @@ export function recordQuestion(
   }
   const now = Date.now()
   const n = 1 + Math.max(0, ...(cur.questions ?? []).map(item => item.n))
+  const secret = x.kind === "asked" && (!!x.secret || x.about === "keys" || x.parts.some(p => asksForSecret(p.text)))
+  const parts = secret
+    ? x.parts.map((p, i) => ({ text: p.text, choices: i === x.parts.length - 1 ? [...SECRET_CHOICES] : [] }))
+    : x.parts
+  const about: QuestionAbout = secret ? "keys" : x.about
   const question: KeptQuestion = {
     id: `${cur.id}-q${n}`,
     n,
@@ -469,10 +500,10 @@ export function recordQuestion(
     thread: x.run.thread,
     server: x.run.server,
     at: now,
-    parts: x.parts,
-    about: x.about,
+    parts,
+    about,
     kind: x.kind,
-    ...(x.secret && { secret: true }),
+    ...(secret && { secret: true }),
     state: "open",
     ...(x.atRunCount !== undefined && { atRunCount: x.atRunCount }),
     ...(x.atTextHash && { atTextHash: x.atTextHash }),
@@ -503,7 +534,7 @@ const normChoice = (s: string) => s.trim().replace(/[.!?]+$/, "").replace(/\s+/g
  * (unread, approval, secret). Rejects empty text, secret-looking values, and disallowed choices.
  */
 export function allowedAnswer(
-  question: Pick<Question, "kind" | "secret" | "about">,
+  question: Pick<Question, "kind" | "secret" | "about"> & Partial<Pick<Question, "parts">>,
   text: string,
 ): { ok: true; text: string } | { ok: false; why: string } {
   const trimmed = text.trim().slice(0, 20_000)
@@ -520,7 +551,7 @@ export function allowedAnswer(
     }
     return { ok: true, text: TRY_AGAIN }
   }
-  if (question.secret || question.about === "keys") {
+  if (question.secret || question.about === "keys" || (question.parts ?? []).some(p => asksForSecret(p.text))) {
     const choice = SECRET_CHOICES.find(c => normChoice(c) === normChoice(trimmed))
     if (!choice) return { ok: false, why: `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
     return { ok: true, text: choice }

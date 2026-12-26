@@ -370,30 +370,44 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         archived: !!p?.archived,
         title: n => byN?.get(n),
       })
+      const isHelpCase = kind === "question" && CASE_STATES.has(q.state) && !!q.help?.case && q.help.state === "asked"
+      const title = questTitle(ws, q, kind, !!p?.live)
+      const url = `/#w/${q.project}/quest/${q.id}`
+      if (kind === "question" && !isHelpCase) {
+        for (const question of shownQuestions(q)) {
+          const bodyRaw = oneLine(question.parts[0]?.text ?? "") || st.now
+          out.push({
+            key: `${q.id}:question:${question.id}`,
+            kind,
+            at: question.at,
+            project: q.project,
+            quest: q.id,
+            title,
+            body: clipWord(bodyRaw, BODY_MAX),
+            url,
+            answers: [],
+          })
+        }
+        continue
+      }
       const detail = kind === "model" && q.wants
         ? `${q.wants.tier}/${q.wants.model}`
         : kind === "owner"
           ? ownerWaitKind(q)
-          : kind === "question"
-            ? (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked"
-              ? String(q.help.n)
-              : shownQuestions(q).map(x => x.id).join(","))
+          : isHelpCase
+            ? String(q.help?.n ?? "")
             : ""
       const key = `${q.id}:${kind}:${detail}:${personAt(q)}`
-      const title = questTitle(ws, q, kind, !!p?.live)
       const bodyRaw = kind === "plan"
         ? (oneLine(q.plan?.summary ?? "") || st.now)
         : kind === "ready"
           ? (oneLine(q.built ?? "") || st.now)
           : kind === "owner"
             ? `${st.now} ${st.you}`
-            : kind === "question"
-              ? (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked"
-                ? (oneLine(q.help.question ?? "") || st.now)
-                : (oneLine(shownQuestions(q)[0]?.parts[0]?.text ?? "") || st.now))
+            : isHelpCase
+              ? (oneLine(q.help?.question ?? "") || st.now)
               : st.now
       const body = clipWord(bodyRaw, BODY_MAX)
-      const url = `/#w/${q.project}/quest/${q.id}`
       const answers: NeedAnswer[] = kind === "stuck"
         ? [{ label: "Try again", do: "again" }]
         : kind === "model" && q.wants
