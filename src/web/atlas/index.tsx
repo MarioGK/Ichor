@@ -594,8 +594,9 @@ export default function Atlas({ project }: { project: Project }) {
   }, [])
 
   const buildQuestSheet = useCallback((questId: string) => {
-    return questSheet(questId, questById, model.byId, !!project.archived)
-  }, [questById, model.byId, project.archived])
+    const sheet = questSheet(questId, questById, model.byId, !!project.archived)
+    return sheet && { ...sheet, tasks: tasks.filter(t => t.quest === questId) }
+  }, [questById, model.byId, project.archived, tasks])
 
   const selectCity = useCallback((cityId: string) => {
     activateCity(project.id, world.cities, cityId, buildQuestSheet, selectQuest, go)

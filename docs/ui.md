@@ -75,6 +75,8 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 - Only what is running moves, and at most one thing moves in each city.
 - World map CSS rules live in `src/web/atlas/world-map.css` (same reduced-motion, hidden-pause and >= 12 px rules as `atlas.css`).
 
+Waiting quests offer "This one first" on the board, in chat, on the quest page and in the map sheet; "Start anyway" lives only inside the closed Details of the quest page.
+
 ## Settings: how to add a tab or a setting
 
 1. A tab is one file in `src/web/settings/tabs/`. Copy a small one, such as `where.tsx`, and add its import and its place in `settings/tabs.ts`. Nothing else has to change.

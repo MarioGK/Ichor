@@ -2,7 +2,7 @@
  * SSR checks for the redesigned board, quest card and chat state lines:
  * - every made-up.ts quest renders say()'s now/next/you sentences, StepLine, and at most one main button
  * - all owner actions from the inventory exist in their states (Go, Go live / Add it to the project,
- *   Try again, Resume, Start anyway, model choice + Other models, Change something, Add something,
+ *   Try again, Resume, This one first, model choice + Other models, Change something, Add something,
  *   Pause, Stop, Open the quest, thread links, History, Show older)
  * - no raw q.why outside of a closed Details disclosure; no Way/Party/JudgeRounds on cards
  * - nothing of the owner's for a guest (no buttons, links, times, usual, details, leader, models, servers)
@@ -220,9 +220,10 @@ for (const q of quests) {
   need(stoppedHtml.includes(">Try again<"), "stopped: missing Try again")
   need(countMatches(stoppedHtml, /data-main-button=""/g) === 0, "stopped: must have 0 main buttons")
 
-  // working behind: Start anyway (main), Add something, Pause, Stop, plain one-line order
+  // working behind: This one first (main), Add something, Pause, Stop, plain one-line order (no Start anyway on cards)
   const behindHtml = renderCard("working_behind")
-  need(behindHtml.includes(">Start anyway<"), "working_behind: missing Start anyway")
+  need(behindHtml.includes(">This one first<"), "working_behind: missing This one first")
+  need(!behindHtml.includes(">Start anyway<"), "working_behind: Start anyway must not appear on cards")
   need(behindHtml.includes("Comes after quest 14."), "working_behind: missing plain order line")
   need(behindHtml.includes(">Add something<") && behindHtml.includes(">Pause<") && behindHtml.includes(">Stop<"), "working_behind: missing Add something / Pause / Stop")
 
