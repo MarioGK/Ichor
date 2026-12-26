@@ -1,0 +1,82 @@
+import assert from "node:assert/strict"
+import { cityWaitPaths, type WaitBox, type WaitCard } from "../../src/web/atlas/city-wait-paths.ts"
+
+type Point = { x: number; y: number }
+
+function onEdge({ x, y }: Point, { left, right, top, bottom }: WaitBox) {
+  return ((x === left || x === right) && y > top && y < bottom)
+    || ((y === top || y === bottom) && x > left && x < right)
+}
+
+// Open intervals let a segment end at the border, but never enter the box.
+function crosses(a: Point, b: Point, box: WaitBox) {
+  return Math.max(a.x, b.x) > box.left && Math.min(a.x, b.x) < box.right
+    && Math.max(a.y, b.y) > box.top && Math.min(a.y, b.y) < box.bottom
+}
+
+function check(cards: WaitCard[], headings: WaitBox[], source: WaitCard, targets: WaitCard[]) {
+  const ids = targets.map(c => c.id)
+  const paths = cityWaitPaths(cards, source.id, [...ids, "missing", source.id, ...ids])
+  assert.deepEqual(paths.map(p => p.targetId), ids)
+  for (const { targetId, d } of paths) {
+    // Read the actual SVG commands passed to <path>, including both end segments.
+    assert.ok(d.startsWith("M"))
+    const points = d.slice(1).split(" L").map(pair => {
+      const values = pair.split(" ").map(Number)
+      assert.equal(values.length, 2)
+      assert.ok(values.every(Number.isFinite))
+      return { x: values[0]!, y: values[1]! }
+    })
+    assert.ok(points.length >= 2)
+    assert.ok(onEdge(points[0]!, source.card), d)
+    assert.ok(onEdge(points.at(-1)!, targets.find(c => c.id === targetId)!.card), d)
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1]!
+      const b = points[i]!
+      assert.ok((a.x === b.x) !== (a.y === b.y), d)
+      for (const { id, card, item } of cards) {
+        assert.ok(!crosses(a, b, card), d + " enters card " + id)
+        assert.ok(!crosses(a, b, item), d + " enters item " + id)
+      }
+      for (const heading of headings) assert.ok(!crosses(a, b, heading), d + " enters heading")
+    }
+  }
+}
+
+function layout(width: number, columns: number) {
+  const cards: WaitCard[] = []
+  const headings: WaitBox[] = []
+  let y = 0
+  function group(count: number) {
+    headings.push({ left: 2, right: width - 2, top: y, bottom: y + 21.5 })
+    y += 21.5 + 8
+    const cols = Math.min(count, columns)
+    const step = (width + 8) / cols
+    for (let i = 0; i < count; i += cols) {
+      const row: WaitCard[] = []
+      for (let j = 0; j < cols && i + j < count; j++) {
+        const id = String(cards.length + row.length)
+        const height = 88 + ((i + j) % 3) * 19.25
+        const card = { left: j * step, right: (j + 1) * step - 8, top: y, bottom: y + height }
+        row.push({ id, card, item: { ...card, bottom: card.bottom + (id === "5" ? 248 : 44) } })
+      }
+      const bottom = Math.max(...row.map(c => c.item.bottom))
+      for (const c of row) c.item.bottom = bottom
+      cards.push(...row)
+      y = bottom + 8
+    }
+    y += 10
+  }
+  group(1)
+  group(11)
+  group(2)
+  for (const source of cards) check(cards, headings, source, cards.filter(c => c !== source))
+  assert.deepEqual(cityWaitPaths(cards, "5", []), [])
+  assert.deepEqual(cityWaitPaths(cards, "missing", ["5"]), [])
+  assert.deepEqual(cityWaitPaths(cards, "5", ["missing", "5"]), [])
+}
+
+assert.deepEqual(cityWaitPaths([], "5", ["1"]), [])
+layout(336, 1)
+layout(1120, 3)
+console.log("City waits: every SVG segment clears cards, disclosures and headings in one and three columns")
