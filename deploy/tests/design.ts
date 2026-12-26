@@ -6,7 +6,7 @@ const root = join(import.meta.dir, "../.."), wrong: string[] = []
 const MOST = 600
 /** Larger than that before the rule came, on main or in a quest that was open then. A name goes out when its file is split, and none comes in. */
 const LARGE = new Set([
-  "deploy/trial-kit.ts", "src/needs.ts", "src/prompts.ts",
+  "deploy/trial-kit.ts",
   "deploy/atlas-shots.ts", "deploy/counts-shots.ts", "deploy/cut.ts", "deploy/eta.ts", "deploy/gallery-app.tsx", "deploy/god-cut.ts",
   "deploy/logo-shots.ts", "deploy/made-up.ts", "deploy/notes.ts", "deploy/page-kit.ts", "deploy/phone-data.ts", "deploy/phone.ts",
   "deploy/push-count.ts", "deploy/push-real.ts", "deploy/push.ts", "deploy/shots.ts", "deploy/stuck-god.ts",
