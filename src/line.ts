@@ -66,7 +66,8 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
 export function reallyWorking(
   q: Pick<LineQuest, "state" | "replanned" | "begun" | "liveAgent" | "resuming" | "anyway" | "behind" | "archived">,
 ): boolean {
-  return !q.archived && q.begun && (q.state === "paused" ? !!q.liveAgent : !q.resuming && isActiveState(q) && !isHeld(q))
+  if (q.state === "paused") return !!q.liveAgent
+  return !q.archived && q.begun && !q.resuming && isActiveState(q) && !isHeld(q)
 }
 
 /** Whether another quest may begin. Only memory counts: `agentsFit` more agents fit, and quests that have just begun take one each. */
@@ -117,7 +118,7 @@ function fileConflicts(quests: readonly LineQuest[]) {
     }
     return list
   }
-  const samples = new Map<string, string[][]>()
+  const samples = new Map<string, LineQuest[]>()
   const commonPaths = new Map<string, Map<string, boolean>>()
   const common = (project: string, path: string) => {
     let cached = commonPaths.get(project)
@@ -131,11 +132,16 @@ function fileConflicts(quests: readonly LineQuest[]) {
     if (!sample) {
       sample = quests.filter(q => q.project === project && q.state === "delivered" && files(q).length)
         .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
-        .slice(0, 12).map(files)
+        .slice(0, 12)
       samples.set(project, sample)
     }
-    const count = sample.filter(plan => plan.some(f => touches(f, path))).length
-    const result = count >= 4 && count * 3 > sample.length
+    const matching = sample.filter(q => files(q).some(f => touches(f, path)))
+    // A queue targeting just this path cannot make it common, even as its first writers finish.
+    const oldest = Math.min(...quests.filter(q => q.project === project && !isEnded(q.state)
+      && files(q).some(f => touches(f, path))).map(q => q.at))
+    const result = matching.length >= 4 && matching.length * 3 > sample.length
+      && matching.some(q => files(q).some(f => !touches(f, path))
+        || q.ended === undefined || q.ended < oldest)
     cached.set(path, result)
     return result
   }
