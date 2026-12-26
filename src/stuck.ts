@@ -2426,6 +2426,8 @@ export function applyWakeAnswer(
 
     let urgent: Quest
     if (existing) {
+      const walk = checkWaitChain(q, existing, storeWaitLookup)
+      if (!walk.ok) return { ok: false, why: walk.why }
       urgent = existing
     } else {
       const goal = buildIchorGoal(p, q, cause, fixText)
