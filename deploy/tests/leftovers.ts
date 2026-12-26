@@ -24,7 +24,16 @@ eq(leftTitle([{ n: 49 }, { n: 59 }, { n: 65 }]), "Small things left from quests 
 eq(leftGoal([q(1, "Dark"), q(2, "Light")]), 'Small things left from quest 1 ("Dark"):\n- small 1\n\nSmall things left from quest 2 ("Light"):\n- small 2', "each with where it was found")
 eq([{ n: 1, at: 1, tasks: 1, low: true }, { n: 2, at: 2, tasks: 5 }].sort((a, b) => compareLine(a, b, NOW)).map(x => x.n), [2, 1], "a wish is written first")
 eq(turns([{ n: 1, at: 1, round: 3, passed: true, low: true, clash: { files: ["a"] } }, { n: 2, at: 2, round: 1, passed: true, clash: { files: ["a"] } }], NOW), { give: [2], end: [] }, "and has the turn first")
-const { readMissingAsked, readRawFindings } = await import("../../src/quests.ts")
+const { applyFindings, readMissingAsked, readRawFindings } = await import("../../src/quests.ts")
 eq(readMissingAsked([{ of: 1, what: "Real chats", there: false, live: true, saw: "none yet" }, { of: 2, what: "A button", there: false, saw: "no" }]).map(x => [x.weight, x.text]), [["later", "After live: Real chats (none yet)"], ["must", "Asked for and not there: A button (no)"]], "what needs real use is never a must")
 eq(readRawFindings({ findings: [{ text: "Numbers of a week", stops: "live" }, { text: "Broken", stops: "must" }] }).map(x => [x.weight, x.text]), [["later", "After live: Numbers of a week"], ["must", "Broken"]], "nor as a finding")
+{
+  // Quest 86: the answer said "live", and it was sent back all the same.
+  const live = readMissingAsked([{ of: 1, what: "The table of real joins", there: false, live: true, saw: "no key here", was: 0 }])
+  const one = applyFindings(undefined, live, 1, new Set(), true)
+  eq([one.musts.length, one.findings.map(x => [x.weight, x.open, x.wishes])], [0, [["later", true, [1]]]], "it sends nothing back")
+  const must = applyFindings(undefined, readMissingAsked([{ of: 1, what: "The table", there: false, saw: "no", was: 0 }]), 1, new Set(), true)
+  const then = applyFindings(must.findings, readMissingAsked([{ of: 1, what: "The table", there: false, live: true, saw: "needs use", was: 1 }]), 2, new Set(), true)
+  eq([must.musts.length, then.musts.length, then.findings.map(x => x.weight)], [1, 0, ["later"]], "also when it was a must in the round before")
+}
 console.log("Leftovers are collected, and wishes go first.")

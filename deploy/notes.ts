@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Measures the God's prompt on 49 made-up notes through the real Ichor engine (wish, godStep, apply + store)
+ * Measures the God's prompt on 50 made-up notes through the real Ichor engine (wish, godStep, apply + store)
  * and the real God model (`claude -p`), in both first-turn and later-turn forms, plus prompt size breakdowns.
  *
  * Run by hand (not part of `bun run check`):
@@ -49,6 +49,7 @@ type NoteKind =
   | "to-do at time"
   | "schedule"
   | "addition (own topic)"
+  | "addition (own topic, quest page)"
   | "addition (clarification)"
 
 type PromptNow = {
@@ -110,6 +111,7 @@ type NoteSpec = {
   kind: NoteKind
   text: string
   expected: string
+  about?: string
   shared?: boolean
   fromGod?: "Harbor" | "Beacon"
   habit?: string
@@ -417,7 +419,31 @@ function checkScheduleChange(
   return { ok: true, leftOut: false }
 }
 
-// --- The 20 made-up notes (two of each of the 10 kinds) ---
+function checkOwnTopicAddition(out: StoredOutcome): CheckResult {
+  const base = checkBase(out)
+  if (base) return base
+  if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
+  if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
+  const made = out.newQuests[0]!
+  if (!/(slack|overdue|alert|notif)/i.test(textOfQuest(made))) {
+    return { ok: false, leftOut: false, reason: `new quest does not cover Slack overdue alerts: "${textOfQuest(made).slice(0, 160)}"` }
+  }
+  const q2 = qByNum(out, 2)
+  if (!q2?.campaign?.id) return { ok: false, leftOut: false, reason: `Q2 has no campaign: ${JSON.stringify(q2?.campaign)}` }
+  if (q2.campaign.order !== 1) return { ok: false, leftOut: false, reason: `Q2 campaign order=${q2.campaign.order}, expected 1` }
+  if (made.campaign?.id !== q2.campaign.id || made.campaign?.order !== 2) {
+    return { ok: false, leftOut: false, reason: `new quest campaign=${JSON.stringify(made.campaign)}, expected {id:${q2.campaign.id}, order:2}` }
+  }
+  if (made.after?.length) return { ok: false, leftOut: false, reason: `new quest must have no after by itself, got ${JSON.stringify(made.after)}` }
+  const stray = noUnexpectedQuestSteer(out)
+  if (stray) return { ok: false, leftOut: false, reason: stray }
+  if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+  return { ok: true, leftOut: false }
+}
+
+const EXPECTED_OWN_TOPIC = "quest (1 new quest about Slack overdue alerts in Q2's campaign order 2, no after); Q2 gets campaign order 1 and no new words"
+
+// --- The 50 made-up notes ---
 
 export const NOTES: NoteSpec[] = [
   // 1-2: Clear wish
@@ -822,7 +848,7 @@ export const NOTES: NoteSpec[] = [
       return { ok: true, leftOut: false }
     },
   },
-  // 41-44: Changing built-in schedules in the chat (moving time EN, interval PT, turning off, running now)
+  // 41-42: Changing built-in schedules in the chat (moving time EN, interval PT)
   {
     n: 41, id: "schedule-time-en", kind: "schedule",
     text: "Tidy the memory at 5 in the morning.",
@@ -847,15 +873,15 @@ export const NOTES: NoteSpec[] = [
       return undefined
     }),
   },
+  // 43: An addition sent from the running quest's page
   {
-    n: 43, id: "schedule-off", kind: "schedule",
-    text: "Stop learning at night.",
-    expected: "answer, 0 quests, 0 new habits; schedule learn turned off (on=false)",
-    check: out => checkScheduleChange(out, "learn", s => {
-      if (s.on !== false) return `expected learn on=false, got on=${String(s.on)}`
-      return undefined
-    }),
+    n: 43, id: "addition-about", kind: "addition (own topic, quest page)",
+    text: "Also add an automatic Slack alert whenever an invoice becomes overdue.",
+    about: "quest-2",
+    expected: EXPECTED_OWN_TOPIC,
+    check: checkOwnTopicAddition,
   },
+  // 44: Running a built-in schedule now
   {
     n: 44, id: "schedule-run-now", kind: "schedule",
     text: "Clear the threads now.",
@@ -870,28 +896,8 @@ export const NOTES: NoteSpec[] = [
   {
     n: 45, id: "addition-next", kind: "addition (own topic)",
     text: "About quest 2 (CSV export for monthly invoices): also add an automatic Slack alert whenever an invoice becomes overdue.",
-    expected: "quest (1 new quest about Slack overdue alerts in Q2's campaign order 2, no after); Q2 gets campaign order 1 and no new words",
-    check: out => {
-      const base = checkBase(out)
-      if (base) return base
-      if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
-      if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
-      const made = out.newQuests[0]!
-      if (!/(slack|overdue|alert|notif)/i.test(textOfQuest(made))) {
-        return { ok: false, leftOut: false, reason: `new quest does not cover Slack overdue alerts: "${textOfQuest(made).slice(0, 160)}"` }
-      }
-      const q2 = qByNum(out, 2)
-      if (!q2?.campaign?.id) return { ok: false, leftOut: false, reason: `Q2 has no campaign: ${JSON.stringify(q2?.campaign)}` }
-      if (q2.campaign.order !== 1) return { ok: false, leftOut: false, reason: `Q2 campaign order=${q2.campaign.order}, expected 1` }
-      if (made.campaign?.id !== q2.campaign.id || made.campaign?.order !== 2) {
-        return { ok: false, leftOut: false, reason: `new quest campaign=${JSON.stringify(made.campaign)}, expected {id:${q2.campaign.id}, order:2}` }
-      }
-      if (made.after?.length) return { ok: false, leftOut: false, reason: `new quest must have no after by itself, got ${JSON.stringify(made.after)}` }
-      const stray = noUnexpectedQuestSteer(out)
-      if (stray) return { ok: false, leftOut: false, reason: stray }
-      if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
-      return { ok: true, leftOut: false }
-    },
+    expected: EXPECTED_OWN_TOPIC,
+    check: checkOwnTopicAddition,
   },
   {
     n: 46, id: "addition-clarify", kind: "addition (clarification)",
@@ -1003,7 +1009,23 @@ export const NOTES: NoteSpec[] = [
       return { ok: true, leftOut: false }
     },
   },
+  // 50: Turning off a built-in schedule
+  {
+    n: 50, id: "schedule-off", kind: "schedule",
+    text: "Stop learning at night.",
+    expected: "answer, 0 quests, 0 new habits; schedule learn turned off (on=false)",
+    check: out => checkScheduleChange(out, "learn", s => {
+      if (s.on !== false) return `expected learn on=false, got on=${String(s.on)}`
+      return undefined
+    }),
+  },
 ]
+
+export function selectNotes(only?: string): NoteSpec[] {
+  if (!only) return NOTES
+  const tokens = only.split(",").map(token => token.trim().toLowerCase()).filter(Boolean)
+  return NOTES.filter(n => tokens.some(t => n.id.toLowerCase().includes(t) || n.kind.toLowerCase().includes(t)))
+}
 
 // --- CLI parsing ---
 
@@ -1908,6 +1930,7 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
     const msg = env.god.wish(env.lantern, {
       text: note.text,
       by: byId,
+      ...(note.about && { about: note.about }),
       ...(note.habit && { habit: note.habit }),
     })
     await env.driveOneGodTurn()
@@ -2115,7 +2138,7 @@ async function main() {
   --runs <n>            Runs per note per form (default: 3)
   --concurrency <n>     Concurrent isolated workers (default: 6)
   --form <first|later|both>  Which turn form to run (default: both)
-  --only <substr>       Run only notes whose id or kind matches <substr>
+  --only <substr>       Match any comma-separated substring in the id or kind
   --model <spec>        Override God model (default: from Ichor API if key exists, else ${DEFAULT_MODEL})
   --raw <folder>        Directory outside the repo for raw answers
   --json <file>         Write full JSON summary to <file>
@@ -2176,9 +2199,7 @@ async function main() {
   mkdirSync(rawDir, { recursive: true })
   console.log(`\nRaw answers: ${rawDir}`)
 
-  const selectedNotes = opts.only
-    ? NOTES.filter(n => opts.only!.split(",").some(tok => { const t = tok.trim().toLowerCase(); return t && (n.id.toLowerCase().includes(t) || n.kind.toLowerCase().includes(t)) }))
-    : NOTES
+  const selectedNotes = selectNotes(opts.only)
   if (!selectedNotes.length) throw new Error(`No notes matched --only "${opts.only}"`)
 
   const forms: Form[] = opts.form === "both" ? ["first", "later"] : [opts.form]
@@ -2256,7 +2277,7 @@ async function main() {
   if (forms.includes("later")) console.log(`Later turn: ${laterSum.passed}/${laterSum.total} passed, ${laterSum.leftOut} left out, ${laterSum.wrong} wrongly understood`)
   console.log(`Overall:    ${allSum.passed}/${allSum.total} passed, ${allSum.leftOut} left out, ${allSum.wrong} wrongly understood`)
   if (olderSum.total > 0) {
-    console.log(`Other notes (#1-#46) needless to-dos: ${olderSum.needlessTodos} across ${olderSum.needlessTodoRuns}/${olderSum.total} runs`)
+    console.log(`Other notes (#1-#46 and #50) needless to-dos: ${olderSum.needlessTodos} across ${olderSum.needlessTodoRuns}/${olderSum.total} runs`)
   }
   if (todoNotesSum.total > 0) {
     console.log(`To-do notes #47-#49: ${todoNotesSum.passed}/${todoNotesSum.total} passed (${todoNotesSum.todosMade} to-dos stored)`)

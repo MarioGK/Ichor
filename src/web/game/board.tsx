@@ -1328,13 +1328,23 @@ export const QuestCardView = memo(function QuestCardView({
   const [goLiveChange, setGoLiveChange] = useState(false)
   const [goLiveDraft, setGoLiveDraft] = useState("")
   const [goLiveSent, setGoLiveSent] = useState<string[]>([])
+  const showGoLive = useRef(false)
 
   useEffect(() => {
     if (chosen) {
       if (expandable) setExpanded(true)
-      rowRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+      // Go live is in the card below the steps: show the card. Not drawn yet: the effect below does it.
+      const card = rowRef.current?.querySelector('[data-golive-card="true"]')
+      if (!card) showGoLive.current = true
+      ;(card ?? rowRef.current)?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
     }
   }, [chosen, expandable])
+
+  useEffect(() => {
+    if (!showGoLive.current) return
+    showGoLive.current = false
+    rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+  }, [expanded])
 
   const { glance, status, qSteps, parts } = useMemo(
     () =>
@@ -1381,6 +1391,7 @@ export const QuestCardView = memo(function QuestCardView({
     if (!expandable) return
     const next = !expanded
     feel(next ? "open" : "close")
+    showGoLive.current = next && isPushAsk
     setExpanded(next)
   }
 
