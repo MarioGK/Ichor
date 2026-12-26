@@ -1,6 +1,9 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
+import { liveSnapshot } from "../live.ts"
+import { parseRoute } from "../routes.ts"
+import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
-import { mapOpen } from "./map-place.ts"
+import { mapOpen, mapReplayFallback } from "./map-place.ts"
 import { bloom, combineMap, edgeRect, glow, mapDuration, mapWords, volume, type MapBox } from "./map-stage.ts"
 import { metMoment, type Missed } from "./met.ts"
 import { findPlace, middlePlace, questElement, readLandmarks, visibleBox, writingRects } from "./places.ts"
@@ -13,8 +16,11 @@ import { MOMENT_INFO, shortWords, wordsFor, type Landmarks, type MomentDetail, t
 const TAU = Math.PI * 2
 const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a))
 
+const scenes = new Set<Stage>()
 subscribePrefs(() => {
-  if (active && POWER[prefs().strength] === 0 && (!active.stands || active.place.map)) active.end(!!active.place.map)
+  if (POWER[prefs().strength] === 0) {
+    for (const scene of [...scenes]) if (!scene.stands || scene.place.map) scene.end(!!scene.place.map)
+  }
 })
 
 // --- Active stage ---
@@ -84,7 +90,8 @@ class Stage implements StageView {
     this.showWords = reduced || MOMENT_INFO[detail.name].alwaysStatus
 
     this.box = document.createElement("div")
-    this.box.id = "effect"
+    this.box.className = "effect-scene"
+    if (detail.questId) this.box.dataset.questId = detail.questId
     this.box.dataset.name = detail.name
     if (reduced) this.box.dataset.still = "true"
     this.canvas = this.box.appendChild(document.createElement("canvas"))
@@ -107,12 +114,16 @@ class Stage implements StageView {
       }
       this.words.textContent = place.small || place.map ? shortWords(detail) : wordsFor(detail)
     }
-    document.documentElement.append(this.box)
     if (!this.measure()) {
-      this.box.remove()
       this.ended = true
       return
     }
+    // Only the newest scene owns the caption and the public #effect anchor.
+    // Earlier canvases keep their own frames, audio, and lifetimes.
+    for (const scene of scenes) scene.box.removeAttribute("id")
+    scenes.add(this)
+    this.box.id = "effect"
+    document.documentElement.append(this.box)
     this.syncBounds()
     this.syncSigil()
   }
@@ -671,7 +682,8 @@ class Stage implements StageView {
     this.canvas.width = 0
     this.canvas.height = 0
     this.box.remove()
-    dropStamps()
+    scenes.delete(this)
+    if (!scenes.size) dropStamps()
     this.p.length = 0
     this.onDone()
   }
@@ -680,7 +692,6 @@ class Stage implements StageView {
 // --- Queue, lookup retry (up to 1s), and strict idle cleanup ---
 
 const MAX_QUEUE = 3
-let active: Stage | undefined
 let pendingLookup: ReturnType<typeof setTimeout> | undefined
 let soundOnlyTimer: ReturnType<typeof setTimeout> | undefined
 let soundOnlyHandle: ActiveSound | undefined
@@ -690,7 +701,14 @@ let busy = false
 /** The moment whose card is being looked for. */
 let looking: MomentDetail | undefined
 const queue: MomentDetail[] = []
+const arrival = new WeakMap<MomentDetail, number>()
+let serial = 0
 const playedLog: { name: MomentName; questId?: string; still: boolean; sound: boolean }[] = []
+
+function recordStart(detail: MomentDetail, still: boolean, sound: boolean) {
+  playedLog.push({ name: detail.name, questId: detail.questId, still, sound: sound && !detail.silent })
+  if (playedLog.length > 30) playedLog.shift()
+}
 
 function clearPendingLookup() {
   if (pendingLookup !== undefined) {
@@ -717,6 +735,7 @@ function dropped(list: MomentDetail[], why: Missed) {
 }
 
 function enqueue(detail: MomentDetail) {
+  arrival.set(detail, ++serial)
   // Coalesce multiple queued moments of the same kind into one with a count so ten at once feel like one.
   if (
     detail.name === "delivered" ||
@@ -770,7 +789,6 @@ function enqueue(detail: MomentDetail) {
 
 function finishCurrent(detail: MomentDetail) {
   const wasDelivery = (detail.name === "delivered" || detail.name === "live") && detail.delivery && !detail.sample
-  active = undefined
   busy = false
   if (wasDelivery && !document.hidden && !cancelling) offerSound()
   if (queue.length > 0 && !document.hidden) {
@@ -788,11 +806,11 @@ export function onDeliveryStart(accept: (detail: MomentDetail) => boolean, unmat
   unmatchedDelivery = unmatched
 }
 
-function launch(detail: MomentDetail, place: Place) {
-  if (detail.delivery && acceptDelivery && !acceptDelivery(detail)) {
+function launch(detail: MomentDetail, place: Place, replay = false): boolean {
+  if (!replay && detail.delivery && acceptDelivery && !acceptDelivery(detail)) {
     busy = false
     pump()
-    return
+    return true
   }
   const p = prefs()
   const visual = POWER[p.strength] > 0
@@ -803,31 +821,42 @@ function launch(detail: MomentDetail, place: Place) {
     if (reduced || MOMENT_INFO[detail.name].alwaysStatus) {
       announceQuiet(wordsFor(detail))
     }
-    playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound && !detail.silent })
+    recordStart(detail, reduced, p.sound)
     if (!detail.sample) metMoment(detail.name, "off")
     if (!detail.silent && p.sound && !document.hidden) {
-      soundOnlyHandle = playMomentSound(detail.name, volume(detail, place))
-      if (!soundOnlyHandle) return finishCurrent(detail)
+      // The sound engine releases standalone sounds on their own deadlines.
+      const handle = playMomentSound(detail.name, volume(detail, place))
+      if (replay) return true
+      soundOnlyHandle = handle
+      if (!handle) {
+        finishCurrent(detail)
+        return true
+      }
       soundOnlyTimer = setTimeout(() => {
         clearSoundOnly(false)
         finishCurrent(detail)
       }, Math.ceil((SOUND_LENGTH[detail.name] + 0.08) * 1000))
-    } else {
+    } else if (!replay) {
       finishCurrent(detail)
     }
-    return
+    return true
   }
 
-  const stage = new Stage(detail, place, reduced, () => finishCurrent(detail))
+  const stage = new Stage(detail, place, reduced, () => {
+    if (!replay) return finishCurrent(detail)
+    if (detail.delivery && !document.hidden && !cancelling) offerSound()
+    suspendAudio()
+  })
   if (stage.ended) {
+    if (replay) return false
     dropped([detail], "away")
     finishCurrent(detail)
-    return
+    return true
   }
-  active = stage
   if (!detail.sample) metMoment(detail.name, "seen")
-  playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound && !detail.silent })
+  recordStart(detail, reduced, p.sound)
   stage.start()
+  return true
 }
 
 function pump() {
@@ -886,6 +915,45 @@ function pump() {
   pendingLookup = setTimeout(poll, 35)
 }
 
+/** Transfer only unstarted work. Foreground priority may have moved a delivery ahead of a level. */
+export function takeWaiting(): MomentDetail[] {
+  cancelAnimationFrame(batch)
+  batch = 0
+  const waiting = queue.splice(0)
+  if (looking) {
+    waiting.unshift(looking)
+    clearPendingLookup()
+    busy = false
+  }
+  return waiting.sort((a, b) => (arrival.get(a) ?? 0) - (arrival.get(b) ?? 0))
+}
+
+/** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
+export function playReplay(detail: MomentDetail): boolean {
+  if (document.hidden || !document.hasFocus()) return false
+  const app = document.querySelector(".app")
+  if (!app || app.hasAttribute("data-pending")) return false
+  const route = parseRoute(where())
+  if (detail.project) {
+    if (route.at === "w" && route.id !== detail.project) return true
+    if (!liveSnapshot().project.some(p => p.id === detail.project)) return true
+  }
+  const atlas = mapOpen()
+  if (app.matches('[data-view="atlas"]') && !atlas) return false
+  if (atlas) {
+    if (!mapOpen(detail.project)) return true
+    const place = findPlace(detail)
+    if (place?.map && launch(detail, place, true)) return true
+    return launch(detail, mapReplayFallback(detail.project), true)
+  }
+  if (detail.name === "delivered" && questElement(detail.questId)?.matches(".gq-page")) {
+    detail = { ...detail, name: "live" }
+  }
+  const place = findPlace(detail)
+  if (place && launch(detail, place, true)) return true
+  return launch(detail, middlePlace(), true)
+}
+
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
   if (document.hidden) return dropped([detail], "hidden")
@@ -901,6 +969,7 @@ export function triggerMoment(detail: MomentDetail) {
       if (chosen === prior || chosen === detail) dropped([chosen === prior ? detail : prior], "newer")
       detail = chosen
     }
+    arrival.set(detail, ++serial)
     queue.push(detail)
     if (!busy && !batch) batch = requestAnimationFrame(() => {
       batch = 0
@@ -941,27 +1010,15 @@ export function cancelActive() {
   queue.length = 0
   clearPendingLookup()
   clearSoundOnly(true)
-  if (active) {
-    cancelling = true
-    active.end(true)
-    cancelling = false
-  } else {
-    busy = false
-    dropStamps()
-    stopAllSounds(true)
-    suspendAudio()
-  }
+  cancelling = true
+  for (const scene of scenes) scene.end(true)
+  cancelling = false
+  busy = false
+  stopAllSounds(true)
+  suspendAudio()
 }
 
-if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      dropped([...(looking ? [looking] : []), ...queue.splice(0)], "hidden")
-      cancelActive()
-    }
-  })
-}
-
+// effects.tsx takes waiting work before cancelling on visibility or focus loss.
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", cancelActive)
   window.addEventListener("hashchange", () => {
@@ -973,9 +1030,9 @@ if (typeof window !== "undefined") {
 /** Read-only status snapshot useful for verification without retaining extra resources. */
 export function engineStatus() {
   return {
-    playing: active?.name ?? "",
+    playing: [...scenes].at(-1)?.name ?? "",
     queued: queue.length + Number(!!looking),
     audio: audioState(),
-    played: playedLog.slice(-30),
+    played: playedLog.slice(),
   }
 }
