@@ -3513,7 +3513,10 @@ function afterTick(p: Project) {
   // On a rented machine it is through in a minute and disturbs nobody. When none comes, an own server does it once no quest needs it.
   const quiet = !landWaits.size && !testing.size && !(all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge && !(q.clash && q.passed)))
   const shop = takeShop(p, WHOLE, "rented") ?? (Date.now() - a.at > afterTiming.waitMs && quiet ? takeShop(p, WHOLE, "own") : undefined)
-  if (!shop) return
+  // Told to the page. After a restart of Ichor nothing runs there any more.
+  const tell = (on?: { server: string; since: number }) => { const now = get("project", p.id); if (now?.after && (on || now.after.on)) save("project", { ...now, after: { ...now.after, on } }) }
+  if (!shop) return tell()
+  tell({ server: shop.server.id, since: Date.now() })
   const same = () => { const now = get("project", p.id); return now && !now.archived && now.after?.commit === a.commit ? now : undefined }
   once(`after ${p.id}`, async () => {
     try {
@@ -3529,7 +3532,7 @@ function afterTick(p: Project) {
       const open = all("quest").find(q => q.project === p.id && q.n === cur.after!.quest && !["delivered", "stopped"].includes(q.state))
       const made = open ?? post(cur, { title: REPAIR_TITLE, goal: repairGoal(text, a.commit) })
       save("project", { ...(get("project", p.id) ?? cur), after: { ...cur.after!, state: "bad", quest: made.n } })
-    } finally { shop.leave() }
+    } finally { shop.leave(); tell() }
   }, (why, n) => { const now = same(); if (now && n >= 6) save("project", { ...now, after: { ...now.after!, state: "ok" } }); console.error("The whole check after going live:", why) })
 }
 

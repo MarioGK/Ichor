@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
-import { shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
+import { shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
@@ -678,10 +678,10 @@ const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
-/** Waits for a free workshop. */
+/** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
-    const shop = takeShop(p, what, own ? "own" : undefined)
+    const shop = own ? takeAgain(p) : takeShop(p, what)
     if (shop) return shop
     const w = own ? { wait: WAIT_SHOP, cause: "room" as const } : shopWait(p)
     if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
