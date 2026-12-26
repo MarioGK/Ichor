@@ -472,6 +472,7 @@ export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[], h
 }
 
 export type ProveAllQuest = {
+  comparisonMain?: string
   id: string
   tasks: readonly Task[]
   scope?: ProofScope
@@ -527,7 +528,7 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
       const { before: _b, files: _f, ...nowOnly } = full
       const w: Prove = opts.landing && !opts.merged ? nowOnly : full
       const rawBase = plan.runBases[i]
-      const resolvedBase = rawBase === OLD_MAIN ? opts.main : rawBase
+      const resolvedBase = rawBase === OLD_MAIN ? q.comparisonMain ?? opts.main : rawBase
       const command = opts.merged && !w.before ? opts.merged.key(w) : undefined
       const hit = command && opts.merged?.covered.get(command)
       if (hit) return hit

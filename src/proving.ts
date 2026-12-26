@@ -1272,6 +1272,15 @@ export async function prove(
           bounded: x.most !== undefined && x.most <= limitSeconds(w),
         }
 
+        if (w.before && x.bases?.[i] === "") {
+          const result = await runOrReuse(target.server, p, nowSpec, job)
+          if ("wait" in result) return result
+          const proof: Proof = { id, ...taskN, what, state: "bad", ...("run" in result && { now: result.run }),
+            why: "bad" in result ? result.bad : "Not proven: no verified version from before this change was found." }
+          publish(i, proof)
+          return { proof }
+        }
+
         if (w.before) {
           const prepBase = baseOf(i), baseTree = prepBase && prep.baseTrees.get(prepBase)
           if (!prepBase || !baseTree) {
