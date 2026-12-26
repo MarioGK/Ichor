@@ -96,9 +96,9 @@ try {
 
   const pkg = JSON.parse(readFileSync(`${import.meta.dir}/../package.json`, "utf8")) as { dependencies: Record<string, string> }
   const expectedDeps = [
-    "@pierre/diffs", "@terrascale/sdk", "bun-plugin-tailwind", "fast-xml-parser",
+    "@pierre/diffs", "@terrascale/sdk", "fast-xml-parser",
     "fflate", "file-type", "image-size", "libheif-js", "marked", "pdfjs-dist",
-    "react", "react-dom", "tailwindcss", "valibot", "wouter", "zustand",
+    "react", "react-dom", "valibot", "wouter", "zustand",
   ].sort().join(",")
   need(Object.keys(pkg.dependencies).sort().join(",") === expectedDeps, "package.json has an unexpected dependency.")
   need(pkg.dependencies["pdfjs-dist"] === "6.4.299", "pdfjs-dist must be pinned to 6.4.299.")

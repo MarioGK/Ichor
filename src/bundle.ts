@@ -1,7 +1,5 @@
 /** Bundles Ichor's web page and the @pierre/diffs syntax worker for production and development. */
 import type { BunPlugin } from "bun"
-import tailwind from "bun-plugin-tailwind"
-import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -60,7 +58,7 @@ function cacheRoot(): string {
 }
 
 function diffWorkerCacheDir(dev: boolean, minify: boolean): string {
-  const h = createHash("sha256")
+  const h = new Bun.CryptoHasher("sha256")
   const lockPath = join(ROOT, "bun.lock")
   if (existsSync(lockPath)) h.update(readFileSync(lockPath))
   else {
@@ -126,7 +124,7 @@ async function saveDiffWorkerCache(dir: string, entries: Array<{ urlPath: string
 }
 
 function sourceFingerprint(): string {
-  const h = createHash("sha256")
+  const h = new Bun.CryptoHasher("sha256")
   const rows: string[] = []
   const addFile = (full: string) => {
     try {
@@ -331,7 +329,7 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
       minify,
       publicPath: "/",
       define,
-      plugins: [tailwind, trimDiffsPlugin(false)],
+      plugins: [trimDiffsPlugin(false)],
     })
     failIfBroken("page", page)
     for (const o of page.outputs) {
