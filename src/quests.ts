@@ -34,7 +34,7 @@ import { leftBehind } from "./behind.ts"
 import { leaves, whyHere } from "./spread.ts"
 import { rentWait } from "./rent-money.ts"
 import { agentsFit, forgetWaiting, place, run, takes, type Ran } from "./servers.ts"
-import { questsWait, shopFree, shopWait, takeShop } from "./shop.ts"
+import { questsWait, shopFree, shopOpen, shopSpare, shopWait, takeShop } from "./shop.ts"
 import { line as statusLine, inferStuckCause, lookOnly, openWait, say, WAIT_PLACE, type SayOpts } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { clearedCaseHelp, clearQuestHelp, clockMayReplace, formatOwnerAnswer, isCaseStillActive, maybeOpenTwiceCase, onQuestStuck, OVERRIDE_LINE, recordLostTasks, slowWatchTick, stepIsHeld, stuckHelp, stuckTick, twiceResetMark, twiceStepKey } from "./stuck.ts"
@@ -613,7 +613,9 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const q = quest ? get("quest", quest) : undefined
   const m = pickFor(p, tier, q, x.model, x.instead)
   if ("wait" in m) return m
-  const s = place(p, quest, m.model, sv => canRun(sv, m.model))
+  // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
+  const angel = tier === "judge" ? place(p, quest, m.model, sv => !!sv.rented && canRun(sv, m.model) && shopOpen(sv), true) : undefined
+  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   const here = whyHere(s)
   if (quest) stepEvent(quest, "start", x.n)
@@ -3065,7 +3067,7 @@ function testTick(p: Project) {
   const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
   const group = same.length && same.length === going_!.split("\n").length ? same
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
-  const shop = landWaits.size ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
+  const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
   if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
   for (const q of group) testing.add(q.id)
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
@@ -3935,7 +3937,8 @@ function afterTick(p: Project) {
   // Told to the page. After a restart of Ichor nothing runs there any more.
   const tell = (on?: { server: string; since: number }) => { const now = get("project", p.id); if (now?.after && (on || now.after.on)) save("project", { ...now, after: { ...now.after, on } }) }
   // A quest that waits goes first, on a rented machine too: on 25 December this check held one of two while 13 quests waited.
-  if (questsWait() || landWaits.size || (all("quest") as Kept[]).some(q => q.state === "pushing")) return tell()
+  // A rented machine that is awake with cores left is paid anyway, so there it takes nothing from anybody.
+  if (questsWait() || (!shopSpare(p) && (landWaits.size || (all("quest") as Kept[]).some(q => q.state === "pushing")))) return tell()
   let gone = false, over_ = false
   // It may be about to start its next command, so it is ended until it is really over.
   const end = () => { gone = true; if (!over_ && shop) void endProof(shop.server, p, a.commit).then(() => setTimeout(end, 2_000)) }
