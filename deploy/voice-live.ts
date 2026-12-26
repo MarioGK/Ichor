@@ -185,6 +185,8 @@ try {
   if (!hasT3Runtime(effectiveT3Home)) {
     throw new Error(`Sound and words not proven. No running T3 Code server found at ${effectiveT3Home}; deploy/voice-live.ts requires a running T3 Code server.`)
   }
+  // Register the shared project before the first sound and words deliveries race to add it.
+  await t3.ready(server, proj)
   const { refreshModels } = await import("../src/catalog.ts")
   const [cache, catalog] = await Promise.all([readServerHearing(server), refreshModels()])
   const candidates = (preferred: string, explicit: boolean, sound: boolean) =>
