@@ -318,7 +318,8 @@
 }
 
 /* When one comes back: a line of light around each card or city with news. Only its edge, so that every word stays readable. */
-.back-lights { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; contain: strict }
+.back-lights { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; contain: strict; transition: opacity var(--move-fast) }
+:root:has(> #effect:not([data-still])) .back-lights { opacity: 0.28 }
 .back-light { position: absolute; left: 0; top: 0; clip-path: inset(-8px); --light: var(--blood-bright, var(--blood)) }
 .back-light[data-tone="you"] { --light: var(--gold) }
 .back-light[data-tone="part"] { --light: var(--silver) }
@@ -329,11 +330,19 @@
 /* The answer to a tap, over what was tapped (effects/answer.ts). */
 .tap-answer { position: fixed; z-index: 45; pointer-events: none; contain: layout }
 .tap-answer > i { position: absolute; inset: 0; border: 2px solid var(--bright) }
+.tap-answer[data-kind="close"] > i { border-color: var(--silver) }
+.tap-answer[data-kind="tick"] > i { border-color: var(--text) }
 .tap-answer[data-kind="send"] { overflow: hidden }
 .tap-answer[data-kind="switch"] > i { inset: auto 0 0; height: 3px; border: 0; transform-origin: 0 50%; background: var(--bright) }
 .tap-answer[data-side] > i { inset: 0 auto 0 0; width: 3px; height: auto }
-.tap-answer[data-kind="send"] > i { border: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 40%, transparent), transparent) }
+.tap-answer[data-kind="send"] > i { border: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 62%, transparent), transparent) }
 .gk-count { display: inline-block }
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .back-lights {
+    transition: none !important;
+  }
+}
 
 /* Overlapping replays finish behind the newest scene without stacking captions. */
 .effect-scene:not(#effect) {
