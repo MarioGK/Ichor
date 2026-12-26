@@ -186,6 +186,19 @@ const sum = (r: LaneRow) => r.steps.reduce((a, s) => a + s.minutes, 0)
   need(tellLane([r]).includes("Waited for other quests: not recorded\n"), tellLane([r]))
 }
 
+// Q117 recorded a failed combined delivery without a wait cause. It cannot prove zero waiting.
+{
+  const pushing = events(2, 5, 7, 8).slice(0, -1)
+  const r = row(mkQuest({ n: 117, events: [
+    ...pushing,
+    { at: min(7), what: "waits", why: "The finished quests could not be put together:" },
+    { at: min(7) + 59_561, what: "on" },
+    { at: min(8), what: "delivered" },
+  ] }))
+  same(r.waited, undefined, "unclassified wait")
+  need(tellLane([r]).includes("Other waits 1 min\n"), tellLane([r]))
+}
+
 // 8. No row for a stopped or an open quest; the newest comes first; the text for no rows.
 {
   same(laneRow(mkQuest({ n: 90, state: "stopped" }), [], []), undefined, "stopped")

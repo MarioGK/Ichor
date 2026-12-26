@@ -45,8 +45,8 @@ try {
       { at: T + 8 * M, what: "delivered" },
     ]
     const quest = { project: "demo", goal: "g", state: "delivered", round: 1, at: T + 2 * M, ended: T + 8 * M, events }
-    save("quest", { ...quest, id: "q1", n: 1, title: "Bigger word", notes: ["m1"] })
-    save("quest", { ...quest, id: "q2", n: 2, title: "Message gone", notes: ["gone"] })
+    save("quest", { ...quest, id: "q1", n: 1, title: "Bigger word", notes: ["m1"], shots: [{ id: "s1", by: "builder", what: "The bigger word" }] })
+    save("quest", { ...quest, id: "q2", n: 2, title: "Message gone", notes: ["gone"], events: [...events.slice(0, 2), { at: T + 4 * M, what: "step", step: "join" }, ...events.slice(2)] })
     save("quest", { id: "q3", n: 3, project: "demo", title: "Still open", goal: "g", state: "asking", round: 1, at: T, events: [{ at: T, what: "posted" }] })
   `], { cwd, env, stdout: "pipe", stderr: "pipe" })
   need(seed.exitCode === 0, `Seeding local store failed: ${seed.stderr.toString()}`)
@@ -90,6 +90,15 @@ try {
   const rows = JSON.parse(json.out) as { n: number; total?: number; steps: { name: string; minutes: number }[] }[]
   need(rows.length === 1 && rows[0]!.n === 1 && Math.abs(rows[0]!.total! - 8) < 0.001, `--json must have the same total: ${json.out}`)
   need(rows[0]!.steps[0]!.name === "With the God" && Math.abs(rows[0]!.steps[0]!.minutes - 2) < 0.001, `The first step is With the God: ${json.out}`)
+
+  const evidence = run("lane", "Demo", "Q1", "--evidence")
+  need(evidence.code === 0, `Lane evidence failed: ${evidence.err}`)
+  const [record] = JSON.parse(evidence.out)
+  need(record.messages[0].text === "Make the word bigger" && record.messages[0].became.quest === record.id, "Include the original message and its quest link")
+  need(record.events.find((e: { what: string }) => e.what === "judge").model === "a/b:low", "Report the actual Angel effort")
+  need(record.shots[0].url === `${url}/media/s1`, "Link the recorded picture")
+  need(record.peers.find((q: { n: number }) => q.n === 2).events[2].step === "join", "Keep the overlapping quest's join event")
+  need(!("messages" in rows[0]!), "Ordinary JSON must omit chat text")
 
   const help = run("help")
   need(help.code === 0 && help.out.includes("ichor lane"), "CLI help must list lane")

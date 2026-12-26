@@ -24,7 +24,7 @@ export type LaneRow = {
   steps: LaneStep[]
   longest?: LaneStep
   over?: boolean
-  /** Unknown when the history of the quest is incomplete. */
+  /** Unknown when history is incomplete or a wait has no recorded cause. */
   waited?: number
   beside: number[]
   clashed: number[]
@@ -75,6 +75,7 @@ export function laneRow(q: LaneQuest, tasks: Task[], others: LaneQuest[], wished
   const asked = q.wished ?? wished
   const wish = asked === undefined ? undefined : Math.min(asked, q.at)
   const { parts, partial } = past(q, tasks, live)
+  const unexplainedWait = q.events?.some(e => e.what === "waits" && !e.cause)
 
   const steps: LaneStep[] = []
   if (wish !== undefined && q.at > wish) steps.push({ name: "With the God", minutes: (q.at - wish) / 60_000 })
@@ -104,7 +105,7 @@ export function laneRow(q: LaneQuest, tasks: Task[], others: LaneQuest[], wished
     steps,
     ...(longest && { longest }),
     ...(q.small === true && total !== undefined && { over: total > LANE_AIM }),
-    ...(!partial && { waited: parts.quest }),
+    ...(!partial && !unexplainedWait && { waited: parts.quest }),
     beside: beside.map(o => o.n),
     clashed: clashed.map(o => o.n),
     pictures: q.shots?.length ?? 0,
