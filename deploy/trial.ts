@@ -15708,12 +15708,14 @@ throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringif
       `Settle turn must ignore remember[]: ${JSON.stringify(projNow.memory)}`)
     need(c.store.all("habit").filter(h => h.project === p.id).length === 0, "Settle turn must ignore routines[].")
     need(!c.store.all("message").some(m => m.project === harbor.id), "Settle turn must ignore tell[].")
-    need(homeMod.status().pending === 0, "Settle turn must ignore save[].")
+    const instAfter = await homeMod.read("god/INSTRUCTIONS.md")
+    need(!!instAfter && !instAfter.text.includes("SNEAKY"), `Settle turn must ignore save[]: ${JSON.stringify(instAfter)}`)
+    need(!c.store.all("message").some(m => m.project === p.id && m.saved?.length), "Settle turn must not emit saved files.")
   })
 
   await scenario("god settles: false quote, short quote, and quote only in goal release to owner at once", async c => {
     settleMod.installSettleHold()
-    settleMod.settleTiming.holdMs = 30_000
+    settleMod.settleTiming.holdMs = 60_000
     settleMod.settleTiming.pollMs = 40
 
     const owner = c.store.save("user", { id: "owner-gs-2", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
@@ -15772,7 +15774,6 @@ throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringif
     const nShort = mkNote("gs2-n2", "Please use tab for columns.")
     const nGoal = mkNote("gs2-n3", "Build invoices exporter.")
 
-    const startedAt = Date.now()
     const qFalse = c.post(p, { title: "False quote", goal: "Build report exporter.", words: [nFalse.text], notes: [nFalse.id], by: owner.id })
     const qShort = c.post(p, { title: "Short quote", goal: "Build tab exporter.", words: [nShort.text], notes: [nShort.id], by: owner.id })
     const qGoal = c.post(p, {
@@ -15789,8 +15790,12 @@ throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringif
       return !!qst && qst.state === "open" && qst.hold === undefined && !!c.store.get("message", `ask-${qst.id}`)
     }
     await c.waitUntil("all three invalid quotes released immediately", () => released(qFalse.id) && released(qShort.id) && released(qGoal.id), 60_000)
-    const elapsed = Date.now() - startedAt
-    need(elapsed < 25_000, `Invalid quotes must release immediately (before 30s hold), took ${elapsed}ms`)
+    const releasedAt = Date.now()
+    for (const qid of [qFalse.id, qShort.id, qGoal.id]) {
+      const qst = c.store.get("quest", qid)!.questions![0]!
+      const elapsed = releasedAt - qst.at
+      need(elapsed < 30_000, `Invalid quote on ${qid} must release immediately (before 60s hold), took ${elapsed}ms`)
+    }
     need(goalOnlyPrompt.length > 0 && !goalOnlyPrompt.includes("Always sort invoices by descending date."),
       `Settle prompt must never include quest.goal:\n${goalOnlyPrompt}`)
 
@@ -15916,7 +15921,7 @@ throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringif
     }))
 
     // Part A: Timeout after short hold releases to owner with message & notification and stops settle thread.
-    settleMod.settleTiming.holdMs = 1_600
+    settleMod.settleTiming.holdMs = 8_000
     settleMod.settleTiming.pollMs = 40
     mode = "timeout"
     const nTo = mkNote("gs4-to", "Build timeout check with strict mode enabled.")
@@ -15950,33 +15955,33 @@ throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringif
     need(askMod.answerQuestion(qTo.id, heldQ.qst.id, "Yes", "owner").ok, "Owner answer after timeout failed.")
     await c.waitFor(qTo.id, x => x.state === "delivered", 120_000)
 
-    // Part B: Full server releases question at once (well before 30s hold).
-    settleMod.settleTiming.holdMs = 30_000
+    // Part B: Full server releases question at once (well before 60s hold).
+    settleMod.settleTiming.holdMs = 60_000
     mode = "full"
     const nFull = mkNote("gs4-full", "Build full server check with strict mode enabled.")
-    const fullStart = Date.now()
     const qFull = c.post(p, { title: "full-case", goal: "g", words: [nFull.text], notes: [nFull.id], by: owner.id })
     await c.waitUntil("full server releases immediately", () => {
       const q = c.store.get("quest", qFull.id)
       const qst = q?.questions?.[0]
       return !!qst && qst.hold === undefined && !!c.store.get("message", `ask-${qst.id}`)
     }, 60_000)
-    need(Date.now() - fullStart < 25_000, "Full server must release immediately before 30s hold.")
+    const qFullQ = c.store.get("quest", qFull.id)!.questions![0]!
+    need(Date.now() - qFullQ.at < 30_000, `Full server must release immediately before 60s hold, took ${Date.now() - qFullQ.at}ms.`)
     fullServers = false
     syncServerLoads()
     c.act(c.store.get("quest", qFull.id)!, "stop")
 
-    // Part C: Model limit during settle releases question at once and marks model limited; next quest also releases via pick().
+    // Part C: Model limit during settle releases question at once and marks model limited.
     mode = "limit"
     const nLim = mkNote("gs4-lim", "Build limit check with strict mode enabled.")
-    const limStart = Date.now()
     const qLim = c.post(p, { title: "limit-case", goal: "g", words: [nLim.text], notes: [nLim.id], by: owner.id })
     await c.waitUntil("limit releases immediately", () => {
       const q = c.store.get("quest", qLim.id)
       const qst = q?.questions?.[0]
       return !!qst && qst.hold === undefined && !!c.store.get("message", `ask-${qst.id}`)
     }, 60_000)
-    need(Date.now() - limStart < 25_000, "Model limit must release immediately before 30s hold.")
+    const qLimQ = c.store.get("quest", qLim.id)!.questions![0]!
+    need(Date.now() - qLimQ.at < 30_000, `Model limit must release immediately before 60s hold, took ${Date.now() - qLimQ.at}ms.`)
     need(models.limited.has(p.models.god), "Limit hit during settle must record model limit.")
     c.act(c.store.get("quest", qLim.id)!, "stop")
     models.clearLimits()
@@ -16024,8 +16029,8 @@ throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringif
 
   await scenario("god settles: restart during the hold and restart after hold expires", async c => {
     settleMod.installSettleHold()
-    settleMod.settleTiming.holdMs = 20_000
-    settleMod.settleTiming.pollMs = 40
+    settleMod.settleTiming.holdMs = 30_000
+    settleMod.settleTiming.pollMs = 60_000
 
     const owner = c.store.save("user", { id: "owner-gs-5", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
     const p = c.project({ push: "alone" })
@@ -16078,13 +16083,17 @@ throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringif
       }],
     })
 
-    // Complete the running settle thread for q1 while the process is "restarting".
-    finishFakeThread(origThread, json({
+    // Let any in-flight parent pollSettle see the still-running settle thread and exit before spawning the restarted child.
+    await Bun.sleep(500)
+
+    const settledReplyText = json({
       settled: [{ question: `q${q1.n}-1`, text: "JSON", from: "quest", quote: "always use JSON output by default" }],
-    }))
+    })
+    const origThreadFile = `${t3Home}/threads/${origThread}.json`
 
     const childScript = `${root}/restart-god-settles.ts`
-    writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+    writeFileSync(childScript, `import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
 import * as settle from ${JSON.stringify(join(import.meta.dir, "../src/settle.ts"))}
 import * as status from ${JSON.stringify(join(import.meta.dir, "../src/status.ts"))}
@@ -16092,9 +16101,21 @@ settle.settleTiming.pollMs = 40
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
 syncLoads()
-// Verify stored hold timestamp survived restart untouched.
+// Verify stored hold timestamp and running settleRun survived restart untouched.
 const beforeQ1 = store.get("quest", ${JSON.stringify(q1.id)})!
-if (beforeQ1.questions?.[0]?.hold !== ${origHold}) throw new Error("Stored hold timestamp changed across restart.")
+const beforeQ1Q = beforeQ1.questions?.[0] as settle.SettleQuestion | undefined
+if (beforeQ1Q?.hold !== ${origHold}) throw new Error("Stored hold timestamp changed across restart: " + JSON.stringify(beforeQ1Q))
+if (beforeQ1Q?.settleRun?.thread !== ${JSON.stringify(origThread)}) throw new Error("Stored settleRun lost across restart: " + JSON.stringify(beforeQ1Q))
+// Now complete the in-flight settle thread after restart (while still within the original hold window).
+const thrPath = ${JSON.stringify(origThreadFile)}
+const thrDoc = JSON.parse(readFileSync(thrPath, "utf8"))
+thrDoc.status = "completed"
+thrDoc.runCount = (thrDoc.runCount ?? 1) + 1
+thrDoc.messages = [...(thrDoc.messages ?? []), { role: "assistant", text: ${JSON.stringify(settledReplyText)} }]
+thrDoc.updatedAt = new Date().toISOString()
+const thrTmp = thrPath + ".done." + Math.random().toString(36).slice(2)
+writeFileSync(thrTmp, JSON.stringify(thrDoc))
+renameSync(thrTmp, thrPath)
 for (const deadline = Date.now() + 120_000; Date.now() < deadline;) {
   syncLoads()
   quests.tick()
