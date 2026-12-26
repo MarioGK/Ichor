@@ -57,6 +57,7 @@ export type TurnCarry = {
 }
 
 export type Answer = {
+  notice?: unknown
   reply?: unknown
   asks?: unknown
   answers?: unknown
