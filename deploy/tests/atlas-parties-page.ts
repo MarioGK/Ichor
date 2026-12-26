@@ -1,5 +1,7 @@
 /** Verify simultaneous same-city, cross-city, and crowded (>8) traveling parties on the Blood Atlas. */
 import assert from "node:assert/strict"
+import { resolve } from "node:path"
+import { words } from "../../src/address.ts"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
@@ -7,6 +9,15 @@ const chromeBin = findChromium()
 if (!chromeBin) {
   console.log("Atlas parties page skipped (Chromium unavailable).")
   process.exit(0)
+}
+
+// The proof runner only prepares dependencies for repositories with a lockfile.
+const root = resolve(import.meta.dir, "../..")
+if (process.env.ICHOR_PROOF && !await Bun.file(resolve(root, "node_modules/react/package.json")).exists()) {
+  const setup = Bun.spawnSync([process.execPath, "install", "--no-save", "--ignore-scripts"], {
+    cwd: root, stdout: "inherit", stderr: "inherit",
+  })
+  assert.equal(setup.exitCode, 0, "prepare the page bundle dependencies")
 }
 
 const project = "Lantern"
@@ -50,8 +61,15 @@ const quests = allQuestSpecs.map((spec, idx) =>
 )
 const tasks = allQuestSpecs.flatMap(spec => spec.tasks)
 
+const projects = [god(project)]
+const atRoute = (route: string) => {
+  const path = words(route, projects, quests)
+  assert.ok(path, `unknown fixture route ${route}`)
+  return `location.pathname === ${JSON.stringify(path)}`
+}
+
 const live = await fakeLive({
-  project: [god(project)],
+  project: projects,
   leader: leaders,
   quest: quests,
   task: tasks,
@@ -230,9 +248,9 @@ try {
         await page.waitFor("document.activeElement?.className === 'atlas-party-open'", { label: "Tab focuses Open quest" })
         await page.press("Enter")
       }
-      await page.waitFor(`location.hash === "#w/${project}/quest/${first.id}"`, { label: `opened quest ${first.id} at ${width}px` })
+      await page.waitFor(atRoute(`w/${project}/quest/${first.id}`), { label: `opened quest ${first.id} at ${width}px` })
       await page.eval("history.back()")
-      await page.waitFor(`location.hash === "#w/${project}"`, { label: `Back returned to map at ${width}px` })
+      await page.waitFor(atRoute(`w/${project}`), { label: `Back returned to map at ${width}px` })
       await waitMapReady(page)
 
       // Verify overflow quests open the right quest at each width when present
@@ -260,9 +278,9 @@ try {
           await page.eval("document.querySelector('.atlas-overflow-item').focus()")
           await page.press("Enter")
         }
-        await page.waitFor(`location.hash === "#w/${project}/quest/${overflowId}"`, { label: `overflow opened ${overflowId} at ${width}px` })
+        await page.waitFor(atRoute(`w/${project}/quest/${overflowId}`), { label: `overflow opened ${overflowId} at ${width}px` })
         await page.eval("history.back()")
-        await page.waitFor(`location.hash === "#w/${project}"`, { label: `Back returned from overflow quest at ${width}px` })
+        await page.waitFor(atRoute(`w/${project}`), { label: `Back returned from overflow quest at ${width}px` })
         await waitMapReady(page)
       }
       console.log(`Atlas parties passed at ${width}x${height} (${parties.length} visible).`)
