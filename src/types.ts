@@ -1094,7 +1094,7 @@ export type RentImage = { use?: string; mark?: string; at?: number; tested?: num
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
-  rent: { on: boolean; /** Until 25 December 2026 the most machines at once. Only money limits them now. */ most?: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** What they are used for. Missing means both. */ use?: "both" | "tests" | "write"; /** At once and beside the own servers, not only when those are busy. */ always?: boolean; /** So many seconds work waits for an own server first. */ wait_s?: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
+  rent: { on: boolean; /** Until 25 December 2026 the most machines at once. Only money limits them now. */ most?: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** What they are used for. Missing means both. */ use?: "both" | "tests" | "write"; /** At once and beside the own servers, not only when those are busy. */ always?: boolean; adaptive?: boolean; /** So many seconds work waits for an own server first. */ wait_s?: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
   /** By the id of the workspace. */
   rents?: Record<string, WorkspaceRent>
   /** By the id of the key of Agent 37, "shared" for the shared one. */

@@ -1,3 +1,4 @@
+import { MachineConsole } from "./rent-console.tsx"
 import { useState } from "react"
 import type { Server } from "../../types.ts"
 import { copyText } from "../changes/helpers.ts"
@@ -6,7 +7,7 @@ import { change, useLiveSlice } from "../live.ts"
 import { go } from "../ui.tsx"
 
 export function RentControls({ server, rate, named }: { server: Server; rate?: string; named?: boolean }) {
-  const r = server.rented!, ip = r.net?.ip, project = r.project
+  const r = server.rented!, ip = r.state === "awake" && r.net?.ip, project = r.project
   const enabled = useLiveSlice(s => {
     const main = s.settings.find(m => m.id === "main")
     return !!project && !!main?.rent.on && !main.rent_state?.halted && main.rents?.[project]?.own?.on !== false
@@ -28,6 +29,7 @@ export function RentControls({ server, rate, named }: { server: Server; rate?: s
       {r.state === "asleep" && enabled && rate && <Button loading={busy} asksFirst confirmLabel={`Wake for ${rate}/hour`} onClick={() => request("wake")}>Wake now</Button>}
       {named && <Button onClick={() => go(`w/${project}/setup/rent`)}>Workspace limits</Button>}
     </div>
+    {r.state === "awake" && server.on && <MachineConsole server={server} />}
     {message && <small role="status">{message}</small>}
   </>
 }

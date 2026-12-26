@@ -15,6 +15,7 @@ if (!findChromium()) { console.log("Rented machines page: no browser here, skipp
 const GOOD = "good-key-for-cinder-1", NEXT = "good-key-for-cinder-2"
 let mute = false
 const away = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(r) {
+  if (new URL(r.url).pathname.endsWith("/exec")) return Response.json({ exit_code: 0, stdout: "Machine responded. token=secret-value-123", stderr: "" })
   const key = r.headers.get("authorization")?.slice(7) ?? ""
   if (mute) { await Bun.sleep(150); return Response.json({ error: { code: "down", message: key } }, { status: 500 }) }
   if (![GOOD, NEXT, "shared-key-000"].includes(key)) return Response.json({ error: { code: "invalid_api_key", message: key } }, { status: 401 })
@@ -32,7 +33,7 @@ Object.assign(made.settings![0]!, { rent: { on: false, most: 2, day_usd: 4, mont
 
 // The loop would clear away the made-up machines, because the made-up Agent 37 does not have them.
 const at = `http://127.0.0.1:${away.port}/v1`
-const ichor = await start({ AGENT37_URL: at, ICHOR_EMPTY: "1" })
+const ichor = await start({ AGENT37_URL: at, AGENT37_EXEC_URL: at, AGENT37_KEY: "shared-key-000", ICHOR_EMPTY: "1" })
 const q = JSON.stringify, row = (id: string) => `document.querySelector('.st-main [data-setting="${id}"]')`
 const main = () => stored(ichor.home, "settings", "main"), rents = (id = "cinder") => main().rents?.[id]
 async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not kept: ${what} ${JSON.stringify([main().rent, main().rents])}`) }
@@ -56,6 +57,22 @@ const everything = () => withPage({}, async page => {
   await page.cdp("Browser.grantPermissions", { origin: await page.eval("location.origin"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] })
   await press(page, "machines", "Copy IP")
   await says(page, "machines", "IP copied")
+  await says(page, "machines", "Sleep saves")
+  await page.eval(`${row("machines")}.querySelector("summary").click()`)
+  await press(page, "machines", "Diagnostics")
+  await says(page, "machines", "Machine responded")
+  need(!await page.eval(`${row("machines")}.innerText.includes("secret-value-123")`), "A credential appeared in the output.")
+  await press(page, "machines", "Clear output")
+  await press(page, "machines", "Recent logs")
+  await says(page, "machines", "Machine responded")
+  await page.eval(`(() => {const e=${row("machines")}.querySelector("textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,"pwd");e.dispatchEvent(new Event("input",{bubbles:true}))})()`)
+  await press(page, "machines", "Clear output")
+  await press(page, "machines", "Run command")
+  await press(page, "machines", "Run on this machine")
+  await says(page, "machines", "Machine responded")
+  await press(page, "adaptive", "checkbox")
+  await press(page, "adaptive", "Yes, change it")
+  await until("Adaptive scheduling", () => main().rent.adaptive)
   await press(page, "machines", "Sleep after work")
   need(stored(ichor.home, "server", "a37-one111").on, "Sleep without confirmation.")
   await press(page, "machines", "Yes, sleep when idle")
@@ -141,6 +158,11 @@ const looks = () => withPage({}, async page => {
       await page.eval(`${row("machines")}.querySelector("li").scrollIntoView({ block: "center" })`)
       await Bun.sleep(300)
       if (dir) await page.shot(`${dir}/controls-${w}.png`)
+      await page.eval(`(() => {const d=${row("machines")}.querySelector("details");d.open=true;d.scrollIntoView({block:"center"})})()`)
+      await Bun.sleep(300)
+      const consoleFaults = await page.eval<string[]>(AUDIT)
+      need(!consoleFaults.length, `console at ${w}: ${consoleFaults.slice(0,5)}`)
+      if (dir) await page.shot(`${dir}/console-${w}.png`)
       // The list of tools is folded, and fits when it is open.
       await page.eval(`(() => { const d = ${row("tools")}.querySelector("details"); d.open = true; d.scrollIntoView({ block: "center" }) })()`)
       const open_ = await page.eval<string[]>(AUDIT)

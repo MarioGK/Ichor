@@ -7,6 +7,7 @@
  */
 import { worker } from "./server-role.ts"
 import { crowd, place, room, tight } from "./servers.ts"
+import { rentOf } from "./rent-money.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server, Task } from "./types.ts"
 
@@ -38,8 +39,14 @@ const score = (s: Server, quest?: string) => {
 /** The best of the servers that have room (`r` above 0). Own ones come first, a rented one when they are all fully at work. */
 export function best<T extends { s: Server; r: number }>(list: T[], quest?: string): T | undefined {
   const free = list.filter(x => x.r > 0 && x.s.load).map(x => ({ x, v: score(x.s, quest) })).sort((a, b) => b.v - a.v)
-  // Who writes hardly uses a processor, and would only keep a rented machine awake. So own servers come first whenever one has room.
-  return (free.find(f => !f.x.s.rented) ?? free[0])?.x
+  const own = free.find(f => !f.x.s.rented)
+  const paid = free.find(f => f.x.s.rented && !f.x.s.rented.drain && f.x.s.rented.state === "awake")
+  // Only use paid capacity already running, and avoid a slower or memory-starved machine.
+  if (quest && paid && own && paid.v >= own.v - 0.1 && paid.v > 0) {
+    const rent = rentOf(paid.x.s.rented?.project)
+    if (rent.on && rent.adaptive) return paid.x
+  }
+  return (own ?? free[0])?.x
 }
 
 const whole = (n: number) => Math.max(0, Math.round(n))

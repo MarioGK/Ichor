@@ -32,12 +32,13 @@ export const wants = (project: string | undefined): string[] => {
 }
 
 /** Asks what is not known yet. Beside the start of a machine and at each look. Never throws and is never waited for. */
-export async function ask(id: string, now = Date.now()) {
+export async function ask(id: string, now = Date.now(), retry = false) {
   const s = get("server", id), instance = s?.rented?.instance
+  if (retry && asking.has(id)) throw new Error("Model checks are already running.")
   if (!s?.rented || !instance || asking.has(id) || (s.rented.state !== "awake" && s.rented.state !== "making")) return
   const old = s.rented.answers ?? {}
-  const open = wants(s.rented.project).filter(k => !(old[k] && now - old[k]! < timing.freshMs) && now - (asked.get(`${instance} ${k}`) ?? 0) > timing.againMs)
-  if (!open.length) return
+  const open = wants(s.rented.project).filter(k => !(old[k] && now - old[k]! < timing.freshMs) && (old[k] === undefined || now - (asked.get(`${instance} ${k}`) ?? 0) > (retry ? 15_000 : timing.againMs)))
+  if (!open.length) { if (retry) throw new Error("No failed model is due for a retry. Wait at least 15 seconds."); return }
   asking.add(id)
   for (const k of open) asked.set(`${instance} ${k}`, now)
   try {
