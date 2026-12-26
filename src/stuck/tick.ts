@@ -18,7 +18,9 @@ import {
   FIX_LINE_MAX,
   freshAt,
   hasTwiceStepMovedOn,
+  matchesWake,
   oneLine,
+  ownsWake,
   plainCause,
   QUESTION_MAX,
   RETRY_CHOICE,
@@ -40,10 +42,10 @@ export function dropQuestCase(q: Quest, why = "The step moved on"): Quest {
 }
 
 /** Formats the wake note body for the God's prompt with the resolved folder path on the God's server. */
-export function formatWakeNote(m: Message, folderPath?: string): string {
+export function formatWakeNote(m: Message, folderPath?: string, project = m.project): string {
   if (!m.wake) return m.text
   const q = get("quest", m.wake.quest)
-  if (!q) return m.text
+  if (!q || project !== m.project || !isWakeActive(m)) return "This recovery request has expired."
   const mustAsk = !!q.help?.mustAsk
   const dir = folderPath || `$HOME/ichor/stuck/${m.id}`
   const hCase = activeCaseOf(q)
@@ -57,7 +59,7 @@ export function isWakeActive(m: Message): boolean {
   if (!m.wake) return false
   const q = get("quest", m.wake.quest)
   if (!q || !q.help || q.help.n !== m.wake.n) return false
-  if (get("project", q.project)?.archived) return false
+  if (!ownsWake(m.project, m, q)) return false
   if (q.state === "stuck") return q.help.state === "looking"
   return !!q.help.case && q.help.state === "looking" && !q.help.pending && isCaseStillActive(q, q.help.case)
 }
@@ -68,7 +70,7 @@ export function clearQuestHelp(questId: string) {
   const p = q ? get("project", q.project) : undefined
   const activeReading = new Set(p?.reading ?? [])
   for (const m of all("message")) {
-    if (m.wake?.quest !== questId || m.note !== "open") continue
+    if (!q || !m.wake || !matchesWake(m, q, m.wake.n) || m.note !== "open") continue
     if (activeReading.has(m.id)) continue
     save("message", { ...m, note: "done", state: undefined, became: { kind: "dropped", quest: questId, why: "Owner acted on the quest" } })
   }
@@ -112,7 +114,8 @@ export function fallbackAsk(questId: string, wakeN: number) {
   const q = get("quest", questId) as Kept | undefined
   if (!q || !q.help || q.help.n !== wakeN || q.help.state !== "looking") return
   const p = get("project", q.project)
-  if (!p) return
+  const note = get("message", wakeNoteId(q.id, wakeN))
+  if (!p || p.archived || (note && !matchesWake(note, q, wakeN))) return
   const hCase = activeCaseOf(q)
   if (hCase) {
     if (q.help.pending) return
@@ -183,7 +186,7 @@ export function stuckTick(q: Quest) {
   if (!stuckHelp.on) return
   const cur = get("quest", q.id) as Kept | undefined
   // What is live and broken waits for the owner, not for the God.
-  if (!cur || cur.state !== "stuck" || cur.broke) return
+  if (!cur || cur.project !== q.project || cur.state !== "stuck" || cur.broke) return
   const p = get("project", cur.project)
   if (!p || p.archived) return
 
@@ -222,13 +225,14 @@ export function stuckTick(q: Quest) {
   }
 
   if (help.state === "waiting") {
-    if (help.after !== undefined) {
+    if (help.after !== undefined || help.afterId !== undefined || help.forIchor) {
       const other = resolveWaitDependency(cur, storeWaitLookup)
       if (help.forIchor) {
         if (other && other.state === "delivered") {
           resumeAfterWait(cur)
         } else if (!other || other.state === "stopped") {
-          const question = cutWord(`Quest ${cur.n}: urgent quest ${help.after} was stopped. Try quest ${cur.n} again? Yes or no.`, 160)
+          const reason = other ? `urgent quest ${other.n} was stopped` : "the urgent quest could not be verified"
+          const question = cutWord(`Quest ${cur.n}: ${reason}. Try quest ${cur.n} again? Yes or no.`, 160)
           saveFixChat(p, cur, help.n + 1, question, true)
           save("quest", {
             ...cur,

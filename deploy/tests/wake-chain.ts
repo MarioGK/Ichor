@@ -257,7 +257,7 @@ try {
     need(savedA3?.help?.state === "waiting" && savedA3.help.afterId === qB3.id,
       `forIchor valid chain did not enter waiting: ${JSON.stringify(savedA3?.help)}`)
 
-    // 5d. Cross-project forIchor link that loops back to requester -> REJECT.
+    // 5d. Cross-project forIchor link with an invalid ordinary return link -> REJECT.
     const qA4 = mkQuest("q-ichor-a4", 17, { help: lookingHelp(1) })
     const qUrgentLoop = mkQuest("q-ichor-urgent-loop", 101, {
       project: pIchor.id,
@@ -276,7 +276,7 @@ try {
     assertRejectedCleanly("cross-project-forIchor-ring", res4, qA4, 1)
   }
 
-  // 6. Number-only legacy links (missing afterId, unresolvable afterId fallback, and colliding project numbers).
+  // 6. Number-only legacy links (missing afterId, conflicting afterId, and colliding project numbers).
   {
     // 6a. Three-quest legacy ring using only `after` numbers (no afterId).
     const qA = mkQuest("q-leg-a", 21, { help: lookingHelp(1) })
@@ -289,7 +289,7 @@ try {
     })
     assertRejectedCleanly("legacy-number-three-ring", res, qA, 1)
 
-    // 6b. Unresolvable afterId falls back to `after` number consistently with stuckTick.
+    // 6b. Refuse to extend a broken explicit link whose number names a different quest.
     const qA2 = mkQuest("q-leg-a2", 24, { help: lookingHelp(1) })
     mkQuest("q-leg-b2", 25, { help: waitingHelp(1, { after: 24, afterId: "q-deleted-id" }) })
     const noteA2 = mkWake(qA2, 1)
@@ -297,7 +297,7 @@ try {
       fix: { do: "wait", after: 25 },
       reply: "Waiting for quest 25.",
     })
-    assertRejectedCleanly("unresolvable-afterId-fallback", res2, qA2, 1)
+    assertRejectedCleanly("conflicting-afterId", res2, qA2, 1)
 
     // 6c. Another project has an earlier quest with the same number; non-forIchor legacy link still detects same-project ring.
     mkQuest("q-other-collide-27", 27, { project: pOther.id, state: "working", help: undefined })

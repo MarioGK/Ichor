@@ -17,11 +17,13 @@ try {
   save("user", { id: "owner", name: "Owner", email: "a@example.invalid", role: "owner", at: 1 })
   for (let n = 1; n <= 40; n++) {
     save("quest", { id: "q" + n, project: p.id, n, at: n, title: "Check layout on page " + n, goal: "Keep controls visible",
-      state: n === 1 ? "stuck" : "paused", round: 1 } as Quest)
+      state: n === 1 ? "stuck" : "paused", round: 1,
+      help: n === 1 ? { state: "looking", n: 1, total: 0, reasons: [] } : undefined } as Quest)
     save("message", { id: "old" + n, project: p.id, from: "you", by: "owner", note: "done", at: n,
       text: "Earlier conversation " + n + ". " + "Please keep the controls visible when the keyboard opens and the screen rotates. ".repeat(12) })
   }
   const wake: Message = { id: "wake-q1-1", project: p.id, from: "you", text: "", at: 50, note: "open", wake: { quest: "q1", n: 1 } }
+  save("message", wake)
   const folder = { on: false, skills: [] }
   const start = performance.now()
   let result = buildTurn(p, [wake], "", folder, undefined)
