@@ -163,8 +163,11 @@ export async function watchServers(): Promise<never> {
 const RENTED_CAN = new Set(["claudeAgent", "codex", "opencode"])
 export const rentedCan = (model?: string) => !model || RENTED_CAN.has(model.slice(0, model.indexOf("/")))
 
-/** A rented machine works only for the workspace it was made for, whose code and work lie on it. */
-export const allowed = (p: Project, s: Server) => (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
+/** A server that is kept for the Gods. No other work goes there, also when everything else is full. Which server a God takes is in gods-home.ts. */
+export const forGods = (s: Server) => s.only === "gods"
+
+/** Whether work of this workspace may be there, but for its God. A rented machine works only for the workspace it was made for, whose code and work lie on it. */
+export const allowed = (p: Project, s: Server) => !forGods(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
 
 /** Whether new work of this workspace may go there. A machine with a key that the workspace no longer uses only finishes what it has. */
 export const takes = (p: Project, s: Server) => allowed(p, s) && (!s.rented || s.rented.key === keyNow(p.id).id)

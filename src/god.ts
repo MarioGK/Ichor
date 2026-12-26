@@ -16,12 +16,12 @@ import { act, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun
 import { exact, snippet } from "./reply.ts"
 import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin } from "./same.ts"
 import { hide, looksSecret } from "./secret.ts"
-import { place, takes } from "./servers.ts"
+import { placeGod, soonHome, staysAt } from "./gods-home.ts"
 import { line as statusLine, say, stateWord } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { applyWakeAnswer, dropQuestCase, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
-import type { AbilityKey, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, TurnDone } from "./types.ts"
+import type { AbilityKey, FollowUp, Fresh, Held, Message, PendingFollow, Project, Quest, RefusedSave, ReplyRef, Run, RunTold, RunTurn, SavedFile, Server, TurnDone } from "./types.ts"
 import { checkWhen, readWhen, sayWhen } from "./when.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {
@@ -817,7 +817,10 @@ async function starting(p: Kept) {
 
   const old = runOf(p, theirs)
   const server = old && get("server", old.server)
-  const canStay = !!old && !!server?.on && !!server.load?.online && takes(p, server) && canRun(server, chosen.model)
+  const can = (sv: Server) => canRun(sv, chosen.model)
+  // The home of the Gods has only just gone, such as after a start of Ichor: a moment later it is there again.
+  if (soonHome(p, can, old?.server)) return
+  const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (canStay && old.model === chosen.model) {
     let stopped: Run | undefined
@@ -862,9 +865,7 @@ async function starting(p: Kept) {
       setTurn(p, theirs, undefined, undefined)
     }
   }
-  // Its thread goes on for days, so it lives on a rented machine only where no own server is allowed.
-  const ownMay = all("server").some(sv => sv.on && !sv.rented && takes(p, sv))
-  const s = canStay && old.model !== chosen.model ? server! : place(p, undefined, chosen.model, sv => canRun(sv, chosen.model) && (!sv.rented || !ownMay))
+  const s = canStay && old.model !== chosen.model ? server! : placeGod(p, chosen.model, can)
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.none ? noServer(chosen.model) : s.full, s.cause === "owner"))
   const [files, folder, wakeDir] = await Promise.all([
     bring(s, media),

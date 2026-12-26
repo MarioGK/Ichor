@@ -23,7 +23,7 @@ function formatCores(cores: number): string {
   return Math.abs(c - Math.round(c)) < 0.01 ? String(Math.round(c)) : c.toFixed(1)
 }
 
-export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?: number }) {
+export function OwnServerCard({ own, now: propNow, gods }: { own?: OwnUse | null; now?: number; /** The server that is kept for the Gods. */ gods?: string }) {
   const liveOwn = useOwn()
   const data = own !== undefined ? own : liveOwn
   const now = useClock(propNow)
@@ -112,7 +112,7 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
       )}
 
       <p className="sv-m-meta">
-        No agents work here. Only Ichor's own share is shown, not the whole Mac.
+        {gods ? `The Gods have a machine of their own beside it: ${gods}.` : "No agents work here."} Only Ichor's own share is shown, not the whole Mac.
       </p>
     </article>
   )

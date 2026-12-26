@@ -314,7 +314,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                     <input
                       className="sv-input"
                       name="ssh"
-                      pattern="[\w.@\-]+"
+                      pattern="[\w.@:\/\-]+"
                       placeholder="me@delta"
                       autoCapitalize="none"
                     />
@@ -353,7 +353,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                     onOpenAgent={a => nav(a.href)}
                   />
                 ))}
-                <OwnServerCard own={propOwn} now={now} />
+                <OwnServerCard own={propOwn} now={now} gods={own.find(s => s.only === "gods")?.id} />
               </div>
             </section>
 
@@ -490,7 +490,8 @@ function ForgeCard({
             {up && turns > 0 && <span className="sv-live-dot" aria-hidden="true" />}
             <span>{s.id}</span>
           </h3>
-          {(owner || r) && <span className="sv-mssh">{!owner ? "Rented" : r ? `Agent 37 · ${r.instance}` : s.ssh ? `ssh ${s.ssh}` : "This machine"}</span>}
+          {s.only === "gods" && <span className="sv-own-sub">Only for Gods</span>}
+          {(owner || r) && <span className="sv-mssh">{!owner ? "Rented" : r ? `Agent 37 · ${r.instance}` : s.ssh ? `ssh ${s.ssh.replace(/^ssh:\/\//, "")}` : "This machine"}</span>}
         </div>
         <span
           className="sv-mstate"
