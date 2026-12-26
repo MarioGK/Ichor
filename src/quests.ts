@@ -5,7 +5,7 @@
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "./absent.ts"
 import { sortsThroughGod } from "./additions.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
-import { deferred, extend, uniqueItems, type Deferred } from "./deferred.ts"
+import { deferred, extend, replayedMove, uniqueItems, type Deferred } from "./deferred.ts"
 import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
@@ -4723,6 +4723,7 @@ function readCut(q: Kept, a: Plan): Deferred | undefined {
   const rest = clean(a.rest, 8_001), wait = clean(a.restWait, 1_001)
   if (rest.length > 8_000 || !/^\S[\s\S]*True when done:\s*\S/i.test(rest) ||
       typeof a.restWait !== "string" || wait.length > 1_000 || !Array.isArray(a.movedFindings)) return
+  if (replayedMove(q, rest, wait, a.movedFindings)) return { items: [rest], moved: [], wait }
   const open = new Set(q.findings?.filter(f => f.open && f.weight === "must").map(f => f.n))
   const moved: number[] = []
   for (const n of a.movedFindings) {

@@ -112,6 +112,38 @@ await scenario("smaller cuts preserve findings, owner edits, dependencies and re
   }
 })
 
+await scenario("replaying the complete moved finding answer consumes no retries", async () => {
+  const q = post()
+  save("quest", { ...q, findings: [
+    { n: 1, text: "Missing measurements", weight: "must", open: true, rounds: [1] },
+    { n: 2, text: "Already fixed", weight: "must", open: false, rounds: [1] },
+  ] })
+  const answer = () => plan(q, timing, wait, [1])
+  const first = await answer()
+  assert.equal(first.state, "asking")
+  assert.deepEqual(first.rest?.movedFindings, [1])
+  assert.equal(first.findings?.[0]?.open, false)
+  const child = linked(q)
+  for (let i = 0; i < 3; i++) {
+    const replay = await answer()
+    assert.equal(replay.tries, 0)
+    assert.equal(replay.state, "asking")
+    assert.deepEqual(replay.events?.filter(e => e.what === "lost" || e.what === "stuck"), [])
+    assert.equal(events(q).length, 1)
+    assert.deepEqual(replay.rest, first.rest)
+    assert.deepEqual(replay.findings, first.findings)
+    assert.deepEqual(linked(q), child)
+  }
+  // A different cut, an unrelated closed finding and duplicate numbers still fail validation.
+  for (const [work, moved] of [[chart, [1]], [timing, [2]], [timing, [1, 1]]] as const) {
+    const rejected = await plan(q, work, wait, [...moved])
+    assert.equal(rejected.state, "planning")
+    assert.equal(rejected.tries, 1)
+    assert.deepEqual(rejected.rest, first.rest)
+    assert.equal((await answer()).state, "asking")
+  }
+})
+
 await scenario("hour replan creates a complete goal, then extends the same child", async () => {
   const q = post()
   await hourPlan(q, long)

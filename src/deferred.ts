@@ -18,6 +18,17 @@ export function uniqueItems(items: string[]) {
 const resume = "Resume when: "
 const reasons = (why = "") => why.split("\n").filter(line => line.startsWith(resume))
 
+/** Closed findings are valid only for a replay of the cut that moved them. */
+export function replayedMove(q: Quest & { rest?: Rest }, work: string, wait: string, numbers: unknown[]) {
+  const rest = q.rest
+  if (!rest || !numbers.length || new Set(numbers).size !== numbers.length) return false
+  return rest.moves?.some(move =>
+    key(rest.what[move.item] ?? "") === key(work) && move.wait === key(wait) &&
+    move.numbers.length === numbers.length && move.numbers.every(n =>
+      numbers.includes(n) && rest.movedFindings?.includes(n) &&
+      q.findings?.some(f => f.n === n && !f.open && f.weight === "must")))
+}
+
 /** Keep a page finding's number and history when only its prerequisite changes. */
 function onPage(q: Quest, items: string[], waitsFor: (item: string) => string[]) {
   const findings = [...(q.findings ?? [])]
@@ -65,6 +76,9 @@ export function deferred(q: Quest & { rest?: Rest }, cut: Deferred, child?: Ques
   if (newAssociation) byItem.set(key(work), [...waitsFor(work), reason])
   const rest: Rest = {
     what, omitted, movedFindings,
+    moves: cut.moved.length ? [...(old?.moves ?? []), {
+      item: what.findIndex(item => key(item) === key(work)), wait: key(cut.wait), numbers: cut.moved,
+    }] : old?.moves,
     ...(child ? { quest: child.n, waits, waitsByItem: what.map(waitsFor) } : { pageOnly: true, delivered }),
   }
   const remaining = q.left?.findings.filter(n => !cut.moved.includes(n))

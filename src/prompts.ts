@@ -276,6 +276,8 @@ ${json(planJson(p, PLAN_JSON))}`
 export const SMALLER = "\u0000whole-quest\n"
 export type Rest = NonNullable<Quest["rest"]> & {
   movedFindings?: number[]
+  /** Original moves, indexed into what, for validating repeated Leader answers. */
+  moves?: { item: number; wait: string; numbers: number[] }[]
   pageOnly?: boolean
   omitted?: string[]
   waits?: string[]
