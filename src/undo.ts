@@ -8,7 +8,7 @@ export type UndoRange = { base: string; tip: string }
 /** taken: it was taken back since then; it is handed over only so that its commits are known, is never named and covers no file. */
 export type UndoLater = UndoQuest & { earlier?: UndoRange[]; builds?: boolean; taken?: boolean }
 /** One that went live together with it and stays. `tip`: its own last commit, or the joined one when that is not known. */
-export type UndoKeep = { base?: string; tip?: string }
+export type UndoKeep = { base?: string; tip?: string; joined: boolean }
 export type UndoLook = { wait: string } | { taken: string } | { found: UndoFound; from?: string; tip?: string }
 
 const NEWER = 5
@@ -91,16 +91,18 @@ while IFS= read -r -d '' f; do mine["$f"]=1; done < "$tmp/mine"
 # So the change of each that stays is put on what would be left: it must add nothing to the files that both changed.
 if [ "$can" = yes ] && [ -n "$KEEP" ]; then
   known=" $tip_sha "
-  while read -r base tip; do
+  while read -r base tip joined; do
     t=$(resolve "$tip")
     if [ -n "$t" ]; then known="$known$t "; fi
   done <<< "$KEEP"
-  while read -r base tip; do
+  while read -r base tip joined; do
     b=$(resolve "$base")
     t=$(resolve "$tip")
     if [ -z "$b" ] || [ -z "$t" ]; then can=clash; continue; fi
     # A lead whose own version is not known: it stands before the joins of the others.
-    while p=$(git rev-parse -q --verify "$t^2") && [[ $known == *" $p "* ]]; do t=$(git rev-parse "$t^1"); done
+    if [ "$joined" = 1 ]; then
+      while p=$(git rev-parse -q --verify "$t^2") && [[ $known == *" $p "* ]]; do t=$(git rev-parse "$t^1"); done
+    fi
     f0=$(git merge-base "$b" "$t" 2>/dev/null || true)
     if [ -z "$f0" ]; then can=clash; continue; fi
     # Git 2.39 infers the merge base from the parents. Use only the companion's base, never main (which includes its tip).
@@ -223,7 +225,7 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     COMMIT: commit,
     LATER: compared.map(x => `${x.i} ${x.base} ${x.tip} ${x.taken}`).join("\n"),
     EARLIER: earlier.map(x => `0 ${x.base} ${x.tip} 1`).join("\n"),
-    KEEP: keep.map(x => `${rev(x.base) || "-"} ${rev(x.tip) || "-"}`).join("\n"),
+    KEEP: keep.map(x => `${rev(x.base) || "-"} ${rev(x.tip) || "-"} ${x.joined ? 1 : 0}`).join("\n"),
     MAX_FILES: `${FILES}`,
     MAX_FILE: `${FILE_BYTES}`,
     MAX_ALL: `${ALL_BYTES}`,
