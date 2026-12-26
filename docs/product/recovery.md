@@ -23,6 +23,14 @@ If a wish went to the wrong God, choose [**Reject quest**](quests.md) on the pla
 
 A God can ask a member directly. Owner approvals stay with the owner. In Notifications, enable Web Push per device, choose whether to hear about delivery and set quiet hours. The switch turns on when the browser and Ichor confirm. A [temporary subscription failure](../../deploy/tests/notify-subscription.ts) retries once. Choose **Try again** to reconnect. If an embedded browser cannot connect, open Ichor in a full browser. On iPhone, open it in Safari, use **Share** then **Add to Home Screen**, and open the new icon. Member alerts are scoped to their wishes, questions, mentions and replies. Unread chat and pending decisions have separate meanings.
 
+### When two workspaces both have a Q1
+
+Open an alert to reach the quest or question in its original workspace. A quick answer replies to the original question. Answering one Q1 leaves the other open, including any saved draft. A grouped alert stays open until all its requests are settled. Quiet hours and scheduled reminders still apply.
+
+If a choice is stale, open the question again to see what still needs an answer. When Ichor cannot verify access, a quick action opens Home without naming the workspace. After a restart, Ichor checks queued alerts against current access, skips deliveries already recorded for that device and keeps a submitted reply from being posted twice.
+
+See [open requests](../../src/needs.ts), [delivery and answers](../../src/push.ts), [notification taps](../../src/web/sw.js), [two-workspace restart checks](../../deploy/tests/push-project.ts) and [offline tap checks](../../deploy/tests/notify-page.ts).
+
 ## Work appears stationary
 
 | Observation | Check first |
