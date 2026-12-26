@@ -39,8 +39,9 @@ RUN export get="curl -fsSL --retry 5 --retry-all-errors"; \
   UV_PYTHON_INSTALL_DIR=/opt/python uv python install -q $PYTHON && ln -s /opt/python/cpython-$PYTHON-*/bin/python3 /usr/local/bin/python3
 
 # The .NET projects start their parts with it, and do not build without it.
-RUN curl -fsSL --retry 5 https://aspire.dev/install.sh -o /tmp/aspire.sh && bash /tmp/aspire.sh --version $ASPIRE --install-path /opt/aspire/bin --skip-path >/dev/null 2>&1 && \
-  HOME=/tmp/aspire-home /opt/aspire/bin/aspire setup >/dev/null 2>&1 && rm -rf /tmp/aspire.sh /tmp/aspire-home /opt/aspire/cache /opt/aspire/logs && chown -R node:node /opt/aspire
+RUN export HOME=/tmp/aspire-home; mkdir -p $HOME && curl -fsSL --retry 5 https://aspire.dev/install.sh -o $HOME/install.sh && \
+  { bash $HOME/install.sh --version $ASPIRE --install-path /opt/aspire/bin --skip-path && /opt/aspire/bin/aspire setup; } >$HOME/log 2>&1 || { tail -20 $HOME/log; exit 1; }; \
+  ls /opt/aspire/bundle >/dev/null && rm -rf $HOME /opt/aspire/cache /opt/aspire/logs && chown -R node:node /opt/aspire
 
 # Those who write.
 RUN npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code t3@$T3 @anthropic-ai/claude-code@$CLAUDE @openai/codex@$CODEX pnpm@$PNPM >/dev/null && npm cache clean --force >/dev/null 2>&1
