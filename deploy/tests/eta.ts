@@ -1053,7 +1053,7 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
 
   // 12d. Real history replay (deploy/eta-history.json): zero moments hidden as "Too early to say",
   //      repairs & full Angel rounds are at-most-only, repair <= high >= 70%, and mid factor <= 1.9x. The limits are what the estimate reaches on the real day
-  //      (1.71x against 3.15x of the plain median; Live 25 of 36), and guard that it does not get worse. Going live takes seconds since 25 December.
+  //      (1.71x against 3.15x of the plain median; Live 25 of 36 before its upper end was widened), and guard that it does not get worse. Going live takes seconds since 25 December.
   const histPath = join(repoRoot, "deploy", "eta-history.json")
   if (existsSync(histPath)) {
     const parsed = JSON.parse(readFileSync(histPath, "utf8")) as { quests: Quest[]; tasks: Task[] }

@@ -1,9 +1,9 @@
-import { useRef } from "react"
 import type { Settings } from "../../../types.ts"
-import { hourly, SHAPES, type RentType } from "../../../rent-sizes.ts"
+import { defaults, hourly } from "../../../rent-sizes.ts"
 import { change, order, useLive } from "../../live.ts"
-import { money } from "../../ui.tsx"
+import { go, money } from "../../ui.tsx"
 import { Button } from "../../game/kit.tsx"
+import { MachineRows, Machines, price, reaches, Tools } from "../rent-parts.tsx"
 import { Choice, Num, Own, Section, Switch } from "../row.tsx"
 import { items, type Tab } from "../tab.ts"
 
@@ -13,64 +13,54 @@ const S = items({
   month_usd: { name: "Most money in a month", what: "For each God. The limit for all days of a month together.", help: "It counts beside the limit of a day. Whatever is reached first stops the renting. A God can have its own limits, in its own settings.", words: "limit cost budget dollars price" },
   all_day_usd: { name: "All Gods together in a day", what: "However many Gods rent, it is never more than this.", help: "Usual is as much as one God may spend. Raise it when several should rent on the same day.", words: "limit cost budget dollars total" },
   all_month_usd: { name: "All Gods together in a month", what: "The most that renting can cost you in a month.", help: "Usual is as much as one God may spend in a month.", words: "limit cost budget dollars total" },
-  most: { name: "Machines at the same time", what: "How many one God may have awake together.", help: "More machines finish more at once, and spend the money of the day sooner.", words: "amount number count servers" },
   type: { name: "Kind of machine", what: "Whether it shares its processors with strangers.", help: "Shared is the cheapest and fine for writing. An own or a fast one compiles and tests sooner, and has more sizes.", words: "shared vm performance fast dedicated" },
   size: { name: "Size", what: "Bigger ones compile and test faster, and cost more.", help: "Only sizes that Agent 37 really has. A machine of another size is ended at its next sleep, and a new one takes its place.", words: "cpu cores processors memory ram gb big small" },
   disk_gb: { name: "Disk of each", what: "Room for the repository and what is built from it.", help: "It costs a little also while a machine sleeps. Counts for new machines.", words: "size storage gb space" },
-  idle_min: { name: "Sleep when idle for", what: "A sleeping machine costs only its disk.", help: "Waking takes a moment, so very short times slow the work down.", words: "pause idle time minutes" },
+  machines: { name: "Machines now", what: "What is rented at this moment, and what it does.", help: "Ichor makes them, puts them to sleep and ends them by itself. You never have to do it.", words: "list awake asleep instances" },
+  tools: { name: "Tools on a machine", what: "The same programs and versions as on your own servers.", help: "Ichor builds an image with all of them by itself, tests it on a real machine, and only then uses it. It holds no key: each machine gets its own short one at its start.", words: "image versions programs docker codex opencode claude browser" },
+  use: { name: "What they are for", what: "They test. Agents write there only in need, if you like.", help: "Tests use processors, writing hardly does. So agents that write only go there when your own servers are short of memory.", words: "purpose compile testing agents" },
+  wait_s: { name: "Wait for your own servers", what: "So long work waits before a machine is made for it.", help: "Making one takes about a minute, so waiting a little often saves the money. One that sleeps is woken after 20 seconds at the latest.", words: "patience seconds delay" },
+  idle_min: { name: "Sleep when idle for", what: "A sleeping machine costs only its disk.", help: "Waking takes up to two minutes, so very short times slow the work down.", words: "pause idle time minutes" },
   delete_days: { name: "Delete after sleeping for", what: "Then it costs nothing any more.", help: "What was worked on is saved before. The next work gets a new machine.", words: "remove days end" },
-  stop: { name: "Stop everything now", what: "Ends all work on rented machines and puts them to sleep.", help: "Nothing is rented again until you start it. Use it when something costs more than it should.", words: "emergency sleep all halt" },
+  stop: { name: "Stop everything now", what: "Ends all work on rented machines. Nothing is rented until you start it again.", help: "Asleep they keep their work and cost only their disk. Ended they cost nothing, and one whose work could not be saved stays asleep.", words: "emergency sleep all halt end delete" },
 })
 type Rent = Settings["rent"]
-// The values of `defaults` in src/elastic.ts, which the page cannot load. deploy/tests/settings.ts compares them.
-export const usual: Rent = { on: false, most: 2, day_usd: 1, month_usd: 10, type: "default", cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }
-const kinds: [RentType, string][] = [["default", "Shared"], ["vm", "Its own"], ["performance", "Fast"]]
-const offered = (type: RentType) => SHAPES.filter(s => s.types.includes(type))
-/** What to send for this kind and size, with a disk that fits. */
-const machine = (type: RentType, cpu: number, memory_gb: number, disk: number) => {
-  const shape = offered(type).find(s => s.cpu === cpu && s.memory_gb === memory_gb) ?? offered(type).find(s => s.cpu === cpu) ?? offered(type)[0]!
-  return { type, cpu: shape.cpu, memory_gb: shape.memory_gb, disk_gb: Math.min(disk, shape.disk[type]) }
-}
-
-type Machine = Pick<Rent, "cpu" | "memory_gb" | "disk_gb"> & { type: RentType }
-/** Kind, size and disk are one machine. Each change builds on what was chosen just before, also while that is still on its way. */
-function useMachine(rent: Rent) {
-  const now: Machine = { type: rent.type ?? "default", cpu: rent.cpu, memory_gb: rent.memory_gb, disk_gb: rent.disk_gb }
-  const want = useRef(now), going = useRef(0), heard = useRef(now)
-  heard.current = now
-  if (!going.current) want.current = now
-  return async (choose: (m: Machine) => Machine) => {
-    const next = want.current = choose(want.current)
-    going.current++
-    const a = await change("rent", next)
-    going.current--
-    if (!a.ok && !going.current) want.current = heard.current
-    return a
-  }
+export const usual: Rent = defaults
+/** The one thing that puts it right, when there is one. */
+function fix(why: string) {
+  if (/github|repositor/i.test(why)) return <Button kind="you" onClick={() => go("settings/github")}>Open GitHub settings</Button>
+  if (/past due|balance/i.test(why)) return <a className="button" href="https://www.agent37.com/dashboard/cloud/billing" target="_blank" rel="noreferrer">Open the wallet at Agent 37</a>
 }
 
 function View() {
-  const main = useLive().settings.find(s => s.id === "main"), rent = main?.rent ?? usual, now = main?.rent_state, hour = hourly(rent), type = rent.type ?? "default", size = `${rent.cpu}/${rent.memory_gb}`, choose = useMachine(rent)
+  const live = useLive(), main = live.settings.find(s => s.id === "main"), rent: Rent = { ...usual, ...(main?.rent ?? {}), type: main?.rent ? main.rent.type ?? "default" : usual.type }, now = main?.rent_state
+  const list = live.server.filter(s => s.rented).sort((a, b) => a.rented!.made - b.rented!.made)
+  const costs = list.reduce((n, s) => n + (s.rented!.size ? hourly(s.rented!.size, s.rented!.state === "asleep") : 0), 0)
+  const troubles = live.project.filter(p => !p.archived).flatMap(p => { const why = main?.rents?.[p.id]?.state?.why; return why ? [{ p, why }] : [] })
   const keep = <K extends keyof Rent>(k: K) => ({ s: S[k as keyof typeof S], value: rent[k] as number, usual: usual[k] as number, save: (v: number) => change("rent", { [k]: v }) })
   return <>
     <Section title="Renting">
       {now?.halted && <div className="st-note" role="status"><p>You stopped renting. Nothing is rented until you start it again.</p><div><Button kind="you" onClick={() => order("rent.go")}>Start renting again</Button></div></div>}
-      {now?.why && !now.halted && <p className="st-note">{now.why}</p>}
+      {now?.why && !now.halted && <div className="st-note" data-bad="" role="status"><p>{now.why}</p>{fix(now.why) && <div>{fix(now.why)}</div>}</div>}
+      {troubles.map(({ p, why }) => <div key={p.id} className="st-note"><p><b>{p.name}:</b> {why}</p><div><a className="button" href={`#w/${p.id}/setup/rent`}>Its own limits</a></div></div>)}
       <Switch s={S.on} value={rent.on} usual={usual.on} save={v => change("rent", { on: v })} ask={v => v ? `Ichor may then spend up to ${money(rent.all_day_usd ?? rent.day_usd)} a day and ${money(rent.all_month_usd ?? rent.month_usd)} a month.` : undefined} />
-      <div className="st-facts"><div><small>Left</small><b>{money(now?.balance_usd)}</b></div><div><small>Today</small><b>{money(now?.day_usd)}</b></div><div><small>This month</small><b>{money(now?.month_usd)}</b></div></div>
-      <Own s={S.stop}><Button kind="danger" confirmLabel="Yes, stop all of it" onClick={() => order("rent.stop")}>Stop and sleep all</Button></Own>
+      <div className="st-facts"><div><small>An hour now</small><b>{price(costs)}</b></div><div><small>In the wallet</small><b>{money(now?.balance_usd)}</b></div><div><small>Today</small><b>{money(now?.day_usd)}</b></div><div><small>Left for today</small><b>{money(Math.max(0, (rent.all_day_usd ?? rent.day_usd) - (now?.day_usd ?? 0)))}</b></div><div><small>This month</small><b>{money(now?.month_usd)}</b></div></div>
+      <Own s={S.machines}><Machines list={list} named /></Own>
+      <Own s={S.stop}><div className="orders"><Button kind="danger" confirmLabel="Yes, stop all of it" onClick={() => order("rent.stop")}>Stop and sleep all</Button><Button kind="danger" confirmLabel="Yes, stop all and end them" onClick={() => order("rent.end")}>End all machines now</Button></div></Own>
     </Section>
-    <Section title="Limits">
+    <Section title="Limits" note={`Only money limits how many there are. Agent 37 itself lets this account have ${now?.memory_gb ?? 40} GB of memory awake at once.`}>
       <Num {...keep("day_usd")} least={0} most={1000} before="$" />
       <Num {...keep("month_usd")} least={0} most={10000} before="$" step={5} />
-      <Num {...keep("most")} least={0} most={20} />
       <Num follows {...keep("all_day_usd")} value={rent.all_day_usd ?? rent.day_usd} usual={rent.day_usd} least={0} most={10000} before="$" />
       <Num follows {...keep("all_month_usd")} value={rent.all_month_usd ?? rent.month_usd} usual={rent.month_usd} least={0} most={100000} before="$" step={5} />
     </Section>
-    <Section title="Size of a machine" note={rent.day_usd >= hour * 24 ? "Your limit is enough for a whole day" : `Your limit is enough for ${(rent.day_usd / hour).toFixed(1)} hours a day`}>
-      <Choice follows s={S.type} value={type} usual="default" options={kinds} save={t => choose(m => machine(t, m.cpu, m.memory_gb, m.disk_gb))} />
-      <Choice follows s={S.size} value={size} options={offered(type).map(o => [`${o.cpu}/${o.memory_gb}`, `${o.cpu} processors, ${o.memory_gb} GB`, `${money(hourly({ type, cpu: o.cpu, memory_gb: o.memory_gb, disk_gb: Math.min(rent.disk_gb, o.disk[type]) }) * 24)} for 24 hours`] as const)} save={v => { const [cpu, gb] = v.split("/").map(Number) as [number, number]; return choose(m => machine(m.type, cpu, gb, m.disk_gb)) }} />
-      <Num follows {...keep("disk_gb")} save={disk_gb => choose(m => ({ ...m, disk_gb }))} least={2} most={SHAPES.find(o => o.cpu === rent.cpu && o.memory_gb === rent.memory_gb)?.disk[type] || 100} unit="GB" step={2} />
+    <Section title="Size of a machine" note={reaches(rent)}>
+      <MachineRows rent={rent} usual={usual} most_gb={now?.memory_gb} s={S} send={m => change("rent", m)} />
+      <Tools s={S.tools} image={main?.rent_images?.shared} />
+    </Section>
+    <Section title="When they work">
+      <Choice s={S.use} value={rent.use ?? "both"} usual={usual.use} options={[["both", "Tests, and writing in need"], ["tests", "Only tests"]]} save={use => change("rent", { use })} />
+      <Num {...keep("wait_s")} least={0} most={3600} unit="seconds" step={15} />
     </Section>
     <Section title="When there is nothing to do">
       <Num {...keep("idle_min")} least={1} most={10080} unit="minutes" step={5} />

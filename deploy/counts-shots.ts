@@ -555,7 +555,7 @@ try {
     await page.screenshot(menuFile)
 
     // 2. Start page (World)
-    await page.eval(`location.hash = ""`)
+    await page.eval(`history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate"))`)
     await page.waitFor(`document.querySelector('[data-world] .wd-place[data-god="lantern"]')`, `${tag} start`)
     await Bun.sleep(100)
     await checkNoOverflow(page, `${tag} start`)
@@ -630,7 +630,7 @@ try {
 
   // 1440px desktop: Menu rail sits beside Start, Board, Chat, Map (with Citadel panel), and Servers
   await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
-  await page.eval(`location.hash = ""`)
+  await page.eval(`history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate"))`)
   await page.waitFor(`document.querySelector('[data-world] .wd-place[data-god="lantern"]') && document.querySelector('.mn-row[data-god="lantern"]')`, "1440 start + menu")
   await Bun.sleep(120)
   await checkNoOverflow(page, "1440 start")

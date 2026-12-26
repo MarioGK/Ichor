@@ -2,7 +2,8 @@
 import { judge, ONLY_WRITE, party, repair } from "../../src/prompts.ts"
 import { afterLanding } from "../../src/after.ts"
 import { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
-import { shopJobs, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
+import { roomForMore } from "../../src/proving.ts"
+import { began, queued, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import { bestOwner, blame, halves, readJoin } from "../../src/together.ts"
@@ -52,12 +53,21 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a" } })
   eq(takeShop(a, "Quest 3"), undefined, "a rented machine takes no job unless it is meant for it")
   put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true } })
+  queued.set("rent", 2)
+  eq(takeShop(a, "Quest 3"), undefined, "where commands stand in line no other test begins")
+  queued.clear()
   const third = takeShop(a, "Quest 3")!
   eq(third.server.id, "rent", "a rented workshop is one more place")
   eq(shopJobs().length, 3, "three servers, three jobs")
   first.leave(); first.leave()
   eq(takeShop(b, "Quest 4")?.server.id, "one", "a place that is free is taken again")
-  eq(takeShop(a, "Whole check", "rented"), undefined, "the rented one is at work")
+  const beside = takeShop(a, "Whole check", "rented")!
+  put("rent2", { rented: { instance: "i2", state: "awake", made: 1, project: "a", shop: true } })
+  const packed = takeShop(a, "Quest 5")!
+  eq(packed.server.id, "rent", "the fullest rented one that has room is filled first, so that the empty one falls asleep")
+  packed.leave(); store.remove("server", "rent2")
+  eq(beside.server.id, "rent", "a rented one with idle cores takes one more job beside the first")
+  beside.leave()
   third.leave()
   eq(takeShop(a, "Whole check", "rented")?.server.id, "rent", "the long check asks for the rented one alone")
   eq(takeShop(b, "Whole check", "rented"), undefined, "which is not there for another workspace")
@@ -70,9 +80,40 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
     const back = takeShop(b, "Quest 2, after a restart", "own", "two")!
     eq(back.server.id, "two", "back to where it ran")
     back.leave()
+    // Right after a restart that server is not measured yet. The test waits for it and does not begin anew on another one.
+    store.show("server", { id: "two", ssh: null, on: true })
+    eq(takeShop(b, "Quest 2, right after a restart", undefined, "two"), undefined, "it waits for its server")
+    put("three")
+    eq(takeShop(b, "Quest 2, right after a restart", undefined, "two"), undefined, "also when another one is free")
+    began.from = Date.now() - 60_000
+    const other = takeShop(b, "Quest 2, a minute later", undefined, "two")!
+    eq(other.server.id, "three", "but not for ever")
+    other.leave(); store.remove("server", "three"); began.from = Date.now(); put("two", { load: { ...load(), load1: 7 } })
+  }
+  {
+    // A long check that nobody waits for makes room for a quest, once, and only for a quest.
+    const c = project("c", { rule: "only", servers: ["soft"] }); put("soft")
+    let ended = 0
+    const long = takeShop(c, "Whole check", undefined, undefined, () => { ended++ })!
+    eq(takeShop(c, "Another whole check", undefined, undefined, () => {}), undefined, "one long check does not end the other")
+    eq(ended, 0, "nobody waits yet")
+    eq(takeShop(c, "Quest 9"), undefined, "its place is not free at once")
+    takeShop(c, "Quest 9")
+    eq([ended, questsWait()], [1, true], "it is ended once, and the quest is known to wait")
+    long.leave()
+    const nine = takeShop(c, "Quest 9")!
+    eq([nine.server.id, shopList().find(j => j.server === "soft")?.what], ["soft", "Quest 9"], "then the quest has it")
+    nine.leave(); store.remove("server", "soft")
   }
   put("two", { load: { ...load(), freeGb: 1 } })
-  eq(takeShop(a, "Quest 5"), undefined, "no job where memory is short")
+  eq(takeShop(a, "Quest 5")?.server.id, "rent", "a rented machine takes one more while its cores have room")
+  put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true }, load: { ...load(), load1: 7 } })
+  eq(takeShop(a, "Quest 6"), undefined, "no job where memory is short, and none where the cores are busy")
+}
+
+{
+  const machine = (load1: number, freeGb: number, rented = true) => ({ id: "m", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1, freeGb, totalGb: 8, diskGb: 10 }, ...(rented && { rented: { instance: "i", state: "awake", made: 1, project: "a" } }) }) as never
+  eq([roomForMore(machine(2, 5), 4), roomForMore(machine(3.6, 5), 4), roomForMore(machine(1, 2), 4), roomForMore(machine(1, 5), 12), roomForMore(machine(1, 5, false), 3)], [true, false, false, false, false], "one more only with cores and memory left, on a rented machine")
 }
 
 {

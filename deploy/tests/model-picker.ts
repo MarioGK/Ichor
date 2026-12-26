@@ -942,7 +942,7 @@ try {
       `Boolean(document.querySelector(".mp-head-btn")?.textContent?.includes(${JSON.stringify(secondRowName)}))`,
       { label: `Check 7: Alt+2 takes second row (${secondRowName})`, timeout: HEAD_WAIT },
     )
-    const stayedInChat = await page.eval<boolean>(`location.hash.includes("w-forge/chat")`)
+    const stayedInChat = await page.eval<boolean>(`location.pathname === "/forge/chat"`)
     need(stayedInChat, "Check 7: Alt+2 inside open picker must not switch workspace")
 
     const headBeforeEsc = await page.eval<string>(`document.querySelector(".mp-head-btn")?.textContent || ""`)

@@ -10,9 +10,8 @@ import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } 
 import { leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
-import type { MemberQuota } from "../quota-member.ts"
+import type { MemberQuota, OwnerLine } from "../quota-member.ts"
 import type { OwnUse } from "../own-use.ts"
-import type { QuotaView } from "../quota-math.ts"
 import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
 import { chatMark } from "./seen.ts"
 
@@ -79,9 +78,9 @@ export type AgentReply = {
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Incoming = Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
-const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, settings: true }
+const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
 const maps = Object.fromEntries(names.map(k => [k, new Map()])) as unknown as { [K in Kind]: Map<string, Docs[K]> }
 const lists = () => Object.fromEntries(names.map(k => [k, [...maps[k].values()]])) as unknown as All
@@ -289,9 +288,9 @@ export const onOlder = (f: (reply: OlderReply) => void) => {
   return () => { olderListeners.delete(f) }
 }
 
-const quotaListeners = new Set<(q: { quota: QuotaView } | { left: MemberQuota }) => void>()
+const quotaListeners = new Set<(q: { quota: OwnerLine } | { left: MemberQuota }) => void>()
 /** The quota, each time it is read anew. The first numbers come from `GET /quota`. */
-export const onQuota = (f: (q: { quota: QuotaView } | { left: MemberQuota }) => void) => {
+export const onQuota = (f: (q: { quota: OwnerLine } | { left: MemberQuota }) => void) => {
   quotaListeners.add(f)
   return () => { quotaListeners.delete(f) }
 }

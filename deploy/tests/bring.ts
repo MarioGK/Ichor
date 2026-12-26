@@ -368,9 +368,10 @@ try {
       const expectedAv = [
         `- ${join(fakeHome, "ichor", "media", soundId, "clip.wav")} (audio/wav)`,
         `- ${join(fakeHome, "ichor", "media", videoId, "movie.mp4")} (video/mp4)`,
+        "  No stills and no spoken words were prepared for this video.",
       ].join("\n")
-      need(avOut === expectedAv, `Sound/video legacy lines changed!\n  got:  ${JSON.stringify(avOut)}\n  want: ${JSON.stringify(expectedAv)}`)
-      console.log("PASS 2: picture, sound and video keep exact legacy lines")
+      need(avOut === expectedAv, `Sound/video lines changed!\n  got:  ${JSON.stringify(avOut)}\n  want: ${JSON.stringify(expectedAv)}`)
+      console.log("PASS 2: picture, sound and video keep expected lines")
     },
 
     // -----------------------------------------------------------------------

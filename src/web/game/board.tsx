@@ -29,6 +29,10 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
+import { overAt } from "../../clock.ts"
+import { sortsThroughGod } from "../../additions.ts"
+import { noticeOf } from "../../notice.ts"
+import { hide } from "../../secret.ts"
 import {
   badge,
   eta,
@@ -53,8 +57,11 @@ import type {
   Suggest,
   Task,
   Tier,
+  Todo,
   User,
 } from "../../types.ts"
+import { dueCount } from "../../todowords.ts"
+import { TodoTab, wakeTodoTitle } from "../todo.tsx"
 import type { Need } from "../../needs.ts"
 import { counts, liveCounts, needsLabel, type AgentEntry, type Counts } from "../counts.ts"
 import { feel, vibrateMoment } from "../effects/feel.ts"
@@ -68,10 +75,12 @@ import { changesHref } from "../places.ts"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
+import { questAdditions, type QuestAddition } from "../quest.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
+import { GoLiveCard } from "./golive.tsx"
 import { useGlide } from "./glide.ts"
 import {
   Button,
@@ -91,6 +100,7 @@ import {
   useKeys,
   type Doing,
   type Eta,
+  type Move,
   type ProgressParts,
   type QuestGlance,
   type Tone,
@@ -106,6 +116,7 @@ const DONE_PAGE = 6
 const CHAIN_PREVIEW = 3
 export const BOARD_TABS = [
   { id: "board", label: "Quests" },
+  { id: "todo", label: "To-do" },
   { id: "leaders", label: "Heroes" },
   { id: "trophies", label: "Trophies" },
 ] as const
@@ -645,6 +656,8 @@ function describeServers(rule: Project["rule"] | undefined, servers: readonly st
 function suggestTitleOf(s: Suggest): string {
   if (s.kind === "model") return `Model of the ${tierLabel(s.tier)}`
   if (s.kind === "servers") return "Servers"
+  if (s.kind === "rule") return `Rule in ${s.place}`
+  if (s.kind === "skill") return `Skill "${s.name}"`
   return `Wish for ${s.target || "Ichor"}`
 }
 
@@ -683,14 +696,23 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
       ? (s.was ?? project?.models?.[s.tier] ?? "none") || "none"
       : s.kind === "servers"
         ? describeServers(s.wasRule ?? project?.rule, s.wasServers ?? project?.servers)
-        : undefined
+        : s.kind === "rule"
+          ? s.old
+          : undefined
 
   const toValue =
     s.kind === "model"
       ? s.model
       : s.kind === "servers"
         ? describeServers(s.rule, s.servers)
-        : s.text
+        : s.kind === "rule"
+          ? s.text || "Would be removed"
+          : s.text
+
+  const doLabel = s.kind === "skill" ? "Add the skill" : "Do it"
+  const doBusyLabel = s.kind === "skill" ? "Adding…" : "Doing it…"
+  const noLabel = s.kind === "rule" ? "Keep my words" : "No"
+  const noBusyLabel = s.kind === "rule" ? "Keeping…" : "Declining…"
 
   const outcome =
     s.result || (s.state === "done" ? "Done." : "Declined. Ichor will not suggest this again.")
@@ -698,7 +720,9 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
   const shortLine =
     s.kind === "wish"
       ? toValue
-      : `${fromValue} → ${toValue}`
+      : s.kind === "skill"
+        ? s.description
+        : `${fromValue} → ${toValue}`
 
   return (
     <article
@@ -738,7 +762,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
               disabled={!connected || !!busyAct}
               onClick={() => send("do")}
             >
-              {busyAct === "do" ? "Doing it…" : "Do it"}
+              {busyAct === "do" ? doBusyLabel : doLabel}
             </Button>
           </div>
         )}
@@ -756,6 +780,38 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
                 <span className="gb-suggest-label">Wish</span>
                 <p className="gb-suggest-val">{toValue}</p>
               </div>
+            </div>
+          ) : s.kind === "rule" ? (
+            <div className="gb-suggest-diff">
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Your words now</span>
+                <span className="gb-suggest-val">{s.old}</span>
+              </div>
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">{s.text ? "New words" : "Change"}</span>
+                <span className="gb-suggest-val gb-suggest-to">{toValue}</span>
+              </div>
+            </div>
+          ) : s.kind === "skill" ? (
+            <div className="gb-suggest-diff" data-wish="">
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Name</span>
+                <span className="gb-suggest-val">{s.name}</span>
+              </div>
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">What it is for</span>
+                <span className="gb-suggest-val">{s.description}</span>
+              </div>
+              {s.from?.length > 0 && (
+                <div className="gb-suggest-row">
+                  <span className="gb-suggest-label">From</span>
+                  <span className="gb-suggest-val">{s.from.join(", ")}</span>
+                </div>
+              )}
+              <details className="suggest-fold">
+                <summary className="fold-sum"><Icon name="down" size={14} />Read the skill</summary>
+                <pre className="suggest-skill-text">{toValue}</pre>
+              </details>
             </div>
           ) : (
             <div className="gb-suggest-diff">
@@ -781,7 +837,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
                 disabled={!connected || !!busyAct}
                 onClick={() => send("no")}
               >
-                {busyAct === "no" ? "Declining…" : "No"}
+                {busyAct === "no" ? noBusyLabel : noLabel}
               </Button>
               {!connected && <small className="gb-suggest-wait" role="status">Waiting for connection…</small>}
             </div>
@@ -953,8 +1009,8 @@ function CardStepLine({
 }) {
   return (
     <div className="gb-steps-wrap">
-      <ol className="gb-steps" data-way="" aria-label="Quest steps">
-        {qSteps.map(s => {
+      <ol className="gb-steps" data-way="" data-steps={qSteps.length} aria-label="Quest steps">
+        {qSteps.map((s, idx) => {
           const isCurrent = s.state === "now" || s.state === "stuck"
           const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCurrent)
           return (
@@ -963,7 +1019,7 @@ function CardStepLine({
               className="gb-step"
               data-step={s.step}
               data-step-state={s.state}
-              data-way-start={s.step === "plan" ? "" : undefined}
+              data-way-start={idx === 0 ? "" : undefined}
               data-goal={s.step === "live" ? "" : undefined}
               aria-current={isCurrent ? "step" : undefined}
             >
@@ -979,6 +1035,39 @@ function CardStepLine({
   )
 }
 
+function AdditionLines({ additions }: { additions: readonly QuestAddition[] }) {
+  if (!additions.length) return null
+  return (
+    <div className="quest-additions" role="status" aria-live="polite">
+      {additions.map(a =>
+        a.kind === "sorting" ? (
+          <p key={a.id} className="quest-addition">
+            Addition arrived, sorting now: <span className="quest-addition-words">{a.text}</span>
+          </p>
+        ) : (
+          <p key={a.id} className="quest-addition">
+            {a.href && a.quest ? (
+              <a href={a.href}>
+                Became next quest #{a.quest.n}: {a.quest.title}
+              </a>
+            ) : (
+              <>
+                Became the next quest: <span className="quest-addition-words">{a.text}</span>
+              </>
+            )}
+          </p>
+        ),
+      )}
+    </div>
+  )
+}
+
+/** The lines of a card that waits for Go live: it has no row of orders, which shows them otherwise. */
+function GoLiveAdditions({ q, pending }: { q: Quest; pending: readonly string[] }) {
+  const live = useLive()
+  return <AdditionLines additions={questAdditions(q, live.message, live.quest, pending)} />
+}
+
 function CardActionRow({
   q,
   status,
@@ -992,13 +1081,21 @@ function CardActionRow({
   tell: (what: string, text?: string) => boolean
   hidePrimary?: boolean
 }) {
+  const live = useLive()
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useKeptText(`quest ${q.id}`)
+  const [pending, setPending] = useState<string[]>([])
+  useEffect(() => { setPending([]) }, [q.id])
   const draftRef = useRef(draft)
   draftRef.current = draft
   const areaRef = useRef<HTMLTextAreaElement>(null)
   const type = (t: string) => { draftRef.current = t; setDraft(t) }
   const mainAction = status.act?.what
+
+  const additions = useMemo(
+    () => (full ? questAdditions(q, live.message, live.quest, pending) : []),
+    [full, q, live.message, live.quest, pending],
+  )
 
   const hasModelPicker = can(q, "model") && !!q.wants && !over(q)
   const act = status.act
@@ -1006,7 +1103,7 @@ function CardActionRow({
   const canOrders = q.state !== "delivered" && (full || canOrderSmall(q))
   const showAnyway = canOrders && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = canOrders && can(q, "resume") && q.state === "paused" && mainAction !== "resume" && full
-  const showAgain = canOrders && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
+  const showAgain = canOrders && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped" && !q.undo))
   const changes = canOrders && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
   const adds = canOrders && full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = canOrders && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
@@ -1016,11 +1113,13 @@ function CardActionRow({
 
   const showMainHere = !!act && !hidePrimary
   const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
-  if (!hasAny && !write) return voice.offers
+  if (!hasAny && !write && !additions.length) return voice.offers
 
   const send = () => {
     const text = draftRef.current.trim()
-    if (write && text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+    const what = write === "change" && q.state === "asking" ? "change" : "say"
+    if (write && text && tell(what, text)) {
+      if (what === "say" && sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setPending(p => [...p, hide(text).trim()])
       notifySent(voice.field, text)
       type("")
       setWrite(undefined)
@@ -1030,7 +1129,7 @@ function CardActionRow({
 
   return (
     <>
-      <div className="gb-actions" data-needs={status.needs || undefined}>
+      {hasAny && <div className="gb-actions" data-needs={status.needs || undefined}>
         {showMainHere && (
           <Button
             kind={status.needs ? "you" : "main"}
@@ -1092,7 +1191,7 @@ function CardActionRow({
             Stop
           </Button>
         )}
-      </div>
+      </div>}
 
       <LimitModels q={q} hasMain={!!act} />
 
@@ -1107,7 +1206,7 @@ function CardActionRow({
             value={draft}
             onChange={e => type(e.target.value)}
             aria-label={write === "change" ? "What to change" : "What to add"}
-            placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
+            placeholder={write === "change" ? "What should be different?" : q.small ? "What else should the builder know or do?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
               if (sends(e)) {
                 e.preventDefault()
@@ -1131,6 +1230,8 @@ function CardActionRow({
         </form>
       )}
       {voice.offers}
+
+      <AdditionLines additions={additions} />
     </>
   )
 }
@@ -1224,13 +1325,26 @@ export const QuestCardView = memo(function QuestCardView({
   const rowRef = useRef<HTMLElement | null>(null)
   const refNow = useSlowClock(overrideNow ?? q.ended)
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen))
+  const [goLiveChange, setGoLiveChange] = useState(false)
+  const [goLiveDraft, setGoLiveDraft] = useState("")
+  const [goLiveSent, setGoLiveSent] = useState<string[]>([])
+  const showGoLive = useRef(false)
 
   useEffect(() => {
     if (chosen) {
       if (expandable) setExpanded(true)
-      rowRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+      // Go live is in the card below the steps: show the card. Not drawn yet: the effect below does it.
+      const card = rowRef.current?.querySelector('[data-golive-card="true"]')
+      if (!card) showGoLive.current = true
+      ;(card ?? rowRef.current)?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
     }
   }, [chosen, expandable])
+
+  useEffect(() => {
+    if (!showGoLive.current) return
+    showGoLive.current = false
+    rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+  }, [expanded])
 
   const { glance, status, qSteps, parts } = useMemo(
     () =>
@@ -1257,9 +1371,19 @@ export const QuestCardView = memo(function QuestCardView({
   const href = `#${questPath(q)}`
   const rowKind: StatusGroup = groupOverride ?? status.group
   const showNeeds = canAct && status.needs && rowKind === "you"
+  const isPushAsk = canAct && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
   const isOpen = !expandable || expanded
   const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
-  const showPrimaryOnRow = expandable && !!primaryAct
+  const showPrimaryOnRow = expandable && !!primaryAct && !(isOpen && isPushAsk)
+  const pushMainLabel = project?.live ? "Go live" : (primaryAct?.label ?? "Add it to the project")
+  const pushMainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+  const goLiveMoves: Move[] = isPushAsk
+    ? [
+        { id: "push", say: pushMainLabel, tip: pushMainTip, main: true },
+        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+        { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+      ]
+    : []
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
 
   const toggleOpen = () => {
@@ -1267,6 +1391,7 @@ export const QuestCardView = memo(function QuestCardView({
     if (!expandable) return
     const next = !expanded
     feel(next ? "open" : "close")
+    showGoLive.current = next && isPushAsk
     setExpanded(next)
   }
 
@@ -1292,7 +1417,7 @@ export const QuestCardView = memo(function QuestCardView({
           now={overrideNow}
         />
       ) : (
-        <span className="gb-row-why">{status.now}</span>
+        <span className="gb-row-why">{isPushAsk ? noticeOf(q).line : status.now}</span>
       )}
     </>
   )
@@ -1321,12 +1446,12 @@ export const QuestCardView = memo(function QuestCardView({
       <div className="gb-row-top">
         <div className="gb-row-art">
           <QuestArt q={q} size={rowKind === "run" ? 36 : 34} />
-          {owner && rowKind === "run" && (
+          {owner && rowKind === "run" && !q.small && (
             <span className="gb-being-badge" title={hero ? `${hero.name} (Lv ${hero.level})` : "Leader at work"}>
               <BeingArt hero={hero} state={beingStateForQuest(q)} size={22} />
             </span>
           )}
-          {owner && rowKind !== "run" && !isOpen && (
+          {owner && rowKind !== "run" && !isOpen && !q.small && (
             <span className="face" aria-hidden="true" />
           )}
         </div>
@@ -1352,10 +1477,10 @@ export const QuestCardView = memo(function QuestCardView({
               kind={showNeeds ? "you" : "main"}
               size="sm"
               data-main-button=""
-              tip={status.next}
+              tip={isPushAsk ? pushMainTip : status.next}
               onClick={() => tell(primaryAct.what, primaryAct.text)}
             >
-              {primaryAct.label}
+              {isPushAsk ? pushMainLabel : primaryAct.label}
             </Button>
           ) : rowKind === "run" ? (
             <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
@@ -1377,22 +1502,24 @@ export const QuestCardView = memo(function QuestCardView({
         <div className="gb-row-detail">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              {owner && (
+              {owner && !q.small && (
                 <BeingArt hero={hero} state={beingStateForQuest(q)} size={28} />
               )}
               <Tag tone={rowTone} pulse={rowKind === "run"} shape={showNeeds ? "bolt" : "dot"}>
                 {glance.state}
               </Tag>
-              {owner && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
+              {owner && !q.small && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
             </div>
             {owner && <CardAge q={q} now={overrideNow} />}
           </div>
 
-          <div className="gb-status" aria-live="polite" aria-atomic="true">
-            <p className="gb-status-now">{status.now}</p>
-            <p className="gb-status-next">{status.next}</p>
-            <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
-          </div>
+          {!isPushAsk && (
+            <div className="gb-status" aria-live="polite" aria-atomic="true">
+              <p className="gb-status-now">{status.now}</p>
+              <p className="gb-status-next">{status.next}</p>
+              <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
+            </div>
+          )}
 
           {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
 
@@ -1409,18 +1536,71 @@ export const QuestCardView = memo(function QuestCardView({
             </div>
           )}
 
-          {/* Green is strictly for proof! */}
-          {owner && q.state === "push?" && !!q.evidence?.length && (
-            <div className="gb-decide" data-proof="true">
-              <ClampList title="What the Angel saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
-            </div>
+          {isPushAsk && (
+            <GoLiveCard
+              quest={q}
+              moves={goLiveMoves}
+              expandedMoveId={goLiveChange ? "change" : undefined}
+              onMove={m => {
+                if (m.id === "change") {
+                  setGoLiveChange(v => !v)
+                  return
+                }
+                if (m.id === "push") tell("push")
+                else if (m.id === "stop") tell("stop")
+              }}
+              composer={goLiveChange ? (
+                <form
+                  className="gb-inline-form"
+                  onSubmit={e => {
+                    e.preventDefault()
+                    const text = goLiveDraft.trim()
+                    if (text && tell("say", text)) {
+                      if (sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setGoLiveSent(p => [...p, hide(text).trim()])
+                      setGoLiveDraft("")
+                      setGoLiveChange(false)
+                    }
+                  }}
+                >
+                  <textarea
+                    name="text"
+                    rows={3}
+                    autoFocus
+                    maxLength={8000}
+                    value={goLiveDraft}
+                    onChange={e => setGoLiveDraft(e.target.value)}
+                    aria-label="What to change"
+                    placeholder="What should be different?"
+                    onKeyDown={e => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        e.currentTarget.form?.requestSubmit()
+                      }
+                      if (e.key === "Escape") {
+                        e.stopPropagation()
+                        setGoLiveChange(false)
+                      }
+                    }}
+                  />
+                  <div className="gb-actions">
+                    <Button type="submit" kind="main" size="sm" disabled={!goLiveDraft.trim()}>
+                      Send
+                    </Button>
+                    <Button kind="quiet" size="sm" onClick={() => setGoLiveChange(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              ) : undefined}
+            />
           )}
+          {isPushAsk && full && <GoLiveAdditions q={q} pending={goLiveSent} />}
 
           {q.state === "delivered" && !hideBuilt && q.built && (
             <Clamp text={q.built} className="gb-summary" limit={full ? 360 : 180} />
           )}
 
-          {canAct && (
+          {canAct && !isPushAsk && (
             <CardActionRow
               q={q}
               status={status}
@@ -1662,12 +1842,14 @@ export function OpenNotesSection({
   notes,
   projects,
   users,
+  todos,
   me,
   now: overrideNow,
 }: {
   notes: readonly Message[]
   projects?: readonly Project[]
   users?: readonly User[]
+  todos?: readonly Todo[]
   me?: User
   now?: number
 }) {
@@ -1687,15 +1869,18 @@ export function OpenNotesSection({
           const proj = projects?.find(p => p.id === m.project)
           const fromProject = projects?.find(p => p.id === m.by)
           const user = users?.find(u => u.id === m.by)
-          const who = fromProject
-            ? `The God of ${fromProject.name}`
-            : !m.by || m.by === me?.id
-              ? "You"
-              : user?.name ?? "Somebody"
+          const who = m.todo
+            ? "Ichor"
+            : fromProject
+              ? `The God of ${fromProject.name}`
+              : !m.by || m.by === me?.id
+                ? "You"
+                : user?.name ?? "Somebody"
           const reading = !!proj?.reading?.includes(m.id)
           const state = reading ? "reading" : m.state === "failed" ? "failed" : "waiting"
           const label = reading ? "The God is reading" : m.state === "failed" ? "Not answered" : "Waits"
           const to = `w/${m.project}/chat/${m.id}`
+          const text = m.todo ? `Due: ${wakeTodoTitle(m, todos)}` : (m.text.trim() || "Attached a file")
           return (
             <li key={m.id}>
               <a className="gb-note open-note" href={`#${to}`} data-state={state}>
@@ -1703,7 +1888,7 @@ export function OpenNotesSection({
                   <b>{who}</b>
                   <small className="gb-age" style={{ marginLeft: "auto" }}>{span(Math.max(0, now - m.at))} ago</small>
                 </header>
-                <p className="gb-note-text">{m.text.trim() || "Attached a file"}</p>
+                <p className="gb-note-text">{text}</p>
                 <small className="gb-note-state" data-state={state}>{label}</small>
               </a>
             </li>
@@ -1776,6 +1961,7 @@ export type QuestsViewProps = {
   projects?: Project[]
   servers?: Server[]
   notes: Message[]
+  todos?: Todo[]
   messages?: Message[]
   suggestions?: Message[]
   routines?: Routine[]
@@ -1806,6 +1992,7 @@ export const QuestsView = memo(function QuestsView({
   projects,
   servers = [],
   notes,
+  todos,
   messages,
   suggestions = [],
   routines,
@@ -2010,7 +2197,7 @@ export const QuestsView = memo(function QuestsView({
   const allGrouped = useMemo(() => {
     const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
     const doneNewest = (a: Quest, b: Quest) =>
-      (b.ended ?? b.at ?? 0) - (a.ended ?? a.at ?? 0) || (b.n ?? 0) - (a.n ?? 0)
+      (overAt(b) ?? b.at ?? 0) - (overAt(a) ?? a.at ?? 0) || (b.n ?? 0) - (a.n ?? 0)
 
     const buckets: Record<StatusGroup, Quest[]> = { you: [], run: [], wait: [], done: [] }
     const statusById = new Map<string, Status>()
@@ -2569,6 +2756,7 @@ export const QuestsView = memo(function QuestsView({
                   notes={remainingNotes}
                   projects={projects ?? (project ? [project] : undefined)}
                   users={users}
+                  todos={todos}
                   me={me}
                   now={overrideNow}
                 />
@@ -2738,8 +2926,13 @@ export function Board({
   const allTasks = propTasks ?? allTasksStore
   const nav = onGo ?? go
   const guest = live.me?.role === "guest"
+  const owner = isOwner(live.me)
   const archived = !!project?.archived
-  const tab = !guest && project && BOARD_TABS.some(t => t.id === view) ? view : "board"
+  const visibleTabs = useMemo(
+    () => (owner ? BOARD_TABS : BOARD_TABS.filter(t => t.id !== "todo")),
+    [owner],
+  )
+  const tab = !guest && project && visibleTabs.some(t => t.id === view) ? view : "board"
   const base = `w/${project!.id}`
   const projectId = project?.id
 
@@ -2748,9 +2941,33 @@ export function Board({
   const notes = useMemo(
     () =>
       live.message
-        .filter(m => m.from === "you" && m.note === "open" && !m.wake && m.project === projectId)
+        .filter(m =>
+          m.from === "you"
+          && m.note === "open"
+          && !m.wake
+          && (owner || !m.todo)
+          && m.project === projectId,
+        )
         .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
-    [live.message, projectId],
+    [live.message, projectId, owner],
+  )
+
+  const dueTodosCount = useMemo(
+    () =>
+      !owner || !projectId
+        ? 0
+        : dueCount(live.todo.filter(t => t.project === projectId)),
+    [live.todo, owner, projectId],
+  )
+
+  const boardTabs = useMemo(
+    () =>
+      visibleTabs.map(t =>
+        t.id === "todo"
+          ? { ...t, count: dueTodosCount > 0 ? dueTodosCount : undefined, tone: "run" as const }
+          : t,
+      ),
+    [visibleTabs, dueTodosCount],
   )
 
   const suggestions = useMemo(
@@ -2796,7 +3013,7 @@ export function Board({
         ) : (
           <div className="gb-topbar-tabs">
             <Tabs
-              items={BOARD_TABS}
+              items={boardTabs}
               value={tab}
               onChange={id => nav(`${base}/${id}`)}
               label="Board sections"
@@ -2823,7 +3040,8 @@ export function Board({
           </div>
         )}
 
-        {tab === "leaders" ? <Leaders project={project!} chosen={quest} />
+        {tab === "todo" && owner && project ? <TodoTab project={project} />
+          : tab === "leaders" ? <Leaders project={project!} chosen={quest} />
           : tab === "trophies" ? <TrophyHall project={project!} />
           : <QuestsView
           quests={boardQuests}
@@ -2833,6 +3051,7 @@ export function Board({
           projects={live.project}
           servers={live.server}
           notes={notes}
+          todos={owner ? live.todo : undefined}
           messages={live.message}
           suggestions={suggestions}
           routines={live.routine}

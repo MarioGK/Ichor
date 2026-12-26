@@ -1,0 +1,775 @@
+/* ==========================================================================
+   ICHOR — Schedules Page (Built-in schedules, open care cards, owner routines)
+   Dark-only forged layout matching Servers & Settings. Zero light-mode rules.
+   ========================================================================== */
+
+.sched-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  background: var(--ground);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+}
+
+.sched-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 54px;
+  max-height: 64px;
+  padding: calc(6px + env(safe-area-inset-top)) 18px 6px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.sched-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sched-head-title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sched-back {
+  display: none;
+}
+
+.sched-body {
+  flex: 1;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px 20px calc(28px + env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+  align-content: start;
+}
+
+.sched-offline {
+  padding: 10px 13px;
+  border: 1px solid color-mix(in srgb, var(--ask) 55%, var(--seam));
+  border-radius: 10px;
+  background: var(--plate);
+  color: var(--ask);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.sched-sec {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.sched-sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--seam);
+  padding-bottom: 7px;
+}
+
+.sched-sec-head h2 {
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+}
+
+.sched-sec-sub {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+/* --- Open care suggestion cards at top of page --- */
+
+.sched-suggests {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.sched-suggest-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+}
+
+.sched-suggest-wrap .suggest-card {
+  max-width: 100%;
+}
+
+.sched-suggest-space {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+/* --- Built-in schedule cards --- */
+
+.sched-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.sched-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding: 14px 16px;
+  border: 1px solid var(--seam);
+  border-radius: 12px;
+  background: var(--plate);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sched-card[data-off] {
+  background: color-mix(in srgb, var(--plate) 62%, var(--ground));
+  border-style: dashed;
+  border-color: var(--seam-2);
+}
+
+.sched-card[data-state="running"] {
+  border-color: color-mix(in srgb, var(--blood) 65%, var(--seam));
+}
+
+.sched-card[data-state="failed"] {
+  border-color: color-mix(in srgb, var(--bad-bright) 58%, var(--seam));
+}
+
+.sched-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sched-card-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sched-card-title h3 {
+  font-size: 16px;
+  font-weight: 680;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sched-card-desc {
+  font-size: 13.5px;
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.sched-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 680;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--text);
+}
+
+.sched-pill[data-tone="run"] {
+  border-color: var(--blood-border);
+  background: var(--blood-soft);
+  color: var(--blood-bright);
+}
+
+.sched-pill[data-tone="bad"] {
+  border-color: var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+}
+
+.sched-pill[data-tone="wait"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.sched-toggle {
+  flex: none;
+  min-height: 36px;
+  justify-content: center;
+}
+
+.sched-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.sched-when-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text);
+  font-weight: 560;
+}
+
+.sched-tz {
+  color: var(--dim);
+  font-weight: 450;
+}
+
+.sched-run-line {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.sched-run-line b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sched-run-line[data-failed] {
+  color: var(--bad-bright);
+}
+
+/* Immediate wait / skipped notices */
+
+.sched-notices {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sched-wait-line,
+.sched-skip-line {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sched-wait-line {
+  border: 1px solid var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--text);
+}
+
+.sched-wait-line b {
+  color: var(--gold);
+  font-weight: 650;
+}
+
+.sched-skip-line {
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--dim);
+}
+
+.sched-skip-line b {
+  color: var(--text);
+  font-weight: 620;
+}
+
+.sched-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Inline schedule time editor */
+
+.sched-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--seam-2);
+  border-radius: 10px;
+  background: var(--ground);
+  min-width: 0;
+}
+
+/* Own servers quiet-threads block inside Clear away threads */
+
+.sched-own {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding-top: 10px;
+  border-top: 1px solid var(--seam);
+  min-width: 0;
+}
+
+.sched-own-head {
+  display: grid;
+  gap: 2px;
+}
+
+.sched-own-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.sched-own-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sched-own-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--seam);
+  border-radius: 10px;
+  background: var(--ground);
+  min-width: 0;
+}
+
+.sched-own-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.sched-own-name {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.sched-own-count {
+  font-size: 13px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.sched-own-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.sched-days-field {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.sched-days-field input {
+  width: 82px;
+  min-width: 72px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Folded last runs */
+
+.sched-fold {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
+  min-width: 0;
+}
+
+.sched-fold > summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--dim);
+  padding: 6px 2px;
+  user-select: none;
+}
+
+.sched-fold > summary:hover {
+  color: var(--text);
+}
+
+.sched-runs-groups {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.sched-runs-ws {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sched-runs-ws-title {
+  font-size: 12.5px;
+  font-weight: 680;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sched-runs {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sched-run-item {
+  border: 1px solid var(--seam);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--ground);
+  display: grid;
+  gap: 5px;
+  font-size: 13.5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sched-run-item[data-state="failed"] {
+  border-color: var(--bad-border);
+}
+
+.sched-run-item[data-state="undone"] {
+  border-style: dashed;
+  border-color: var(--seam-2);
+}
+
+.sched-run-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sched-run-who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sched-run-who b {
+  font-weight: 630;
+  color: var(--text);
+}
+
+.sched-run-changes {
+  list-style: disc;
+  padding-left: 18px;
+  display: grid;
+  gap: 2px;
+  color: var(--text);
+}
+
+.sched-run-item[data-state="undone"] .sched-run-changes {
+  text-decoration: line-through;
+  color: var(--dim);
+}
+
+.sched-undo-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.sched-undo-note {
+  font-size: 12.5px;
+  color: var(--dim);
+  line-height: 1.38;
+}
+
+/* --- Owner routines (habits), grouped by workspace --- */
+
+.sched-ws-groups {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.sched-ws-group {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+
+.sched-ws-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.sched-ws-head h3 {
+  font-size: 14.5px;
+  font-weight: 660;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sched-ws-count {
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.habits {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.habit {
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.habit[data-off] {
+  background: color-mix(in srgb, var(--plate) 58%, var(--ground));
+  border-style: dashed;
+  border-color: var(--seam-2);
+}
+
+.habit-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.habit-text {
+  font-size: 14.5px;
+  font-weight: 560;
+  min-width: 0;
+  flex: 1;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.habit-toggle {
+  flex: none;
+  min-height: 36px;
+}
+
+.habit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.habit-runs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.habit-became {
+  font-size: 13px;
+  color: var(--dim);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  overflow-wrap: anywhere;
+}
+
+.habit-became a {
+  color: var(--text);
+  font-weight: 560;
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+  text-underline-offset: 2px;
+}
+
+.habit > .orders {
+  margin-top: 2px;
+}
+
+.habit > .orders button {
+  min-height: 34px;
+  padding: 4px 11px;
+  font-size: 13px;
+}
+
+.habit-form {
+  width: 100%;
+  min-width: 0;
+}
+
+.habit-form label,
+.sched-editor label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--dim);
+  min-width: 0;
+}
+
+.habit-form label :is(input, select, textarea),
+.sched-editor label :is(input, select, textarea) {
+  color: var(--text);
+}
+
+.habit-form .two > label,
+.sched-editor .two > label {
+  min-width: 0;
+}
+
+.habit-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+}
+
+.habit-day {
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 2px;
+  font-size: 12.5px;
+  font-weight: 560;
+  background: var(--plate);
+  color: var(--dim);
+}
+
+.habit-day[aria-pressed="true"] {
+  background: var(--mine);
+  border-color: var(--mine-seam);
+  color: var(--text);
+}
+
+.sched-add-head {
+  font-size: 14px;
+  font-weight: 640;
+  color: var(--text);
+}
+
+/* --- Phone & touch adjustments (360px / 390px) --- */
+
+@media (max-width: 759px), (pointer: coarse) {
+  .sched-back {
+    display: inline-flex;
+  }
+
+  .sched-head {
+    padding: calc(4px + env(safe-area-inset-top)) 10px 4px 6px;
+    min-height: 52px;
+  }
+
+  .sched-body {
+    padding: 10px 12px calc(24px + env(safe-area-inset-bottom));
+    gap: 16px;
+  }
+
+  .sched-card {
+    padding: 12px 13px;
+    gap: 7px;
+  }
+
+  .sched-page input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .sched-page select,
+  .sched-page textarea {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  .sched-page button,
+  .sched-page .button,
+  .sched-fold > summary,
+  .habit > .orders button,
+  .habit-day {
+    min-height: 44px;
+  }
+
+  .sched-toggle,
+  .habit-toggle,
+  .sched-own-controls .switch {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .sched-fold > summary {
+    padding-block: 10px;
+  }
+
+  .habit-became a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 6px 0;
+  }
+
+  .sched-undo-box {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 420px) {
+  .habit-days {
+    gap: 3px;
+  }
+
+  .habit-day {
+    font-size: 11.5px;
+    padding: 4px 1px;
+  }
+}
