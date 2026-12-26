@@ -1,6 +1,6 @@
 /** Proof of work UI: rows from provenRows(), lazy real output from /media/ID, task proof line, card count line, and plan proofs. */
 import { memo, useCallback, useEffect, useState } from "react"
-import { provenCount, provenRows, type Row } from "../proven.ts"
+import { noSmallProof, provenCount, provenRows, type Row } from "../proven.ts"
 import type { Proof, ProofRun, Quest, Task } from "../types.ts"
 import { Shots } from "./promises.tsx"
 import { Icon } from "./ui.tsx"
@@ -380,7 +380,7 @@ export const ProofList = memo(function ProofList({
     {rows.length === 0 ? (
       <p className="proof-empty">
         <span className="proof-badge" data-proof="not">Not proven</span>{" "}
-        <span>No proof checks were planned.</span>
+        <span>{q.small ? noSmallProof : "No proof checks were planned."}</span>
       </p>
     ) : (
       <>
