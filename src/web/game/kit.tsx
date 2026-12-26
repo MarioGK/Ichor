@@ -727,6 +727,16 @@ export function Tag({ tone = "calm", size = "sm", pulse, shape = "dot", tip, chi
   return tip ? <Tip text={tip} tone={tone}>{el}</Tip> : el
 }
 
+/** Small engraved "First" sign with a single-colour icon for the sole marked quest. */
+export function FirstMark({ className }: { className?: string }) {
+  return (
+    <span className={`gk-first-mark${className ? ` ${className}` : ""}`} data-first-mark="">
+      <Glyph name="first" size={12} />
+      <span>First</span>
+    </span>
+  )
+}
+
 export type SigilRole =
   | FrameKind
   | Doing["kind"]

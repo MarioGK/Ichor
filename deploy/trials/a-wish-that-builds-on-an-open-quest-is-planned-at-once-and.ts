@@ -59,7 +59,7 @@ await scenario("a wish that builds on an open quest is planned at once and writt
     need(q2Prompt.includes("Base quest writes base.txt.") && q2Prompt.includes(`origin/ichor/q${q1.n}`), `The Leader must know what it builds on:\n${q2Prompt}`)
     need(c.tasks(q2.id).length === 1 && c.tasks(q2.id)[0]!.tries === 0, "It is planned, and nothing is written yet.")
     const st = statusMod.say(waiting, c.tasks(q2.id), { title: n => c.store.all("quest").find(o => o.project === p.id && o.n === n)?.title })
-    need(st.act?.what === "anyway" && statusMod.badge(waiting) === "Waiting", `Unexpected status: ${JSON.stringify(st)}`)
+    need(st.now === `Comes after quest ${q1.n}.` && st.act?.what === "first" && st.act.label === "This one first" && statusMod.badge(waiting) === "Waiting", `Unexpected status: ${JSON.stringify(st)}`)
 
     let extraSaves = 0
     const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.id === q2.id) extraSaves++ })
