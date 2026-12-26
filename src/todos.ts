@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto"
 import { wish } from "./god.ts"
 import { defaultZone } from "./habits.ts"
-import { alike } from "./leaders.ts"
 import { clean, list, tellChat } from "./quests.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -34,273 +33,35 @@ export function todoWakeId(todoId: string, occasion: string): string {
   return createHash("sha256").update(`todo:${todoId}:${occasion}`).digest("hex").slice(0, 24)
 }
 
-// --- Deduplication: same normalised text or alike(), while different numbers, names, or opposing instructions stay distinct ---
+// A different wording needs its own entry unless the God supplied an id.
+// Keep symbols and combining marks, including emoji, distinct.
+const normTodo = (s: string) => s.normalize("NFC").toLowerCase().replace(/[\p{P}\s]+/gu, " ").trim()
 
-const normTodo = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
-const todoNums = (s: string) => [...new Set(s.replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+(?:\.\d+)?/g) ?? [])].sort().join(",")
-
-const TOGGLE_EXPLICIT_ON = new Set(["enable", "enabled", "enabling", "activate", "activated", "activating"])
-const TOGGLE_OFF = new Set(["off", "disable", "disabled", "disabling", "deactivate", "deactivated", "deactivating"])
-const TOGGLE_ON_PREV = new Set([
-  "turn", "turned", "turning", "switch", "switched", "switching", "flip", "flipped", "flipping",
-  "toggle", "toggled", "toggling", "power", "powered", "powering", "set", "setting",
-  "keep", "kept", "keeping", "leave", "left", "leaving", "stay", "stays", "stayed", "remain", "remains",
-  "back", "to", "is", "are", "be", "was", "were",
-])
-const TOGGLE_ON_NEXT = new Set([
-  "on", "off", "for", "in", "at", "to", "by", "with", "without", "during", "before", "after", "until", "till",
-  "when", "if", "unless", "again", "now", "immediately", "today", "tomorrow", "tonight", "every", "only",
-  "once", "first", "next", "soon", "later", "permanently", "temporarily", "automatically",
-])
-const PHRASAL_VERBS = new Set([
-  "log", "logged", "logging", "sign", "signed", "signing", "opt", "opted", "opting",
-  "check", "checked", "checking", "clock", "clocked", "clocking", "zoom", "zoomed", "zooming",
-])
-const OPPOSITE_WORDS: readonly [ReadonlySet<string>, ReadonlySet<string>][] = [
-  [new Set(["up", "increase", "increased", "increasing", "raise", "raised", "raising"]), new Set(["down", "decrease", "decreased", "decreasing", "lower", "lowered", "lowering"])],
-  [new Set(["start", "started", "starting", "resume", "resumed", "resuming", "unpause", "unpaused", "unpausing"]), new Set(["stop", "stopped", "stopping", "pause", "paused", "pausing", "halt", "halted", "halting"])],
-  [new Set(["open", "opened", "opening", "reopen", "reopened", "reopening"]), new Set(["close", "closed", "closing"])],
-  [new Set(["allow", "allowed", "allowing", "permit", "permitted", "grant", "granted", "granting"]), new Set(["block", "blocked", "blocking", "deny", "denied", "denying", "forbid", "revoke", "revoked", "revoking"])],
-  [new Set(["add", "added", "adding", "include", "included", "including"]), new Set(["remove", "removed", "removing", "delete", "deleted", "deleting", "exclude", "excluded", "excluding"])],
-  [new Set(["show", "shown", "showing", "unhide", "unhid"]), new Set(["hide", "hidden", "hiding"])],
-  [new Set(["lock", "locked", "locking"]), new Set(["unlock", "unlocked", "unlocking"])],
-  [new Set(["mute", "muted", "muting"]), new Set(["unmute", "unmuted", "unmuting"])],
-  [new Set(["pin", "pinned", "pinning"]), new Set(["unpin", "unpinned", "unpinning"])],
-  [new Set(["install", "installed", "installing"]), new Set(["uninstall", "uninstalled", "uninstalling"])],
-  [new Set(["subscribe", "subscribed", "subscribing"]), new Set(["unsubscribe", "unsubscribed", "unsubscribing"])],
-  [new Set(["connect", "connected", "connecting"]), new Set(["disconnect", "disconnected", "disconnecting"])],
-  [new Set(["mount", "mounted", "mounting"]), new Set(["unmount", "unmounted", "unmounting"])],
-  [new Set(["attach", "attached", "attaching"]), new Set(["detach", "detached", "detaching"])],
-  [new Set(["archive", "archived", "archiving"]), new Set(["unarchive", "unarchived", "unarchiving", "restore", "restored", "restoring"])],
-  [new Set(["online"]), new Set(["offline"])],
-  [new Set(["public"]), new Set(["private"])],
-  [new Set(["keep", "kept", "keeping"]), new Set(["drop", "dropped", "dropping"])],
-  [new Set(["approve", "approved", "approving", "accept", "accepted", "accepting"]), new Set(["reject", "rejected", "rejecting", "decline", "declined", "declining"])],
-]
-const HYPHEN_PREFIX_PAIRS: readonly [string, string][] = [["on-", "off-"]]
-const HYPHEN_SUFFIX_PAIRS: readonly [string, string][] = [["-on", "-off"], ["-in", "-out"], ["-up", "-down"]]
-const TOPIC_SKIP = new Set((
-  "a an and are as at be been being but by can could did do does for from had has have he here him how i if in into is it just " +
-  "may me more most no not of off on only or out over same she should so some such than that the them then there these they this " +
-  "those to too under up us very was we were what when where which while who why will with would you " +
-  "turn turned turning switch switched switching flip flipped flipping toggle toggled toggling power powered powering set setting " +
-  "keep kept keeping leave left leaving make made making put get got let back all also still always please"
-).split(" "))
-const POLARITY_WORDS = new Set<string>([
-  ...TOGGLE_EXPLICIT_ON,
-  ...TOGGLE_OFF,
-  ...OPPOSITE_WORDS.flatMap(([pos, neg]) => [...pos, ...neg]),
-])
-
-type Polarity = "+" | "-" | "both"
-type ParsedClause = { tokens: string[]; topics: Set<string>; negated: boolean }
-
-const todoTokens = (s: string): string[] =>
-  s.toLowerCase().match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+|:\d+)*/gu) ?? []
-
-function effectiveClauseTokens(tokens: readonly string[]): string[] {
-  if (!tokens.includes("from") || !tokens.includes("to")) return [...tokens]
-  const out: string[] = []
-  for (let i = 0; i < tokens.length; i++) {
-    if (i > 0 && tokens[i - 1] === "from") continue
-    out.push(tokens[i]!)
+// Compare complete toggle instructions. Keep every qualifier with its target,
+// including states like "open" and possessives like "my".
+function toggleKey(text: string): string | undefined {
+  const actions: string[] = []
+  const targets = new Set<string>()
+  for (const part of text.split(/\s+(?:and|plus)\s+/iu)) {
+    if (part.match(/\bturn\s+(?:on|off)\b/giu)?.length !== 1) return undefined
+    // Move only a leading qualifier, never a preceding complete instruction.
+    const intro = part.trim().match(/^((?:for|at|in|on)\s+[^,]+),\s*(.+)$/iu)
+    const action = normTodo(intro ? intro[2]! + " " + intro[1]! : part)
+    const match = action.match(/^(?:do not )?turn (?:on|off) (.+)$/u)
+    // Reversing two actions on the same target can change the final state.
+    if (!match || targets.has(match[1]!)) return undefined
+    targets.add(match[1]!)
+    actions.push(action)
   }
-  return out
+  return JSON.stringify(actions.sort())
 }
 
-function clauseTopics(tokens: readonly string[]): Set<string> {
-  const out = new Set<string>()
-  for (const [i, w] of tokens.entries()) {
-    if (TOPIC_SKIP.has(w)) continue
-    // A state before a noun can identify the target, as in "open accounts".
-    if (POLARITY_WORDS.has(w)) {
-      const next = tokens[i + 1]
-      if (!next || TOPIC_SKIP.has(next)) continue
-    }
-    out.add(w)
-  }
-  return out
-}
-
-function commaClauses(part: string): string[][] {
-  const clauses = part.split(",").map(todoTokens).filter(c => c.length > 0)
-  for (let i = clauses.length - 2; i >= 0; i--) {
-    const prefix = clauses[i]!
-    if (!/^(for|at|in|on)$/.test(prefix[0]!)) continue
-    // Attach "For staging," but keep "For staging turn on backups," as its own action.
-    const rest = prefix.slice(1)
-    if (togglePolarity(rest) || phrasalInOutPolarity(rest)) continue
-    clauses.splice(i, 2, prefix.concat(clauses[i + 1]!))
-  }
-  return clauses
-}
-
-function parseTodoClauses(s: string): ParsedClause[] {
-  return s.split(/[;\n|—–]+|[.!?]+(?:\s+|$)|\s+[/-]\s+|(?:\s+[&+]\s*|\s*[&+]\s+)|\b(?:and|plus|but|while|then|whereas)\b/iu)
-    .flatMap(commaClauses)
-    .map(raw => {
-      const tokens = effectiveClauseTokens(raw)
-      const negated = raw.some(w => /^(?:not|never|cannot)$|n['’]t$/u.test(w))
-      return { tokens, topics: clauseTopics(tokens), negated }
-    })
-}
-
-function isToggleOn(tokens: readonly string[], i: number): boolean {
-  if (i === tokens.length - 1) return true
-  const prev = tokens[i - 1]
-  if (prev && TOGGLE_ON_PREV.has(prev)) return true
-  const next = tokens[i + 1]
-  if (next && TOGGLE_ON_NEXT.has(next)) return true
-  return false
-}
-
-function togglePolarity(tokens: readonly string[]): Polarity | undefined {
-  let hasExplicitOn = false
-  let hasToggleOn = false
-  let hasBareOn = false
-  let hasOff = false
-  for (let i = 0; i < tokens.length; i++) {
-    const w = tokens[i]!
-    if (TOGGLE_OFF.has(w)) hasOff = true
-    else if (TOGGLE_EXPLICIT_ON.has(w)) { hasExplicitOn = true; hasToggleOn = true }
-    else if (w === "on") {
-      hasBareOn = true
-      if (isToggleOn(tokens, i)) hasToggleOn = true
-    }
-  }
-  if (hasOff && hasToggleOn) return "both"
-  if (hasOff) return "-"
-  if (hasExplicitOn || hasBareOn) return "+"
-  return undefined
-}
-
-function phrasalInOutPolarity(tokens: readonly string[]): Polarity | undefined {
-  let hasIn = false
-  let hasOut = false
-  for (let i = 0; i < tokens.length; i++) {
-    const w = tokens[i]!
-    const next = tokens[i + 1]
-    if (PHRASAL_VERBS.has(w) && next === "in") hasIn = true
-    else if (PHRASAL_VERBS.has(w) && next === "out") hasOut = true
-    else if (w.endsWith("-in") && PHRASAL_VERBS.has(w.slice(0, -3))) hasIn = true
-    else if (w.endsWith("-out") && PHRASAL_VERBS.has(w.slice(0, -4))) hasOut = true
-  }
-  if (hasIn && hasOut) return undefined
-  if (hasIn) return "+"
-  if (hasOut) return "-"
-  return undefined
-}
-
-function wordGroupPolarity(
-  tokens: readonly string[],
-  pos: ReadonlySet<string>,
-  neg: ReadonlySet<string>,
-): Polarity | undefined {
-  let hasPos = false
-  let hasNeg = false
-  for (const w of tokens) {
-    if (pos.has(w)) hasPos = true
-    else if (neg.has(w)) hasNeg = true
-  }
-  if (hasPos && hasNeg) return undefined
-  if (hasPos) return "+"
-  if (hasNeg) return "-"
-  return undefined
-}
-
-function opposingGroup(
-  clausesA: readonly ParsedClause[],
-  clausesB: readonly ParsedClause[],
-  getPolarity: (tokens: readonly string[]) => Polarity | undefined,
-): boolean {
-  if (clausesA.length === 1 && clausesB.length === 1) {
-    const a = getPolarity(clausesA[0]!.tokens)
-    const b = getPolarity(clausesB[0]!.tokens)
-    return !!a && !!b && a !== b
-  }
-
-  // Match each action once, regardless of clause order. Shared words like
-  // "backups" alone cannot identify which server the action belongs to.
-  const actions = (clauses: readonly ParsedClause[]) => clauses.flatMap(c => {
-    const polarity = getPolarity(c.tokens)
-    return polarity ? [`${c.negated ? "!" : ""}${polarity} ${[...c.topics].sort().join(" ")}`] : []
-  }).sort()
-  const a = actions(clausesA), b = actions(clausesB)
-  return a.length !== b.length || a.some((action, i) => action !== b[i])
-}
-
-function opposingHyphenated(tokensA: readonly string[], tokensB: readonly string[]): boolean {
-  const setA = new Set(tokensA)
-  const setB = new Set(tokensB)
-  const check = (src: ReadonlySet<string>, dst: ReadonlySet<string>): boolean => {
-    for (const w of src) {
-      if (!w.includes("-") || dst.has(w)) continue
-      for (const [p1, p2] of HYPHEN_PREFIX_PAIRS) {
-        if (w.startsWith(p1)) {
-          const opp = p2 + w.slice(p1.length)
-          if (dst.has(opp) && !src.has(opp)) return true
-        } else if (w.startsWith(p2)) {
-          const opp = p1 + w.slice(p2.length)
-          if (dst.has(opp) && !src.has(opp)) return true
-        }
-      }
-      for (const [s1, s2] of HYPHEN_SUFFIX_PAIRS) {
-        if (w.endsWith(s1)) {
-          const opp = w.slice(0, -s1.length) + s2
-          if (dst.has(opp) && !src.has(opp)) return true
-        } else if (w.endsWith(s2)) {
-          const opp = w.slice(0, -s2.length) + s1
-          if (dst.has(opp) && !src.has(opp)) return true
-        }
-      }
-    }
-    return false
-  }
-  return check(setA, setB) || check(setB, setA)
-}
-
-function opposingTodo(a: string, b: string): boolean {
-  const clausesA = parseTodoClauses(a)
-  const clausesB = parseTodoClauses(b)
-  if (!clausesA.length || !clausesB.length) return false
-  if (opposingHyphenated(clausesA.flatMap(c => c.tokens), clausesB.flatMap(c => c.tokens))) return true
-  if (opposingGroup(clausesA, clausesB, togglePolarity)) return true
-  if (opposingGroup(clausesA, clausesB, phrasalInOutPolarity)) return true
-  for (const [pos, neg] of OPPOSITE_WORDS) {
-    if (opposingGroup(clausesA, clausesB, tokens => wordGroupPolarity(tokens, pos, neg))) return true
-  }
-  return false
-}
-
-function properNames(s: string): string[] {
-  const out = new Set<string>()
-  for (const m of s.matchAll(/@([\p{L}\p{N}_-]+)/gu)) out.add(m[1]!.toLowerCase())
-  for (const m of s.matchAll(/["'“”‘’]([^"'“”‘’]{2,40})["'“”‘’]/gu)) {
-    const w = normTodo(m[1]!)
-    if (w) out.add(w)
-  }
-  const tokens = [...s.matchAll(/[\p{L}\p{N}_'-]+/gu)]
-  for (let i = 1; i < tokens.length; i++) {
-    const w = tokens[i]![0]
-    if (/^\p{Lu}[\p{L}\p{N}_'-]+$/u.test(w)) {
-      const low = w.toLowerCase().replace(/'s$/, "")
-      if (low.length >= 2) out.add(low)
-    }
-  }
-  return [...out]
-}
-
-/** True when two to-dos describe the same thing; different numbers, names, or opposing instructions are always distinct. */
 export function sameTodo(a: string, b: string): boolean {
-  const na = normTodo(a), nb = normTodo(b)
-  if (!na || !nb) return false
-  if (na === nb) return true
-  if (todoNums(a) !== todoNums(b)) return false
-  const namesA = properNames(a), namesB = properNames(b)
-  for (const n of namesA) if (!nb.includes(n)) return false
-  for (const n of namesB) if (!na.includes(n)) return false
-  if (opposingTodo(a, b)) return false
-  return alike(a, b)
+  const key = normTodo(a)
+  if (!key) return a === b
+  if (key === normTodo(b)) return true
+  const toggles = toggleKey(a)
+  return toggles !== undefined && toggles === toggleKey(b)
 }
 
 // --- Order & store helpers ---

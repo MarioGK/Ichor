@@ -105,5 +105,21 @@ sh("fetch", "-q"); sh("checkout", "-q", "-B", "q5", "ichor-old"); for (const [p,
 sh("checkout", "-q", "-B", "old", "ichor-old"); put("src/quests.ts", OLD.replace("b(2)", "b(2, 9)")); commit("old", "main goes on, still old")
 const back = await git({ ...own, branch: "old" } as Project, `git checkout -q -B early "origin/ichor/q5"; git merge -q --no-edit "origin/$MAIN" >/dev/null 2>&1 || echo "@conflict $?"; git log -1 --format=%P; cat src/engine/land.ts; ls src; git merge-tree --write-tree "origin/$MAIN" "origin/ichor/q5" >/dev/null; echo "look $?"`)
 need(back.ok && back.out.includes(q5) && back.out.includes("b(2, 9)") && !back.out.includes("@conflict") && back.out.endsWith("look 0"), `a branch with a split joins an old main: ${JSON.stringify(back)}`)
+// Multiple common ancestors (>2) with pairwise shared ancestry join cleanly through the hook.
+const v3 = (x: number, y: number, z: number) => OLD.replace("a(1)", `a(${x})`).replace("b(2)", `b(${y})`).replace("[plan(), land()]", `[plan(), land(), ${z}]`)
+const atBase = (from: string, s: string) => { sh("checkout", "-q", "-B", "mb-x", from); put("src/quests.ts", s); sh("add", "-A"); sh("commit", "-qm", "mb"); return sh("rev-parse", "HEAD") }
+const mergeOurs = (a: string, b: string, s: string) => { sh("checkout", "-q", "-B", "mb-x", a); sh("merge", "-q", "--no-commit", "-s", "ours", b); put("src/quests.ts", s); sh("add", "-A"); sh("commit", "-qm", "mb"); return sh("rev-parse", "HEAD") }
+const mb0 = atBase("ichor-old", v3(0, 0, 0))
+const x12 = atBase(mb0, v3(0, 1, 0)), x13 = atBase(mb0, v3(1, 0, 0)), x23 = atBase(mb0, v3(0, 0, 1))
+const mb1 = mergeOurs(x12, x13, v3(2, 2, 0)), mb2 = mergeOurs(x12, x23, v3(0, 1, 2)), mb3 = mergeOurs(x13, x23, v3(1, 0, 1))
+const m12 = mergeOurs(mb1, mb2, v3(2, 2, 2)), m23 = mergeOurs(mb2, mb3, v3(1, 1, 2))
+const sideA = mergeOurs(m12, mb3, v3(2, 2, 2)), q6 = mergeOurs(m23, mb1, v3(3, 3, 3))
+sh("checkout", "-q", "-B", "split3", sideA)
+for (const [p, s] of apply(ts, move, p => existsSync(join(w, p)) ? readFileSync(join(w, p), "utf8") : undefined)) put(p, s)
+put(doneFile("engine"), ""); const split3 = commit("split3", "split three bases")
+sh("push", "-qf", "origin", `${q6}:refs/heads/ichor/q6`)
+eq(sh("merge-base", "--all", q6, split3).split("\n").length, 3, "three common ancestors")
+const multi = await git({ ...own, branch: "split3" } as Project, `git checkout -q -B early "origin/ichor/q6"; rc=0; git merge-tree --write-tree "origin/$MAIN" "origin/ichor/q6" >/dev/null || rc=$?; echo "look $rc"; git merge -q --no-edit "origin/$MAIN" >/dev/null 2>&1 || echo "@conflict $?"; git log -1 --format=%P; cat src/engine/plan.ts src/engine/land.ts src/quests.ts`)
+need(multi.ok && multi.out.includes("look 0") && !multi.out.includes("@conflict") && multi.out.includes(`${q6} ${split3}`) && multi.out.includes("a(3)") && multi.out.includes("b(3)") && multi.out.includes("[plan(), land(), 3]"), `a multi-base branch joins across a split: ${JSON.stringify(multi)}`)
 console.log(`Off, the hook changes nothing in ${STEPS.length} steps; on, old quests join (three looks that were done before: ${Math.round(again)} ms).`)
 process.exit(0)

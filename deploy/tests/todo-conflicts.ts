@@ -126,8 +126,8 @@ try {
     deepEq(wsMsgs(p.id), beforeMsgs, "rejected rename emits or joins no chat message and alters no wake")
   })
 
-  section("conflicting rename (fuzzy match + clear schedule + top)", () => {
-    const p = mkProject("p-rename-fuzzy", "RenameFuzzy")
+  section("conflicting rename (normalized match + clear schedule + top)", () => {
+    const p = mkProject("p-rename-normalized", "RenameFuzzy")
     const tA = todos.setOwnerTodo({ project: p.id, text: "Check billing invoices", when: { at: T0 + 2 * HOUR } }, T0)
     const tB = todos.setOwnerTodo({ project: p.id, text: "Audit webhook retries", when: { at: T0 + 3 * HOUR } }, T0 + 1_000)
 
@@ -139,17 +139,17 @@ try {
     throwsError(
       () => todos.setOwnerTodo({
         id: tB.id,
-        text: "Check the billing invoices",
+        text: "CHECK billing, invoices!",
         when: null,
         top: true,
       }, T0 + 5_000),
-      "conflicting fuzzy rename with schedule clear and top must be rejected",
+      "conflicting normalized rename with schedule clear and top must be rejected",
     )
 
-    deepEq(store.get("todo", tA.id), beforeA, "rejected fuzzy rename preserves target record")
-    deepEq(store.get("todo", tB.id), beforeB, "rejected fuzzy rename preserves edited record")
-    deepEq(wsTodos(p.id), beforeTodos, "rejected fuzzy rename leaves workspace todos identical")
-    deepEq(wsMsgs(p.id), beforeMsgs, "rejected fuzzy rename emits no chat message")
+    deepEq(store.get("todo", tA.id), beforeA, "rejected normalized rename preserves target record")
+    deepEq(store.get("todo", tB.id), beforeB, "rejected normalized rename preserves edited record")
+    deepEq(wsTodos(p.id), beforeTodos, "rejected normalized rename leaves workspace todos identical")
+    deepEq(wsMsgs(p.id), beforeMsgs, "rejected normalized rename emits no chat message")
   })
 
   // --- 2. Conflicting reopen from done (existing text and conflicting replacement text) ---
@@ -157,7 +157,7 @@ try {
     const p = mkProject("p-reopen-done", "ReopenDone")
     const tEnded = todos.setOwnerTodo({ project: p.id, text: "Review billing copy", when: { at: T0 + 2 * HOUR } }, T0)
     todos.setOwnerTodo({ id: tEnded.id, state: "done" }, T0 + 1_000)
-    const tOpen = todos.setOwnerTodo({ project: p.id, text: "Review the billing copy", when: { at: T0 + 5 * HOUR } }, T0 + 2_000)
+    const tOpen = todos.setOwnerTodo({ project: p.id, text: "Review billing copy!", when: { at: T0 + 5 * HOUR } }, T0 + 2_000)
 
     const beforeEnded = snap(store.get("todo", tEnded.id))
     const beforeOpen = snap(store.get("todo", tOpen.id))
@@ -212,7 +212,7 @@ try {
     todos.setOwnerTodo({ id: tDropped.id, state: "dropped" }, T0 + 1_000)
     const tOtherDropped = todos.setOwnerTodo({ project: p.id, text: "Clean temporary cache" }, T0 + 2_000)
     todos.setOwnerTodo({ id: tOtherDropped.id, state: "dropped" }, T0 + 3_000)
-    const tOpen = todos.setOwnerTodo({ project: p.id, text: "Publish the release notes", when: { at: T0 + 5 * HOUR } }, T0 + 4_000)
+    const tOpen = todos.setOwnerTodo({ project: p.id, text: "Publish release notes!", when: { at: T0 + 5 * HOUR } }, T0 + 4_000)
 
     const beforeDropped = snap(store.get("todo", tDropped.id))
     const beforeOpen = snap(store.get("todo", tOpen.id))
@@ -245,76 +245,11 @@ try {
     deepEq(wsMsgs(p.id), beforeMsgs2, "rejected dropped reopen with text emits no chat message")
   })
 
-  // --- 4. sameTodo: opposing instructions vs genuine duplicates, names, numbers, and negation ---
-  section("sameTodo opposing instructions and duplicate controls", () => {
-    const oppositePairs: readonly [string, string][] = [
-      ["turn backups on", "turn backups off"],
-      ["turn backups off", "turn backups on"],
-      ["turn on backups", "turn off backups"],
-      ["turn off backups", "turn on backups"],
-      ["turn on backups", "turn backups off"],
-      ["turn backups on", "turn off backups"],
-      ["Turn automatic nightly backups on", "Turn automatic nightly backups off"],
-      ["Turn backups on on Friday", "Turn backups off on Friday"],
-      ["Turn off-site backups on", "Turn off-site backups off"],
-      ["Turn off-site backups off", "Turn off-site backups on"],
-      ["Turn on off-site backups", "Turn off off-site backups"],
-      ["Turn on-call alerts on", "Turn on-call alerts off"],
-      ["Check on-site backups", "Check off-site backups"],
-      ["Turn nightly backups on and alerts off", "Turn nightly backups off and alerts on"],
-      ["Turn nightly backups off and alerts on", "Turn nightly backups on and alerts off"],
-      ["Turn alerts off and nightly backups on", "Turn nightly backups off and alerts on"],
-      ["Turn off-site backups on and off-site alerts off", "Turn off-site backups off and off-site alerts on"],
-      ["Turn on nightly backups. Turn off alerts.", "Turn off nightly backups. Turn on alerts."],
-      ["Turn on backups & turn off alerts", "Turn off backups & turn on alerts"],
-      ["Turn on backups at 8 and turn off backups at 9", "Turn off backups at 8 and turn on backups at 9"],
-      ["Turn on backups at 8:00 and turn off backups at 9:00", "Turn off backups at 8:00 and turn on backups at 9:00"],
-      ["Switch backups from off to on", "Switch backups from on to off"],
-      ["Enable automatic nightly backups", "Disable automatic nightly backups"],
-      ["Scale up nightly workers", "Scale down nightly workers"],
-      ["Opt in to beta alerts", "Opt out of beta alerts"],
-      ["Sign in to staging portal", "Sign out of staging portal"],
-    ]
-    for (const [a, b] of oppositePairs) {
-      eq(todos.sameTodo(a, b), false, `opposing instructions must be distinct: "${a}" vs "${b}"`)
-    }
-
-    const duplicatePairs: readonly [string, string][] = [
-      ["Turn backups on", "turn backups on!"],
-      ["Turn on backups", "Turn backups on"],
-      ["Turn off backups", "Turn backups off"],
-      ["Turn off-site backups on", "Turn on off-site backups"],
-      ["Turn off-site backups off", "Turn off off-site backups"],
-      ["Turn nightly backups on and alerts off", "Turn alerts off and nightly backups on"],
-      ["Turn nightly backups on and alerts off", "Turn on nightly backups and turn off alerts"],
-      ["Turn on nightly backups. Turn off alerts.", "Turn off alerts. Turn on nightly backups."],
-      ["Turn on backups & turn off alerts", "Turn backups on and alerts off"],
-      ["Turn on backups at 8 and turn off backups at 9", "Turn off backups at 9 and turn on backups at 8"],
-      ["Turn on backups at 8 and turn off backups at 9", "Turn backups on at 8 & turn backups off at 9"],
-      ["Turn on the nightly backups", "Turn nightly backups on"],
-      ["Turn off the nightly backups", "Turn nightly backups off"],
-      ["Turn off nightly backups on staging", "Turn off nightly backups"],
-      ["On staging turn off nightly backups", "Turn off nightly backups on staging"],
-      ["Send the quarterly report to Alice", "send the quarterly report to alice!"],
-      ["Send the quarterly report to Alice", "Send quarterly report to Alice"],
-      ["Update the onboarding docs", "Update onboarding docs"],
-      ["Fix the backoff retry loop", "Fix backoff retry loop"],
-      ["Check the cron monitoring job", "Check cron monitoring job"],
-    ]
-    for (const [a, b] of duplicatePairs) {
-      eq(todos.sameTodo(a, b), true, `genuine duplicate must still match: "${a}" vs "${b}"`)
-    }
-
-    const distinctPairs: readonly [string, string][] = [
-      ["Send the quarterly report to Alice", "Send the quarterly report to Bob"],
-      ["Check quest 11 logs", "Check quest 12 logs"],
-      ["Turn backups on", "Do not turn backups on"],
-      ["Send the quarterly report", "Don't send the quarterly report"],
-      ["Deploy staging build", "Never deploy staging build"],
-    ]
-    for (const [a, b] of distinctPairs) {
-      eq(todos.sameTodo(a, b), false, `names, numbers, and negation must stay distinct: "${a}" vs "${b}"`)
-    }
+  section("only typography folds together", () => {
+    check(todos.sameTodo("Olá,   João!", "olá joão"), "case, punctuation and spaces")
+    check(!todos.sameTodo("Check reports weekly", "Check weekly reports"), "different order")
+    check(!todos.sameTodo("Check reports", "Check the reports"), "different wording")
+    check(!todos.sameTodo("Check 📙", "Check 📘"), "symbols are meaningful")
   })
 
   // --- 5. Opposite instructions through stored additions (owner & God) and rename ---
@@ -333,7 +268,7 @@ try {
     eq(wsTodos(pOwn.id).filter(t => t.state === "open").length, 4, "reverse-order opposite instructions both stored")
 
     // Genuine duplicate add-and-update still updates the matching open item without touching its opposite.
-    const tOnUpdated = todos.setOwnerTodo({ project: pOwn.id, text: "turn on backups", when: { at: T0 + 4 * HOUR } }, T0 + 4_000)
+    const tOnUpdated = todos.setOwnerTodo({ project: pOwn.id, text: "turn backups ON!", when: { at: T0 + 4 * HOUR } }, T0 + 4_000)
     eq(tOnUpdated.id, tOn.id, "genuine duplicate add updates existing open 'on' todo")
     eq(wsTodos(pOwn.id).filter(t => t.state === "open").length, 4, "duplicate add does not create a fifth open todo")
     eq(store.get("todo", tOff.id)?.text, "Turn backups off", "opposite 'off' todo untouched by updating 'on' todo")
@@ -358,159 +293,15 @@ try {
     eq(openGod.length, 2, "applyGodTodos keeps opposite instructions as two distinct open todos")
 
     todos.applyGodTodos(pGod, [
-      { text: "Turn nightly backups on" },
+      { id: openGod.find(t => t.text === "Turn on nightly backups")!.id, text: "Turn nightly backups on" },
     ], {
       notes: [m], firstNote: m, turnStarted: T0 + 1_000, inWakeTurn: false, newQuests: [], doneTodos: [], now: T0 + 1_000, tz: "UTC",
       noteOf: () => m,
     })
     const openGodAfter = wsTodos(pGod.id).filter(t => t.state === "open")
-    eq(openGodAfter.length, 2, "applyGodTodos deduplicates genuine variant of 'on' without adding a third item")
+    eq(openGodAfter.length, 2, "an explicit id edits just the intended item")
+    check(openGodAfter.some(t => t.text === "Turn nightly backups on"), "explicit rename took effect")
     check(openGodAfter.some(t => t.text === "Turn off nightly backups"), "applyGodTodos preserves opposite 'off' todo")
-  })
-
-  // --- 5b. Hyphenated compound toggles (off-site) & dual-polarity clauses through real owner orders ---
-  section("hyphenated off-site toggles and dual-polarity clauses preserve distinct IDs and schedules", () => {
-    const pOffSite = mkProject("p-offsite", "OffSiteWs")
-    const tSiteOn = todos.setOwnerTodo({
-      project: pOffSite.id,
-      text: "Turn off-site backups on",
-      when: { at: T0 + 60_000 },
-    }, T0)
-    const tSiteOff = todos.setOwnerTodo({
-      project: pOffSite.id,
-      text: "Turn off-site backups off",
-      when: { at: T0 + 120_000 },
-    }, T0 + 1_000)
-
-    check(tSiteOff.id !== tSiteOn.id, "off-site backups on vs off must create distinct todo IDs")
-    eq(wsTodos(pOffSite.id).filter(t => t.state === "open").length, 2, "both off-site backups on and off remain open")
-    const savedSiteOn = store.get("todo", tSiteOn.id)
-    const savedSiteOff = store.get("todo", tSiteOff.id)
-    eq(savedSiteOn?.text, "Turn off-site backups on", "first off-site todo preserves its original text")
-    eq((savedSiteOn?.when as { at: number } | undefined)?.at, T0 + 60_000, "first off-site todo preserves its 60000 ms schedule")
-    eq(savedSiteOff?.text, "Turn off-site backups off", "second off-site todo stores its own text")
-    eq((savedSiteOff?.when as { at: number } | undefined)?.at, T0 + 120_000, "second off-site todo stores its 120000 ms schedule")
-
-    // Genuine duplicate variant of the 'on' off-site item updates only the 'on' item and leaves 'off' untouched.
-    const tSiteOnUpdated = todos.setOwnerTodo({
-      project: pOffSite.id,
-      text: "Turn on off-site backups",
-      when: { at: T0 + 180_000 },
-    }, T0 + 2_000)
-    eq(tSiteOnUpdated.id, tSiteOn.id, "genuine off-site 'on' variant updates the existing 'on' todo")
-    eq(wsTodos(pOffSite.id).filter(t => t.state === "open").length, 2, "genuine off-site update keeps count at 2")
-    eq((store.get("todo", tSiteOff.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "off-site 'off' schedule untouched by updating 'on'")
-
-    // Dual-polarity swapped clauses preserve distinct IDs and schedules.
-    const pDual = mkProject("p-dual", "DualWs")
-    const tDualA = todos.setOwnerTodo({
-      project: pDual.id,
-      text: "Turn nightly backups on and alerts off",
-      when: { at: T0 + 60_000 },
-    }, T0)
-    const tDualB = todos.setOwnerTodo({
-      project: pDual.id,
-      text: "Turn nightly backups off and alerts on",
-      when: { at: T0 + 120_000 },
-    }, T0 + 1_000)
-
-    check(tDualB.id !== tDualA.id, "swapped dual-polarity clauses must create distinct todo IDs")
-    eq(wsTodos(pDual.id).filter(t => t.state === "open").length, 2, "both swapped dual-polarity todos remain open")
-    const savedDualA = store.get("todo", tDualA.id)
-    const savedDualB = store.get("todo", tDualB.id)
-    eq(savedDualA?.text, "Turn nightly backups on and alerts off", "first dual-polarity todo keeps its text")
-    eq((savedDualA?.when as { at: number } | undefined)?.at, T0 + 60_000, "first dual-polarity todo keeps its 60000 ms schedule")
-    eq(savedDualB?.text, "Turn nightly backups off and alerts on", "second dual-polarity todo keeps its text")
-    eq((savedDualB?.when as { at: number } | undefined)?.at, T0 + 120_000, "second dual-polarity todo keeps its 120000 ms schedule")
-
-    // Reordered genuine duplicate updates only tDualA without touching tDualB.
-    const tDualAReordered = todos.setOwnerTodo({
-      project: pDual.id,
-      text: "Turn alerts off and nightly backups on",
-      when: { at: T0 + 240_000 },
-    }, T0 + 2_000)
-    eq(tDualAReordered.id, tDualA.id, "reordered same-meaning dual-polarity todo updates matching record")
-    eq(wsTodos(pDual.id).filter(t => t.state === "open").length, 2, "reordered dual-polarity update keeps count at 2")
-    eq((store.get("todo", tDualB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite dual-polarity schedule untouched")
-
-    // Sentence-separated (full stop) opposing actions preserve distinct IDs and schedules.
-    const pSent = mkProject("p-sent", "SentWs")
-    const tSentA = todos.setOwnerTodo({
-      project: pSent.id,
-      text: "Turn on nightly backups. Turn off alerts.",
-      when: { at: T0 + 60_000 },
-    }, T0)
-    const tSentB = todos.setOwnerTodo({
-      project: pSent.id,
-      text: "Turn off nightly backups. Turn on alerts.",
-      when: { at: T0 + 120_000 },
-    }, T0 + 1_000)
-    check(tSentB.id !== tSentA.id, "full-stop separated opposing actions must create distinct todo IDs")
-    eq(wsTodos(pSent.id).filter(t => t.state === "open").length, 2, "both full-stop opposing todos remain open")
-    eq(store.get("todo", tSentA.id)?.text, "Turn on nightly backups. Turn off alerts.", "first full-stop todo keeps its text")
-    eq((store.get("todo", tSentA.id)?.when as { at: number } | undefined)?.at, T0 + 60_000, "first full-stop todo keeps its 60000 ms schedule")
-    eq(store.get("todo", tSentB.id)?.text, "Turn off nightly backups. Turn on alerts.", "second full-stop todo keeps its text")
-    eq((store.get("todo", tSentB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "second full-stop todo keeps its 120000 ms schedule")
-    const tSentAReordered = todos.setOwnerTodo({
-      project: pSent.id,
-      text: "Turn off alerts. Turn on nightly backups.",
-      when: { at: T0 + 240_000 },
-    }, T0 + 2_000)
-    eq(tSentAReordered.id, tSentA.id, "reordered full-stop duplicate updates only matching record")
-    eq((store.get("todo", tSentB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite full-stop todo untouched")
-
-    // Ampersand-separated opposing actions preserve distinct IDs and schedules.
-    const pAmp = mkProject("p-amp", "AmpWs")
-    const tAmpA = todos.setOwnerTodo({
-      project: pAmp.id,
-      text: "Turn on backups & turn off alerts",
-      when: { at: T0 + 60_000 },
-    }, T0)
-    const tAmpB = todos.setOwnerTodo({
-      project: pAmp.id,
-      text: "Turn off backups & turn on alerts",
-      when: { at: T0 + 120_000 },
-    }, T0 + 1_000)
-    check(tAmpB.id !== tAmpA.id, "ampersand-separated opposing actions must create distinct todo IDs")
-    eq(wsTodos(pAmp.id).filter(t => t.state === "open").length, 2, "both ampersand opposing todos remain open")
-    eq(store.get("todo", tAmpA.id)?.text, "Turn on backups & turn off alerts", "first ampersand todo keeps its text")
-    eq((store.get("todo", tAmpA.id)?.when as { at: number } | undefined)?.at, T0 + 60_000, "first ampersand todo keeps its 60000 ms schedule")
-    eq(store.get("todo", tAmpB.id)?.text, "Turn off backups & turn on alerts", "second ampersand todo keeps its text")
-    eq((store.get("todo", tAmpB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "second ampersand todo keeps its 120000 ms schedule")
-    const tAmpADup = todos.setOwnerTodo({
-      project: pAmp.id,
-      text: "Turn backups on and alerts off",
-      when: { at: T0 + 240_000 },
-    }, T0 + 2_000)
-    eq(tAmpADup.id, tAmpA.id, "equivalent 'and' form updates matching ampersand record")
-    eq((store.get("todo", tAmpB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite ampersand todo untouched")
-
-    // Reversed actions on the same target at single-digit times preserve distinct IDs and schedules.
-    const pTime = mkProject("p-time", "TimeWs")
-    const tTimeA = todos.setOwnerTodo({
-      project: pTime.id,
-      text: "Turn on backups at 8 and turn off backups at 9",
-      when: { at: T0 + 60_000 },
-    }, T0)
-    const tTimeB = todos.setOwnerTodo({
-      project: pTime.id,
-      text: "Turn off backups at 8 and turn on backups at 9",
-      when: { at: T0 + 120_000 },
-    }, T0 + 1_000)
-    check(tTimeB.id !== tTimeA.id, "reversed actions at 8 and 9 must create distinct todo IDs")
-    eq(wsTodos(pTime.id).filter(t => t.state === "open").length, 2, "both timed opposing todos remain open")
-    eq(store.get("todo", tTimeA.id)?.text, "Turn on backups at 8 and turn off backups at 9", "first timed todo keeps its text")
-    eq((store.get("todo", tTimeA.id)?.when as { at: number } | undefined)?.at, T0 + 60_000, "first timed todo keeps its 60000 ms schedule")
-    eq(store.get("todo", tTimeB.id)?.text, "Turn off backups at 8 and turn on backups at 9", "second timed todo keeps its text")
-    eq((store.get("todo", tTimeB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "second timed todo keeps its 120000 ms schedule")
-    const tTimeAReordered = todos.setOwnerTodo({
-      project: pTime.id,
-      text: "Turn off backups at 9 and turn on backups at 8",
-      when: { at: T0 + 240_000 },
-    }, T0 + 2_000)
-    eq(tTimeAReordered.id, tTimeA.id, "reordered same-time duplicate updates matching timed record")
-    eq(wsTodos(pTime.id).filter(t => t.state === "open").length, 2, "reordered timed duplicate keeps count at 2")
-    eq((store.get("todo", tTimeB.id)?.when as { at: number } | undefined)?.at, T0 + 120_000, "opposite timed todo untouched")
   })
 
   for (const [name, first, inverse, reordered] of [
@@ -567,6 +358,10 @@ try {
   }
 
   section("introductory qualifier matches on rename and add", () => {
+    check(!todos.sameTodo("Turn on backups and turn off backups", "Turn off backups and turn on backups"),
+      "action order matters for the same target")
+    check(!todos.sameTodo("Turn on backups for my account", "For your account, turn on backups"),
+      "moving a qualifier cannot change the owner")
     const { id: project } = mkProject("p-staging", "Staging")
     const first = todos.setOwnerTodo({ project, text: "Turn on backups for staging", when: { at: T0 + 60_000 } }, T0)
     const other = todos.setOwnerTodo({ project, text: "Review invoices" }, T0)
@@ -587,7 +382,7 @@ try {
     const p = mkProject("p-ctrl", "CtrlWs")
     const pOther = mkProject("p-ctrl-other", "CtrlOther")
 
-    // Self-edit with normalized/fuzzy text, schedule, and top.
+    // Self-edit with normalized/normalized text, schedule, and top.
     const t2 = todos.setOwnerTodo({ project: p.id, text: "Review metrics" }, T0)
     const t1 = todos.setOwnerTodo({ project: p.id, text: "Check invoices", when: { at: T0 + 2 * HOUR } }, T0 + 1_000)
     check(t1.order > t2.order, "setup: t1 starts below t2")
