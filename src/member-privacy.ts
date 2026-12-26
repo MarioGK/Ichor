@@ -1,4 +1,8 @@
 /** Source checks for the text shared with members. Never infer a message id from its words. */
+import { fallbackMessage, stopped } from "./leftovers.ts"
+import { fitAddText, standsInMarkdown } from "./cite.ts"
+import { clean, questFormatter, whole } from "./quest-text.ts"
+import { hide } from "./secret.ts"
 import { all, get } from "./store.ts"
 import type { Cite, Message, Quest } from "./types.ts"
 
@@ -19,58 +23,93 @@ export function ownerOnlyMessage(m: Message): boolean {
   }
 }
 
-type Source = { certain: boolean; copied: boolean; title: string; goal: string }
-let sources = new WeakMap<Quest, Source>()
-let targets: Set<string> | undefined
+type SharedText = Pick<Quest, "title" | "goal" | "wish" | "words" | "notes" | "better" | "events">
+let projected = new WeakMap<Quest, SharedText>()
+let targets: Map<string, Set<string>> | undefined
 let numbers: Map<number, Quest> | undefined
-let joins: Map<number, string[]> | undefined
+const copied = new Map<string, RegExp | undefined>()
 
 export function clearPrivacyCache(kind: "message" | "quest") {
-  sources = new WeakMap()
+  projected = new WeakMap()
+  copied.clear()
   if (kind === "message") targets = undefined
-  else numbers = joins = undefined
+  else numbers = undefined
 }
 
-// Before steers recorded notes, the message could be the only end of the link.
-function privateTargets() {
-  if (targets) return targets
-  targets = new Set()
-  for (const m of all("message")) {
-    if (m.wake || !ownerOnlyMessage(m)) continue
-    if (!m.became && m.quest) targets.add(m.quest)
-    for (const a of [m.became, ...(m.became?.also ?? [])]) {
-      if (a?.quest && (a.kind === "quest" || a.kind === "steer")) targets.add(a.quest)
+function parent(q: Quest, n: string) {
+  numbers ??= new Map(all("quest").map(o => [o.n, o]))
+  const other = numbers.get(Number(n))
+  return other?.project === q.project ? other : undefined
+}
+
+// Older steers recorded the link on the message alone.
+function linked(q: Quest) {
+  if (!targets) {
+    targets = new Map()
+    for (const m of all("message")) {
+      for (const a of [m.became, ...(m.became?.also ?? [])]) {
+        if (!a?.quest || (a.kind !== "quest" && a.kind !== "steer")) continue
+        if (!targets.has(a.quest)) targets.set(a.quest, new Set())
+        targets.get(a.quest)!.add(m.id)
+      }
     }
   }
-  return targets
+  return new Set([...(q.notes ?? []), ...(q.better?.flatMap(b => b.notes ?? []) ?? []), ...(targets.get(q.id) ?? [])])
 }
 
-function indexQuests() {
-  if (numbers && joins) return { numbers, joins }
-  numbers = new Map()
-  joins = new Map()
-  for (const q of all("quest")) {
-    numbers.set(q.n, q)
-    if (q.joined !== undefined) joins.set(q.joined, [...(joins.get(q.joined) ?? []), q.id])
+const follow = /^(Builds on quest|A follow-up to quest|The rest of quest) (\d+)(?= \("| "|, which)/
+const fallback = "Follow-up quest"
+
+export function canCopyQuest(q: Quest, seen = new Set<string>()): boolean {
+  if (seen.has(q.id)) return false
+  seen.add(q.id)
+  const base = q.wish ?? q.goal
+  const message = fallbackMessage(q)
+  if (message !== undefined) {
+    return [...linked(q)].some(id => get("message", id)?.text === message && knownNote(id, q.project))
   }
-  return { numbers, joins }
+  const n = /^Follow-up to quest (\d+):/.exec(q.title)?.[1] ?? follow.exec(base)?.[2]
+  if (!n || q.title === fallback || q.title === `Rest of quest ${n}`) return true
+  const prior = parent(q, n)
+  return !!prior && canCopyQuest(prior, seen)
 }
 
-function knownReference(ref: Pick<Cite, "message" | "quest">, project?: string) {
+export const safeQuestTitle = (q: Quest) => canCopyQuest(q) ? q.title : fallback
+export const questName = (q: Quest, label = "quest") => `${label} ${q.n}${canCopyQuest(q) ? ` ("${q.title}")` : ""}`
+
+/** Old documents can embed an entire fallback title anywhere, including a citation label. */
+export function copiedTitles(project: string) {
+  if (!copied.has(project)) {
+    const titles = all("quest").filter(q => q.project === project && q.title && q.title !== fallback && !canCopyQuest(q))
+      .map(q => q.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length)
+    copied.set(project, titles.length ? new RegExp(titles.join("|"), "g") : undefined)
+  }
+  return copied.get(project)
+}
+
+function knownReference(ref: Cite, project?: string) {
   if (ref.message) {
     const m = get("message", ref.message)
     if (!m || (project && m.project !== project) || m.wake || ownerOnlyMessage(m)) return false
   }
   if (ref.quest) {
     const q = get("quest", ref.quest)
-    if (!q || (project && q.project !== project) || !source(q).certain) return false
+    if (!q || (project && q.project !== project)) return false
+    const view = memberText(q)
+    if (ref.part === "asked") {
+      const pieces = [view.title, view.goal, view.wish, ...(view.words ?? []), ...(view.better ?? []).flatMap(b => [b.text, b.words])]
+      return pieces.some(text => text && standsInMarkdown(ref.text, text))
+    }
+    if (view.goal !== q.goal || view.title !== q.title || q.better?.some((b, i) => b.words !== view.better?.[i]?.words) || q.words?.some((w, i) => w !== view.words?.[i])
+      || q.events?.some((e, i) => e.why !== view.events?.[i]?.why)) return false
   }
   return true
 }
 
-/** A stored citation can retain both the old title and a passage from the old timeline. */
 export function memberCite(c: Cite): Cite {
-  return knownReference(c, c.project) ? c : { ...c, where: "Earlier note", text: neutral }
+  if (!knownReference(c, c.project)) return { ...c, where: "Earlier note", text: neutral }
+  const q = c.quest && get("quest", c.quest)
+  return q && !canCopyQuest(q) ? { ...c, where: `Quest ${q.n}` } : c
 }
 
 function knownNote(id: string, project: string): boolean {
@@ -79,95 +118,137 @@ function knownNote(id: string, project: string): boolean {
   while (m) {
     if (m.wake || m.project !== project) return false
     if (m.cites?.some(c => !knownReference(c, project))) return false
-    if (m.re?.quest && !knownReference({ quest: m.re.quest }, project)) return false
+    if (m.re?.quest && get("quest", m.re.quest)?.project !== project) return false
     m = m.re?.message ? get("message", m.re.message) : undefined
   }
   return true
 }
 
-/** Old Again erased the join link, leaving an added event without a corresponding improvement. */
-export function hasUnlinkedAddition(q: Quest) {
-  if (q.unlinkedAddition) return true
-  if (q.wish === undefined && !q.better) return false
-  const added = q.events?.filter(e => e.what === "added").length ?? 0
-  return added > (q.better?.length ?? 0)
+// Compare both historical raw quotes and today's member quotes. Only return the rebuilt one.
+function formatter(raw: boolean) {
+  return questFormatter(m => {
+    const re = m.re!
+    const q = re.quest ? get("quest", re.quest) : undefined
+    const note = re.message ? get("message", re.message) : undefined
+    const view = q && (raw ? q : memberText(q))
+    const shortWho = q && view ? `quest ${q.n} "${view.title}"`
+      : re.from === "god" ? "God" : (re.by && (get("user", re.by)?.name || get("project", re.by)?.name)) || "Person"
+    const rawText = view ? [view.title, view.goal].filter(Boolean).join("\n") : note?.text ?? ""
+    const fileNames = [...new Set(note?.media ?? q?.media ?? [])].map(id => get("media", id)?.name ?? id)
+    return { shortWho, rawText, fileNames }
+  })
 }
 
-function knownSources(q: Quest, inherited: boolean) {
-  if (hasUnlinkedAddition(q)) return false
-  const parents = new Set([...(q.joinedFrom ?? []), ...(indexQuests().joins.get(q.n) ?? [])])
-  if (q.part?.from) parents.add(q.part.from)
-  const ids = new Set(q.notes)
-  for (const b of q.better ?? []) {
-    if (b.from) parents.add(b.from)
-    else if (!b.notes?.length) return false
-    for (const id of b.notes ?? []) ids.add(id)
+function publicPieces(q: Quest) {
+  const words = new Map<string, string>(), events = new Map<string, string>(), changes = new Map<string, string>()
+  const add = (raw: string, shown: string) => {
+    const stored = (s: string) => hide(s).trim().slice(0, 20_000)
+    const added = (s: string) => fitAddText(hide(s).trim())
+    words.set(raw, shown)
+    words.set(stored(raw), stored(shown))
+    words.set(added(raw), added(shown))
+    events.set(clean(added(raw), 300), clean(added(shown), 300))
+    changes.set(clean(raw, 1_500), clean(shown, 1_500))
   }
-  if (!q.notes?.length && (inherited || parents.size || q.joined !== undefined)) return false
-  if (privateTargets().has(q.id)) return false
-  for (const id of ids) if (!knownNote(id, q.project)) return false
-  for (const id of parents) {
-    const parent = get("quest", id)
-    if (!parent || parent.project !== q.project || !source(parent).certain) return false
+  const notes = new Map<string, Message>()
+  for (const id of linked(q)) {
+    const m = get("message", id)
+    if (m && knownNote(id, q.project)) notes.set(id, m)
   }
-  return true
+  const raw = formatter(true), shown = formatter(false)
+  const group = (ms: Message[]) => {
+    const text = shown.joinQuestWords(ms)
+    add(text, text)
+    if (ms.some(m => m.re?.quest)) add(raw.joinQuestWords(ms), text)
+  }
+  for (const m of notes.values()) group([m])
+  for (const ids of [q.notes, ...(q.better?.map(b => b.notes) ?? [])]) {
+    if (ids && ids.length > 1 && ids.every(id => notes.has(id))) group(ids.map(id => notes.get(id)!))
+  }
+  return { words, events, changes }
 }
 
-// These are the formats emitted by improve, same, add and nextQuest. Only the
-// number identifies the parent. Its title can contain quotes or be cut short.
-function source(q: Quest): Source {
-  const cached = sources.get(q)
-  if (cached) return cached
-  const fallback = { certain: false, copied: true, title: "Follow-up quest", goal: "Follow-up from an owner note." }
-  sources.set(q, fallback) // Cycles are uncertain.
+/** add() can copy the same source words into a task after the last task finished. */
+export function memberBrief(q: Quest, brief: string) {
+  const prefix = "This was added to the quest after the other tasks:\n"
+  if (brief.startsWith(prefix)) return prefix + (publicPieces(q).words.get(brief.slice(prefix.length)) ?? neutral)
+  if (q.small && (brief === q.goal || brief === q.wish)) return memberText(q).goal
+  return brief
+}
+
+function memberWish(q: Quest, changes: Map<string, string>) {
   const base = q.wish ?? q.goal
-  const follow = /^(?:Builds on quest|A follow-up to quest|The rest of quest) (\d+)(?= \("| "|, which)/.exec(base)
-  const same = /^Follow-up to quest (\d+):/.exec(q.title)
-  const near = /\n\nNear(?: to|:) quest (\d+)\b/.exec(base)
-  const stopped = /\n\nQuest (\d+) \("[\s\S]*"\) wanted this and was stopped\.$/.exec(base)
-  const link = follow ?? same ?? stopped ?? near
-  const parent = link && indexQuests().numbers.get(Number(link[1]))
-  const prior = parent && parent.project === q.project ? source(parent) : undefined
-  const certain = knownSources(q, !!link) && (!link || !!prior?.certain)
-  const inheritedTitle = same || (follow && !base.startsWith(`Builds on quest ${follow[1]},`))
-  const copied = (!!inheritedTitle && (!prior || prior.copied)) || base.startsWith("To-do [")
-    || ((!certain || !q.notes?.length) && base.replace(/\s+/g, " ").startsWith(q.title))
-  let goal = base
-  if (copied) {
-    goal = link ? `Follow-up to quest ${link[1]}.` : fallback.goal
-  } else if (!certain && !q.wish && base.startsWith("Improved. These newer words win")) {
-    goal = `Quest ${q.n}`
-  } else if (!certain && follow) {
-    if (base.startsWith("The rest of quest ")) {
-      goal = base.split("\n\nThe whole wish, to understand it")[0]!
-    } else if (base.startsWith("Builds on quest ")) {
-      goal = base.split(" What is wanted now:\n")[0]!
-    } else goal = `Follow-up to quest ${follow[1]}.`
-  } else if (stopped && !prior?.certain) {
-    goal = base.slice(0, stopped.index)
-  } else if (near && !prior?.certain) {
-    goal = base.slice(0, near.index)
+  const end = stopped.exec(base)
+  if (end) {
+    const prior = parent(q, end[1]!)
+    const name = prior ? questName(prior, "Quest") : `Quest ${end[1]}`
+    return canCopyQuest(q) ? `${base.slice(0, end.index)}\n\n${name} wanted this and was stopped.` : `Quest ${end[1]} was stopped.`
   }
-  const result = { certain: certain && !copied, copied, title: copied ? fallback.title : q.title, goal }
-  sources.set(q, result)
-  return result
+  const link = follow.exec(base)
+  if (link) {
+    const prior = parent(q, link[2]!)
+    const name = prior ? questName(prior) : `quest ${link[2]}`
+    if (link[1] === "The rest of quest") {
+      const head = base.split("\n\nThe whole wish, to understand it")[0]!
+      return prior ? `${head}\n\nThe whole wish, to understand it (what quest ${prior.n} did is no part of this one):\n${memberText(prior).goal}` : head
+    }
+    if (link[1] === "A follow-up to quest") {
+      const addition = /, which (is on its way to the main branch|is going live|was taken back|is delivered|is stopped): ([\s\S]*)$/.exec(base)
+      const text = addition && changes.get(addition[2]!)
+      return text ? `A follow-up to ${name}, which ${addition![1]}: ${text}` : `A follow-up to ${name}.`
+    }
+    const match = /, which (is nearly live|is live|was stopped)\.(?: (Public instruction|What is wanted now):\n([\s\S]*))?$/.exec(base)
+    if (!match) return `Builds on ${name}.`
+    const instruction = match[2] === "Public instruction" ? match[3] : changes.get(match[3] ?? "")
+    return `Builds on ${name}, which ${match[1]}.` + (instruction ? ` ${match[2]}:\n${instruction}` : "")
+  }
+  const same = /^Quest (\d+) \("[\s\S]*"\) was stopped\.$/.exec(base)
+  if (same) {
+    const prior = parent(q, same[1]!)
+    return `${prior ? questName(prior, "Quest") : `Quest ${same[1]}`} was stopped.`
+  }
+  if (!canCopyQuest(q)) return "Follow-up from an owner note."
+  const undo = /\n\nWhat quest (\d+) wanted:\n/.exec(base)
+  if (undo && base.startsWith("Take out everything that quest ")) {
+    const prior = parent(q, undo[1]!)
+    const footer = base.lastIndexOf("\n\nFor the one who builds it:")
+    const wish = prior ? undo[0] + memberText(prior).goal.slice(0, 1_500) : ""
+    return base.slice(0, undo.index) + wish + (footer > undo.index ? base.slice(footer) : "")
+  }
+  if (!q.wish && base.startsWith("Improved. These newer words win")) return `Quest ${q.n}`
+  return base.replace(/^Small things left from quest (\d+)(?: \("[^\n]*"\))?:$/gm, (_, n) => {
+    const prior = parent(q, n)
+    return `Small things left from ${prior ? questName(prior) : `quest ${n}`}:`
+  })
 }
 
-export const safeQuestTitle = (q: Quest) => source(q).title
-export const canCopyQuest = (q: Quest) => source(q).certain
-
-export function memberText(q: Quest) {
-  const { certain, title, goal } = source(q)
-  const { words, notes, events, better, wish } = q
-  if (certain) return {
-    title, goal: q.goal, words, notes, events, wish,
-    better: better?.map(({ notes: _, ...entry }) => entry),
+export function memberText(q: Quest): SharedText {
+  const cached = projected.get(q)
+  if (cached) return cached
+  projected.set(q, { title: fallback, goal: `Quest ${q.n}` })
+  const pieces = publicPieces(q)
+  const wish = memberWish(q, pieces.changes)
+  const better = q.better?.map(({ notes: _, ...b }) => {
+    let text = b.text
+    const n = /^Quest (\d+)(?: \("[^\n]*"\))? is now part of this one\./.exec(text)?.[1]
+    if (b.from || n) {
+      const from = b.from ? get("quest", b.from) : parent(q, n!)
+      text = from?.project === q.project
+        ? `${questName(from, "Quest")} is now part of this one. It wants:\n${memberText(from).goal}`
+        : n ? `Quest ${n} is now part of this one.` : neutral
+    } else if (text === clean(b.words, 1_500) || text === b.words) {
+      text = pieces.changes.get(text) ?? neutral
+    }
+    return { ...b, text, words: pieces.words.get(b.words) ?? neutral }
+  })
+  const result = {
+    title: safeQuestTitle(q), goal: q.wish === undefined ? wish : whole(wish, better?.filter(b => b.text !== neutral) ?? []),
+    ...(q.wish !== undefined && { wish }),
+    words: q.words?.map(w => pieces.words.get(w) ?? neutral),
+    notes: q.notes?.filter(id => knownNote(id, q.project)),
+    better,
+    events: q.events?.map(e => e.what === "added" && e.why ? { ...e, why: pieces.events.get(e.why) ?? neutral } : e),
   }
-  return {
-    title, goal,
-    ...(wish !== undefined && { wish: goal }),
-    words: words?.map(() => neutral),
-    better: better?.map(({ at, by, from }) => ({ at, by, from, text: neutral, words: "" })),
-    events: events?.map(e => e.what === "added" ? { ...e, why: neutral } : e),
-  }
+  projected.set(q, result)
+  return result
 }

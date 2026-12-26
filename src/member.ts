@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
-import { canCopyQuest, clearPrivacyCache, hasUnlinkedAddition, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
+import { canCopyQuest, clearPrivacyCache, copiedTitles, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -62,7 +62,7 @@ const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", 
 
 const made = new WeakMap<object, Map<string, unknown>>()
 let questMade = new WeakMap<object, Map<string, unknown>>()
-export { canCopyQuest, hasUnlinkedAddition, memberCite, ownerOnlyMessage, safeQuestTitle }
+export { canCopyQuest, memberCite, ownerOnlyMessage, safeQuestTitle }
 function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T {
   let all = cache.get(doc)
   if (!all) cache.set(doc, all = new Map())
@@ -72,12 +72,18 @@ function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T
 }
 /** Takes the names of Gods that are not theirs out of every text. */
 export function unname<T>(s: Seen, v: T): T {
-  if (!s.unnamed) return v
-  if (typeof v === "string") return v.replace(s.unnamed, "another God") as T
-  if (Array.isArray(v)) return v.map(x => unname(s, x)) as T
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unname(s, x)])) as T
+  return replaceText(v, s.unnamed, "another God")
+}
+
+function replaceText<T>(v: T, pattern: RegExp | undefined, replacement: string): T {
+  if (!pattern) return v
+  if (typeof v === "string") return v.replace(pattern, replacement) as T
+  if (Array.isArray(v)) return v.map(x => replaceText(x, pattern, replacement)) as T
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replaceText(x, pattern, replacement)])) as T
   return v
 }
+
+const withoutCopiedTitles = <T>(project: string, v: T) => replaceText(v, copiedTitles(project), "Follow-up quest")
 
 function projectOf(p: Project): Project {
   const { logo } = p
@@ -118,7 +124,7 @@ function questOf(q: Quest): Quest {
 }
 
 /** Member-safe quest projection without private owner/to-do source text (reused by member God prompts). */
-export const publicQuest = (q: Quest): Quest => questOf(q)
+export const publicQuest = (q: Quest): Quest => withoutCopiedTitles(q.project, questOf(q))
 
 const taskOf = (t: Task): Task => ({
   ...deep(pick(t, "id", "quest", "n", "title", "plain", "brief", "role", "model", "done_means", "prove", "proofs", "files", "after", "held", "state", "tries", "tried",
@@ -172,12 +178,17 @@ export function seen(me: Me): Seen {
 /** What the God may be told, or show, in a turn with a member's words: nothing by which it could tell of another God, of machines or of keys. */
 export function onlyOf<T>(p: Project, v: T): T {
   const unnamed = notNamed([p])
-  return unname({ me: { id: "" }, gods: new Set([p.id]), people: new Set(), ...(unnamed && { unnamed }) }, deep(v))
+  return withoutCopiedTitles(p.id, replaceText(deep(v), unnamed, "another God"))
 }
 /** What others and the God said, as a member may read it. One's own words stay as they are. */
 export const heard = <T extends { by?: string }>(s: Seen, m: T): T => !s.gods.size || m.by === s.me.id ? m : unname(s, deep(m))
 /** What is inside a file of a God, as a member may read it: the outputs of proofs name machines, paths and other Gods too. */
-export const inside = <T>(me: Me, v: T): T => unname(seen(me), deep(v))
+export function inside<T>(me: Me, v: T): T {
+  const s = seen(me)
+  let value = unname(s, deep(v))
+  for (const id of s.gods) value = withoutCopiedTitles(id, value)
+  return value
+}
 /** What somebody is for the page. */
 export const roleOf = (me: Me & { owner: boolean }) => me.owner ? "owner" as const : isMember(me) ? "member" as const : "guest" as const
 /** Whether somebody is a member of any God. */
@@ -200,7 +211,7 @@ listen(c => {
 
 export function replyTitle(id: string, text: string) {
   const q = get("quest", id)
-  return q && canCopyQuest(q) ? text : q ? safeQuestTitle(q) : "Quest"
+  return q ? withoutCopiedTitles(q.project, canCopyQuest(q) ? text : safeQuestTitle(q)) : "Quest"
 }
 
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
@@ -216,6 +227,13 @@ const messageOf = (m: Message): Message => ({
 
 /** A document as a member may see it, or undefined for nothing. */
 export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
+  const shown = memberDoc(s, kind, doc)
+  const project = kind === "project" ? doc.id : kind === "task" ? get("quest", (doc as Task).quest)?.project
+    : "project" in doc ? doc.project : undefined
+  return shown && project ? withoutCopiedTitles(project, shown) : shown
+}
+
+function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   if (!s.gods.size) return
   switch (kind) {
     case "project": {
@@ -242,7 +260,9 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     }
     case "task": {
       const t = doc as Task
-      return s.gods.has(get("quest", t.quest)?.project ?? "") ? once(s, t, () => taskOf(t)) : undefined
+      const q = get("quest", t.quest)
+      if (!q || !s.gods.has(q.project)) return
+      return once(s, t, () => taskOf({ ...t, brief: memberBrief(q, t.brief) }), questMade)
     }
     case "server": return seesServer(doc as Server, s.gods) ? serverOf(doc as Server, s.gods) : undefined
     case "leader": {

@@ -80,7 +80,7 @@ export function madeOf(q: TrainQuest, all: readonly TrainQuest[]): number | unde
 
 /** The quest that takes one quest of a train out and keeps the others. */
 export function outQuest(q: TrainQuest, mates: readonly { n: number; title: string }[]): { title: string; goal: string; words: string[] } {
-  const named = (x: { n: number; title: string }) => `quest ${x.n} ("${x.title.slice(0, TITLE_MOST)}")`
+  const named = (x: { n: number; title: string }) => x.title ? `quest ${x.n} ("${x.title.slice(0, TITLE_MOST)}")` : `quest ${x.n}`
   const own = ownTip(q)
   const where = own && q.base ? `Its own changes are those from ${q.base} to ${own}.` : "Its own version is not known, so find its changes by what it wanted."
   const last = `For the one who builds it: it went live in version ${q.commit ?? "(not known)"}. ${where}`
@@ -91,7 +91,7 @@ export function outQuest(q: TrainQuest, mates: readonly { n: number; title: stri
     `What quest ${q.n} wanted:\n${q.goal.slice(0, WANTED_MOST)}`,
   ].join("\n\n")
   return {
-    title: `Take quest ${q.n} out: ${q.title}`.slice(0, TITLE_MOST),
+    title: q.title ? `Take quest ${q.n} out: ${q.title}`.slice(0, TITLE_MOST) : `Take quest ${q.n} out`,
     // The last line is never the part that is cut.
     goal: `${body.slice(0, GOAL_MOST - last.length - 2)}\n\n${last}`,
     words: [`Take quest ${q.n} out and keep the others and all newer work.`],

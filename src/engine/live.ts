@@ -1,4 +1,5 @@
 /** Step 6: is it live, does the page open, and back when it is broken. */
+import { canCopyQuest } from "../member-privacy.ts"
 import { git } from "../git.ts"
 import { probe } from "../going.ts"
 import * as liveTry from "../live-try.ts"
@@ -47,7 +48,7 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       if (r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
       if (r?.soft.length && !all("quest").some(o => o.project === p.id && o.title === liveTry.REPAIR_TITLE && !["delivered", "stopped"].includes(o.state)))
-        post(get("project", p.id) ?? now, { title: liveTry.REPAIR_TITLE, goal: liveTry.repairGoal(all_, r.soft) })
+        post(get("project", p.id) ?? now, { title: liveTry.REPAIR_TITLE, goal: liveTry.repairGoal(all_.map(q => canCopyQuest(q) ? q : { n: q.n, title: "" }), r.soft) })
     })().finally(() => liveTries.delete(key)))
   }
   return run

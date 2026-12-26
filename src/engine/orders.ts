@@ -1,4 +1,5 @@
 /** What people and the God may do with a quest: post, add, go, push, stop, pause, resume, choose a model. */
+import { canCopyQuest, questName, safeQuestTitle } from "../member-privacy.ts"
 import { sortsThroughGod } from "../additions.ts"
 import { nextOrder } from "../campaign.ts"
 import { nextHour } from "../clock.ts"
@@ -185,8 +186,8 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       ? { ...q.campaign, order: nextOrder(all("quest").filter(o => o.project === p.id), q.campaign.id) }
       : undefined
     return post(p, {
-      title: q.title,
-      goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : q.state === "stopped" && q.undo ? "was taken back" : `is ${q.state}`}: ${text}`,
+      title: safeQuestTitle(q),
+      goal: `A follow-up to quest ${q.n}${canCopyQuest(q) ? ` "${q.title}"` : ""}, which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : q.state === "stopped" && q.undo ? "was taken back" : `is ${q.state}`}: ${text}`,
       words: [text],
       media,
       by: x.by ?? q.by,
@@ -366,7 +367,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     // What an open quest surely wants already goes into it. Nobody is asked here, so a doubt makes a quest of its own.
     const open = all("quest").filter(o => o.project === p.id && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
     const near = doubleOf(s, open, SURE)?.q
-    const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], by: q.by, hero: q.hero })
+    const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by ${questName(q)}.`, words: [s.goal], by: q.by, hero: q.hero })
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
   } else if (what === "anyway" && restOf(q)) {
     return { note: `This is the rest of quest ${restOf(q)!.n} and needs its code. It begins by itself as soon as that is live.` }

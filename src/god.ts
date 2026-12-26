@@ -6,7 +6,8 @@
 import { canRun, modelList } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
 import { canMarkFirst, directDeps, isOpenDep } from "./first.ts"
-import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
+import { questFormatter } from "./quest-text.ts"
+import { citePreview, formatCites } from "./cite.ts"
 import { freshNote } from "./fresh-notes.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { canCopyQuest, memberCite, onlyOf, ownerOnlyMessage, publicQuest, replyTitle, safeQuestTitle } from "./member.ts"
@@ -1909,37 +1910,16 @@ function applyStep(
     const q = get("quest", ids[0]!)
     return q && q.project === p.id ? q : undefined
   }
-  const questWords = (m: Note, maxTotal = 20_000): string => {
-    if (m.todo) {
+  const { questWords, joinQuestWords } = questFormatter(
+    m => replyOrigin(p, m.re!, guest(m) || (isShared(p) && !ownerOnlyMessage(m))),
+    (m, maxTotal): string => {
       const { todo, orig } = todoOrigin(p, m)
-      const origText = orig ? questWords(orig as Note, maxTotal) : ""
+      const origText = orig ? questWords(orig, maxTotal) : ""
       const todoText = todo?.text ?? ""
       if (origText && todoText) return `${origText}\n${todoText}`
       return origText || todoText
-    }
-    let base = m.text
-    if (m.re) {
-      const o = replyOrigin(p, m.re, guest(m) || (isShared(p) && !ownerOnlyMessage(m)))
-      const qText = exact(o.rawText, 400).trim()
-      const quote = qText
-        ? `[In reply to ${o.shortWho}: ${qText}]`
-        : o.fileNames.length
-          ? `[In reply to ${o.shortWho}: ${o.fileNames.join(", ")}]`
-          : `[In reply to ${o.shortWho}]`
-      base = base ? `${base}\n${quote}` : quote
-    }
-    if (!m.cites?.length) return base
-    return formatMessageCites(base, m.cites, maxTotal)
-  }
-  const joinQuestWords = (notesList: Note[], maxTotal = 20_000) => {
-    if (!notesList.length) return ""
-    if (notesList.length === 1) return questWords(notesList[0]!, maxTotal)
-    const joined = notesList.map(m => questWords(m, maxTotal)).filter(Boolean).join("\n")
-    if (joined.length <= maxTotal) return joined
-    const plainParts = notesList.map(m => questWords({ ...m, cites: undefined }, maxTotal)).filter(Boolean).join("\n")
-    const allCites = notesList.flatMap(m => m.cites ?? [])
-    return allCites.length ? formatMessageCites(plainParts, allCites, maxTotal) : plainParts.slice(0, maxTotal)
-  }
+    },
+  )
   const authorOf = (m: Note) => m.todo ? todoOrigin(p, m).orig?.by : m.by
 
   const fallbackQuests = new Set<number>()
