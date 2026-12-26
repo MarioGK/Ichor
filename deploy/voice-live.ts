@@ -122,12 +122,12 @@ const CASES: readonly LiveCase[] = [
   },
 ]
 
-async function waitDone(run: { server: string; thread: string; link: string; model: string; started: number }, timeoutMs = 90_000): Promise<string> {
+async function waitDone(run: { server: string; thread: string; link: string; model: string; started: number }, timeoutMs = 90_000): Promise<string | null> {
   const { limitHit } = await import("../src/models.ts")
   const end = Date.now() + timeoutMs
   while (Date.now() < end) {
     const l = await t3.look(run)
-    if (limitHit(l)) return "MODEL LIMIT"
+    if (limitHit(l)) return null
     if (l.state === "done") return l.text.replace(/\s+/g, " ").trim()
     if (l.state === "failed") return `FAILED: ${l.why ?? "unknown"}`
     await Bun.sleep(1_500)
@@ -213,6 +213,10 @@ try {
     let answer = ""
     let correct = false
     try {
+      if (model === null) {
+        console.log(`| ${round} | ${c.lang} | - | ${way} | - | - | not measured | all probes at limit |`)
+        return undefined
+      }
       if (!model) throw new Error(`No available model passed the ${way} route probe on this server`)
       // Separate media IDs prevent the direct turn from seeing a proxy transcript.
       const doc = await keep(c.bytes, { name: c.id + ".wav", by: "owner", project: proj.id, type: "audio/wav" })
@@ -252,11 +256,12 @@ try {
         } : undefined,
       })
       settledRuns.push(run)
-      answer = await waitDone(run)
-      if (answer === "MODEL LIMIT") {
+      const result = await waitDone(run)
+      if (result === null) {
         console.log(`| ${round} | ${c.lang} | ${model} | ${way} | ${wordsMs} | - | not measured | model at limit |`)
         return undefined
       }
+      answer = result
       answerMs = String(Date.now() - start)
       correct = !/^FAILED:/.test(answer) && (c.lang === "en"
         ? /\bemerald\b/i.test(answer) && /\b(?:42|forty[ -]two)\b/i.test(answer)

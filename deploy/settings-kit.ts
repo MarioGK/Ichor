@@ -24,7 +24,7 @@ export const made: Record<string, { id: string }[]> = {
 /** A session for the member and one for the owner, without a sign-in. */
 export const start = (env: Record<string, string> = {}) => startIchor({
   docs: Object.entries(made).flatMap(([kind, l]) => l.map(doc => ({ kind, id: doc.id, doc: doc as never }))),
-  env: { ICHOR_TEST: "1", SPEECH: JSON.stringify({ url: "http://127.0.0.1:1" }), ICHOR_OWNER: "o@example.invalid", ...env },
+  env: { ICHOR_TEST: "1", ICHOR_OWNER: "o@example.invalid", SPEECH: JSON.stringify({ url: "http://127.0.0.1:1" }), ...env },
   beforeStart(home) {
     const db = new Database(join(home, "auth.db"), { create: true })
     db.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")

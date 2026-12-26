@@ -28,6 +28,7 @@ import {
 } from "./phone-weight.ts"
 import { interactionChecks, interactions } from "./phone-interactions.ts"
 import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle.ts"
+import { measureSheet, type SheetLayout } from "./phone-sheet-layout.ts"
 import { findWebKit } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
 
@@ -81,6 +82,7 @@ export type PhoneRunResult = {
   sheetPath?: string
   sheetBytes?: number
   sheetTiles?: string[]
+  sheetLayout?: SheetLayout
   chromiumRan: boolean
   webkitRan: boolean
   webkitNote: string
@@ -1570,19 +1572,15 @@ export async function auditPage(
 
 // --- Proof sheet composer ---
 
-type SheetPanel = { label: string; png: Buffer }
+type SheetPanel = { label: string; png: Buffer; viewport?: { width: number; height: number } }
 
-async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpDir: string, outPath: string, shown = "owner &amp; member, dark &amp; light"): Promise<number> {
+async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpDir: string, outPath: string, shown = "owner &amp; member, dark &amp; light") {
   const cols = Math.min(8, panels.length)
-  const tileW = 210
-  const tileH = 358
+  const focused = !!panels[0]?.viewport
   const gap = 12
   const pad = 20
-  const headH = 42
-  const labelH = 22
-  const rows = Math.ceil(panels.length / cols)
-  const totalW = pad * 2 + cols * tileW + (cols - 1) * gap
-  const totalH = pad * 2 + headH + rows * (tileH + labelH) + (rows - 1) * gap
+  const widths = Array.from({ length: cols }, (_, i) => panels[i]!.viewport?.width ?? 210)
+  const totalW = pad * 2 + widths.reduce((sum, w) => sum + w, 0) + (cols - 1) * gap
 
   const imgPaths: { label: string; href: string }[] = []
   for (let i = 0; i < panels.length; i++) {
@@ -1592,15 +1590,21 @@ async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpD
   }
 
   const esc = (s: string) => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
-  const html = `<!doctype html><meta charset="utf-8"><style>
+  const html = `<!doctype html><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1"><style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { background: #101217; color: #eceef3; font: 12px/1.3 system-ui, sans-serif; overflow: hidden; }
-    body { width: ${totalW}px; height: ${totalH}px; padding: ${pad}px; display: grid; gap: 10px; align-content: start; }
+    body { width: ${totalW}px; padding: ${pad}px; display: grid; gap: 10px; align-content: start; }
     h1 { font-size: 16px; font-weight: 650; height: 32px; display: flex; align-items: center; }
-    .grid { display: grid; grid-template-columns: repeat(${cols}, ${tileW}px); gap: ${gap}px; }
-    figure { display: grid; gap: 4px; }
+    .grid { display: grid; grid-template-columns: ${widths.map(w => w + "px").join(" ")}; gap: ${gap}px; }
+    figure { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; gap: 4px; }
+    ${focused ? `
+    figcaption { font: 600 15px/21px system-ui, sans-serif; overflow-wrap: anywhere; }
+    img { display: block; width: 100%; height: auto; }
+    ` : `
     figcaption { font-size: 11px; color: #b5bac7; font-weight: 600; height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    img { width: ${tileW}px; height: ${tileH}px; object-fit: contain; object-position: top; border-radius: 10px; border: 1px solid #2b2f3a; display: block; background: #000; }
+    img { width: 210px; height: 358px; object-fit: contain; object-position: top; border-radius: 10px; border: 1px solid #2b2f3a; display: block; background: #000; }
+    `}
   </style><body><h1>Ichor Phone Proof Sheet (${shown}, ${panels.length} tiles)</h1><div class="grid">${
     imgPaths.map(p => `<figure><figcaption>${esc(p.label)}</figcaption><img src="${p.href}"></figure>`).join("")
   }</div></body>`
@@ -1610,14 +1614,21 @@ async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpD
 
   const page = await browser.newPage()
   try {
-    await page.setViewport(totalW, totalH, "dark", false)
+    // This tab uses mobile emulation too. The viewport meta tag prevents shrink-to-fit.
+    await page.setViewport(totalW, panels[0]?.viewport?.height ?? 800, "dark")
     await page.navigate(pathToFileURL(htmlFile).href)
-    await page.waitFor(`Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)`, "sheet images loaded", 10_000)
-    await page.eval(`Promise.all(Array.from(document.images).map(i => i.decode().catch(() => {}))).then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))`)
+    await page.waitFor(`document.images.length === ${panels.length} && Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)`, "sheet images loaded", 10_000)
+    const height = await page.eval<number>(`(async () => {
+      await Promise.all(Array.from(document.images, i => i.decode()))
+      await document.fonts.ready
+      return Math.ceil(document.body.getBoundingClientRect().height)
+    })()`)
+    await page.setViewport(totalW, height, "dark")
+    const sheetLayout = await measureSheet(page)
     const png = await page.screenshot!()
     mkdirSync(dirname(outPath), { recursive: true })
     writeFileSync(outPath, png)
-    return statSync(outPath).size
+    return { sheetBytes: statSync(outPath).size, sheetLayout }
   } finally {
     await page.close()
   }
@@ -1950,9 +1961,9 @@ async function writeProofSheet(
   faults: PhoneFault[],
   outPath = defaultSheetPath(),
   shown?: string,
-): Promise<Pick<PhoneRunResult, "sheetPath" | "sheetBytes" | "sheetTiles">> {
+): Promise<Pick<PhoneRunResult, "sheetPath" | "sheetBytes" | "sheetTiles" | "sheetLayout">> {
   if (panels.length === 0) return {}
-  const sheetBytes = await composeSheet(browser, panels, tmpDir, outPath, shown)
+  const { sheetBytes, sheetLayout } = await composeSheet(browser, panels, tmpDir, outPath, shown)
   if (sheetBytes > MAX_SHEET_BYTES) {
     faults.push({
       engine: "chromium",
@@ -1962,7 +1973,7 @@ async function writeProofSheet(
       detail: `proof sheet ${outPath} is ${(sheetBytes / 1048576).toFixed(2)} MB (> 5 MB limit)`,
     })
   }
-  return { sheetPath: outPath, sheetBytes, sheetTiles: panels.map(p => p.label) }
+  return { sheetPath: outPath, sheetBytes, sheetLayout, sheetTiles: panels.map(p => p.label) }
 }
 
 /** The short check for a small change: one page as the owner, with much data, dark, at both phone widths, in Chromium. */
@@ -1985,11 +1996,16 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
     const wantSheet = opts.writeSheet !== false
     let checked = 0
     for (const size of [{ width: 390, height: 664, safeArea: true }, { width: 360, height: 640, safeArea: false }]) {
+      const captures: SheetPanel[] = []
       const res = await runRoutedMatrix({
         ...size, page, server: much, role: "owner", datasetLabel: "much", only: name,
         theme: "dark", openDetails: true, checkKeyboard: true,
-        capturePanels: wantSheet ? panels : undefined,
+        capturePanels: wantSheet ? captures : undefined,
       })
+      const { width, height } = size
+      for (const capture of captures) {
+        panels.push({ ...capture, viewport: { width, height }, label: `${capture.label} · ${width} px` })
+      }
       faults.push(...res.faults)
       checked += res.checked
     }

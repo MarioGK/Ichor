@@ -31,9 +31,14 @@ export function liveCandidates(
 }
 
 export async function selectLiveModel(
-  candidates: string[], required: "heard" | "not", probe: (key: string) => Promise<{ real: string }>,
+  candidates: string[], required: "heard" | "not", probe: (key: string) => Promise<{ real: string; why?: string }>,
 ) {
+  let limited = 0
   for (const model of candidates) {
-    if ((await probe(model)).real === required) return model
+    const result = await probe(model)
+    if (result.real === required) return model
+    if (result.real === "unknown" && result.why === "Model reached its limit during test") limited++
   }
+  // Null means every probe met a limit. Undefined still fails a missing route.
+  return limited && limited === candidates.length ? null : undefined
 }
