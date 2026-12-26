@@ -578,6 +578,9 @@ If it is not one clear riskless change in one or two places, or would touch any 
 ${json(shape)}`
 }
 
+/** To the Angel of a small quest after its three minutes. */
+export const LOOK_NOW = `Your three minutes are over. Begin nothing new and answer now, only with the JSON you were asked for, from what you have seen. A fault that you saw stays a "must". What you could not look at is no fault: name it in "findings" with "stops":"later".`
+
 export const look = (p: Project, q: Quest, x: { files: string; proofs?: string }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
@@ -588,7 +591,7 @@ export const look = (p: Project, q: Quest, x: { files: string; proofs?: string }
 
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Earlier findings:", earlier)}${part("Files:", x.files)}
-Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, ${checks}, and one picture of the changed place at 390 px in $HOME/ichor/shots/ (never commit) if visible, in "shots". Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: three minutes are enough.
+Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, ${checks}, and, if visible, one picture of the changed place at 390 px and one at 1440 px in $HOME/ichor/shots/ (never commit), in "shots". Look at nothing else: the background check finds the rest after it is live, and taking a small change back takes a minute. Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: you have three minutes, then say what you have seen.
 If this is not one clear riskless change in one or two places, set "small":false and explain why in "findings" or "evidence".
 Pass only if no "must", all wishes met, checks pass, ready live.
 Give one "asked" item per wish. In each item's "proof" array, put the IDs from "Proof Ichor ran" that prove that wish. Use ["P1"] only if P1 proves it. Use [] when no evidence applies, including when no proof was supplied. Never invent IDs or cite unrelated checks. When "there": false, set "was" and "plain", and "live": true when it can only be seen once this is live (real use, real days): that is no reason to fail.

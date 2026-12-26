@@ -914,6 +914,7 @@ function ForgeCard({
       {/* Fault shown ONCE right here on the broken machine */}
       {l?.error && !r && !agentOnlyAway && <p className="sv-m-error">{l.error}</p>}
       {r?.why && <p className="sv-m-error">{r.why}</p>}
+      {s.ill && s.on && <p className="sv-m-meta">It gets no new work now: {Object.values(s.ill)[0]!.why} Ichor tries it again by itself.</p>}
       {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
       {r?.used && <p className="sv-m-meta"><Usage r={r} /></p>}
       {r && (

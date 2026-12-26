@@ -3,8 +3,6 @@
  * Uses @pierre/diffs lazily through ./diff-lazy.tsx for all diff lines, word marks, syntax colours,
  * virtualization, and context expansion; draws the surrounding file list, folding, search, preferences,
  * and before/after image views in Ichor's style.
- *
- * Styles live in src/web/changes.css (linked from index.html like src/web/history.css).
  */
 import {
   useCallback,
@@ -24,6 +22,7 @@ import type {
   ChangesSummary,
   ChangesViews,
 } from "../changes.ts"
+import changesCss from "./changes.css" with { type: "text" }
 import { formatChangeWhere } from "../cite.ts"
 import * as diffSelection from "./game/cite-diff.ts"
 import {
@@ -1841,6 +1840,7 @@ export function ChangesView({
 
   return (
     <div ref={rootRef} className="chg" data-wide={isWideTree || undefined}>
+      <style>{changesCss}</style>
       {/* Live region for copy & search announcements */}
       <span className="sr-only" aria-live="polite">
         {copiedPath ? `Copied ${copiedPath}` : ""}
