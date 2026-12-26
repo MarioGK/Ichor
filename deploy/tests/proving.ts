@@ -872,6 +872,18 @@ console.log("final tail marker");
   await left
 }
 
+// --- 16d. What fails in the same way on the main branch is no fault of this quest ---
+{
+  const res = await prove(project, { commit: c2, main: c1, wants: [
+    { run: "echo 'FAIL the page is slow after 1234 ms'; exit 1" },
+    { run: `if [ "$(git rev-parse HEAD)" = "${c2}" ]; then echo 'FAIL the new thing'; else echo 'FAIL the old thing'; fi; exit 1` },
+    { run: `[ "$(git rev-parse HEAD)" != "${c2}" ] || { echo 'FAIL only here'; exit 1; }` },
+  ] })
+  need("proofs" in res, "the job came back")
+  eq(res.proofs.map(p => p.state).join(), "none,bad,bad", "only the same failure counts as the one of main")
+  need(/no fault of this quest/.test(res.proofs[0]!.why ?? ""), `it says so: ${res.proofs[0]!.why}`)
+}
+
 // --- 17. Failing proof runs once more alone on the server before failing ---
 {
   // 17a. A proof that fails only while another proof runs on the same server passes on its alone retry.

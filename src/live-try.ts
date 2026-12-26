@@ -54,6 +54,9 @@ const seen = (saw: readonly string[]) => saw.slice(0, 2).join(" ").slice(0, 300)
 export const askBack = (saw: readonly string[]) => `Since it is live, something is broken: ${seen(saw)} It can be taken back.`
 export const takenBack = (qs: readonly Pick<Quest, "n">[], saw: readonly string[], well: boolean | undefined) =>
   `${names(qs)} broke the live page and ${qs.length === 1 ? "is" : "are"} taken back: ${seen(saw)}\n${well === false ? "The version before has the same problem now, so look at the page." : well ? "The version before runs well again." : "The version before comes back now."} ${qs.length === 1 ? "The quest is open again for repair." : "Each of them goes live again alone, so that only the broken one is held back."}`
+const AFTER_TAKING = { well: "The version before runs again.", bad: "The live page has a problem now, so look at it.", unseen: "Ichor could not see yet whether the live page runs without it." } as const
+/** The owner took it back. Without \`seen\` there is no live page to say anything about. */
+export const takenOut = (n: number, seen?: keyof typeof AFTER_TAKING) => `Quest ${n} is taken back.${seen ? ` ${AFTER_TAKING[seen]}` : ""}\nData that was changed stays as it is.`
 export const TWO_IN_A_ROW = "Two quests in a row broke the live page and were taken back, so nothing goes live by itself any more. Look at the page, then switch it on again in the settings under \"Going live\"."
 export const REPAIR_TITLE = "Repair what broke on the live page"
 export const repairGoal = (qs: readonly Pick<Quest, "n" | "title">[], saw: readonly string[]) => `Since ${qs.length ? qs.map(q => `quest ${q.n} ("${q.title}")`).join(", ") : "the newest version"} is live, the live page shows a fault that was not there before. Repair it with the smallest change.

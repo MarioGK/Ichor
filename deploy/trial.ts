@@ -2673,7 +2673,10 @@ try {
     await quests.byHand(c.store.get("quest", q.id)!, commit).catch((e: Error) => { no = e.message })
     need(no === "This commit is not on main." && c.store.get("quest", q.id)?.state === "working", `A commit that is not on main ended the quest: ${no}`)
     gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], dir); rmSync(dir, { recursive: true, force: true })
+    c.store.save("quest", { ...c.store.get("quest", q.id)!, proofs: [{ id: "P1", what: { run: "true" }, state: "runs" }, { id: "P2", what: { run: "true" }, state: "ok" }] })
     await quests.byHand(c.store.get("quest", q.id)!, commit.slice(0, 9), "There is a hand now.")
+    const shown = c.store.get("quest", q.id)!.proofs!
+    need(shown.map(x => x.state).join() === "none,ok" && !!shown[0]!.why?.includes("by hand"), `No proof may run for ever: ${JSON.stringify(shown)}`)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.commit === commit && done.built === "There is a hand now.", "The quest does not name what is live.")
     need(c.tasks(q.id).every(t => t.state === "done" && !!t.run?.ended), "An agent of the quest still works.")
@@ -2775,6 +2778,116 @@ try {
     await c.waitUntil("it is taken back", () => (c.store.get("quest", bad.id)?.events ?? []).some(e => e.what === "back" && e.why?.includes("did not start")))
     await c.waitUntil("nothing goes live by itself", () => c.store.get("project", L.p.id)?.push === "ask")
     need(L.said("Two quests in a row"), "The owner must be told.")
+  })
+
+  /** A project with a live page that always runs what main has, and quests that each do the one write that their title names. */
+  const undoPage = (c: Parameters<Parameters<typeof scenario>[1]>[0], writes: Record<string, (t: Turn) => void>, seedFiles?: Record<string, string>) => {
+    quests.liveTiming.pollMs = 20
+    const p = c.project({ push: "alone", live: "https://app.example.com/health" }, seedFiles)
+    c.probe.running = async () => ({ commit: c.mainCommit(p) })
+    const keyOf = (title: string) => Object.keys(writes).find(k => title.includes(k))!
+    const builds: Agent = t => {
+      if (t.title.includes("Repair")) t.write("mended.txt", "mended\n")
+      else writes[keyOf(t.title)]!(t)
+      t.ship("Work")
+      return json({ done: true, summary: "Written", checks: [{ what: "read it", passed: true, saw: "ok" }] })
+    }
+    c.agent(byRole({
+      leader: t => { const k = keyOf(t.title); return json({ summary: `Do ${k}`, hard: 1, tasks: [{ n: 1, title: `Do ${k}`, brief: `Do ${k}`, role: "builder", done_means: "it is there", files: [`${k}.txt`], after: [] }], tests: ["it is there"], ask: false }) },
+      builder: builds, repair: builds,
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["it is there"], problems: [] }),
+    }))
+    const quest = (id: string) => c.store.get("quest", id)!
+    return {
+      p, quest,
+      deliver: async (key: string) => { const q = c.post(p, { title: `Change ${key}`, goal: `${key} is there` }); return c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned) },
+      /** Takes it back up to the question. */
+      ask: async (id: string) => { c.act(quest(id), "back"); return c.waitFor(id, x => x.undo?.state === "asks") },
+      has: (file: string) => { try { c.mainFile(p, file); return true } catch { return false } },
+      said: (w: string) => c.store.all("message").some(m => m.project === p.id && m.from === "god" && m.text.includes(w)),
+      /** Lets the engine run for a moment, to see that it does nothing. */
+      rest: async () => { const end = Date.now() + 600; await c.waitUntil("a moment", () => Date.now() > end) },
+    }
+  }
+  const writes = (file: string, text: string) => (t: Turn) => t.write(file, text)
+  const changes = (file: string, line: number, by: string) => (t: Turn) => t.write(file, readFileSync(join(t.worktree, file), "utf8").replace(new RegExp(`^line ${line}\\b.*$`, "m"), `line ${line} by ${by}`))
+
+  await scenario("take it back: a look changes nothing, only the yes takes this quest out, and its repair goes live again", async c => {
+    const L = undoPage(c, { zulu: writes("zulu.txt", "zulu\n"), yankee: writes("yankee.txt", "yankee\n") })
+    const q = await L.deliver("zulu")
+    await L.deliver("yankee")
+    const before = c.mainCommit(L.p), count = c.store.get("leader", q.hero!)!.delivered
+    const asks = await L.ask(q.id)
+    need(asks.undo!.found?.can === "yes" && c.mainCommit(L.p) === before, `A look must change nothing: ${JSON.stringify(asks.undo)}`)
+    c.act(asks, "back", "no")
+    need(!L.quest(q.id).undo, "No must remove the question.")
+    await L.rest()
+    need(c.mainCommit(L.p) === before, "No must change nothing.")
+    c.act(await L.ask(q.id), "back", "yes")
+    const gone = await c.waitFor(q.id, x => x.state === "stopped" && x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    gitCmd(["--git-dir", L.p.url, "merge-base", "--is-ancestor", before, "main"])
+    need(c.mainCommit(L.p) === gone.undo!.back && c.mainCommit(L.p) !== before, "It must be taken out with a new commit on top.")
+    need(!L.has("zulu.txt") && c.mainFile(L.p, "yankee.txt") === "yankee\n", "Only this quest may be taken out.")
+    need(!!gone.base && !!gone.commit && gone.events?.at(-1)?.why === "Taken back.", "The quest must stay readable and say why it stopped.")
+    await c.waitUntil("the chat says it", () => L.said(`Quest ${q.n} is taken back. The version before runs again.`))
+    need(L.said("Data that was changed stays as it is."), "The chat must say that data stays.")
+    let no = ""
+    try { c.act(gone, "again") } catch (e) { no = e instanceof Error ? e.message : String(e) }
+    need(no === "Say what has to be repaired." && L.quest(q.id).state === "stopped", `The usual way must not put it back: ${no}`)
+    c.act(gone, "back", "repair\nMake zulu better")
+    await c.waitFor(q.id, x => x.state === "delivered" && !x.undo && !!x.cleaned)
+    need(c.mainFile(L.p, "zulu.txt") === "zulu\n" && c.mainFile(L.p, "mended.txt") === "mended\n", "The repaired quest must go live with its whole work.")
+    need(L.quest(q.id).words?.includes("Make zulu better"), "The words of the owner must stay with the quest.")
+    need(c.store.get("leader", q.hero!)!.delivered === count, `The Leader's quest was counted twice: ${c.store.get("leader", q.hero!)!.delivered} instead of ${count}`)
+  })
+
+  await scenario("take it back: newer work on the same lines is named and nothing happens, in another place of the file it works", async c => {
+    const text = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n") + "\n"
+    const L = undoPage(c, { oscar: changes("one.txt", 2, "oscar"), papa: changes("one.txt", 2, "papa"), romeo: changes("two.txt", 2, "romeo"), victor: changes("two.txt", 25, "victor") }, { "one.txt": text, "two.txt": text })
+    const a = await L.deliver("oscar"), b = await L.deliver("papa"), d = await L.deliver("romeo"), e = await L.deliver("victor")
+    const before = c.mainCommit(L.p)
+    const same = await L.ask(a.id)
+    need(same.undo!.found?.can === "clash" && same.undo!.found.newer.some(x => x.n === b.n), `Newer work on the same lines must be named: ${JSON.stringify(same.undo)}`)
+    c.act(same, "back", "yes")
+    await L.rest()
+    need(L.quest(a.id).state === "delivered" && L.quest(a.id).undo?.state === "asks" && c.mainCommit(L.p) === before, "With a clash, yes must do nothing.")
+    const apart = await L.ask(d.id)
+    need(apart.undo!.found?.can === "yes" && apart.undo!.found.newer.some(x => x.n === e.n), `Newer work in the same file must be named: ${JSON.stringify(apart.undo)}`)
+    c.act(apart, "back", "yes")
+    await c.waitFor(d.id, x => x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    const two = c.mainFile(L.p, "two.txt")
+    need(two.includes("line 2\n") && two.includes("line 25 by victor") && c.mainFile(L.p, "one.txt").includes("line 2 by papa"), `Only that quest may be taken out:\n${two}`)
+  })
+
+  await scenario("take it back: changed stored data is named, and nothing happens until the yes", async c => {
+    const L = undoPage(c, { sierra: writes("migrations/001_add_color.sql", "ALTER TABLE notes ADD COLUMN color TEXT;\n") })
+    const q = await L.deliver("sierra")
+    const before = c.mainCommit(L.p)
+    const asks = await L.ask(q.id)
+    need(asks.undo!.found?.data === "yes" && asks.undo!.found.can === "yes", `Changed data must be named: ${JSON.stringify(asks.undo)}`)
+    await L.rest()
+    need(c.mainCommit(L.p) === before && L.quest(q.id).undo?.state === "asks", "Nothing may happen by itself.")
+    c.act(asks, "back", "yes")
+    await c.waitFor(q.id, x => x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    need(!L.has("migrations/001_add_color.sql"), "The quest must be out.")
+    await c.waitUntil("the chat says it", () => L.said("Data that was changed stays as it is."))
+  })
+
+  await scenario("take it back: Ichor stops right after the push and it ends as taken, with one such commit", async c => {
+    const { lookUndo } = await import("../src/undo.ts"), { takeBack } = await import("../src/takeback.ts")
+    const L = undoPage(c, { tango: writes("tango.txt", "tango\n") })
+    const q = await L.deliver("tango")
+    const look = await lookUndo(L.p, { n: q.n, title: q.title, base: q.base, tip: q.tip, commit: q.commit }, [])
+    need("found" in look, `The look found nothing: ${JSON.stringify(look)}`)
+    const pushed = await takeBack(L.p, { from: look.from, commit: look.tip ?? "", n: q.n, title: q.title })
+    need("back" in pushed, `It was not pushed: ${JSON.stringify(pushed)}`)
+    // What Ichor had stored when it stopped: the yes, and not yet that the push went through.
+    c.store.save("quest", { ...L.quest(q.id), undo: { state: "taking", at: Date.now(), found: look.found } })
+    const gone = await c.waitFor(q.id, x => x.state === "stopped" && x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    need(gone.undo!.back === pushed.back && c.mainCommit(L.p) === pushed.back, "It must end with the commit that was pushed before.")
+    const log = gitCmd(["--git-dir", L.p.url, "log", "--format=%s", "main"])
+    need(log.split("\n").filter(l => l.startsWith(`Take back quest ${q.n}`)).length === 1, `There must be exactly one such commit:\n${log}`)
   })
 
   await scenario("restart in the middle of going finishes delivery cleanly", async c => {
@@ -12040,6 +12153,10 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(said.length === 1, `The owner hears it in one sentence, got ${said.length}.`)
     const next = c.store.all("quest").find(x => x.n === done.rest!.quest)!
     need(next.after?.includes(q.n) && next.words?.includes("Both of them") && next.goal.includes("BRIEF_late"), `Nothing of the wish may be lost: ${JSON.stringify(next)}`)
+    c.store.save("quest", { ...q, id: "first-open", n: 900, state: "working", rest: { quest: next.n, what: [] } } as never)
+    const pressed = quests.act(c.store.get("quest", next.id)!, "anyway")
+    need(!!pressed && !!pressed.note?.includes("rest of quest 900") && !c.store.get("quest", next.id)?.anyway, `The rest cannot begin without the code of the first: ${JSON.stringify(pressed)}`)
+    c.store.remove("quest", "first-open")
     await c.waitFor(next.id, x => x.state === "delivered" && !!x.cleaned)
     need(c.mainFile(p, "late.txt") === "ok\n" && restPrompt.includes("quick"), "The rest must go live by itself after it.")
   })
@@ -12072,6 +12189,13 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     clockMod.HOUR.cut = 1; clockMod.HOUR.all = 1
     const stuck = await c.waitFor(q.id, x => x.state === "stuck")
     need(/second time/.test(stuck.why ?? "") && c.mainCommit(p) === main, `Only once, then it says so: ${stuck.why}`)
+    clockMod.HOUR.cut = origHour.cut; clockMod.HOUR.all = origHour.all
+    c.store.save("quest", { ...stuck, clock: { from: Date.now() - 125 * 60_000, again: 1 } })
+    quests.act(c.store.get("quest", q.id)!, "again")
+    await c.waitUntil("it is written again", () => c.tasks(q.id).some(t => t.state === "running" && t.run && !t.run.ended))
+    await Bun.sleep(1_000)
+    const on = c.store.get("quest", q.id)!
+    need(on.state === "working" && Date.now() - on.clock!.from < 60_000, `Try again gives it a new hour: ${on.state} ${on.why}`)
   })
 
   await scenario("a part that only measures holds up nothing: it is left out when the others are there", async c => {
@@ -12249,6 +12373,17 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(done.every(q => q.proofs?.filter(x => x.what.run).every(x => x.state === "ok") && !(q as Kept).ride && !(q as Kept).turn), "Each has its own proof.")
     join_(joins[0]!, "one\nthree\nfour\nfive\nsix\ntwo\n")
     await c.waitFor(quests_.two!.id, x => x.state === "delivered")
+    // Taking the lead back would take the others out with it, so neither it nor a rider is taken out alone.
+    const live = c.mainCommit(p), ask = (w: string) => { c.act(quests_[w]!, "back"); return c.waitFor(quests_[w]!.id, x => x.undo?.state === "asks") }
+    for (const w of ["four", "five"]) {
+      const asks = await ask(w)
+      need(asks.undo!.found?.can === "unknown", `Quest ${w} of a train may not be taken out alone: ${JSON.stringify(asks.undo)}`)
+      c.act(asks, "back", "yes")
+      need(c.store.get("quest", asks.id)!.undo?.state === "asks", `A yes to quest ${w} of a train must do nothing.`)
+    }
+    const newer = (await ask("one")).undo!.found!.newer.map(x => x.n)
+    need(["four", "five", "six"].every(w => newer.includes(quests_[w]!.n)), `Those that rode are newer work too: ${newer.join()}`)
+    need(c.mainCommit(p) === live, "A look must change nothing.")
   })
 
   await scenario("the train: the guilty one leaves, the others go without it, and it goes alone afterwards", async c => {
@@ -13432,6 +13567,28 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(c.mainFile(p, "src/web/style.css") === "button { color: #111; }\n",
       `Unrelated colour change must not reach main: ${c.mainFile(p, "src/web/style.css")}`)
     need(c.mainFile(p, "deploy/push.ts").includes("pdfjs-dist"), "Required deploy/push.ts update must still reach main.")
+  })
+
+  await scenario("a Leader that wants to wait for everything open is told no once, and plans", async c => {
+    const p = c.project({ push: "alone" }), others: number[] = []
+    let asked = 0, told = ""
+    c.agent(byRole({
+      leader: t => {
+        if (!t.title.includes("Afraid")) return { status: "running", text: "" }
+        if (!asked++) return json({ waits: others })
+        told = t.message
+        return json({ summary: "It goes at once.", hard: 1, tasks: [{ n: 1, title: "Brave", brief: "Write brave.txt", role: "builder", done_means: "ok", files: ["brave.txt"], after: [] }], tests: ["ok"], ask: false })
+      },
+      builder: t => { t.write("brave.txt", "ok\n"); t.ship("Brave"); return json({ done: true, summary: "Brave" }) },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    for (const n of [1, 2, 3, 4]) others.push(c.post(p, { title: `Open ${n}`, goal: `Open ${n}` }).n)
+    await c.waitUntil("four are open", () => others.every(n => !!c.store.all("quest").find(x => x.n === n)?.leader))
+    const q = c.post(p, { title: "Afraid", goal: "Afraid of a join" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(!done.after?.length && asked === 2, `It must not wait: ${JSON.stringify(done.after)} asked ${asked}`)
+    need(others.some(n => told.includes(String(n))), `It must hear that nobody waits:\n${told}`)
   })
 
   await scenario("a plan on files of an open quest waits for it", async c => {

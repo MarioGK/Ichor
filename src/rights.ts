@@ -51,10 +51,10 @@ export const MOVES = {
 } as const satisfies Record<ActionWhat, "member" | "own" | "owner">
 const NAMES = Object.keys(MOVES) as ActionWhat[]
 
-/** The moves of a member on this quest. What the owner stopped is started again only by the owner. */
-export function moves(q: Pick<Quest, "by" | "state">, me: string): ActionWhat[] {
+/** The moves of a member on this quest. What the owner stopped is started again only by the owner, and what was taken back is never just started again. */
+export function moves(q: Pick<Quest, "by" | "state" | "undo">, me: string): ActionWhat[] {
   const own = q.by === me
-  return NAMES.filter(m => MOVES[m] === "member" ? m !== "again" || q.state !== "stopped" || own : MOVES[m] === "own" && own)
+  return NAMES.filter(m => MOVES[m] === "member" ? m !== "again" || (!q.undo && (q.state !== "stopped" || own)) : MOVES[m] === "own" && own)
 }
 
 /** Whether the one who looks may do this. Only what a member is sent says what they may; the owner may do all. */

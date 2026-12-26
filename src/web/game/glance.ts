@@ -1225,7 +1225,7 @@ function buildStateLabel(
 ): { state: string; tone: Tone } {
   if (opts.archived) {
     if (q.state === "delivered") return { state: opts.live ? "Live" : "Delivered", tone: "done" }
-    if (q.state === "stopped") return { state: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
+    if (q.state === "stopped") return { state: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     return { state: "Archived", tone: "calm" }
   }
   if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1275,7 +1275,7 @@ function buildStateLabel(
     case "delivered":
       return { state: "Live", tone: "done" }
     case "stopped":
-      return { state: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
+      return { state: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck":
       if (!opts.guest && q.help?.state === "looking") return { state: "Looking", tone: "run" }
       if (!opts.guest && q.help?.state === "waiting") return { state: "Waiting", tone: "wait" }

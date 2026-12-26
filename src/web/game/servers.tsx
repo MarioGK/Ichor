@@ -75,8 +75,8 @@ export function buildTodayOrders(live: State, tasks: readonly Task[], now: numbe
           cause = "Work picked up where it left off."
           break
         case "stopped":
-          title = `Stopped #${q.n}: ${q.title}`
-          cause = "Closed without shipping; builders freed."
+          title = `${q.undo ? "Taken back" : "Stopped"} #${q.n}: ${q.title}`
+          cause = q.undo ? "It is not live any more." : "Closed without shipping; builders freed."
           break
         case "pushing":
           title = `Shipping #${q.n}: ${q.title}`

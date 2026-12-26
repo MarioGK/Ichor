@@ -944,7 +944,7 @@ export function HistoryTable({
                             {unfinished && group !== "done" && (
                               <span className="hist-badge" data-kind={group}>{groupLabel[group]}</span>
                             )}
-                            {row.state === "stopped" && <span className="hist-badge" data-kind="stopped">Stopped</span>}
+                            {row.state === "stopped" && <span className="hist-badge" data-kind="stopped">{row.takenBack ? "Taken back" : "Stopped"}</span>}
                             <span>{fmtShortDate(row.ended ?? row.at, now)}</span>
                           </div>
                         </div>
@@ -1234,7 +1234,7 @@ export const HistoryView = memo(function HistoryView({
   const filteredRows = useMemo(() => {
     if (filter === "open") return running
     if (filter === "retried") return rows.filter(r => r.again.length > 0)
-    if (filter === "stopped") return rows.filter(r => r.state === "stopped")
+    if (filter === "stopped") return rows.filter(r => r.state === "stopped" && !r.takenBack)
     return rows
   }, [rows, running, filter])
 
@@ -1449,8 +1449,8 @@ export const HistoryView = memo(function HistoryView({
                 ...(rows.some(r => r.again.length > 0)
                   ? [{ id: "retried", label: "Second try", count: rows.filter(r => r.again.length > 0).length, tone: "calm" as Tone }]
                   : []),
-                ...(rows.some(r => r.state === "stopped")
-                  ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped").length }]
+                ...(rows.some(r => r.state === "stopped" && !r.takenBack)
+                  ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped" && !r.takenBack).length }]
                   : []),
               ]}
             />

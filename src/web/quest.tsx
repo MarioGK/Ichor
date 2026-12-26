@@ -398,7 +398,7 @@ export function Orders({
   const canButtons = q.state !== "delivered" && (full || canOrderSmall(q))
   const showAnyway = canButtons && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = canButtons && can(q, "resume") && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
-  const showAgain = canButtons && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
+  const showAgain = canButtons && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped" && !q.undo))
   const changes = canButtons && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
   const adds = canButtons && full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = canButtons && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
