@@ -666,29 +666,29 @@ try {
   need(resolvedMemQ0.kind === "quest" && resolvedMemQ0.visible.report!.text.includes(VISIBLE_ANS_CITE), "resolveTarget(member) must stay full")
 
   // --- 10. Server-side member citation matching and rejection of hidden passages ---
-  const citeAns = sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: VISIBLE_ANS_CITE }], "harbor")
+  const citeAns = await sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: VISIBLE_ANS_CITE }], "harbor")
   need(citeAns?.length === 1 && citeAns[0]!.text === VISIBLE_ANS_CITE && citeAns[0]!.where.includes("report"), "Member citation on full report answer failed")
 
-  const citePart = sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: VISIBLE_PART_CITE }], "harbor")
+  const citePart = await sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: VISIBLE_PART_CITE }], "harbor")
   need(citePart?.length === 1 && citePart[0]!.text === VISIBLE_PART_CITE, "Member citation on full report part failed")
 
-  const citeScout = sharedMod.resolveCites(meMem, [{ quest: "q-00", task: "t-00-4", text: VISIBLE_SCOUT_CITE }], "harbor")
+  const citeScout = await sharedMod.resolveCites(meMem, [{ quest: "q-00", task: "t-00-4", text: VISIBLE_SCOUT_CITE }], "harbor")
   need(citeScout?.length === 1 && citeScout[0]!.text === VISIBLE_SCOUT_CITE && citeScout[0]!.task === "t-00-4", "Member citation on scout summary failed")
 
-  const citeOwner = sharedMod.resolveCites(meOwner, [{ quest: "q-00", part: "report", text: VISIBLE_ANS_CITE }], "harbor")
+  const citeOwner = await sharedMod.resolveCites(meOwner, [{ quest: "q-00", part: "report", text: VISIBLE_ANS_CITE }], "harbor")
   need(citeOwner?.length === 1 && citeOwner[0]!.text === VISIBLE_ANS_CITE, "Owner citation on report failed")
 
-  const mustReject = (label: string, fn: () => unknown) => {
+  const mustReject = async (label: string, fn: () => unknown) => {
     let err = ""
-    try { fn() } catch (e) { err = (e as Error).message }
+    try { await fn() } catch (e) { err = (e as Error).message }
     need(err === sharedMod.BAD_CITE, `${label}: expected "${sharedMod.BAD_CITE}", got "${err || "no error"}"`)
   }
-  mustReject("hidden token in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: FAKE_TOKEN }], "harbor"))
-  mustReject("hidden secret path in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: HIDDEN_PATH }], "harbor"))
-  mustReject("redacted other-God name in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: "Quarry" }], "harbor"))
-  mustReject("hidden token in scout summary", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", task: "t-00-4", text: FAKE_TOKEN }], "harbor"))
-  mustReject("invented passage in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: "Invented passage that never stood here" }], "harbor"))
-  mustReject("out-of-scope Quarry quest", () => sharedMod.resolveCites(meMem, [{ quest: "qq-00", part: "report", text: quarryAnsMarker }], "harbor"))
+  await mustReject("hidden token in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: FAKE_TOKEN }], "harbor"))
+  await mustReject("hidden secret path in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: HIDDEN_PATH }], "harbor"))
+  await mustReject("redacted other-God name in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: "Quarry" }], "harbor"))
+  await mustReject("hidden token in scout summary", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", task: "t-00-4", text: FAKE_TOKEN }], "harbor"))
+  await mustReject("invented passage in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: "Invented passage that never stood here" }], "harbor"))
+  await mustReject("out-of-scope Quarry quest", () => sharedMod.resolveCites(meMem, [{ quest: "qq-00", part: "report", text: quarryAnsMarker }], "harbor"))
 
   console.log("Report feed projection: all checks passed.")
 } catch (e) {
