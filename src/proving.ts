@@ -131,21 +131,24 @@ async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone =
   }
 }
 
-/** Looks up a finished `ProofRun` with the same key already stored on a task or quest of this project. */
-function findCachedRun(projectId: string, key: string): ProofRun | undefined {
+const matchesExpectedRun = (run: ProofRun | undefined, key: string, expected: number): run is ProofRun =>
+  !!run && run.key === key && !run.late && run.code !== null && run.code === expected
+
+/** Looks up a finished `ProofRun` with the same key and expected exit already stored on a task or quest of this project. */
+function findCachedRun(projectId: string, key: string, expected = 0): ProofRun | undefined {
   const quests = all("quest").filter(q => q.project === projectId)
   for (const q of quests) {
     for (const pr of q.proofs ?? []) {
-      if (pr.now?.key === key) return pr.now
-      if (pr.before?.key === key) return pr.before
+      if (matchesExpectedRun(pr.now, key, expected)) return pr.now
+      if (matchesExpectedRun(pr.before, key, expected)) return pr.before
     }
   }
   const questIds = new Set(quests.map(q => q.id))
   for (const t of all("task")) {
     if (!questIds.has(t.quest)) continue
     for (const pr of t.proofs ?? []) {
-      if (pr.now?.key === key) return pr.now
-      if (pr.before?.key === key) return pr.before
+      if (matchesExpectedRun(pr.now, key, expected)) return pr.now
+      if (matchesExpectedRun(pr.before, key, expected)) return pr.before
     }
   }
 }
@@ -330,8 +333,13 @@ shop="$root/shop"; mkdir -p "$shop" "$root/done"
 find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
-  # What was cut off counts again only for one that would give it the same time.
-  known() { for f in "$root/done/$KEY" "$root/done/$KEY.$LIMIT"; do [ ! -s "$f" ] || { printf %s "$f"; return 0; }; done; return 1; }
+  # Only a run that ended with the expected exit counts again; what was cut off counts again only when bounded by the same time.
+  known() {
+    local f="$root/done/$KEY.e\${EXPECT:-0}"
+    if [ -s "$f" ]; then printf %s "$f"; return 0; fi
+    if [ -n "\${BOUNDED:-}" ] && [ -s "$root/done/$KEY.$LIMIT" ]; then printf %s "$root/done/$KEY.$LIMIT"; return 0; fi
+    return 1
+  }
   if ! flock -w "$LIMIT" 8 && ! known >/dev/null; then
     # The same command began before Ichor was started again and has not ended in all this time either.
     for i in 1 2 3; do
@@ -535,12 +543,21 @@ else
 fi
 printf '@proof-done\\n'
 }
-# What was cut off says nothing for one that gives it longer. But it is kept: tests that were cut off at four minutes began again after each release
-# of Ichor and never came to an end (quests 38 and 57, 26 December 2026).
-to="$root/done/$KEY"; [ "$late" -eq 0 ] || to="$to.$LIMIT"
-answer > "$to.new"
-mv "$to.new" "$to"
-cat "$to"`
+# What was cut off says nothing for one that gives it longer, and real timeouts or unexpected exits never mask a fresh run.
+# Bounded cutoffs are kept: tests cut off at four minutes began again after each release of Ichor (quests 38 and 57, 26 December 2026).
+if [ "$late" -eq 0 ]; then
+  to="$root/done/$KEY.e$code"
+  answer > "$to.new"
+  mv "$to.new" "$to"
+  cat "$to"
+elif [ -n "\${BOUNDED:-}" ]; then
+  to="$root/done/$KEY.$LIMIT"
+  answer > "$to.new"
+  mv "$to.new" "$to"
+  cat "$to"
+else
+  answer
+fi`
 
 type PrepInfo = {
   commitTree: string
@@ -587,18 +604,22 @@ async function prepRepo(
   return { commitTree, baseTrees, files, missing }
 }
 
+type RunSpec = {
+  key: string
+  checkout: string
+  tree: string
+  newCommit: string
+  files: string[]
+  cmd: string
+  limitSec: number
+  expected?: number
+  bounded?: boolean
+}
+
 async function executeRun(
   server: Server,
   p: Project,
-  spec: {
-    key: string
-    checkout: string
-    tree: string
-    newCommit: string
-    files: string[]
-    cmd: string
-    limitSec: number
-  },
+  spec: RunSpec,
   job: string,
   alone = false,
   /** What was found out before does not count. */
@@ -614,6 +635,8 @@ async function executeRun(
       CMD: spec.cmd,
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
+      EXPECT: String(spec.expected ?? 0),
+      ...(spec.bounded ? { BOUNDED: "1" } : {}),
       // Several jobs may run on a rented machine at once, so there none waits for another.
       JOB: server.rented || beside ? "light" : job,
       // Its cores are all for tests, so the whole check may use every one of them.
@@ -696,22 +719,15 @@ async function executeRun(
 function runOrReuse(
   server: Server,
   p: Project,
-  spec: {
-    key: string
-    checkout: string
-    tree: string
-    newCommit: string
-    files: string[]
-    cmd: string
-    limitSec: number
-  },
+  spec: RunSpec,
   job: string,
+  expected = spec.expected ?? 0,
 ): Promise<RunResult> {
-  const cached = findCachedRun(p.id, spec.key)
+  const cached = findCachedRun(p.id, spec.key, expected)
   if (cached) return Promise.resolve({ run: cached })
   const existing = inflight.get(spec.key)
   if (existing) return existing
-  const promise = executeRun(server, p, spec, job).finally(() => {
+  const promise = executeRun(server, p, spec.expected === expected ? spec : { ...spec, expected }, job).finally(() => {
     if (inflight.get(spec.key) === promise) inflight.delete(spec.key)
   })
   inflight.set(spec.key, promise)
@@ -864,15 +880,7 @@ export async function prove(
       id: string
       what: Prove
       before?: ProofRun
-      spec: {
-        key: string
-        checkout: string
-        tree: string
-        newCommit: string
-        files: string[]
-        cmd: string
-        limitSec: number
-      }
+      spec: RunSpec
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
     const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
@@ -896,9 +904,12 @@ export async function prove(
         }
 
         const cmd = w.run
-        const lim = Math.min(x.most ?? Infinity, limitSeconds(w))
-        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w)]))
-        const nowSpec = { key: nowKey, checkout: x.commit, tree: prep.commitTree, newCommit: x.commit, files: [] as string[], cmd, limitSec: lim }
+        const expected = w.exit ?? 0
+        const fullLimit = limitSeconds(w)
+        const lim = Math.min(x.most ?? Infinity, fullLimit)
+        const bounded = x.most !== undefined && x.most <= fullLimit
+        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, fullLimit]))
+        const nowSpec: RunSpec = { key: nowKey, checkout: x.commit, tree: prep.commitTree, newCommit: x.commit, files: [] as string[], cmd, limitSec: lim, expected, ...(bounded ? { bounded: true } : {}) }
 
         if (w.before) {
           const prepBase = baseOf(i), baseTree = prepBase && prep.baseTrees.get(prepBase)
@@ -918,8 +929,8 @@ export async function prove(
           const beforeKey = sha256(JSON.stringify(["before", p.id, baseTree, fileEntries, cmd, lim]))
 
           const [nowRes, beforeRes] = await Promise.all([
-            runOrReuse(server, p, nowSpec, job),
-            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim }, job),
+            runOrReuse(server, p, nowSpec, job, expected),
+            runOrReuse(server, p, { key: beforeKey, checkout: prepBase, tree: baseTree, newCommit: x.commit, files, cmd, limitSec: lim, expected, ...(bounded ? { bounded: true } : {}) }, job, expected),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
@@ -952,7 +963,7 @@ export async function prove(
           return { proof }
         }
 
-        const nowRes = await runOrReuse(server, p, nowSpec, job)
+        const nowRes = await runOrReuse(server, p, nowSpec, job, expected)
         if ("wait" in nowRes) return nowRes
         if ("bad" in nowRes) {
           const proof: Proof = { id, ...taskN, what, state: "bad", why: nowRes.bad }
@@ -998,8 +1009,10 @@ export async function prove(
     // From the image it has the same tools as our servers. So the same words twice are a fault of the work, and no own server has to say it
     // again: on 26 December most of what failed waited minutes for that, and the machine stood idle. What was only too slow is still asked.
     const alike = !!server.rented?.from && server.rented.from !== "agent37-base"
+    // An own server can confirm rented-machine failures unless the caller asked to stay on this machine or no own server is available.
+    const canConfirmOwn = !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
-    const long_ = server.rented && !x.stay && !alike ? retries.filter(slow) : []
+    const long_ = canConfirmOwn && !alike ? retries.filter(slow) : []
     const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
     const onMain = (at: Server, tree: string, r: RetrySpec, alone: boolean, beside: boolean) =>
       executeRun(at, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])), checkout: main!, tree, newCommit: main!, files: [] }, job, alone, false, beside)
@@ -1011,7 +1024,7 @@ export async function prove(
       publish(r.index, proofs[r.index]!)
       return true
     }
-    if (server.rented && retries.length > long_.length) {
+    if (canConfirmOwn && retries.length > long_.length) {
       const tree = main && prep.baseTrees.get(main)
       const tried = await Promise.all(retries.filter(r => !long_.includes(r)).map(async r => {
         const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false, false) : undefined
@@ -1031,7 +1044,8 @@ export async function prove(
       }
       retries = [...tried.filter(({ r, x: res }) => !sure.has(r) && (!("run" in res) || nowFailed(r.what, res.run))).map(({ r }) => r), ...long_]
     }
-    const judged = retries.length > 0 && !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
+    if (retries.length) {
+    const judged = canConfirmOwn
     // An own server may be busy for long. Until it has an answer the place here is free for other tests.
     const finish = async (): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
     const again = judged ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
@@ -1084,6 +1098,7 @@ export async function prove(
     }
     const held = judged ? await elsewhere(server.id, finish) : await finish()
     if (held) return held
+    }
     if (part.some(i => proofs[i]!.state === "bad")) break
     }
 
