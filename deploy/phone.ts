@@ -1079,19 +1079,22 @@ export class WebKitBrowser {
   private async initTarget(pageProxyId: string, targetId: string, paused: boolean) {
     const prefs = this.pagePrefs.get(pageProxyId) ?? { theme: "dark" }
     try {
-      await this.sendToTargetId(pageProxyId, targetId, "Page.enable")
-      await this.sendToTargetId(pageProxyId, targetId, "Runtime.enable")
-      await this.sendToTargetId(pageProxyId, targetId, "Console.enable")
-      await this.sendToTargetId(pageProxyId, targetId, "Page.setBootstrapScript", { source: BOOTSTRAP_SCRIPT })
-      await this.sendToTargetId(pageProxyId, targetId, "Page.setTouchEmulationEnabled", { enabled: true })
-      await this.sendToTargetId(pageProxyId, targetId, "Page.overrideUserPreference", {
-        name: "PrefersColorScheme",
-        value: prefs.theme === "light" ? "Light" : "Dark",
-      })
-      await this.sendToTargetId(pageProxyId, targetId, "Page.overrideUserPreference", {
-        name: "PrefersReducedMotion",
-        value: "Reduce",
-      })
+      // Send the ordered setup messages together. A paused target must not wait
+      // for seven inspector round trips before it can start loading the page.
+      const setup = (method: string, params?: Record<string, unknown>) =>
+        this.sendToTargetId(pageProxyId, targetId, method, params)
+      await Promise.all([
+        setup("Page.enable"),
+        setup("Runtime.enable"),
+        setup("Console.enable"),
+        setup("Page.setBootstrapScript", { source: BOOTSTRAP_SCRIPT }),
+        setup("Page.setTouchEmulationEnabled", { enabled: true }),
+        setup("Page.overrideUserPreference", {
+          name: "PrefersColorScheme",
+          value: prefs.theme === "light" ? "Light" : "Dark",
+        }),
+        setup("Page.overrideUserPreference", { name: "PrefersReducedMotion", value: "Reduce" }),
+      ])
     } finally {
       if (paused) await this.send("Target.resume", { targetId }, { pageProxyId })
     }
@@ -1200,7 +1203,8 @@ export class WebKitBrowser {
   }
 
   private async currentTarget(pageProxyId: string) {
-    const end = Date.now() + 8000
+    // Allow the inspector command timeout to report the specific failed method.
+    const end = Date.now() + 16_000
     while (Date.now() < end) {
       const id = this.pageTargets.get(pageProxyId)
       const ready = id && this.initializing.get(id)
@@ -1306,13 +1310,27 @@ export class WebKitBrowser {
         }
       },
       async setViewport(width, height, theme) {
+        const previous = self.pagePrefs.get(pageProxyId)
         self.pagePrefs.set(pageProxyId, { width, height, theme })
-        await self.send("Emulation.setDeviceMetricsOverride", {
-          width,
-          height,
-          fixedLayout: true,
-          deviceScaleFactor: 1,
+        const resize = (w: number, fixedLayout = true) => self.send("Emulation.setDeviceMetricsOverride", {
+          width: w, height, fixedLayout, deviceScaleFactor: 1,
         }, { pageProxyId })
+        await resize(width)
+        // WPE can acknowledge a height-only change while retaining the old
+        // visual viewport. Recompute it at the requested height in a fluid
+        // layout, then restore mobile emulation before auditing any controls.
+        if (previous?.width === width && previous.height !== height &&
+            await evalFn(`!!document.querySelector(".sr-panel") && Math.round(visualViewport.height) !== ${height}`)) {
+          const dimensions = (w: number) => `innerWidth === ${w} && innerHeight === ${height} &&
+            Math.round(visualViewport.width) === ${w} && Math.round(visualViewport.height) === ${height}`
+          try {
+            await resize(width + 1, false)
+            await waitFor(dimensions(width + 1), "WebKit visual viewport reflow", 4000)
+          } finally {
+            await resize(width)
+          }
+          await waitFor(dimensions(width), "WebKit mobile viewport", 4000)
+        }
         await self.sendTarget(pageProxyId, "Page.setTouchEmulationEnabled", { enabled: true })
         await self.sendTarget(pageProxyId, "Page.overrideUserPreference", {
           name: "PrefersColorScheme",

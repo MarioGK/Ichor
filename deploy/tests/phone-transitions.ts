@@ -88,12 +88,15 @@ async function navigation() {
   })
   const bootstrapped = new Set<string>(), resumed = new Set<string>()
   let cookies = 0, navigations = 0, probes = 0, gateReads = 0, metrics = 0
+  let width = 390, height = 664, fixed = true
+  const visual = { width, height }
   let missing = false, committed = false, evaluationError = false
   const old = { __phoneURL: url, __phoneBootstrapped: true }
   const current = { __phoneURL: url, __phoneBootstrapped: true, __setFakeVV() {}, __phoneErrors: [] as string[] }
   const document = {
     readyState: "loading",
     querySelector(selector: string) {
+      if (selector === ".sr-panel") return {}
       if (selector === ".gt-screen") return { dataset: { gate: "connecting" } }
       if (!selector.includes("a.gk-btn") || missing || ++gateReads < 3) return null
       return { getBoundingClientRect: () => ({ height: 44 }) }
@@ -117,7 +120,14 @@ async function navigation() {
       assert(resumed.has("old"))
       create("new", true)
     }
-    if (method === "Emulation.setDeviceMetricsOverride" && committed) metrics++
+    if (method === "Emulation.setDeviceMetricsOverride" && committed) {
+      metrics++
+      // A height-only resize changes layout but leaves WPE's visual rect stale.
+      if (width !== params.width) Object.assign(visual, { width: params.width, height: params.height })
+      width = params.width
+      height = params.height
+      fixed = params.fixedLayout
+    }
     send({ id, result })
     if (method !== "Target.sendMessageToTarget") return
     const target = params.targetId
@@ -141,8 +151,8 @@ async function navigation() {
       evaluationError = true
       return reply({ wasThrown: true, result: { description: "gate evaluation failed" } })
     }
-    const value = Function("window", "document", "location", "return " + expr)(
-      target === "old" ? old : current, target === "old" ? { readyState: "complete" } : document, { href: url },
+    const value = Function("window", "document", "location", "innerWidth", "innerHeight", "visualViewport", "return " + expr)(
+      target === "old" ? old : current, target === "old" ? { readyState: "complete" } : document, { href: url }, width, height, visual,
     )
     reply({ result: { value } })
   }
@@ -159,6 +169,11 @@ async function navigation() {
     const gate = `document.querySelector('.gt-screen[data-gate="locked"] a.gk-btn')?.getBoundingClientRect().height > 0`
     await page.waitFor(gate, "locked gate")
     assert.equal(gateReads, 3)
+    for (const target of [364, 664]) {
+      await page.setViewport(390, target, "dark")
+      assert.deepEqual([width, height, visual.width, visual.height, fixed], [390, target, 390, target, true])
+      console.log("WebKit native resize", width, height, visual)
+    }
     missing = true
     current.__phoneErrors.push("pageerror: startup failed")
     await assert.rejects(page.waitFor(gate, "missing locked gate", 80), /missing locked gate.*connecting.*startup failed.*gate evaluation failed/)
