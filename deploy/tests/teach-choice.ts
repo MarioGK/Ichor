@@ -41,10 +41,11 @@ try {
   }
   need(prompts.modelGuide({ ...p, routing: "Use bee." })?.includes("These rules win over the owner's older words."), "Older words must be outranked.")
 
-  // 2. Without any rules the text is as it was before there were rules.
+  // 2. Without any rules it lists the allowed models without telling the Leader to use the first party model for simple work.
   const none = { ...p, teach: [] }
-  const before = "Party (scout, builder, tester): x/ant, x/bee, x/cee\nAngel: x/ant, x/bee\nName the model of each task: x/ant for simple parts (one place, clear words, little to think about), x/bee or x/cee for harder ones (several files that must agree, the engine, data, safety, a hard fault). When one is at its limit, Ichor takes the other by itself. Leave \"model\" or \"judge\" (the model of the Angel) empty to use the usual model of that tier."
-  need(prompts.modelGuide(none) === before, `Without rules the model text changed:\n${prompts.modelGuide(none)}`)
+  const expected = "Party (scout, builder, tester): x/ant, x/bee, x/cee\nAngel: x/ant, x/bee\nLeave \"model\" empty unless the person explicitly names a model in this quest, so Ichor picks from each task's \"hard\" and \"risk\" assessment. Leave \"model\" or \"judge\" (the model of the Angel) empty to use the usual model of that tier."
+  need(prompts.modelGuide(none) === expected, `Without rules the model text changed:\n${prompts.modelGuide(none)}`)
+  need(!prompts.modelGuide(none)!.includes("x/ant for simple parts"), "Without rules the guide must not push the first party model for simple work.")
   need(!prompts.leader(none, quest, x).includes('"rule"'), "Without rules a task has no rule to name.")
 
   // 3. readTasks: with a rule, an unusable rule, a named model, nothing.

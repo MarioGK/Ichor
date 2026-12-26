@@ -781,7 +781,17 @@ export type Task = {
   plain?: string
   brief: string
   role?: Role
+  /** Task-level difficulty from 1 to 5, kept separate from quest plan.hard. */
+  hard?: number
+  /** Task-level risk assessment, independent of difficulty. */
+  risk?: "low" | "high"
+  /** Short plain reason for the task's risk assessment. */
+  riskWhy?: string
   model?: string
+  /** How this task's model was decided: owner override, Teach rule, or automatic routing. */
+  modelSource?: "owner" | "rule" | "automatic"
+  /** Short plain reason why this model was chosen or why routing waited. */
+  modelWhy?: string
   /** The owner's rule by which the model was chosen. */
   rule?: RuleMark
   /** Set when another model does it than the rule names. */

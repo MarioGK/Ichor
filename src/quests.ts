@@ -55,6 +55,7 @@ import { lookUndo, rememberRange, type UndoLater, type UndoRange } from "./undo.
 import { splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
 import { rulesOf } from "./taught.ts"
+import { assessTask, assessmentOf } from "./task-assessment.ts"
 import { choose, fitModels } from "./teach.ts"
 
 export { git, type Git } from "./git.ts"
@@ -862,13 +863,15 @@ function leaveLane(q: Kept, why: string, branch?: string) {
   )
 }
 
-function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
+function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove" | "hard" | "risk" | "riskWhy" | "modelSource" | "modelWhy"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
   const tasks = tasksOf(q), n = 1 + Math.max(highestTask(q, tasks), ...tasks.map(t => t.n))
   const after = x.after ?? (x.role === "repair" ? [] : tasks.map(t => t.n))
-  return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
+  const assessment = assessTask(x, { title: x.title, brief: x.brief, files: x.files, role: x.role }, Boolean(q.small && x.role !== "repair"))
+  return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, ...assessment, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
 }
 
 function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; merge?: boolean; other?: string; tested?: boolean; owner?: KeptTask } = {}): KeptTask {
+  const ownerAssess = assessmentOf(x.owner)
   const t = addTask(q, {
     title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the Angel found"),
     brief: problems.map(p => `- ${p}`).join("\n"),
@@ -877,6 +880,7 @@ function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?:
     // What the shared test found is proven by the next shared test, and what the Angel found is tried by the Angel again.
     files: x.files?.length ? x.files.slice(0, 40) : undefined,
     after: [],
+    ...(ownerAssess && ownerAssess),
     ...(x.merge && { merge: { other: x.other } }),
     wordsAt: q.words?.length ?? 0,
     ...(x.tested && { tested: true }),
@@ -884,7 +888,7 @@ function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?:
   const run = x.owner?.run
   if (!run) return t
   // The one who wrote it knows it best, and goes on in the same thread.
-  return save("task", { ...t, run: over(run), model: x.owner!.model, rule: x.owner!.rule, retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
+  return save("task", { ...t, run: over(run), model: x.owner!.model, ...(x.owner!.modelSource && { modelSource: x.owner!.modelSource }), ...(x.owner!.modelWhy && { modelWhy: x.owner!.modelWhy }), rule: x.owner!.rule, retryRun: true, together: true, why: problems.join("\n\n"), wordsHad: x.owner!.wordsHad } as KeptTask) as KeptTask
 }
 
 function leftProblems(q: Kept): string[] {
@@ -1216,7 +1220,7 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     brief: nextBrief,
     ...(nextModel && { model: nextModel }),
     // A model that the owner chose was chosen by no rule.
-    ...(nextModel !== t.model && { rule: undefined, stands: undefined }),
+    ...(nextModel !== t.model && { rule: undefined, stands: undefined, modelSource: "owner" as const, modelWhy: undefined }),
     state: "waiting",
     tries: 0,
     tried: undefined,
@@ -1331,7 +1335,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       const nextBrief = leftTexts.length ? withOverride(rt.brief) : rt.brief
       const nextModel = opts.model?.tier === "party" ? opts.model.model : rt.model
       if (nextBrief !== rt.brief || nextModel !== rt.model) {
-        save("task", { ...rt, brief: nextBrief, ...(nextModel && { model: nextModel }), ...(nextModel !== rt.model && { rule: undefined, stands: undefined }) } as KeptTask)
+        save("task", { ...rt, brief: nextBrief, ...(nextModel && { model: nextModel }), ...(nextModel !== rt.model && { rule: undefined, stands: undefined, modelSource: "owner" as const, modelWhy: undefined }) } as KeptTask)
       }
     }
     claim(p, set({
@@ -1372,7 +1376,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     createdTask = true
   } else if (opts.parkStuck && !openTasks.length && repairText) {
     const rt = addRepairTask(q, [repairText], { title: "Repair from the God" })
-    if (opts.model?.tier === "party") save("task", { ...rt, model: opts.model.model, rule: undefined, stands: undefined } as KeptTask)
+    if (opts.model?.tier === "party") save("task", { ...rt, model: opts.model.model, rule: undefined, stands: undefined, modelSource: "owner" as const, modelWhy: undefined } as KeptTask)
     createdTask = true
   }
 
@@ -1563,17 +1567,24 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
   const number = new Map(raw.map((x, i) => [Number(x.t.n), offset + i + 1]))
   const tasks = raw.map(({ t, title, brief }, i) => {
     const n = offset + i + 1
+    const role = (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder"
+    const files = texts(t.files, 200, 200)
+    const { hard, risk, riskWhy } = assessTask(t, { title, brief, files, role })
     const named = p ? allow(p, "party", t.model) : undefined
-    const chosen = p ? choose(rulesOf(p), { model: named, rule: t.rule }, `${title} ${brief}`, modelList().models, allowedFor(p, "party")) : {}
+    const explicitOwner = typeof t.rule === "string" && t.rule.trim() === "" && !!named
+    const chosen: ReturnType<typeof choose> = explicitOwner && named
+      ? { model: named }
+      : p ? choose(rulesOf(p), { model: named, rule: t.rule }, `${title} ${brief}`, modelList().models, allowedFor(p, "party")) : {}
     const { model, rule, stands } = chosen
+    const modelSource: Task["modelSource"] = model ? (rule ? "rule" : "owner") : undefined
     const plain = plainLine(t.plain)
     const prove = readProve(t.proof)
     return {
-      n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder",
-      ...(model && { model }), ...(rule && { rule }), ...(stands && { stands }),
+      n, title, ...(plain && { plain }), brief, role, hard, risk, riskWhy,
+      ...(model && { model }), ...(modelSource && { modelSource }), ...(rule && { rule }), ...(stands && { stands }),
       done_means: clean(t.done_means, FINDING_MAX) || "The brief is met and the checks of the repository pass.",
       ...(prove.length && { prove }),
-      files: texts(t.files, 200, 200),
+      files,
       after: [...new Set(list(t.after, 20).map(a => { const k = Number(a); return done.has(k) ? k : number.get(k) }))].filter((a): a is number => !!a && a !== n),
       held: undefined as { n: number; file: string }[] | undefined,
     }
@@ -2205,13 +2216,17 @@ fi`
   }
   const all_ = [...(keepBranch ? doneTasks : []), ...tasks]
   // Several looked side by side: one more reads all of it and gives one answer.
-  if (lookOnly(all_) && all_.filter(t => !all_.some(o => o.after.includes(t.n))).length > 1)
+  if (lookOnly(all_) && all_.filter(t => !all_.some(o => o.after.includes(t.n))).length > 1) {
+    const joinTitle = "Join the answers"
+    const joinBrief = "Join the reports of the earlier tasks into one short answer. Say where they disagree, and merge suggestions that are the same. Look again only where they disagree."
     tasks.push({
       n: Math.max(highestTask(now, existing), ...tasks.map(t => t.n)) + 1,
-      title: "Join the answers", role: "scout", after: all_.map(t => t.n), files: [], held: undefined,
-      brief: "Join the reports of the earlier tasks into one short answer. Say where they disagree, and merge suggestions that are the same. Look again only where they disagree.",
+      title: joinTitle, role: "scout", after: all_.map(t => t.n), files: [], held: undefined,
+      ...assessTask({ hard: 1, risk: "low", riskWhy: "Read-only synthesis of earlier scout reports." }, { title: joinTitle, brief: joinBrief, role: "scout" }),
+      brief: joinBrief,
       done_means: "One answer covers every report.",
     })
+  }
   let latest = now
   if (!now.absentAsked) {
     const paths = lookOnly(all_) ? [] : planPaths(tasks)
