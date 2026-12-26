@@ -6,6 +6,7 @@ import { archived } from "./tabs/away.tsx"
 import { end } from "./tabs/end.tsx"
 import { folder } from "./tabs/folder.tsx"
 import { general } from "./tabs/general.tsx"
+import { hire } from "./tabs/hire.tsx"
 import { github } from "./tabs/github.tsx"
 import { goLive } from "./tabs/live.tsx"
 import { look } from "./tabs/look.tsx"
@@ -13,9 +14,9 @@ import { memory } from "./tabs/memory.tsx"
 import { models } from "./tabs/models.tsx"
 import { people } from "./tabs/people.tsx"
 import { rent } from "./tabs/rent.tsx"
-import { rented } from "./tabs/rented.tsx"
 import { routines } from "./tabs/routines.tsx"
 import { servers } from "./tabs/servers.tsx"
+import { voice } from "./tabs/voice.tsx"
 import { where } from "./tabs/where.tsx"
 import { you } from "./tabs/you.tsx"
 
@@ -24,6 +25,7 @@ export const tabs: readonly Tab[] = [
   you,
   alerts,
   look,
+  voice,
   servers,
   rent,
   github,
@@ -36,7 +38,7 @@ export const tabs: readonly Tab[] = [
   goLive,
   models,
   where,
-  rented,
+  hire,
   memory,
   routines,
   end,

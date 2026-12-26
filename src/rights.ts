@@ -30,6 +30,7 @@ export const ORDERS = {
   "agent.say": owner,
   "server.gone": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner, "rent.end": owner,
   // Models: quest overrides and favourite stars stay owner-only.
+  words: owner, "word.add": owner, word: owner, "word.gone": owner,
   "quest.model": owner, "model.star": owner,
   // Memory: adding to it (the God trusts it like the owner's words), taking it away, tidying it, starting afresh, and what the nightly care suggests or did.
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
@@ -44,7 +45,7 @@ export type OrderName = keyof typeof ORDERS
 export const MOVES = {
   say: "member", change: "member", pause: "member", resume: "member", again: "member", anyway: "member", later: "member", make: "member",
   go: "own", model: "own", stop: "own",
-  push: "owner", join: "owner",
+  push: "owner", join: "owner", back: "owner",
 } as const satisfies Record<ActionWhat, "member" | "own" | "owner">
 const NAMES = Object.keys(MOVES) as ActionWhat[]
 

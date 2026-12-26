@@ -1,50 +1,59 @@
 /** What both tabs about rented machines show: the sizes with their price, the machines that are there, and the key of a God. */
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { fits, hourly, SHAPES, type RentType, type Size } from "../../rent-sizes.ts"
 import { running } from "../runs.ts"
 import type { Project, Server, Settings } from "../../types.ts"
-import { change, useAllTasks, useLive } from "../live.ts"
+import { change, useAllTasks, useLive, type Answer } from "../live.ts"
 import { Button } from "../game/kit.tsx"
-import { span, useNow } from "../ui.tsx"
+import { money, span, useNow } from "../ui.tsx"
 import { Choice, Num, Own } from "./row.tsx"
-import type { Kept } from "./save.ts"
 import type { Named } from "./tab.ts"
 
 export type Rent = Settings["rent"]
 /** Small amounts need a third digit: a small machine costs $0.014 an hour. */
 export const price = (n: number) => `$${n.toFixed(n < 0.1 ? 3 : 2)}`
-const PRESETS: [id: string, name: string, size: Required<Size>][] = [
-  ["small", "Small", { type: "default", cpu: 4, memory_gb: 8, disk_gb: 20 }],
-  ["middle", "Middle", { type: "default", cpu: 4, memory_gb: 16, disk_gb: 40 }],
-  ["large", "Large", { type: "performance", cpu: 4, memory_gb: 16, disk_gb: 40 }],
-  ["biggest", "Biggest", { type: "performance", cpu: 8, memory_gb: 32, disk_gb: 40 }],
-]
-const CORES: Record<RentType, string> = { default: "shared cores", vm: "cores of its own", performance: "fast cores of its own" }
-type Shape = Omit<Size, "disk_gb">
-const keyOf = (s: Shape) => `${s.type ?? "default"} ${s.cpu} ${s.memory_gb}`
-const words = (s: Shape) => `${s.cpu} ${CORES[s.type ?? "default"]}, ${s.memory_gb} GB`
-const presetOf = (s: Shape) => PRESETS.find(([, , x]) => keyOf(x) === keyOf(s))?.[0] ?? ""
+const kinds: [RentType, string][] = [["default", "Shared"], ["vm", "Its own"], ["performance", "Fast"]]
+const offered = (type: RentType) => SHAPES.filter(s => s.types.includes(type))
+/** What to send for this kind and size, with a disk that fits. */
+const machine = (type: RentType, cpu: number, memory_gb: number, disk: number) => {
+  const shape = offered(type).find(s => s.cpu === cpu && s.memory_gb === memory_gb) ?? offered(type).find(s => s.cpu === cpu) ?? offered(type)[0]!
+  return { type, cpu: shape.cpu, memory_gb: shape.memory_gb, disk_gb: Math.min(disk, shape.disk[type]) }
+}
 
-/** The size, first as four choices, then every other one that Agent 37 offers, and the disk. `most_gb` is what the account may have awake at once. */
-export function Sizes({ rent, usual, most_gb, s, save }: { rent: Rent; usual: Rent; most_gb?: number; s: { size: Named; other: Named; disk_gb: Named }; save: (x: Partial<Rent>) => Kept | Promise<Kept> }) {
-  const all = SHAPES.flatMap(x => x.types.map(type => ({ type, cpu: x.cpu, memory_gb: x.memory_gb, disk: x.disk[type] }))).filter(x => !most_gb || x.memory_gb <= most_gb)
-    .sort((a, b) => hourly({ ...a, disk_gb: 0 }) - hourly({ ...b, disk_gb: 0 }))
-  const pick = (id: string) => { const x = all.find(x => keyOf(x) === id); return x ? save({ type: x.type, cpu: x.cpu, memory_gb: x.memory_gb, disk_gb: Math.min(x.disk, Math.max(rent.disk_gb, 20)) }) : { ok: false as const, why: "Agent 37 does not offer this size." } }
-  const disk = all.find(x => keyOf(x) === keyOf(rent))?.disk ?? 100
+type Machine = Pick<Rent, "cpu" | "memory_gb" | "disk_gb"> & { type: RentType }
+/** Kind, size and disk are one machine. Each change builds on what was chosen just before, also while that is still on its way. */
+function useMachine(rent: Rent, send: (m: Machine) => Promise<Answer>) {
+  const now: Machine = { type: rent.type ?? "default", cpu: rent.cpu, memory_gb: rent.memory_gb, disk_gb: rent.disk_gb }
+  const want = useRef(now), going = useRef(0), heard = useRef(now)
+  heard.current = now
+  if (!going.current) want.current = now
+  return async (choose: (m: Machine) => Machine) => {
+    const next = want.current = choose(want.current)
+    going.current++
+    const a = await send(next)
+    going.current--
+    if (!a.ok && !going.current) want.current = heard.current
+    return a
+  }
+}
+
+const CORES: Record<RentType, string> = { default: "shared processors", vm: "processors of its own", performance: "fast processors of its own" }
+const words = (s: Size) => `${s.cpu} ${CORES[s.type ?? "default"]}, ${s.memory_gb} GB`
+
+/** Kind, size and disk of a machine with their prices. `most_gb` is what the account may have awake at once. */
+export function MachineRows({ rent, usual, most_gb, s, send }: { rent: Rent; usual: Rent; most_gb?: number; s: { type: Named; size: Named; disk_gb: Named }; send: (m: Machine) => Promise<Answer> }) {
+  const type = rent.type ?? "default", choose = useMachine(rent, send)
   return <>
-    <Choice s={s.size} value={presetOf(rent)} usual={presetOf(usual) || undefined} save={id => { const x = PRESETS.find(p => p[0] === id)?.[2]; return x ? save(x) : { ok: false, why: "There is no such size." } }}
-      options={PRESETS.filter(([, , x]) => !most_gb || x.memory_gb <= most_gb).map(([id, name, x]) => [id, `${name} · ${price(hourly(x))} an hour`, words(x)] as const)} />
-    <details className="st-more" open={!presetOf(rent) || undefined}><summary>Another size, and the disk</summary>
-      <Choice s={s.other} value={keyOf(rent)} save={pick} options={all.map(x => [keyOf(x), `${x.cpu} ${CORES[x.type]}, ${x.memory_gb} GB · ${price(hourly({ ...x, disk_gb: rent.disk_gb }))}`] as const)} />
-      <Num s={s.disk_gb} value={rent.disk_gb} usual={Math.min(usual.disk_gb, disk)} least={2} most={disk} unit="GB" step={10} save={disk_gb => save({ disk_gb })} />
-    </details>
+    <Choice follows s={s.type} value={type} usual={usual.type ?? "default"} options={kinds} save={t => choose(m => machine(t, m.cpu, m.memory_gb, m.disk_gb))} />
+    <Choice follows s={s.size} value={`${rent.cpu}/${rent.memory_gb}`} options={offered(type).filter(o => !most_gb || o.memory_gb <= most_gb).map(o => { const hour = hourly({ type, cpu: o.cpu, memory_gb: o.memory_gb, disk_gb: Math.min(rent.disk_gb, o.disk[type]) }); return [`${o.cpu}/${o.memory_gb}`, `${o.cpu} processors, ${o.memory_gb} GB`, `${price(hour)} an hour, ${money(hour * 24)} for 24 hours`] as const })} save={v => { const [cpu, gb] = v.split("/").map(Number) as [number, number]; return choose(m => machine(m.type, cpu, gb, m.disk_gb)) }} />
+    <Num follows s={s.disk_gb} value={rent.disk_gb} usual={usual.disk_gb} save={disk_gb => choose(m => ({ ...m, disk_gb }))} least={2} most={SHAPES.find(o => o.cpu === rent.cpu && o.memory_gb === rent.memory_gb)?.disk[type] || 100} unit="GB" step={2} />
   </>
 }
 
-/** What the limits mean for this size, in words. */
+/** How far the limits reach with this size, in words. */
 export function reaches(rent: Rent): string {
-  const { day, month } = fits(rent)
-  return `${price(hourly(rent))} an hour. ${day >= 24 ? "The day allows it all day" : `The day allows ${day.toFixed(day < 10 ? 1 : 0)} hours`}, the month ${month >= 24 ? "too" : `about ${month.toFixed(month < 10 ? 1 : 0)} hours a day`}.`
+  const { day, month } = fits(rent), h = (n: number) => n.toFixed(n < 10 ? 1 : 0)
+  return `The day is enough for ${day >= 24 ? "24" : h(day)} hours, the month for ${month >= 24 ? "all of them" : `about ${h(month)} hours a day`}`
 }
 
 const STATE = { making: "Being made ready", awake: "Awake", asleep: "Asleep", leaving: "Being ended" } as const

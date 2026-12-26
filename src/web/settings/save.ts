@@ -25,6 +25,8 @@ export class Keeper<T> {
   now: Now<T>
   /** What Ichor has, as far as this page knows. */
   has: T
+  /** It also changes with another setting beside it, so a new value is no news from somebody else. */
+  follows = false
   private seq = 0
   private base: { value: T } | undefined
   private heardNew = false
@@ -92,6 +94,7 @@ export class Keeper<T> {
     // Theirs is newer than what waits here, so it is not written over without asking.
     if (state === "waiting") { this.seq++; this.base = undefined; return this.set({ shown, state: "wrong", why: "Somebody else changed this while you had no connection." }) }
     if (state === "wrong") return
+    if (this.follows) return this.set({ shown: value, state: "still" })
     this.set({ shown: value, state: "others" }, this.ms.others)
   }
   /** The tab opens: what happened while nobody looked is no news. */
@@ -114,10 +117,11 @@ holds.add(() => [...keepers.values()].some(k => k.now.state === "waiting" || k.n
 /** What has not arrived yet. */
 export const waiting = () => [...keepers.values()].filter(k => k.now.state === "waiting").length
 
-export function useKeeper<T>(key: string, value: T, send: (v: T) => Kept | Promise<Kept>): Keeper<T> {
+export function useKeeper<T>(key: string, value: T, send: (v: T) => Kept | Promise<Kept>, follows = false): Keeper<T> {
   let k = keepers.get(key) as Keeper<T> | undefined
   if (!k) keepers.set(key, k = new Keeper(value, send))
   k.send = send
+  k.follows = follows
   useSyncExternalStore(k.watch, k.look, k.look)
   const text = JSON.stringify(value)
   useEffect(() => { k.open(value) }, [k])

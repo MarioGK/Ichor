@@ -13,7 +13,6 @@ import { angel, Button, citadel, CountUp, levelMark, relic, tierOfLevel } from "
 import { LEVEL_TIERS } from "./sigil/levels.ts"
 import { RELIC_SHOWCASE } from "./sigil/relics.ts"
 import { CITADEL_STAGE_NAMES, CITADEL_STAGES } from "./sigil/world.ts"
-import "../atlas/atlas.css"
 import "./effects-page.css"
 
 const WHY: Record<Missed, string> = {
@@ -52,10 +51,10 @@ function Look({ look, on, turn }: { look: string; on: boolean; turn: number }) {
     spin: <span className="gk-btn-spin" />,
     upload: <span className="chip-bar" data-indeterminate="true"><i /></span>,
     sweep: <span className="fx-sweep"><i className="gt-loader-bar" /></span>,
-    vein: <svg viewBox="0 0 48 32"><path className="atlas-vein-pulse" d="M3 25C16 25 20 8 45 8" /></svg>,
-    ping: <svg viewBox="0 0 48 32"><polygon className="atlas-beacon" points="24,5 35,16 24,27 13,16" /></svg>,
-    wave: <svg viewBox="0 0 48 32"><circle cx="24" cy="16" r="6" fill="var(--blood)" />{on && <circle className="atlas-live-wave" cx="24" cy="16" r="8" />}</svg>,
-    ring: <svg viewBox="0 0 48 32"><circle cx="24" cy="16" r="6" fill="var(--blood)" />{on && <polygon className="atlas-fresh-ring" points="24,6 34,16 24,26 14,16" />}</svg>,
+    vein: <svg viewBox="0 0 48 32"><path className="fx-map" data-is="pulse" d="M3 25C16 25 20 8 45 8" /></svg>,
+    ping: <svg viewBox="0 0 48 32"><polygon className="fx-map" data-is="ping" points="24,5 35,16 24,27 13,16" /></svg>,
+    wave: <svg viewBox="0 0 48 32"><circle cx="24" cy="16" r="6" fill="var(--blood)" />{on && <circle className="fx-map" data-is="wave" cx="24" cy="16" r="8" />}</svg>,
+    ring: <svg viewBox="0 0 48 32"><circle cx="24" cy="16" r="6" fill="var(--blood)" />{on && <polygon className="fx-map" data-is="ring" points="24,6 34,16 24,26 14,16" />}</svg>,
     flash: <span className="fx-tile">{on && <i className="gb-row-flash" />}</span>,
     ignite: <span className="fx-tile fx-ignite" data-on={on || undefined} />,
     jump: <span className="fx-tile fx-jump" data-on={on || undefined} />,

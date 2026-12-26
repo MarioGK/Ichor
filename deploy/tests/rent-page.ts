@@ -50,32 +50,29 @@ const everything = () => withPage({}, async page => {
   await open(page, "settings/rent")
   // --- For all of Ichor ---
   await says(page, "machines", "Harbor"); await says(page, "machines", "Test of quest 12 and 14"); await says(page, "machines", "$0.16 an hour")
-  await press(page, "size", "Small"); await until("a small one", () => main().rent.cpu === 4 && main().rent.memory_gb === 8 && main().rent.type === "default" && main().rent.disk_gb === 20)
-  await page.waitFor(`document.querySelector(".st-main").innerText.includes("$0.014 an hour. The day allows it all day, the month too.")`, { label: "It is not said what the limits mean for a small one" }); passed++
-  await press(page, "size", "Biggest"); await until("the biggest", () => main().rent.cpu === 8 && main().rent.memory_gb === 32 && main().rent.type === "performance")
-  await page.waitFor(`document.querySelector(".st-main").innerText.includes("the month about 6.2 hours a day")`, { label: "It is not said how far the month reaches" }); passed++
-  await page.eval(`document.querySelector(".st-more").open = true`)
-  const offered = await page.eval<string[]>(`[...${row("other")}.querySelectorAll("option")].map(o => o.innerText)`)
-  need(offered.length > 8 && !offered.some(o => o.includes("64 GB")), `Sizes that this account may not have are offered: ${offered}`)
-  await page.eval(put(`${row("other")}.querySelector("select")`, "vm 4 16", "change")); await until("another size", () => main().rent.type === "vm" && main().rent.memory_gb === 16)
-  await number(page, "disk_gb", 70); await until("the disk", () => main().rent.disk_gb === 70)
+  await page.waitFor(`document.querySelector(".st-main").innerText.includes("The day is enough for 24 hours, the month for about 6.2 hours a day")`, { label: "how far the limits reach" }); passed++
+  const sizes = () => page.eval<string>(`${row("size")}.innerText`)
+  need((await sizes()).includes("$0.16 an hour, $3.89 for 24 hours") && !(await sizes()).includes("64 GB"), `The price is missing, or a size is offered that this account may not have: ${await sizes()}`)
+  await press(page, "type", "Shared"); await until("shared", () => main().rent.type === "default" && main().rent.cpu <= 4)
+  await press(page, "size", "4 processors, 16 GB"); await until("its size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
   await press(page, "use", "Tests"); await until("what for", () => main().rent.use === "tests")
   await press(page, "always", "checkbox"); await until("beside", () => main().rent.always === true)
   await page.waitFor(`!${row("wait_s")}`, { label: "nothing to wait for" }); await press(page, "always", "checkbox")
   for (const [k, v] of Object.entries({ wait_s: 90, day_usd: 5, month_usd: 50, most: 3, idle_min: 20, delete_days: 2 })) { await number(page, k, v); await until(k, () => main().rent[k] === v) }
 
   // --- For one God ---
-  await open(page, "w/cinder/setup/rented")
-  await page.waitFor(`document.querySelector(".st-main").innerText.includes("Renting is off for all of Ichor")`, { label: "It is not said that renting is off for all" }); passed++
+  await open(page, "w/cinder/setup/rent")
+  await page.waitFor(`document.querySelector(".st-main").innerText.includes("Renting is off for all Gods")`, { label: "It is not said that renting is off for all" }); passed++
   await number(page, "day_usd", 1); await until("its day", () => rents()?.own?.day_usd === 1 && main().rent.day_usd === 5)
   await number(page, "most", 1); await until("its number", () => rents()?.own?.most === 1)
-  await press(page, "size", "Large"); await until("its size", () => rents()?.own?.memory_gb === 16 && rents().own.type === "performance" && main().rent.type === "vm")
+  await press(page, "type", "Fast"); await until("its own kind", () => rents()?.own?.type === "performance" && main().rent.type === "default")
+  await press(page, "type", "Shared"); await until("the same as for all is not its own", () => rents()?.own && !("type" in rents().own) && !("cpu" in rents().own))
   await number(page, "day_usd", 5); await until("as for all again", () => rents()?.own && !("day_usd" in rents().own))
   await press(page, "on", "checkbox"); await until("nothing for this one", () => rents()?.own?.on === false)
   await press(page, "on", "checkbox"); await until("allowed again", () => rents()?.own && !("on" in rents().own))
 
-  await open(page, "w/long/setup/rented"); await says(page, "key", "One machine still runs with an older key."); await says(page, "key", "I ended i2 there")
-  await open(page, "w/cinder/setup/rented")
+  await open(page, "w/long/setup/rent"); await says(page, "key", "One machine still runs with an older key."); await says(page, "key", "I ended i2 there")
+  await open(page, "w/cinder/setup/rent")
   // --- Its key ---
   const type = (k: string) => page.waitFor(put(`${row("key")}?.querySelector("input")`, k), { label: "the field of the key" })
   await says(page, "key", "This God uses the shared key."); await press(page, "key", "Use a key of its own")
@@ -100,9 +97,9 @@ const everything = () => withPage({}, async page => {
 
 const member = () => withPage({}, async page => {
   await size(page, 390)
-  await enter(page, ichor.url, "mem", "w/harbor/setup/rented")
+  await enter(page, ichor.url, "mem", "w/harbor/setup/rent")
   await Bun.sleep(400)
-  need(!await page.eval(`!!document.querySelector('.st-main[data-tab="rented"]') || /Rented machines|Agent 37/.test(document.querySelector("main")?.innerText ?? "")`), "A member finds what a God rents.")
+  need(!await page.eval(`!!document.querySelector('.st-main[data-tab="rent"]') || /Rented machines|Agent 37/.test(document.querySelector("main")?.innerText ?? "")`), "A member finds what a God rents.")
 })
 /** How both look. */
 const looks = () => withPage({}, async page => {
@@ -111,9 +108,8 @@ const looks = () => withPage({}, async page => {
   await enter(page, ichor.url, "owner", "settings/rent")
   for (const w of [360, 390, 1440]) {
     await size(page, w)
-    for (const [name, hash] of [["ichor", "settings/rent"], ["god", "w/long/setup/rented"]] as const) {
+    for (const [name, hash] of [["ichor", "settings/rent"], ["god", "w/long/setup/rent"]] as const) {
       await open(page, hash)
-      await page.eval(`document.querySelectorAll(".st-more").forEach(e => { e.open = true })`)
       await Bun.sleep(250)
       const bad = await page.eval<string[]>(AUDIT)
       need(!bad.length, `${name} at ${w}: ${bad.slice(0, 6).join("; ")}`)

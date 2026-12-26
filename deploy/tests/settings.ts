@@ -36,7 +36,7 @@ for (const [k, field] of Object.entries(fields)) {
   need((may(t.who, "member") && may(t.items[id!]!.who, "member")) === (SETTINGS as readonly string[]).includes(field), `A member is offered something else for ${field} than they may do.`)
 }
 need(ORDERS.rent.who === "owner" && !may(tabs.find(t => t.id === "rent")!.who, "member"), "A member sees what is spent.")
-need(["rent.of", "rent.key", "rent.key.gone", "rent.end"].every(o => ORDERS[o as keyof typeof ORDERS].who === "owner") && !may(tabs.find(t => t.id === "rented")!.who, "member"), "A member sees or changes what one God may rent.")
+need(["rent.of", "rent.key", "rent.key.gone", "rent.end"].every(o => ORDERS[o as keyof typeof ORDERS].who === "owner") && !may(tabs.find(t => t.place === "god" && t.id === "rent")!.who, "member"), "A member sees or changes what one God may rent.")
 
 // --- The search ---
 const seen = (role: Seen["role"]) => ({ role, live: { project: [], room: [], settings: [], server: [], habit: [] } } as unknown as Seen)
@@ -78,6 +78,7 @@ k.back(); need(sent.length === 1, "It is sent although somebody else was newer."
 k = keeper("a"); void k.keep("b"); answer[0]!({ ok: false, why: "", offline: true }); await tick(); k.heard("b"); is(k, "b", "saved", "It had arrived after all")
 
 k = keeper("a"); k.heard("z"); is(k, "z", "others", "Somebody else changed it")
+k = keeper("a"); k.follows = true; k.heard("z"); is(k, "z", "still", "What follows another setting is told as the work of somebody else")
 k = keeper("a"); k.type("ab"); k.heard("z"); is(k, "ab", "typing", "Taken from under the hands"); need(k.now.why?.includes("Somebody else"), "Nobody says so.")
 k = keeper("a "); void k.keep("b "); k.heard("b"); answer[0]!({ ok: true }); await tick(); is(k, "b", "saved", "As Ichor wrote it")
 k = keeper("a"); k.type("a"); await k.keep(); is(k, "a", "still", "Nothing changed"); need(!sent.length, "It is sent although nothing changed.")
