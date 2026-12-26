@@ -9,7 +9,7 @@
  *   EFFECT_CAPTION_DIR  Output directory for recordings and coverage report (default: ~/ichor/effect-captions).
  */
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
@@ -83,11 +83,6 @@ function softCheck(ok: unknown, surface: string, note: string) {
   }
 }
 
-function hasBinary(name: string): boolean {
-  const res = spawnSync("which", [name], { encoding: "utf8" })
-  return res.status === 0 && res.stdout.trim().length > 0
-}
-
 class FrameRecorder {
   private dir: string
   private frames: { t: number; file: string }[] = []
@@ -103,16 +98,64 @@ class FrameRecorder {
     writeFileSync(file, png)
     this.frames.push({ t: Date.now() - this.start, file })
   }
-  encode(outPath: string): string {
+  async encode(outPath: string): Promise<string> {
     if (this.frames.length < 2) throw new Error(`Recorder ${this.name} captured too few frames (${this.frames.length})`)
-    const lines: string[] = []
-    for (let i = 0; i < this.frames.length; i++) {
-      const f = this.frames[i]!
+    const ffmpeg = Bun.which("ffmpeg")
+    const frames = this.frames.map(({ file, t }, i) => {
       const next = this.frames[i + 1]
-      const rawSec = next ? (next.t - f.t) / 1000 : 0.45
-      const dur = Math.max(0.05, Math.min(2.0, rawSec)).toFixed(3)
+      return { file, ms: next ? Math.max(50, Math.min(2000, next.t - t)) : 450 }
+    })
+    if (!ffmpeg) {
+      // WebKit supplies its own screenshots too. Chromium only encodes the captured pixels.
+      const video = await withPage(async page => page.eval<string>(`(async () => {
+        const images = await Promise.all(${JSON.stringify(frames.map(f => ({
+          src: "data:image/png;base64," + readFileSync(f.file).toString("base64"), ms: f.ms,
+        })))}.map(async ({ src, ms }) => {
+          const image = new Image()
+          image.src = src
+          await image.decode()
+          return { image, ms }
+        }))
+        const canvas = document.createElement("canvas")
+        canvas.width = images[0].image.width
+        canvas.height = images[0].image.height
+        const ctx = canvas.getContext("2d")
+        const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: "video/webm;codecs=vp8" })
+        const encoded = new Promise((resolve, reject) => {
+          recorder.onerror = () => reject(new Error("Video encoding failed"))
+          recorder.ondataavailable = e => resolve(e.data)
+        })
+        recorder.start()
+        for (const { image, ms } of images) {
+          ctx.drawImage(image, 0, 0)
+          await new Promise(done => setTimeout(done, ms))
+        }
+        recorder.stop()
+        const blob = await encoded
+        const player = document.createElement("video")
+        player.muted = true
+        player.src = URL.createObjectURL(blob)
+        await player.play()
+        if (player.videoWidth !== canvas.width || player.videoHeight !== canvas.height)
+          throw new Error("Recording dimensions changed")
+        return await new Promise((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(reader.result.split(",")[1])
+          reader.onerror = () => reject(reader.error)
+          reader.readAsDataURL(blob)
+        })
+      })()`))
+      const bytes = Buffer.from(video, "base64")
+      need(bytes.length >= 1024, `Empty recording for ${this.name}`)
+      const webm = outPath.replace(/\.mp4$/, ".webm")
+      writeFileSync(webm, bytes)
+      this.discard()
+      return webm
+    }
+    const lines: string[] = []
+    for (const f of frames) {
       lines.push(`file '${f.file.replaceAll("'", "'\\''")}'`)
-      lines.push(`duration ${dur}`)
+      lines.push(`duration ${(f.ms / 1000).toFixed(3)}`)
     }
     lines.push(`file '${this.frames.at(-1)!.file.replaceAll("'", "'\\''")}'`)
     const listPath = join(this.dir, "frames.txt")
@@ -129,14 +172,14 @@ class FrameRecorder {
       "-movflags", "+faststart",
       outPath,
     ]
-    const enc = spawnSync("ffmpeg", args, { encoding: "utf8" })
+    const enc = spawnSync(ffmpeg, args, { encoding: "utf8" })
     if (enc.status !== 0) {
       throw new Error(`ffmpeg failed for ${this.name}: ${enc.stderr || enc.stdout}`)
     }
     if (!existsSync(outPath) || statSync(outPath).size < 1024) {
       throw new Error(`Encoded recording is missing or empty: ${outPath}`)
     }
-    if (hasBinary("ffprobe")) {
+    if (Bun.which("ffprobe")) {
       const probe = spawnSync("ffprobe", [
         "-v", "error",
         "-select_streams", "v:0",
@@ -309,8 +352,8 @@ function makeSeedDocs() {
       }),
     ],
     task: [
-      part(1, 1, "working", { title: "Raise the tower frame" }),
-      part(1, 2, "todo", { title: "Mount the signal glass" }),
+      part(1, 1, "running", { title: "Raise the tower frame" }),
+      part(1, 2, "waiting", { title: "Mount the signal glass" }),
       part(2, 1, "done", { title: "Wire the gate checks" }),
     ],
   }
@@ -373,8 +416,8 @@ async function runScenario(
   const isPrimary = driver.engine === "chromium" && vp.width === 390
   try {
     await driver.setViewport(vp.width, vp.height, vp.mobile)
-    await driver.setMotion("normal")
     await driver.goto(`${live.url}/#w/Lantern`)
+    await driver.setMotion("normal")
     await driver.waitFor(`!!document.querySelector(".atlas-world")`, `${tag} atlas world`)
     await Bun.sleep(300)
     await recorder.snap("atlas-normal")
@@ -438,6 +481,7 @@ async function runScenario(
     live.change("quest", "q2", { state: "delivered", ended: Date.now() })
     await Bun.sleep(150)
     live.change("leader", "Sable", { level: 4 })
+    await driver.waitFor(`!!document.querySelector('[data-effect-caption][data-moment][data-quest="q1"]')`, `${tag} live quest caption`)
     await Bun.sleep(900)
     await recorder.snap("board-moments-burst")
 
@@ -505,7 +549,7 @@ async function runScenario(
     if (RECORD) {
       mkdirSync(OUT_DIR, { recursive: true })
       const outFile = join(OUT_DIR, `${tag}.mp4`)
-      recordings.push(recorder.encode(outFile))
+      recordings.push(await recorder.encode(outFile))
     } else {
       recorder.discard()
     }
@@ -543,10 +587,6 @@ async function main() {
 
   await verifyCatalogue(report)
 
-  if (RECORD && !hasBinary("ffmpeg")) {
-    throw new Error("ffmpeg is required for --record mode to encode playable video recordings.")
-  }
-
   const chromium = findChromium()
   if (!chromium) {
     throw new Error("Chromium is unavailable. Cannot run effect-caption-page.ts.")
@@ -561,7 +601,14 @@ async function main() {
     }
   })
 
-  const webkit = findWebKit()
+  // Proof jobs keep the browser cache when HOME is replaced.
+  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH
+  let webkit = findWebKit()
+  if (!webkit.bin && cache && existsSync(cache)) {
+    const wrappers = readdirSync(cache).filter(name => name.startsWith("webkit-"))
+      .map(name => join(cache, name, "pw_run.sh")).filter(path => existsSync(path))
+    if (wrappers.length) webkit = findWebKit(wrappers)
+  }
   if (!webkit.bin) {
     if (REQUIRE_WEBKIT) {
       throw new Error(`WebKit is required but unavailable: ${webkit.why}`)
@@ -605,6 +652,6 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error(err instanceof Error ? err.message : String(err))
+  console.error(err)
   process.exit(1)
 })
