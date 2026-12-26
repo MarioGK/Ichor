@@ -1,7 +1,7 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world" | "effects"
+export type PageKind = "chat" | "servers" | "quota" | "folder" | "settings" | "setup" | "history" | "world" | "effects"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -19,6 +19,7 @@ export const routes = [
   { name: "workspace-god", pattern: "w/:workspace/god/:turn", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-setup", pattern: "w/:workspace/setup", who: "owner", page: "setup", view: "page" },
   { name: "servers", pattern: "servers", who: "owner", page: "servers", view: "page" },
+  { name: "quota", pattern: "quota", who: "owner", page: "quota", view: "page" },
   { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
   { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
@@ -38,7 +39,7 @@ export const routeByName = Object.fromEntries(routes.map(r => [r.name, r])) as R
 
 export type Route = {
   name: RouteName
-  at: "home" | "menu" | "w" | "servers" | "folder" | "settings"
+  at: "home" | "menu" | "w" | "servers" | "quota" | "folder" | "settings"
   id: string
   view: string
   quest: string
@@ -134,7 +135,7 @@ export function parseRoute(hash: string): Route {
       const target = params.thread !== undefined ? `agent/${params.thread}${queryPart}` : undefined
       return { name: def.name, at: head, id, view, quest, ...(target ? { target } : {}), raw, matched: true }
     }
-    if (head === "menu" || head === "servers" || head === "settings") {
+    if (head === "menu" || head === "servers" || head === "quota" || head === "settings") {
       return { name: def.name, at: head, id: "", view: "", quest: "", raw, matched: true }
     }
     return { name: def.name, at: "home", id: "", view: "", quest: "", raw, matched: true }

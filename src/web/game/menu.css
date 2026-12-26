@@ -358,24 +358,6 @@
   color: var(--blood-bright);
 }
 
-/* Quota fallback sheet content */
-.mn-quota-list {
-  display: grid;
-  gap: 8px;
-}
-
-.mn-quota-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 11px;
-  border: 1px solid var(--seam);
-  border-radius: 3px;
-  background: var(--plate-2);
-  font-size: 13px;
-}
-
 /* ==========================================================================
    PHONE BOTTOM BAR — At most 4 tabs: Gods, God, Quests (+ Inbox from Q17)
    ========================================================================== */

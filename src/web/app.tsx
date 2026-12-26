@@ -38,6 +38,7 @@ const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage
 const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "div")
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
+const QuotaPage = later(async () => (await import("./game/quota.tsx")).Quota, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
 const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
@@ -150,6 +151,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
     />,
   "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
+  quota: () => <main><QuotaPage /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   settings: ({ route }) => <main><SettingsPage place="ichor" tab={route.id} target={route.target} /></main>,
@@ -249,7 +251,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, QuotaPage]) }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
 

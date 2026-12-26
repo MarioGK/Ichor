@@ -3,6 +3,7 @@
  * Uses made-up accounts only and plants recognisable fake secrets in raw upstream fields so leaks are caught.
  */
 import type { Server } from "bun"
+import { join } from "node:path"
 
 export const FAKE_QUOTA_USER = "owner-quota"
 export const FAKE_QUOTA_PASS = "FakeQuotaPass!9421"
@@ -54,6 +55,8 @@ export type FakeQuotaHandle = {
   setMode(mode: FakeGatewayMode): void
   setFailAccount(fail: SingleAccountFailure | null): void
   setDelayMs(ms: number): void
+  /** Which page may show this one in a frame, as `frame-ancestors`; nobody without it. */
+  setFrame(from: string | null): void
   setClaude1SevenDayUsed(pct: number): void
   expireSession(): void
   resetCounts(): void
@@ -341,6 +344,8 @@ export function startFakeQuota(opts?: {
   user?: string
   password?: string
   nowMs?: () => number
+  /** The folder of the real page (HomeLab, `projects/cliproxy-quota-ui`), to look at it with made-up numbers. */
+  dir?: string
 }): FakeQuotaHandle {
   const expectedUser = opts?.user ?? FAKE_QUOTA_USER
   const expectedPass = opts?.password ?? FAKE_QUOTA_PASS
@@ -349,6 +354,7 @@ export function startFakeQuota(opts?: {
   let mode: FakeGatewayMode = "ok"
   let failAccount: SingleAccountFailure | null = null
   let delayMs = 0
+  let frame: string | null = null
   let claude1SevenDayUsed = 78
   let activeSession = `${FAKE_SECRETS.sessionCookieVal}_v1`
   let sessionVersion = 1
@@ -359,6 +365,13 @@ export function startFakeQuota(opts?: {
     return cookie.split(";").some(p => p.trim() === `quota_session=${activeSession}`)
   }
 
+  /** A page may not look into a frame of another one, so this one says what it shows when it is asked, and signs in when it is told. */
+  const HELP = `<script>addEventListener("message", e => { const f = document.querySelector("form[action='/login']"); if (e.data?.user && f) { f.username.value = e.data.user; f.password.value = e.data.password; f.querySelector("button").click() } else if (e.data === "what") e.source.postMessage({ quota: location.pathname }, "*") })</script>`
+  const html = async (name: "login" | "quota", status = 200) => new Response((
+    opts?.dir ? (await Bun.file(join(opts.dir, `${name}.html`)).text()).replace("__ERROR_BLOCK__", "")
+      : name === "quota" ? `<!doctype html><title>Quota</title><meta name="viewport" content="width=device-width"><h1>Quota Overview</h1><div style="height:3000px">ann@example.com</div>`
+      : `<!doctype html><title>Sign in</title><meta name="viewport" content="width=device-width"><form method="post" action="/login"><input name="username"><input name="password" type="password"><button>Sign in</button></form>`) + HELP,
+    { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", ...(frame ? { "content-security-policy": `frame-ancestors 'self' ${frame}` } : { "x-frame-options": "DENY" }) } })
   const hang = () => new Promise<Response>(() => {})
 
   const server = Bun.serve({
@@ -385,17 +398,19 @@ export function startFakeQuota(opts?: {
         if (mode === "error_500") {
           return Response.json({ error: FAKE_SECRETS.upstreamErrorBody }, { status: 500 })
         }
-        const body = await r.json().catch(() => null) as { username?: unknown; password?: unknown } | null
+        const form = r.headers.get("content-type")?.includes("form")
+        const body = form ? Object.fromEntries(new URLSearchParams(await r.text())) : await r.json().catch(() => null) as { username?: unknown; password?: unknown } | null
         if (mode === "refuse_login" || body?.username !== expectedUser || body?.password !== expectedPass) {
-          return Response.json({ error: "invalid credentials" }, { status: 401 })
+          return form ? html("login", 401) : Response.json({ error: "invalid credentials" }, { status: 401 })
         }
         sessionVersion += 1
         activeSession = `${FAKE_SECRETS.sessionCookieVal}_v${sessionVersion}`
-        return Response.json(
-          { ok: true },
-          { headers: { "set-cookie": `quota_session=${activeSession}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000` } },
-        )
+        const headers = { "set-cookie": `quota_session=${activeSession}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000` }
+        return form ? new Response(null, { status: 303, headers: { ...headers, location: "/" } }) : Response.json({ ok: true }, { headers })
       }
+      if (path === "/login") return isAuthed(r) ? new Response(null, { status: 303, headers: { location: "/" } }) : html("login")
+      if (path === "/") return isAuthed(r) ? html("quota") : new Response(null, { status: 303, headers: { location: "/login" } })
+      if (opts?.dir && path.startsWith("/quota-assets/")) return new Response(Bun.file(join(opts.dir, "quota-assets", path.slice(14).replace(/[^\w.-]/g, ""))))
 
       if (!isAuthed(r)) {
         return Response.json({ error: "authentication required" }, { status: 401 })
@@ -424,8 +439,8 @@ export function startFakeQuota(opts?: {
       }
       if (path === "/v0/management/api-call" && r.method === "POST") {
         counts.apiCall += 1
-        const payload = await r.json().catch(() => null) as { authIndex?: string; url?: string } | null
-        const ai = payload?.authIndex ?? ""
+        const payload = await r.json().catch(() => null) as { authIndex?: string; auth_index?: string; url?: string } | null
+        const ai = payload?.authIndex ?? payload?.auth_index ?? ""
         const u = payload?.url ?? ""
 
         if (failAccount?.authIndex && failAccount.authIndex === ai) {
@@ -485,6 +500,7 @@ export function startFakeQuota(opts?: {
     setMode(m) { mode = m },
     setFailAccount(f) { failAccount = f },
     setDelayMs(ms) { delayMs = ms },
+    setFrame(from) { frame = from },
     setClaude1SevenDayUsed(pct) { claude1SevenDayUsed = pct },
     expireSession() { activeSession = `${FAKE_SECRETS.sessionCookieVal}_expired_${++sessionVersion}` },
     resetCounts() { counts.login = 0; counts.authFiles = 0; counts.credentials = 0; counts.apiCall = 0; counts.zai = 0 },
