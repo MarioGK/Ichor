@@ -150,9 +150,11 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
   const until = (m: string) => limitUntil(m, now)
   const free = (m: string) => !until(m)
   const avoided = new Set(x.avoid)
+  // When a stand-in is needed anyway, it is rather not the one that built it.
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
-  // Whoever built something does not check it, unless the owner chose that model or there is no other.
-  if (free(want)) return { model: !own && want !== x.instead?.[tier] && avoided.has(modelKey(want)) ? list.find(other) ?? want : want }
+  // The chosen model does the work as long as it can. The others in the list are stand-ins for its limit, and nothing else is a reason for one:
+  // on 26 December the Angel of everything that Astra had built went to Opus, although the owner wanted Astra for both.
+  if (free(want)) return { model: want }
   // The models that the owner's rules give for this kind of work, which come before the rest.
   const fit = (x.fit ?? []).filter(m => list.includes(m))
   const chosen = allow(p, tier, x.instead?.[tier])

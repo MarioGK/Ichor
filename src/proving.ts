@@ -88,7 +88,8 @@ function drainServerSlot(serverId: string, slot: ServerSlot) {
   }
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false): Promise<T> {
+async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, alone = false, free = false): Promise<T> {
+  if (free) return await fn()
   let slot = serverSlots.get(serverId)
   if (!slot) {
     slot = { active: 0, exclusive: false, queue: [] }
@@ -669,7 +670,7 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun }
-  }, alone)
+  }, alone && !beside, job === "light")
 }
 
 function runOrReuse(
@@ -724,7 +725,9 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
 }
 
 const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
-  const server = shopServers(p)[0]
+  // It takes seconds and somebody waits for it, so it goes where the least is going on, rented or not.
+  const part = (s: Server) => (s.load?.load1 ?? 0) / Math.max(1, s.load?.cores ?? 1)
+  const server = shopServers(p).sort((a, b) => part(a) - part(b))[0]
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 

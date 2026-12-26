@@ -43,6 +43,8 @@ const WAKE_MS = 20_000
 const PING_MS = 8 * 60_000
 /** Below this part of its cores a machine is not worth its money. */
 const LITTLE = 0.1
+/** So full the others may become when one machine is given up. Above it the next test would order one again. */
+const FITS = 0.75
 const AGENT_WAIT_MS = 30_000
 /** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
 const ALONE_MS = 15 * 60_000
@@ -97,8 +99,10 @@ const nextSize = (project: string | undefined, k: a37.KeyId): Size => { const w 
 /** What Agent 37 says it has. A type that Ichor does not know is kept as it is: it counts as the dearest. */
 const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.type ?? "default") as Size["type"], cpu: i.resources.cpu, memory_gb: i.resources.memory, disk_gb: i.resources.disk }
 
+/** It was made before the newest image, so it lacks tools or has older ones. */
+const oldImage = (s: Machine) => template(s.rented.key) !== PLAIN && s.rented.from !== template(s.rented.key)
 /** The owner chose another size since it was made, or there is a newer image with all tools. It is used up to its next sleep, and then a new one takes its place. */
-const otherSize = (s: Machine) => { if (template(s.rented.key) !== PLAIN && s.rented.from !== template(s.rented.key)) return true; const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
+const otherSize = (s: Machine) => { if (oldImage(s)) return true; const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
 
 type Count = { day: number; month: number }
 const ledger = { at: 0, of: new Map<string, Count>() }
@@ -750,12 +754,19 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   // What failed is tried again later, but the limits and the switch do not wait that long.
   const ready = now - l.failed > (spent || halted ? 30_000 : retryMs)
 
+  // When all of the work fits into one machine less, the emptiest one is one too many.
+  const up = p || asks ? [] : list.filter(s => s.rented.state === "awake" && s.on && s.rented.shop && !s.rented.drain).map(s => ({ s, cores: s.load?.cores ?? size(s).cpu, part: use.full(s.id, now) }))
+  const least = up.length > 1 && up.every(u => u.part !== undefined) ? up.reduce((a, b) => b.part! * b.cores < a.part! * a.cores ? b : a) : undefined
+  const spare = least && up.reduce((n, u) => n + u.part! * u.cores, 0) < FITS * up.reduce((n, u) => n + (u === least ? 0 : u.cores), 0) ? least.s.id : undefined
+
   for (const s of list.filter(s => s.rented.state === "awake")) {
     // Hardly used for some minutes: it takes nothing new, its agents go on elsewhere after their turn, and it sleeps. Work that waits opens it again.
     const part = use.full(s.id, now), tested = shopJobs().some(j => j.server === s.id)
     // It is awake and paid, so nobody else is woken for that work.
-    if (s.rented.drain && p) return change(s.id, { on: true }, { drain: undefined })
-    if (!s.rented.drain && s.on && !p && part !== undefined && part < LITTLE && !tested && !fitting.has(s.id)) change(s.id, { on: false }, { drain: true })
+    if (s.rented.drain && p && !oldImage(s)) return change(s.id, { on: true }, { drain: undefined })
+    // One that always has work never sleeps, and so would never be replaced. One after the other finishes what it has, and the next work gets a new one.
+    if (oldImage(s) && s.on && !fitting.has(s.id) && !list.some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
+    if (!s.rented.drain && s.on && !p && part !== undefined && ((part < LITTLE && !tested) || s.id === spare) && !fitting.has(s.id)) change(s.id, { on: false }, { drain: true })
     const idle = !inUse(s.id)
     if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })
     const since = s.rented.idle_since

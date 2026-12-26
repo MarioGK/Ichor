@@ -877,6 +877,16 @@ console.log("final tail marker");
   await left
 }
 
+// --- 16e. The start test before going live waits for no place, however many tests run there ---
+{
+  const server = all("server").find(s => s.on)!, many = Array.from({ length: 6 }, (_, i) => ({ run: `sleep 9; echo ${i}` }))
+  const tests = prove(project, { commit: c2, on: server, wants: many })
+  await Bun.sleep(1_500)
+  const t = Date.now(), start = await prove(project, { commit: c2, light: true, wants: [{ run: "echo starts" }] })
+  need("proofs" in start && start.proofs[0]!.state === "ok" && Date.now() - t < 7_000, `it waited ${Date.now() - t} ms behind the tests`)
+  await tests
+}
+
 // --- 16d. What fails in the same way on the main branch is no fault of this quest ---
 {
   const res = await prove(project, { commit: c2, main: c1, wants: [
