@@ -17,7 +17,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Project } from "../../src/types.ts"
 import { Citadel, citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
-import { placeWords, worldLayout, worldModel, type CitadelPlace } from "../../src/web/atlas/cities.ts"
+import { placeWords, worldLayout, worldModel, type Box, type CitadelPlace, type WorldLayout } from "../../src/web/atlas/cities.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
@@ -64,6 +64,50 @@ function assertNoTinyFonts(html: string, label: string) {
   for (const m of html.matchAll(/font-size:\s*([0-9.]+)px/g)) {
     const n = Number(m[1])
     need(n >= 12, `${label}: CSS/inline font-size ${m[1]}px is below 12 px`)
+  }
+}
+
+function assertCard(html: string, item: WorldLayout["citadel"] | WorldLayout["cities"][number], label: string) {
+  const kind = "captionLines" in item ? "citadel" : "city"
+  const lines = "captionLines" in item ? item.captionLines : item.nameLines
+  const tags = (cls: string) => html.match(new RegExp(`<span class="atlas-${cls}"[^>]*>`, "g")) ?? []
+  function pixels(tag: string | undefined, expected: Record<string, number>) {
+    need(tag, `${label}: missing element for ${JSON.stringify(expected)}`)
+    const styles = readAttr(tag, "style")?.split(";") ?? []
+    for (const [key, value] of Object.entries(expected)) {
+      need(styles.includes(`${key}:${value}px`), `${label}: expected ${key} ${value}px in ${tag}`)
+    }
+  }
+  const rect = (box: Box, inset: number) => ({
+    left: box.x - inset, top: box.y - inset, width: box.w, height: box.h,
+  })
+  const button = html.match(/<button\b[^>]*>/)?.[0]
+  need(button, `${label}: missing button`)
+  need(item.border === (readAttr(button, "data-tone") === "you" ? 2 : 1), `${label}: wrong tone border`)
+  pixels(button, { ...rect(item.box, 0), "border-width": item.border })
+  pixels(tags(`${kind}-frame`)[0], rect(item.art, item.border))
+  pixels(tags(`${kind}-body`)[0], {
+    ...rect(item.body, item.border), "font-size": item.font, "line-height": item.lineH, gap: item.rowGap,
+  })
+  const headings = [...html.matchAll(/<span class="atlas-(?:city|citadel)-line">([^<]*)<\/span>/g)]
+  need(headings.length === lines.length && lines.every((line, i) => unescapeHtml(headings[i]![1]!) === line),
+    `${label}: heading lines differ from layout`)
+
+  const rows = html.split(/(?=<span class="atlas-num-row")/).slice(1)
+  need(rows.length === item.numbers.length, `${label}: wrong number of rows`)
+  if (rows.length) pixels(tags("numbers")[0], { gap: item.rowGap })
+  for (const [i, row] of item.numbers.entries()) {
+    pixels(tags("num-row")[i], { gap: item.partGap })
+    const parts = [...rows[i]!.matchAll(/(<span class="atlas-num"[^>]*>)(<img [^>]*>)<span>([^<]*)<\/span>/g)]
+    need(parts.length === row.length, `${label}: wrong part count in row ${i}`)
+    for (const [j, part] of row.entries()) {
+      const [, tag, icon, text] = parts[j]!
+      pixels(tag, { gap: item.iconGap })
+      need(readAttr(tag!, "data-kind") === part.kind && unescapeHtml(text!) === part.text,
+        `${label}: wrong number part ${i}/${j}`)
+      need(readAttr(icon!, "width") === String(item.iconSize) && readAttr(icon!, "height") === String(item.iconSize),
+        `${label}: wrong icon size at ${i}/${j}`)
+    }
   }
 }
 
@@ -157,6 +201,7 @@ for (const cities of CITY_COUNTS) {
       const citadelMatch = bodyHtml.match(/<button\b[^>]*class="atlas-citadel"[^>]*>[\s\S]*?<\/button>/)
       need(citadelMatch, `${label}: missing citadel button`)
       const citadelHtml = citadelMatch[0]!
+      assertCard(citadelHtml, layout.citadel, label)
       const citadelTag = citadelHtml.slice(0, citadelHtml.indexOf(">") + 1)
       need(readAttr(citadelTag, "data-place") === "citadel", `${label}: citadel missing data-place="citadel"`)
       need(readAttr(citadelTag, "data-tone") === world.citadel.tone, `${label}: citadel data-tone mismatch`)
@@ -195,6 +240,7 @@ for (const cities of CITY_COUNTS) {
       for (const city of world.cities) {
         const btn = buttonByPlace.get(city.id)
         need(btn, `${label}: missing button for city ${city.id} (${city.name})`)
+        assertCard(btn, layout.cities.find(item => item.id === city.id)!, `${label} ${city.id}`)
         const openTag = btn.slice(0, btn.indexOf(">") + 1)
         need(readAttr(openTag, "data-tone") === city.tone, `${label}: city ${city.id} tone mismatch`)
         need(readAttr(openTag, "data-stage") === String(city.stage), `${label}: city ${city.id} stage mismatch`)
@@ -279,6 +325,52 @@ for (const cities of CITY_COUNTS) {
   }
 }
 
+// Exercise each tone in both modes, including the busy citadel on the short phone.
+{
+  const { project, world } = renderWorld({ cities: 7, quests: 150 }, { width: 360, height: 414 })
+  const views = [
+    { width: 360, height: 414, size: "tight" },
+    { width: 1440, height: 900, size: "normal" },
+  ]
+  for (const view of views) {
+    for (const tone of ["you", "run", "calm"] as const) {
+      const counts = {
+        tone, needs: tone === "you" ? 1 : 0, running: tone === "calm" ? 0 : 10,
+        waiting: 3, eta: tone === "calm" ? undefined : "~45 min",
+      }
+      const busy = {
+        citadel: { ...world.citadel, ...counts, stuck: counts.needs },
+        cities: world.cities.map(city => ({ ...city, ...counts })),
+      }
+      const layout = worldLayout(busy, view)
+      need(layout.size === view.size, `Expected ${view.size} layout for ${tone}`)
+      const draw = () => renderToStaticMarkup(createElement(WorldView, {
+        project, world: busy, layout, selectedId: null, onSelectCity: noop, onSelectCitadel: noop,
+      }))
+      function check(html: string) {
+        for (const kind of ["citadel", "city"] as const) {
+          const button = html.match(new RegExp(`<button[^>]*class="atlas-${kind}"[^>]*>.*?</button>`, "s"))?.[0]
+          need(button, `Missing ${kind}`)
+          assertCard(button, kind === "city" ? layout.cities[0]! : layout.citadel, `${view.size} ${tone} ${kind}`)
+        }
+      }
+      check(draw())
+      if (tone !== "you" || view.size !== "tight") continue
+
+      // With only 54 px beside the picture the old renderer guessed "below" for both.
+      const narrow = {
+        box: { x: 20, y: 10, w: 88, h: 54 }, art: { x: 4, y: 15, w: 30, h: 24 },
+        body: { x: 36, y: 4, w: 49, h: 46 }, font: 12.5, lineH: 14,
+        rowGap: 3, partGap: 5, iconGap: 1, iconSize: 10,
+        numbers: [[{ kind: "needs" as const, text: "1" }]],
+      }
+      Object.assign(layout.citadel, narrow, { captionLines: ["1", "stuck"] })
+      Object.assign(layout.cities[0]!, narrow, { box: { ...narrow.box, y: 80 }, nameLines: ["UI"] })
+      check(draw())
+    }
+  }
+}
+
 // =========================================================================
 // 2. Empty world notes (0 cities, 0 quests: active vs archived) & Whole world enabled when !isWhole
 // =========================================================================
@@ -307,7 +399,8 @@ for (const cities of CITY_COUNTS) {
   const citadelLayout = {
     box: { x: 120, y: 120, w: 150, h: 132 },
     art: { x: 23, y: 8, w: 104, h: 72 },
-    numbers: [[{ kind: "running" as const, text: "2 running" }]],
+    body: { x: 5, y: 82, w: 140, h: 46 },
+    lineH: 16, rowGap: 2, partGap: 7, iconGap: 3, iconSize: 12,
     font: 13,
   }
 
@@ -321,7 +414,7 @@ for (const cities of CITY_COUNTS) {
   }[] = [
     {
       label: "whole/young/calm",
-      place: { tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 2, stuck: 0, holds: [] },
+      place: { quests: [], wishes: [], tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 2, stuck: 0, holds: [] },
       expectedStage: "young",
       expectedArtState: "whole",
       expectedCap: "2 delivered",
@@ -329,7 +422,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "night/rising/run",
-      place: { tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
+      place: { quests: [], wishes: [], tone: "run", running: 2, waiting: 1, needs: 0, delivered: 6, stuck: 0, holds: ["q1", "q2"] },
       expectedStage: "rising",
       expectedArtState: "night",
       expectedCap: "6 delivered",
@@ -337,7 +430,7 @@ for (const cities of CITY_COUNTS) {
     },
     {
       label: "cracked/grown/you",
-      place: { tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
+      place: { quests: [], wishes: [], tone: "you", running: 0, waiting: 0, needs: 1, delivered: 12, stuck: 1, holds: ["q9"] },
       expectedStage: "grown",
       expectedArtState: "cracked",
       expectedCap: "1 stuck",
@@ -355,6 +448,8 @@ for (const cities of CITY_COUNTS) {
       place: c.place,
       layout: {
         ...citadelLayout,
+        border: c.place.tone === "you" ? 2 : 1,
+        captionLines: [c.expectedCap],
         numbers: c.place.tone === "you"
           ? [[{ kind: "needs", text: "1 needs you" }]]
           : c.place.tone === "run"
@@ -393,6 +488,12 @@ for (const cities of CITY_COUNTS) {
   need(!/\bfilter\s*:/.test(css) && !/\bbackdrop-filter\s*:/.test(css) && !/\bblur\s*\(/.test(css), "world-map.css must not use filter or blur")
   need(!/prefers-color-scheme:\s*light|data-theme=["']?light|color-scheme:\s*light/.test(css), "world-map.css must have no light styles")
   assertNoTinyFonts(css, "world-map.css")
+
+  // Heading lines and numbers inherit the measured pixel values from the body.
+  const textRules = css.slice(css.indexOf(".atlas-city-body"), css.indexOf(".atlas-empty-note"))
+  need(textRules.includes("padding: 0;") && textRules.includes("flex-shrink: 0;"), "Card text must keep its measured size")
+  need(!/\b(?:font|font-size|line-height|gap|row-gap|column-gap|overflow|text-overflow)\s*:/.test(textRules),
+    "Card CSS must not override measured typography or gaps, or clip text")
 
   // touch-action: none appears only on .atlas-stage
   const touchMatches = [...css.matchAll(/touch-action\s*:\s*none/g)]
