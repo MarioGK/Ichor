@@ -8,7 +8,7 @@
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { makerOf, splitModel, type ModelSound } from "./model-list.ts"
-import { LIMIT, limitHit, spent } from "./models.ts"
+import { LIMIT, limitHit, limitSaid, spent } from "./models.ts"
 import { run } from "./servers.ts"
 import { all, home } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -487,7 +487,7 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
       }
 
       if (limitHit(lastLook)) {
-        spent(key, `${lastLook.why ?? ""} ${lastLook.text}`)
+        spent(key, limitSaid(lastLook))
         return saveResult({
           real: "unknown",
           at: Date.now(),

@@ -1,5 +1,6 @@
 /** The sentences of the engine: to the chat, on the card, when it is live and when it is stuck. */
 import { proofLine } from "../proven.ts"
+import { scrubEngineText } from "../owner-view.ts"
 import { line as statusLine, say, type SayOpts } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import { clearQuestHelp, onQuestStuck, stuckHelp } from "../stuck.ts"
@@ -65,7 +66,7 @@ export function statusOpts(q: Quest, p = get("project", q.project)): SayOpts {
 }
 
 export function short(q: Quest, p = get("project", q.project)) {
-  const sentence = statusLine(say(q, tasksOf(q), statusOpts(q, p)))
+  const sentence = scrubEngineText(statusLine(say(q, tasksOf(q), statusOpts(q, p))))
   const head = `Quest ${q.n}: `
   const sep = " — "
   const title = oneLine(q.title)
@@ -138,10 +139,10 @@ export function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<
   const now = fresh(q)
   if (!now || now.state !== q.state) return
   if (now.help?.case) clearQuestHelp(now.id)
-  const trimmedWhy = why.slice(0, 2_000)
+  const trimmedWhy = scrubEngineText(why).slice(0, 2_000)
   // What is live and broken is a question to the owner, and nothing for the God to repair.
   const help = stuckHelp.on && !change.broke ? onQuestStuck({ ...now, ...change, state: "stuck", why: trimmedWhy }, cause) : undefined
-  const next = move(q, { ...change, ...(help && { help }), godNote: undefined, state: "stuck", why: trimmedWhy }, ...before, { what: "stuck", cause, why })
+  const next = move(q, { ...change, ...(help && { help }), godNote: undefined, state: "stuck", why: trimmedWhy }, ...before, { what: "stuck", cause, why: trimmedWhy })
   if (next && next.help?.state !== "looking" && next.help?.state !== "waiting") {
     about(next, "stuck", short(next), why, times(next, "stuck"))
   }

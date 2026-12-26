@@ -12,6 +12,9 @@ const MIN = 60_000, DAY = 86_400_000
 const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
 export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
 
+/** Internal diagnostic text from a look result, keeping raw provider limit/reset details off owner-facing `why`. */
+export const limitSaid = (l: t3.Look) => `${l.diagnostic ?? ""} ${l.why ?? ""} ${l.text}`
+
 export const limited = new Map<string, number>()
 const modelKey = (m: string) => splitModel(m.trim()).key
 
@@ -56,7 +59,7 @@ function limitUntil(m: string, now: number): number | undefined {
 export const atLimit = (m: string) => limitUntil(m, Date.now()) !== undefined
 
 /** The agent did not work, because its model has nothing left. */
-export const limitHit = (l: t3.Look) => (l.state === "failed" && LIMIT.test(`${l.why ?? ""} ${l.text}`)) || (l.state === "done" && l.text.length < 600 && LIMIT.test(l.text) && !t3.answer(l.text))
+export const limitHit = (l: t3.Look) => (l.state === "failed" && LIMIT.test(`${l.diagnostic ?? ""} ${l.why ?? ""} ${l.text}`)) || (l.state === "done" && l.text.length < 600 && LIMIT.test(l.text) && !t3.answer(l.text))
 
 const UNITS: Record<string, number> = { d: DAY, h: 60 * MIN, m: MIN, s: 1000 }
 
