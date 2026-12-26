@@ -3,7 +3,6 @@ import * as elasticMod from "../../src/elastic.ts"
 import * as quests from "../../src/quests.ts"
 import * as provingMod from "../../src/proving.ts"
 import * as needsMod from "../../src/needs.ts"
-import * as waitsMod from "../../src/waits.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
@@ -13,6 +12,10 @@ export default async (t: Trial) => {
   const { syncServerLoads, defaultModels } = t.rig
 
   await scenario("silent wait: renting not allowed (money limit and renting off) and owner waits through pickServer", async c => {
+    const barred = quests.gitWait("This project allows no server that is on.")
+    need(barred.cause === "owner" && barred.owner === true,
+      `No allowed server must require the owner, got ${JSON.stringify(barred)}`)
+    const waitsMod = await import("../../src/waits.ts")
     // Large delayMs proves owner-action waits are told AT ONCE, not after 10 minutes.
     waitsMod.waitTiming.delayMs = 60_000
 

@@ -2,12 +2,9 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import * as store from "../../src/store.ts"
-import * as askMod from "../../src/ask.ts"
 import * as quests from "../../src/quests.ts"
 import * as t3 from "../../src/t3.ts"
 import * as needsMod from "../../src/needs.ts"
-import * as decideMod from "../../src/decide.ts"
-import * as waitsMod from "../../src/waits.ts"
 import type { Quest, Task } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
@@ -17,7 +14,15 @@ export default async (t: Trial) => {
   const { scenario, json, byRole, passCheck, gitCmd } = t
   const { root, syncServerLoads } = t.rig
 
+  // Exercise the engine shared with the old revision before loading the newer wait and question helpers.
+  async function loadWaits() {
+    const offline = quests.gitWait("No own server that this workspace may use answers.")
+    need(offline.cause === "room", `Offline servers must count as a room wait, got ${JSON.stringify(offline)}`)
+    return import("../../src/waits.ts")
+  }
+
   await scenario("silent wait: servers away and back before time (none), after time (one), and restart in between (still one)", async c => {
+    const waitsMod = await loadWaits()
     waitsMod.waitTiming.delayMs = 800
     const p = c.project({ push: "alone" })
     c.agent(byRole({
@@ -110,6 +115,7 @@ process.exit(0)
   })
 
   await scenario("silent wait: the same wait twice makes two messages, and Git away makes one", async c => {
+    const waitsMod = await loadWaits()
     waitsMod.waitTiming.delayMs = 300
 
     // Part A: same server outage twice (with no "resumed" event in between) -> 2 distinct messages.
@@ -196,6 +202,7 @@ process.exit(0)
   })
 
   await scenario("silent wait: behind a quest ready to push names it and offers This one first", async c => {
+    const waitsMod = await loadWaits()
     waitsMod.waitTiming.delayMs = 300
     const p = c.project({ push: "ask" })
     c.agent(byRole({
@@ -240,6 +247,7 @@ process.exit(0)
   })
 
   await scenario("silent wait: workspace waits and open questions route to the God conversation once", async c => {
+    const waitsMod = await loadWaits()
     waitsMod.waitTiming.delayMs = 300
     const owner = c.store.save("user", { id: "u-arch-room", name: "Alex", email: "alex@test.invalid", role: "owner", at: Date.now() })
     const p = c.project({ push: "alone" })
@@ -289,6 +297,8 @@ process.exit(0)
     need(posted && posted.project === p.id, `Expected ask message in workspace God conversation, got ${JSON.stringify(posted)}`)
     need(c.store.all("message").filter(m => m.question === question.id).length === 1,
       "Question message must exist only once.")
+    const askMod = await import("../../src/ask.ts")
+    const decideMod = await import("../../src/decide.ts")
     need(askMod.openQuestions(p.id).some(x => x.question.id === question.id),
       "openQuestions(project) must include open question.")
     need(!!decideMod.findQuestion(p, `q${q2.n}-1`),
@@ -301,6 +311,7 @@ process.exit(0)
   })
 
   await scenario("silent wait: three quests waiting for the same server make one message, and open question is no silent wait", async c => {
+    const waitsMod = await loadWaits()
     waitsMod.waitTiming.delayMs = 350
     const p1 = c.project({ push: "alone" })
     const p2 = c.project({ push: "alone" })
@@ -379,11 +390,13 @@ process.exit(0)
       "Open question quest must never emit a silent-wait message.")
     rig.offlineServers = false
     syncServerLoads()
+    const askMod = await import("../../src/ask.ts")
     askMod.answerQuestion(qAsk.id, qAskOpen.questions![0]!.id, "Yes", "owner")
     await c.waitFor(qAsk.id, x => x.state === "delivered", 60_000)
   })
 
   await scenario("silent wait: step errors over a restart end in stuck with a message (quest, task, and finish)", async c => {
+    const waitsMod = await loadWaits()
     waitsMod.waitTiming.retryBaseMs = 40
     waitsMod.waitTiming.retryCapMs = 200
     waitsMod.waitTiming.stepTries = 6
