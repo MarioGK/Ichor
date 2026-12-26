@@ -14,6 +14,7 @@ process.env.ICHOR_HOME = join(root, "home")
 process.env.ICHOR_DEV = "1"
 mkdirSync(tree)
 cpSync(join(repo, "src"), join(tree, "src"), { recursive: true })
+cpSync(join(repo, "deploy/rent/Dockerfile"), join(tree, "deploy/rent/Dockerfile"))
 symlinkSync(join(repo, "node_modules"), join(tree, "node_modules"))
 renameSync(join(tree, "src/t3.ts"), join(tree, "src/t3-real.ts"))
 writeFileSync(join(tree, "src/t3.ts"), FAKE)

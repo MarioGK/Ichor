@@ -828,6 +828,15 @@ try {
     const as = (user: string, path: string, init: RequestInit = {}) =>
       fetch(baseUrl + path, { redirect: "manual", ...init, headers: { cookie: `ichor=${user}`, origin: baseUrl, ...init.headers } })
 
+    // Files picked in the composer use /media/up. Their transcript must also reach Media.words.
+    const picked = makeToneWav(0.5, 0.3)
+    const uploaded = await as("mem", `/media/up?done=1&project=harbor&name=picked.wav&size=${picked.length}`, {
+      method: "POST", headers: { "content-type": "audio/wav" }, body: picked as BodyInit,
+    })
+    const pickedDoc = await uploaded.json() as { words?: string; text?: string; peaks?: number[] }
+    need(uploaded.ok && pickedDoc.words === "Heard picked.wav" && pickedDoc.text === pickedDoc.words && pickedDoc.peaks?.length === 64,
+      `Picked audio missing words or peaks: ${JSON.stringify(pickedDoc)}`)
+
     // 7a. POST /media with checked seconds & peaks (non-WAV audio) + voice=done
     const fakeMp3 = new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x00, 0, 0, 0, 0])
     const upMp3 = await as("mem", `/media?name=memo.mp3&project=harbor&voice=done&seconds=12.4&peaks=5,50,100,25`, {

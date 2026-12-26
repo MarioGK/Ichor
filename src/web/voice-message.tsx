@@ -115,8 +115,7 @@ export function stopAllPlayers(exceptId?: string): void {
 export function normalizePeaks(peaks: readonly number[] | undefined): number[] | undefined {
   if (!Array.isArray(peaks) || peaks.length === 0) return undefined
   const out: number[] = []
-  const len = Math.min(PEAKS_COUNT, peaks.length)
-  for (let i = 0; i < len; i++) {
+  for (let i = 0; i < peaks.length && out.length < PEAKS_COUNT; i++) {
     const n = peaks[i]
     if (typeof n !== "number" || !Number.isFinite(n)) continue
     out.push(Math.max(0, Math.min(100, Math.round(n))))

@@ -399,6 +399,7 @@ export function startAttach(args: RunAttachArgs): () => void {
           type: media.type,
           size: media.size,
           kind: finalKind,
+          ...(finalKind === "sound" && { seconds: media.seconds, peaks: media.peaks }),
           odd: finalOdd,
           macros: finalMacros,
           part: 1,

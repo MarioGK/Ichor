@@ -5,7 +5,7 @@ import { running } from "../runs.ts"
 import type { Project, RentImage, Server, Settings } from "../../types.ts"
 import { change, useAllTasks, useLive, type Answer } from "../live.ts"
 import { Button } from "../game/kit.tsx"
-import { money, span, useNow } from "../ui.tsx"
+import { Icon, money, span, useNow } from "../ui.tsx"
 import { Choice, Num, Own } from "./row.tsx"
 import type { Named } from "./tab.ts"
 
@@ -19,7 +19,7 @@ export function Tools({ image, s }: { image?: RentImage; s: Named }) {
       : <p>{image?.building ? "The first image is being built. Until then a new machine fetches its tools at the start." : "There is no image yet. A new machine fetches its tools at the start."}</p>}
     {image?.use && image.building && <p className="dim">A newer one is being built. It is used when it has passed its test.</p>}
     {image?.bad && <p className="st-note">{image.use ? "The newest image is not used, the last good one is. " : ""}{image.bad.why}</p>}
-    {tools.length > 0 && <details className="st-fold"><summary>Show each tool</summary><ul className="st-tools">{tools.map(t => <li key={t.name} data-bad={t.why ? "" : undefined}><b>{t.name}</b><span>{t.version ?? ""}</span><small>{t.why ?? "works"}</small></li>)}</ul></details>}
+    {tools.length > 0 && <details className="st-fold"><summary><Icon name="down" size={16} />Show each tool</summary><ul className="st-tools">{tools.map(t => <li key={t.name} data-bad={t.why ? "" : undefined}><b>{t.name}</b><span>{t.version ?? ""}</span><small>{t.why ?? "works"}</small></li>)}</ul></details>}
   </Own>
 }
 /** Small amounts need a third digit: a small machine costs $0.014 an hour. */

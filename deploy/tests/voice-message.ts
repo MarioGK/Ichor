@@ -42,12 +42,25 @@ import {
   VoicePlayer,
   wordsState,
 } from "../../src/web/voice-message.tsx"
+import { serializeTrayFiles } from "../../src/web/chip.tsx"
 import { decodeWav, encodeWav, SAMPLE_RATE } from "../../src/web/voice/wav.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
+}
+
+// IndexedDB already restores an unfinished take. A second placeholder would block sending after reload.
+{
+  const take = { key: "take", name: "voice.wav", type: "audio/wav", size: 2000, part: 0, ready: false, takeId: "one" }
+  const saved = serializeTrayFiles([
+    { ...take, voicePending: true },
+    { ...take, key: "ordinary", takeId: undefined },
+    { ...take, key: "uploaded", ready: true, id: "stored", seconds: 1, peaks: [13, 44] },
+  ])
+  need(saved.length === 2 && saved[0]?.pending === true && saved[1]?.id === "stored" && saved[1]?.seconds === 1,
+    `Reload must restore one copy per attachment: ${JSON.stringify(saved)}`)
 }
 
 function makeTone(seconds: number, amp = 0.5, freq = 220): Float32Array {

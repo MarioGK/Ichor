@@ -4,6 +4,7 @@
  * Example for future fields (such as src/web/question.tsx or an inbox reply):
  *   <Dictation field={`question ${q.id}`} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={ref} onSend={send} />
  */
+import { reducedMotion } from "./effects/prefs.ts"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
 import { isOwner } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
@@ -394,7 +395,7 @@ function VoiceWave({ active }: { active: boolean }) {
     const ctx = canvas.getContext("2d")
     if (!ctx) return
 
-    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    const reduced = reducedMotion()
     const bars = 28
     const samples = new Float32Array(bars)
     let latest = 0

@@ -4,6 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import type { Habit, Message, Project, Routine, Schedule, ScheduleId, ScheduleOwn, Server } from "../types.ts"
+import { threadText } from "../schedule-words.ts"
 import { ALL_DAYS, normalizeWhen, sayWhen } from "../when.ts"
 import { feel } from "./effects/feel.ts"
 import { ArtIcon } from "./game/world.tsx"
@@ -60,18 +61,6 @@ function lowerLead(why: string): string {
   if (!s) return ""
   if (/^(Quest|Another|A |No )/.test(s)) return s[0]!.toLowerCase() + s.slice(1)
   return s
-}
-
-// Schedules keep the original errors. The owner view already rewrites routine reasons.
-function threadText(text: string): string {
-  const unreadable = "Could not read the project list."
-  return text
-    .replace(/(?:T3 Code|the server) database was not found\./g, "Could not find the project list.")
-    .replace(/Unexpected project list (?:from T3 Code|on the server) database\./g, "The project list has an unexpected format.")
-    .replace(/Neither python3, sqlite3 nor node could read the (?:T3 Code|the server) database\./g, unreadable)
-    .replace(/Could not read project list (?:from T3 Code|on the server) database\./g, unreadable)
-    .replace(/Could not read (?:T3 Code|the server) database\./g, unreadable)
-    .replace(/(?:T3 Code|the server) database cannot be read\./g, unreadable)
 }
 
 function canTakeBack(r: Routine): boolean {

@@ -254,6 +254,8 @@ async function launchChrome(chromeBin: string, wavPath: string, userDataDir: str
   await cdp.send("Page.enable")
   await cdp.send("Runtime.enable")
   await cdp.send("Network.enable")
+  const scheme = process.argv.includes("--light") ? "light" : "dark"
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] })
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
     source: `(() => {
       window.__cspErrors = [];

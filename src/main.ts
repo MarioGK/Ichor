@@ -382,7 +382,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const voiceMode = q.get("voice")
     const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...audioMeta, voiceDone: voiceMode === "done" })
     if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
-    return voice.recorded(file, me, project, voiceMode)
+    return Response.json(await voice.recorded(file, me, project, voiceMode))
   }
   if (first === "media" && rest && more === "words" && extra === undefined && r.method === "POST") {
     return voice.mediaWordsPiece(r, url, rest, ours(r), seconds => s.timeout(r, seconds))

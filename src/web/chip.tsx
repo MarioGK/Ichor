@@ -149,7 +149,8 @@ export function serializeTrayFiles(files: AttachFile[]): Array<Record<string, un
         ...audioFields(f),
         ...(f.quiet ? { quiet: f.quiet } : {}),
       })
-    } else if (!f.ready && !f.error && !f.packing) {
+    } else if (!f.ready && !f.error && !f.packing && !f.takeId) {
+      // IndexedDB restores recordings by take ID. Only other files need a placeholder.
       out.push({
         key: f.key,
         name: f.name,

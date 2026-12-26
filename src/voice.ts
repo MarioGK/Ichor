@@ -548,12 +548,12 @@ export async function mediaWordsPiece(
 }
 
 /** A recording that was sent as a file: `later` means that the page asks for its text when it can be had. */
-export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<Response> {
-  if (mode === "done") return Response.json(file)
-  if (mode === "later") { scheduleLateVoice(file, { me, project }); return Response.json(file) }
+export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<Media & { text?: string }> {
+  if (mode === "done") return file
+  if (mode === "later") { scheduleLateVoice(file, { me, project }); return file }
   // Non-WAV audio files over 25 MB are transcribed via browser-made WAV pieces at POST /media/<id>/words.
   if (file.size > PROXY_MAX_BYTES && file.type !== "audio/wav") {
-    return Response.json(file)
+    return file
   }
   // Mark hearing while transcribing so starting()/agent() can wait if needed and restarts pick it up.
   activeForeground.add(file.id)
@@ -568,16 +568,16 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
       ...(cleanWords ? { words: cleanWords } : {}),
       hearing: undefined,
     }) as Media
-    return Response.json({ ...saved, text: cleanWords || undefined })
+    return { ...saved, text: cleanWords || undefined }
   } catch (e) {
     if (e instanceof VoiceRetryError) {
       scheduleLateVoice(get("media", file.id) ?? file, { me, project })
-      return Response.json(file)
+      return file
     }
     const latest = get("media", file.id)
     if (latest && latest.hearing !== undefined) save("media", { ...latest, hearing: undefined })
     console.error("Voice:", e instanceof Error ? e.message : e)
-    return Response.json(file)
+    return file
   } finally {
     activeForeground.delete(file.id)
   }

@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -663,8 +664,7 @@ try {
     },
   })
   const oauthUrl = `http://127.0.0.1:${fakeOAuth.port}`
-  const appHome = `${root}/app-home`
-  mkdirSync(appHome, { recursive: true })
+  const appHome = mkdtempSync(`${tmpdir()}/ichor-catalog-app-`)
   const port = freePort()
   const appUrl = `http://127.0.0.1:${port}`
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
@@ -675,6 +675,7 @@ try {
       PATH: process.env.PATH!,
       HOME: root,
       ICHOR_HOME: appHome,
+      ICHOR_NAME: "catalog-host", // beta is a worker in this fixture.
       ICHOR_PORT: `${port}`,
       ICHOR_HOST: "127.0.0.1",
       ICHOR_ORIGIN: appUrl,
@@ -693,7 +694,8 @@ try {
   try {
     for (let i = 0; ; i++) {
       if (await fetch(`${appUrl}/health`).then(r => r.ok, () => false)) break
-      need(i < 600 && app.exitCode === null, "Ichor app did not start.")
+      if (app.exitCode !== null) throw new Error(`Ichor exited ${app.exitCode}: ${await appErrP}`)
+      need(i < 600, "Ichor app did not start.")
       await Bun.sleep(25)
     }
 
@@ -711,7 +713,17 @@ try {
     // Open owner WebSocket, register alpha & beta servers, invite a guest.
     const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { cookie: ownerCookie, origin: appUrl } } as never)
     const told: any[] = []
-    ws.onmessage = e => told.push(JSON.parse(String(e.data)))
+    const docs = new Map<string, Record<string, unknown>>()
+    ws.onmessage = e => {
+      const m = JSON.parse(String(e.data))
+      const key = m.kind + " " + (m.doc?.id ?? m.id)
+      if (m.set && m.id) {
+        m.doc = { ...docs.get(key), ...m.set }
+        for (const field of m.drop ?? []) delete m.doc[field]
+      }
+      if (m.doc) docs.set(key, m.doc)
+      told.push(m)
+    }
     const until = async <T>(what: string, fn: (m: any) => T): Promise<NonNullable<T>> => {
       for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(10)) {
         for (const m of told) { const hit = fn(m); if (hit) return hit as NonNullable<T> }
@@ -804,6 +816,7 @@ try {
         PATH: process.env.PATH!,
         HOME: root,
         ICHOR_HOME: appHome,
+        ICHOR_NAME: "catalog-host", // beta is a worker in this fixture.
         ICHOR_PORT: `${port}`,
         ICHOR_HOST: "127.0.0.1",
         ICHOR_ORIGIN: appUrl,
@@ -858,6 +871,7 @@ try {
   } finally {
     if (app.exitCode === null) app.kill("SIGKILL")
     fakeOAuth.stop(true)
+    rmSync(appHome, { recursive: true, force: true })
   }
 
   origLog("catalog tests passed")

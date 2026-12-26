@@ -13,11 +13,8 @@ export type Need = {
   key: string
   kind: NeedKind
   at: number
-  project?: string
-  quest?: string
-  message?: string
-  title: string
-  body: string
+  project?: string; quest?: string; message?: string
+  title: string; body: string
   url: string
   answers: NeedAnswer[]
 }
@@ -110,6 +107,11 @@ export const RULE = {
     told: { yes: false, why: "Cross-workspace delivery notice; stands in chat." },
     waits: { yes: true, why: "Needs the owner when saved with asks:true and about for an owner-blocked note; otherwise waits on its own." },
     missed: { yes: false, why: "Chat notice for a failed note; the failed note itself creates the unread need." },
+    "schedule-bad": { yes: false, why: "An invalid schedule change is explained in chat." },
+    "schedule-when": { yes: false, why: "An invalid time is explained in chat." },
+    "schedule-err": { yes: false, why: "A failed schedule change is reported in chat." },
+    "schedule-run": { yes: false, why: "A failed scheduled run is reported in chat." },
+    "takeback-no": { yes: false, why: "A failed rollback is reported on the quest." },
     "habit-bad": { yes: false, why: "Routine schedule notice; stands in chat." },
     "habit-often": { yes: false, why: "Routine frequency notice; stands in chat." },
     "habit-limit": { yes: false, why: "Routine count limit notice; stands in chat." },
@@ -125,9 +127,7 @@ export const RULE = {
   } satisfies Record<string, RuleEntry>,
 } as const
 
-const TITLE_MAX = 90
-const BODY_MAX = 300
-const ANSWER_MAX = 30
+const TITLE_MAX = 90, BODY_MAX = 300, ANSWER_MAX = 30
 
 const NOTICE_PREFIXES = Object.keys(RULE.notice).sort((a, b) => b.length - a.length) as (keyof typeof RULE.notice)[]
 

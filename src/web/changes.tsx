@@ -6,6 +6,7 @@
  *
  * Styles live in src/web/changes.css (linked from index.html like src/web/history.css).
  */
+import { reducedMotion } from "./effects/prefs.ts"
 import {
   useCallback,
   useEffect,
@@ -525,11 +526,6 @@ function savePrefs(prefs: ChangesPrefs) {
   } catch {}
 }
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined") return false
-  return !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-}
-
 function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
   let cur: HTMLElement | null = el?.parentElement ?? null
   while (cur && cur !== document.documentElement && cur !== document.body) {
@@ -931,7 +927,7 @@ export function ChangesView({
     const raf = requestAnimationFrame(() => {
       const el = fileElMapRef.current.get(p)
       if (el) {
-        el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+        el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
       }
     })
     return () => cancelAnimationFrame(raf)
@@ -1362,7 +1358,7 @@ export function ChangesView({
       if (el) {
         const rect = el.getBoundingClientRect()
         if (rect.bottom < 0 || rect.top > window.innerHeight) {
-          el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+          el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
         }
       }
     })
@@ -1435,7 +1431,7 @@ export function ChangesView({
     requestAnimationFrame(() => {
       const el = fileElMapRef.current.get(file.path)
       if (el) {
-        el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+        el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
       }
     })
   }, [onPlace, view, fetchFilePart, isWideTree])
@@ -1687,7 +1683,7 @@ export function ChangesView({
           if (el) {
             const rect = el.getBoundingClientRect()
             if (rect.bottom < 0 || rect.top > window.innerHeight) {
-              el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+              el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
             }
           }
         })
@@ -1695,7 +1691,7 @@ export function ChangesView({
         setGoneCite(req.cite)
         requestAnimationFrame(() => {
           const el = rootRef.current
-          if (el) el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+          if (el) el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
         })
       }
 

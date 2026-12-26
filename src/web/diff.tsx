@@ -2,6 +2,7 @@
  * Lazy-loaded diff components backed by @pierre/diffs (no editing, no WebAssembly, no external fetches).
  * Import this module only through ./diff-lazy.tsx so the first page stays light.
  */
+import { reducedMotion } from "./effects/prefs.ts"
 import {
   i18n,
   parsePatchFiles,
@@ -645,7 +646,7 @@ function DiffFileInner({
     let cancelled = false
     let raf1 = 0
     let raf2 = 0
-    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    const reduce = reducedMotion()
     const behavior: ScrollBehavior = reduce ? "auto" : "smooth"
 
     const tryDirect = (b: ScrollBehavior) => {

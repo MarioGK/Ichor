@@ -1,5 +1,6 @@
 /** Cited passages: sources (`data-cite`), page-wide selection listener, chips with comments, sent cite cards, and `openCite`.
  *  Kept free of chat internals so other pages (quest pages, findings, tasks, changes) reuse the same parts directly. */
+import { reducedMotion } from "./effects/prefs.ts"
 import { where } from "./where.ts"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { cut, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
@@ -1769,7 +1770,7 @@ export function highlightPassageInElement(
   if (!ranges.length) return false
 
   const anchorEl = ranges[0]!.startContainer.parentElement ?? container
-  const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  const reduced = reducedMotion()
   anchorEl.scrollIntoView({ block: "center", behavior: reduced ? "instant" : "auto" })
 
   const cssHighlights = typeof CSS !== "undefined" ? (CSS as unknown as { highlights?: Map<string, unknown> }).highlights : undefined
