@@ -6,7 +6,7 @@ import { HOUR, replacedWhy } from "../clock.ts"
 import { saidSoFar } from "../said-so-far.ts"
 import { git } from "../git.ts"
 import { brief, heroFor, known, overlap, setField, speak, tavernFor } from "../leaders.ts"
-import { allow, limitHit } from "../models.ts"
+import { limitHit } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { planProofProblems } from "../proving.ts"
 import { cutScope, keepProblem, scopeChange } from "../proof-scope.ts"
@@ -24,7 +24,7 @@ import { writeQuest, move, stepEvent, alreadyTaken, closeWait, planned, withThre
 import { short, plainLine } from "./say.ts"
 import { tellChat } from "../waits.ts"
 import { readSigil, type Plan, planLimits, readTasks } from "./plan.ts"
-import { sending, pauseTiming, looks, runSince, tellRun, settle, halt, over, agent, unusable } from "./threads.ts"
+import { sending, pauseTiming, looks, limitReason, runSince, tellRun, settle, halt, over, agent, unusable } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
 import { attend, keepSlot, handleToolAsk, handleShorterAsking } from "./turn.ts"
 import { restOf, campaignSiblings, applySplit, readCut, applyCut } from "./cut.ts"
@@ -106,7 +106,7 @@ fi`
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
     const leaderRun = hear(r, had)
-    if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, starts, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
+    if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, starts, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model, why: limitReason(p, now, "leader", r.model) })) return halt(r)
     const afterStart = fresh(q)
     if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)
     return
@@ -275,13 +275,15 @@ fi`
   const all_ = [...(keepBranch ? doneTasks : []), ...tasks]
   const reviewOnly = reviewDecision(now, all_) ?? false
   // Several looked side by side: one more reads all of it and gives one answer.
-  if (reviewOnly && all_.filter(t => !all_.some(o => o.after.includes(t.n))).length > 1)
-    tasks.push({
+  if (reviewOnly && all_.filter(t => !all_.some(o => o.after.includes(t.n))).length > 1) {
+    const join = {
       n: Math.max(highestTask(now, existing), ...tasks.map(t => t.n)) + 1,
-      title: "Join the answers", role: "scout", after: all_.map(t => t.n), files: [], held: undefined,
+      title: "Join the answers", role: "scout" as const, after: all_.map(t => t.n), files: [], held: undefined,
       brief: "Join the reports of the earlier tasks into one short answer. Say where they disagree, and merge suggestions that are the same. Look again only where they disagree.",
       done_means: "One answer covers every report.",
-    })
+    }
+    tasks.push(join)
+  }
   let latest = now
   if (!now.absentAsked) {
     const paths = reviewOnly ? [] : planPaths(tasks)
@@ -313,7 +315,6 @@ fi`
     remove("task", t.id)
   }
   for (const t of tasks) save("task", { id: `${q.id}-${t.n}`, quest: q.id, ...t, files: t.files.length ? t.files : undefined, state: "waiting", tries: 0 })
-  const judge = allow(p, "judge", a.judge)
   const gets = plainLine(a.gets)
   const sigil = readSigil(a.sigil)
   const plan: NonNullable<Quest["plan"]> = {
@@ -324,7 +325,6 @@ fi`
     risks: texts(a.risks, 8, 300),
     assumed: texts(a.assumed, FINDINGS_MAX, FINDING_MAX),
     hard: Math.min(5, Math.max(1, Math.round(Number(a.hard)) || 1)),
-    ...(judge && { judge }),
   }
   const ask = a.ask === true
   // Scouts change nothing, so their files hold up nobody.

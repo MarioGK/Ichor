@@ -3,6 +3,8 @@ import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
+import { disabledForProject, LIMIT } from "./models.ts"
+export { disabledForProject } from "./models.ts"
 import { pickLevel, splitModel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
@@ -37,6 +39,21 @@ const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connecti
 const said = (r: Ran) => `${r.err}\n${r.out}`.trim()
 const short = (r: Ran) => (r.err || r.out).trim().slice(0, 300) || "no word from it"
 
+function serverModel(s: Server, model: string) {
+  return (s.rented || s.proxied ? rentedName(model)?.model : undefined) ?? model
+}
+
+// Keep the CLI verdict when truncation or a server alias would change it.
+function cliError(r: Ran, actual: string, selected: string) {
+  const raw = (r.err || r.out).trim()
+  const display = short(r)
+  if (disabledForProject.test(raw) && !disabledForProject.test(display)) return raw.slice(0, 300)
+  if (actual === selected && raw.length <= 300) return display
+  const limited = LIMIT.test(raw, actual)
+  if (limited === LIMIT.test(display, selected)) return display
+  return limited ? `${splitModel(selected).provider} usage limit reached` : `CLI error: ${display.slice(0, 289)}`
+}
+
 /** `claudeAgent/claude-opus-5-6:high` */
 export function model(text: string) {
   const [path = "", effort] = text.split(":")
@@ -63,8 +80,9 @@ export const titles = {
 export const THERE = `*ProjectAlreadyExists*|*"project already exists"*`
 
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
-export async function ready(s: Server, p: Project) {
+export async function ready(s: Server, p: Project, register = false) {
   const key = `${s.id} ${p.id}`
+  if (register) known.delete(key)
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
     [ -d "$d/.git" ] || git clone -q "$URL" "$d" 9>&-
@@ -142,7 +160,6 @@ async function titled(s: Server, p: Project, name: string): Promise<Listed[] | u
 const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
 const MULTI_QUESTION_REFUSAL_RE = /\bwaiting on (\d+) questions?\b/i
 const SINGLE_QUESTION_REFUSAL_RE = /\bwaiting on a question\b/i
-const LIMIT_DIAG_RE = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
 
 export type GoneKind = "agent" | "server"
 export type RefusalKind = "approval" | "questions"
@@ -944,7 +961,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
-      return { err: short(r), retryable: passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
+      return { err: cliError(r, there, x.model), retryable: !disabledForProject.test(said(r)) && passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
     }
 
     const hasSound = !!x.sound?.attachments.length
@@ -995,6 +1012,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             // Confirm the message did NOT arrive before ever falling back to words.
             const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
             if (after) return finish(made(after.thread, after.link))
+            if (disabledForProject.test(why)) break
             if (after === null) {
               const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
               x.sound!.onFallback?.("Could not send sound; sent words instead")
@@ -1142,7 +1160,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
       const raw = said(x)
       const typed = classifySendError(raw, r.server)
       if (typed) throw typed
-      diag = short(x)
+      diag = cliError(x, serverModel(s, r.model), r.model)
       if (!passing.test(raw)) break
     } else {
       const raw = said(d)
@@ -1156,6 +1174,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
 }
 
 export type Look = {
+  providerLimited?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
   text: string
   link: string
@@ -1285,12 +1304,13 @@ async function reallyLook(r: Run): Promise<Look> {
       return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }
     }
     const diag = rawErr ? rawErr.slice(0, 300) : undefined
-    const why = rawErr && LIMIT_DIAG_RE.test(rawErr)
+    const providerLimited = LIMIT.test(rawErr, serverModel(s, r.model))
+    const why = providerLimited
       ? "The model reached its limit."
       : rawErr
         ? "The agent failed."
         : `The agent ended with "${status}".`
-    return { state: "failed", text, link, runCount, updatedAt, why, ...(diag && { diagnostic: diag }) }
+    return { state: "failed", text, link, runCount, updatedAt, providerLimited, why, ...(diag && { diagnostic: diag }) }
   }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }

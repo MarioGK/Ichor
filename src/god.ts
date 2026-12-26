@@ -17,7 +17,7 @@ import { canCopyQuest, memberCite, onlyOf, ownerOnlyMessage, publicQuest, replyT
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
-import { allowedFor, godModelLine, limitHit, limitSaid, noServer, pick, spent } from "./models.ts"
+import { allowedFor, godModelLine, LIMIT, limitHit, limitSaid, noServer, pick, spent } from "./models.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
@@ -1367,7 +1367,7 @@ async function starting(p: Kept, snapshot: Project) {
   } catch (e) {
     if (changed() || project(p.id)?.archived) return
     failedStarts.set(snapshot, { first, queued: open, carried: allNotes })
-    if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model, e instanceof Error ? e.message : "")
+    if (e instanceof Error && LIMIT.test(e.message, chosen.model)) spent(chosen.model, e.message)
     throw e
   }
 }
@@ -1917,7 +1917,7 @@ async function reading(p: Kept) {
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
-  if (limitHit(l)) {
+  if (limitHit(l, run.model)) {
     const lm = limitModelOf(run)
     spent(lm, limitSaid(l))
     noteGodEnd(now.id, run.started, "failed", `The model ${lm} has reached its limit.`)

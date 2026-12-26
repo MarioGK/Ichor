@@ -20,7 +20,7 @@ await scenario("limit hit parks worktree automatically and continues on fallback
     builder: [
       t => {
         t.write("lim.txt", "before-limit\n")
-        return { text: "usage limit reached (429)", status: "failed" }
+        return { text: "", error: "Claude usage limit reached (429)", status: "failed" }
       },
       t => {
         secondModel = t.model

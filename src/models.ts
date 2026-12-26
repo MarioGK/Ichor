@@ -1,16 +1,82 @@
 /** Which model a tier uses, what the Leader may name, and which models have reached their limit. */
 import { FLASH_ANGEL } from "./model-sets.ts"
 import { modelList } from "./catalog.ts"
-import { splitModel } from "./model-list.ts"
+import { makerOf, splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
 import { get, listen, save } from "./store.ts"
-import * as t3 from "./t3.ts"
+import type * as t3 from "./t3.ts"
 import type { Project, Quest, Settings, Tier, WaitCause } from "./types.ts"
 
 const MIN = 60_000, DAY = 86_400_000
 /** Without a word about when it ends: soon at first, then less often. */
 const GUESSES = [5 * MIN, 10 * MIN, 20 * MIN, 30 * MIN]
-export const LIMIT = /(usage|rate|session|weekly|daily|spending)[ _-]?limit|limit (was )?(reached|exceeded)|hit (your|the) .{0,20}limit|quota|too many requests|\b429\b|insufficient (credits?|balance|funds|quota)|credit balance|out of (credits|quota)|overloaded/i
+export type ModelFailure = "limit" | "capacity" | "disabled" | "other"
+export const disabledForProject = /provider instance ["'][^"']+["'] is disabled for project\b/i
+// T3 can report errors from any tool the agent used. A rate limit only
+// belongs to the model when the provider identifies itself or the whole
+// error is a known model quota response. Never search the surrounding log.
+const modelProvider = /^(?:OpenAI|Codex|Anthropic|Claude(?:Agent)?|Antigravity|Gemini|Google|DeepSeek|OpenCode)$/i
+const capacity = /^(?:(?:HTTP )?429\b|(?:rate|usage|session|weekly|daily|spending)[ _-]limit[ _-](?:reached|exceeded|exhausted|error)|insufficient[ _-](?:credits?|balance|funds|quota)|quota (?:reached|exceeded|exhausted)|credit balance is too low)\b/i
+const overload = /\b(?:overloaded(?:_error)?|temporarily unavailable|service unavailable|at capacity|no capacity(?: available)?|server is busy|capacity exceeded)\b|\b(?:http|status(?:\s+code)?)\s*(?:503|529)\b/i
+const overloadStatus = /^(?:503|529)$/i
+
+function providerMatches(source: unknown, model?: string): boolean {
+  if (typeof source !== "string" || !modelProvider.test(source)) return false
+  if (model === undefined) return true
+  const { provider, id } = splitModel(model)
+  const family = (name: string) => name.toLowerCase().replace(/^codex$/, "openai")
+    .replace(/^claude(agent)?$/, "anthropic").replace(/^gemini$/, "google")
+  return family(source) === family(provider) || family(source) === family(makerOf(provider, id))
+}
+
+const usage = /^You hit your usage limit\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i
+const codexUsage = /^You['’]ve hit your usage limit\.?(?: Resets in (?:\d+[dhms])+\.?| (?:Upgrade to |To get more usage, |Try again (?:at|in) |Visit https:\/\/chatgpt\.com\/codex\/settings\/usage).+)?$/i
+
+function usageLimit(detail: string, model?: string) {
+  return usage.test(detail) || (providerMatches("Codex", model) && codexUsage.test(detail))
+}
+
+/** Classify a model error so capacity hiccups and disabled projects never record persistent limits. */
+export function modelFailure(raw: string, model?: string): ModelFailure {
+  // The two wrappers come from t3.start and t3.send.
+  let detail = raw.trim().replace(/^The server \S+ (?:started nothing|did not take the message):\s*/, "")
+  if (disabledForProject.test(detail)) return "disabled"
+  if (detail.startsWith('"') || detail.startsWith("{")) {
+    let error: unknown
+    try { error = JSON.parse(detail) } catch { return "other" }
+    if (typeof error === "string") {
+      detail = error
+      if (disabledForProject.test(detail)) return "disabled"
+    } else if (error && typeof error === "object") {
+      const { providerInstanceId, provider: name, code, type, message, status } = error as Record<string, unknown>
+      if (typeof message === "string" && disabledForProject.test(message)) return "disabled"
+      const values = [code, type, status, message]
+      const providerOk = providerMatches(providerInstanceId ?? name, model)
+        && (providerInstanceId == null || name == null || providerMatches(name, model))
+      if (providerOk) {
+        if (typeof message === "string" && usageLimit(message, model)) return "limit"
+        if (values.some(value => (typeof value === "string" || typeof value === "number") && capacity.test(String(value)))) return "limit"
+      }
+      if ((providerInstanceId == null && name == null) || providerOk) {
+        if (values.some(value => (typeof value === "string" || typeof value === "number")
+          && (overload.test(String(value)) || overloadStatus.test(String(value))))) return "capacity"
+      }
+      return "other"
+    } else return "other"
+  }
+  const named = /^(\w+)(?: API| AI)?(?: returned)?[: ]+(.+)$/i.exec(detail)
+  if (named && providerMatches(named[1], model)) {
+    if (capacity.test(named[2]!) || usageLimit(named[2]!, model)) return "limit"
+    if (overload.test(named[2]!) || overloadStatus.test(named[2]!)) return "capacity"
+  }
+  if (usageLimit(detail, model)) return "limit"
+  if (providerMatches("Antigravity", model) && /^You have reached your Antigravity quota for this period\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)) return "limit"
+  if (overload.test(detail)) return "capacity"
+  return "other"
+}
+
+// The same evidence is required on launch, on retry and after a failed turn.
+export const LIMIT = { test: (raw: string, model?: string) => modelFailure(raw, model) === "limit" }
 
 /** Internal diagnostic text from a look result, keeping raw provider limit/reset details off owner-facing `why`. */
 export const limitSaid = (l: t3.Look) => `${l.diagnostic ?? ""} ${l.why ?? ""} ${l.text}`
@@ -59,7 +125,17 @@ function limitUntil(m: string, now: number): number | undefined {
 export const atLimit = (m: string) => limitUntil(m, Date.now()) !== undefined
 
 /** The agent did not work, because its model has nothing left. */
-export const limitHit = (l: t3.Look) => (l.state === "failed" && LIMIT.test(`${l.diagnostic ?? ""} ${l.why ?? ""} ${l.text}`)) || (l.state === "done" && l.text.length < 600 && LIMIT.test(l.text) && !t3.answer(l.text))
+export function limitHit(l: t3.Look & { lost?: boolean }, model?: string) {
+  // text is the last assistant turn, even when T3 reports a failure without an error.
+  if (l.state === "failed") return !l.lost && (l.providerLimited ?? modelFailure(l.diagnostic ?? l.why ?? "", model) === "limit")
+  // A short unsuccessful completed response that is purely a provider limit message.
+  return l.state === "done" && l.text.length < 600 && !/[{}]/.test(l.text) && modelFailure(l.text, model) === "limit"
+}
+
+export function deepSeek(model: string) {
+  const { provider, id } = splitModel(model)
+  return makerOf(provider, id).toLowerCase() === "deepseek"
+}
 
 const UNITS: Record<string, number> = { d: DAY, h: 60 * MIN, m: MIN, s: 1000 }
 
@@ -143,7 +219,7 @@ export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; caus
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[] } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: { small?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   // A plan and a quest override may predate the owner's change. Never borrow another
@@ -153,22 +229,26 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
       ? { wait: "The Angel is waiting for DeepSeek Flash to be available again.", cause: "limit", owner: false }
       : { model: FLASH_ANGEL }
   }
-  const list = allowedFor(p, tier)
-  const first = list[0]
+  const list = allowedFor(p, tier).filter(m => !deepSeek(m))
+  const first = p.models[tier]
   const own = x.own?.[tier]?.trim() || undefined
   const want = own ?? allow(p, tier, x.wanted) ?? first
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
+  if (deepSeek(want) && !(tier === "party" && x.small === true))
+    return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek is only for small everyday quests.`, cause: "owner", owner: true }
   const until = (m: string) => limitUntil(m, now)
-  const free = (m: string) => !until(m)
+  const permitted = (m: string) => !x.skip?.has(m) && (!x.eligible || x.eligible(m))
+  const free = (m: string) => !until(m) && permitted(m)
   const avoided = new Set(x.avoid)
   // When a stand-in is needed anyway, it is rather not the one that built it.
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
   // The chosen model does the work as long as it can. The others in the list are stand-ins for its limit, and nothing else is a reason for one:
   // on 26 December the Angel of everything that Astra had built went to Opus, although the owner wanted Astra for both.
-  if (free(want)) return { model: want }
+  if (!until(want)) return { model: want }
   // The models that the owner's rules give for this kind of work, which come before the rest.
   const fit = (x.fit ?? []).filter(m => list.includes(m))
-  const chosen = allow(p, tier, x.instead?.[tier])
+  const alternate = allow(p, tier, x.instead?.[tier])
+  const chosen = alternate && list.includes(alternate) ? alternate : undefined
   // The next fitting one takes over by itself; an explicit "ask" still asks, and so does the owner's own choice.
   const byRule = p.fallback === undefined && !own && fit.length > 0 && list.some(free)
   if (p.fallback === "auto" || byRule) {
@@ -176,14 +256,21 @@ export function pick(p: Project, tier: Tier, x: { wanted?: string; own?: Partial
     const found = (own ? undefined : order.find(other)) ?? order.find(free)
     if (found) return { model: found }
     // Nobody named a second model for this tier. Rather than let all work stand still, borrow one that the workspace uses already.
-    if (!p.allowed?.[tier]?.length) {
-      const borrowed = (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).find(m => m && !list.includes(m) && free(m))
-      if (borrowed) return { model: borrowed }
+    const pool = !p.allowed?.[tier]?.length
+      ? (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).filter((m): m is string => !!m && !deepSeek(m) && !list.includes(m))
+      : []
+    const borrowed = pool.find(free)
+    if (borrowed) return { model: borrowed }
+    if ([...list, ...pool].some(m => !until(m) && !permitted(m))) {
+      return { owner: false, cause: "room", wait: `No eligible stand-in model is available for the ${tierWord(tier)} right now. Check the provider settings or server availability, or wait for the chosen model.` }
     }
     return { owner: false, cause: "limit", wait: `Every allowed model for the ${tierWord(tier)} has reached its limit. Allow another one in the settings of the workspace, or wait: I go on as soon as it is back.` }
   }
   const alt = chosen
   if (alt && free(alt)) return { model: alt }
+  if (alt && !until(alt) && !permitted(alt)) {
+    return { owner: false, cause: "room", wait: `The stand-in model ${alt} is not eligible for the ${tierWord(tier)} on the available servers.` }
+  }
   const hit = alt && !free(alt) ? alt : want
   const hitKey = modelKey(hit)
   const models = list.filter(m => modelKey(m) !== hitKey).map(m => {

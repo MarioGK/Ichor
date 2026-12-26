@@ -271,19 +271,19 @@ const okThread = (extra: Record<string, unknown> = {}) => ({
         out: {
           thread: { status: "failed", link: "t3://trial/lim", updatedAt: new Date().toISOString(), runCount: 1 },
           messages: [],
-          error: "rate limit exceeded in provider X, resets in 43m44s",
+          error: "OpenAI rate limit exceeded, resets in 43m44s",
         },
       },
     },
   })
-  const l = await t3.look(mkRun("thr-limit"))
+  const l = await t3.look({ ...mkRun("thr-limit"), model: "codex/gpt-5" })
   eq(l.state, "failed", "limit look state")
   eq(l.gone, undefined, "limit look must not set gone")
   eq(l.why, "The model reached its limit.", "limit look plain why")
   need(models.limitHit(l), "limitHit must detect limit from diagnostic")
   const reset = models.resetAt(models.limitSaid(l))
   need(reset !== undefined && reset > Date.now() + 40 * 60_000, `resetAt lost from diagnostic: ${reset}`)
-  need(!/provider X|43m44s/i.test(l.why ?? ""), `raw provider error leaked to why: ${l.why}`)
+  need(!/OpenAI|43m44s/i.test(l.why ?? ""), `raw provider error leaked to why: ${l.why}`)
 }
 
 // 8. Sound fallback uses AgentFailure on CLI failure.

@@ -117,7 +117,7 @@ export function addRepairTask(q: Kept, problems: string[], x: { title?: string; 
   if (!run) return t
   // The one who wrote it knows it best, and goes on in the same thread.
   const effRun = effectiveHeard(x.owner, over(run))
-  return save("task", { ...t, run: effRun, model: x.owner!.model, rule: x.owner!.rule, retryRun: true, together: true, why: problems.join("\n\n") } as KeptTask) as KeptTask
+  return save("task", { ...t, run: effRun, retryRun: true, together: true, why: problems.join("\n\n") } as KeptTask) as KeptTask
 }
 
 export function leftProblems(q: Kept): string[] {
