@@ -25,6 +25,8 @@ export const PLAN_TASKS_MAX = 20
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  /** A recovered release must never be reverted automatically for a later page failure. */
+  recoveredRelease?: string
   rest?: prompts.Rest
   /** Work taken back before this quest was repaired. */
   earlier?: UndoRange[]

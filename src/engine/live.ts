@@ -53,7 +53,7 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       if (!now || now.archived || !now.live) return
       const all_ = mates(now, commit)
       if (r?.hard.length) {
-        if (!manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
+        if (!manualOnly && !all_.some(o => o.recoveredRelease === commit) && trying.own(now)) return await giveBack(now, all_, r.hard)
         for (const o of all_) stuck(o, liveTry.askBack(r.hard), "live", { broke: { saw: r.hard, at: Date.now() } })
         return
       }
@@ -150,7 +150,7 @@ export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept |
   return deliver(get("project", p.id) ?? p, fresh(q) ?? q)
 }
 
-export async function going(p: Project, q: Kept) {
+export async function going(p: Project, q: Kept, run = git) {
   const proj = get("project", p.id) ?? p
   if (proj.archived) return
   if (!proj.live) return void deliver(proj, q)
@@ -181,8 +181,10 @@ export async function going(p: Project, q: Kept) {
     const want = (now.commit ?? commit).toLowerCase()
     if (/^[0-9a-f]{7,64}$/.test(running) && want.startsWith(running)) return void await afterLive(curProj, now)
     if (/^[0-9a-f]{7,64}$/.test(running) && seen !== running) {
-      const g = await git(curProj, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
-git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @not`,
+      const g = await run(curProj, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
+if git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN"; then echo @live
+elif git merge-base --is-ancestor "$c" "$COMMIT"; then echo @older
+else echo @not; fi`,
         { RUN: running, COMMIT: want })
       now = fresh(now)
       curProj = get("project", p.id) ?? curProj
@@ -190,14 +192,15 @@ git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c"
       if (!curProj.live) return void deliver(curProj, now)
       if (g.ready && g.ok) {
         if (/^@live$/m.test(g.out)) return void await afterLive(curProj, now)
-        seen = running
+        // A missing object or a stale main ref can resolve on the next fetch.
+        if (/^@older$/m.test(g.out)) seen = running
       }
     }
   }
 
   // Ichor itself could not even start with it, twice, so the version before runs on.
   const never = trying.failed(curProj, now.commit ?? commit)
-  if (never && manualOnly) return stuck(now, never, "live")
+  if (never && (manualOnly || now.recoveredRelease === commit)) return stuck(now, never, "live")
   if (never) return void await giveBack(curProj, mates(curProj, now.commit), [never])
 
   goingState.set(q.id, { at: Date.now(), seen, answered: "commit" in res })

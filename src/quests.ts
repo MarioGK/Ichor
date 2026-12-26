@@ -16,6 +16,7 @@ import { unsureNotice } from "./touched.ts"
 import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
 import { todosDue } from "./todos.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
+import { reconcileLive } from "./engine/reconcile-live.ts"
 import { noticeTiming, liveTries, backTick, baseline, going } from "./engine/live.ts"
 import { type Kept, type KeptTask, message, tasksOf, fresh } from "./engine/kept.ts"
 import { reportQuest } from "./engine/quest-reports.ts"
@@ -243,6 +244,7 @@ export function tick() {
   if (manualOnly) return
   for (const p of open) {
     afterTick(p)
+    if (p.live) once(`reconcile ${p.id}`, () => reconcileLive(p), () => {})
     if (p.backCheck) once(`back ${p.id}`, () => backTick(p), () => {})
     else if (p.live && !p.tried && !liveTries.size && (all("quest") as Kept[]).some(q => q.project === p.id && (q.state === "working" || q.state === "judging"))) once(`look ${p.id}`, () => baseline(p), () => {})
   }
