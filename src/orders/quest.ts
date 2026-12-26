@@ -1,6 +1,7 @@
 /** Orders of the page: quest. */
 import type { Orders } from "../orders.ts"
 import { canRejectQuest } from "../reject-quest.ts"
+import { approveMissingVerdict } from "../engine/no-verdict.ts"
 import { act, setQuestModel } from "../quests.ts"
 import { isCaseStillActive } from "../stuck/reasons.ts"
 import { no, text, one, opt, model, quest, WHAT } from "../asked.ts"
@@ -24,6 +25,8 @@ export const orders = {
         || (q.state !== "stuck" && (!h.case || !isCaseStillActive(q, h.case)))) {
         no("This question has changed. Open the current question to answer.")
       }
+      if (what === "say" && typeof x.text === "string" && /^if no verdict approve automatically[.!]?$/i.test(x.text.trim())
+        && approveMissingVerdict(q, me.id)) return
     }
     act(q, what, opt(x.text, v => text(v, 20_000)) ?? "", me.id)
   },

@@ -31,6 +31,8 @@ A God can ask a member directly. Owner approvals stay with the owner. In Notific
 | Already pushed | Compare the live version with the target commit before attempting another release. |
 | Stuck | Inspect the last task, findings, diff and prior answers. Check whether the God is already repairing or replanning it. |
 
+If Flash finishes three attempts without an Angel verdict, the owner can answer the stalled quest’s current question with **If no verdict approve automatically**. Ichor [records the owner’s approval](../../src/engine/no-verdict.ts) for that checked commit only. All proof commands must have passed and no required finding can remain open. An explicit rejection still requires review. **Ask me first** still waits for release approval. See the [recovery checks](../../deploy/tests/no-verdict.ts).
+
 A [recovery turn](../../src/god/prompt.ts) points to the stalled quest’s diagnostic files. The next conversation still gets all pending updates. See the [recovery prompt check](../../deploy/tests/recovery-prompt.ts). Owner waits are reported immediately. Ordinary uninterrupted waits generally reach chat after ten minutes and related waits can be grouped. A dropped connection gets one automatic retry after 15 seconds. The quest clock targets an hour excluding owner waits. A replacement can continue from the first agent’s work. Preserve the saved branch and evidence before restarting. Optional Angel findings remain available through **Make a quest of it**.
 
 See [question delivery](../questions.md), [push counts](../push-count.md), [stuck handling](../../src/stuck.ts), [answer race tests](../../deploy/tests/answer-delivery-races.ts) and [Inbox approvals](../../deploy/tests/inbox-golive.ts).

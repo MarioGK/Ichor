@@ -252,7 +252,10 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     return void leaveLane(now, reasons.join("; ") || "The Angel found this is not a small change.", lastTryBranch(now))
   }
   const evidence = texts(a?.evidence, 20, 500)
-  if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+  if (!a || typeof a.passed !== "boolean") {
+    const missing = !a || (a.passed === undefined && !readRawFindings(a).length && !readMissingAsked(a.asked).length)
+    return unusable(now, "judge", r, l, "The Angel gave no verdict with proof", missing ? now.commit : undefined)
+  }
   const gone = readGone(a.gone)
   let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)

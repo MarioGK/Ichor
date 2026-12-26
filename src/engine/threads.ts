@@ -492,7 +492,7 @@ export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" |
 }
 
 /** A Leader or a judge that gave nothing to go on with. */
-export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
+export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string, noVerdictFor?: string) {
   void settle(r)
   const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined, retryShorter: undefined } : {}
   const failure = recordModelFailure(limitModelOf(r), l)
@@ -511,7 +511,7 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
   }
   const tries = (q.tries ?? 0) + 1
   const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`
-  const lost: Event = { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why }
+  const lost: Event = { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why, noVerdictFor }
   const soundFailed = r.went?.some(w => w.way === "sound") ? { ...q.soundFailed, [tier]: true } : q.soundFailed
   if (tries < TRIES) {
     const saved = move(q, { [tier]: undefined, ...clearAsked, ...(soundFailed && { soundFailed }), tries, why }, lost)

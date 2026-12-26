@@ -1,0 +1,70 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { Kept } from "../../src/engine/kept.ts"
+import type { Happened } from "../../src/types.ts"
+import { BALANCED, FLASH_ANGEL } from "../../src/model-sets.ts"
+
+const home = mkdtempSync("/tmp/ichor-no-verdict-")
+process.env.ICHOR_HOME = home
+process.env.ICHOR_TEST = "1"
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+try {
+  const { get, save, all } = await import("../../src/store.ts")
+  const { orders } = await import("../../src/orders/quest.ts")
+  const { happened } = await import("../../src/engine/record.ts")
+  const project = save("project", {
+    id: "roads", name: "Roads", url: "https://example.invalid/roads", branch: "main",
+    push: "ask", rule: "any", servers: [], models: BALANCED,
+  })
+  const owner = { id: "owner", owner: true, session: "session" }
+  save("user", { id: owner.id, role: "owner", name: "Owner", email: "owner@example.invalid", at: 1 })
+  const question = "Flash failed three times without returning an Angel verdict. How should we continue?"
+  const lost: Happened & { noVerdictFor: string } = { at: 2, what: "lost", cause: "answer", who: "judge", model: FLASH_ANGEL,
+    noVerdictFor: "a".repeat(40), why: "The Angel gave no verdict with proof: it ended without a word" }
+  const stop: Happened = { at: 3, what: "stuck", cause: "answer", why: lost.why }
+  const q: Kept = {
+    id: "roads-20", n: 20, project: project.id, at: 1, title: "Roads", goal: "Route around cities",
+    state: "stuck", round: 1, why: lost.why, commit: "a".repeat(40), provedCommit: "a".repeat(40),
+    judge: { server: "beta", thread: "review", model: FLASH_ANGEL, link: "", started: 1, ended: 2 },
+    proofs: [{ id: "geometry", what: { run: "bun geometry.ts" }, state: "ok" },
+      { id: "map", what: { picture: "Map at 360px" }, state: "none" }],
+    help: { state: "asked", question, n: 1, reasons: [], total: 1 },
+    events: happened(undefined, lost, lost, lost, stop),
+  }
+  const reply = { id: q.id, what: "say", helpWake: 1, helpQuestion: question, text: "If no verdict approve automatically" }
+  save("quest", q)
+  assert.throws(() => orders.quest(reply, { ...owner, owner: false }))
+  assert.throws(() => orders.quest({ ...reply, helpWake: 2 }, owner))
+  orders.quest(reply, owner)
+  const approved = get("quest", q.id) as Kept
+  assert.equal(approved.state, "push?")
+  assert.equal(approved.passed, q.commit)
+  assert.equal(approved.events?.at(-1)?.who, owner.id)
+  assert.equal(approved.help, undefined)
+  assert.equal(all("task").length, 0)
+  assert.throws(() => orders.quest(reply, owner))
+
+  save("project", { ...project, push: "alone" })
+  save("quest", q)
+  orders.quest(reply, owner)
+  assert.equal(get("quest", q.id)?.state, "pushing")
+
+  const { approveMissingVerdict } = await import("../../src/engine/no-verdict.ts")
+  const { noVerdictFor: _commit, ...rejected } = lost
+  for (const change of [
+    { commit: "different", provedCommit: "different" }, { provedCommit: "different" }, { proofs: [] },
+    { proofs: [{ id: "failed", what: { run: "false" }, state: "bad" }] },
+    { events: [lost, lost, stop] },
+    { events: [lost, lost, { ...rejected, why: "The Angel rejected the change" }, stop] },
+    { findings: [{ n: 1, text: "Crosses a city", weight: "must", open: true, rounds: [1] }] },
+  ] satisfies Partial<Kept>[]) {
+    const blocked = { ...q, ...change }
+    save("quest", blocked)
+    assert.equal(approveMissingVerdict(blocked, owner.id), false)
+    assert.equal(get("quest", q.id)?.state, "stuck")
+  }
+  console.log("Only the current owner reply approves the proven commit after three missing Flash verdicts.")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
