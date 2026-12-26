@@ -18,7 +18,6 @@ try {
   const { byAgent } = await import("../../src/servers.ts")
   await import("../../src/quests.ts")
   const { land, landed } = await import("../../src/engine/land.ts")
-  const { recoverRelease } = await import("../../src/engine/release-inclusion.ts")
   save("server", { id: "own", ssh: null, on: true,
     load: { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 8, totalGb: 16, diskGb: 100 } })
   let interrupt = ""
@@ -94,21 +93,28 @@ fi
     git("commit", "--allow-empty", "-qm", "Quest 19")
     git("push", "origin", "main")
     const before = pushes()
-    // Without any tracking, the first containing merge is still recoverable.
-    const last = members.at(-1)!
-    const single = { ...last, n: 99, id: "untracked" }
-    assert.deepEqual(await recoverRelease(p, single), { commit, base: git("rev-parse", commit + "^1"), tip: last.commit })
     const twin = git("commit-tree", commit + "^{tree}", "-p", base, "-m", "Quest 19")
     git("push", "origin", twin + ":refs/heads/twin")
-    assert.equal(await recoverRelease(p, { ...members[0]!, commit: twin, passed: twin }), undefined)
     await land(p)
     await land(p)
     assert.equal(pushes(), before)
     for (const q of members) {
       const now = current(q)
       assert.deepEqual([now.state, now.commit, now.base, now.tip], ["delivered", commit, base, q.commit])
+    }
+
+    // Exercise the existing landing path before loading the new helper on the comparison revision.
+    const { recoverRelease } = await import("../../src/engine/release-inclusion.ts")
+    // Without any tracking, the first containing merge is still recoverable.
+    const last = members.at(-1)!
+    const single = { ...last, n: 99, id: "untracked" }
+    assert.deepEqual(await recoverRelease(p, single), { commit, base: git("rev-parse", commit + "^1"), tip: last.commit })
+    assert.equal(await recoverRelease(p, { ...members[0]!, commit: twin, passed: twin }), undefined)
+    for (const q of members) {
+      const now = current(q)
       assert.deepEqual(await recoverRelease(p, now), { commit, base, tip: q.commit })
     }
+    assert.equal(pushes(), before)
     console.log(nums, "recovered", base, commit, "additional target pushes", pushes() - before)
     if (nums[0] === 6) continue
 
