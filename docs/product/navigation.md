@@ -11,6 +11,8 @@
 
 Leaders groups the people directing work by field. Trophies collects achievements. History explains time spent and repeat attempts, compares recent quests with the preceding ten, and includes notes outside quests. [Old links to quest notes](../../deploy/tests/game-notes.ts) open the right quest and let you return to the board without reopening the note. Use History for patterns and the individual quest for a specific delay.
 
+During a delivery, [the map pauses background motion](../../deploy/tests/atlas-effects.ts) so you can still pan and zoom while the delivery plays. The scenery resumes afterward.
+
 ## Settings and links
 
 Use workspace setup for the name, repository, people, models, servers and release policy of one God. Global Settings covers the account, notifications, appearance, sound, voice and fleet. Open **Teach models** directly in Settings. Look under **More settings** for effects. Use Back to return to the previous screen. Search settings by purpose. See [settings checks](../../deploy/tests/settings-priority.ts). Wait for the server to confirm **Saved** before relying on a change. The owner can put a God to rest and find it under Archive.
