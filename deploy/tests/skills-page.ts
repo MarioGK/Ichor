@@ -513,7 +513,7 @@ try {
     const dec = new TextDecoder()
     const timer = setTimeout(() => rej(new Error("Chromium CDP start timeout")), 15_000)
     ;(async () => {
-      const r = chrome!.stderr.getReader()
+      const r = (chrome!.stderr as ReadableStream<Uint8Array>).getReader()
       while (true) {
         const { value, done } = await r.read()
         if (done) break
