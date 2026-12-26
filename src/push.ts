@@ -4,13 +4,13 @@ import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.
 import { plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
-import { openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
+import { inInbox, openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
 import { act } from "./quests.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
 import { inside, seen } from "./member.ts"
 import { can } from "./rights.ts"
-import { names, partOf, view } from "./shared.ts"
+import { names, partOf, resolveReply, view } from "./shared.ts"
 import { say } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import type { Change, Docs, Kind, Message, Project, Quest, QuestState } from "./types.ts"
@@ -527,15 +527,16 @@ export function decide(input: {
   }
 
   if (sendNeeds.length >= 2 && dueLives.length === 0) {
+    const questions = sendNeeds.every(inInbox)
     const sp = singleProjectOf(sendNeeds.map(n => n.project))
     const icon = sp ? iconOf?.(sp) : undefined
     return finish({
       send: {
         payload: {
-          title: `${sendNeeds.length} things need you`,
+          title: questions ? `${sendNeeds.length} questions for you` : `${sendNeeds.length} things need you`,
           body: bundleBody(sendNeeds.map(n => n.title)),
           tag: "needs",
-          url: sp ? `/#w/${sp}/board` : "/#menu",
+          url: questions ? "/#inbox" : sp ? `/#w/${sp}/board` : "/#menu",
           badge,
           ...(icon && { icon }),
           kind: "needs",
@@ -858,6 +859,7 @@ export async function sendTest(me: Me, endpoint: string, sender: typeof send = s
 // --- Quick answer route logic ---
 
 function fallbackUrl(key: string): string {
+  if (key.includes(":question:")) return "/#inbox"
   if (key.startsWith("money:")) return "/#servers"
   if (key.startsWith("ask:") || key.startsWith("note:")) {
     const mid = key.slice(key.indexOf(":") + 1)
@@ -916,7 +918,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
         !quickAnswers(question.answers).includes(chosen.text)) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
-    wish(p, { id: msgId, text: chosen.text, by: me.id })
+    wish(p, { id: msgId, text: chosen.text, by: me.id, re: resolveReply(me, { message: question.id }, p.id) })
     return { ok: true }
   }
   return { ok: false, url: need.url }

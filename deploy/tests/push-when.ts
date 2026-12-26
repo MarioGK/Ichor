@@ -643,6 +643,7 @@ try {
       id: "m-ans-ask", project: p1.id, from: "god", text: "Dark or light?", asks: true, answers: ["Dark", "Light"], at: Date.now() - 1_000,
     })
     const askNeed = push.currentNeeds().find(n => n.message === mAsk.id)!
+    eq(askNeed.url, "/#inbox/m-ans-ask", "Owner notification points to the question")
     const beforeMsgs = store.all("message").length
     const action = push.decide({
       now: clock, device: devBase(), needs: [askNeed], seen: new Map([[askNeed.key, clock - 120_000]]), told: [],
@@ -651,7 +652,7 @@ try {
     eq(rSay1.ok, true, "Say answer should succeed")
     eq(store.all("message").length, beforeMsgs + 1, "Say answer creates exactly one message")
     const replyMsg = store.get("message", auth.sha(`push-answer:${askNeed.key}`).slice(0, 24))
-    need(replyMsg && replyMsg.text === "Light" && replyMsg.from === "you", `Deterministic reply message wrong: ${JSON.stringify(replyMsg)}`)
+    need(replyMsg?.re?.message === mAsk.id && replyMsg.text === "Light" && replyMsg.from === "you", `Deterministic reply message wrong: ${JSON.stringify(replyMsg)}`)
     // Second tap does nothing twice!
     const rSay2 = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: askNeed.key, action })).json() as { ok: boolean; url?: string }
     eq(rSay2.ok, false, "Second tap on say must return ok:false")
