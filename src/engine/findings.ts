@@ -1,7 +1,7 @@
 /** What the Angel found: read, compared with the rounds before, counted. */
-import { AFTER_LIVE } from "../leftovers.ts"
 import { alike } from "../leaders.ts"
 import type { Finding } from "../types.ts"
+import { AFTER_LIVE } from "../leftovers.ts"
 import { FINDING_MAX, FINDINGS_MAX, clean, list, texts } from "./kept.ts"
 import { plainLine } from "./say.ts"
 

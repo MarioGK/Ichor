@@ -69,11 +69,15 @@ export function coveredChecks(tree: string, proofs: readonly Proof[], repo?: Rep
 }
 
 /** Restore deferred suites and add missing checks to each member so a shared failure can be isolated. */
-export function mergedPlan(plan: QuestProofPlan, starts: string | undefined, landing: boolean, checks: readonly string[], known?: Prove, checkScript?: string) {
+export function mergedPlan(plan: QuestProofPlan, starts: string | undefined, landing: boolean, checks: readonly string[], known?: Prove, checkScript?: string, ichor = false) {
   const key = (what: Prove) => checkKey(what, { checks, checkScript })
   const next = startFirst(plan, starts, landing)
   const declared: Prove[] = checks.map(run => ({ run }))
   if (known?.run) declared.unshift({ run: known.run, exit: known.exit, minutes: known.minutes })
+  // Ichor runs its own full suite after release, including on a joined tree.
+  // Never defer a regression comparison, custom exit, other script or repository.
+  const after = ichor && starts === "bun deploy/starts.ts" && checkScript === "bun deploy/check.ts"
+    && checks.includes("bun run check")
   const required = new Set(declared.map(key))
   const keys = new Set(next.entries.map(e => key(e.what)))
   let last = Math.max(0, ...next.entries.map(e => Number(e.id.slice(1)) || 0))
@@ -84,6 +88,10 @@ export function mergedPlan(plan: QuestProofPlan, starts: string | undefined, lan
   }
   for (const [i, e] of next.entries.entries()) {
     if (!e.what.run || next.runIds.includes(e.id)) continue
+    if (after && e.what.run.trim() === "bun run check" && !e.what.before && !e.what.exit) {
+      e.after = true
+      continue
+    }
     if (!e.after && !e.what.before && !required.has(key(e.what))) continue
     delete e.after
     next.runIndexes.push(i)

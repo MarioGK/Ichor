@@ -4,6 +4,7 @@ import { line as statusLine, say, type SayOpts } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import { clearQuestHelp, onQuestStuck, stuckHelp } from "../stuck.ts"
 import type { MergeFrom, Quest, StuckCause, Task } from "../types.ts"
+import { tellChat } from "../waits.ts"
 import { type Kept, hash, clean, tasksOf, fresh } from "./kept.ts"
 import { type Event, move, times } from "./record.ts"
 
@@ -122,14 +123,15 @@ export function deliveryMessage(
   return line3 ? `${line1}\n${line2}\n${line3}` : `${line1}\n${line2}`
 }
 
-/** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
-export function tellChat(id: string, project: string, text: string, x: { quest?: string; asks?: boolean; about?: string; media?: string[]; other?: string; todoOnly?: boolean } = {}) {
-  if (get("message", id)) return
-  const lineAt = get("project", project)?.fresh?.at(-1)?.at ?? 0
-  save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
+export function about(q: Quest, key: string, text: string, detail = "", n = 0, media?: string[]) {
+  const cur = fresh(q) ?? (q as Kept)
+  const seq = Math.max(n, (cur.noticeSeq ?? 0) + 1)
+  save("quest", { ...cur, noticeSeq: seq } as Kept)
+  tellChat(`${key}-${cur.id}-${cur.starts ?? 0}-${seq}-${hash(detail || text)}`, cur.project, text, {
+    quest: cur.id,
+    ...(media?.length && { media }),
+  })
 }
-export const about = (q: Quest, key: string, text: string, detail = "", n = 0, media?: string[]) =>
-  tellChat(`${key}-${q.id}-${(q as Kept).starts ?? 0}-${n}-${hash(detail || text)}`, q.project, text, { quest: q.id, ...(media?.length && { media }) })
 
 export function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<Kept> = {}, ...before: Event[]) {
   if (q.state === "stuck") return

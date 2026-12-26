@@ -7,7 +7,7 @@ import { need, root } from "./trial-root.ts"
 import { type Turn, type Agent, json, byRole, FAKE_T3, type RecordedTurn } from "./trial-t3.ts"
 
 /** New scenarios are files of their own in deploy/trials/, found by themselves: `export default async (t: Trial) => { await t.scenario("name", async c => { … }) }`. */
-export type Trial = { scenario: typeof scenario; need: typeof need; json: typeof json; byRole: typeof byRole; passCheck: string; gitCmd: typeof gitCmd; finishFakeThread: typeof finishFakeThread }
+export type Trial = { scenario: typeof scenario; need: typeof need; json: typeof json; byRole: typeof byRole; passCheck: string; gitCmd: typeof gitCmd; finishFakeThread: typeof finishFakeThread; rig: typeof rig }
 
 export const realHome = process.env.ICHOR_TRIAL_REAL_HOME
 export const realT3 = process.env.ICHOR_TRIAL_REAL_T3
@@ -51,6 +51,7 @@ chmodSync(`${versionDir}/t3`, 0o755)
 
 // Dynamic imports AFTER the isolated environment is in place.
 export const store = await import("../src/store.ts")
+export const askMod = await import("../src/ask.ts")
 export const catalogMod = await import("../src/catalog.ts")
 export const agentsMod = await import("../src/agents.ts")
 export const agentSay = await import("../src/agent-say.ts")
@@ -90,6 +91,8 @@ export const slowMod = await import("../src/slow.ts")
 export const needsMod = await import("../src/needs.ts")
 export const glanceMod = await import("../src/web/game/glance.ts")
 export const searchMod = await import("../src/search.ts")
+export const decideMod = await import("../src/decide.ts")
+export const waitsMod = await import("../src/waits.ts")
 export const schedulesMod = await import("../src/schedules.ts")
 export const threadsMod = await import("../src/threads.ts")
 export const habitsMod = await import("../src/habits.ts")
@@ -230,7 +233,12 @@ export const agentServer = Bun.serve({
         },
       }
       const res = await currentAgent(turn)
-      const out = typeof res === "string" ? { text: res, status: "completed" } : { status: "completed", ...res }
+      const out = typeof res === "string"
+        ? { text: res, status: "completed" }
+        : {
+            status: res.status ?? ((res.pendingRequestCount ?? (Array.isArray(res.pendingQuestionRequestIds) ? res.pendingQuestionRequestIds.length : 0)) > 0 ? "running" : "completed"),
+            ...res,
+          }
       if (typeof out.text === "string") out.text = injectDefaultProof(body, out.text)
       return Response.json(out)
     } catch (e) {
@@ -263,6 +271,8 @@ export const origHour = { ...clockMod.HOUR }
 export const origPauseTiming = pauseTiming ? { ...pauseTiming } : undefined
 export const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 export const origHomeTiming = { ...homeMod.homeTiming }
+export const origAskTiming = { ...askMod.askTiming }
+export const origWaitTiming = { ...waitsMod.waitTiming }
 export const origStopTiming = { ...t3.stopTiming }
 export const origFreshTiming = { ...god.freshTiming }
 export const origTodoClock = todosMod.todoClock.now
@@ -276,6 +286,8 @@ export function setHomeUrl(url: string) {
   homeMod.onAddressChange()
 }
 export const refuseSettleFile = `${t3Home}/refuse-settle.json`
+export const dropSendFile = `${t3Home}/drop-after-send.json`
+export const askSendFile = `${t3Home}/ask-on-send.json`
 export const refuseConfigureFile = `${t3Home}/refuse-configure.json`
 export const limitsDataFile = `${t3Home}/limits.json`
 export function refuseSettle(threadId: string, times: number, why?: string) {
@@ -285,6 +297,18 @@ export function refuseSettle(threadId: string, times: number, why?: string) {
 }
 export function clearRefuseSettle() {
   if (existsSync(refuseSettleFile)) rmSync(refuseSettleFile, { force: true })
+  if (existsSync(dropSendFile)) rmSync(dropSendFile, { force: true })
+  if (existsSync(askSendFile)) rmSync(askSendFile, { force: true })
+}
+export function dropAfterSend(threadId: string, times = 1) {
+  const cur: Record<string, number> = existsSync(dropSendFile) ? JSON.parse(readFileSync(dropSendFile, "utf8")) : {}
+  cur[threadId] = times
+  writeFileSync(dropSendFile, JSON.stringify(cur))
+}
+export function askOnNextSend(threadId: string, reqId: string) {
+  const cur: Record<string, string> = existsSync(askSendFile) ? JSON.parse(readFileSync(askSendFile, "utf8")) : {}
+  cur[threadId] = reqId
+  writeFileSync(askSendFile, JSON.stringify(cur))
 }
 export function refuseConfigure(threadId: string) {
   const cur: string[] = existsSync(refuseConfigureFile) ? JSON.parse(readFileSync(refuseConfigureFile, "utf8")) : []
@@ -294,9 +318,13 @@ export function refuseConfigure(threadId: string) {
 export function clearRefuseConfigure() {
   if (existsSync(refuseConfigureFile)) rmSync(refuseConfigureFile, { force: true })
 }
-export function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: unknown[] | number | null; status?: string; title?: string; [k: string]: unknown } | undefined {
+export function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: unknown[] | number | null; status?: string; title?: string; runCount?: number; messages?: { role: string; text: string }[]; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null; [k: string]: unknown } | undefined {
   const p = `${t3Home}/threads/${threadId}.json`
   return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined
+}
+export function deleteFakeThread(threadId: string) {
+  const p = `${t3Home}/threads/${threadId}.json`
+  if (existsSync(p)) rmSync(p, { force: true })
 }
 export type SeedProject = { id: string; dir: string; title?: string; deletedAt?: string | null; archivedAt?: string | null }
 export function seedProject(p: SeedProject) {
@@ -408,7 +436,10 @@ export function finishFakeThread(threadId: string, text: string) {
   const lastUser = [...(d.messages ?? [])].reverse().find((m: { role?: string }) => m.role === "user")?.text ?? ""
   const finalText = injectDefaultProof({ thread: threadId, title: d.title ?? "", model: d.fullModel ?? "", message: lastUser, branch: d.branch ?? "", worktree: d.worktree ?? "", turn: d.runCount ?? 1 }, text)
   d.status = "completed"
-  d.messages = [...(d.messages ?? []), { role: "assistant", runId: `run-${threadId}:ordinal:${d.runCount ?? 1}`, text: finalText }]
+  d.pendingRequestCount = 0
+  d.pendingQuestionRequestIds = null
+  d.runCount = (d.runCount ?? 1) + 1
+  d.messages = [...(d.messages ?? []), { role: "assistant", runId: `run-${threadId}:ordinal:${d.runCount}`, text: finalText }]
   d.updatedAt = new Date().toISOString()
   const tmp = `${p}.done.${Math.random().toString(36).slice(2)}`
   writeFileSync(tmp, JSON.stringify(d))
@@ -496,6 +527,14 @@ export async function waitFor(questId: string, pred: (q: Quest) => boolean, ms =
 }
 
 export let failed = 0
+/** What the fake T3 Code and the fake servers can do, for trials in files of their own. */
+export const rig = {
+  root: root!, t3Home, syncServerLoads, defaultModels, setHomeUrl, dropAfterSend, askOnNextSend, seedThread, readFakeThread, deleteFakeThread, makeBareRepo, assertPartsAddUp,
+  set offlineServers(v: boolean) { offlineServers = v },
+  set fullServers(v: boolean) { fullServers = v },
+  set customLoad(v: typeof customLoad) { customLoad = v },
+}
+
 export async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>) {
   const exact = process.env.ICHOR_TRIAL_EXACT
   if (exact !== undefined ? name !== exact : !name.includes(process.env.ICHOR_TRIAL_ONLY ?? "")) return
@@ -512,6 +551,8 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
   setPause(150, 40)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
+  Object.assign(askMod.askTiming, origAskTiming)
+  Object.assign(waitsMod.waitTiming, origWaitTiming)
   Object.assign(t3.stopTiming, origStopTiming)
   Object.assign(god.freshTiming, origFreshTiming)
   todosMod.todoClock.now = origTodoClock
@@ -600,6 +641,8 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
     if (pauseTiming && origPauseTiming) Object.assign(pauseTiming, origPauseTiming)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
+    Object.assign(askMod.askTiming, origAskTiming)
+    Object.assign(waitsMod.waitTiming, origWaitTiming)
     Object.assign(t3.stopTiming, origStopTiming)
     Object.assign(god.freshTiming, origFreshTiming)
     todosMod.todoClock.now = origTodoClock

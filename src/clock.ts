@@ -40,9 +40,9 @@ export function stillWriting(q: Timed, tasks: Pick<Task, "state" | "run">[], now
   return tasks.some(t => t.state === "running" && !!t.run && !t.run.ended && now - (t.run.asked?.since ?? t.run.started) < HOUR.write)
 }
 
-/** True while an open question of the God on a slow or twice-ended step waits for the owner. */
-export function asksOwner(q: Pick<Quest, "state" | "help">): boolean {
-  return q.help?.state === "asked" && !!q.help.case
+/** True while a question waits for the owner: of an agent, or of the God on a slow or twice-ended step. */
+export function asksOwner(q: Pick<Quest, "state" | "help" | "questions">): boolean {
+  return ((q.help?.state === "asked" && !!q.help.case) || !!q.questions?.some(x => x.state === "open"))
     && q.state !== "stuck" && q.state !== "paused" && q.state !== "delivered" && q.state !== "stopped"
 }
 

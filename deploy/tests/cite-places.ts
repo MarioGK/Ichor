@@ -485,6 +485,7 @@ try {
         await page.waitFor(`Boolean(document.querySelector(".cite-away-bar .cite-cut-tag")) && document.querySelector(".cite-away-count")?.textContent?.trim() === "2"`, "s1 long goal cited with cut tag and count 2")
         await page.key("Escape")
 
+        await clickVisible(page, ".gq-col-battle .gq-fold-head", "open verification for proof output")
         // 1c. Keyboard Q on Proof output in src/web/proof.tsx -> count becomes 3!
         // A row can open by itself while the page settles, and a click would close it again. So it is only clicked while it is closed.
         await page.waitFor(`(() => {
@@ -579,6 +580,7 @@ try {
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await page.eval(`location.hash = "#w/lantern/quest/q-page-done"`)
         await page.waitFor(`Boolean(document.querySelector(".jf-v-look"))`, "s1 delivered quest loaded on phone")
+        await tapVisible(page, ".jf-victory-hero .gq-fold-head", "open verification details on phone")
         await touchSelect(page, ".jf-v-look", railPassage)
         await checkRailPreview(page, shotsDir)
         eq(await page.eval<number>(`document.querySelectorAll(".cite-float").length`), 0, "s1 touch must not show mouse float")
@@ -660,6 +662,8 @@ try {
       const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
       try {
         await openOwner(page, ichor.url, ichor.key, "#w/lantern/quest/q-fight-1", `document.querySelector('[data-target="rounds"]')`, "s2 fight")
+
+        await clickVisible(page, ".gq-col-battle .gq-fold-head", "open parts and verification")
 
         // 2a. Mouse drag on open finding #3
         await mouseDragSubstring(page, '[data-finding="3"] .jf-wound-text', "breaks 360px header alignment.")
@@ -757,6 +761,7 @@ try {
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await page.goto(`${ichor.url}/#w/lantern/quest/q-fight-1`)
         await page.waitFor(`Boolean(document.querySelector('[data-target="later"] .jf-later-list'))`, "s2 later list on phone")
+        await tapVisible(page, ".gq-col-battle .gq-fold-head", "open parts and verification on phone")
         await touchSelect(page, '[data-target="later"] .jf-later-list', "bronze-later-404")
         await tapVisible(page, ".cite-touch-bar .cite-touch-btn", "s2 tap touch Cite")
         await page.waitFor(`Boolean(document.querySelector(".cite-away-bar"))`, "s2 phone away bar on later")
@@ -821,6 +826,7 @@ try {
         // Expand folded done stages and open task #3 details
         await clickVisible(page, ".gq-folded-strip", "expand folded done stages")
         await page.waitFor(`Boolean(document.querySelector('.gq-node[data-task-id="q-task-3"]'))`, "s3 task 3 visible")
+        await clickVisible(page, ".gq-col-battle .gq-fold-head", "open parts and verification")
         await clickVisible(page, '.gq-node[data-task-id="q-task-3"]', "open task 3 details")
         await page.waitFor(`Boolean(document.querySelector('[data-task-detail="q-task-3"]'))`, "s3 task 3 details opened")
 
@@ -1036,6 +1042,7 @@ try {
         await guestPage.key("q")
         await guestPage.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "2"`, "s4 hall away bar count 2")
 
+        await clickVisible(guestPage, ".gq-col-battle .gq-fold-head", "open shared quest parts")
         await clickVisible(guestPage, '.gq-node[data-task-id="t-hall-1"]', "open hall task detail")
         await guestPage.waitFor(`Boolean(document.querySelector('[data-task-detail="t-hall-1"]'))`, "s4 hall task detail open")
         await selectSubstring(guestPage, '[data-task-detail="t-hall-1"]', "Wire the shared hall banner cleanly.")

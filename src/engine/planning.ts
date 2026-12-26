@@ -1,9 +1,9 @@
 /** Step 1: the Leader plans. */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "../absent.ts"
+import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { canCut, hasSplit, readSplit, tooBig } from "../campaign.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { saidSoFar } from "../said-so-far.ts"
-import { isLeftover, LEFT } from "../leftovers.ts"
 import { git } from "../git.ts"
 import { brief, heroFor, known, overlap, setField, speak, tavernFor } from "../leaders.ts"
 import { allow, limitHit } from "../models.ts"
@@ -16,16 +16,20 @@ import { all, get, remove, save } from "../store.ts"
 import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, QuestState } from "../types.ts"
+import { isLeftover, LEFT } from "../leftovers.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { reviewDecision, reviewPlanProblem, scoutsOnly } from "../review-only.ts"
 import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, hash, message, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
 import { writeQuest, move, stepEvent, alreadyTaken, closeWait, planned, withThread } from "./record.ts"
-import { short, plainLine, tellChat } from "./say.ts"
+import { short, plainLine } from "./say.ts"
+import { tellChat } from "../waits.ts"
 import { readSigil, type Plan, planLimits, readTasks } from "./plan.ts"
-import { sending, pauseTiming, patientAnswer, runSince, tellRun, settle, halt, over, agent, keepLeader, late, unusable } from "./threads.ts"
+import { sending, pauseTiming, looks, runSince, tellRun, settle, halt, over, agent, unusable } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
+import { attend, keepSlot, handleToolAsk, handleShorterAsking } from "./turn.ts"
 import { restOf, campaignSiblings, applySplit, readCut, applyCut } from "./cut.ts"
 import { buildOnBlockers, buildsOnWhy, holdBehind } from "./builds-on.ts"
+import { wakeQuest } from "../quests.ts"
 
 export async function planning(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
@@ -50,7 +54,7 @@ export async function planning(p: Project, q: Kept) {
     }
     const waitedBeforePlan = !!q.behind?.length
     if (waitedBeforePlan) {
-      const cleared = move(q, { behind: undefined, behindStuck: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
+      const cleared = move(q, { behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
       if (!cleared) return
       q = cleared
     }
@@ -74,6 +78,13 @@ fi`
     if (get("project", p.id)?.archived) return
     if (!made.ready) return wait(q, gitWait(made.err))
     if (!made.ok) throw new Error(`The branch of the quest could not be made: ${made.err}`)
+    const afterGit = fresh(q)
+    if (!afterGit || afterGit.state !== "planning") return
+    if (afterGit.wait || afterGit.why) {
+      const cleared = move(afterGit, { why: undefined }, ...closeWait(afterGit))
+      if (!cleared) return
+      q = cleared
+    }
     let hero = q.hero ? get("leader", q.hero) : undefined
     if (!hero) {
       hero = heroFor(p, q)
@@ -81,7 +92,7 @@ fi`
       move(q, { hero: hero.id }, ...(alreadyTaken(now, hero.id) ? [] : [{ what: "taken" as const, who: hero.id }]))
     }
     const starts = ((fresh(q) ?? q).starts ?? 0) + 1
-    const had = q.words?.length ?? 0
+    const had = wordsTotal(q)
     const base = keepBranch ? `origin/${B}` : `origin/${p.branch}`
     const startAt = highestTask(q, existing) + 1
     const remembered = known(p, q, { leader: hero, godOnly: true })
@@ -94,31 +105,18 @@ fi`
         : prompts.leader(p, q, { earlier: q.slow?.said, on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, canCut: allowCut }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
-    if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, cutAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
-    return late(q, had, r, keepLeader(q))
+    const leaderRun = hear(r, had)
+    if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, starts, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
+    const afterStart = fresh(q)
+    if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)
+    return
   }
-  const r = q.leader
-  if (r.absentRetry && Date.now() < r.absentRetry.at) return
-  const l = await patientAnswer(r, {
-    requireFresh: q.absentAsked,
-    answer: text => {
-      const a = t3.answer<Plan>(text)
-      return !!a && ("tasks" in a || "waits" in a || hasSplit(a))
-    },
-    paused: () => fresh(q)?.state === "paused",
-    keep: next => {
-      if (get("project", q.project)?.archived) return false
-      const cur = fresh(q)
-      const ok = cur?.state === "planning" || (cur?.state === "paused" && cur.before === "planning")
-      if (!ok || !cur?.leader || !unchanged(cur.leader, r)) return false
-      save("quest", { ...cur, leader: next })
-      return true
-    },
-  })
-  const now = fresh(q)
-  if (get("project", q.project)?.archived || now?.state !== "planning" || !now.leader || !unchanged(now.leader, r)) return
+  if (q.leader.absentRetry && Date.now() < q.leader.absentRetry.at) return
+  const att = await attend(p, { who: "leader", questId: q.id })
+  if (att.handled) return
+  const { q: now, run: r, look: l } = att
   if (l.state === "busy") {
-    const cur = l.link && l.link !== r.link ? save("quest", { ...now, leader: { ...now.leader, link: l.link } }) as Kept : now
+    const cur = l.link && l.link !== r.link ? save("quest", { ...now, leader: { ...r, link: l.link } }) as Kept : now
     const overMs = Date.now() - runSince(r) - HOUR.plan
     if (!cur.slow?.leader && overMs > 0 && clockMayReplace(cur, "plan", r, overMs)) {
       const why = replacedWhy("leader"), said = await saidSoFar(r)
@@ -141,7 +139,7 @@ fi`
     const { wait: waitNums, cannot } = none ? { wait: [], cannot: active } : splitWaitable(cur, active, projectQuests, buildsOnNumbers)
     if (waitNums.length) {
       const after = [...new Set([...(cur.after ?? []), ...waitNums])].sort((a, b) => a - b)
-      const putAside = move(cur, { after, leader: undefined, absentAsked: undefined, cutAsked: undefined, tries: 0, state: "planning", why: undefined })
+      const putAside = move(cur, { after, leader: undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, tries: 0, state: "planning", why: undefined })
       if (putAside) void settle(r)
       return true
     }
@@ -169,7 +167,12 @@ fi`
       } catch (e) {
         const latest = current()
         if (!latest?.leader) return true
-        const at = Date.now(), since = r.absentRetry?.since ?? at
+        if (e instanceof t3.Asking) {
+          looks.delete(r.thread)
+          await handleToolAsk(p, latest, { who: "leader", questId: latest.id }, latest.leader, e)
+          return true
+        }
+        const at = Date.now(), since = latest.leader.absentRetry?.since ?? at
         const why = `Could not ask the Leader for a new plan: ${message(e)}`
         if (latest.state === "planning" && at - since >= pauseTiming.lostMs)
           unusable(latest, "leader", r, { ...l, state: "failed", why }, "The request for a new plan failed")
@@ -204,7 +207,7 @@ fi`
       const nextTries = (now.tries ?? 0) + 1
       if (nextTries >= TRIES) return unusable(now, "leader", r, { ...l, why: detail }, label)
       try {
-        await tellRun(r, () => prompts.badSplit(splitRes.problems), keepLeader(now))
+        await tellRun(r, () => prompts.badSplit(splitRes.problems), keepSlot({ who: "leader", questId: now.id }, r.thread))
       } catch {
         if (get("project", p.id)?.archived) return
         const cur = fresh(now)
@@ -231,8 +234,9 @@ fi`
     const nextTries = (now.tries ?? 0) + 1
     if (nextTries >= TRIES) return unusable(now, "leader", r, { ...l, why: detail }, label)
     try {
-      await tellRun(r, () => prompts.shorter(tooLong, badProof), keepLeader(now))
-    } catch {
+      await tellRun(r, () => prompts.shorter(tooLong, badProof), keepSlot({ who: "leader", questId: now.id }, r.thread, { toolAsking: undefined }))
+    } catch (e) {
+      if (e instanceof t3.Asking) return handleShorterAsking(p, now, r, { tooLong, badProof }, e)
       if (get("project", p.id)?.archived) return
       const cur = fresh(now)
       if (cur?.state === "planning" && cur.leader && unchanged(cur.leader, r))
@@ -264,7 +268,7 @@ fi`
     const marked = move(now, { cutAsked: true })
     if (!marked) return
     try {
-      await tellRun(r, () => prompts.askCut(big), keepLeader(marked))
+      await tellRun(r, () => prompts.askCut(big), keepSlot({ who: "leader", questId: marked.id }, r.thread))
     } catch {}
     return
   }
@@ -285,13 +289,15 @@ fi`
     if (paths.length && openNums.length) {
       const found = await findAbsentFiles(p, now, paths, openNums, { keepBranch })
       if (get("project", p.id)?.archived) return
-      if ("wait" in found) return wait(fresh(now), { wait: found.wait, cause: "git" })
+      if ("wait" in found) return wait(fresh(now), gitWait(found.wait.replace(/^Git waits:\s*/, "")))
       const cur = fresh(now)
       if (cur?.state !== "planning" || !cur.leader || !unchanged(cur.leader, r)) return
       if (found.hits.length && await handleAbsent(cur, found.hits)) return
       latest = cur
     }
   }
+  latest = fresh(latest) ?? latest
+  if (latest.state !== "planning" || !latest.leader || !unchanged(latest.leader, r) || unheard(latest, latest.leader).length > 0) return
   if (cut) applyCut(p, latest, cut, all_.map(t => t.title))
   // A restart between individual task saves must never classify a partial mixed plan.
   if (latest.reviewOnly === undefined) latest = writeQuest(fresh(latest) ?? latest, { reviewOnly })
@@ -303,6 +309,7 @@ fi`
     if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
     if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
     taskWaits.delete(t.id)
+    closeQuestions(latest, "The task was removed.", x => x.task === t.n)
     remove("task", t.id)
   }
   for (const t of tasks) save("task", { id: `${q.id}-${t.n}`, quest: q.id, ...t, files: t.files.length ? t.files : undefined, state: "waiting", tries: 0 })

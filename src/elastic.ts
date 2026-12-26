@@ -57,6 +57,11 @@ const machines = () => all("server").filter((s): s is Machine => !!s.rented)
 const awake = (s: Machine) => s.rented.state === "awake" || s.rented.state === "making"
 /** Agents at work there. A quest that waits for the owner keeps no machine awake, its thread wakes it later. */
 const busyRuns = (id: string) => running(id).filter(r => !all("quest").some(q => (q.state === "asking" || q.state === "push?" || q.state === "going") && q.leader?.thread === r.thread))
+/** Open agent questions or unsent answers on this server keep an asleep rented machine from being deleted. */
+const hasOpenQuestions = (id: string) => all("quest").some(q =>
+  q.state !== "delivered" && q.state !== "stopped"
+  && (q.questions ?? []).some(x => (x.state === "open" || (x.state === "answered" && !x.sent)) && x.server === id),
+)
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
 /** Whether somebody needs it awake: an agent, a test, or the preparing of its tools. */
 const inUse = (id: string) => busyRuns(id).length > 0 || shopBusy(id) || fitting.has(id)
@@ -788,8 +793,8 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
       return
     }
   }
-  // With its work saved an outdated one is ended at once, unless somebody still has a thread there.
-  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length
+  // With its work saved an outdated one is ended at once, unless somebody still has a thread or open question there.
+  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && !hasOpenQuestions(s.id)
     && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || ((outdated(s) || otherSize(s)) && !running(s.id).length))))
   if (old && ready) return step(l, () => leave(old))
 

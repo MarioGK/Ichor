@@ -591,7 +591,7 @@ export async function say(me: Me, x: { id?: string; project: string; text: strin
   const re = resolveReply(me, x.re, p.id)
   const cites = x.cites?.length ? await resolveCites(me, x.cites, p.id) : undefined
   if (x.id && get("message", x.id)) return
-  wish(p, { id: x.id, text: hide(x.text), by: me.id, media: x.media.length ? x.media : undefined, re, cites })
+  wish(p, { id: x.id, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }

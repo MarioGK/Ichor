@@ -1,26 +1,29 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
+import { hasUnreadAsk } from "../ask.ts"
+import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
 import { canRun, modelList } from "../catalog.ts"
 import { bringFiles, bringFilesWithSound, type BringSoundOptions } from "../files.ts"
 import { allowedFor, LIMIT, limitHit, noServer, pick, spent, type Wait } from "../models.ts"
+import { FLASH_ANGEL } from "../model-sets.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
-import { place, run, type Ran, reserve } from "../servers.ts"
+import { allowed, place, run, type Ran, reserve } from "../servers.ts"
 import { shopFullest } from "../shop.ts"
-import { limitModelOf, withEffort } from "../small.ts"
 import { all, get, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, Run, Server, Task, Tier, Went } from "../types.ts"
+import { limitModelOf, withEffort } from "../small.ts"
 import { splitModel } from "../model-list.ts"
 import { rulesOf } from "../taught.ts"
 import { fitModels } from "../teach.ts"
 import { scoutsOnly } from "../review-only.ts"
-import { TRIES, type Kept, type KeptRun, type KeptTask, message, hash, clean, tasksOf, fresh } from "./kept.ts"
-import { type Event, move, stepEvent } from "./record.ts"
+import { TRIES, type Kept, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
+import { type Event, move, stepEvent, closeWait } from "./record.ts"
 import { stuck } from "./say.ts"
 
 export const LOOK_MS = 2_500
@@ -94,7 +97,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
       ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` }
       : busy(look)
   }
-  if (look.state === "failed" || limitHit(look)) {
+  if (look.state === "failed" || look.state === "asks" || limitHit(look)) {
     looks.delete(r.thread)
     return look
   }
@@ -172,16 +175,35 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
 export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
 
 /** Writes into a thread that runs or ran, one message after the other. `keep` stores the run before anybody looks again. */
-export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void): Promise<void> {
+export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
   const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const before = await t3.look(r)
+    if (opts?.guardAsk) {
+      if (before.state === "asks" || before.state === "unknown" || before.state === "failed") {
+        looks.delete(r.thread)
+        return false
+      }
+      if (before.state === "done" && !limitHit(before) && hasUnreadAsk(opts.guardAsk, t3.answer(before.text))) {
+        looks.delete(r.thread)
+        return false
+      }
+    }
     const payload = await text()
-    const msg = typeof payload === "string" ? payload : payload.text
+    const body = typeof payload === "string" ? payload : payload.text
     const sound = typeof payload === "string" ? undefined : payload.sound
     const went = typeof payload === "string" ? undefined : payload.went
-    await t3.send(r, msg, undefined, sound)
+    if (!body) return false
+    await t3.send(r, body, opts, sound)
     looks.delete(r.thread)
-    keep({ ...r, asked: undefined, started: Date.now(), ended: undefined, seen: before.text ? hash(before.text) : undefined, seenCount: before.runCount, ...(went?.length ? { went: [...went] } : {}) } as KeptRun)
+    keep({
+      ...r, ...(went?.length ? { went: [...went] } : {}),
+      asked: undefined,
+      started: Date.now(),
+      ended: undefined,
+      seen: before.state === "asks" ? undefined : (before.text ? hash(before.text) : undefined),
+      seenCount: before.runCount,
+    } as KeptRun)
+    return true
   })
   sending.set(r.thread, next)
   return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })
@@ -225,6 +247,19 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
   return `\nThe history of this workspace's quests, to read when it helps:\n${paths.join("\n")}`
 }
 
+/** Flash must be explicitly enabled in the catalog on a server the workspace may use. */
+export function placeFlashAngel(p: Project, quest?: string): Server | Wait {
+  const flash = modelList().models.find(m => m.key === FLASH_ANGEL)
+  const ready = new Set(flash?.servers.filter(s => s.listed && s.can && !s.until).map(s => s.id))
+  const fits = (s: Server) => !s.rented && ready.has(s.id)
+  if (!all("server").some(s => s.on && fits(s) && allowed(p, s))) {
+    return { wait: "The Angel is waiting for a server with DeepSeek Flash via CLI Proxy.", cause: "room" }
+  }
+  // Use the usual capacity and workspace rules without requesting a rental or probing one.
+  const server = place(p, quest, undefined, fits, true)
+  return "full" in server ? { wait: server.full, cause: server.cause, owner: server.cause === "owner" } : server
+}
+
 /** Starts an agent of a tier where there is room, or says why it waits. */
 export async function agent(p: Project, tier: Tier, quest: string | undefined, x: { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
@@ -238,12 +273,18 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   const pickedModel = m.model
   const runModel = x.effort ? withEffort(pickedModel, x.effort) : pickedModel
   // An Angel starts browsers and tests, so it goes to a rented machine that is awake and has cores left. All others stay at home.
-  const fullest = tier === "judge" ? shopFullest(p)?.id : undefined
+  const pinned = tier === "judge" && pickedModel === FLASH_ANGEL
+  const fullest = tier === "judge" && !pinned ? shopFullest(p)?.id : undefined
   // The look at a small one is short, so it stays where the repository is: a new machine needed 72 seconds to begin.
-  const angel = tier === "judge" && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
-  const s = angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
+  const angel = fullest && !q?.small ? place(p, quest, m.model, sv => sv.id === fullest && canRun(sv, m.model), true) : undefined
+  const s = pinned ? placeFlashAngel(p, quest) : angel && !("full" in angel) ? angel : place(p, quest, m.model, sv => canRun(sv, m.model))
+  if ("wait" in s) return s
   if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
   let hold: (() => void) | undefined = reserve(s.id, x.title)
+  if (quest && x.n === undefined) {
+    const cur = get("quest", quest) as Kept | undefined
+    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  }
   try {
     const here = whyHere(s)
     if (quest) stepEvent(quest, "start", x.n)
@@ -283,19 +324,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
   }
 }
 
-export const caught = new Set<string>()
-/** What was added right before a restart may not have reached the agent. Once after each start it is sent again when its thread has less than the quest. */
-export function catchUp(q: Kept) {
-  for (const t of tasksOf(q) as KeptTask[]) {
-    const r = t.state === "running" && t.run && !t.run.ended ? t.run : undefined
-    if (!r || caught.has(r.thread)) continue
-    caught.add(r.thread)
-    if (startedHere > r.started && t.wordsHad !== undefined && !sending.has(r.thread)) late(q, t.wordsHad, r, keepTask(t.id))
-  }
-}
-export const startedHere = Date.now()
-
-/** Writes the added words into the threads that work on the quest now. */
+/** Writes added words into a thread that no step of its own feeds, which is the Angel. */
 export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => void) {
   tellRun(r, async () => {
     if (!q.media?.length) return prompts.steer(text, "")
@@ -305,18 +334,8 @@ export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => voi
       went: brought.went,
       ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => prompts.steer(text, await brought.buildFallbackText()) } } : {}),
     }
-  }, keep)
+  }, keep, { guardAsk: "judge" })
     .catch(e => console.error(`Quest ${q.n}: a thread did not get the message:`, message(e)))
-}
-export const keepTask = (id: string) => (r: Run) => {
-  const t = get("task", id) as KeptTask | undefined, q = t && get("quest", t.quest)
-  if (q && get("project", q.project)?.archived) return void halt(r)
-  if (t?.state === "running" && t.run?.thread === r.thread) save("task", { ...t, run: r, wordsHad: q?.words?.length ?? t.wordsHad } as KeptTask)
-}
-export const keepLeader = (q: Quest) => (r: Run) => {
-  if (get("project", q.project)?.archived) return void halt(r)
-  const now = fresh(q)
-  if (now?.leader?.thread === r.thread) save("quest", { ...now, leader: r })
 }
 export const keepJudge = (q: Quest) => (r: Run) => {
   if (get("project", q.project)?.archived) return void halt(r)
@@ -324,23 +343,18 @@ export const keepJudge = (q: Quest) => (r: Run) => {
   if (now?.judge?.thread === r.thread) save("quest", { ...now, judge: r })
 }
 
-/** Words added while an agent was being started are in neither its prompt nor its thread. */
-export function late(q: Quest, had: number, r: Run, keep: (r: Run) => void) {
-  const more = fresh(q)?.words?.slice(had)
-  if (more?.length) intoThread(fresh(q)!, r, more.join("\n"), keep)
-}
-
-/** The words of a quest with one more, the newest 30. What a cut quest had before its cut stays counted. */
-export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" | "whole"> {
-  if (q.words?.includes(text)) return { words: q.words, ...(q.part && { part: q.part }) }
+/** The words of a quest with one more, the newest 30. What was cut away stays counted. */
+export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" | "wordsCut" | "whole"> {
+  const kept = { ...(q.part && { part: q.part }), ...(q.wordsCut !== undefined && { wordsCut: q.wordsCut }) }
+  if (q.words?.includes(text)) return { words: q.words, ...kept }
   const all_ = [...(q.words ?? []), text], dropped = Math.max(0, all_.length - 30)
-  return { words: all_.slice(dropped), ...(q.whole && { whole: Math.max(0, q.whole - dropped) || undefined }), ...(q.part && { part: { ...q.part, words: Math.max(0, q.part.words - dropped) } }) }
+  return { words: all_.slice(dropped), ...kept, ...(q.whole && { whole: Math.max(0, q.whole - dropped) || undefined }), ...(dropped && { wordsCut: (q.wordsCut ?? 0) + dropped }), ...(q.part && { part: { ...q.part, words: Math.max(0, q.part.words - dropped) } }) }
 }
 
 /** A Leader or a judge that gave nothing to go on with. */
 export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
   void settle(r)
-  const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined } : {}
+  const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined, retryShorter: undefined } : {}
   if (limitHit(l)) {
     const lm = limitModelOf(r)
     spent(lm, `${l.why ?? ""} ${l.text}`)

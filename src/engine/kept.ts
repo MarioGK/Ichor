@@ -1,4 +1,5 @@
 /** What the engine keeps with a quest, a task and an agent, and the small helpers of every step. Knows only the store. */
+import type { ShorterPending } from "../ask-run.ts"
 import * as prompts from "../prompts.ts"
 import type { ProofScope } from "../proof-scope.ts"
 import { hide } from "../secret.ts"
@@ -86,6 +87,8 @@ export type Kept = Quest & {
   alone?: boolean
   /** True once the current Leader was told once that files from another open quest cannot be waited for. */
   absentAsked?: boolean
+  /** Pending shorter() feedback saved when a Leader tool question interrupted it. */
+  retryShorter?: ShorterPending
   /** True after a non-limit failed sound turn so the next try uses words. */
   soundFailed?: { leader?: boolean; judge?: boolean }
   leader?: Run & { absentRetry?: { since: number; at: number } }
@@ -130,13 +133,15 @@ export type KeptTask = Task & {
   mergeTries?: number
   /** Merge task context (one line about what the other change wanted). */
   merge?: { other?: string }
-  /** Number of quest words when a repair task was made, so only newer words are shown. */
+  /** Commit already verified with git merge-tree before starting a helper check. */
+  mergeOk?: string
+  /** Total quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
   parked?: { thread: string; branch?: string; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
   /** How often it changed its server only to make things even. */
   moves?: number
-  /** How many words the quest had when the builder last heard from it. */
+  /** Legacy word counter read once by effectiveHeard for tasks stored before Run.heard existed. */
   wordsHad?: number
 }
 

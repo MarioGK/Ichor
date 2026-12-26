@@ -265,6 +265,7 @@ export function slowSteps(
   const out: SlowStep[] = []
   if (active.length) {
     for (const item of active) {
+      if (quest.questions?.some(x => x.thread === item.run.thread && (x.state === "open" || (x.state === "answered" && !x.sent)))) continue
       const lim = limitOf(item.kind, lookup(item.kind), item.scout ? { scout: true } : undefined)
       const since = item.run.asked?.since ?? item.run.started
       if (now - since >= lim.ms) {

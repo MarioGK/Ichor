@@ -734,6 +734,25 @@ try {
     }
   }
 
+  await setView(390, 844, true, "dark")
+  await loadScenario("victory")
+  const summary = await evalPage<{
+    result: string; findings: string; evidenceVisible: boolean; historyOpen: boolean; tapHeight: number
+  }>(`({
+    result: document.querySelector(".jf-v-new").innerText,
+    findings: document.querySelector(".gq-findings").innerText,
+    evidenceVisible: document.querySelector(".jf-v-proof").closest("details").open,
+    historyOpen: document.querySelector(".gq-fold:has(.gq-fold-title):not(.jf-victory-hero *)").open,
+    tapHeight: document.querySelector(".jf-victory-hero .gq-fold-head").getBoundingClientRect().height,
+  })`)
+  need(summary.result.includes("print cleanly") && summary.findings.includes("Cleared") && summary.findings.includes("Optional"),
+    "Quest opens on the result and the problems found, with both statuses")
+  need(!summary.evidenceVisible && !summary.historyOpen && summary.tapHeight >= 44, `Evidence and history start folded with a phone-sized tap target: ${JSON.stringify(summary)}`)
+  await evalPage(`document.querySelector(".jf-victory-hero .gq-fold-head").click()`)
+  await Bun.sleep(80)
+  need(await evalPage<boolean>(`document.querySelector(".jf-v-proof").closest("details").open`), "Verification can be opened from the result")
+  console.log("Quest summary visible on phone. Findings show Cleared and Optional. Evidence and history start folded.")
+
   // Interactive checks: ?, d, a (16px font), Escape, 2-tap quiet Stop, Parts Map inline proof, Judge face round pill
   await setView(1440, 900, false, "dark")
   await loadScenario("heavy19")
@@ -774,8 +793,8 @@ try {
   await Bun.sleep(60)
   need(await evalPage<string>(`window.__tells[0]?.what ?? ""`) === "stop", "Second tap on quiet Stop must send stop")
 
-  // Click Part #19 -> inline proof & details
-  await evalPage(`document.querySelector('.gq-node[data-n="19"]').click()`)
+  // Open work details, then Part #19 -> inline proof & details
+  await evalPage(`document.querySelector(".gq-col-battle .gq-fold-head").click(); document.querySelector('.gq-node[data-n="19"]').click()`)
   await Bun.sleep(80)
   need(await evalPage<boolean>(`Boolean(document.querySelector('.gq-part-detail'))`), "Clicking Part #19 must open inline details")
 

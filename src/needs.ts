@@ -6,7 +6,8 @@ import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { can } from "./rights.ts"
-import { openWait, say } from "./status.ts"
+import { moneyTitle, oneLine, questionParts, reasonWithoutNumbers, utcMonth } from "./needs-words.ts"
+import { openWait, rentWaitSentence, say, shownQuestions } from "./status.ts"
 import type { Message, Project, Quest, QuestState, Settings, Task, User } from "./types.ts"
 import { type RuleEntry, RULE } from "./need-rules.ts"
 
@@ -32,7 +33,6 @@ const BODY_MAX = 300
 const ANSWER_MAX = 30
 const NOTICE_PREFIXES = Object.keys(RULE.notice).sort((a, b) => b.length - a.length) as (keyof typeof RULE.notice)[]
 
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
 function clipWord(text: string, max: number): string {
   const s = oneLine(text)
@@ -70,7 +70,6 @@ function noticeEntry(id: string): RuleEntry | undefined {
 }
 
 const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
-
 type QuestNeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "question"
 
 function behindStoppedNums(q: Pick<Quest, "state"> & Partial<Pick<Quest, "anyway" | "behind" | "behindStopped">>): number[] {
@@ -80,7 +79,10 @@ function behindStoppedNums(q: Pick<Quest, "state"> & Partial<Pick<Quest, "anyway
   return [...new Set(q.behindStopped)].filter(n => Number.isFinite(n) && behindSet.has(n)).sort((a, b) => a - b)
 }
 
-function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "anyway" | "behind" | "behindStopped">>): QuestNeedKind | undefined {
+function questNeedKind(
+  q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "anyway" | "behind" | "behindStopped" | "questions" | "help">>,
+  now = Date.now(),
+): QuestNeedKind | undefined {
   if (q.state === "paused" || q.state === "delivered" || q.state === "stopped") return undefined
   if (RULE.questState[q.state].yes) {
     if (q.state === "asking") return "plan"
@@ -99,13 +101,17 @@ function questNeedKind(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "
   if (behindStoppedNums(q).length) return "owner"
   const w = openWait({ events: q.events })
   if (w.open && w.cause && RULE.waitCause[w.cause].yes) return "owner"
+  if (shownQuestions({ questions: q.questions }, now).length > 0) return "question"
   return undefined
 }
 
 const NEEDED = { plan: "go", ready: "push", stuck: "again", model: "model" } as const
 /** Whether this quest waits for the one who looks: for the owner, or for a member only when they may do what it waits for. */
-export function needsYou(q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "help" | "may" | "anyway" | "behind" | "behindStopped">>): boolean {
-  const kind = questNeedKind(q)
+export function needsYou(
+  q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "anyway" | "behind" | "behindStopped" | "questions" | "help" | "may">>,
+  now = Date.now(),
+): boolean {
+  const kind = questNeedKind(q, now)
   return kind !== undefined && (!q.may || (kind !== "owner" && kind !== "question" && can(q, NEEDED[kind])))
 }
 
@@ -121,6 +127,12 @@ function personAt(q: Quest): number {
 
 function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Message>): number {
   if (kind === "question") {
+    if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
+      const msg = messageById?.get(`fix-${q.id}-${q.help.n}`)
+      return msg?.at ?? q.help.case.since ?? q.at
+    }
+    const open = shownQuestions(q)
+    if (open.length) return Math.min(...open.map(x => x.at))
     const msg = q.help ? messageById?.get(`fix-${q.id}-${q.help.n}`) : undefined
     return msg?.at ?? q.help?.case?.since ?? q.at
   }
@@ -155,6 +167,7 @@ function ownerWaitKind(q: Quest): string {
   if (w.includes("no model is chosen")) return modelTier ? `no-model/${modelTier}` : "no-model"
   if (w.includes("allows no server")) return "no-server"
   if (w.includes("disk is full")) return "disk"
+  if (w.includes("renting is off") || w.includes("rented server cannot wake")) return "rent-off"
   if (/permission denied|authentication failed|could not read username|repository not found/.test(w)) return "git-access"
   return "other"
 }
@@ -166,6 +179,7 @@ function ownerWaitTitle(ws: string, q: Quest): string {
   if (reason === "no-model" || reason.startsWith("no-model/")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
   if (reason === "no-server") return framedTitle(`${ws}: allow a server for '`, qt, "'")
   if (reason === "disk") return framedTitle(`${ws}: free disk space for '`, qt, "'")
+  if (reason === "rent-off") return framedTitle(`${ws}: turn renting back on for '`, qt, "'")
   if (reason === "git-access") return framedTitle(`${ws}: fix project access for '`, qt, "'")
   return framedTitle(`${ws}: '`, qt, "' is waiting on you")
 }
@@ -177,45 +191,13 @@ function questTitle(ws: string, q: Quest, kind: QuestNeedKind, live: boolean): s
   if (kind === "stuck") return framedTitle(`${ws}: '`, qt, "' is stuck. Try again?")
   if (kind === "model") return framedTitle(`${ws}: which model goes on with '`, qt, "'?")
   if (kind === "question") {
-    const qText = oneLine(q.help?.question ?? "")
-    return qText ? clipWord(`${ws}: ${qText}`, TITLE_MAX) : framedTitle(`${ws}: question on '`, qt, "'")
+    if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
+      const qText = oneLine(q.help.question ?? "")
+      if (qText) return clipWord(`${ws}: ${qText}`, TITLE_MAX)
+    }
+    return framedTitle(`${ws}: question on '`, qt, "'")
   }
   return ownerWaitTitle(ws, q)
-}
-
-function moneyTitle(why: string): string {
-  const w = oneLine(why).toLowerCase()
-  if (w.includes("github does not know")) return "Ichor: GitHub does not know its key any more"
-  if (w.includes("missing") || w.includes("still needs")) return "Ichor: rented servers need a missing key"
-  if (w.includes("past due")) return "Ichor: rented server account is past due"
-  if (w.includes("balance")) return "Ichor: rented server balance is too low"
-  if (w.includes("month")) return "Ichor: monthly rented server limit reached"
-  return "Ichor: rented servers need your attention"
-}
-
-function reasonWithoutNumbers(raw: string): string {
-  const cleaned = raw.replace(/\d+(?:[.,]\d+)?/g, "").replace(/\s+/g, " ").trim().toLowerCase()
-  return cleaned || "renting"
-}
-
-function utcMonth(ms: number): string {
-  const d = new Date(Number.isFinite(ms) ? ms : 0)
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
-}
-
-function questionParts(text: string): { head: string; rest: string } {
-  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
-  if (!lines.length) return { head: "", rest: "" }
-
-  const segments = lines.flatMap(line => line.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean))
-
-  const qIdx = segments.findLastIndex(s => /[?？]["')\]»”’]*$/.test(s))
-  if (qIdx >= 0) {
-    const head = segments[qIdx]!
-    const rest = segments.filter((_, i) => i !== qIdx).join(" ")
-    return { head, rest }
-  }
-  return { head: lines[0]!, rest: lines.slice(1).join(" ") }
 }
 
 const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
@@ -288,27 +270,46 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         archived: !!p?.archived,
         title: n => byN?.get(n),
       })
+      const isHelpCase = kind === "question" && CASE_STATES.has(q.state) && !!q.help?.case && q.help.state === "asked"
+      const url = `/#w/${q.project}/quest/${q.id}`
+      // An owner wait on one task must not hide another task's open questions.
+      if (!x.member && !isHelpCase && (kind === "question" || kind === "owner")) {
+        for (const question of shownQuestions(q)) {
+          const bodyRaw = oneLine(question.parts[0]?.text ?? "") || st.now
+          out.push({
+            key: `${q.id}:question:${question.id}`,
+            kind: "question",
+            at: question.at,
+            project: q.project,
+            quest: q.id,
+            title: questTitle(ws, q, "question", !!p?.live),
+            body: clipWord(bodyRaw, BODY_MAX),
+            url,
+            answers: [],
+          })
+        }
+        if (kind === "question") continue
+      }
+      const title = questTitle(ws, q, kind, !!p?.live)
       const detail = kind === "model" && q.wants
         ? `${q.wants.tier}/${q.wants.model}`
         : kind === "owner"
           ? ownerWaitKind(q)
-          : kind === "question"
-            ? String(q.help?.n ?? 0)
+          : isHelpCase
+            ? String(q.help?.n ?? "")
             : ""
       const cycle = kind === "owner" && !detail.startsWith("behind-stopped/") ? ownerCycle(q) : ""
       const key = `${q.id}:${kind}:${detail}:${personAt(q)}${cycle}`
-      const title = questTitle(ws, q, kind, !!p?.live)
       const bodyRaw = kind === "plan"
         ? (oneLine(q.plan?.summary ?? "") || st.now)
         : kind === "ready"
           ? (oneLine(q.built ?? "") || st.now)
           : kind === "owner"
             ? `${st.now} ${st.you}`
-            : kind === "question"
+            : isHelpCase
               ? (oneLine(q.help?.question ?? "") || st.now)
               : st.now
       const body = clipWord(bodyRaw, BODY_MAX)
-      const url = `/#w/${q.project}/quest/${q.id}`
       const answers: NeedAnswer[] = kind === "stuck"
         ? [{ label: "Try again", do: "again" }]
         : kind === "model" && q.wants
@@ -343,7 +344,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       kind: "money",
       at,
       title: clipWord(moneyTitle(why), TITLE_MAX),
-      body: clipWord(why || "A waiting quest needs a rented server. Check server settings and billing.", BODY_MAX),
+      body: clipWord(rentWaitSentence(why, { owner: true }), BODY_MAX),
       url: "/#servers",
       answers: [],
     })
@@ -372,7 +373,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     // Group person messages per chat in chronological order for fast settling & last-person checks.
     const personByChat = new Map<string, Message[]>()
     for (const m of x.messages) {
-      if (!isPerson(m)) continue
+      if (!isPerson(m) || messageById.get("status-" + m.id)?.from === "god") continue
       const ck = m.project
       const list = personByChat.get(ck)
       if (list) list.push(m)
@@ -406,7 +407,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         continue
       }
 
-      if (m.from !== "god" || m.asks !== true || m.suggest || m.todos) continue
+      if (m.from !== "god" || m.asks !== true || m.suggest || m.todos || m.question) continue
       const ruleNotice = noticeEntry(m.id)
       if (ruleNotice && !ruleNotice.yes) continue
 
@@ -434,7 +435,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       // What the God asks a member waits for that member. What it asks the owner is answered only by the owner.
       const to = m.to && !isOwnerUser(m.to) ? m.to : undefined
       if (to !== x.member) continue
-      if (chatPeople.some(o => o.at > m.at && (to ? o.by === to : isOwnerUser(o.by)))) continue
+      if (chatPeople.some(o => o.at > m.at && (!o.re?.message || o.re.message === m.id) && (to ? o.by === to : isOwnerUser(o.by)))) continue
 
       const ws = wsName(m.project)
       const parsed = parseBlocks(m.text, { brackets: true })

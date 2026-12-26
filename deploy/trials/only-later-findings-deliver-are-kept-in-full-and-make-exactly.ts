@@ -89,7 +89,7 @@ await scenario("only-later findings deliver, are kept in full and make exactly o
   need(f2 && f2.weight === "must" && !f2.open, `Finding #2 must be repaired must, got ${JSON.stringify(f2)}`)
   need(f3 && f3.weight === "later" && f3.open && f3.text === longLater, `Finding #3 must keep full text open, got ${JSON.stringify(f3)}`)
 
-  // It became one new quest by itself when this one was live. Pressing it as well makes no second one.
+  need(!done.laterQuest && c.store.all("quest").filter(x => x.project === p.id).length === 1, "A suggestion must wait for the owner.")
   c.act(done, "later")
   c.act(done, "later")
   const projQuests = c.store.all("quest").filter(x => x.project === p.id)

@@ -12,7 +12,7 @@ import { levelOf } from "../../level.ts"
 import type { ModelNames } from "../../model-words.ts"
 import { noticeOf } from "../../notice.ts"
 import { can } from "../../rights.ts"
-import { inferStuckCause, lookingLine, lookOnly, modelChoiceName, needsYou } from "../../status.ts"
+import { inferStuckCause, lookingLine, lookOnly, modelChoiceName, needsYou, shownQuestions, whoLabel } from "../../status.ts"
 import type { ActionWhat } from "../../status.ts"
 import type {
   Finding,
@@ -1258,6 +1258,17 @@ function buildStateLabel(
     if (q.help.state === "looking") return { state: "Looking", tone: "run" }
     if (q.help.state === "asked") return needsYou(q) ? { state: "Needs you", tone: "you" } : { state: "Waiting", tone: "wait" }
   }
+  if (
+    q.state !== "delivered"
+    && q.state !== "stopped"
+    && q.state !== "paused"
+    && q.state !== "asking"
+    && q.state !== "push?"
+    && q.state !== "stuck"
+    && shownQuestions(q).length > 0
+  ) {
+    return { state: "Question", tone: "you" }
+  }
   switch (q.state) {
     case "posted":
       return { state: !opts.guest && an.openWait.open ? "Waiting" : "Queued", tone: "wait" }
@@ -1849,6 +1860,42 @@ function allYou(
         { id: "again", say: "Try again", tip: "Restart from where it stopped with fresh tries.", main: true },
         { id: "stop", say: "Stop", tip: "Close this quest without trying again.", asksFirst: true },
       ],
+    }
+  }
+
+  const openQs = shownQuestions(q)
+  if (openQs.length > 0) {
+    const q0 = openQs[0]!
+    if (q0.kind === "unread" || q0.kind === "approval") {
+      const text = q0.kind === "approval"
+        ? fitCompleteSentence(`${whoLabel(q0.who, q0.task)} waits for a permission. Try again.`, MAX_LINE, false)
+        : fitCompleteSentence(`${whoLabel(q0.who, q0.task)} waits for an unread answer. Try again.`, MAX_LINE, false)
+      return {
+        text,
+        moves: [{ id: "open", say: "Try again", tip: "Open the quest to try the agent again.", main: true }],
+      }
+    }
+    const text = openQs.length > 1
+      ? `${openQs.length} questions wait for your answer.`
+      : fitCompleteSentence(q0.parts[0]?.text ?? "", MAX_LINE, true)
+        || fitCompleteSentence(`${whoLabel(q0.who, q0.task)} asks you something.`, MAX_LINE, false)
+    if (q0.secret) {
+      const choices = q0.parts.flatMap(p => p.choices).filter(Boolean).slice(0, 2)
+      return {
+        text,
+        moves: choices.length
+          ? choices.map((c, i) => ({
+              id: "open",
+              say: fitLabel(c, 40) || "Answer",
+              tip: "Open the quest to answer this question.",
+              ...(i === 0 && { main: true }),
+            }))
+          : [{ id: "open", say: "Answer", tip: "Open the quest to answer this question.", main: true }],
+      }
+    }
+    return {
+      text,
+      moves: [{ id: "open", say: "Answer", tip: "Open the quest to answer this question.", main: true }],
     }
   }
 

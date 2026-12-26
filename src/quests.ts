@@ -2,17 +2,19 @@
  * The way of a quest: a Leader claims it, plans, a party works, a judge tries it, and then it is on the main branch.
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
-import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
+import { closeQuestions } from "./ask.ts"
 import { due, sweepOld } from "./cleanup.ts"
 import { due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep } from "./god.ts"
 import { ended } from "./hear.ts"
+import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
 import { all, get, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
-import { todosDue } from "./todos.ts"
 import { unsureNotice } from "./touched.ts"
+import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
+import { todosDue } from "./todos.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
 import { noticeTiming, liveTries, backTick, baseline, going } from "./engine/live.ts"
 import { type Kept, type KeptTask, message, tasksOf, fresh } from "./engine/kept.ts"
@@ -20,21 +22,20 @@ import { writeQuest, move } from "./engine/record.ts"
 import { stuck } from "./engine/say.ts"
 import { wait } from "./engine/waits.ts"
 import { claim } from "./engine/orders.ts"
-import { intoThread, keepTask, keepLeader } from "./engine/threads.ts"
+import { tickQuest, turnTick } from "./engine/turn.ts"
 import { admitLine } from "./engine/line.ts"
 import { planning } from "./engine/planning.ts"
 import { working, startTask } from "./engine/working.ts"
 import { landWaits, testTick } from "./engine/together.ts"
-import { turnTick } from "./engine/turn.ts"
 import { judging } from "./engine/judging.ts"
 import { undoTick } from "./engine/undo.ts"
-import { leftTick } from "./engine/cut.ts"
 import { afterTick, landTick, finish, readQuestNotice } from "./engine/land.ts"
 import { keepHour, governScope } from "./engine/hour.ts"
+import { needsCheckRecheck, recheckOldCheck } from "./check-recheck.ts"
 
 export { RELEASE, FINDING_MAX, FINDINGS_MAX, PLAN_TOTAL_MAX, PLAN_TASKS_MAX, type Kept, type KeptRun, type KeptTask, clean, list, tasksOf } from "./engine/kept.ts"
 export { keepWords } from "./engine/record.ts"
-export { builtFrom, deliveryMessage, tellChat } from "./engine/say.ts"
+export { builtFrom, deliveryMessage } from "./engine/say.ts"
 export { pauseTiming, type Seen, type WaitAnswer, patient, type TellPayload, patientAnswer, tellRun, bring, bringWithSound, agent } from "./engine/threads.ts"
 export { gitWait } from "./engine/waits.ts"
 export { post, archiveProject, add, act, setQuestModel } from "./engine/orders.ts"
@@ -50,6 +51,7 @@ export { keepHour, governScope } from "./engine/hour.ts"
 
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
+export { tellChat } from "./waits.ts"
 export { buildsOnNumbers } from "./first.ts"
 
 const TICK_MS = 1_500
@@ -72,18 +74,54 @@ async function step(q: Kept) {
 // --- The engine ---
 
 export const busy = new Set<string>()
+const rerun = new Map<string, () => void>()
 export const fails = new Map<string, { n: number; until: number }>()
-/** One step at a time for each thing, and longer pauses after each error. */
-export function once(key: string, f: () => unknown, failed: (why: string, n: number) => void, delay?: (n: number) => number) {
-  if (busy.has(key) || (fails.get(key)?.until ?? 0) > Date.now()) return
+/** One step at a time for each thing, and longer pauses after each error. Persists counts when `x` is a store; `x` may also set the pauses. */
+export function once(key: string, f: () => unknown, failed: (why: string, n: number) => void, x?: FailStore | ((n: number) => number)) {
+  const failStore = typeof x === "function" ? undefined : x, delay = typeof x === "function" ? x : failBackoffMs
+  const prev = failStore ? failStore.read() : fails.get(key)
+  if (busy.has(key) || (prev?.until ?? 0) > Date.now()) return
   busy.add(key)
-  Promise.resolve().then(f).then(() => void fails.delete(key), e => {
-    const n = (fails.get(key)?.n ?? 0) + 1
-    const waitMs = delay ? delay(n) : Math.min(60_000, 2_000 * 2 ** n)
-    fails.set(key, { n, until: Date.now() + waitMs })
+  Promise.resolve().then(f).then(() => {
+    if (failStore) failStore.write(undefined)
+    else fails.delete(key)
+  }, e => {
+    const cur = failStore ? failStore.read() : fails.get(key)
+    const n = (cur?.n ?? 0) + 1
+    const next = { n, until: Date.now() + delay(n) }
+    if (failStore) failStore.write(next)
+    else fails.set(key, next)
     console.error(key, message(e))
     failed(message(e), n)
-  }).catch(e => console.error(key, e)).finally(() => busy.delete(key))
+  }).catch(e => console.error(key, e)).finally(() => {
+    busy.delete(key)
+    const next = rerun.get(key)
+    if (next) {
+      rerun.delete(key)
+      next()
+    }
+  })
+}
+
+const runQuest = (id: string) => once(`quest ${id}`, () => {
+  const cur = get("quest", id) as Kept | undefined
+  return cur ? step(cur) : undefined
+}, (why, n) => {
+  const cur = get("quest", id) as Kept | undefined
+  if (n < waitTiming.stepTries) wait(cur, why)
+  else if (cur) stuck(cur, why, "error", { stepFails: undefined })
+}, questFailStore(id, "stepFails"))
+
+export function wakeQuest(id: string) {
+  const key = `quest ${id}`
+  if (busy.has(key)) rerun.set(key, () => runQuest(id))
+  else runQuest(id)
+}
+
+export function wakeTask(questId: string, taskId: string) {
+  const key = `task ${taskId}`
+  if (busy.has(key)) rerun.set(key, () => startTask(questId, taskId))
+  else startTask(questId, taskId)
 }
 
 /** A server that could not start work gets a small check from time to time, and new work as soon as that passes. */
@@ -100,7 +138,10 @@ export function tick() {
   homeTick()
   const { orderedGroupIds, groupIds } = admitLine()
   todosDue()
-  for (const p of all("project")) if (!p.archived) once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
+  waitsTick()
+  for (const p of all("project")) if (!p.archived) {
+    once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
+  }
   const allQuests = (all("quest") as Kept[]).sort((a, b) => (a.small ? 0 : 1) - (b.small ? 0 : 1))
   const ordered = groupIds.size
     ? (() => {
@@ -115,6 +156,7 @@ export function tick() {
       })()
     : allQuests
   for (let q of ordered) {
+    q = releaseLegacyQuestions(q) as Kept
     if (get("project", q.project)?.archived) continue
     q = governScope(q)
     // Do this synchronously, before the independent landing and shared test queues run.
@@ -132,13 +174,27 @@ export function tick() {
       if (undo !== "looking") continue
     }
     if (q.state === "delivered" || q.state === "stopped") {
-      // After many tries it is left as it is: a branch too many harms nobody.
-      if (!q.cleaned) { if (due(q)) once(`end ${q.id}`, () => finish(q), (_, n) => { if (n >= 30) move(q, { cleaned: true }) }) }
+      if ((q.questions ?? []).some(x => x.state === "open")) {
+        closeQuestions(q, q.state === "delivered" ? "The quest is delivered." : "The quest was stopped.")
+      }
+      // After many tries it is left as it is, and the conversation is told once.
+      if (!q.cleaned) {
+        if (due(q)) {
+          once(`end ${q.id}`, () => finish(q), (_, n) => {
+            if (n >= waitTiming.finishTries) {
+              const stopped = move(q, { cleaned: true, finishFails: undefined })
+              if (stopped) tellCleanupStopped(stopped, n)
+            }
+          }, questFailStore(q.id, "finishFails"))
+        }
+      }
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
       else if (needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
-    } else if (q.state === "stuck") {
-      if (stuckHelp.on) stuckTick(q)
-    } else if (q.state === "push?") {
+    } else {
+      tickQuest(q)
+      if (q.state === "stuck") {
+        if (stuckHelp.on) stuckTick(q)
+      } else if (q.state === "push?") {
       if (get("project", q.project) && q.commit && q.notice?.commit !== q.commit) {
         const commit = q.commit
         once(
@@ -153,8 +209,10 @@ export function tick() {
           n => Math.min(noticeTiming.maxMs, noticeTiming.baseMs * 2 ** n),
         )
       }
-    } else if (["posted", "planning", "working", "judging", "pushing", "going", "paused"].includes(q.state))
-      once(`quest ${q.id}`, () => step(q), (why, n) => { if (n < 6) wait(fresh(q), why); else stuck(fresh(q) ?? q, why, "error") })
+      } else if (["posted", "planning", "working", "judging", "pushing", "going", "paused"].includes(q.state)) {
+        runQuest(q.id)
+      }
+    }
   }
   for (const id of landWaits.keys()) if (get("project", id)?.archived) landWaits.delete(id)
   // What is nearest to going live comes first in the workshop.
@@ -163,20 +221,19 @@ export function tick() {
   for (const p of open) landTick(p)
   for (const p of open) testTick(p)
   for (const p of open) {
-    leftTick(p)
     afterTick(p)
     if (p.backCheck) once(`back ${p.id}`, () => backTick(p), () => {})
     else if (p.live && !p.tried && !liveTries.size && (all("quest") as Kept[]).some(q => q.project === p.id && (q.state === "working" || q.state === "judging"))) once(`look ${p.id}`, () => baseline(p), () => {})
   }
   slowWatchTick(
     (key, fn) => once(key, fn, () => {}),
-    (cur, hCase, text) => {
+    (cur, hCase) => {
       if (hCase.step === "plan" && cur.state === "planning" && cur.leader && !cur.leader.ended && (!hCase.thread || cur.leader.thread === hCase.thread)) {
-        intoThread(cur, cur.leader, text, keepLeader(cur))
+        wakeQuest(cur.id)
       } else if ((hCase.step === "build" || hCase.step === "repair") && cur.state === "working" && hCase.n !== undefined) {
         const t = tasksOf(cur).find(x => x.n === hCase.n) as KeptTask | undefined
         if (t && t.state === "running" && t.run && !t.run.ended && (!hCase.thread || t.run.thread === hCase.thread)) {
-          intoThread(cur, t.run, text, keepTask(t.id))
+          wakeTask(cur.id, t.id)
         }
       }
     },

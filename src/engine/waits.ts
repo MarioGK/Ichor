@@ -4,9 +4,9 @@ import { openWait } from "../status.ts"
 import { get } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
 import type { Project, Quest } from "../types.ts"
+import { classifyWait, nextQuestWait } from "../waits.ts"
 import { type KeptTask, tasksOf, fresh } from "./kept.ts"
-import { type Event, writeQuest, move, times } from "./record.ts"
-import { short, about } from "./say.ts"
+import { type Event, writeQuest, move } from "./record.ts"
 import { pickFor, fitFor } from "./threads.ts"
 
 export const MEASURING = "The servers are being measured."
@@ -51,13 +51,14 @@ export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
   if (!now) return
   const p = get("project", now.project)
   const chosen = p && now.state === "working" ? currentWait(p, now) ?? x : x
+  const info = classifyWait(now, chosen, get("settings", "main"))
+  const wState = nextQuestWait(now, info)
   const cur = openWait(now)
   const ev: Event[] = !cur.open || cur.cause !== chosen.cause
     ? [{ what: "waits", ...(chosen.cause && { cause: chosen.cause }), why: chosen.wait }]
     : []
-  if (sameWait(now, chosen) && !ev.length) return
-  const next = move(now, { why: chosen.wait, wants: chosen.wants }, ...ev)
-  if (next && !sameWait(now, chosen) && chosen.owner) about(next, "wait", short(next), chosen.wait, times(next, "resumed"))
+  if (sameWait(now, chosen) && !ev.length && !wState.changed && now.wait) return
+  move(now, { why: chosen.wait, wants: chosen.wants, wait: wState.wait, waitSeq: wState.waitSeq }, ...ev)
 }
 
 // --- Git ---
@@ -65,8 +66,11 @@ export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
 
 export const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
-/** A Git wait gets cause "owner" when the error is about rights or sign-in; other Git errors stay "git". */
+/** A Git wait gets cause "owner" when the error is about rights, sign-in, or no allowed server; offline own servers become "room"; other Git errors stay "git". */
 export function gitWait(err: string): Wait {
+  if (err === MEASURING) return { wait: MEASURING }
+  if (/allows no server that is on/i.test(err)) return { wait: err, cause: "owner", owner: true }
+  if (/no own server(?: that this workspace may use)? answers/i.test(err)) return { wait: "No server answers.", cause: "room" }
   const owner = GIT_AUTH.test(err)
   return { wait: `Git waits: ${err}`, cause: owner ? "owner" : "git", ...(owner && { owner: true }) }
 }
@@ -79,15 +83,16 @@ export function updateQuestWait(p: Project, q: Quest, ...events: Event[]) {
   if (!still) {
     const close: Event[] = cur.open ? [{ what: "on" }] : []
     const allEv = [...close, ...events]
-    if (nq.why || nq.wants || allEv.length) writeQuest(nq, { why: undefined }, ...allEv)
+    if (nq.why || nq.wants || nq.wait || allEv.length) writeQuest(nq, { why: undefined }, ...allEv)
   } else {
+    const info = classifyWait(nq, still, get("settings", "main"))
+    const wState = nextQuestWait(nq, info)
     const waitEv: Event[] = !cur.open || cur.cause !== still.cause
       ? [{ what: "waits", ...(still.cause && { cause: still.cause }), why: still.wait }]
       : []
     const allEv = [...events, ...waitEv]
-    if (!sameWait(nq, still) || allEv.length) {
-      const next = writeQuest(nq, { why: still.wait, wants: still.wants }, ...allEv)
-      if (!sameWait(nq, still) && still.owner) about(next, "wait", short(next), still.wait, times(next, "resumed"))
+    if (!sameWait(nq, still) || allEv.length || wState.changed || !nq.wait) {
+      writeQuest(nq, { why: still.wait, wants: still.wants, wait: wState.wait, waitSeq: wState.waitSeq }, ...allEv)
     }
   }
 }

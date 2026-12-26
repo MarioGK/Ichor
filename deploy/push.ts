@@ -2,7 +2,7 @@
  *  v2 prefs, guest limits, visibility ("looking"), quiet hours, retries, 410 removal, sign-out, restart,
  *  quick answer route and zero secret leaks. */
 import { createDecipheriv, createHash, createHmac } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { Database } from "bun:sqlite"
 import { waitForEvent } from "./pace.ts"
 import { ownTmp } from "./own-tmp.ts"
@@ -108,6 +108,7 @@ try {
   const god = await import("../src/god.ts")
   const push = await import("../src/push.ts")
   const status = await import("../src/status.ts")
+  const notifyMod = await import("../src/web/notify.tsx")
   const madeUp = await import("./made-up.ts")
 
   // Verify src/push.ts has no isAsk, no trailing "?" rule, and no own list of quest states (asking/push?/stuck).
@@ -373,6 +374,115 @@ try {
     && sent.length === 2
     && sent.every(s => s.payload.kind === "needs" && s.payload.title === "Alpha: Which branch should I use?" && s.payload.url === `/alpha/chat/${askMsg.id}` && s.payload.actions?.length === 2),
     `asks=true with answers push wrong: ${JSON.stringify(sent)}`,
+  )
+  sent.length = 0
+
+  // 5d-2. Agent question on a quest (with its ask-... message in store) makes ONE notification with the quest-page URL (also in a room), and closes on answer.
+  clock += 300_000
+  const qAgentWs = store.save("quest", {
+    id: "q-agent-ask-ws",
+    n: 41,
+    project: oldProject.id,
+    title: "Choose export layout",
+    goal: "Export layout",
+    state: "working",
+    round: 1,
+    at: clock,
+  })
+  // A stored question must be visible after restart, before a new agent message arrives.
+  const { openNeeds } = await import("../src/needs.ts")
+  const restored = openNeeds({
+    projects: [oldProject], messages: [], users: [],
+    quests: [{ ...qAgentWs, questions: [{
+      id: "restored", n: 1, who: "task", task: 1, server: "s1", thread: "thr-ask-ws", at: clock,
+      parts: [{ text: "Which columns should appear in the export?", choices: ["All", "Summary"] }], about: "other", kind: "asked", state: "open",
+    }] }],
+  })
+  need(restored.filter(n => n.quest === qAgentWs.id && n.kind === "question").length === 1,
+    "A restored agent question needs one owner notification.")
+  const askPath = `${import.meta.dir}/../src/ask.ts`
+  const askMod = existsSync(askPath) ? await import("../src/ask.ts") : undefined
+  let askQId = `${qAgentWs.id}-q1`
+  if (askMod) {
+    const recWs = askMod.recordQuestion(qAgentWs, {
+      who: "task",
+      task: 1,
+      run: { server: "s1", thread: "thr-ask-ws", link: "", model: "a/b", started: clock },
+      parts: [{ text: "Which columns should appear in the export?", choices: ["All", "Summary"] }],
+      about: "other",
+      kind: "asked",
+    })
+    askQId = recWs.question.id
+  } else {
+    // On base code before src/ask.ts existed, seed the quest question and ask-... message directly so
+    // openNeeds and push delivery run and fail on the missing feature instead of failing to import.
+    store.save("quest", {
+      ...qAgentWs,
+      questions: [{
+        id: askQId,
+        n: 1,
+        who: "task",
+        task: 1,
+        thread: "thr-ask-ws",
+        server: "s1",
+        at: clock,
+        parts: [{ text: "Which columns should appear in the export?", choices: ["All", "Summary"] }],
+        about: "other",
+        kind: "asked",
+        state: "open",
+      }],
+    })
+    store.save("message", {
+      id: `ask-${askQId}`,
+      project: oldProject.id,
+      from: "god",
+      text: "Quest 41: Choose export layout — The builder of task 1 asks:\nWhich columns should appear in the export?\n- All\n- Summary",
+      asks: true,
+      quest: qAgentWs.id,
+      question: askQId,
+      at: clock,
+    })
+  }
+  need(store.get("message", `ask-${askQId}`), "ask-... conversation mirror message was not saved.")
+  const wsNeedsForQ = push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${askQId}`)
+  need(
+    wsNeedsForQ.length === 1
+    && wsNeedsForQ[0]!.kind === "question"
+    && wsNeedsForQ[0]!.quest === qAgentWs.id
+    && wsNeedsForQ[0]!.url === `/#w/${oldProject.id}/quest/${qAgentWs.id}`,
+    `Expected exactly 1 need with workspace quest URL (not 2 with ask-...): ${JSON.stringify(wsNeedsForQ)}`,
+  )
+  await push.flushOnce(clock, mockSend)
+  await push.flushOnce(clock + push.WAIT_MS, mockSend)
+  need(
+    sent.length === 2
+    && sent.some(s => s.endpoint === epOwner1)
+    && sent.some(s => s.endpoint === epOwner2)
+    && sent.every(s => s.payload.url === "/alpha/41-choose-export-layout"
+      && s.payload.kind === "needs" && s.payload.keys?.length === 1 && s.payload.keys[0] === wsNeedsForQ[0]!.key),
+    `Agent question should send 1 notification per owner device with quest URL: ${JSON.stringify(sent)}`,
+  )
+  const wsPayload = sent[0]!.payload
+  const wsQTag = wsPayload.tag as string
+  sent.length = 0
+
+  // Answering the question closes the notification on every device (server close push + client shouldCloseNotification).
+  if (!askMod) throw new Error("Agent question module src/ask.ts is missing.")
+  const ansWs = askMod.answerQuestion(qAgentWs.id, askQId, "Summary", "owner")
+  need(ansWs.ok, `answerQuestion failed: ${ansWs.why}`)
+  need(push.currentNeeds().filter(n => n.quest === qAgentWs.id || n.message === `ask-${askQId}`).length === 0,
+    "Answered agent question must leave zero open needs.")
+  need(
+    notifyMod.shouldCloseNotification(
+      { tag: wsQTag, data: wsPayload },
+      { needs: push.currentNeeds(), quests: store.all("quest"), open: {}, visible: false },
+    ),
+    "shouldCloseNotification must close the notification on open devices once answered.",
+  )
+  await push.flushOnce(clock + push.WAIT_MS + 1_000, mockSend)
+  need(
+    sent.length === 2 && sent.every(s => s.payload.close === true && s.payload.tags?.includes(wsQTag)),
+    `Answering must send close push to every owner device: ${JSON.stringify(sent)}`,
   )
   sent.length = 0
 
