@@ -26,11 +26,14 @@ export function shopWaiting(): { project: string; since: number }[] {
 const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop)))
 
 const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
-/** The servers that could take a job, best first, whether they have one or not. */
-export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => Number(!!a.rented) - Number(!!b.rented) || idle(b) - idle(a))
+/**
+ * The servers that could take a job, best first, whether they have one or not. A rented machine that is awake costs money each
+ * minute, so it gets the job before own servers do: on 25 December it stood at 0 of 8 cores while gamma was full.
+ */
+export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => Number(!!b.rented) - Number(!!a.rented) || idle(b) - idle(a))
 
 /**
- * Takes a free workshop at once, or nothing. Own servers first, then the one whose cores have the least to do. `where` asks for an own
+ * Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. `where` asks for an own
  * server only, or for a rented one only: there nothing else runs, so a long check is quick and nothing fails for want of time.
  */
 export function takeShop(p: Project, what: string, where?: "own" | "rented"): Shop | undefined {

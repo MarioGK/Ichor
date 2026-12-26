@@ -1,8 +1,9 @@
-/** Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
+/** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { vibrateMoment } from "./feel.ts"
 import { metMoment, type Missed } from "./met.ts"
 import { findPlace, middlePlace, questElement, readLandmarks, visibleBox, writingRects } from "./places.ts"
-import { POWER, prefs, reducedMotion, savePrefs, subscribePrefs } from "./prefs.ts"
+import { POWER, prefs, reducedMotion, subscribePrefs } from "./prefs.ts"
+import { announceQuiet, offerSound } from "./say.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
 import { audioState, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
 import { MOMENT_INFO, shortWords, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
@@ -10,65 +11,8 @@ import { MOMENT_INFO, shortWords, wordsFor, type Landmarks, type MomentDetail, t
 const TAU = Math.PI * 2
 const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a))
 
-// --- Live status & offer state consumed by <Feast /> ---
-
-let offerVisible = false
-let quietStatus: { text: string; key: number } | undefined
-let quietTimer: ReturnType<typeof setTimeout> | undefined
-const uiListeners = new Set<() => void>()
-const notifyUi = () => {
-  for (const f of uiListeners) f()
-}
-
-export const subscribeFeastUi = (f: () => void) => {
-  uiListeners.add(f)
-  return () => {
-    uiListeners.delete(f)
-  }
-}
-
-let cachedUi = { offer: false, status: undefined as typeof quietStatus }
-export function feastUiSnapshot() {
-  if (cachedUi.offer !== offerVisible || cachedUi.status !== quietStatus) {
-    cachedUi = { offer: offerVisible, status: quietStatus }
-  }
-  return cachedUi
-}
-
-export function announceQuiet(text: string) {
-  if (quietTimer !== undefined) clearTimeout(quietTimer)
-  quietStatus = { text, key: Date.now() }
-  notifyUi()
-  quietTimer = setTimeout(() => {
-    quietTimer = undefined
-    quietStatus = undefined
-    notifyUi()
-  }, 3200)
-}
-
-function maybeShowOffer() {
-  const p = prefs()
-  if (p.offered || p.sound || offerVisible) return
-  offerVisible = true
-  notifyUi()
-}
-
-export function dismissOffer(turnOn: boolean) {
-  offerVisible = false
-  savePrefs(turnOn ? { sound: true, offered: true } : { offered: true })
-  notifyUi()
-}
-
-// Hide offer automatically if sound is enabled or dismissed from Settings / another tab.
 subscribePrefs(() => {
-  const p = prefs()
-  if (offerVisible && (p.offered || p.sound)) {
-    offerVisible = false
-    notifyUi()
-  }
-  if (active && POWER[p.strength] === 0 && !active.stands) {
-    active.end()
-  }
+  if (active && POWER[prefs().strength] === 0 && !active.stands) active.end()
 })
 
 // --- Active stage ---
@@ -172,8 +116,23 @@ class Stage implements StageView {
     this.sigil = img
   }
 
+  /** The card and where it stood when all around it was looked at last, and for how many frames that has held. */
+  private seenAt?: { el: Element | null; at: string; held: number }
+
   measure(): boolean {
     const el = this.place.find()
+    // Looking for what covers the card makes the browser work out every style anew. Only when it moved, and now and then.
+    if (el && !this.stands) {
+      const r = el.getBoundingClientRect(), at = `${r.left},${r.top},${r.width},${r.height},${innerWidth},${innerHeight}`
+      if (this.seenAt?.el === el && this.seenAt.at === at && this.seenAt.held++ < 15) return true
+      this.seenAt = { el, at, held: 0 }
+    }
+    if (this.look(el)) return true
+    this.seenAt = undefined
+    return false
+  }
+
+  private look(el: Element | null): boolean {
     if (this.place.middle) {
       const all = el?.getBoundingClientRect() ?? null
       if (!all || all.width <= 0 || all.height <= 0) return false
@@ -713,7 +672,7 @@ function finishCurrent(detail: MomentDetail) {
   const wasDelivery = (detail.name === "delivered" || detail.name === "live") && detail.delivery && !detail.sample
   active = undefined
   busy = false
-  if (wasDelivery) maybeShowOffer()
+  if (wasDelivery) offerSound()
   if (queue.length > 0 && !document.hidden) {
     pump()
   } else {
