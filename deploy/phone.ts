@@ -800,6 +800,7 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
 
 export type PageHandle = {
   engine: "chromium" | "webkit"
+  desktopPage?: () => Promise<PageHandle>
   setCookie(name: string, value: string, url: string): Promise<void>
   clearCookies(): Promise<void>
   setViewport(width: number, height: number, theme: "dark" | "light", safeArea?: boolean, mobile?: boolean): Promise<void>
@@ -1262,6 +1263,7 @@ export class WebKitBrowser {
     const self = this
     return {
       engine: "webkit",
+      desktopPage: () => self.newPage(),
       async setCookie(name, value, url) {
         const u = new URL(url)
         await self.send("Playwright.setCookies", {

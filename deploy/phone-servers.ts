@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Quest, Server, Task } from "../src/types.ts"
-import type { PageHandle, PhoneFault } from "./phone.ts"
+import type { PageHandle, PhoneFault, RunningIchor } from "./phone.ts"
 
 const server = "phone-work"
 const sentence = "This one first: move a waiting quest to the front"
@@ -163,13 +163,20 @@ function measure(worker: string, expected: typeof labels, width: number): Measur
   return { lines, beta: own ? betaMeters(own) : "", failures }
 }
 
-type View = { page: PageHandle; theme: "dark" | "light"; width: number; height: number; safeArea: boolean }
+type View = {
+  page: PageHandle
+  server: RunningIchor
+  theme: "dark" | "light"
+  width: number
+  height: number
+  safeArea: boolean
+}
 
 export async function auditServers(view: View, checks: ServerCheck[]): Promise<PhoneFault[]> {
   const { page, width, height, theme, safeArea } = view
   const faults: PhoneFault[] = []
   const scroll = await page.eval<number[]>(`[scrollX, scrollY, document.querySelector(".sv-page").scrollTop, document.querySelector(".sv-page").scrollLeft]`)
-  async function check(w: number) {
+  async function check(w: number, page: PageHandle) {
     const result: ServerCheck = { engine: page.engine, width: w, safeArea: w === width && safeArea, lines: {}, beta: "", failures: [] }
     checks.push(result)
     try {
@@ -190,10 +197,22 @@ export async function auditServers(view: View, checks: ServerCheck[]): Promise<P
   }
   const desktop = width === 360 && theme === "dark"
   try {
-    await check(width)
-    if (desktop) await check(1440)
+    await check(width, page)
+    // WPE can restore innerHeight while leaving the app and tab bar at zero height.
+    // Only the disposable page may leave fixed layout in WebKit.
+    if (desktop && page.desktopPage) {
+      const separate = await page.desktopPage()
+      try {
+        await separate.setCookie("ichor", view.server.seeded.ownerToken, view.server.url)
+        await separate.navigate(view.server.url + "/#servers")
+        await separate.waitFor('document.querySelector(".sv-page")', "desktop Servers route", 20_000)
+        await check(1440, separate)
+      } finally {
+        await separate.close()
+      }
+    } else if (desktop) await check(1440, page)
   } finally {
-    if (desktop) {
+    if (desktop && !page.desktopPage) {
       await page.setViewport(width, height, theme, safeArea)
       await page.waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "Servers phone viewport restored", 5000)
     }
