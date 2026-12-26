@@ -118,6 +118,8 @@ const CityCard = memo(function CityCard({
         data-stage={city.stage}
         data-selected={selected || undefined}
         data-holds={city.holds.join(" ")}
+        data-members={city.quests.join(" ")}
+        data-leaders={city.leaders.join(" ")}
         aria-label={ariaLabel}
         style={{ ...boxStyle(box), borderWidth: `${border}px` }}
         onClick={e => {
@@ -228,7 +230,9 @@ export const WorldView = memo(function WorldView({
     <section className="atlas-map" aria-label={`${project.name} map`} data-size={layout.size}>
       <style>{css}</style>
       <div ref={stageRef} className="atlas-stage">
-        <div ref={layerRef} className="atlas-world" style={worldStyle}>
+        <div ref={layerRef} className="atlas-world" style={worldStyle}
+          data-labels={JSON.stringify([layout.citadel, ...layout.cities].map(({ box, body }) =>
+            [box.x + body.x, box.y + body.y, body.w, body.h]))}>
           <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} />
 
           <Citadel

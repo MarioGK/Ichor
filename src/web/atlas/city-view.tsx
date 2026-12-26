@@ -99,6 +99,7 @@ export function CityContent({
         ))}
         {city && city.delivered > 0 && <>
           <button type="button" className="atlas-city-delivered" aria-expanded={deliveredOpen}
+            data-members={groups.done.map(card => card.quest.id).join(" ")}
             onClick={onToggleDelivered}>
             <Icon name="down" size={16} />{city.delivered} delivered
           </button>
