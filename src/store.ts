@@ -76,14 +76,15 @@ export function savePeople(project: string, members: string[], expected: string[
   if (expectedRev !== undefined && expectedRev !== rev) throw new Error("People have changed. Refresh and try again.")
 
   // A grant requires uninterrupted membership, including when an invitation is accepted.
-  const retained = (id: string) => old.members?.includes(id) && members.includes(id)
-  if (owners?.some(id => !retained(id) || id === "owner" || maps.user.get(id)?.role === "owner")) {
+  const retained = (id: string) => old.members?.includes(id) && members.includes(id) && id !== "owner" && maps.user.get(id)?.role !== "owner"
+  if (owners?.some(id => !retained(id))) {
     throw new Error("Only existing members can become project Owners.")
   }
   const grants = [...new Set((owners ?? old.owners ?? []).filter(retained))]
   const same = (before: string[] | undefined, after: string[]) =>
     (before?.length ?? 0) === after.length && after.every((id, i) => before?.[i] === id)
-  if (same(old.members, members) && same(old.expected, expected) && same(old.owners, grants)) return old
+  const sameOwners = (old.owners?.length ?? 0) === grants.length && grants.every(id => old.owners?.includes(id))
+  if (same(old.members, members) && same(old.expected, expected) && sameOwners) return old
   return keep("project", {
     ...old,
     members: members.length ? [...members] : undefined,
