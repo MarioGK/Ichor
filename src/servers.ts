@@ -303,9 +303,8 @@ function crowds(quest?: string, only?: string, load?: Load) {
   return result
 }
 /** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
-export function reserve(server: string, title: string, quest?: string) {
-  const n = Number(title.match(/^\[Q(\d+)\]/)?.[1])
-  const r = { server, quest: quest ?? all("quest").find(q => q.n === n)?.id }
+export function reserve(server: string, questId?: string): () => void {
+  const r = { server, quest: questId }
   reserved.add(r)
   return () => void reserved.delete(r)
 }
@@ -417,10 +416,10 @@ type PlacementWait = { full: string; cause?: WaitCause; none?: boolean }
 
 /** Select and hold the slot in one turn, before the caller starts any asynchronous work. */
 export function claimWorker(p: Project, quest: string | undefined, model: string, can: (s: Server) => boolean,
-  title: string, exclude: ReadonlySet<string>): { server: Server; release: () => void } | PlacementWait {
+  _title: string, exclude: ReadonlySet<string>): { server: Server; release: () => void } | PlacementWait {
   const server = place(p, quest, model, can, false, exclude)
   if ("full" in server) return server
-  return { server, release: reserve(server.id, title, quest) }
+  return { server, release: reserve(server.id, quest) }
 }
 
 const STILL_ASKS = { full: "The rented machine still checks whether the model answers there.", cause: "room" as const }

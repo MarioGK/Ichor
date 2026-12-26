@@ -440,9 +440,9 @@
 }
 @keyframes atlasDrift {
   0% { transform: translate(-49%, 18%); opacity: 0; }
-  26% { opacity: .33; }
-  57% { opacity: .22; }
-  75% { opacity: .3; }
+  26% { opacity: .26; }
+  57% { opacity: .18; }
+  75% { opacity: .24; }
   100% { transform: translate(49%, -18%); opacity: 0; }
 }
 .atlas-spire, .atlas-flare {
@@ -456,14 +456,16 @@
   animation-duration: calc(var(--map-journey) / 3);
 }
 @keyframes atlasLantern {
-  0%, 100% { opacity: .25; }
-  32% { opacity: .84; }
-  45% { opacity: .59; }
-  56% { opacity: .75; }
+  0%, 100% { opacity: .22; }
+  32% { opacity: .76; }
+  45% { opacity: .54; }
+  56% { opacity: .68; }
 }
 .atlas[data-hidden] .atlas-weather * { animation-play-state: paused !important; }
-/* Leave the camera and delivery sparks moving while the delivery plays. */
-:root:has(> .effect-scene:is([data-name="delivered"], [data-name="live"])) .atlas-world
+/* Leave the camera and delivery sparks moving while a foreground moment plays or someone is typing. */
+:root:has(> .effect-scene:not([data-still])) .atlas-world
+  :is(.atlas-weather *, .atlas-city-glow, .atlas-embers i),
+.atlas:has(:is(textarea:focus, input[type="text"]:focus, [contenteditable="true"]:focus)) .atlas-world
   :is(.atlas-weather *, .atlas-city-glow, .atlas-embers i) {
   animation-play-state: paused;
 }

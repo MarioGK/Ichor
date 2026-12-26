@@ -110,31 +110,33 @@ function star(c: CanvasRenderingContext2D, x: number, y: number, radius: number)
 
 const phase = (t: number, start: number, duration: number) => Math.min(1, Math.max(0, (t - start) / duration))
 const open = (k: number) => 1 - (1 - k) ** 3
+const easeInOut = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2)
 
 export const posted: Scene = {
   length: 1.8,
   still: 0.74,
   tick(s) {
     s.once("strike", 0.22, () => {
-      s.burst("spark", 0, 24, 42, 80, 275, { drag: 0.96, g: 120, life: 0.72, size: 2.7 })
-      s.burst("ember", 0, 24, 24, 34, 142, { drag: 0.95, g: -55, life: 1.3, size: 2.5 })
+      s.burst("spark", 0, 24, 24, 72, 235, { drag: 0.95, g: 120, life: 0.68, size: 2.5 })
+      s.burst("ember", 0, 24, 14, 30, 128, { drag: 0.95, g: -52, life: 1.15, size: 2.3 })
     })
     s.once("unfurl", 0.46, () => {
       for (const side of [-1, 1]) {
-        s.burst("spark", side * 62, -28, 10, 48, 132, { a0: -2.8, a1: -0.3, g: 185, life: 0.72, size: 2.4, white: true })
+        s.burst("spark", side * 62, -28, 6, 44, 118, { a0: -2.8, a1: -0.3, g: 185, life: 0.66, size: 2.2, white: true })
       }
     })
   },
   draw(s, c) {
     const t = s.t
     const strike = phase(t, 0, 0.22)
-    const spread = open(phase(t, 0.22, 0.4))
-    const leave = phase(t, 1.27, 0.46)
-    const flare = phase(t, 0.2, 0.84)
-    const size = 4 * (1 - 0.72 * leave ** 3)
+    const spread = open(phase(t, 0.22, 0.36))
+    const leave = easeInOut(phase(t, 1.3, 0.48))
+    const flare = phase(t, 0.2, 0.78)
+    const settle = Math.sin(phase(t, 0.58, 0.72) * Math.PI) * 0.5
+    const size = 4 * (1 - 0.68 * leave)
     c.save()
-    c.globalAlpha = phase(t, 0, 0.08) * (1 - leave ** 2)
-    c.translate(0, s.up)
+    c.globalAlpha = phase(t, 0, 0.08) * (1 - leave)
+    c.translate(0, s.up - settle)
     c.scale(size, size)
 
     // A descending trail, then a ring of embers flung out by the impact.
