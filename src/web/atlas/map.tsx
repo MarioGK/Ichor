@@ -302,6 +302,9 @@ export const AtlasMapView = memo(function AtlasMapView({
         {model.list.map(entry => {
           const detail = model.byId[entry.id]
           const nowText = detail?.kind === "quest" ? detail.status.now : entry.summary
+          const etaText = detail?.kind === "quest" && detail.eta
+            ? [detail.eta.text, detail.eta.longer].filter(Boolean).join(". ")
+            : ""
           return (
             <li key={entry.id}>
               <button
@@ -313,7 +316,7 @@ export const AtlasMapView = memo(function AtlasMapView({
                 onBlur={() => onFocusPlace(null)}
                 onClick={() => onSelectEntry(entry.id)}
               >
-                {entry.title}. {entry.sub}. {nowText}
+                {entry.title}. {entry.sub}. {nowText}{etaText ? ` ${etaText}.` : ""}
               </button>
             </li>
           )

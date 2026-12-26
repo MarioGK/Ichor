@@ -39,6 +39,8 @@ export class Keeper<T> {
   }
   watch = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f) } }
   look = () => this.now
+  /** Whether it stands on a page right now. */
+  get watched() { return this.listeners.size > 0 }
   private set(now: Now<T>, still?: number) {
     clearTimeout(this.timer)
     this.now = now
@@ -112,8 +114,10 @@ let kept = 0
 const lists = new Set<() => void>()
 export const useKept = () => useSyncExternalStore(f => { lists.add(f); return () => { lists.delete(f) } }, () => kept, () => kept)
 onHello(() => { for (const k of keepers.values()) k.back() })
+/** Whether loading a new version would lose something. Words that were left behind in a closed tab do not count, or the page would never be renewed. */
+export const busy = (k: Keeper<any>) => k.now.state === "waiting" || k.now.state === "saving" || (k.now.state === "typing" && k.watched)
 // A new version does not load itself over a change that has not arrived.
-holds.add(() => [...keepers.values()].some(k => k.now.state === "waiting" || k.now.state === "saving" || k.now.state === "typing"))
+holds.add(() => [...keepers.values()].some(busy))
 /** What has not arrived yet. */
 export const waiting = () => [...keepers.values()].filter(k => k.now.state === "waiting").length
 
