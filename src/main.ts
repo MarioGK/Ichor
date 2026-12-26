@@ -706,6 +706,13 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (!me) return wrong(401, "Sign in first.")
     return changesRoute(r, url, me)
   }
+  if (first === "looks" && extra === undefined && reads) {
+    const me = session(r)
+    if (!me) return toPage()
+    if (!me.owner) return wrong(403, "Only the owner can do that.")
+    const { looksRoute } = await import("./looks/serve.ts")
+    return await looksRoute(path) ?? missing()
+  }
   return new Response("Nothing here.", { status: 404 })
 }
 
