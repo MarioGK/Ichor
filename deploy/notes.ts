@@ -16,6 +16,20 @@ import { resolveLocal } from "../src/when.ts"
 export const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 export const REPO_ROOT = resolve(import.meta.dir, "..")
 export const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
+/** Both isolated engines import the tool versions from the rental recipe at startup. */
+export function copyWorkerSource(srcDir: string, root: string) {
+  const treeDir = join(root, "tree")
+  const treeSrc = join(treeDir, "src")
+  mkdirSync(treeDir, { recursive: true })
+  cpSync(srcDir, treeSrc, { recursive: true })
+  symlinkSync(REPO_NODE_MODULES, join(treeDir, "node_modules"))
+  const recipe = join("deploy", "rent", "Dockerfile")
+  const source = join(dirname(srcDir), recipe)
+  mkdirSync(join(treeDir, "deploy", "rent"), { recursive: true })
+  cpSync(existsSync(source) ? source : join(REPO_ROOT, recipe), join(treeDir, recipe))
+  return treeSrc
+}
+
 const WARMUP_NOTE = "Hello, just saying hi."
 
 /** The three notes that must make to-dos; every other note must make none. */
@@ -1913,11 +1927,7 @@ export function readBareRepoFiles(bare: string | undefined): Record<string, stri
 /** Loads the target `--src` inside the worker's isolated temp tree, seeds the standing state, and prepares home.ts if present. */
 async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: string, extraHomeFiles?: Record<string, string>) {
   const t3Home = join(root, "t3")
-  const treeDir = join(root, "tree")
-  const treeSrc = join(treeDir, "src")
-  mkdirSync(treeDir, { recursive: true })
-  cpSync(srcDir, treeSrc, { recursive: true })
-  symlinkSync(REPO_NODE_MODULES, join(treeDir, "node_modules"))
+  const treeSrc = copyWorkerSource(srcDir, root)
 
   // Git identity inside isolated HOME only.
   writeFileSync(join(root, ".gitconfig"), "[user]\n\tname = Ichor Notes\n\temail = notes@localhost\n[init]\n\tdefaultBranch = main\n")

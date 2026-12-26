@@ -3,7 +3,7 @@
  * - A missing --wishes file must fail non-zero and report it could not run, even when ICHOR_PROOF is set.
  * - Explicit --self-test --check-docs runs offline checks cleanly inside an isolated HOME.
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -76,6 +76,23 @@ try {
     )
   }
 
+  // Exercise the isolated engine, including its import-time recipe lookup, without a model.
+  {
+    const fixture = join(tmp, "wish.json")
+    const result = join(tmp, "result.json")
+    writeFileSync(fixture, JSON.stringify({ n: 1, text: "How does the inbox work?" }))
+    writeFileSync(join(tmp, "claude"), `#!/bin/sh
+cat >/dev/null
+printf '%s\\n' '${JSON.stringify({ result: JSON.stringify({ reply: "Offline answer", notes: [{ id: "1", became: "answer" }] }) })}'
+`, { mode: 0o700 })
+    const r = run(["--worker-wish-file", fixture, "--worker-n", "1", "--worker-run", "1"], {
+      PATH: tmp + ":" + process.env.PATH, ICHOR_HOME: join(tmp, "ichor"), T3CODE_HOME: join(tmp, "t3"),
+      ICHOR_CUT_ROOT: tmp, ICHOR_CUT_REAL_HOME: tmp, ICHOR_CUT_RESULT: result,
+    })
+    need(r.exitCode === 0, r.stderr)
+    const measured = JSON.parse(readFileSync(result, "utf8"))
+    need(measured.calls.length > 0 && measured.calls[0].resultText.includes("Offline answer"), "The isolated engine never reached the test CLI")
+  }
   console.log("deploy/god-cut.ts CLI missing-input and offline-check tests passed.")
 } finally {
   rmSync(tmp, { recursive: true, force: true })

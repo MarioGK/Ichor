@@ -10,7 +10,7 @@
  *   bun deploy/god-cut.ts --self-test     # no model: checks parsing, evaluation, 7 caught faults, table, pool
  *   bun deploy/god-cut.ts --check-docs    # no model: checks docs/cut-a-wish.md 10-wish table and live limits
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import type { Message, Project, Quest, User } from "../src/types.ts"
 import {
@@ -19,6 +19,7 @@ import {
   REPO_NODE_MODULES,
   REPO_ROOT,
   callClaude,
+  copyWorkerSource,
   gitCmd,
   gitRev,
   makeBareRepo,
@@ -237,11 +238,7 @@ async function runCutWorker(srcDir: string, godModel: string, leaderModel: strin
   const root = process.env.ICHOR_CUT_ROOT!
   const realHome = process.env.ICHOR_CUT_REAL_HOME!
   const t3Home = join(root, "t3")
-  const treeDir = join(root, "tree")
-  const treeSrc = join(treeDir, "src")
-  mkdirSync(treeDir, { recursive: true })
-  cpSync(srcDir, treeSrc, { recursive: true })
-  symlinkSync(REPO_NODE_MODULES, join(treeDir, "node_modules"))
+  const treeSrc = copyWorkerSource(srcDir, root)
 
   writeFileSync(join(root, ".gitconfig"), "[user]\n\tname = Ichor Cut\n\temail = cut@localhost\n[init]\n\tdefaultBranch = main\n")
 
