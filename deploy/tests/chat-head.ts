@@ -93,7 +93,7 @@ type Measure = {
 if (!findChromium()) {
   console.log("chat-head B: skipped, Chromium is not installed")
 } else {
-  const css = ["src/web/style.css", "src/web/game/kit.css", "src/web/game/chat.css", "src/web/models.css"]
+  const css = ["src/web/design/tokens.css", "src/web/style.css", "src/web/game/kit.css", "src/web/game/chat.css", "src/web/models.css"]
     .map(f => readFileSync(join(REPO, f), "utf8"))
     .join("\n")
   const cases = [

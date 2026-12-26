@@ -537,6 +537,7 @@ if (!built.success) {
 }
 const bundleJs = readFileSync(join(tmp, "dist", "harness.js"), "utf8")
 const cssFiles = [
+  "src/web/design/tokens.css",
   "src/web/style.css",
   "src/web/now.css",
   "src/web/effects.css",

@@ -11,7 +11,7 @@ import { isOwner } from "../rights.ts"
 import { feel } from "./effects/feel.ts"
 import folderCss from "./folder.css" with { type: "text" }
 import { DiffView } from "./folder.tsx"
-import { Button } from "./game/kit.tsx"
+import { Button, Tabs } from "./game/kit.tsx"
 import { ArtIcon } from "./game/world.tsx"
 import { Icon } from "./icons.tsx"
 import { onSkills, order, useLive, type SkillText, type State } from "./live.ts"
@@ -148,10 +148,9 @@ function SkillTextPreview({
     <div className="sk-reader">
       {hasDiff && (
         <div className="sk-reader-bar">
-          <div className="folder-seg-tabs" role="tablist" aria-label="Skill text view">
-            <button type="button" role="tab" aria-selected={!showFull} onClick={() => setShowFull(false)}>What changed</button>
-            <button type="button" role="tab" aria-selected={showFull} onClick={() => setShowFull(true)}>Full text</button>
-          </div>
+          <Tabs className="folder-seg-tabs" label="Skill text view" value={showFull ? "full" : "changes"}
+            items={[{ id: "changes", label: "What changed" }, { id: "full", label: "Full text" }]}
+            onChange={id => setShowFull(id === "full")} />
         </div>
       )}
       <div className="sk-reader-files">

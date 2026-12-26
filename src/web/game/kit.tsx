@@ -4,6 +4,8 @@
  * Every existing export name and prop is preserved for page builders.
  */
 import {
+  cloneElement,
+  isValidElement,
   memo,
   useCallback,
   useEffect,
@@ -787,11 +789,11 @@ export type SigilFrameProps = {
 }
 
 const FRAME_STROKES: Record<Tone, string> = {
-  calm: "var(--silver-mid)",
+  calm: "var(--silver)",
   run: "var(--blood-bright)",
   you: "var(--gold)",
-  wait: "var(--wait)",
-  done: "var(--blood-bright)",
+  wait: "var(--text-2)",
+  done: "var(--done-ink)",
   bad: "var(--bad-bright)",
 }
 
@@ -927,7 +929,7 @@ export function SigilFrame({
       <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
         <path
           d={f.d}
-          fill="#08090c"
+          fill="var(--ground)"
           stroke={FRAME_STROKES[tone]}
           strokeWidth={2.5}
           strokeLinejoin="round"
@@ -1275,7 +1277,37 @@ export function TipAnnouncer() {
   return <div className="gk-sr" role="status" aria-live="polite" aria-atomic="true">{msg}</div>
 }
 
-// --- Sheet ---
+export type FieldProps = {
+  label: string
+  hint?: string
+  error?: string
+  children: ReactNode
+  className?: string
+}
+
+export function Field({ label, hint, error, children, className }: FieldProps) {
+  const uid = useId()
+  if (!isValidElement<{ id?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }>(children)) {
+    throw new Error("Field needs one input, select or textarea")
+  }
+  const id = children.props.id || uid
+  const message = error || hint
+  const messageId = uid + "-message"
+  const description = [children.props["aria-describedby"], message && messageId].filter(Boolean).join(" ")
+  return (
+    <div className={`gk-field${className ? ` ${className}` : ""}`}>
+      <label htmlFor={id}>{label}</label>
+      {cloneElement(children, {
+        id,
+        "aria-describedby": description || undefined,
+        "aria-invalid": error ? true : children.props["aria-invalid"],
+      })}
+      {message && <span key={error ? "error" : "hint"} id={messageId} role={error ? "alert" : undefined}>{message}</span>}
+    </div>
+  )
+}
+
+// --- Sheet and Dialog ---
 
 const FOCUSABLE =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
@@ -1291,17 +1323,28 @@ export type SheetProps = {
   children: ReactNode
 }
 
-export function Sheet({ open, onClose, title, subtitle, tone = "calm", headerExtra, footer, children }: SheetProps) {
+export type DialogProps = Pick<SheetProps, "open" | "onClose" | "title" | "children" | "footer" | "tone">
+
+export function Dialog(props: DialogProps) {
+  return <Modal {...props} centered />
+}
+
+export function Sheet(props: SheetProps) {
+  return <Modal {...props} />
+}
+
+function Modal({ open, onClose, title, subtitle, tone = "calm", headerExtra, footer, children, centered }: SheetProps & { centered?: boolean }) {
   const titleId = useId()
   const sheetRef = useRef<HTMLDivElement | null>(null)
-  const triggerRef = useRef<HTMLElement | null>(null)
+  const closeRef = useRef(onClose)
+  useLayoutEffect(() => { closeRef.current = onClose }, [onClose])
   const [dragY, setDragY] = useState(0)
   const dragStart = useRef<{ y: number; at: number } | null>(null)
   const [vv, setVv] = useState<{ h?: number; kb: number }>({ kb: 0 })
 
   useEffect(() => {
     if (!open) return
-    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
     feel("open")
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
@@ -1320,7 +1363,7 @@ export function Sheet({ open, onClose, title, subtitle, tone = "calm", headerExt
         e.preventDefault()
         e.stopPropagation()
         feel("close")
-        onClose()
+        closeRef.current()
         return
       }
       if (e.key !== "Tab") return
@@ -1361,15 +1404,14 @@ export function Sheet({ open, onClose, title, subtitle, tone = "calm", headerExt
       window.visualViewport?.removeEventListener("scroll", updateViewport)
       window.removeEventListener("keydown", onKey, true)
       setDragY(0)
-      const ret = triggerRef.current
-      if (ret && ret.isConnected) ret.focus({ preventScroll: true })
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true })
     }
-  }, [open, onClose])
+  }, [open])
 
-  if (!open || typeof document === "undefined") return null
+  if (!open || (!centered && typeof document === "undefined")) return null
 
   const onDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (window.innerWidth > 760) return
+    if (centered || window.innerWidth > 760 || (e.target as Element).closest("button, a, input, select, textarea")) return
     dragStart.current = { y: e.clientY, at: performance.now() }
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
@@ -1396,12 +1438,13 @@ export function Sheet({ open, onClose, title, subtitle, tone = "calm", headerExt
   const sheetStyle = {
     "--gk-vv-h": vv.h ? `${vv.h}px` : undefined,
     "--gk-kb": `${vv.kb}px`,
-    transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
   } as React.CSSProperties
 
-  return createPortal(
+  const content = (
     <div
       className="gk-sheet-backdrop"
+      data-centered={centered}
+      style={sheetStyle}
       onMouseDown={e => {
         if (e.target === e.currentTarget) {
           feel("close")
@@ -1417,7 +1460,7 @@ export function Sheet({ open, onClose, title, subtitle, tone = "calm", headerExt
         aria-labelledby={titleId}
         tabIndex={-1}
         data-tone={tone}
-        style={sheetStyle}
+        style={{ transform: dragY > 0 && !reducedMotion() ? `translateY(${dragY}px)` : undefined }}
       >
         <div
           className="gk-sheet-grab-bar"
@@ -1455,9 +1498,9 @@ export function Sheet({ open, onClose, title, subtitle, tone = "calm", headerExt
         <div className="gk-sheet-body">{children}</div>
         {footer && <footer className="gk-sheet-foot">{footer}</footer>}
       </div>
-    </div>,
-    document.body,
+    </div>
   )
+  return typeof document === "undefined" ? content : createPortal(content, document.body)
 }
 
 // --- Empty (uses forged world emptyScene art, sits flat on engraved lines) ---

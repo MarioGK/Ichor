@@ -8,6 +8,7 @@ import type { DraftCite } from "../outbox.ts"
 import { citeLabel, messageSourceAt, type CiteMessages } from "../cite-label.ts"
 import { Icon } from "../ui.tsx"
 import { citePointerKey, useDraftCites, useEditingCiteKey, setEditingCiteKey, updateCiteNote, removeCite, CiteIcon, type CiteTarget, GONE_OR_CHANGED_LINE } from "../cite.tsx"
+import { Button } from "./kit.tsx"
 import { openCite } from "./cite-jump.ts"
 
 // ==========================================================================
@@ -280,14 +281,14 @@ function SentCiteCard({
       )}
 
       {!gone && (overflows || expanded) && (
-        <button
+        <Button feelKind={false}
           type="button"
           className="cite-more"
           aria-expanded={expanded}
           onClick={() => setExpanded(v => !v)}
         >
           {expanded ? "Show less" : "Show all"}
-        </button>
+        </Button>
       )}
     </div>
   )

@@ -28,7 +28,7 @@ function View() {
         <form className="stack" onSubmit={e => { e.preventDefault(); const f = e.currentTarget, d = new FormData(f), id = String(d.get("id")).trim(); if (order("server", { id, ssh: String(d.get("ssh")).trim() || id, on: true })) f.reset() }}>
           <label>Short name<input name="id" required pattern="[a-z0-9][a-z0-9\-]*" maxLength={40} placeholder="delta" autoCapitalize="none" autoComplete="off" spellCheck={false} /></label>
           <label>SSH name, if it is different<input name="ssh" pattern="[\w.@:\/\-]+" placeholder="me@delta" autoCapitalize="none" autoComplete="off" spellCheck={false} /></label>
-          <div><button className="go">Add the server</button></div>
+          <div><Button kind="main" type="submit" className="go">Add the server</Button></div>
         </form>
       </Own>
       {own.length > 0 && <Own s={S.remove}><div className="orders">{own.map(s => <Button key={s.id} kind="danger" confirmLabel={`Take ${s.id} out?`} onClick={() => order("server.gone", { id: s.id })}>{s.id}</Button>)}</div></Own>}

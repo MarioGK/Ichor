@@ -869,7 +869,7 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
               </button>
             </div>
           ) : (
-            <span style={{ fontSize: 12, color: "var(--dim)" }}>
+            <span style={{ fontSize: "var(--size-1)", color: "var(--dim)" }}>
               All Gods, heroes, settings &amp; moves
             </span>
           )}
@@ -891,12 +891,12 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
 
           {!trimmed && (
             <div className="sr-quick">
-              <p className="sr-status" style={{ padding: "10px 10px 4px", textAlign: "left" }}>
+              <p className="sr-status" style={{ padding: "var(--space-2) var(--space-2) var(--space-1)", textAlign: "left" }}>
                 Type a quest number, hero, message, setting, or a command move.
               </p>
               <div className="sr-quick-chips" aria-label="Try a move">
                 {quickExamples.map(ex => (
-                  <button
+                  <Button size="sm" feelKind={false}
                     key={ex}
                     type="button"
                     className="sr-chip"
@@ -907,7 +907,7 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
                     }}
                   >
                     {ex}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>

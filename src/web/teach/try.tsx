@@ -5,7 +5,7 @@ import type { Project, TeachPart, TeachTry as TeachTryDoc } from "../../types.ts
 import { sends } from "../device.ts"
 import { Dictation, notifySent } from "../dictation.tsx"
 import { reducedMotion, subscribePrefs, watchDevice } from "../effects/prefs.ts"
-import { Button } from "../game/kit.tsx"
+import { Button, Field } from "../game/kit.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { change, useLive } from "../live.ts"
 import { useModels } from "../models.tsx"
@@ -347,14 +347,13 @@ export function TeachTry({ p }: { p?: Project }) {
   return (
     <div className="teach-try">
       {!p && activeProjects.length > 1 && (
-        <label className="teach-try-god" htmlFor={godSelectId}>
-          <span>God</span>
+        <Field className="teach-try-god" label="God">
           <select id={godSelectId} value={projectId} onChange={e => pickGod(e.target.value)}>
             {activeProjects.map(g => (
               <option key={g.id} value={g.id}>{g.name}</option>
             ))}
           </select>
-        </label>
+        </Field>
       )}
 
       <form className="teach-try-form" onSubmit={onSubmit}>
@@ -391,14 +390,14 @@ export function TeachTry({ p }: { p?: Project }) {
 
         <div className="teach-try-samples" role="group" aria-label="Example wishes">
           {SAMPLE_WISHES.map(sample => (
-            <button
+            <Button size="sm"
               key={sample}
               type="button"
               className="teach-try-sample"
               onClick={() => fillSample(sample)}
             >
               {sample}
-            </button>
+            </Button>
           ))}
         </div>
 

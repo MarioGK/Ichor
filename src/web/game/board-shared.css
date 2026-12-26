@@ -16,7 +16,7 @@
 }
 
 .gt-title {
-  font-size: 20px;
+  font-size: var(--size-5);
   font-weight: 740;
   letter-spacing: -0.02em;
   line-height: 1.18;

@@ -686,6 +686,7 @@ if (!built.success) {
 }
 
 const cssBundle = [
+  readFileSync(join(REPO, "src/web/design/tokens.css"), "utf8"),
   readFileSync(join(REPO, "src/web/style.css"), "utf8"),
   readFileSync(join(REPO, "src/web/game/kit.css"), "utf8"),
   readFileSync(join(REPO, "src/web/game/heroes.css"), "utf8"),

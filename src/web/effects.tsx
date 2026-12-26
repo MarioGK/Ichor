@@ -1,4 +1,5 @@
 /** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
+import { Button } from "./game/kit.tsx"
 import { useSyncExternalStore } from "react"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
@@ -203,7 +204,7 @@ export function Feast() {
         <aside className="effect-offer" aria-label="Sound for quest effects">
           <p>Hear a deep sound when quests move?<small>You find it again under Settings, Look and sound.</small></p>
           <div className="orders">
-            <button
+            <Button kind="main" feelKind={false}
               type="button"
               className="go"
               onClick={() => {
@@ -213,8 +214,8 @@ export function Feast() {
               }}
             >
               Sound on
-            </button>
-            <button
+            </Button>
+            <Button kind="quiet" feelKind={false}
               type="button"
               className="quiet"
               onClick={() => {
@@ -222,7 +223,7 @@ export function Feast() {
               }}
             >
               Not now
-            </button>
+            </Button>
           </div>
         </aside>
       )}

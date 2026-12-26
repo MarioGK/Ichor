@@ -1,4 +1,5 @@
 /** Workspace "Models" settings section: ready sets with preview, five tiers, reorderable allowed chips, limit fallback, and Teach link. */
+import { Button } from "./game/kit.tsx"
 import { useMemo, useState } from "react"
 import { recentModelHistory, type ModelStats } from "../model-history.ts"
 import { changes, FLASH_ANGEL, sets, type SetId } from "../model-sets.ts"
@@ -223,21 +224,20 @@ export function ModelSettings({
     <ModelHistory workspace={p.name} report={report} name={m => cat.models.length ? displayChip(m) : m}>
     <Section><Own s={MODEL_ITEMS.sets}>
     <div className="ms-sets">
-      <div className="ms-sets-grid" role="group" aria-label="Ready model sets">
+      {hasAvailable && <div className="ms-sets-grid" role="group" aria-label="Ready model sets">
         {readySets.map(s => (
           <button
             key={s.id}
             type="button"
             className="ms-set-btn"
             aria-pressed={previewId === s.id}
-            disabled={!hasAvailable}
             onClick={() => setPreviewId(cur => cur === s.id ? undefined : s.id)}
           >
             <b>{s.name}</b>
             <small>{s.about}</small>
           </button>
         ))}
-      </div>
+      </div>}
       {!hasAvailable && !cat.loading && (
         <p className="dim">Ready sets appear once the model list is read. You can still type any model below.</p>
       )}
@@ -264,15 +264,15 @@ export function ModelSettings({
           })}
         </ul>
         <div className="orders">
-          <button
+          <Button kind="main"
             type="button"
             className="go"
             disabled={previewDiff.every(d => d.same)}
             onClick={applySet}
           >
             Use this set
-          </button>
-          <button type="button" className="quiet" onClick={() => setPreviewId(undefined)}>Cancel</button>
+          </Button>
+          <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => setPreviewId(undefined)}>Cancel</Button>
         </div>
       </div>}
     </div>

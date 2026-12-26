@@ -1,5 +1,6 @@
 import { FLASH_ANGEL } from "../../../model-sets.ts"
 /** The "Teach" settings tabs: model rule cards, live "Try it", and (for one God) the earlier routing words kept unchanged. */
+import { Button } from "../../game/kit.tsx"
 import { useMemo, useState } from "react"
 import { missing } from "../../../model-sets.ts"
 import { label, splitModel } from "../../../model-words.ts"
@@ -141,9 +142,9 @@ export function EarlierWords({ p, catalog }: { p: Project; catalog?: ModelsHook 
         </label>
       </div>
       <div className="orders">
-        <button type="button" className="go" disabled={!anyTierTicked} onClick={() => void allowMissing()}>
+        <Button kind="main" type="button" className="go" disabled={!anyTierTicked} onClick={() => void allowMissing()}>
           {missingSpecs.length === 1 ? "Allow it" : "Allow them"}
-        </button>
+        </Button>
       </div>
     </div>}
   </Text>

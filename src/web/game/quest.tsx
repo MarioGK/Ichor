@@ -2810,15 +2810,17 @@ export function QuestPageView({
 
   const tabsBar = !guest && (
     <div className="qp-tabs-bar">
-      <div className="qp-tabs" role="tablist" aria-label="Quest sections" onKeyDown={onTabKeyDown}>
+      <div className="qp-tabs gk-tabs" role="tablist" aria-label="Quest sections" onKeyDown={onTabKeyDown}>
         {tabs.map(t => {
           const selected = activeTab === t.id
           return (
             <button
               key={t.id}
-              ref={el => { tabRefs.current[t.id] = el }}
               type="button"
               role="tab"
+              className="gk-tab"
+              ref={el => { tabRefs.current[t.id] = el }}
+              data-tone="calm"
               id={`${tabBaseId}-tab-${t.id}`}
               data-tab={t.id}
               aria-selected={selected}

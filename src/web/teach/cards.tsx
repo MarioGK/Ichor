@@ -180,7 +180,7 @@ function Cards({ p }: { p?: Project }) {
       {/* Its place is always kept, so that nothing moves away under the finger when it is saved. */}
       {own && <div className="tc-said">
         <span role="status">{saying}</span>
-        {undo && <button type="button" className="st-undo" onClick={() => { latest.current = undefined; setBlank(undefined); void k.undo() }}>Undo</button>}
+        {undo && <Button size="sm" feelKind={false} type="button" className="st-undo" onClick={() => { latest.current = undefined; setBlank(undefined); void k.undo() }}>Undo</Button>}
       </div>}
       {now?.state === "waiting" && <p className="st-note" role="status">Not there yet: {now.why} It goes by itself as soon as Ichor answers.</p>}
       {now?.state === "wrong" && <div className="st-note" data-bad="" role="alert"><p>Not saved. {now.why}</p>
@@ -196,7 +196,7 @@ function Cards({ p }: { p?: Project }) {
         <p>These hold for all Gods.</p>
         <a className="tc-link" href="#settings/teach">Change them for all Gods</a>
         <Button size="sm" onClick={() => { setWas(undefined); void turn(theirs) }}>Let this God differ</Button>
-        {was && <button type="button" className="st-undo" onClick={() => void turn(was).then(ok => { if (ok) setWas(undefined) })}>Undo</button>}
+        {was && <Button size="sm" feelKind={false} type="button" className="st-undo" onClick={() => void turn(was).then(ok => { if (ok) setWas(undefined) })}>Undo</Button>}
       </>}
       {why && <p className="st-note" data-bad="" role="alert">{why}</p>}
     </div>}
@@ -240,11 +240,11 @@ function Cards({ p }: { p?: Project }) {
             </div>
             {r.model && <code className="tc-spec">{r.model}</code>}
             <span className="tc-label">What it is for</span>
-            <Field {...words("for")} kind="for" label={`What ${r.name} is for`} placeholder="Such as: benchmarks and timing" max={300} value={r.for}
+            <ExampleEditor {...words("for")} kind="for" label={`What ${r.name} is for`} placeholder="Such as: benchmarks and timing" max={300} value={r.for}
               onChange={v => edit(one(r.id, x => ({ ...x, for: v })))} onBlur={leave} />
             {rows.length > 0 && <span className="tc-label">Examples</span>}
             {rows.map((e, row) => <div className="tc-example" key={row}>
-              <Field {...words(`ex-${row}`)} kind="example" row={row} label={`Example ${row + 1} for ${r.name}`} placeholder="Make the start page nicer" max={160} value={e}
+              <ExampleEditor {...words(`ex-${row}`)} kind="example" row={row} label={`Example ${row + 1} for ${r.name}`} placeholder="Make the start page nicer" max={160} value={e}
                 onChange={v => example(row, v)} onEnter={() => { if (e.trim()) { leave(); another(r.id, row + 1) } }}
                 onBlur={el => { if (el.value.trim()) leave(); else dropEmpty(el) }} />
               <button type="button" className="tc-icon" aria-label={`Remove example ${row + 1} of ${r.name}`}
@@ -255,11 +255,11 @@ function Cards({ p }: { p?: Project }) {
                 }}>
                 <ArtIcon name="trash" size={18} /></button>
             </div>)}
-            {rows.length < MAX_EXAMPLES && <button type="button" className="tc-add-example" onClick={() => another(r.id, r.examples.length)}><ArtIcon name="plus" size={16} />Add an example</button>}
+            {rows.length < MAX_EXAMPLES && <Button icon={<ArtIcon name="plus" size={16} />} className="tc-add-example" onClick={() => another(r.id, r.examples.length)}>Add an example</Button>}
             <div className="tc-moves">
               <button type="button" className="tc-icon" data-move="up" aria-label={`Move ${r.name} up`} aria-disabled={i === 0} onClick={() => move(r, -1)}><ArtIcon name="up" size={18} /></button>
               <button type="button" className="tc-icon" data-move="down" aria-label={`Move ${r.name} down`} aria-disabled={i === rules.length - 1} onClick={() => move(r, 1)}><ArtIcon name="down" size={18} /></button>
-              <button type="button" className="tc-remove" aria-label={`Remove ${r.name}`} onClick={() => remove(r)}><ArtIcon name="trash" size={18} />Remove</button>
+              <Button icon={<ArtIcon name="trash" size={18} />} className="tc-remove" aria-label={`Remove ${r.name}`} onClick={() => remove(r)}>Remove</Button>
             </div>
           </div> : <div className="tc-body">
             <p>{r.for || "No purpose yet"}</p>
@@ -319,7 +319,7 @@ type FieldProps = {
   onFocus: () => void; onChange: (v: string) => void; onBlur: (el: HTMLTextAreaElement) => void; onEnter?: () => void
 }
 /** A text field that grows with its words and takes dictation. */
-function Field({ kind, row, label, placeholder, max, value, field, at, target, onFocus, onChange, onBlur, onEnter }: FieldProps) {
+function ExampleEditor({ kind, row, label, placeholder, max, value, field, at, target, onFocus, onChange, onBlur, onEnter }: FieldProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const [used, setUsed] = useState(false)
   const [excess, setExcess] = useState(false)

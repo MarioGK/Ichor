@@ -318,6 +318,24 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   need(page13Html.includes("Compared the last 10 quests with the 3 before."), "13 quests must say how many earlier quests were compared.")
   checkAllBarsAddUp(page13Html, 10, "13 quests HistoryPage")
 
+  // The newest ten include nine 20-minute quests and one unrecorded 120-minute quest.
+  // Unknown has a zero median and Building has an 11-minute median. Neither is a group total.
+  const unrecorded = mkQuest({ id: "no-events", n: 61, at: min(6100), ended: min(6220) })
+  const splitHtml = renderToStaticMarkup(createElement(HistoryPage, {
+    project, quests: [...quests60, unrecorded], tasks: [], now: min(7000),
+  }))
+  const panel = splitHtml.match(/<section[^>]*aria-labelledby="ghist-q2"[^>]*>([\s\S]*?)<\/section>/)?.[1]
+  need(panel && panel.includes(">5 h total<"), "Recent time split should show 300 minutes across the newest ten quests")
+  const rows = panel.match(/<li class="ghist-phase-row">[\s\S]*?<\/li>/g) ?? []
+  const expected = { unknown: 120, building: 9 * 11, judging: 9 * 5, planning: 9 * 4 }
+  need(rows.length === 4, "Expected all four phases of the recent quests")
+  for (const [part, minutes] of Object.entries(expected)) {
+    const row = rows.find(r => r.includes(`data-part="${part}"`))
+    const pct = Math.round(minutes / 300 * 100)
+    need(row?.includes(`<strong>${pct}%</strong><small>${minutes} min</small>`),
+      `Expected ${part} to show ${pct}% and ${minutes} min of the 300 min total, got ${row}`)
+  }
+
   // 1 quest -> nothing earlier to compare yet, and no partial note when first event is posted
   const page1Html = renderToStaticMarkup(createElement(HistoryPage, { project, quests: quests60.slice(0, 1), tasks: [], now: min(7000) }))
   need(page1Html.includes("nothing earlier to compare yet"), "1 quest must say there is nothing earlier to compare yet.")

@@ -1,4 +1,5 @@
 /** Shared model catalog hook and reusable searchable model selector (popover on desktop, bottom sheet on phone). */
+import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { MODEL_SPEC_RE, type Model, type ModelList, type ModelServer, type ModelSound, type ServerCatalog } from "../model-list.ts"
@@ -1333,7 +1334,7 @@ export function ModelPick({
                         : (whyText && <span className="mp-why">{whyText}</span>)}
                     </div>
                     <div className="mp-row-actions" onClick={e => e.stopPropagation()}>
-                      <button
+                      <Button feelKind={false}
                         type="button"
                         className="quiet mp-hist-btn"
                         aria-expanded={histOpen}
@@ -1341,7 +1342,7 @@ export function ModelPick({
                         onClick={e => { e.stopPropagation(); setHistoryKey(k => k === m.key ? undefined : m.key) }}
                       >
                         Details
-                      </button>
+                      </Button>
                       {can && cat.refresh && <button
                         type="button"
                         className="icon-button mp-star"
@@ -1367,7 +1368,7 @@ export function ModelPick({
                     {can && srvText && <p className="mp-srv">{srvText}</p>}
                     {m.sound && <div className="mp-sound-row">
                       <p className="mp-sound-line">{formatModelSoundLine(m.sound)}</p>
-                      {can && cat.refresh && <button
+                      {can && cat.refresh && <Button feelKind={false}
                         type="button"
                         className="quiet mp-sound-retry"
                         disabled={!!hearingBusy[m.key] && (m.sound.at ?? 0) <= hearingBusy[m.key]!}
@@ -1379,7 +1380,7 @@ export function ModelPick({
                         }}
                       >
                         {hearingBusy[m.key] && (m.sound.at ?? 0) <= hearingBusy[m.key]! ? "Trying…" : "Try again"}
-                      </button>}
+                      </Button>}
                     </div>}
                   </div>}
                 </div>
@@ -1389,7 +1390,7 @@ export function ModelPick({
         </div>}
 
         <div className="mp-another">
-          <button
+          <Button feelKind={false}
             type="button"
             className="quiet mp-another-toggle"
             aria-expanded={manualOpen}
@@ -1402,7 +1403,7 @@ export function ModelPick({
             }}
           >
             Another one
-          </button>
+          </Button>
           {manualOpen && <div ref={manualBoxRef} className="mp-manual">
             <div className="joined">
               <input
@@ -1421,14 +1422,14 @@ export function ModelPick({
                 onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
               />
               {/* A tap must not take focus from the field: the layout would shift before the click. */}
-              <button type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</button>
+              <Button feelKind={false} type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</Button>
             </div>
             {manualErr && <p className="why" role="alert">{manualErr}</p>}
           </div>}
         </div>
 
         {allowNone && value && <div className="mp-none">
-          <button type="button" className="quiet" onClick={() => commit("")}>{clearLabel ?? "Clear choice"}</button>
+          <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => commit("")}>{clearLabel ?? "Clear choice"}</Button>
         </div>}
 
         {(downServers.length > 0 || partialServers.length > 0) && <div className="mp-server-notes">
@@ -1459,10 +1460,10 @@ export function ModelPick({
       <small className="mp-read-at">
         {cat.refreshing ? "Reading the list…" : cat.at > 0 ? `Last read ${short(cat.at)}` : "Not read yet"}
       </small>
-      {cat.refresh && <button type="button" className="quiet mp-refresh" disabled={cat.refreshing} onClick={() => void cat.refresh?.()}>
+      {cat.refresh && <Button feelKind={false} type="button" className="quiet mp-refresh" disabled={cat.refreshing} onClick={() => void cat.refresh?.()}>
         <Icon name="refresh" size={14} />
         Read the list again
-      </button>}
+      </Button>}
     </footer>
   </div>
 

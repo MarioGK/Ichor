@@ -1,3 +1,4 @@
+import { Button } from "../../game/kit.tsx"
 import { useState } from "react"
 import { change, order, useLive } from "../../live.ts"
 import { freshNote } from "../../../fresh-notes.ts"
@@ -21,15 +22,15 @@ function View({ p }: ViewProps) {
       <Own s={S.add}><form className="stack" onSubmit={e => { e.preventDefault(); const text = note.trim(); if (text) void change("memory.add", { project: p.id, text }).then(a => { say(a.ok ? "" : a.why); if (a.ok) write("") }) }}>
         <textarea rows={2} value={note} maxLength={300} placeholder="We release only on weekdays." aria-label={S.add.name} onChange={e => write(e.target.value)} />
         {why && <p className="st-note" data-bad="" role="alert">Not saved. {why}</p>}
-        <div><button className="go" disabled={!note.trim()}>Remember this</button></div></form></Own>
+        <div><Button kind="main" type="submit" className="go" disabled={!note.trim()}>Remember this</Button></div></form></Own>
     </Section>
     <Section>
       <Own s={S.known}>
         {owner ? <Known empty="Nothing yet." items={shown} forget={id => order("memory.forget", { project: p.id, memory: id })} /> : <ul className="known">{shown.map(m => <li key={m.id}><div>{m.text}<small>{m.note}</small></div></li>)}</ul>}
-        {known.length > 8 && <button onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${known.length}`}</button>}
+        {known.length > 8 && <Button feelKind={false} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${known.length}`}</Button>}
       </Own>
     </Section>
-    {!p.archived && <Section who="owner"><Own s={S.fresh}><div className="fresh-section"><button onClick={() => setOpen(true)}>Start fresh</button></div>
+    {!p.archived && <Section who="owner"><Own s={S.fresh}><div className="fresh-section"><Button feelKind={false} onClick={() => setOpen(true)}>Start fresh</Button></div>
       <FreshDialog open={open} onClose={() => setOpen(false)} project={p} openNotes={live.message.filter(m => m.project === p.id && freshNote(m))} factCount={known.length} currentFreshId={p.fresh?.at(-1)?.id ?? ""} /></Own></Section>}
   </>
 }

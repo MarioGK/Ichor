@@ -2,11 +2,11 @@
 .atlas-waits a {
   display: flex;
   min-height: 44px;
-  padding: 6px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam);
   background: var(--plate);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--size-3);
   line-height: 1.4;
   cursor: pointer;
 }
@@ -14,7 +14,7 @@
 .atlas-wait-toggle {
   align-self: flex-start;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   max-width: 100%;
   font-weight: 650;
 }

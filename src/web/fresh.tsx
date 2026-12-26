@@ -1,4 +1,5 @@
 /** Start fresh controls: head actions (with phone menu), confirmation dialog, divider line with Undo, and settings section. */
+import { Button } from "./game/kit.tsx"
 import { useEffect, useId, useRef, useState } from "react"
 import { dropFits, freshNoteIds } from "../fresh-notes.ts"
 import type { Fresh, Message, Project, Routine } from "../types.ts"
@@ -129,8 +130,8 @@ export function FreshDialog({
         <small className="fresh-hint">You can undo this afterwards.</small>
       </div>}
       <div className="orders fresh-dialog-actions">
-        <button type="button" className="quiet" data-fresh-focus="" onClick={close}>Cancel</button>
-        <button type="button" className="go" disabled={tooMany} onClick={confirm}>Start fresh</button>
+        <Button kind="quiet" feelKind={false} type="button" className="quiet" data-fresh-focus="" onClick={close}>Cancel</Button>
+        <Button kind="main" type="button" className="go" disabled={tooMany} onClick={confirm}>Start fresh</Button>
       </div>
     </div>}
   </dialog>
@@ -219,7 +220,7 @@ export function FreshHeadActions({
 
   return <>
     <div className="fresh-desktop-actions">
-      <button type="button" className="quiet fresh-head-btn" onClick={() => setDialogOpen(true)}>Start fresh</button>
+      <Button feelKind={false} type="button" className="quiet fresh-head-btn" onClick={() => setDialogOpen(true)}>Start fresh</Button>
       <button type="button" className="icon-button" aria-label={settingsAria} title={settingsTitle} onClick={() => go(settingsTo)}><Icon name="tune" /></button>
     </div>
     <div ref={menuWrapRef} className="fresh-phone-menu">
@@ -272,7 +273,7 @@ export function FreshLine({ line, routine, guest }: { line: Fresh; routine?: Rou
       {kept > 0 && <small>{kept === 1 ? "1 open message kept" : `${kept} open messages kept`}</small>}
       {canUndo && <>
         <small>{routine!.changes?.[0] ?? "Memory cleared"}</small>
-        <button type="button" className="quiet fresh-undo" onClick={() => order("routine.undo", { id: routine!.id })}>Undo</button>
+        <Button feelKind={false} type="button" className="quiet fresh-undo" onClick={() => order("routine.undo", { id: routine!.id })}>Undo</Button>
       </>}
       {undone && <small>Memory restored</small>}
     </div>}

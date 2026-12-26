@@ -206,6 +206,7 @@ const built = await Bun.build({
 })
 need(built.success, `atlas-perf build failed: ${built.logs.map(l => l.message).join("; ")}`)
 
+const tokensCss = readFileSync(join(repo, "src/web/design/tokens.css"), "utf8")
 const styleCss = readFileSync(join(repo, "src/web/style.css"), "utf8")
 const kitCss = readFileSync(join(repo, "src/web/game/kit.css"), "utf8")
 const mainJs = built.outputs.find(o => o.path.endsWith("harness.js"))
@@ -221,7 +222,7 @@ const server = Bun.serve({
   fetch(req) {
     const u = new URL(req.url)
     if (u.pathname === "/") {
-      const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${styleCss}\n${kitCss}</style></head><body style="margin:0;background:var(--ground)"><div id="root"></div><script type="module" src="/${mainJs.path.slice(tmpDir.length + 1)}"></script></body></html>`
+      const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${tokensCss}\n${styleCss}\n${kitCss}</style></head><body style="margin:0;background:var(--ground)"><div id="root"></div><script type="module" src="/${mainJs.path.slice(tmpDir.length + 1)}"></script></body></html>`
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })
     }
     const f = assetMap.get(u.pathname)

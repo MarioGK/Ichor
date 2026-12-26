@@ -1614,8 +1614,8 @@ export const QuestCardView = memo(function QuestCardView({
       {/* Unfolded in-place detail card (or always open for standalone QuestCardView) */}
       {isOpen && (
         <div className="gb-row-detail">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-2)", flexWrap: "wrap" }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
               {owner && !q.small && (
                 <BeingArt hero={hero} state={beingStateForQuest(q)} size={28} />
               )}
@@ -2635,9 +2635,9 @@ export const QuestsView = memo(function QuestsView({
 
   const historyBtn =
     !guest && project && onHistory ? (
-      <button type="button" className="gb-history-link board-history" onClick={onHistory}>
+      <Button size="sm" feelKind={false} type="button" className="gb-history-link board-history" onClick={onHistory}>
         History
-      </button>
+      </Button>
     ) : null
 
   const rowNode = (q: Quest) => {

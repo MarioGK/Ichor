@@ -1,3 +1,4 @@
+import { Button } from "../../game/kit.tsx"
 import { useEffect, useState } from "react"
 import type { KeysThere } from "../../../about.ts"
 import { useLive } from "../../live.ts"
@@ -21,7 +22,7 @@ const names: [keyof KeysThere, string, string][] = [
 function Keys() {
   const [there, set] = useState<KeysThere>(), [why, say] = useState(""), [turn, again] = useState(0)
   useEffect(() => { let here = true; say(""); fetch("/about/keys").then(async r => { const x = await r.json(); if (here) r.ok ? set(x) : say(x.wrong) }).catch(() => { if (here) say("Ichor does not answer.") }); return () => { here = false } }, [turn])
-  if (why) return <div className="st-note" role="alert"><p>{why}</p><div><button onClick={() => again(turn + 1)}>Try again</button></div></div>
+  if (why) return <div className="st-note" role="alert"><p>{why}</p><div><Button feelKind={false} onClick={() => again(turn + 1)}>Try again</Button></div></div>
   return <ul className="st-list">{names.map(([k, name, without]) => <li key={k}><span className="st-grow"><b>{name}</b>{there && !there[k] && <small>{without}</small>}</span><span>{!there ? "…" : there[k] ? "There" : "Missing"}</span></li>)}</ul>
 }
 function View() {

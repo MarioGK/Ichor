@@ -4,6 +4,7 @@
  * with line changes, taking a save back, offline state, conflict notices, and live updates.
  * Presentational views are kept pure so they also render with react-dom/server in checks.
  */
+import { Button, Tabs } from "./game/kit.tsx"
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../home.ts"
 import type { Project } from "../types.ts"
@@ -375,7 +376,7 @@ export function FolderStatusBanner({ status, loading, onRetry }: {
   return <>
     {offlineLine && <div className="folder-banner folder-banner-offline" role="status">
       <p>{offlineLine}</p>
-      {onRetry && <button type="button" className="quiet" onClick={onRetry}>Try now</button>}
+      {onRetry && <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={onRetry}>Try now</Button>}
     </div>}
     {status?.state === "ok" && waiting > 0 && <div className="folder-banner" role="status">
       <p>Sending {waiting} waiting {waiting === 1 ? "change" : "changes"} to GitHub…</p>
@@ -486,8 +487,8 @@ export function FolderListView({
 
     <div className="folder-toolbar">
       <div className="orders">
-        {onNewSkill && <button type="button" className="go" onClick={onNewSkill}><Icon name="plus" size={15} />New skill</button>}
-        {onNewWorkspaceInstructions && canAddWorkspaceInstructions && <button type="button" onClick={onNewWorkspaceInstructions}><Icon name="plus" size={15} />New workspace instructions</button>}
+        {onNewSkill && <Button kind="main" type="button" className="go" onClick={onNewSkill}><Icon name="plus" size={15} />New skill</Button>}
+        {onNewWorkspaceInstructions && canAddWorkspaceInstructions && <Button feelKind={false} type="button" onClick={onNewWorkspaceInstructions}><Icon name="plus" size={15} />New workspace instructions</Button>}
       </div>
       {showSearch && <div className="folder-search">
         <label htmlFor={searchId} className="sr-only">Filter files by name</label>
@@ -648,7 +649,7 @@ export function FileReadView({
       <h2>This file is not in the folder yet</h2>
       <p>You can go back to the list{writable ? ", or create it now." : "."}</p>
       <div className="orders">
-        {writable && onCreate && <button type="button" className="go" onClick={onCreate}>Create this file</button>}
+        {writable && onCreate && <Button kind="main" type="button" className="go" onClick={onCreate}>Create this file</Button>}
         <a className="button" href="#folder">Back to God's folder</a>
       </div>
     </div>}
@@ -657,8 +658,8 @@ export function FileReadView({
       <div className="folder-file-bar">
         <span className="folder-path">{path}</span>
         <div className="orders">
-          {writable && onEdit && <button type="button" className="go" onClick={onEdit}>Edit</button>}
-          {onHistory && <button type="button" onClick={onHistory}>History</button>}
+          {writable && onEdit && <Button kind="main" type="button" className="go" onClick={onEdit}>Edit</Button>}
+          {onHistory && <Button feelKind={false} type="button" onClick={onHistory}>History</Button>}
         </div>
       </div>
 
@@ -744,10 +745,9 @@ export function FileHistoryView({
             {selectedLoading && <p className="folder-loading" role="status">Loading that version…</p>}
             {!selectedLoading && selectedRead && <>
               <div className="folder-hist-bar">
-                <div className="folder-seg-tabs" role="tablist" aria-label="Version view">
-                  <button type="button" role="tab" aria-selected={tab === "changes"} onClick={() => setTab("changes")}>What changed</button>
-                  <button type="button" role="tab" aria-selected={tab === "then"} onClick={() => setTab("then")}>File then</button>
-                </div>
+                <Tabs className="folder-seg-tabs" label="Version view" value={tab}
+                  items={[{ id: "changes", label: "What changed" }, { id: "then", label: "File then" }]}
+                  onChange={id => setTab(id === "then" ? "then" : "changes")} />
                 {onTakeBack && <Sure
                   className="quiet folder-takeback"
                   ask="Take back this save?"
@@ -1430,8 +1430,8 @@ export function FolderPage({ path }: { path: string }) {
               />
             </label>
             <div className="orders">
-              <button type="submit" className="go" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
-              <button type="button" onClick={() => { createAskRef.current = 0; clearStorage(draftKey("__new_skill__")); setCreating(undefined); setCreateError("") }}>Cancel</button>
+              <Button kind="main" type="submit" className="go" disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
+              <Button feelKind={false} type="button" onClick={() => { createAskRef.current = 0; clearStorage(draftKey("__new_skill__")); setCreating(undefined); setCreateError("") }}>Cancel</Button>
             </div>
           </form>
 
@@ -1483,8 +1483,8 @@ export function FolderPage({ path }: { path: string }) {
               />
             </label>
             <div className="orders">
-              <button type="submit" className="go" disabled={saving || !wsTarget}>{saving ? "Saving…" : "Save"}</button>
-              <button type="button" onClick={() => { createAskRef.current = 0; clearStorage(draftKey("__new_ws_inst__")); setCreating(undefined); setCreateError("") }}>Cancel</button>
+              <Button kind="main" type="submit" className="go" disabled={saving || !wsTarget}>{saving ? "Saving…" : "Save"}</Button>
+              <Button feelKind={false} type="button" onClick={() => { createAskRef.current = 0; clearStorage(draftKey("__new_ws_inst__")); setCreating(undefined); setCreateError("") }}>Cancel</Button>
             </div>
           </form>
 
@@ -1524,7 +1524,7 @@ export function FolderPage({ path }: { path: string }) {
         <h1>{meta.title}</h1>
         <small>{mode === "history" ? `History · ${meta.subtitle}` : mode === "edit" ? `Editing · ${meta.subtitle}` : meta.subtitle}</small>
       </div>
-      {mode === "history" && <button type="button" className="quiet" onClick={() => setMode("read")}>File</button>}
+      {mode === "history" && <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => setMode("read")}>File</Button>}
     </header>
     <div className="page">
       <style>{folderCss}</style>
@@ -1539,10 +1539,10 @@ export function FolderPage({ path }: { path: string }) {
           {conflict && <div className="folder-conflict" role="alert">
             <p>Somebody else changed this file while you were editing it. Your text is kept below.</p>
             <div className="orders">
-              <button type="button" onClick={() => setShowNewer(v => !v)} aria-expanded={showNewer}>
+              <Button feelKind={false} type="button" onClick={() => setShowNewer(v => !v)} aria-expanded={showNewer}>
                 {showNewer ? "Hide the newer version" : "Look at the newer version"}
-              </button>
-              <button
+              </Button>
+              <Button kind="quiet" feelKind={false}
                 type="button"
                 className="quiet"
                 onClick={() => {
@@ -1555,15 +1555,15 @@ export function FolderPage({ path }: { path: string }) {
                 }}
               >
                 Use newer version
-              </button>
-              <button
+              </Button>
+              <Button kind="main"
                 type="button"
                 className="go"
                 disabled={saving}
                 onClick={e => submitEdit(e as unknown as FormEvent, conflict.version ?? "")}
               >
                 {saving ? "Saving…" : "Save my text anyway"}
-              </button>
+              </Button>
             </div>
             {showNewer && <div className="folder-conflict-preview">
               <h3>Newer version</h3>
@@ -1602,8 +1602,8 @@ export function FolderPage({ path }: { path: string }) {
             />
           </label>
           <div className="orders">
-            <button type="submit" className="go" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
-            <button type="button" onClick={cancelEdit}>Cancel</button>
+            <Button kind="main" type="submit" className="go" disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
+            <Button feelKind={false} type="button" onClick={cancelEdit}>Cancel</Button>
           </div>
         </form>
 

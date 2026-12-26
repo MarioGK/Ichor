@@ -6,21 +6,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-height: 44px;
   min-width: 44px;
   max-width: 100%;
-  padding: 8px 13px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam-2);
-  border-radius: 3px;
+  border-radius: var(--round);
   background: var(--plate);
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--size-3);
   font-weight: 600;
   line-height: 1.25;
   text-decoration: none;
   overflow-wrap: anywhere;
-  transition: border-color 110ms ease, background-color 110ms ease;
+  transition: border-color var(--move-fast), background-color var(--move-fast);
 }
 
 .teach-link:hover {
@@ -40,7 +40,7 @@
   min-width: 0;
   max-width: 100%;
   flex: 1 0 100%;
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.42;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -73,7 +73,7 @@
 .teach-try {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
   max-width: 100%;
   container-type: inline-size;
@@ -81,10 +81,10 @@
 
 .teach-try-god {
   display: grid;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
   max-width: 360px;
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 600;
   color: var(--dim);
 }
@@ -92,12 +92,12 @@
 .teach-try-god select {
   width: 100%;
   min-height: 44px;
-  padding: 8px 12px;
-  border-radius: 3px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--ground);
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--size-4);
 }
 
 .teach-try-god select:focus {
@@ -108,7 +108,7 @@
 .teach-try-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -117,12 +117,12 @@
   min-width: 0;
   min-height: 56px;
   max-height: 32vh;
-  padding: 10px 12px;
-  border-radius: 3px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--ground);
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--size-4);
   line-height: 1.45;
   resize: none;
   field-sizing: content;
@@ -137,40 +137,17 @@
 .teach-try-samples {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
-.teach-try-sample {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  max-width: 100%;
-  padding: 8px 11px;
-  border-radius: 3px;
-  border: 1px solid var(--seam);
-  background: var(--ground);
-  color: var(--silver);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.3;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  transition: border-color 110ms ease, background-color 110ms ease, color 110ms ease;
-}
-
-.teach-try-sample:hover {
-  border-color: var(--seam-2);
-  background: var(--raise);
-  color: var(--text);
-}
+.teach-try-sample .gk-btn-label { white-space: normal; overflow-wrap: anywhere; text-align: left }
 
 .teach-try-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -184,16 +161,16 @@
 }
 
 .teach-try-bar .dictation :is(.voice-btn, .voice-cancel, .voice-meter, .voice-live, .voice-undo, .voice-status, .voice-offer, .voice-toggle) {
-  border-radius: 3px;
+  border-radius: var(--round);
 }
 
 .teach-try-err {
   margin: 0;
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border-left: 2px solid var(--bright);
   background: var(--bad-soft);
   color: var(--bad-bright);
-  font-size: 13.5px;
+  font-size: var(--size-3);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -208,9 +185,9 @@
 .teach-try-out:not(:empty) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: 13px 14px;
-  border-radius: 3px;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--round);
   border: 1px solid var(--seam-2);
   background: var(--plate);
   overflow-wrap: anywhere;
@@ -235,10 +212,10 @@
 .teach-try-wish {
   margin: 0;
   display: grid;
-  gap: 2px;
-  padding-bottom: 9px;
+  gap: var(--space-half);
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--seam);
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 600;
   line-height: 1.4;
   color: var(--text);
@@ -246,7 +223,7 @@
 }
 
 .teach-try-kicker {
-  font-size: 11px;
+  font-size: var(--size-1);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -257,13 +234,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .teach-try-status[data-bad] {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   justify-items: start;
 }
 
@@ -274,7 +251,7 @@
   rotate: 45deg;
   background: var(--blood);
   box-shadow: 0 0 8px var(--blood);
-  animation: teach-pulse 1.6s ease-in-out infinite;
+  animation: teach-pulse var(--pulse) infinite;
 }
 
 @keyframes teach-pulse {
@@ -287,8 +264,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
-  font-size: 14px;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--size-3);
   line-height: 1.45;
   color: var(--text);
   min-width: 0;
@@ -300,7 +277,7 @@
 }
 
 .teach-try-secs {
-  font-size: 13px;
+  font-size: var(--size-2);
   font-weight: 650;
   color: var(--bright);
   white-space: nowrap;
@@ -309,7 +286,7 @@
 .teach-try-again {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 /* --- Parts table (stacked on phone, table-like on desktop) --- */
@@ -337,39 +314,39 @@
 .teach-try-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-  padding: 11px 0;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--seam);
   min-width: 0;
 }
 
 .teach-try-row:first-child {
   border-top: 0;
-  padding-top: 2px;
+  padding-top: var(--space-half);
 }
 
 .teach-try-row[data-stands] {
   border-left: 2px solid var(--blood);
-  padding-left: 10px;
+  padding-left: var(--space-2);
 }
 
 .teach-try-what {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-2);
   align-items: baseline;
   min-width: 0;
 }
 
 .teach-try-num {
-  font-size: 12px;
+  font-size: var(--size-1);
   font-weight: 700;
   color: var(--dim);
   min-width: 1.4ch;
 }
 
 .teach-try-what-text {
-  font-size: 14.5px;
+  font-size: var(--size-3);
   font-weight: 500;
   line-height: 1.4;
   color: var(--text);
@@ -378,13 +355,13 @@
 
 .teach-try-pick {
   display: grid;
-  gap: 3px;
-  padding-left: 20px;
+  gap: var(--space-1);
+  padding-left: var(--space-4);
   min-width: 0;
 }
 
 .teach-try-model {
-  font-size: 17px;
+  font-size: var(--size-4);
   font-weight: 740;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -394,7 +371,7 @@
 
 .teach-try-why {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--size-2);
   line-height: 1.42;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -406,15 +383,15 @@
 
 .teach-try-empty {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--size-3);
   color: var(--dim);
 }
 
 .teach-try-foot {
   margin: 0;
-  padding-top: 9px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--seam);
-  font-size: 12.5px;
+  font-size: var(--size-2);
   color: var(--dim);
   overflow-wrap: anywhere;
 }
@@ -424,10 +401,10 @@
   .teach-try-thead {
     display: grid;
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr);
-    gap: 16px;
-    padding: 0 0 7px;
+    gap: var(--space-4);
+    padding: 0 0 var(--space-2);
     border-bottom: 1px solid var(--seam-2);
-    font-size: 11.5px;
+    font-size: var(--size-1);
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
@@ -436,13 +413,13 @@
 
   .teach-try-row {
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr);
-    gap: 16px;
+    gap: var(--space-4);
     align-items: start;
-    padding: 12px 0;
+    padding: var(--space-3) 0;
   }
 
   .teach-try-row:first-child {
-    padding-top: 12px;
+    padding-top: var(--space-3);
   }
 
   .teach-try-pick {
@@ -456,7 +433,7 @@
   }
 
   .teach-try-out:not(:empty) {
-    padding: 11px 12px;
+    padding: var(--space-3);
   }
 }
 

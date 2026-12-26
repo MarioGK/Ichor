@@ -1,4 +1,5 @@
 /** Suggestion card rendered in God chat and on the Schedules page when care proposes a change, rule edit, skill, or wish. */
+import { Button } from "./game/kit.tsx"
 import { useEffect, useState } from "react"
 import type { Message, Project, Suggest, Tier } from "../types.ts"
 import { Icon } from "./icons.tsx"
@@ -143,12 +144,12 @@ export function SuggestionCard({ m }: { m: Message }) {
       {s.state === "open" ? (
         <div className="suggest-actions">
           <div className="orders">
-            <button type="button" className="go" disabled={!connected || !!busy} onClick={() => send("do")}>
+            <Button kind="main" type="button" className="go" disabled={!connected || !!busy} onClick={() => send("do")}>
               {busy === "do" ? doBusyLabel : doLabel}
-            </button>
-            <button type="button" className="quiet" disabled={!connected || !!busy} onClick={() => send("no")}>
+            </Button>
+            <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={!connected || !!busy} onClick={() => send("no")}>
               {busy === "no" ? noBusyLabel : noLabel}
-            </button>
+            </Button>
           </div>
           {!connected && <small className="suggest-wait" role="status">Waiting for connection…</small>}
         </div>

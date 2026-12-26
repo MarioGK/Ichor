@@ -2,7 +2,7 @@
 import { memo, useId } from "react"
 import { eta, steps, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
 import type { Quest, Task } from "../types.ts"
-import { useSlowClock } from "./game/kit.tsx"
+import { Button, useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
 import { Icon, over, span, useNow } from "./ui.tsx"
 
@@ -186,14 +186,14 @@ export function MainButton({
   if (q.wants && !over(q)) {
     const act = status.act
     return <div className="main-act" data-needs={status.needs || undefined}>
-      {act && <button
+      {act && <Button kind="you"
         type="button"
         className="go main-btn"
         data-main-button=""
         onClick={() => tell(act.what, act.text)}
       >
         {act.label}
-      </button>}
+      </Button>}
       <LimitModels q={q} hasMain={!!act} />
     </div>
   }
@@ -201,13 +201,13 @@ export function MainButton({
   if (!status.act) return null
   const act = status.act
   return <div className="main-act" data-needs={status.needs || undefined}>
-    <button
+    <Button kind={status.needs ? "you" : "quiet"}
       type="button"
       className={status.needs ? "go main-btn" : "main-btn"}
       data-main-button=""
       onClick={() => tell(act.what, act.text)}
     >
       {act.label}
-    </button>
+    </Button>
   </div>
 }

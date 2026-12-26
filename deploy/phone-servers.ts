@@ -147,7 +147,10 @@ function measure(worker: string, expected: typeof labels, width: number): Measur
         visible(track, "Beta bar")
         if (el === memory) {
           const fill = track.querySelector<HTMLElement>(".gk-meter-fill")
-          if (!fill || Math.round(box(fill).width / box(track).width * 100) !== 93) failures.push("Beta bar not 93%")
+          // The inset fill spans the track's padding box. Keep fractional pixels when excluding its borders.
+          const style = getComputedStyle(track)
+          const innerWidthPx = box(track).width - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+          if (!fill || Math.round(box(fill).width / innerWidthPx * 100) !== 93) failures.push("Beta bar not 93%")
           else visible(fill, "Beta memory fill")
         }
       }

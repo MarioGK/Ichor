@@ -1,5 +1,6 @@
 /** The text of agents and people: paragraphs, lists, bold, code, diff blocks, safe links, tables, charts and optional chat blocks.
  *  It becomes elements, never HTML. */
+import { Button } from "./game/kit.tsx"
 import { Component, memo, useEffect, useRef, useState, type ReactNode } from "react"
 import { formatValue, parseBlocks, type Align, type BracketBlock, type ChartBlock, type TableBlock } from "../blocks.ts"
 import { DiffBlock } from "./diff-lazy.tsx"
@@ -150,9 +151,9 @@ function LazyDiffFence({ code, lang }: { code: string; lang?: string }) {
   if (!open) {
     return (
       <div className="md-diff md-diff-folded" data-diff-folded="">
-        <button type="button" className="quiet md-diff-toggle" aria-expanded={false} onClick={() => setOpen(true)}>
+        <Button feelKind={false} type="button" className="quiet md-diff-toggle" aria-expanded={false} onClick={() => setOpen(true)}>
           Show diff ({lineCount.toLocaleString()} lines)
-        </button>
+        </Button>
       </div>
     )
   }
@@ -162,9 +163,9 @@ function LazyDiffFence({ code, lang }: { code: string; lang?: string }) {
       {huge && (
         <div className="md-diff-bar">
           <small>{lineCount.toLocaleString()} lines</small>
-          <button type="button" className="quiet md-diff-toggle" aria-expanded={true} onClick={() => setOpen(false)}>
+          <Button feelKind={false} type="button" className="quiet md-diff-toggle" aria-expanded={true} onClick={() => setOpen(false)}>
             Hide diff
-          </button>
+          </Button>
         </div>
       )}
       {inView ? (

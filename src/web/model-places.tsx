@@ -1,5 +1,6 @@
 /** Model selectors for the God's chat head, quest page overrides, and limit choices. */
 import { FLASH_ANGEL } from "../model-sets.ts"
+import { Button } from "./game/kit.tsx"
 import { useMemo } from "react"
 import { label, modelName, splitModel } from "../model-words.ts"
 import { can, isOwner } from "../rights.ts"
@@ -171,13 +172,13 @@ function QuestModelsInner({
             <div className="mp-qm-head">
               <b>{name}</b>
               <span className="mp-qm-src">{own ? "Own choice" : "From workspace"}</span>
-              {own && <button
+              {own && <Button feelKind={false}
                 type="button"
                 className="quiet mp-qm-reset"
                 onClick={() => send(tier, null)}
               >
                 As in the workspace
-              </button>}
+              </Button>}
             </div>
             <ModelPick
               value={current}

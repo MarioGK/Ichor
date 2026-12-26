@@ -1,5 +1,6 @@
 /** One lasting dictation button for each field. The composer places it beside Send
  * and can ask the current take to finish before submitting the message. */
+import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
 import { isOwner } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
@@ -172,8 +173,8 @@ export function VoiceOffer({ field }: { field: string }) {
   return <div className="voice-offer" role="status">
     <span>Remember <b>{o.word}</b> when I hear <b>{o.heard}</b>?</span>
     <span className="voice-offer-actions">
-      <button type="button" className="go" onClick={accept}>Yes</button>
-      <button type="button" className="quiet" onClick={refuse}>No</button>
+      <Button kind="main" type="button" className="go" onClick={accept}>Yes</Button>
+      <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={refuse}>No</Button>
     </span>
   </div>
 }
@@ -1198,19 +1199,19 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         {around && cancel}
         {meter}
         {!around && cancel}
-        {!isRecording && toggleView && <button type="button" className="quiet voice-toggle" onClick={handleToggleRaw}>
+        {!isRecording && toggleView && <Button feelKind={false} type="button" className="quiet voice-toggle" onClick={handleToggleRaw}>
           {toggleView === "tidied" ? "As I said it" : "Tidied"}
-        </button>}
+        </Button>}
       </div>}
 
       {undoReady && !isRecording && <div className="voice-undo" role="status">
         <span>Thrown away.</span>
-        <button type="button" className="quiet" onClick={handleUndo}>Undo</button>
+        <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={handleUndo}>Undo</Button>
       </div>}
 
       {statusText && <div className="voice-status" data-kind={isFailed ? "error" : isWaiting || minutes || (isRecording && voice?.quiet) ? "warn" : "info"} role={isFailed ? "alert" : "status"}>
         <span>{statusText}</span>
-        {retryUpload && <button type="button" className="quiet" onClick={handleRetryUpload}>Try again</button>}
+        {retryUpload && <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={handleRetryUpload}>Try again</Button>}
       </div>}
 
       {!hideOffer && <VoiceOffer field={field} />}
@@ -1358,8 +1359,8 @@ export function VoiceWords() {
                   <input value={editing.heard} maxLength={400} placeholder="itcher, icor" onChange={e => setEditing({ ...editing, heard: e.target.value })} />
                 </label>
                 <div className="orders">
-                  <button className="go" disabled={!editing.word.trim()}>Save</button>
-                  <button type="button" className="quiet" onClick={() => setEditing(null)}>Cancel</button>
+                  <Button kind="main" type="submit" className="go" disabled={!editing.word.trim()}>Save</Button>
+                  <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => setEditing(null)}>Cancel</Button>
                 </div>
               </form>
             </li>
@@ -1370,8 +1371,8 @@ export function VoiceWords() {
               <small>{w.heard.length ? `Heard instead: ${w.heard.join(", ")}` : "Exact spelling only"}</small>
             </div>
             <div className="voice-word-actions">
-              <button type="button" className="quiet" onClick={() => setEditing({ was: w.word, word: w.word, heard: w.heard.join(", ") })}>Change</button>
-              <button type="button" className="quiet" onClick={() => removeEntry(w.word)}>Remove</button>
+              <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => setEditing({ was: w.word, word: w.word, heard: w.heard.join(", ") })}>Change</Button>
+              <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => removeEntry(w.word)}>Remove</Button>
             </div>
           </li>
         })}
@@ -1388,7 +1389,7 @@ export function VoiceWords() {
         </div>
         {formError && <p className="why" role="alert">{formError}</p>}
         <div className="orders">
-          <button className="go" disabled={!newWord.trim()}>Add word</button>
+          <Button kind="main" type="submit" className="go" disabled={!newWord.trim()}>Add word</Button>
         </div>
       </form>
   </div>

@@ -44,17 +44,7 @@ const OFFLINE_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>Ichor — No connection</title>
-<style>
-:root{color-scheme:dark;--ground:#000;--raise:#14161b;--seam:#23262f;--seam-2:#383d49;--text:#eceef3;--dim:#969cab;--blood:#d41328;--bright:#ff5565;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-*{box-sizing:border-box;margin:0;padding:0}
-body{min-height:100dvh;display:grid;align-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;background:var(--ground);color:var(--text)}
-h1{font-size:26px;font-weight:600;letter-spacing:.34em;margin-right:-.34em}
-p{color:var(--dim);max-width:34ch}
-button{font:inherit;font-size:14px;font-weight:550;color:#fff;background:var(--blood);border:1px solid var(--blood);border-radius:10px;padding:9px 20px;min-height:44px;cursor:pointer;box-shadow:inset 0 1px #ffffff2e}
-button:hover{border-color:#ff8a95}
-button:focus-visible{outline:2px solid var(--bright);outline-offset:2px}
-#said{font-size:13px;min-height:1.5em}
-</style>
+<style>/* recovery style */</style>
 </head><body>
 ${MARK}
 <h1>ICHOR</h1>
