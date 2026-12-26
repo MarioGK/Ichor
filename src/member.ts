@@ -96,10 +96,17 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
 type BetterEntry = NonNullable<Quest["better"]>[number]
 
 const IMPROVED_HEAD = "Improved. These newer words win over everything below that says otherwise:"
-const FOLLOW_UP_GOAL = /^(Builds on quest \d+ \("[^"\n]*"\), which (?:is nearly live|is live|was stopped)\.) What is wanted now:\n([\s\S]+)$/
+const FOLLOW_UP_GOAL = /^(Builds on quest \d+ \("[\s\S]*?"\), which (?:is nearly live|is live|was stopped)\.) What is wanted now:\n([\s\S]+)$/
 
 const composeGoal = (wish: string, better: readonly Pick<BetterEntry, "text">[]) =>
   better.length ? `${IMPROVED_HEAD}\n${[...better].reverse().map(b => `- ${b.text}`).join("\n")}\n\n${wish}`.slice(0, 16_000) : wish
+
+function stripFollowUpFallback(text: string, words: readonly string[] | undefined): string {
+  const m = FOLLOW_UP_GOAL.exec(text)
+  if (!m) return text
+  const tail = m[2]!.trim()
+  return tail && words?.some(w => hide(w).trim().startsWith(tail)) ? m[1]! : text
+}
 
 const isCopiedWordsText = (b: BetterEntry) => {
   if (b.from) return false
@@ -127,17 +134,16 @@ function safeGoalParts(
   keptBetter: BetterEntry[] | undefined,
   visited = new Set<string>(),
 ): { goal: string; wish?: string; better?: BetterEntry[] } {
+  const baseWish = q.wish !== undefined
+    ? (hideSource ? stripFollowUpFallback(q.wish, q.words) : q.wish)
+    : undefined
   if (!q.better) {
-    let goal = q.goal
-    if (hideSource) {
-      const m = FOLLOW_UP_GOAL.exec(goal)
-      if (m && q.words?.some(w => w.trim().startsWith(m[2]!.trim()))) goal = m[1]!
-    }
-    return { goal, ...(q.wish !== undefined && { wish: q.wish }) }
+    const goal = hideSource ? stripFollowUpFallback(q.goal, q.words) : q.goal
+    return { goal, ...(baseWish !== undefined && { wish: baseWish }) }
   }
   const rawKept = keptBetter ?? q.better
   const dropped = rawKept.length !== q.better.length
-  let changedText = dropped
+  let changedText = dropped || baseWish !== q.wish
   const mapped: BetterEntry[] = rawKept.map(b => {
     let text = b.text
     if (b.from && !visited.has(b.from)) {
@@ -159,14 +165,22 @@ function safeGoalParts(
     }
   })
   let goal = q.goal
-  let wish = q.wish
-  if (changedText) {
-    if (q.wish !== undefined) {
-      goal = composeGoal(q.wish, mapped)
-      wish = mapped.length ? q.wish : undefined
+  let wish = baseWish
+  const improvedFallbackTail = baseWish === undefined && hideSource && goal.startsWith(IMPROVED_HEAD)
+    ? (() => {
+        const sep = goal.indexOf("\n\n")
+        const rawTail = sep >= 0 ? goal.slice(sep + 2) : ""
+        const safeTail = stripFollowUpFallback(rawTail, q.words)
+        return safeTail !== rawTail ? safeTail : undefined
+      })()
+    : undefined
+  if (changedText || improvedFallbackTail !== undefined) {
+    if (baseWish !== undefined) {
+      goal = composeGoal(baseWish, mapped)
+      wish = mapped.length ? baseWish : undefined
     } else if (goal.startsWith(IMPROVED_HEAD)) {
       const sep = goal.indexOf("\n\n")
-      const tail = sep >= 0 ? goal.slice(sep + 2) : ""
+      const tail = improvedFallbackTail ?? (sep >= 0 ? goal.slice(sep + 2) : "")
       goal = composeGoal(tail, mapped)
     }
   }

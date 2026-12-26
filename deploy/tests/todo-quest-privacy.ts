@@ -616,6 +616,92 @@ try {
   const { mQuest: mStoredFu } = await assertHiddenFromMember(qStoredFu, [STORED_FU_ORIG, STORED_FU_TODO], "existing stored follow-up fallback copy")
   eq(mStoredFu.goal, `Builds on quest ${qDelivered.n} ("Shared changelog"), which is live.`, "member strips copied private tail from stored follow-up goal")
 
+  // 6c-ii. Existing stored follow-up to a quest with double quotes in its title (no subsequent edit),
+  //        AND after applying an ordinary public improvement that moves the follow-up goal into `wish` and sets `better`.
+  const QUOTED_FU_ORIG = "OrchidFollow_QUOTED_993"
+  const QUOTED_FU_TODO = "TulipFollow_QUOTED_994"
+  const quotedFuWords = `Private quoted orig ${QUOTED_FU_ORIG}\nPrivate quoted todo ${QUOTED_FU_TODO}`
+  const qDeliveredQuoted = store.save("quest", {
+    id: "q-delivered-quoted",
+    n: nextN(),
+    project: pShared.id,
+    title: 'Add "Save" button',
+    goal: 'Add a visible "Save" button to the toolbar.',
+    words: ['Add a visible "Save" button to the toolbar.'],
+    notes: [mPublic.id],
+    state: "delivered",
+    round: 1,
+    at: T0 + 9_920,
+    ended: T0 + 9_930,
+  })
+  store.save("message", {
+    id: "m-stored-quoted-fu-wake",
+    project: pShared.id,
+    from: "you",
+    text: `To-do [qfu]: ${QUOTED_FU_TODO}`,
+    todo: { id: "td-stored-qfu-gone", why: "now" },
+    note: "done",
+    became: { kind: "steer", quest: "q-stored-quoted-fu" },
+    quest: "q-stored-quoted-fu",
+    at: T0 + 9_940,
+  })
+  const quotedFuCleanRef = `Builds on quest ${qDeliveredQuoted.n} ("Add "Save" button"), which is live.`
+  const qStoredQuotedFu = store.save("quest", {
+    id: "q-stored-quoted-fu",
+    n: nextN(),
+    project: pShared.id,
+    title: 'Add "Save" button',
+    goal: `${quotedFuCleanRef} What is wanted now:\n${quotedFuWords}`,
+    words: [quotedFuWords],
+    state: "planning",
+    round: 1,
+    at: T0 + 9_950,
+  })
+  // Before any subsequent edit: quoted title must still match and hide both markers.
+  need(JSON.stringify(shared.view(ownerMe, "quest", qStoredQuotedFu)).includes(QUOTED_FU_ORIG)
+    && JSON.stringify(shared.view(ownerMe, "quest", qStoredQuotedFu)).includes(QUOTED_FU_TODO),
+    "owner retains both markers on stored quoted-title follow-up")
+  const { mQuest: mQuotedFuBefore } = await assertHiddenFromMember(qStoredQuotedFu, [QUOTED_FU_ORIG, QUOTED_FU_TODO], "stored follow-up with quoted title")
+  eq(mQuotedFuBefore.goal, quotedFuCleanRef, "member strips private tail even when original title has double quotes")
+
+  // Now apply an ordinary public steer on HEAD -> populates `better` and moves old follow-up goal into `wish`.
+  const mPubAfterFu = god.wish(store.get("project", pShared.id)!, {
+    text: "Add a public date column.",
+    by: guest.id,
+    at: T0 + 9_960,
+  })
+  const quotedLiveFrames: string[] = []
+  const quotedConn = shared.connect(guestMe, text => quotedLiveFrames.push(text), () => {}, "")
+  god.apply(store.get("project", pShared.id)!, [mPubAfterFu], {
+    reply: "Added the public date column to the quest.",
+    asks: false,
+    notes: [{ id: mPubAfterFu.id.slice(-6), became: "steer", quest: qStoredQuotedFu.n }],
+    steer: [{ quest: qStoredQuotedFu.n, do: "add", text: "Add a public date column." }],
+  }, mkRun(T0 + 9_960), T0 + 9_960)
+  quotedConn.off()
+
+  const qQuotedAfterPublic = store.get("quest", qStoredQuotedFu.id)!
+  need(qQuotedAfterPublic.better?.length === 1 && !!qQuotedAfterPublic.wish, "public steer populated better and wish on stored follow-up")
+  need(JSON.stringify(shared.view(ownerMe, "quest", qQuotedAfterPublic)).includes(QUOTED_FU_ORIG)
+    && JSON.stringify(shared.view(ownerMe, "quest", qQuotedAfterPublic)).includes(QUOTED_FU_TODO),
+    "owner retains both markers after public steer on stored follow-up")
+  const { mQuest: mQuotedFuAfter } = await assertHiddenFromMember(qQuotedAfterPublic, [QUOTED_FU_ORIG, QUOTED_FU_TODO], "stored follow-up after ordinary public steer")
+  need(mQuotedFuAfter.goal.includes("Add a public date column.") && mQuotedFuAfter.goal.includes(quotedFuCleanRef),
+    `member retains public improvement and sanitized follow-up wish in goal: ${mQuotedFuAfter.goal}`)
+  eq(mQuotedFuAfter.wish, quotedFuCleanRef, "member sanitizes stored follow-up wish when better is present")
+  eq(mQuotedFuAfter.better?.[0]?.text, "Add a public date column.", "member keeps ordinary public better summary")
+  const quotedLiveJoined = quotedLiveFrames.join("\n")
+  need(quotedLiveJoined.includes("Add a public date column."), "live feed delivered ordinary public steer on stored follow-up")
+  need(!quotedLiveJoined.includes(QUOTED_FU_ORIG) && !quotedLiveJoined.includes(QUOTED_FU_TODO),
+    `live feed leaked stored follow-up markers after public steer: ${quotedLiveJoined}`)
+  need(searchMod.search(guestMe, { project: pShared.id, text: "Add a public date column." }).some(h => h.id === qQuotedAfterPublic.id),
+    "member search finds improved stored follow-up by public steer text")
+  const okQuotedPubCite = await shared.resolveCites(guestMe, [{ quest: qQuotedAfterPublic.id, part: "asked", text: "Add a public date column." }], pShared.id)
+  need(okQuotedPubCite?.length === 1, "member can cite the public steer on the stored follow-up")
+  const quotedNear = same.nearLines(store.get("project", pShared.id)!, [{ text: 'Add "Save" button', by: guest.id }], T0 + 9_970).join("\n")
+  need(!quotedNear.includes(QUOTED_FU_ORIG) && !quotedNear.includes(QUOTED_FU_TODO),
+    `member nearLines leaked stored follow-up markers after public steer: ${quotedNear}`)
+
   // 6d. Positive control: ordinary public steer without explicit steer text still shows its text to members.
   const PUB_IMPLICIT_MARKER = "PUBLIC_IMPLICIT_STEER_999"
   const mPubImplicitSteer = god.wish(store.get("project", pShared.id)!, {
