@@ -473,7 +473,7 @@ try {
   {
     resetCounters()
     mkThread("t-ask-block", { pendingRequestCount: 1, pendingApprovalCount: 1, pendingQuestionRequestIds: ["q-ok", 42 as unknown as string] })
-    let caught: t3.Asking | undefined
+    let caught: InstanceType<typeof t3.Asking> | undefined
     try {
       await t3.send(mkRun("t-ask-block"), "not an answer", { answers: false }, { attachments: [sampleAtt] })
     } catch (e) {

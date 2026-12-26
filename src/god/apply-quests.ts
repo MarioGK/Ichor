@@ -522,6 +522,8 @@ export function applyQuestsAndSteers(x: {
   if (turn.asked && turn.held?.length) {
     for (const h of turn.held) {
       if (!pendingHeld(p, turn, h) || h.notes.some(id => closed.has(id) || ansRes.touchedNotes.has(id))) continue
+      // A reply about a different note cannot confirm a possible duplicate.
+      if (!h.notes.every(id => said.some(s => s.m.id === id && s.kind === "quest"))) continue
       if (said.some(s => h.notes.includes(s.m.id) && s.kind !== "quest") || steers.some(s => s.do === "add" && s.n === h.near)) continue
       const q = postNear(p, h)
       newQuests.push(q)

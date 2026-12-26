@@ -9,7 +9,7 @@ import { godFailed, godStep } from "./god.ts"
 import { ended } from "./hear.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, automationPaused, get, listen, save } from "./store.ts"
+import { all, automationPaused, get, listen, manualOnly, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
@@ -155,7 +155,7 @@ export function tick() {
   illTick()
   homeTick()
   const { orderedGroupIds, groupIds } = admitLine()
-  todosDue()
+  if (!manualOnly) todosDue()
   waitsTick()
   for (const q of all("quest")) reportQuest(q)
   for (const p of all("project")) if (!p.archived) {

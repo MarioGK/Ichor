@@ -9,9 +9,7 @@
  * - Direct owner notes, owner replies to peer messages, direct owner todo wakes, peer tell forwarding within HOPS,
  *   and peer remember continue to work.
  */
-import { mock } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
-import { join } from "node:path"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -30,14 +28,6 @@ process.env.ICHOR_DEV = "1"
 let code = 0
 try {
   const store = await import("../../src/store.ts")
-  // Base commit 614665bf2 references a missing `automationPaused` export in src/agents/route.ts;
-  // stub only that unused route module so this test can isolate src/god/apply.ts until fixed upstream.
-  if (!("automationPaused" in store)) {
-    mock.module(join(import.meta.dir, "../../src/agents/route.ts"), () => ({
-      agentsRoute: () => new Response(),
-      invalidateLive: () => {},
-    }))
-  }
   const god = await import("../../src/god.ts")
   const { applyStep } = await import("../../src/god/apply.ts")
   const { HOPS } = await import("../../src/god/shared.ts")

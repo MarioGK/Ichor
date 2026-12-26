@@ -591,6 +591,10 @@ async function hearingPicker(cdp: CDP, url: string) {
   const soundDetail = await cdp.eval<string>(`document.querySelector(".mp-sound-line").textContent || ""`)
   need(soundDetail.includes("Maker says it hears sound") && soundDetail.includes("real try heard sound"), `Unexpected model sound detail: ${soundDetail}`)
   await cdp.screenshot(join(shotsDir, "desktop-1440-hearing-follow-up.png"))
+  await cdp.eval('document.querySelector(".mp-sound-retry").click()')
+  await cdp.waitFor("retry enabled after refused hearing check", `
+    document.body.textContent.includes("Model hearing checks are off in empty mode.") &&
+    document.querySelector(".mp-sound-retry:enabled")?.textContent.trim() === "Try again"`, 5_000)
 }
 
 async function main() {
@@ -888,11 +892,12 @@ async function main() {
       }
 
       // Emulate prefers-color-scheme: light -> Ichor stays dark!
+      const darkBg = await cdp.eval<string>(`getComputedStyle(document.body).backgroundColor`)
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
       await Bun.sleep(120)
       const bg = await cdp.eval<string>(`getComputedStyle(document.body).backgroundColor`)
-      need(bg === "rgb(0, 0, 0)", `Ichor must stay dark even on light preference, got ${bg}`)
+      need(bg === darkBg && bg.startsWith("rgb(") && bg.match(/\d+/g)?.every(n => Number(n) < 32), `Ichor must stay dark even on light preference, got ${bg}`)
 
       // 6. Offline / no connection check (keeps UI intact without page errors)
       await cdp.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
@@ -1084,7 +1089,7 @@ async function main() {
       `failed upload -> Try again -> reload survival, play/pause, preload=none, speed 1x/1.5x/2x remembered, ` +
       `mouse/touch/keyboard seek with role=slider & spoken time, two players stop each other, missing file error, ` +
       `folded words, Media.hearing, 25-min player, long name, many messages, Message.went, Quest Run.went, ` +
-      `Paused model selector, 0 CSP/page errors. Shots: ${shotsDir}. ` +
+      `Untested model selector, 0 CSP/page errors. Shots: ${shotsDir}. ` +
       `WebKit: ${webkitNote} ` +
       `Real iPhone not tried (unproven on device: microphone permission prompt, playback with mute switch on, locked screen, incoming call).`,
     )

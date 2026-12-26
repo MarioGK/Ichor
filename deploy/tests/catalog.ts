@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -912,10 +913,16 @@ try {
 
   // 7. Live HTTP & WebSocket server tests: GET /models, POST /models/refresh, model.star, guest 401/403, origin 403, secret leak checks.
   let asked = new URLSearchParams()
+  // Both app processes must share persistent settings and the same sign-in issuer.
+  const db = fakeTs()
   const fakeOAuth = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(r): Promise<Response> {
       const p = new URL(r.url).pathname
+      if (!p.startsWith("/oauth/")) {
+        const url = new URL(r.url)
+        return fetch(db.url + url.pathname + url.search, { method: r.method, headers: r.headers, body: r.body, signal: r.signal })
+      }
       if (p === "/oauth/userinfo") return Response.json({ sub: "guest-1", email: "guest@example.com", email_verified: true, name: "Guest" })
       const form = new URLSearchParams(await r.text())
       if (p !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
@@ -941,7 +948,7 @@ try {
       ICHOR_ORIGIN: appUrl,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
-      TS_URL: oauthUrl,
+      ...db.env, TS_URL: oauthUrl,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
     },
   })
@@ -1093,6 +1100,7 @@ try {
         ICHOR_ORIGIN: appUrl,
         ICHOR_OWNER: "owner@example.com",
         ICHOR_EMPTY: "1",
+        ...db.env, TS_URL: oauthUrl,
       },
     })
     try {
@@ -1145,6 +1153,7 @@ try {
   } finally {
     if (app.exitCode === null) app.kill("SIGKILL")
     fakeOAuth.stop(true)
+    await db.close()
     rmSync(appHome, { recursive: true, force: true })
   }
 

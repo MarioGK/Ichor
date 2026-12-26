@@ -10,9 +10,13 @@ export async function webKitRecovery(url: string): Promise<string> {
   try {
     const page = await browser.newPage()
     await page.setViewport(360, 640, "dark")
-    await page.navigate(url)
-    await page.waitFor('location.hash.includes("proj-atlas") || document.querySelector(".say .voice-btn")', "signed in")
-    await page.eval('location.hash = "w/proj-atlas/chat"')
+    // /open redirects. Install its session before navigating to the final document.
+    const login = await fetch(url, { redirect: "manual" })
+    const cookie = login.headers.getSetCookie().find(c => c.startsWith("ichor="))
+    if (!cookie) throw new Error(`WebKit sign-in failed (HTTP ${login.status})`)
+    const { origin } = new URL(url)
+    await page.setCookie("ichor", cookie.slice("ichor=".length).split(";")[0]!, origin)
+    await page.navigate(`${origin}/#w/proj-atlas/chat`)
     await page.waitFor('document.querySelector(".say .voice-btn")', "voice composer")
     const now = Date.now()
     const take: StoredTake = {

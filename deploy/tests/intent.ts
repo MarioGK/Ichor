@@ -52,6 +52,16 @@ try {
     assert.equal(all("quest").length, 2, "A held request must respect a later " + became)
     assert.equal(get("message", held.id)?.became?.kind, became)
   }
+  // A reply to one request says nothing about a possible duplicate in the same turn.
+  {
+    const held = wish(p, { text: "Export a new CSV file" })
+    const other = wish(p, { text: "Where can I find downloads?" })
+    const turn = { notes: [held.id, other.id], started: run.started, reads: 0, saveRetries: 0, done: {}, refused: [], asked: true,
+      held: [{ title: "New file", goal: held.text, words: [held.text], notes: [held.id], near: 2 }] }
+    apply(p, [held, other], { notes: [{ id: other.id, became: "answer" }], reply: "In Downloads." }, { ...run, turn })
+    assert.equal(all("quest").length, 2, "An unrelated answer must not post a held duplicate")
+    assert.equal(get("message", held.id)?.note, "open")
+  }
   const multi = wish(p, { text: "Add XLSX and pause quest 2" })
   apply(p, [multi], { notes: [{ id: multi.id, became: "quest" }],
     quests: [{ title: "XLSX", goal: "Add XLSX", notes: [multi.id] }] }, run)

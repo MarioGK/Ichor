@@ -55,7 +55,7 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, automationPaused, get, listen, openStore, save, settled, state } from "./store.ts"
+import { all, automationPaused, get, listen, manualOnly, openStore, save, settled, state } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -337,7 +337,7 @@ const server = Bun.serve<Socket>({
   routes: {
     // In development Bun serves the page itself, with hot reload.
     ...(devHtml && { "/": devHtml }),
-    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), ...(automationPaused && { automationPaused }), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
+    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), ...(automationPaused && { automationPaused }), ...(manualOnly && { manualOnly }), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
     "/share": { POST: route(() => new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })) },
     "/live": route(readyOnly(({ r, url, s }) => {
       const me = session(r)
@@ -661,6 +661,7 @@ if (automationPaused) {
   if (!process.env.ICHOR_EMPTY) {
     care()
     // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-    for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+    const automaticJobs = manualOnly ? [] : [elastic, habits, schedules]
+    for (const loop of [watchServers, hearing, quotas, engine, behind, logos, watchCatalog, agentsLoop, () => skills.skillsLoop(), ...automaticJobs]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
   }
 }
