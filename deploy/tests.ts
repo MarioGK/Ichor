@@ -1,5 +1,6 @@
-/** Runs every deploy/tests/*.ts (skipping _* helpers) side by side in its own process with throwaway HOME, ICHOR_HOME, T3CODE_HOME and no TS_KEY. */
+/** Runs every deploy/tests/*.ts (skipping _* helpers) side by side in its own process with throwaway TMPDIR, HOME, ICHOR_HOME, T3CODE_HOME and no TS_KEY. */
 import { existsSync, mkdtempSync, readdirSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
 import { ownTmp } from "./own-tmp.ts"
@@ -17,7 +18,7 @@ export function testParts(): RunPart[] {
     cmd: [process.execPath, join(dir, file)],
     cwd: root,
     env: { PATH: process.env.PATH!, ICHOR_TEST: "1" },
-    mkTmp: () => mkdtempSync("/tmp/ichor-test-"),
+    mkTmp: () => mkdtempSync(join(tmpdir(), "ichor-test-")),
   }))
 }
 
