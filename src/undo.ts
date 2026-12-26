@@ -6,6 +6,8 @@ import { undoTouches, type UndoFile } from "./undo-data.ts"
 export type UndoQuest = { n: number; title: string; base?: string; tip?: string; commit?: string }
 /** taken: it was taken back since then; it is handed over only so that its commits are known, is never named and covers no file. */
 export type UndoLater = UndoQuest & { builds?: boolean; taken?: boolean }
+/** One that went live together with it and stays. `tip`: its own last commit, or the joined one when that is not known. */
+export type UndoKeep = { base?: string; tip?: string }
 export type UndoLook = { wait: string } | { taken: string } | { found: UndoFound; from?: string; tip?: string }
 
 const NEWER = 5
@@ -59,21 +61,55 @@ git reset -q --hard "$main_sha"
 git clean -fdq
 git diff --binary --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$from_sha" "$tip_sha" > "$tmp/patch"
 can=yes
+left=
 if [ ! -s "$tmp/patch" ]; then
   can=unknown
 elif ! git apply -R --index --3way "$tmp/patch" >/dev/null 2>&1 || [ -n "$(git ls-files -u)" ]; then
   can=clash
 elif git diff --cached --quiet; then
   can=unknown
+else
+  left=$(git write-tree)
 fi
 git reset -q --hard "$main_sha"
 git clean -fdq
-echo "@can $can"
 
 # Both names of a renamed file count.
 declare -A mine covered
 git diff --name-only --no-renames -z "$from_sha" "$tip_sha" > "$tmp/mine"
 while IFS= read -r -d '' f; do mine["$f"]=1; done < "$tmp/mine"
+
+# Two that went together may have made the very same change, and taking one out would take it from the other too.
+# So the change of each that stays is put on what would be left: it must add nothing to the files that both changed.
+if [ "$can" = yes ] && [ -n "$KEEP" ]; then
+  left=$(GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost git commit-tree "$left" -p "$main_sha" -m left)
+  known=" $tip_sha "
+  while read -r base tip; do
+    t=$(resolve "$tip")
+    if [ -n "$t" ]; then known="$known$t "; fi
+  done <<< "$KEEP"
+  while read -r base tip; do
+    b=$(resolve "$base")
+    t=$(resolve "$tip")
+    if [ -z "$b" ] || [ -z "$t" ]; then can=clash; continue; fi
+    # A lead whose own version is not known: it stands before the joins of the others.
+    while p=$(git rev-parse -q --verify "$t^2") && [[ $known == *" $p "* ]]; do t=$(git rev-parse "$t^1"); done
+    f0=$(git merge-base "$b" "$t" 2>/dev/null || true)
+    if [ -z "$f0" ]; then can=clash; continue; fi
+    # The first is the tree that comes out, the others are the files that did not fit.
+    merged=()
+    while IFS= read -r -d '' x; do merged+=("$x"); done < <(git merge-tree --write-tree --no-messages --name-only -z --merge-base="$f0" "$left" "$t" 2>/dev/null)
+    if [ -z "\${merged[0]:-}" ]; then can=clash; continue; fi
+    while IFS= read -r -d '' f; do
+      [ -n "\${mine["$f"]:-}" ] || continue
+      if [ "$(git rev-parse -q --verify "\${merged[0]}:$f")" != "$(git rev-parse -q --verify "$left:$f")" ]; then can=clash; fi
+      for x in "\${merged[@]:1}"; do
+        if [ "$x" = "$f" ]; then can=clash; fi
+      done
+    done < <(git diff --name-only --no-renames -z "$f0" "$t")
+  done <<< "$KEEP"
+fi
+echo "@can $can"
 
 : > "$tmp/known"
 : > "$tmp/covered"
@@ -157,7 +193,7 @@ function changed(diff: string): string[] {
 
 const unknown = (main: string): UndoLook => ({ found: { main, can: "unknown", newer: [], data: "unsure", payments: "unsure" } })
 
-export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLater[]): Promise<UndoLook> {
+export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLater[], keep: readonly UndoKeep[] = []): Promise<UndoLook> {
   const base = rev(q.base), tip = rev(q.tip), commit = rev(q.commit)
   const compared = later
     .map((x, i) => ({ i, base: rev(x.base), tip: rev(x.tip), taken: x.taken ? 1 : 0 }))
@@ -169,6 +205,7 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     TIP: tip,
     COMMIT: commit,
     LATER: compared.map(x => `${x.i} ${x.base} ${x.tip} ${x.taken}`).join("\n"),
+    KEEP: keep.map(x => `${rev(x.base) || "-"} ${rev(x.tip) || "-"}`).join("\n"),
     MAX_FILES: `${FILES}`,
     MAX_FILE: `${FILE_BYTES}`,
     MAX_ALL: `${ALL_BYTES}`,

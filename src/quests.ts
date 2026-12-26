@@ -3839,7 +3839,9 @@ async function lookOwn(p: Project, q: Kept) {
     if (o) writeQuest(o, { train })
   }
   const now = fresh(q) ?? q, mates_ = liveMates(now, all("quest") as Kept[])
-  const r = await lookUndo(p, undoTarget(now), laterThan(now).filter(o => !mates_.some(m => m.n === o.n)))
+  const stay = (all("quest") as Kept[]).filter(o => o.project === now.project && mates_.some(m => m.n === o.n))
+  const r = await lookUndo(p, undoTarget(now), laterThan(now).filter(o => !mates_.some(m => m.n === o.n)),
+    stay.map(o => ({ base: o.base, tip: ownTip(o) ?? o.tip ?? o.passed ?? o.commit })))
   if ("found" in r && now.train) r.found.with = mates_
   return r
 }
