@@ -2,9 +2,9 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { Message, Quest } from "../../src/types.ts"
+import type { Message, Quest, User } from "../../src/types.ts"
 import { counts, needsLabel } from "../../src/web/counts.ts"
-import { collectGoldItems, GodHead, OffscreenNeedsBar, QuestLineView } from "../../src/web/game/chat.tsx"
+import { collectGoldItems, GodHead, Message as ChatMessage, OffscreenNeedsBar, QuestLineView } from "../../src/web/game/chat.tsx"
 import { byKey, NOW, project, tasks } from "../made-up.ts"
 
 const working = { ...byKey.working_tasks!, built: "Weekly totals recorded.", look: "Open the chart.", evidence: ["Chart checked."] }
@@ -59,9 +59,49 @@ for (const needs of [[asking], [asking, byKey.push_ask!, byKey.stuck_rounds!]]) 
   if (items.length > 1) assert.match(bar, /class="gchat-needs-step" aria-label="[^"]*1 of 2/)
 }
 
+const owner: User = { id: "u-owner", name: "Mario", email: "owner@example.com", role: "owner", at: NOW }
+const renderMessage = (m: Message) => renderToStaticMarkup(createElement(ChatMessage, {
+  m, users: [owner], projects: [project], quests: [], media: [], meId: owner.id,
+}))
+
+const longTail = "TAIL_MARKER_UNWATCHED_REPLY"
+const longGodReply: Message = {
+  id: "god-long-unwatched",
+  project: project.id,
+  from: "god",
+  text: `Here is the full plan before we touch any code.\n\n1. Open every God reply by default so nothing important hides behind a fold.\n2. Keep a manual Fold message toggle on every God reply.\n3. Keep human wish folding unchanged.\n\n${"Additional explanation that pushes this reply well past the human fold limit. ".repeat(5)}${longTail}`,
+  at: NOW,
+}
+const godLongHtml = renderMessage(longGodReply)
+assert.doesNotMatch(godLongHtml, /gchat-fold-preview/)
+assert.ok(godLongHtml.includes(longTail), "Long unwatched God reply must render in full by default")
+assert.match(godLongHtml, /class="gchat-fold-btn"[^>]*aria-expanded="true"[^>]*><span>Fold message<\/span><\/button>/)
+
+const godShortHtml = renderMessage({ id: "god-short", project: project.id, from: "god", text: "All set.", at: NOW })
+assert.ok(godShortHtml.includes("All set."))
+assert.doesNotMatch(godShortHtml, /gchat-fold-preview/)
+assert.match(godShortHtml, /class="gchat-fold-btn"[^>]*aria-expanded="true"[^>]*><span>Fold message<\/span><\/button>/)
+
+const humanLongHtml = renderMessage({
+  id: "human-long",
+  project: project.id,
+  from: "you",
+  by: owner.id,
+  text: `One small quest: keep long wishes folded.\n\n${"Extra detail about the human wish that stays folded by default. ".repeat(6)}HUMAN_TAIL_MARKER`,
+  at: NOW,
+})
+assert.match(humanLongHtml, /gchat-fold-preview/)
+assert.ok(!humanLongHtml.includes("HUMAN_TAIL_MARKER"), "Long human wish must stay folded by default")
+assert.match(humanLongHtml, /class="gchat-fold-btn"[^>]*aria-expanded="false"/)
+assert.ok(humanLongHtml.includes("Show full message"))
+
+const humanShortHtml = renderMessage({ id: "human-short", project: project.id, from: "you", by: owner.id, text: "Keep it brief.", at: NOW })
+assert.ok(humanShortHtml.includes("Keep it brief."))
+assert.doesNotMatch(humanShortHtml, /gchat-fold-btn/)
+
 const css = readFileSync(new URL("../../src/web/game/chat.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
 assert.doesNotMatch(css, /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color)\(/i)
 assert.doesNotMatch(css, /\bfont(?:-size)?\s*:[^;}]*\dpx/i)
 assert.match(css, /\.gchat-head-line \[data-tone="run"\]\s*\{\s*color: var\(--blood-bright\)/)
 assert.match(css, /\.gchat-head-line \[data-tone="you"\]\s*\{\s*color: var\(--gold\)/)
-console.log("Chat rows fold, owner actions stay open, and the head and off-screen bar agree.")
+console.log("Chat rows fold, God replies open in full with toggles, human previews stay folded, and the head and off-screen bar agree.")
