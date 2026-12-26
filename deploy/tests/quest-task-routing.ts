@@ -174,6 +174,12 @@ try {
   assert("model" in legacy && legacy.model === strong)
 
   const taught = { ...p, teach: [{ id: "copy", name: "Copy", model: cheap, for: "spelling", examples: [] }] }
+  const [older, named] = readTasks([
+    { n: 1, title: raw.title, brief: raw.brief, model: cheap },
+    { ...raw, n: 2, model: cheap, rule: "" },
+  ], { ...taught, rule: "only", servers: [] })
+  assert(older?.model === cheap && older.modelSource === "rule" && older.rule?.id === "copy")
+  assert(named?.model === cheap && named.modelSource === "owner" && !named.rule)
   const [explicit, taughtTask] = readTasks([{ ...raw, model: strong }, { ...raw, n: 2, model: strong, rule: "R1" }], taught)
   assert(explicit && explicit.modelSource === "owner" && explicit.model === strong && !explicit.rule)
   assert(taughtTask && taughtTask.modelSource === "rule" && taughtTask.rule?.id === "copy" && taughtTask.model === cheap)

@@ -30,7 +30,9 @@ export function planTask(p: Project | undefined, raw: { model?: unknown; rule?: 
   let choice: Choice & Preference = { modelSource: "automatic" }
   if (p) {
     const named = namedOwnerModel(p, raw)
-    const rule = choose(rulesOf(p), { rule: raw.rule }, `${task.title} ${task.brief}`, modelList().models, allowedFor(p, "party"))
+    // Older Leaders named a model without a card or assessment. Recover its fitting Teach card.
+    const legacyModel = raw.rule === undefined && raw.hard === undefined && raw.risk === undefined ? named : undefined
+    const rule = choose(rulesOf(p), { rule: raw.rule, model: legacyModel }, `${task.title} ${task.brief}`, modelList().models, allowedFor(p, "party"))
     if (rule.rule) choice = { ...rule, modelSource: "rule" }
     else if (named) choice = ownerModel(named)
     const decision = routeTask(p, { ...task, ...assessment, ...choice })
