@@ -109,6 +109,11 @@ function touch(c: Call) {
   clearTimeout(c.quiet)
   if (calls.has(c)) c.quiet = setTimeout(() => cut(c), QUIET_MS)
 }
+/** Waits briefly for active /relay/ model or git streams to finish cleanly during a graceful deploy restart. */
+export async function drainRelay(ms = 5_000) {
+  for (const end = Date.now() + ms; calls.size > 0 && Date.now() < end;) await Bun.sleep(25)
+}
+
 /** Cuts what runs with a token that is worth nothing any more. */
 export function sweep() {
   for (const c of calls) {

@@ -40,8 +40,8 @@ import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { hearOwn } from "./own.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
-import { act, byHand, engine } from "./quests.ts"
-import { MOST as RELAY_MOST, relay } from "./relay.ts"
+import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
+import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
 import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
@@ -49,7 +49,7 @@ import { ensureDefaults, schedules } from "./schedules.ts"
 import * as shared from "./shared.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
-import { running, watchServers } from "./servers.ts"
+import { restoreLoads, running, watchServers } from "./servers.ts"
 import { shopList } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
@@ -597,19 +597,23 @@ setInterval(() => {
 async function stop() {
   if (stopping) return
   stopping = true
+  haltEngine()
   if (skillsTimer) clearTimeout(skillsTimer)
+  setTimeout(() => process.exit(0), 10_500).unref?.()
+  // Stop accepting new connections without forcibly resetting active /relay/ streams or in-flight God/quest steps.
+  void server.stop(false).catch(() => {})
+  await Promise.all([drainEngine(5_000), drainRelay(5_000)])
   agents.stop()
   push.stop()
   stopAgents()
-  setTimeout(() => process.exit(0), 4_500)
   await settled(4_000)
-  server.stop(true)
   process.exit(0)
 }
 process.on("SIGTERM", stop)
 process.on("SIGINT", stop)
 
 await openStore()
+restoreLoads()
 agents.onStart()
 checkOwner()
 moveRooms()

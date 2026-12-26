@@ -3,6 +3,7 @@
  * so that no quest makes them slow. Only while no home answers or has memory left a God goes to another server, and it comes back
  * with its next turn. A God that moves begins a thread there, with its chat, its memory and what it had not finished.
  */
+import { privateTable } from "./private-store.ts"
 import * as relay from "./relay.ts"
 import { allowed, forGods, place, room, run, takes, tight } from "./servers.ts"
 import { all, get, save } from "./store.ts"
@@ -12,9 +13,23 @@ import type { Project, Server } from "./types.ts"
 /** A home that is away for so short, such as after a start of Ichor or of T3 Code, is waited for: a move there and back costs more. */
 export const homeTiming = { waitMs: 20_000, lookMs: 30_000, fetchMs: 10 * 60_000, tokenMs: 30 * 86_400_000 }
 
-/** Homes on which the code of a workspace lies already. Before that a God stays where it is, and nobody waits for a clone. */
+/** Homes on which the code of a workspace lies already. Persisted in private_kv so restarts never stall or evict Gods. */
 const has = new Map<string, number>()
+const readyTable = privateTable<{ at: number }>("gods_home_ready")
 const key = (s: Server, p: Project) => `${s.id} ${p.id}`
+const readyAt = (s: Server, p: Project) => {
+  const k = key(s, p)
+  const mem = has.get(k)
+  if (mem !== undefined) return mem
+  const saved = readyTable.get(k)?.at
+  if (saved !== undefined) { has.set(k, saved); return saved }
+  return undefined
+}
+const markReady = (s: Server, p: Project, at = Date.now()) => {
+  const k = key(s, p)
+  has.set(k, at)
+  readyTable.set(k, { at })
+}
 const away = new Map<string, number>()
 const answers = (s: Server) => !!s.load?.online && Date.now() - s.load.at < 60_000
 
@@ -23,7 +38,7 @@ export const takesGod = (p: Project, s: Server) => forGods(s) ? !p.archived : ta
 
 type Can = (s: Server) => boolean
 const homes = (can: Can) => all("server").filter(s => s.on && forGods(s) && can(s))
-const ready = (p: Project, can: Can) => homes(can).filter(s => answers(s) && has.has(key(s, p)) && room(s) > 0).sort((a, b) => room(b) - room(a))[0]
+const ready = (p: Project, can: Can) => homes(can).filter(s => answers(s) && readyAt(s, p) !== undefined && room(s) > 0).sort((a, b) => room(b) - room(a))[0]
 
 /** Whether the God goes on where it is. */
 export function staysAt(p: Project, s: Server, can: Can): boolean {
@@ -95,12 +110,14 @@ async function login(s: Server) {
 /** Says what a home needs, does it, and says what went wrong. */
 export async function prepare(s: Server) {
   await login(s)
-  for (const p of all("project").filter(p => !p.archived)) {
-    if (Date.now() - (has.get(key(s, p)) ?? 0) < homeTiming.fetchMs) continue
-    try {
-      await t3.ready(s, p)
-      has.set(key(s, p), Date.now())
-    } catch (e) { console.error(`The home of the Gods does not have ${p.name}:`, e instanceof Error ? e.message : e) }
+  const todo = all("project").filter(p => !p.archived && Date.now() - (readyAt(s, p) ?? 0) >= homeTiming.fetchMs)
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(todo.slice(i, i + 4).map(async p => {
+      try {
+        await t3.ready(s, p)
+        markReady(s, p)
+      } catch (e) { console.error(`The home of the Gods does not have ${p.name}:`, e instanceof Error ? e.message : e) }
+    }))
   }
 }
 

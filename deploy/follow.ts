@@ -74,7 +74,7 @@ async function stop() {
   app = undefined
   if (!old) return
   old.kill("SIGTERM")
-  if (!(await Promise.race([old.exited.then(() => true), Bun.sleep(8_000)]))) { old.kill("SIGKILL"); await old.exited }
+  if (!(await Promise.race([old.exited.then(() => true), Bun.sleep(12_000)]))) { old.kill("SIGKILL"); await old.exited }
 }
 async function live(commit: string) {
   await stop()
