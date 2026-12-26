@@ -141,6 +141,7 @@ type TakeRecord = {
   pcmSeq: number
   mediaSeq: number
   finished: boolean
+  textHandled?: boolean
   recordingReady: boolean
   snapshot: Voice
 }
@@ -488,6 +489,7 @@ function toStoredTake(rec: TakeRecord): StoredTake {
     updated: Date.now(),
     seconds: rec.seconds,
     finished: rec.finished,
+    textHandled: rec.textHandled,
     whole: rec.whole,
     ...(rec.mediaType ? { mediaType: rec.mediaType } : {}),
     ...(rec.name ? { mediaName: rec.name } : {}),
@@ -1209,7 +1211,7 @@ async function loadPersonTakes(person: string): Promise<void> {
   let changed = false
 
   for (const st of storedList) {
-    if (takes.has(st.id)) continue
+    if (takes.has(st.id) || st.textHandled) continue
     if (st.failed && st.pieces.every(p => p.done)) continue
     // If another live tab currently owns this take (recording or uploading), do not steal or delete it.
     if (await isLockedByOtherTab(st.id)) continue
@@ -1884,6 +1886,14 @@ export function undo(): boolean {
   reconcileState(rec)
   pump()
   return true
+}
+
+/** Keep the audio, but don't insert this transcript again after reload. */
+export function markTextHandled(id: string): void {
+  const rec = takes.get(id)
+  if (rec?.state !== "done") return
+  rec.textHandled = true
+  void persistTakeMeta(rec)
 }
 
 export function taken(id: string): void {

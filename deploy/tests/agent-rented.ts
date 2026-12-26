@@ -163,6 +163,10 @@ gitCmd(["init", "-q", "--bare", "-b", "main", bareRepo])
     gitCmd(["clone", "-q", bareRepo, seed])
     mkdirSync(join(seed, "god"), { recursive: true })
     writeFileSync(join(seed, "god/INSTRUCTIONS.md"), "Be brief.\n")
+    // Otherwise the first skillsLoop tick seeds another waiting skill after refresh().
+    const { CUT_PATH, CUT_SKILL } = await import("../../src/cut.ts")
+    mkdirSync(dirname(join(seed, CUT_PATH)), { recursive: true })
+    writeFileSync(join(seed, CUT_PATH), CUT_SKILL)
     mkdirSync(join(seed, "skills/rented-ok"), { recursive: true })
     writeFileSync(join(seed, "skills/rented-ok/SKILL.md"), makeSkillMd("rented-ok", "Allowed on rented machines.", "Rented body.\n"))
     mkdirSync(join(seed, "skills/own-only"), { recursive: true })
@@ -196,11 +200,12 @@ type MockInstance = {
   failInstall: boolean
 }
 
-type ExecEntry = { inst: string; kind: "setup" | "measure" | "install-agent" | "skills" | "ping" | "park" | "other"; at: number; script: string }
+type ExecEntry = { inst: string; kind: "setup" | "probe" | "measure" | "install-agent" | "skills" | "ping" | "park" | "other"; at: number; script: string }
 type ApiEntry = { what: "create" | "start" | "sleep" | "delete"; inst: string; at: number }
 
 const instances = new Map<string, MockInstance>()
 const execLog: ExecEntry[] = []
+const answerModel = Promise.withResolvers<void>()
 const apiLog: ApiEntry[] = []
 let seq = 0
 let nextFailInstall = false
@@ -241,6 +246,13 @@ const away = Bun.serve({
       if (/pkill|t3 serve|npm install|t3 thread list/.test(decoded)) {
         execLog.push({ inst: instId, kind: "setup", at: Date.now(), script: decoded })
         return Response.json({ exit_code: 0, stdout: "", stderr: "" })
+      }
+
+      // Let the real agent and skills finish while the first model probe is still outstanding.
+      if (decoded.includes("@answers $k") && decoded.includes("@silent $k")) {
+        execLog.push({ inst: instId, kind: "probe", at: Date.now(), script: decoded })
+        await answerModel.promise
+        return Response.json({ exit_code: 0, stdout: "@answers claudeAgent/a\n", stderr: "" })
       }
 
       // Measure script (only reaches /exec if agent is disconnected; never touch port 3773).
@@ -426,6 +438,7 @@ Object.assign(process.env, {
 
 const store = await import("../../src/store.ts")
 const servers = await import("../../src/servers.ts")
+const { canRun } = await import("../../src/catalog.ts")
 const agents = await import("../../src/agents.ts")
 const homeFolder = await import("../../src/home.ts")
 const skills = await import("../../src/skills.ts")
@@ -501,7 +514,8 @@ try {
   homeFolder.onAddressChange()
   await homeFolder.refresh()
 
-  // Accept rented-ok (rented), own-only (own), huge-skill (own); leave waiting-skill unaccepted.
+  // Only rented-ok may travel. Leave waiting-skill for the owner's decision over WebSocket.
+  need(skills.accept("cut-a-wish", skills.text("cut-a-wish")!.hash, "own").ok, "Accept cut-a-wish failed")
   need(skills.accept("rented-ok", skills.text("rented-ok")!.hash, "rented").ok, "Accept rented-ok failed")
   need(skills.accept("own-only", skills.text("own-only")!.hash, "own").ok, "Accept own-only failed")
   need(skills.accept("huge-skill", skills.text("huge-skill")!.hash, "own").ok, "Accept huge-skill failed")
@@ -566,6 +580,7 @@ try {
   need(readlinkSync(join(inst1.home, ".claude/skills/rented-ok")) === "../../.agents/skills/rented-ok", "Missing .claude symlink on rented machine")
   need(readlinkSync(join(inst1.home, ".gemini/config/skills/rented-ok")) === "../../../.agents/skills/rented-ok", "Missing .gemini/config symlink on rented machine")
   need(!existsSync(join(inst1.home, ".agents/skills/own-only")), "own-only skill must NEVER arrive on rented machine")
+  need(!existsSync(join(inst1.home, ".agents/skills/cut-a-wish")), "cut-a-wish arrived on rented machine")
   need(!existsSync(join(inst1.home, ".agents/skills/waiting-skill")), "Unaccepted skill must NEVER arrive on rented machine")
   need(!existsSync(join(inst1.home, ".agents/skills/huge-skill")), "own-only huge-skill must NEVER arrive on rented machine")
 
@@ -588,6 +603,15 @@ try {
   need(inst1AgentExec && inst1AgentExec.script.includes("ICHOR_CODE="), "Agent install did not pass ICHOR_CODE in env")
   need(inst1Execs.every(e => !e.script.includes(key1)), "Agent key must NEVER appear in any a37.exec payload")
   need(!inst1Execs.some(e => e.kind === "skills"), `Skills should have used connected agent, not exec: ${JSON.stringify(inst1Execs.map(e => e.kind))}`)
+
+  // The machine is ready, but a conversation restricted to it still needs its model's answer.
+  const model = p1.models.god
+  await until("Missing model probe", () => execLog.some(e => e.inst === inst1Id && e.kind === "probe"))
+  const pending = servers.place(p1, undefined, model, s => s.id === srv1Id && canRun(s, model), true)
+  need("full" in pending && pending.cause === "room" && !pending.none && pending.full.includes("still checks"),
+    `Pending model probe was not reported as a wait: ${JSON.stringify(pending)}`)
+  answerModel.resolve()
+  await until("The machine did not register the model answer", () => canRun(srv1Id, model))
 
   // ============================================================================
   // 3. With agent connected, measuring uses NO exec and an idle machine gets NO exec
@@ -719,6 +743,7 @@ try {
   need(typeof srv2.agent?.why === "string" && /exec|agent/i.test(srv2.agent.why), `Expected plain fallback note in Server.agent.why, got ${JSON.stringify(srv2.agent)}`)
   need(existsSync(join(inst2.home, ".agents/skills/rented-ok/SKILL.md")), "Rented skills did not arrive via exec fallback")
   need(!existsSync(join(inst2.home, ".agents/skills/own-only")), "own-only skill arrived on fallback rented machine")
+  need(!existsSync(join(inst2.home, ".agents/skills/cut-a-wish")), "cut-a-wish arrived on fallback rented machine")
 
   const execBeforeFallback = execLog.filter(e => e.inst === inst2Id).length
   const fbCmd = await servers.run(srv2, "echo fallback-exec-ok")
@@ -738,9 +763,6 @@ try {
   mkdirSync(join(ownHome, ".agents/skills/only-on-own"), { recursive: true })
   writeFileSync(join(ownHome, ".agents/skills/only-on-own/SKILL.md"), makeSkillMd("only-on-own", "Only on own.", "Server-only body.\n"))
 
-  // Ichor brings a skill of its own into the folder, which is not what is counted here.
-  const brought = skills.text("cut-a-wish")
-  if (brought) need(skills.accept("cut-a-wish", brought.hash, "own").ok, "Accept cut-a-wish failed")
   const owner = openLive("owner-tok")
   const guest = openLive("guest-tok")
   try {

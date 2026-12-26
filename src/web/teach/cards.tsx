@@ -1,5 +1,5 @@
 /** The page "Teach": one card for each model, with what it is for and examples, in the owner's words. The first that fits wins. */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { label, splitModel } from "../../model-words.ts"
 import { rulesFor, stateOf } from "../../teach.ts"
 import type { Project, TeachRule } from "../../types.ts"
@@ -13,6 +13,7 @@ import { useKeeper } from "../settings/save.ts"
 import { DeepSeek } from "./deepseek.tsx"
 import "./teach.css"
 
+const MAX_EXAMPLES = 12
 const PHONE = "(max-width: 999px)"
 const phoneQuery = typeof matchMedia === "function" ? matchMedia(PHONE) : undefined
 const usePhone = () => useSyncExternalStore(f => { phoneQuery?.addEventListener("change", f); return () => phoneQuery?.removeEventListener("change", f) }, () => !!phoneQuery?.matches, () => true)
@@ -138,16 +139,22 @@ function Cards({ p }: { p?: Project }) {
     setSaid(`${r.name} is removed. Undo brings it back.`)
   }
   const another = (id: string, i: number) => {
+    const rule = current().find(r => r.id === id)
+    if (!rule || rule.examples.length >= MAX_EXAMPLES) return
     const row = `[data-rule="${id}"] textarea[data-row="${i}"]`
     // The empty row is there already: only the cursor goes back into it.
-    if (blank?.rule === id && blank.at === i) return box.current?.querySelector<HTMLElement>(row)?.focus()
+    if (blank?.rule === id) {
+      box.current?.querySelector<HTMLElement>(`[data-rule="${id}"] textarea[data-row="${blank.at}"]`)?.focus()
+      return
+    }
     setBlank({ rule: id, at: i })
     next.current = row
   }
   // Waits a moment, so that a button below does not move away under the finger that leaves the field.
-  const dropEmpty = () => setTimeout(() => {
+  const dropEmpty = (field: HTMLTextAreaElement) => setTimeout(() => {
     const e = document.activeElement
     if (e instanceof HTMLTextAreaElement && e.dataset.field === "example" && !e.value.trim()) return
+    if (field.parentElement?.querySelector('.dictation:not([data-state="idle"])')) return
     setBlank(b => b && box.current?.querySelector(`[data-rule="${b.rule}"] textarea[data-row="${b.at}"]`) === e ? b : undefined)
     if (current().some(r => r.examples.some(x => !x.trim()))) act(trimmed)
   }, 200)
@@ -165,12 +172,15 @@ function Cards({ p }: { p?: Project }) {
   const now = own ? k.now : undefined
   const saying = now?.state === "saving" ? "Saving…" : now?.state === "saved" ? "Saved" : now?.state === "others" ? "Changed by somebody else" : ""
 
+  const undo = !!now?.before && now.state !== "saving"
+  const active = !!saying || undo || now?.state === "waiting" || now?.state === "wrong"
+
   return <div className="tc" ref={box}>
-    <div className="tc-status" data-state={now?.state}>
+    <div className="tc-status" data-active={active || undefined} data-state={now?.state}>
       {/* Its place is always kept, so that nothing moves away under the finger when it is saved. */}
       {own && <div className="tc-said">
         <span role="status">{saying}</span>
-        {now?.before && now.state !== "saving" && <button type="button" className="st-undo" onClick={() => { latest.current = undefined; setBlank(undefined); void k.undo() }}>Undo</button>}
+        {undo && <button type="button" className="st-undo" onClick={() => { latest.current = undefined; setBlank(undefined); void k.undo() }}>Undo</button>}
       </div>}
       {now?.state === "waiting" && <p className="st-note" role="status">Not there yet: {now.why} It goes by itself as soon as Ichor answers.</p>}
       {now?.state === "wrong" && <div className="st-note" data-bad="" role="alert"><p>Not saved. {now.why}</p>
@@ -202,16 +212,18 @@ function Cards({ p }: { p?: Project }) {
       {rules.map((r, i) => {
         const isOpen = open.includes(r.id)
         const rows = [...r.examples]
-        if (own && blank?.rule === r.id) rows.splice(blank.at, 0, "")
+        const empty = own && blank?.rule === r.id && rows.length < MAX_EXAMPLES ? blank.at : undefined
+        if (empty !== undefined) rows.splice(empty, 0, "")
         const field = (x: string) => `teach ${p?.id ?? "all"} ${r.id} ${x}`
         const words = (x: string) => ({ field: field(x), at: at === field(x), onFocus: () => setAt(field(x)), target })
         const example = (row: number, text: string) => {
-          if (blank?.rule === r.id && row === blank.at) {
-            if (!text) return
+          if (row === empty) {
+            const rule = current().find(x => x.id === r.id)
+            if (!text || !rule || rule.examples.length >= MAX_EXAMPLES) return
             setBlank(undefined)
             edit(one(r.id, x => ({ ...x, examples: [...x.examples.slice(0, row), text, ...x.examples.slice(row)] })))
           } else {
-            const j = blank?.rule === r.id && row > blank.at ? row - 1 : row
+            const j = empty !== undefined && row > empty ? row - 1 : row
             edit(one(r.id, x => ({ ...x, examples: x.examples.map((old, n) => n === j ? text : old) })))
           }
         }
@@ -228,18 +240,22 @@ function Cards({ p }: { p?: Project }) {
             </div>
             {r.model && <code className="tc-spec">{r.model}</code>}
             <span className="tc-label">What it is for</span>
-            <Field {...words("for")} kind="for" label={`What ${r.name} is for`} placeholder="Such as: benchmarks and timing" max={600} value={r.for}
+            <Field {...words("for")} kind="for" label={`What ${r.name} is for`} placeholder="Such as: benchmarks and timing" max={300} value={r.for}
               onChange={v => edit(one(r.id, x => ({ ...x, for: v })))} onBlur={leave} />
             {rows.length > 0 && <span className="tc-label">Examples</span>}
             {rows.map((e, row) => <div className="tc-example" key={row}>
-              <Field {...words(`ex-${row}`)} kind="example" row={row} label={`Example ${row + 1} for ${r.name}`} placeholder="Make the start page nicer" max={300} value={e}
+              <Field {...words(`ex-${row}`)} kind="example" row={row} label={`Example ${row + 1} for ${r.name}`} placeholder="Make the start page nicer" max={160} value={e}
                 onChange={v => example(row, v)} onEnter={() => { if (e.trim()) { leave(); another(r.id, row + 1) } }}
-                onBlur={v => { if (v.trim()) leave(); else dropEmpty() }} />
+                onBlur={el => { if (el.value.trim()) leave(); else dropEmpty(el) }} />
               <button type="button" className="tc-icon" aria-label={`Remove example ${row + 1} of ${r.name}`}
-                onClick={() => { if (blank?.rule === r.id && blank.at === row) return setBlank(undefined); const j = blank?.rule === r.id && row > blank.at ? row - 1 : row; act(one(r.id, x => ({ ...x, examples: x.examples.filter((_, n) => n !== j) }))) }}>
+                onClick={() => {
+                  if (row === empty) return setBlank(undefined)
+                  const j = empty !== undefined && row > empty ? row - 1 : row
+                  act(one(r.id, x => ({ ...x, examples: x.examples.filter((_, n) => n !== j) })))
+                }}>
                 <ArtIcon name="trash" size={18} /></button>
             </div>)}
-            <button type="button" className="tc-add-example" onClick={() => another(r.id, blank?.rule === r.id ? blank.at : r.examples.length)}><ArtIcon name="plus" size={16} />Add an example</button>
+            {rows.length < MAX_EXAMPLES && <button type="button" className="tc-add-example" onClick={() => another(r.id, r.examples.length)}><ArtIcon name="plus" size={16} />Add an example</button>}
             <div className="tc-moves">
               <button type="button" className="tc-icon" data-move="up" aria-label={`Move ${r.name} up`} aria-disabled={i === 0} onClick={() => move(r, -1)}><ArtIcon name="up" size={18} /></button>
               <button type="button" className="tc-icon" data-move="down" aria-label={`Move ${r.name} down`} aria-disabled={i === rules.length - 1} onClick={() => move(r, 1)}><ArtIcon name="down" size={18} /></button>
@@ -254,6 +270,14 @@ function Cards({ p }: { p?: Project }) {
     </ol>
     {own && <div className="tc-add"><ModelPick value="" placeholder="Add a model" label="Add a model" onPick={add} tier="party" project={p?.id} once /></div>}
   </div>
+}
+
+function serverReason(servers: Parameters<typeof unavailableWhy>[0]) {
+  const sentence = (why: string) => why.replace(/^./, c => c.toUpperCase()) + (/[.!?…]$/.test(why) ? "" : ".")
+  const down = servers.filter(s => !s.can)
+  const reasons = down.map(s => unavailableWhy([s]))
+  if (new Set(reasons).size > 1) return down.map((s, i) => `${s.id}: ${sentence(reasons[i]!)}`).join(" ")
+  return sentence(reasons[0] ?? unavailableWhy(servers))
 }
 
 /** What stands in the way of a rule, under its name. Nothing when nothing does. */
@@ -279,7 +303,7 @@ function State({ r, p, gods, cat, pick }: { r: TeachRule; p?: Project; gods: Pro
   return <div className="tc-state" data-state={bad ?? "allow"}>
     {bad === "unread" && <p>The list of models is not read yet.</p>}
     {bad === "gone" && <><p>No server has this model.</p>{pick && <ModelPick value="" placeholder="Choose another" label={`Choose another model for ${r.name}`} onPick={pick} tier="party" project={p?.id} small once />}</>}
-    {bad === "server" && <p>No server can run it now. {unavailableWhy(servers)}</p>}
+    {bad === "server" && <p>No server can run it now. {serverReason(servers)}</p>}
     {!!not.length && bad !== "unread" && bad !== "gone" && <>
       <p className="ask">{p ? "Not allowed yet" : `Not allowed yet in ${not.length} of ${gods.length} ${gods.length === 1 ? "God" : "Gods"}`}</p>
       {model && <p><code>{model}</code>Party only · {p ? "this workspace only" : "all active workspaces"}</p>}
@@ -292,12 +316,39 @@ function State({ r, p, gods, cat, pick }: { r: TeachRule; p?: Project; gods: Pro
 type FieldProps = {
   kind: "for" | "example"; row?: number; label: string; placeholder: string; max: number; value: string
   field: string; at: boolean; target?: string
-  onFocus: () => void; onChange: (v: string) => void; onBlur: (v: string) => void; onEnter?: () => void
+  onFocus: () => void; onChange: (v: string) => void; onBlur: (el: HTMLTextAreaElement) => void; onEnter?: () => void
 }
 /** A text field that grows with its words and takes dictation. */
 function Field({ kind, row, label, placeholder, max, value, field, at, target, onFocus, onChange, onBlur, onEnter }: FieldProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const [used, setUsed] = useState(false)
+  const [excess, setExcess] = useState(false)
+  const hint = useId()
+  const accept = (text: string) => {
+    setExcess(text.length > max)
+    if (text.length <= max) onChange(text)
+  }
+  // Native maxLength can swallow the whole edit without an input event.
+  useLayoutEffect(() => {
+    const el = ref.current!
+    const guard = (event: Event, text: string) => {
+      const kept = el.value.length - (el.selectionEnd - el.selectionStart)
+      if (kept + text.replace(/\r\n?/g, "\n").length <= max) return
+      event.preventDefault()
+      setExcess(true)
+    }
+    const before = (event: InputEvent) => {
+      if (event.isComposing || !event.inputType.startsWith("insert")) return
+      guard(event, event.data ?? (event.inputType === "insertLineBreak" ? "\n" : ""))
+    }
+    const paste = (event: ClipboardEvent) => guard(event, event.clipboardData?.getData("text/plain") ?? "")
+    el.addEventListener("beforeinput", before)
+    el.addEventListener("paste", paste)
+    return () => {
+      el.removeEventListener("beforeinput", before)
+      el.removeEventListener("paste", paste)
+    }
+  }, [max])
   useLayoutEffect(() => {
     const e = ref.current
     if (!e) return
@@ -306,6 +357,7 @@ function Field({ kind, row, label, placeholder, max, value, field, at, target, o
   })
   return <div className="tc-field" data-at={at || undefined}>
     <textarea ref={ref} rows={1} data-field={kind} data-row={row} aria-label={label} placeholder={placeholder} maxLength={max} value={value}
+      aria-describedby={excess ? hint : undefined}
       enterKeyHint={onEnter ? "next" : undefined}
       onFocus={e => {
         setUsed(true); onFocus()
@@ -313,13 +365,14 @@ function Field({ kind, row, label, placeholder, max, value, field, at, target, o
         // After the keyboard of the phone is up.
         setTimeout(() => { if (document.activeElement === el) el.scrollIntoView({ block: "nearest" }) }, 300)
       }}
-      onChange={e => onChange(e.target.value)}
+      onChange={e => accept(e.target.value)}
       // To its own microphone is not leaving: an empty row would go away with it.
-      onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) onBlur(e.target.value) }}
+      onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) onBlur(e.currentTarget) }}
       onKeyDown={e => { if (onEnter && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter() } }} />
+    {excess && <p id={hint} className="st-note" data-bad="" role="alert">{kind === "for" ? "Purpose" : "Example"} can have at most {max} characters.</p>}
     {/* A tap on the microphone leaves the cursor in the field, also in Safari, where a button takes no focus. */}
     {used && target && <div onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}>
-      <Dictation field={field} target={{ project: target }} value={value} onChange={onChange} textarea={ref} />
+      <Dictation field={field} target={{ project: target }} value={value} onChange={accept} textarea={ref} />
     </div>}
   </div>
 }

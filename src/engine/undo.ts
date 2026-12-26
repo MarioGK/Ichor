@@ -3,19 +3,20 @@ import * as liveTry from "../live-try.ts"
 import { bringBack, takeBack } from "../takeback.ts"
 import { all, get, save } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
-import { lookUndo, type UndoLater, rememberRange } from "../undo.ts"
+import { lookUndo, rememberRange, type UndoLater } from "../undo.ts"
+import { foundTrain, liveMates, madeOf, outQuest, ownTip } from "../undo-train.ts"
 import type { Project, Quest, Undo, UndoFound } from "../types.ts"
 import { tellChat } from "../waits.ts"
 import { type Kept, branchOf, fresh, hasBegun } from "./kept.ts"
 import { writeQuest } from "./record.ts"
-import { addRepairTask } from "./orders.ts"
+import { post, addRepairTask } from "./orders.ts"
 import { markMainMoved } from "./turn.ts"
 import { goingState } from "./live.ts"
 import { fails, once } from "../quests.ts"
 
 // --- The owner takes a live quest back ---
 
-/** The orders about a quest that is live. Nothing is taken out without the owner's "yes" to what was found. */
+/** The orders about a quest that is live. Nothing is taken out without the owner's "yes" to what was found, and "quest" only posts a new one. */
 export function takeItBack(q: Kept, text: string) {
   const u = q.undo
   const go = (undo: Undo | undefined) => { fails.delete(`undo ${q.id}`); writeQuest(q, { undo }) }
@@ -28,6 +29,12 @@ export function takeItBack(q: Kept, text: string) {
   if (text === "" && u?.state !== "taking") go({ state: "looking", at: Date.now() })
   else if (text === "no" && (u?.state === "looking" || u?.state === "asks")) go(undefined)
   else if (text === "yes" && u?.state === "asks" && u.found?.can === "yes") go({ ...u, state: "taking", at: Date.now(), why: undefined })
+  else if (text === "quest" && u?.state === "asks" && u.found?.with && u.found.can !== "yes" && !u.made && q.train) {
+    const p = get("project", q.project), quests_ = all("quest") as Kept[]
+    if (!p || p.archived || madeOf(q, quests_)) return
+    const made = post(p, { ...outQuest(q, liveMates(q, quests_)), by: q.by, hero: q.hero })
+    writeQuest(fresh(q) ?? q, { train: { ...q.train, made: made.n }, undo: { ...u, made: made.n } })
+  }
 }
 
 /** The quest as it is now, only while it is still where this step found it. Read anew after every wait. */
@@ -38,8 +45,8 @@ export function undoing(q: Quest, state: Undo["state"]) {
 
 /** One that rode with another has no `tip`: its own work ends where the Angel passed it. */
 export const undoQuest = (q: Kept) => ({ n: q.n, title: q.title, base: q.base, tip: q.tip ?? q.passed, commit: q.commit })
-/** Quests of one train went live inside the last commit of the lead, so nobody knows exactly what is whose, and none is taken out alone. */
-export const undoTarget = (q: Kept) => all("quest").some(o => o.project === q.project && o.commit === q.commit && !o.tip) ? { ...undoQuest(q), tip: undefined } : undoQuest(q)
+/** Only what is taken out ends at its own version: the lead of a train has the others inside its `tip`. As newer work it keeps its whole range. */
+export const undoTarget = (q: Kept) => ({ ...undoQuest(q), tip: ownTip(q) })
 
 /** What went live at the same time or later, and what is at work and builds on it. Those taken back since then come marked, only for their commits. */
 export function laterThan(q: Kept): UndoLater[] {
@@ -53,13 +60,33 @@ export function laterThan(q: Kept): UndoLater[] {
     .map(o => ({ ...undoQuest(o), earlier: o.earlier, ...(o.state === "stopped" ? { taken: true } : builds(o) && { builds: true }) }))
 }
 
+/** Looks what taking it out would do. A train from before is stored first, and who went live together with it is not newer work. */
+export async function lookOwn(p: Project, q: Kept) {
+  for (const [n, train] of foundTrain(q, all("quest") as Kept[])) {
+    const o = (all("quest") as Kept[]).find(o => o.project === q.project && o.n === n)
+    if (o) writeQuest(o, { train })
+  }
+  const now = fresh(q) ?? q, mates_ = liveMates(now, all("quest") as Kept[])
+  const stay = (all("quest") as Kept[]).filter(o => o.project === now.project && mates_.some(m => m.n === o.n))
+  const r = await lookUndo(p, undoTarget(now), laterThan(now).filter(o => !mates_.some(m => m.n === o.n)),
+    stay.map(o => {
+      const own = ownTip(o)
+      return { base: o.base, tip: own ?? o.tip ?? o.passed ?? o.commit, joined: !own }
+    }))
+  if ("found" in r && now.train) r.found.with = mates_
+  return r
+}
+
+/** The quest that was made to take it out, so that the question still names it after "Close" and a new look. */
+export const madeFor = (q: Kept) => { const made = madeOf(q, all("quest") as Kept[]); return made ? { made } : {} }
+
 /** Whether there is more to lose now than what the owner saw when they said yes. */
 export const worse = (now: UndoFound, seen: UndoFound) => now.can !== "yes" || (now.more ?? 0) > (seen.more ?? 0) || now.data !== seen.data || now.payments !== seen.payments
   || now.newer.some(a => !seen.newer.some(b => a.n === b.n && (a.n !== undefined || a.title === b.title)))
 
 /** A yes that did not go through: the question is there again, and the God's chat hears it once. */
 export function notTaken(p: Project, q: Kept, found: UndoFound, why: string) {
-  writeQuest(q, { undo: { state: "asks", at: Date.now(), found, why } })
+  writeQuest(q, { undo: { state: "asks", at: Date.now(), found, why, ...madeFor(q) } })
   tellChat(`takeback-no-${q.id}-${q.undo!.at}`, p.id, `Quest ${q.n}: ${why}`, { quest: q.id })
 }
 
@@ -75,12 +102,12 @@ export function tookOut(p: Project, q: Kept, back: string, found = q.undo?.found
 export async function lookAtUndo(q: Kept) {
   const was = undoing(q, "looking")
   if (!was) return
-  const r = await lookUndo(was.p, undoTarget(was.q), laterThan(was.q))
+  const r = await lookOwn(was.p, was.q)
   const x = undoing(q, "looking")
   if (!x) return
   if ("wait" in r) throw new Error(r.wait)
   if ("taken" in r) return tookOut(x.p, x.q, r.taken)
-  writeQuest(x.q, { undo: { state: "asks", at: Date.now(), found: r.found } })
+  writeQuest(x.q, { undo: { state: "asks", at: Date.now(), found: r.found, ...madeFor(x.q) } })
 }
 
 export async function takeOut(q: Kept) {
@@ -91,7 +118,7 @@ export async function takeOut(q: Kept) {
     && ((o.state === "going" && Date.now() - (o.pushed ?? 0) < liveTry.tryTiming.checkMs)
       || (o.undo?.state === "taking" && (o.undo.at < was.u.at || (o.undo.at === was.u.at && o.n < was.q.n)))))
   if (busyLive) return
-  const r = await lookUndo(was.p, undoTarget(was.q), laterThan(was.q))
+  const r = await lookOwn(was.p, was.q)
   const seen = undoing(q, "taking")
   if (!seen) return
   if ("wait" in r) throw new Error(r.wait)
@@ -130,7 +157,7 @@ export async function bringIn(q: Kept) {
   goingState.delete(x.q.id)
   const open = writeQuest(x.q, {
     earlier: rememberRange(x.q), commit: b.head, pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined,
-    judge: undefined, short: undefined, moved: undefined, passed: undefined, ended: undefined, cleanup: undefined, closed: false, cleaned: false,
+    judge: undefined, short: undefined, moved: undefined, passed: undefined, ended: undefined, cleanup: undefined, closed: false, cleaned: false, train: undefined,
     state: "working", undo: undefined, clock: { from: Date.now() }, round: 1, tries: 0, merges: 0, found: [], why: undefined,
     words: [...(x.q.words ?? []), words].slice(-30),
   }, { what: "added", why: words })
