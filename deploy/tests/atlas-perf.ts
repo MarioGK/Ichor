@@ -721,7 +721,8 @@ try {
       await Bun.sleep(16)
     }
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
-    await Bun.sleep(100)
+    // Chromium suppresses a tap just after a fling. Let that gesture end before testing a separate tap.
+    await Bun.sleep(800)
 
     const afterDrag = await readCam()
     const dragLog = await readLog()
@@ -740,6 +741,9 @@ try {
     }, sid)
     await Bun.sleep(20)
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sid)
+    // Chromium may defer the synthetic click while checking for a double tap.
+    const deadline = Date.now() + 2000
+    while (!(await readLog()).some(e => e.kind === "city") && Date.now() < deadline) await Bun.sleep(20)
     await Bun.sleep(120)
 
     const tapLog = (await readLog()).filter(e => e.kind === "city")

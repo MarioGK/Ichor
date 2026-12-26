@@ -88,7 +88,7 @@ fi`
     const siblings = campaignSiblings(q)
     const allowCut = !q.reviewOnly && !keepBranch && canCut(q, doneTasks.length)
     const godNote = q.godNote?.step === "plan" ? q.godNote.text : undefined
-    const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead,
+    const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead, noteText: (q.words ?? []).join("\n"), forceWords: !!q.soundFailed?.leader,
       message: files => keepBranch
         ? prompts.replan(p, q, { earlier: q.slow?.said, brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt, siblings })
         : prompts.leader(p, q, { earlier: q.slow?.said, on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, canCut: allowCut }) })

@@ -5,6 +5,7 @@ import { hide } from "../secret.ts"
 import { all, get } from "../store.ts"
 import type { Clash, Turn } from "../turn.ts"
 import type { UndoRange } from "../undo.ts"
+import type { Train } from "../undo-train.ts"
 import type { Prove, Quest, Run, Task } from "../types.ts"
 import { eventsAfterLarge } from "./lane.ts"
 import { busy } from "../quests.ts"
@@ -83,11 +84,17 @@ export type Kept = Quest & {
   alone?: boolean
   /** True once the current Leader was told once that files from another open quest cannot be waited for. */
   absentAsked?: boolean
+  /** True after a non-limit failed sound turn so the next try uses words. */
+  soundFailed?: { leader?: boolean; judge?: boolean }
   leader?: Run & { absentRetry?: { since: number; at: number } }
+  /** It went live in one train: the others of it, its own version before they were joined, and the quest made to take it out. */
+  train?: Train
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & {
+  /** True after a non-limit failed sound turn so the next try uses words. */
+  soundFailed?: boolean
   /** It was given to another agent once because it took too long. */
   slow?: boolean
   /** Goes on in the thread of the part that it repairs, while others repair other failures. */

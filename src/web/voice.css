@@ -118,7 +118,8 @@
   font-weight: 600;
 }
 
-.voice-auto {
+.switch.voice-auto {
+  min-height: 44px;
   margin-left: auto;
   font-size: 13px !important;
   color: var(--dim) !important;

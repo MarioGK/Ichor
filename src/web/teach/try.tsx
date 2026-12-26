@@ -14,7 +14,13 @@ import { ruleWords } from "./why.tsx"
 import "./try.css"
 
 const GOD_STORAGE_KEY = "ichor.teach.try.god"
+const MOST_WISH = 1_000
 const TOO_LONG_MS = 5 * 60_000
+
+function exceedsLimit(el: HTMLTextAreaElement, text: string) {
+  const length = el.value.length - (el.selectionEnd - el.selectionStart) + text.replace(/\r\n?/g, "\n").length
+  return length > MOST_WISH && length >= el.value.length
+}
 
 export const SAMPLE_WISHES = [
   "Make the start page nicer",
@@ -240,7 +246,34 @@ export function TeachTry({ p }: { p?: Project }) {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState("")
 
+  const [blocked, setBlocked] = useState(false)
+  const tooLong = wish.length > MOST_WISH
+  const limitId = fieldId + "-limit"
+
+  // Native maxlength can refuse a keystroke or shorten a paste without an input event.
+  useEffect(() => {
+    const el = areaRef.current
+    if (!el) return
+    const before = (e: InputEvent) => {
+      if (!e.inputType.startsWith("insert")) return
+      const text = e.data ?? (e.inputType === "insertLineBreak" ? "\n" : "")
+      if (exceedsLimit(el, text)) {
+        e.preventDefault()
+        setBlocked(true)
+      }
+    }
+    el.addEventListener("beforeinput", before)
+    return () => el.removeEventListener("beforeinput", before)
+  }, [])
+
   const type = useCallback((next: string) => {
+    // Keep the entire old draft on overflow, including text after the cursor.
+    // Older drafts can still be shortened a little at a time.
+    if (next.length > MOST_WISH && next.length >= wishRef.current.length) {
+      setBlocked(true)
+      return
+    }
+    setBlocked(false)
     wishRef.current = next
     setWish(next)
     setError("")
@@ -268,7 +301,14 @@ export function TeachTry({ p }: { p?: Project }) {
   const dictationTarget = useMemo((): Target => (projectId ? { project: projectId } : {}), [projectId])
 
   const send = useCallback(async (overrideWish?: string) => {
-    const text = (overrideWish ?? wishRef.current).trim()
+    // Retry the current edit if there is one. Never send the old value after a refused edit.
+    const draft = wishRef.current
+    const candidate = draft.trim() ? draft : overrideWish ?? draft
+    if (blocked || draft.length > MOST_WISH || candidate.length > MOST_WISH) {
+      setBlocked(true)
+      return
+    }
+    const text = candidate.trim()
     if (!text || !projectId || sending) return
     if (overrideWish !== undefined && !wishRef.current.trim()) {
       wishRef.current = text
@@ -286,7 +326,7 @@ export function TeachTry({ p }: { p?: Project }) {
     } finally {
       setSending(false)
     }
-  }, [projectId, sending, fieldKey, setWish])
+  }, [projectId, sending, fieldKey, setWish, blocked])
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -325,7 +365,15 @@ export function TeachTry({ p }: { p?: Project }) {
           className="teach-try-input"
           value={wish}
           rows={2}
-          maxLength={2000}
+          maxLength={tooLong ? undefined : MOST_WISH}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={blocked || tooLong ? limitId : undefined}
+          onPaste={e => {
+            if (exceedsLimit(e.currentTarget, e.clipboardData.getData("text/plain"))) {
+              e.preventDefault()
+              setBlocked(true)
+            }
+          }}
           placeholder="A made-up wish"
           aria-label="A made-up wish"
           onChange={e => type(e.target.value)}
@@ -336,6 +384,10 @@ export function TeachTry({ p }: { p?: Project }) {
             }
           }}
         />
+
+        {(blocked || tooLong) && <p id={limitId} className="teach-try-err" role="alert">
+          {tooLong ? `Shorten the wish to ${MOST_WISH} characters or fewer.` : `That text didn’t fit. Edit the wish to keep it within ${MOST_WISH} characters.`}
+        </p>}
 
         <div className="teach-try-samples" role="group" aria-label="Example wishes">
           {SAMPLE_WISHES.map(sample => (
@@ -355,7 +407,7 @@ export function TeachTry({ p }: { p?: Project }) {
             type="submit"
             kind="main"
             loading={sending}
-            disabled={sending || !projectId || !wish.trim()}
+            disabled={sending || blocked || tooLong || !projectId || !wish.trim()}
           >
             Try it
           </Button>

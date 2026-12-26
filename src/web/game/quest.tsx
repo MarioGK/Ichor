@@ -2505,7 +2505,18 @@ export function QuestPageView({
         <div className="gq-sub">
           <h3>Files</h3>
           <ul className="gq-media">
-            {q.media.map(id => <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} onMark={markProof} /></li>)}
+            {q.media.map(id => {
+              const runs = [
+                ...(q.leader ? [{ who: "Leader", run: q.leader }] : []),
+                ...tasks.flatMap(t => [
+                  ...(t.run ? [{ who: `Part #${t.n}`, run: t.run }] : []),
+                  ...(t.check ? [{ who: `Check #${t.n}`, run: t.check }] : []),
+                ]),
+                ...(q.judge ? [{ who: "Angel", run: q.judge }] : []),
+                ...(q.short?.by && q.short.by.thread !== q.judge?.thread ? [{ who: "Angel", run: q.short.by }] : []),
+              ]
+              return <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} questRuns={runs} onMark={markProof} /></li>
+            })}
           </ul>
         </div>
       )}
