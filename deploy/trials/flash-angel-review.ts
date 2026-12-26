@@ -2,9 +2,10 @@ import { defaultAngelModels } from "../../src/angel-model.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { catalogMod, defaultModels, freshLoad, models, scenario, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { catalogMod, defaultModels, freshLoad, models, scenario, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
 
 await scenario("Flash Angel skips unsupported rejection and repairs a verified blocker", async c => {
+  setPause(150, 40)
   const server = c.store.get("server", "beta-gods")!
   c.store.save("server", { ...server, ssh: "beta-gods" })
   c.store.show("server", { ...server, ssh: "beta-gods", load: freshLoad() })
@@ -20,7 +21,7 @@ await scenario("Flash Angel skips unsupported rejection and repairs a verified b
   defaultAngelModels()
   const p = c.store.get("project", legacy.id)!
   need(p.models.judge === FLASH_ANGEL && p.allowed?.judge?.[0] === defaultModels.party, "A blank Angel choice should default to Flash and keep approved alternatives.")
-  let reviews = 0, repairs = 0
+  let reviews = 0, repairs = 0, firstThread = ""
   c.agent(byRole({
     leader: json({
       summary: "Set the greeting.",
@@ -40,9 +41,12 @@ await scenario("Flash Angel skips unsupported rejection and repairs a verified b
       return json({ done: true, summary: "Added the period." })
     },
     judge: t => {
-      need(t.model === FLASH_ANGEL && t.message.includes("material regression"), "Expected the bounded Flash review.")
+      need(t.model === FLASH_ANGEL && (reviews === 1 ? t.thread === firstThread && t.message.includes('"must"') : t.message.includes("material regression")), "Expected the bounded Flash review.")
       reviews++
-      if (reviews === 1) return json({ passed: false, notes: ["Unverified concern"] })
+      if (reviews === 1) {
+        firstThread = t.thread
+        return json({ passed: false, notes: ["Unverified concern"] })
+      }
       if (reviews === 2) {
         need(repairs === 0, "An unsupported rejection should not start a repair.")
         return json({

@@ -53,6 +53,7 @@ export type WaitAnswer = {
   requireFresh?: boolean
   /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
+  followUp?: string
   /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
   keep: (r: KeptRun) => boolean
   /** While true, hold any new question until the quest works again. */
@@ -186,7 +187,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   const marked: KeptRun = { ...curRun, asked: { state: "sending", count, since: curRun.asked?.since ?? curRun.started } }
   if (!opts.keep(marked)) return busy(look)
   try {
-    await tellRun(marked, () => prompts.askAnswer(), next => {
+    await tellRun(marked, () => opts.followUp ?? prompts.askAnswer(), next => {
       const sent: KeptRun = { ...next, asked: { state: "sent", count, since: marked.asked!.since } }
       if (!opts.keep(sent)) void halt(sent)
     })
