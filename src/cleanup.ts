@@ -3,7 +3,7 @@ import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
 import { all, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { Cleanup, LeftOver, Quest } from "./types.ts"
+import type { Cleanup, LeftOver, Quest, Server } from "./types.ts"
 
 /** Waits between cleanup retries when a thread refuses to settle or a server does not answer; replaceable in trials. */
 export const cleanupTiming = {
@@ -40,7 +40,15 @@ function stillOver(id: string, state: Quest["state"], ended?: number): Quest | u
 const WORKTREE_SCRIPT = `set -e
 export GIT_TERMINAL_PROMPT=0
 case "\${ID:-}" in ''|*[!A-Za-z0-9_.-]*|.|..) echo "Invalid project id" >&2; exit 2 ;; esac
-case "\${QN:-}" in ''|*[!0-9]*) echo "Invalid quest number" >&2; exit 2 ;; esac
+MODE="\${MODE:-quest}"
+case "$MODE" in
+  quest)
+    case "\${QN:-}" in ''|*[!0-9]*) echo "Invalid quest number" >&2; exit 2 ;; esac
+    ;;
+  other)
+    ;;
+  *) echo "Invalid cleanup mode" >&2; exit 2 ;;
+esac
 d="$HOME/ichor/projects/$ID"
 [ -d "$d/.git" ] || { echo @done; exit 0; }
 exec 9>"$d.lock"
@@ -52,6 +60,7 @@ real_root=$(realpath -e "$t3_wt" 2>/dev/null || true)
 [ -n "$real_root" ] && real_root="\${real_root%/}/"
 
 is_readonly_branch() {
+  [ "$MODE" = "quest" ] || return 1
   case "$1" in
     "ichor/q\${QN}-plan-"?*) return 0 ;;
     "ichor/q\${QN}-judge-"?*) return 0 ;;
@@ -72,24 +81,46 @@ check_wt() {
   w="$1"; branch="$2"; locked="$3"
   [ -n "$w" ] || return 0
   [ "$w" != "$d" ] || return 0
-  # Rule 2: branch ichor/q<n>-... of exactly this quest (q1 never matches q10).
-  case "$branch" in
-    "refs/heads/ichor/q\${QN}-"*) ;;
-    *) return 0 ;;
-  esac
+  # Rule 2: branch ichor/q<n>-... of exactly this quest (q1 never matches q10),
+  # or in "other" mode, ichor/care-* and ichor/god-* not in KEEP and older than one hour.
+  if [ "$MODE" = "quest" ]; then
+    case "$branch" in
+      "refs/heads/ichor/q\${QN}-"*) ;;
+      *) return 0 ;;
+    esac
+  else
+    case "$branch" in
+      "refs/heads/ichor/care-"*|"refs/heads/ichor/god-"*) ;;
+      *) return 0 ;;
+    esac
+  fi
   short_b="\${branch#refs/heads/}"
+  if [ "$MODE" = "other" ] && [ -n "\${KEEP:-}" ] && printf '%s\\n' "$KEEP" | grep -Fxq -- "$short_b"; then
+    return 0
+  fi
 
   # Rule 1: real path strictly below \${T3CODE_HOME:-$HOME/.t3}/worktrees/.
   if [ ! -d "$w" ]; then
     printf '@kept %s\\t%s\\n' "folder is missing" "$w"
     return 0
   fi
+  if [ "$MODE" = "other" ]; then
+    wt_mtime=$(stat -c %Y "$w" 2>/dev/null || stat -f %m "$w" 2>/dev/null || true)
+    if [ -z "$wt_mtime" ]; then
+      printf '@kept %s\\t%s\\n' "could not read folder age" "$w"
+      return 0
+    fi
+    now_sec=$(date +%s)
+    if [ $((now_sec - wt_mtime)) -lt 3600 ]; then
+      return 0
+    fi
+  fi
   real_w=$(realpath -e "$w" 2>/dev/null || true)
   if [ -n "$real_d" ] && [ "$real_w" = "$real_d" ]; then
     return 0
   fi
   if [ -z "$real_root" ] || [ -z "$real_w" ] || [ "\${real_w%/}/" = "$real_root" ] || [ "\${real_w#"$real_root"}" = "$real_w" ]; then
-    printf '@kept %s\\t%s\\n' "outside T3 Code's worktree folder" "$w"
+    printf '@kept %s\\t%s\\n' "outside the worktree folder" "$w"
     return 0
   fi
 
@@ -337,4 +368,39 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
 /** One-time cleanup pass for an older quest that was already cleaned before cleanup records existed. */
 export async function sweepOld(q: Quest): Promise<void> {
   await cleanQuest(q, { once: true })
+}
+
+export type WorktreeResult = {
+  ok: boolean
+  err?: string
+  removed: { branch: string; path: string }[]
+  kept: { path: string; why: string; final: boolean }[]
+}
+
+/** Runs WORKTREE_SCRIPT for one ended quest ("quest") or for care/old-God branches ("other") on one server. */
+export async function runWorktreeCleanup(
+  s: Server,
+  projectId: string,
+  opts:
+    | { mode: "quest"; questN: number; unsettled?: string[] }
+    | { mode: "other"; keep: string[] },
+): Promise<WorktreeResult> {
+  const env: Record<string, string> = opts.mode === "quest"
+    ? { ID: projectId, MODE: "quest", QN: String(opts.questN), UNSETTLED: (opts.unsettled ?? []).join("\n") }
+    : { ID: projectId, MODE: "other", KEEP: opts.keep.join("\n") }
+  const r = await run(s, WORKTREE_SCRIPT, env, "", 180_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
+  if (!r.ok || !/^@done$/m.test(r.out)) {
+    return { ok: false, err: sanitize(r.err || "could not clean worktrees"), removed: [], kept: [] }
+  }
+  const removed: { branch: string; path: string }[] = []
+  const kept: { path: string; why: string; final: boolean }[] = []
+  for (const line of r.out.split("\n")) {
+    const rem = parseLine(line, "@removed ")
+    if (rem) { removed.push({ branch: rem.head, path: safePath(rem.path) }); continue }
+    const k = parseLine(line, "@kept ")
+    if (k) { kept.push({ path: safePath(k.path), why: sanitize(k.head), final: true }); continue }
+    const rt = parseLine(line, "@retry ")
+    if (rt) kept.push({ path: safePath(rt.path), why: sanitize(rt.head), final: false })
+  }
+  return { ok: true, removed, kept }
 }

@@ -9,6 +9,7 @@ import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../home.ts"
 import type { Project } from "../types.ts"
 import { holds, onFolder, order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
+import { where } from "./where.ts"
 import { clock, day, folderHref, go, Icon, parseRoute, short, Sure } from "./ui.tsx"
 
 export const INSTRUCTIONS_LIMIT = 1_500
@@ -1101,7 +1102,7 @@ export function FolderPage({ path }: { path: string }) {
             setCreateError("")
             const createdPath = createTargetPathRef.current
             const stillOnCreate = mountedRef.current && isList && !!creatingRef.current && (() => {
-              const cur = parseRoute(location.hash)
+              const cur = parseRoute(where())
               return cur.at === "folder" && !cur.id
             })()
             setCreating(undefined)

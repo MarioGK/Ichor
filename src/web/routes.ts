@@ -1,7 +1,8 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
+import type { Quest, Tavern } from "../types.ts"
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "folder" | "settings" | "setup" | "history" | "world"
+export type PageKind = "chat" | "servers" | "quota" | "skills" | "folder" | "schedules" | "settings" | "setup" | "history" | "world" | "effects"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -10,20 +11,22 @@ export const routes = [
   { name: "workspace-atlas", pattern: "w/:workspace", who: "owner", page: "chat", view: "atlas" },
   { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
+  { name: "workspace-todo", pattern: "w/:workspace/todo", who: "owner", page: "chat", view: "board" },
   { name: "workspace-leaders", pattern: "w/:workspace/leaders", who: "owner", page: "chat", view: "board" },
-  { name: "workspace-tavern", pattern: "w/:workspace/tavern", who: "owner", page: "chat", view: "board" },
   { name: "workspace-trophies", pattern: "w/:workspace/trophies", who: "owner", page: "chat", view: "board" },
   { name: "workspace-history", pattern: "w/:workspace/history", who: "owner", page: "history", view: "page" },
   { name: "workspace-quest", pattern: "w/:workspace/quest/:quest", who: "owner", page: "chat", view: "quest" },
+  { name: "workspace-agent", pattern: "w/:workspace/quest/:quest/agent/:thread", who: "owner", page: "chat", view: "quest" },
+  { name: "workspace-god", pattern: "w/:workspace/god/:turn", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-setup", pattern: "w/:workspace/setup", who: "owner", page: "setup", view: "page" },
-  { name: "room-chat", pattern: "r/:room", who: "both", page: "chat", view: "chat" },
-  { name: "room-board", pattern: "r/:room/board", who: "both", page: "chat", view: "board" },
-  { name: "room-quest", pattern: "r/:room/quest/:quest", who: "owner", page: "chat", view: "quest" },
-  { name: "room-setup", pattern: "r/:room/setup", who: "both", page: "setup", view: "page" },
   { name: "servers", pattern: "servers", who: "owner", page: "servers", view: "page" },
+  { name: "quota", pattern: "quota", who: "owner", page: "quota", view: "page" },
+  { name: "skills", pattern: "skills", who: "owner", page: "skills", view: "page" },
   { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
   { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
+  { name: "schedules", pattern: "schedules", who: "owner", page: "schedules", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
+  { name: "settings-effects", pattern: "settings/effects", who: "both", page: "effects", view: "page" },
 ] as const satisfies readonly {
   name: string
   pattern: string
@@ -39,11 +42,12 @@ export const routeByName = Object.fromEntries(routes.map(r => [r.name, r])) as R
 
 export type Route = {
   name: RouteName
-  at: "home" | "menu" | "w" | "r" | "servers" | "folder" | "settings"
+  at: "home" | "menu" | "w" | "servers" | "quota" | "skills" | "folder" | "schedules" | "settings"
   id: string
   view: string
   quest: string
   target?: string
+  raw?: string
   matched: boolean
 }
 
@@ -52,7 +56,9 @@ export function folderHref(path?: string): string {
   return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
 }
 
-export function canSee(name: RouteName, guest: boolean): boolean {
+export function canSee(name: RouteName, guest: boolean, member = false): boolean {
+  // The God's own folder and its skills library hold things of all Gods, and Schedules, the to-do list and what agents say and change are for the owner alone.
+  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }
@@ -90,6 +96,17 @@ function matchPattern(pattern: string, segs: string[]): Record<string, string> |
   return params
 }
 
+function decodeSeg(s: string): string {
+  try { return decodeURIComponent(s) } catch { return s }
+}
+
+/** Rooms are a part of their God now. An old link to one leads to the chat, the quests or the settings of the God that has taken it in. */
+export function oldLink(hash: string, projects: readonly { id: string; was?: string[] }[]): string | undefined {
+  const [at, id = "", view = "", ...rest] = hash.replace(/^#/, "").split("/")
+  const p = at === "r" && id ? projects.find(p => p.was?.includes(id)) : undefined
+  return p && ["w", p.id, view || "chat", ...rest].filter(Boolean).join("/")
+}
+
 /** Parses a URL hash strictly against the `routes` table. Unknown addresses fall back to `home` (`matched: false`). */
 export function parseRoute(hash: string): Route {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash
@@ -98,11 +115,14 @@ export function parseRoute(hash: string): Route {
     let path = rest
     try { path = decodeURIComponent(rest) } catch {}
     path = path.replace(/^\/+/, "").trim()
-    return { name: path ? "folder-file" : "folder", at: "folder", id: path, view: "", quest: "", matched: true }
+    return { name: path ? "folder-file" : "folder", at: "folder", id: path, view: "", quest: "", raw, matched: true }
   }
-  const trimmed = raw.replace(/\/+$/, "")
+  const qIdx = raw.indexOf("?")
+  const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw
+  const queryPart = qIdx >= 0 ? raw.slice(qIdx) : ""
+  const trimmed = pathPart.replace(/\/+$/, "")
   if (!trimmed) {
-    return { name: "home", at: "home", id: "", view: "", quest: "", matched: true }
+    return { name: "home", at: "home", id: "", view: "", quest: "", raw, matched: true }
   }
   const segs = trimmed.split("/")
 
@@ -111,50 +131,121 @@ export function parseRoute(hash: string): Route {
     const params = matchPattern(def.pattern, segs)
     if (!params) continue
     const head = segs[0]
-    if (head === "w" || head === "r") {
-      const id = params.workspace ?? params.room ?? ""
-      const view = segs[2] || (head === "w" ? "atlas" : "chat")
-      const quest = params.quest ?? ""
-      return { name: def.name, at: head, id, view, quest, matched: true }
+    if (head === "w") {
+      const id = decodeSeg(params.workspace ?? "")
+      const view = segs[2] || "atlas"
+      const quest = decodeSeg(params.quest ?? params.turn ?? "")
+      const target = params.thread !== undefined ? `agent/${params.thread}${queryPart}` : undefined
+      return { name: def.name, at: head, id, view, quest, ...(target ? { target } : {}), raw, matched: true }
     }
-    if (head === "menu" || head === "servers" || head === "settings") {
-      return { name: def.name, at: head, id: "", view: "", quest: "", matched: true }
+    if (head === "menu" || head === "servers" || head === "quota" || head === "skills" || head === "schedules" || head === "settings") {
+      return { name: def.name, at: head, id: "", view: "", quest: "", raw, matched: true }
     }
-    return { name: def.name, at: "home", id: "", view: "", quest: "", matched: true }
+    return { name: def.name, at: "home", id: "", view: "", quest: "", raw, matched: true }
   }
 
-  // 2. Recognized sub-paths of table routes (message focus, board/leader/tavern jump, quest target, settings section).
-  const [at = "", id = "", view = "", quest = "", ...rest] = segs
-  if ((at === "w" || at === "r") && id) {
-    const space = at === "w" ? "workspace" : "room"
+  // 2. Recognized sub-paths of table routes (message focus, board/leader/trophies jump, history notes, old tavern links, quest target, settings section).
+  const [at = "", rawId = "", view = "", rawQuest = "", ...rest] = segs
+  const id = at === "w" ? decodeSeg(rawId) : rawId
+  const quest = at === "w" ? decodeSeg(rawQuest) : rawQuest
+  if (at === "w" && id) {
     if (view === "chat" && segs.length <= 4) {
-      const name = `${space}-chat` as RouteName
-      if (name in routeByName) return { name, at, id, view: "chat", quest, matched: true }
+      const name = "workspace-chat" as RouteName
+      if (name in routeByName) return { name, at, id, view: "chat", quest, raw, matched: true }
     }
-    if ((view === "board" || (at === "w" && (view === "leaders" || view === "tavern" || view === "trophies"))) && segs.length === 4 && quest) {
-      const name = `${space}-${view}` as RouteName
-      if (name in routeByName) return { name, at, id, view, quest, matched: true }
+    if (["board", "todo", "leaders", "trophies"].includes(view) && segs.length === 4 && quest) {
+      const name = `workspace-${view}` as RouteName
+      if (name in routeByName) return { name, at, id, view, quest, raw, matched: true }
     }
+    if (view === "history" && segs.length === 4 && quest) {
+      return { name: "workspace-history", at: "w", id, view: "history", quest, raw, matched: true }
+    }
+    if (view === "tavern" && segs.length <= 4) {
+      const note = segs.length === 4 && quest ? quest : "notes"
+      return { name: "workspace-history", at: "w", id, view: "history", quest: note, raw, matched: true }
+    }
+    // A tab of the settings, and one setting in it.
+    if (view === "setup" && quest && rest.length <= 1) return { name: "workspace-setup" as const, at, id, view, quest, ...(rest[0] && { target: rest[0] }), raw, matched: true }
     if (view === "quest" && quest && rest.length > 0) {
-      const name = `${space}-quest` as RouteName
-      if (name in routeByName) return { name, at, id, view: "quest", quest, target: rest.join("/"), matched: true }
+      const name = "workspace-quest" as RouteName
+      if (name in routeByName) return { name, at, id, view: "quest", quest, target: `${rest.join("/")}${queryPart}`, raw, matched: true }
     }
   }
-  if (at === "settings" && segs.length === 2 && id && "settings" in routeByName) {
-    return { name: "settings", at: "settings", id, view: "", quest: "", matched: true }
+  if (at === "settings" && segs.length <= 3 && id) {
+    return { name: "settings", at: "settings", id, view: "", quest: "", ...(view && { target: view }), raw, matched: true }
   }
 
-  return { name: "home", at: "home", id: "", view: "", quest: "", matched: false }
+  return { name: "home", at: "home", id: "", view: "", quest: "", raw, matched: false }
+}
+
+/** Sorts notes newest first, with a deterministic tie-breaker. */
+export function sortNotesNewestFirst(entries: readonly Tavern[]): Tavern[] {
+  return [...entries].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
+}
+
+/** Notes belonging to one quest of a project, newest first. */
+export function questNotes(entries: readonly Tavern[], projectId: string, questId: string): Tavern[] {
+  return sortNotesNewestFirst(entries.filter(t => t.project === projectId && t.quest === questId))
+}
+
+/** Notes of a project that have no quest or whose quest is no longer there, newest first. */
+export function historyNotes(
+  entries: readonly Tavern[],
+  projectId: string,
+  quests: readonly Pick<Quest, "id" | "project">[],
+): Tavern[] {
+  const known = new Set<string>()
+  for (const q of quests) {
+    if (q.project === projectId) known.add(q.id)
+  }
+  return sortNotesNewestFirst(entries.filter(t => t.project === projectId && (!t.quest || !known.has(t.quest))))
+}
+
+/**
+ * Pure resolution from an old Tavern link (`w/ID/tavern`, `w/ID/tavern/NOTE`),
+ * a History note link (`w/ID/history/notes`, `w/ID/history/NOTE`), or a search hit
+ * to its canonical destination hash (without leading `#`).
+ */
+export function resolveNoteRoute({
+  projectId,
+  noteId,
+  questId,
+  entries,
+  quests,
+}: {
+  projectId: string
+  noteId?: string
+  questId?: string
+  entries: readonly Tavern[]
+  quests: readonly Pick<Quest, "id" | "project">[]
+}): string {
+  if (!noteId || noteId === "notes") return `w/${projectId}/history/notes`
+
+  const note = entries.find(t => t.project === projectId && t.id === noteId)
+  const targetQuestId = note?.quest ?? questId
+
+  if (targetQuestId) {
+    const q = quests.find(x => x.project === projectId && x.id === targetQuestId)
+    if (q) {
+      return `w/${q.project}/quest/${q.id}/note/${encodeURIComponent(noteId)}`
+    }
+  }
+
+  if (note || questId !== undefined) {
+    return `w/${projectId}/history/${encodeURIComponent(noteId)}`
+  }
+
+  return `w/${projectId}/history/notes`
 }
 
 /** Resolves which route name is allowed and openable for the current user and loaded spaces. */
 export function resolveRouteName(
   route: Route,
   guest: boolean,
-  has: { project: boolean; room: boolean },
+  has: { project: boolean },
+  member = false,
 ): RouteName {
-  if (!route.matched || !canSee(route.name, guest)) return "home"
+  if (!route.matched || !canSee(route.name, guest, member)) return "home"
   if (route.name.startsWith("workspace-") && !has.project) return "home"
-  if (route.name.startsWith("room-") && !has.room) return "home"
   return route.name
 }

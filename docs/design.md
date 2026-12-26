@@ -1,0 +1,58 @@
+# How the code of Ichor is divided
+
+Read this before you write code. It says where a new thing goes, so that two quests at the same time do not meet in the same file.
+
+**The one rule: a new thing is a new file.** Change an old file only where the new thing is called, with as few lines as possible.
+
+## The parts, and what each may know
+
+| Part | Where | What it does | May import |
+|---|---|---|---|
+| Words and sums | `src/status.ts`, `src/words.ts`, `src/clock.ts`, `src/needs.ts` | Decide and say, without waiting for anything | only each other and types |
+| Store | `src/store.ts`, `src/schema.ts` | Keeps every document | types |
+| Hands | `src/git.ts`, `src/t3.ts`, `src/servers.ts` | Git, agents and commands on the servers | store, words |
+| Engine | `src/quests.ts` | Takes each quest one step further | store, hands, words, and the God to tell it |
+| God | `src/god.ts`, `src/prompts.ts` | Answers people and makes quests | engine, store, words |
+| Door | `src/main.ts`, `src/orders/` | Signing in, the API; what the page may ask for | all of `src/`; nothing imports `src/main.ts` |
+| Page | `src/web/` | What one sees | itself, and words and sums |
+| Tests and tools | `deploy/` | Try and ship | everything; nothing imports them |
+
+Checked by `deploy/tests/design.ts`:
+
+- `src/main.ts` holds no order and `deploy/trial.ts` no scenario: they only find them.
+- What runs in the browser never loads the store, a server or a key.
+- The server takes only drawings and words from the page that both must have the same.
+- A file that both sides need goes into `src/`, without store and without waiting.
+
+## Where new things go
+
+| You add | Do this | Touch in shared files |
+|---|---|---|
+| A test | `deploy/tests/NAME.ts`. It is found by itself. | nothing |
+| A trial of the engine | `deploy/trials/NAME.ts`: `await scenario("what it shows", async c => { … })`. What it can use is in `deploy/trial-kit.ts`. It is found by itself. | nothing |
+| A setting | One file in `src/web/settings/tabs/`, as `docs/ui.md` says | its import and its place in `src/web/settings/tabs.ts` |
+| A page or a part of one | `src/web/game/NAME.tsx`, and `NAME.css` beside it | a line in `src/web/routes.ts`, and where it is shown |
+| An order of the page | `src/orders/NAME.ts`: `export const orders = { "thing.do"(x, me) { … } } satisfies Orders`. It is found by itself. What the page sends is checked with `src/asked.ts`. The work itself is in `src/NAME.ts`. | one line in `src/rights.ts` |
+| A step or a rule of the engine | `src/NAME.ts`: decide there, without the store, as `src/turn.ts` does; the engine asks it | the line in `src/quests.ts` that asks |
+| A prompt, or a rule in one | The text as a constant in the file of your feature | one `${…}` in `src/prompts.ts` |
+| A kind of document | Its type in the file of your feature | a line in `src/types.ts`, `src/schema.ts`, `src/member.ts` |
+| A sentence people read | With its feature; the state of a quest only in `src/status.ts` | |
+
+Put your line into a shared list where it belongs by its meaning, not at the end: at the end everybody meets.
+
+## How large
+
+- A file: about 300 lines, at most 600. The larger ones of before are named in `deploy/tests/design.ts`; that list only gets shorter.
+- A function: about 60 lines. Most clashes are in long functions where two quests change the same line. When yours gets longer, give a part of it a name and a file.
+- One line, one thing. A list of many fields or names in one line is changed by everybody.
+
+## Moving code
+
+Moving by hand throws back every open quest. So each move is a script in `deploy/moves/`:
+
+1. `deploy/moves/NAME.ts` says which pieces go where. Pieces keep their text; only `export` and the imports change. What gets better comes later, in small steps.
+2. `bun deploy/moves/run.ts NAME` does it, on the newest main, the same way each time.
+3. `bun deploy/moves/join.ts COMMIT` is `git merge` for a branch that still has the old shape. It brings the branch, and what both came from, into the new shape first. A new piece goes where the piece above it goes.
+4. One move at a time, when few quests are in their last stage. This page changes with it.
+
+`deploy/tests/moves.ts` proves it, and `deploy/tests/design.ts` checks what this page says.

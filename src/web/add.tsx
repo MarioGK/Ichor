@@ -1,4 +1,5 @@
 /** Add a workspace sheet (shared game kit Sheet, Tip, Button) and first-wish buttons for a new God's hello. */
+import { isOwner } from "../rights.ts"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Look, NewReply, Repo, ReposReply, SeeReply } from "../add.ts"
 import { hide } from "../secret.ts"
@@ -7,7 +8,7 @@ import { Button, Sheet, Tip } from "./game/kit.tsx"
 import { holds, notice, order, useLive } from "./live.ts"
 import { enqueue, useOutbox, type Target } from "./outbox.ts"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind } from "./plate.ts"
-import { Icon, short, Sigil, Tile, workspaceSigil } from "./ui.tsx"
+import { go, Icon, short, Sigil, Tile, workspaceSigil } from "./ui.tsx"
 
 const DRAFT_KEY = "ichor.add.draft"
 const MAX_REPO_ROWS = 50
@@ -294,7 +295,7 @@ type LookState =
 
 export function AddWorkspace() {
   const live = useLive()
-  const owner = live.me?.role !== "guest"
+  const owner = isOwner(live.me)
   const open = useSyncExternalStore(subscribeOpen, () => isOpen)
   const d = useSyncExternalStore(subscribeDraft, () => draft)
 
@@ -660,7 +661,7 @@ export function AddWorkspace() {
       setAdding(false)
       expectProject(body.id)
       closeAdd({ keepHistory: true, restoreFocus: false })
-      location.replace(`#w/${body.id}/chat`)
+      go(`w/${body.id}/chat`, true)
     } catch {
       setAddError("No connection. Everything you typed is still here. Try again when Ichor reconnects.")
       setAdding(false)
@@ -672,7 +673,7 @@ export function AddWorkspace() {
     setLookState({ kind: "idle" })
     setSeeData(undefined)
     closeAdd({ keepHistory: true, restoreFocus: false })
-    location.replace(`#w/${id}/chat`)
+    go(`w/${id}/chat`, true)
   }
 
   const bringBackExisting = (id: string) => {
@@ -684,7 +685,7 @@ export function AddWorkspace() {
     setLookState({ kind: "idle" })
     setSeeData(undefined)
     closeAdd({ keepHistory: true, restoreFocus: false })
-    location.replace(`#w/${id}/chat`)
+    go(`w/${id}/chat`, true)
   }
 
   if (!owner) return null
@@ -882,22 +883,16 @@ export function AddWorkspace() {
       </div>
     )}
 
-    {reposState.data && !reposState.data.key && (
+    {reposState.data && (!reposState.data.app || !!d.text.trim() && !visibleRepos.length) && (
       <div className="add-nokey">
-        <p className="add-hint">A GitHub key in Ichor lists your repositories here.</p>
-        <details className="add-key-fold">
-          <summary>How to add a GitHub key</summary>
-          <ol>
-            <li>Create a key at GitHub that may read and write the contents of your repositories.</li>
-            <li>Put it in the file <code>github</code> in Ichor’s secrets folder (or set <code>GITHUB_TOKEN</code>).</li>
-            <li>Start Ichor again.</li>
-          </ol>
-        </details>
+        <p className="add-hint">{reposState.data.app ? "Is it not in the list? Let the Ichor app use it." : "The Ichor app at GitHub lists your repositories here."}</p>
+        <Button kind="quiet" onClick={() => { closeAdd({ keepHistory: true, restoreFocus: false }); go("settings/github") }}>Open GitHub settings</Button>
       </div>
     )}
 
     <details className="add-more">
-      <summary>
+      <summary className="fold-sum">
+        <Icon name="down" size={14} />
         <span className="add-more-title">More choices</span>
         <span className="add-more-summary">{moreSummary}</span>
       </summary>

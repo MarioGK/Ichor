@@ -2,12 +2,13 @@
 import { useSyncExternalStore } from "react"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
+import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
-import { noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
-import { dismissOffer, engineStatus, feastUiSnapshot, sampleMoment, subscribeFeastUi, triggerMoment } from "./effects/stage.ts"
-import { MOMENTS, MOVE_FEELS, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
-import { pushToast } from "./game/kit.tsx"
-import { currentFeast, onFeastUpdate, onHello, onMoment, order } from "./live.ts"
+import { audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
+import { playWhenBack } from "./effects/back.ts"
+import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
+import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
+import { currentFeast, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
 
 export {
   feel,
@@ -23,18 +24,33 @@ export {
   renderOfflineSound,
   resetAudioCounters,
   resetFeelStats,
-  sampleMoment,
   savePrefs,
   subscribePrefs,
-  triggerMoment,
   vibrate,
   vibrateMoment,
 }
 export type { MomentDetail, MomentName, MoveFeel, Prefs, Strength }
 
+// --- The stage, with all its pictures, comes when it is first needed ---
+
+type Stage = typeof import("./effects/stage.ts")
+let stage: Stage | undefined, coming: Promise<void> | undefined
+/** Fetches the stage. Asked for quietly soon after the first page stands, so that the first moment does not wait. */
+export function loadStage(): Promise<void> {
+  // A failed try is forgotten: after a new version, or without a connection, the next moment asks again.
+  return coming ??= import("./effects/stage.ts").then(s => { stage = s }, () => { coming = undefined })
+}
+
+/** Plays a moment where its quest is seen. */
+export function triggerMoment(m: MomentDetail) {
+  if (stage) return stage.triggerMoment(m)
+  if (document.hidden) return metMoment(m.name, "hidden")
+  void loadStage().then(() => stage?.triggerMoment(m))
+}
+
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { id: string; n?: number; title?: string; ended?: number }
+type PendingDelivery = { id: string; project?: string; n?: number; title?: string; ended?: number }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -65,21 +81,28 @@ function flushDeliveries(past = false) {
     order("feast", { at: newestEnded })
   }
   const primary = list[0]!
-  // What went live while nobody looked is told in one line. The large picture never covers what one came to read.
-  if (past || reducedMotion()) {
-    pushToast(list.length > 1 ? `${list.length} quests went live: ${list.slice(0, 3).map(d => `#${d.n}`).join(", ")}${list.length > 3 ? " and more" : ""}` : `#${primary.n} ${primary.title} is live`, { tone: "run", ms: 7000 })
-    return
-  }
-  triggerMoment({
+  const detail: MomentDetail = {
     name: "delivered",
     questId: primary.id,
+    project: primary.project,
     questIds: list.map(d => d.id),
     questN: primary.n,
     questTitle: primary.title,
     ended: newestEnded || primary.ended,
     count: list.length,
     delivery: true,
-  })
+  }
+  // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
+  if (past) {
+    for (const _ of list) metMoment("delivered", "hidden")
+    return
+  }
+  if (reducedMotion()) {
+    for (const _ of list) metMoment("delivered", "off")
+    announceQuiet(wordsFor(detail))
+    return
+  }
+  triggerMoment(detail)
 }
 
 onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
@@ -97,12 +120,12 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
   const unseen = delivered.filter(
     (q: Quest) => typeof q.ended === "number" && q.ended > cutoff && !bloomedIds.has(q.id),
   )
-  for (const q of unseen) addPending({ id: q.id, n: q.n, title: q.title, ended: q.ended })
+  for (const q of unseen) addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
 
   if (reconnect) {
     for (const q of newlyDelivered) {
       if (!bloomedIds.has(q.id) && (typeof q.ended !== "number" || q.ended > cutoff)) {
-        addPending({ id: q.id, n: q.n, title: q.title, ended: q.ended })
+        addPending({ id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended })
       }
     }
   }
@@ -123,7 +146,7 @@ onMoment((m: MomentDetail) => {
     const cutoff = Math.max(f ?? -1, localFeast)
     if (bloomedIds.has(id)) return
     if (typeof m.ended === "number" && m.ended <= cutoff) return
-    addPending({ id, n: m.questN, title: m.questTitle, ended: m.ended })
+    addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended })
     flushDeliveries()
     return
   }
@@ -136,24 +159,31 @@ if (typeof document !== "undefined") {
   })
 }
 
+if (typeof document !== "undefined") {
+  playWhenBack(questsHeard)
+  const first = onHello(() => { first(); setTimeout(() => { if (prefs().strength !== "none") void loadStage() }, 4000) })
+}
+
 // Read-only diagnostic helper on window for automated verification (no listeners or resources held).
 declare global {
   interface Window {
     __ichorEffects?: {
-      status: typeof engineStatus
+      status: Stage["engineStatus"]
       renderOffline: typeof renderOfflineSound
       renderOfflineMove: typeof renderOfflineMoveSound
       feelStats: typeof feelStats
+      met: typeof met
       resetStats: () => void
     }
   }
 }
 if (typeof window !== "undefined") {
   window.__ichorEffects = {
-    status: engineStatus,
+    status: () => stage?.engineStatus() ?? { playing: "", queued: 0, audio: audioState(), played: [] },
     renderOffline: renderOfflineSound,
     renderOfflineMove: renderOfflineMoveSound,
     feelStats,
+    met,
     resetStats: () => {
       resetAudioCounters()
       resetFeelStats()
@@ -171,7 +201,7 @@ export function Feast() {
       </div>
       {ui.offer && (
         <aside className="effect-offer" aria-label="Sound for quest effects">
-          <p>Hear a deep sound when quests move?</p>
+          <p>Hear a deep sound when quests move?<small>You find it again under Settings, Look and sound.</small></p>
           <div className="orders">
             <button
               type="button"

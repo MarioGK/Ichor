@@ -1,14 +1,16 @@
-/** Runs every deploy/tests/*.ts side by side in its own process with throwaway HOME, ICHOR_HOME, T3CODE_HOME and no TS_KEY. */
+/** Runs every deploy/tests/*.ts (skipping _* helpers) side by side in its own process with throwaway HOME, ICHOR_HOME, T3CODE_HOME and no TS_KEY. */
 import { existsSync, mkdtempSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
+import { ownTmp } from "./own-tmp.ts"
+import { refuseInWriter } from "./writer.ts"
 
 const root = join(import.meta.dir, "..")
 const dir = join(import.meta.dir, "tests")
 
 export function testParts(): RunPart[] {
   const files = existsSync(dir)
-    ? readdirSync(dir).filter(f => f.endsWith(".ts")).sort()
+    ? readdirSync(dir).filter(f => f.endsWith(".ts") && !f.startsWith("_")).sort()
     : []
   return files.map(file => ({
     name: `deploy/tests/${file}`,
@@ -20,6 +22,8 @@ export function testParts(): RunPart[] {
 }
 
 if (import.meta.main) {
+  refuseInWriter(root)
+  await ownTmp()
   const parts = testParts()
   if (!parts.length) {
     console.log("No tests in deploy/tests/.")

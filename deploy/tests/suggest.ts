@@ -1,5 +1,5 @@
 /**
- * Checks for nightly improve suggestions (src/suggest.ts, src/care.ts, src/rooms.ts, src/main.ts):
+ * Checks for nightly improve suggestions (src/suggest.ts, src/care.ts, src/shared.ts, src/main.ts):
  * - all 5 change kinds (skill, memory, model, servers, wish)
  * - at most 3 changes total across all kinds
  * - unknown model/tier/server, rented server, rule leaving no server, missing Ichor workspace
@@ -8,7 +8,7 @@
  * - two answers at once (idempotency), re-check at 'do' time (removed server, archived workspace)
  * - legacy { skills } answer, workspace without Leaders, nothing new since last run, prompt < 30,000 chars
  * - Leader memory limits (NOTE length, duplicates, memoryRoom) and Undo
- * - guest isolation (rooms.guest strips suggest; live guest cannot send `suggestion` order)
+ * - a member sees no suggestion (`member.ts` strips it; and cannot send `suggestion` order)
  */
 import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -33,7 +33,7 @@ process.on("exit", () => {
 const store = await import("../../src/store.ts")
 const care = await import("../../src/care.ts")
 const suggest = await import("../../src/suggest.ts")
-const rooms = await import("../../src/rooms.ts")
+const { view } = await import("../../src/shared.ts")
 const { tag, NOTE } = await import("../../src/leaders.ts")
 const { memoryRoom } = await import("../../src/level.ts")
 import type { Leader, Message, Project, Quest, Routine } from "../../src/types.ts"
@@ -138,15 +138,15 @@ const pIchor = save("project", {
   const rNoLeader: Routine = save("routine", { id: "r-noleader", project: p1.id, kind: "improve", state: "running", at: now - 20 * M })
   const res = care.apply(p1, rNoLeader, {
     changes: [
-      { kind: "skill", leader: "missing", name: "No Leader", text: "Should drop", why: "Q1" },
-      { kind: "memory", leader: "missing", text: "Should drop", why: "Q1" },
-      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Q1 took 2 judge rounds" },
+      { kind: "skill", leader: "missing", name: "No Leader", text: "Should drop", why: "Q1", source: ["Q1"] },
+      { kind: "memory", leader: "missing", text: "Should drop", why: "Q1", source: ["Q1"] },
+      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Q1 took 2 judge rounds", source: ["Q1"] },
     ],
   })
   need(res.changes.length === 1 && res.changes[0]!.startsWith("Suggested:"), `Expected 1 suggestion without Leaders, got ${JSON.stringify(res.changes)}`)
   need(res.undo === undefined, "Suggestions alone must not create an undo entry.")
   const msg = get("message", `suggest-${rNoLeader.id}-1`)
-  need(!!msg && msg.asks === false && !msg.room && msg.suggest?.kind === "model" && msg.suggest.state === "open", "Model suggestion message not created properly.")
+  need(!!msg && msg.asks === false && msg.suggest?.kind === "model" && msg.suggest.state === "open", "Model suggestion message not created properly.")
   need(msg.text.includes(baseModels.judge) && msg.text.includes(otherAllowedModel), `Suggestion plain text must state old and new model: ${msg.text}`)
   need(get("project", p1.id)!.models.judge === baseModels.judge, "Suggestion must NOT change project model before 'Do it'.")
   // Clean up so later tests start fresh with judge model.
@@ -175,9 +175,9 @@ const hero: Leader = save("leader", {
   const longMem = `Always run bun test before shipping ${"x".repeat(400)}`
   const out1 = care.apply(get("project", p1.id)!, r1, {
     changes: [
-      { kind: "skill", leader: tag(hero.id), name: "Check tests", text: "Run bun run check before commit.", why: "Q1 failed tests" },
-      { kind: "memory", leader: tag(hero.id), text: longMem, why: "Q1 needed a retry" },
-      { kind: "model", tier: "party", model: altModel, why: "Q1 retried on party" },
+      { kind: "skill", leader: tag(hero.id), name: "Check tests", text: "Run bun run check before commit.", why: "Q1 failed tests", source: ["Q1"] },
+      { kind: "memory", leader: tag(hero.id), text: longMem, why: "Q1 needed a retry", source: ["Q1"] },
+      { kind: "model", tier: "party", model: altModel, why: "Q1 retried on party", source: ["Q1"] },
     ],
   })
   save("routine", { ...r1, state: "done", ended: now - 14 * M, ...out1 })
@@ -215,8 +215,8 @@ const hero: Leader = save("leader", {
   const rCap: Routine = save("routine", { id: "r-cap", project: p1.id, kind: "improve", state: "running", at: now - 13 * M })
   const capOut = care.apply(get("project", p1.id)!, rCap, {
     changes: [
-      { kind: "memory", leader: hero.id, text: "unique filled note number 0!", why: "Duplicate with punctuation/case" },
-      { kind: "memory", leader: hero.id, text: "Brand new note beyond room limit", why: "Q1 showed it" },
+      { kind: "memory", leader: hero.id, text: "unique filled note number 0!", why: "Duplicate with punctuation/case", source: ["Q1"] },
+      { kind: "memory", leader: hero.id, text: "Brand new note beyond room limit", why: "Q1 showed it", source: ["Q1"] },
     ],
   })
   need(capOut.changes.length === 1, `Duplicate memory must be dropped, got ${JSON.stringify(capOut.changes)}`)
@@ -234,11 +234,11 @@ const hero: Leader = save("leader", {
   const r2: Routine = save("routine", { id: "r-kinds-2", project: p1.id, kind: "improve", state: "running", at: now - 10 * M })
   const out2 = care.apply(get("project", p1.id)!, r2, {
     changes: [
-      { kind: "servers", rule: "only", servers: ["beta", "alpha"], why: "Q1 ran cleanly on alpha and beta" },
-      { kind: "wish", text: "Stop retrying merge conflicts before rebasing the branch onto main", why: "Merge retries wasted 15m" },
-      { kind: "memory", leader: hero.id, text: "Keep migrations idempotent", why: "Q1 migration ran twice" },
-      { kind: "skill", leader: hero.id, name: "Fourth item", text: "Must be cut off by 3-change cap.", why: "Extra" },
-      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Fifth item must be cut off" },
+      { kind: "servers", rule: "only", servers: ["beta", "alpha"], why: "Q1 ran cleanly on alpha and beta", source: ["Q1"] },
+      { kind: "wish", text: "Stop retrying merge conflicts before rebasing the branch onto main", why: "Merge retries wasted 15m", source: ["Q1"] },
+      { kind: "memory", leader: hero.id, text: "Keep migrations idempotent", why: "Q1 migration ran twice", source: ["Q1"] },
+      { kind: "skill", leader: hero.id, name: "Fourth item", text: "Must be cut off by 3-change cap.", why: "Extra", source: ["Q1"] },
+      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Fifth item must be cut off", source: ["Q1"] },
     ],
   })
   need(out2.changes.length === 3, `Must take at most 3 changes across all kinds, got ${out2.changes.length}`)
@@ -277,20 +277,20 @@ const hero: Leader = save("leader", {
   const rBad: Routine = save("routine", { id: "r-bad", project: p1.id, kind: "improve", state: "running", at: now - 8 * M })
   const outBad = care.apply(get("project", p1.id)!, rBad, {
     changes: [
-      { kind: "model", tier: "party", model: "unknown/model-99:high", why: "Q1" },
-      { kind: "model", tier: "party", model: altModel, why: "Already set to altModel" },
-      { kind: "model", tier: "bogus", model: otherAllowedModel, why: "Bad tier" },
-      { kind: "servers", rule: "only", servers: ["ghost-server"], why: "Unknown server" },
-      { kind: "servers", rule: "only", servers: ["rented-1"], why: "Rented server" },
-      { kind: "servers", rule: "only", servers: [], why: "Empty only list" },
-      { kind: "servers", rule: "but", servers: ["alpha", "beta"], why: "Excludes every own server" },
-      { kind: "servers", rule: "weird", servers: ["alpha"], why: "Unknown rule" },
-      { kind: "skill", leader: hero.id, name: "Leaky skill", text: "Use sk-live-1234567890abcdef123456", why: "Q1" },
-      { kind: "memory", leader: hero.id, text: "Token is ghp_1234567890abcdef1234", why: "Q1" },
-      { kind: "wish", text: "Use AKIAIOSFODNN7EXAMPLE in fetch", why: "Q1" },
-      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Because password=supersecret123!" },
+      { kind: "model", tier: "party", model: "unknown/model-99:high", why: "Q1", source: ["Q1"] },
+      { kind: "model", tier: "party", model: altModel, why: "Already set to altModel", source: ["Q1"] },
+      { kind: "model", tier: "bogus", model: otherAllowedModel, why: "Bad tier", source: ["Q1"] },
+      { kind: "servers", rule: "only", servers: ["ghost-server"], why: "Unknown server", source: ["Q1"] },
+      { kind: "servers", rule: "only", servers: ["rented-1"], why: "Rented server", source: ["Q1"] },
+      { kind: "servers", rule: "only", servers: [], why: "Empty only list", source: ["Q1"] },
+      { kind: "servers", rule: "but", servers: ["alpha", "beta"], why: "Excludes every own server", source: ["Q1"] },
+      { kind: "servers", rule: "weird", servers: ["alpha"], why: "Unknown rule", source: ["Q1"] },
+      { kind: "skill", leader: hero.id, name: "Leaky skill", text: "Use sk-live-1234567890abcdef123456", why: "Q1", source: ["Q1"] },
+      { kind: "memory", leader: hero.id, text: "Token is ghp_1234567890abcdef1234", why: "Q1", source: ["Q1"] },
+      { kind: "wish", text: "Use AKIAIOSFODNN7EXAMPLE in fetch", why: "Q1", source: ["Q1"] },
+      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Because password=supersecret123!", source: ["Q1"] },
       // One valid change at the end: invalid ones must NOT consume the 3-change budget!
-      { kind: "servers", rule: "but", servers: ["beta"], why: "Q1 had slow runs on beta" },
+      { kind: "servers", rule: "but", servers: ["beta"], why: "Q1 had slow runs on beta", source: ["Q1"] },
     ],
   })
   need(outBad.changes.length === 1 && outBad.changes[0]!.includes("any server except beta"), `Expected only the 1 valid change after dropping invalid/secret ones, got ${JSON.stringify(outBad.changes)}`)
@@ -301,9 +301,9 @@ const hero: Leader = save("leader", {
   const rRef: Routine = save("routine", { id: "r-ref", project: p1.id, kind: "improve", state: "running", at: now - 6 * M })
   const outRef = care.apply(get("project", p1.id)!, rRef, {
     changes: [
-      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Q1 judge slow" },
-      { kind: "servers", rule: "only", servers: ["alpha"], why: "Q1 faster on alpha" },
-      { kind: "wish", text: "Increase server health check timeout during heavy load", why: "Server lost on Q1" },
+      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Q1 judge slow", source: ["Q1"] },
+      { kind: "servers", rule: "only", servers: ["alpha"], why: "Q1 faster on alpha", source: ["Q1"] },
+      { kind: "wish", text: "Increase server health check timeout during heavy load", why: "Server lost on Q1", source: ["Q1"] },
     ],
   })
   need(outRef.changes.length === 3, `Expected 3 suggestions to refuse, got ${outRef.changes.length}`)
@@ -322,10 +322,10 @@ const hero: Leader = save("leader", {
   const rAgain: Routine = save("routine", { id: "r-again", project: p1.id, kind: "improve", state: "running", at: now - 4 * M })
   const outAgain = care.apply(get("project", p1.id)!, rAgain, {
     changes: [
-      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Different reason, same model" },
-      { kind: "servers", rule: "only", servers: ["alpha"], why: "Different reason, same servers" },
-      { kind: "wish", text: "Raise the timeout for server health checks under heavy load", why: "Rephrased refused wish" },
-      { kind: "wish", text: "Parse JSON answers even when agents add prose around the fence", why: "Unreadable answer cause" },
+      { kind: "model", tier: "judge", model: otherAllowedModel, why: "Different reason, same model", source: ["Q1"] },
+      { kind: "servers", rule: "only", servers: ["alpha"], why: "Different reason, same servers", source: ["Q1"] },
+      { kind: "wish", text: "Raise the timeout for server health checks under heavy load", why: "Rephrased refused wish", source: ["Q1"] },
+      { kind: "wish", text: "Parse JSON answers even when agents add prose around the fence", why: "Unreadable answer cause", source: ["Q1"] },
     ],
   })
   need(outAgain.changes.length === 1 && outAgain.changes[0]!.includes("Parse JSON answers"), `Only the genuinely new wish must pass; refused ones must be dropped. Got: ${JSON.stringify(outAgain.changes)}`)
@@ -337,9 +337,9 @@ const hero: Leader = save("leader", {
   const rLive: Routine = save("routine", { id: "r-recheck", project: p1.id, kind: "improve", state: "running", at: now - 3 * M })
   const outLive = care.apply(get("project", p1.id)!, rLive, {
     changes: [
-      { kind: "servers", rule: "only", servers: ["gamma"], why: "Gamma is fast" },
-      { kind: "model", tier: "helper", model: altModel, why: "Helper needs more power" },
-      { kind: "wish", text: "Record git fetch duration on every worktree creation", why: "Slow setup" },
+      { kind: "servers", rule: "only", servers: ["gamma"], why: "Gamma is fast", source: ["Q1"] },
+      { kind: "model", tier: "helper", model: altModel, why: "Helper needs more power", source: ["Q1"] },
+      { kind: "wish", text: "Record git fetch duration on every worktree creation", why: "Slow setup", source: ["Q1"] },
     ],
   })
   need(outLive.changes.length === 3, `Expected 3 suggestions for recheck test, got ${outLive.changes.length}`)
@@ -376,15 +376,16 @@ const hero: Leader = save("leader", {
 
 // 8. Legacy { skills: [...] } answer still accepted, nothing-new gate works, and prompt stays under 30,000 chars.
 {
-  const rLegacy: Routine = save("routine", { id: "r-legacy", project: p1.id, kind: "improve", state: "running", at: now - 2 * M })
+  const legacyAt = Date.now() + 500
+  const rLegacy: Routine = save("routine", { id: "r-legacy", project: p1.id, kind: "improve", state: "running", at: legacyAt })
   const outLegacy = care.apply(get("project", p1.id)!, rLegacy, {
-    skills: [{ leader: hero.id, name: "Legacy skill", text: "Still accepted after restart.", why: "Q1" }],
+    skills: [{ leader: hero.id, name: "Legacy skill", text: "Still accepted after restart.", why: "Q1", source: ["Q1"] }],
   })
   need(outLegacy.changes.length === 1 && get("leader", hero.id)!.skills.some(s => s.name === "Legacy skill"), "Legacy { skills } answer must still be accepted.")
-  save("routine", { ...rLegacy, state: "done", ended: now - 1 * M, ...outLegacy })
+  save("routine", { ...rLegacy, state: "done", ended: legacyAt + 100, ...outLegacy })
 
-  // No new quest ended since rLegacy.at -> nothing() refuses to start an agent.
-  need(care.nothing(p1, "improve") !== undefined, "improve must refuse to start when no quest ended since last run.")
+  // No new quest or other source since rLegacy.at -> nothing() refuses to start an agent.
+  need(care.nothing(p1, "improve") !== undefined, "improve must refuse to start when nothing new happened since last run.")
 
   // Add 80 quests with long titles/reasons to verify prompt stays strictly under 30,000 chars.
   for (let i = 2; i <= 81; i++) {
@@ -413,29 +414,15 @@ const hero: Leader = save("leader", {
   need(bigPrompt.includes("[taken back]"), "Prompt must include taken-back changes.")
 }
 
-// 9. Guest isolation in rooms.ts AND over live WebSocket order `suggestion`.
+// 9. A member sees no suggestion, and cannot answer one over the live connection.
 {
   const guestUser = save("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: now })
-  const room = save("room", { id: "room-1", name: "Hall", owner: "u-owner", members: ["u-owner", guestUser.id], gods: [p1.id], at: now })
+  store.savePeople(p1.id, [guestUser.id], [])
   const guestMe = { id: guestUser.id, owner: false, session: "s-guest" }
-  const s = rooms.scope(guestMe)
-
-  // Workspace chat suggestions are invisible to guests.
-  const wsSuggest = all("message").find(m => m.suggest && !m.room)!
-  need(rooms.guest(s, "message", wsSuggest) === undefined, "Workspace suggestion must be hidden from guest.")
-
-  // Even if a room message carried `suggest`, rooms.guest() strips the field.
-  const forged: Message = {
-    id: "m-room-forged",
-    project: p1.id,
-    room: room.id,
-    from: "god",
-    text: "Hello room",
-    at: now,
-    suggest: wsSuggest.suggest,
-  }
-  const view = rooms.guest(s, "message", forged) as Message | undefined
-  need(!!view && !("suggest" in view), `rooms.guest must strip suggest field, got: ${JSON.stringify(view)}`)
+  const wsSuggest = all("message").find(m => m.suggest)!
+  const seen = view(guestMe, "message", wsSuggest)
+  need(!!seen && !("suggest" in seen), `A member must not get a suggestion for the owner, got: ${JSON.stringify(seen)}`)
+  need(view({ id: "u-stranger", owner: false, session: "s" }, "message", wsSuggest) === undefined, "Somebody who belongs to nothing gets a message.")
 
   // Live server test: guest cannot send `suggestion` order; owner can.
   const liveTmp = mkdtempSync("/tmp/ichor-suggest-live-")
@@ -515,19 +502,17 @@ const hero: Leader = save("leader", {
     const ownerWs = openWs(ownerCookie)
     await ownerWs.until("Owner hello", m => m.docs)
 
-    ownerWs.order("room", { name: "Guest Room", gods: ["p-live"] })
-    const rDoc = await ownerWs.until("Room created", m => m.kind === "room" && m.doc)
-    ownerWs.order("room.invite", { id: rDoc.id })
-    const inv = await ownerWs.until("Invite created", m => m.invite)
+    ownerWs.order("people.add", { project: "p-live", email: "guest@example.com" })
+    await ownerWs.until("Somebody let in", m => m.kind === "project" && m.doc?.id === "p-live" && m.doc?.expected?.length === 1)
 
-    const loginStart = await stay(new URL(inv.url).pathname)
+    const loginStart = await stay("/auth/login")
     const loginCookie = cookieOf(loginStart, "ichor-login")
     asked = new URL(loginStart.headers.get("location") ?? url).searchParams
     const cb = await stay(`/auth/callback?code=1&state=${asked.get("state")}`, { headers: { cookie: loginCookie } })
     const guestCookie = cookieOf(cb, "ichor")
     const guestWs = openWs(guestCookie)
     const guestHello = await guestWs.until("Guest hello", m => m.docs && m)
-    need(!JSON.stringify(guestHello.docs).includes("suggest-r1-1"), "Guest must not receive workspace suggestion.")
+    need(guestHello.docs.message.some((m: Message) => m.id === "suggest-r1-1") && guestHello.docs.message.every((m: Message) => !m.suggest), "A member must see the line, but not the suggestion that only the owner can answer.")
 
     // Guest tries to answer suggestion -> refused!
     guestWs.order("suggestion", { id: "suggest-r1-1", what: "do" })

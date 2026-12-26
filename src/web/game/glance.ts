@@ -4,22 +4,34 @@
  * No React, no fetch, no side effects. Memoized by document references so unchanged inputs
  * return the exact same object references.
  */
+import { overAt } from "../../clock.ts"
+import { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample } from "../../eta.ts"
 import { inferCause } from "../../history.ts"
+export { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample }
 import { levelOf } from "../../level.ts"
+import { noticeOf } from "../../notice.ts"
+import { can } from "../../rights.ts"
+import { caseLookingLine } from "../../slow-words.ts"
 import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
+import type { ActionWhat } from "../../status.ts"
 import type {
   Finding,
   Happened,
   Leader,
+  Message,
   Project,
   Quest,
   QuestState,
+  Routine,
   Run,
   Server,
+  Settings,
   StuckCause,
   Task,
+  User,
   WaitCause,
 } from "../../types.ts"
+import { counts, formatCountLine, type ScopeCounts } from "../counts.ts"
 import type {
   Doing,
   Eta,
@@ -36,9 +48,6 @@ import type {
 const MAX_LINE = 90
 const MAX_TIP = 120
 const ROUNDS_MAX = 6
-const MIN_ETA_QUESTS = 4
-const RANK_DECAY = 0.96
-const LEGACY_WEIGHT = 0.35
 const LEAST_GB = 4
 const LEAST_DISK_GB = 8
 const STALE_MS = 60_000
@@ -66,10 +75,17 @@ export type QuestGlanceCtx = {
 export type GodGlanceCtx = {
   quests: readonly Quest[]
   tasks: readonly Task[]
+  projects?: readonly Project[]
+  messages?: readonly Message[]
+  users?: readonly User[]
   leaders?: readonly Leader[]
   servers?: readonly Server[]
+  routines?: readonly Routine[]
+  settings?: Settings
   now?: number
   guest?: boolean
+  owner?: boolean
+  member?: string
 }
 
 export type LeaderGlanceCtx = {
@@ -83,52 +99,8 @@ export type ServerGlanceCtx = {
   tasks: readonly Task[]
   projects?: readonly Project[]
   leaders?: readonly Leader[]
+  routines?: readonly Routine[]
   now?: number
-}
-
-export type EtaSample = { v: number; w: number }
-
-export type EtaModel = {
-  count: number
-  fullCount: number
-  taskDurs: Float64Array
-  repairDurs: Float64Array
-  roleTables: Record<string, Float64Array>
-  modelMult: Record<string, number>
-  shortBriefMult: number
-  judgeRoundDurs: Float64Array
-  shortCheckDurs: Float64Array
-  fromJudgeDurs: Float64Array
-  liveDurs: Float64Array
-  pExtraSmall: number
-  pExtraMulti: number
-  pExtraByRound: Record<number, number>
-  medianWorkMin?: number
-  /** Ablation flags (default true in production). */
-  useTaskFeatures?: boolean
-  useElapsed?: boolean
-  useRoundHazard?: boolean
-}
-
-export type EtaModelOpts = {
-  /** Reference timestamp for age weighting (defaults to latest delivered quest end). */
-  now?: number
-  /** Per-quest rank decay (default 0.96, gentle recency so one outlier does not hijack P80). */
-  rankDecay?: number
-  /** Exponential half-life in hours for quest age weighting (overrides rankDecay when set). */
-  ageHalfLifeHours?: number
-  /** If set, use only quests delivered within this many hours of `now`. */
-  maxAgeHours?: number
-  /** If true, use only quests delivered on the same UTC calendar day as `now`. */
-  todayOnly?: boolean
-  /** Disable recency weighting (equal weight for all full-event quests). */
-  equalWeights?: boolean
-  /** Enable per-role, model, brief-size, file-count, and difficulty adjustments (default true). */
-  useTaskFeatures?: boolean
-  /** Enable conditional survival for elapsed time in running steps (default true). */
-  useElapsed?: boolean
-  /** Enable extra-round hazard from round number, size, and open findings (default true). */
-  useRoundHazard?: boolean
 }
 
 // --- Plain-language sanitization & programmer-word detection ---
@@ -378,14 +350,6 @@ function shortModel(raw?: string, max = 32): string | undefined {
   return clean.length <= max ? clean : clean.slice(0, max - 1).trimEnd()
 }
 
-function modelBase(raw?: string): string {
-  if (!raw) return ""
-  const slash = raw.lastIndexOf("/")
-  const tail = slash >= 0 ? raw.slice(slash + 1) : raw
-  const colon = tail.lastIndexOf(":")
-  return colon > 0 ? tail.slice(0, colon) : tail
-}
-
 function joinWords(items: string[]): string {
   if (items.length <= 1) return items[0] ?? ""
   if (items.length === 2) return `${items[0]} and ${items[1]}`
@@ -517,7 +481,7 @@ function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnal
     if (!openWait.open) {
       if (e.what === "waits") {
         openWait = { open: true, at: e.at, ...(isWaitCause(e.cause) && { cause: e.cause }) }
-      } else if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck") {
+      } else if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck" || e.what === "large") {
         break
       }
     }
@@ -789,6 +753,12 @@ function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnal
         stuck = true; leaderOn = false; judgeOn = false; activeTasks!.clear(); liveOn = false; prepOn = false; waitCause = null
         pushingOpen = false
         break
+      case "large":
+        closeAllRuns(e.at)
+        asking = false; pushWait = false; stuck = false
+        leaderOn = false; judgeOn = false; activeTasks!.clear(); liveOn = false; prepOn = true; waitCause = null
+        pushingOpen = false; nextJudgeIsShort = false
+        break
       case "delivered":
       case "stopped":
         closeAllRuns(e.at)
@@ -972,591 +942,15 @@ function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnal
   }
 }
 
-// --- ETA model (age-weighted workspace history, task features, elapsed survival, round hazard, RSS P80) ---
-
-function interpPositive(a: number, b: number, frac: number): number {
-  if (frac <= 0) return a
-  if (frac >= 1) return b
-  // Geometric interpolation when the jump is wide (>2x) prevents one huge outlier from inflating P80 linearly.
-  if (a > 0 && b > a * 2) return Math.exp(Math.log(a) + (Math.log(b) - Math.log(a)) * frac)
-  return a + (b - a) * frac
-}
-
-function weightedQuantileSorted(s: readonly EtaSample[], total: number, p: number): number {
-  if (!s.length || total <= 0) return 0
-  if (s.length === 1) return s[0]!.v
-  let cum = 0
-  for (let i = 0; i < s.length; i++) {
-    const prev = cum
-    cum += s[i]!.w
-    const mid = (prev + cum) / 2
-    if (mid / total >= p) {
-      if (i === 0) return s[0]!.v
-      const prevMid = (prev - s[i - 1]!.w / 2) / total
-      const curMid = mid / total
-      const frac = curMid > prevMid ? (p - prevMid) / (curMid - prevMid) : 0
-      return interpPositive(s[i - 1]!.v, s[i]!.v, Math.max(0, Math.min(1, frac)))
-    }
-  }
-  return s[s.length - 1]!.v
-}
-
-function weightedQuantile(items: readonly EtaSample[], p: number): number {
-  if (!items.length) return 0
-  if (items.length === 1) return items[0]!.v
-  const s = [...items].sort((a, b) => a.v - b.v)
-  let total = 0
-  for (let i = 0; i < s.length; i++) total += s[i]!.w
-  return weightedQuantileSorted(s, total, p)
-}
-
-function toQuantileTable(items: readonly EtaSample[], pts = 12): Float64Array {
-  const n = items.length
-  if (!n) return new Float64Array(0)
-  const out = new Float64Array(pts)
-  if (n === 1) { out.fill(items[0]!.v); return out }
-  const s = [...items].sort((a, b) => a.v - b.v)
-  let total = 0
-  for (let i = 0; i < n; i++) total += s[i]!.w
-  if (total <= 0) return out
-  // Single O(N + pts) sweep across sorted samples.
-  let idx = 0
-  let prevCum = 0
-  let cum = s[0]!.w
-  for (let k = 0; k < pts; k++) {
-    const p = (k + 0.5) / pts
-    while (idx + 1 < n && (prevCum + cum) / (2 * total) < p) {
-      idx++
-      prevCum = cum
-      cum += s[idx]!.w
-    }
-    if (idx === 0) {
-      out[k] = s[0]!.v
-    } else {
-      const curMid = (prevCum + cum) / (2 * total)
-      if (curMid < p) {
-        out[k] = s[n - 1]!.v
-      } else {
-        const prevMid = (prevCum - s[idx - 1]!.w / 2) / total
-        const frac = curMid > prevMid ? (p - prevMid) / (curMid - prevMid) : 0
-        out[k] = interpPositive(s[idx - 1]!.v, s[idx]!.v, Math.max(0, Math.min(1, frac)))
-      }
-    }
-  }
-  return out
-}
-
-function tableQuantile(t: Float64Array, p: number): number {
-  const n = t.length
-  if (!n) return 0
-  if (n === 1) return t[0]!
-  const pos = Math.max(0, Math.min(n - 1, p * n - 0.5))
-  const lo = Math.floor(pos)
-  const hi = Math.min(n - 1, Math.ceil(pos))
-  return lo === hi ? t[lo]! : interpPositive(t[lo]!, t[hi]!, pos - lo)
-}
-
-/** Conditional remaining minutes given `elapsed` minutes already spent in a step (`E[T - e | T > e]`). */
-function condRemaining(table: Float64Array, scale: number, elapsed: number, p: number): number {
-  const n = table.length
-  if (!n) return Math.max(1, elapsed * 0.3)
-  if (elapsed <= 0.2) return tableQuantile(table, p) * scale
-  // Collect survival points strictly above elapsed.
-  let first = -1
-  for (let i = 0; i < n; i++) {
-    if (table[i]! * scale > elapsed + 0.5) { first = i; break }
-  }
-  const remCount = first >= 0 ? n - first : 0
-  if (remCount >= 3) {
-    const pos = Math.max(0, Math.min(remCount - 1, p * remCount - 0.5))
-    const lo = first + Math.floor(pos)
-    const hi = first + Math.min(remCount - 1, Math.ceil(pos))
-    const v = lo === hi ? table[lo]! : table[lo]! + (table[hi]! - table[lo]!) * (pos - Math.floor(pos))
-    return Math.max(1, v * scale - elapsed)
-  }
-  // Tail fallback: a step running far longer than usual still needs proportional time.
-  const med = tableQuantile(table, 0.5) * scale
-  const base = Math.max(med * 0.35, elapsed * 0.28)
-  if (p <= 0.25) return Math.max(1, base * 0.5)
-  if (p >= 0.75) return Math.max(med * 0.9, elapsed * 0.65)
-  return base
-}
-
-function beginsWithPosted(q: Quest): boolean {
-  const ev = q.events
-  if (!ev?.length) return false
-  let minAt = ev[0]!.at, what = ev[0]!.what
-  for (let i = 1; i < ev.length; i++) {
-    if (ev[i]!.at < minAt) { minAt = ev[i]!.at; what = ev[i]!.what }
-  }
-  return what === "posted"
-}
-
-const EMPTY_TABLE = new Float64Array(0)
-const DEFAULT_LIVE_TABLE = new Float64Array([0.3])
-const DEFAULT_SHORT_TABLE = new Float64Array([1.5, 2.5, 4.0])
-
-/** Builds a workspace ETA model from delivered quests. Working time only; newer quests count more. */
-export function etaModel(
-  quests: readonly Quest[],
-  tasks: readonly Task[],
-  project?: string,
-  preGrouped?: Map<string, Task[]>,
-  opts: EtaModelOpts = {},
-): EtaModel {
-  let delivered = quests
-    .filter(q => (!project || q.project === project) && q.state === "delivered" && !q.report)
-    .sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at))
-  const refNow = opts.now ?? (delivered.length ? (delivered[delivered.length - 1]!.ended ?? delivered[delivered.length - 1]!.at) : 0)
-  if (opts.todayOnly) {
-    const refDay = Math.floor(refNow / 86_400_000)
-    delivered = delivered.filter(q => Math.floor((q.ended ?? q.at) / 86_400_000) === refDay)
-  } else if (opts.maxAgeHours !== undefined) {
-    const cutoff = refNow - opts.maxAgeHours * 3_600_000
-    delivered = delivered.filter(q => (q.ended ?? q.at) >= cutoff)
-  }
-  const n = delivered.length
-  if (!n) {
-    return {
-      count: 0, fullCount: 0,
-      taskDurs: EMPTY_TABLE, repairDurs: EMPTY_TABLE, roleTables: {}, modelMult: {}, shortBriefMult: 1,
-      judgeRoundDurs: EMPTY_TABLE, shortCheckDurs: EMPTY_TABLE, fromJudgeDurs: EMPTY_TABLE, liveDurs: EMPTY_TABLE,
-      pExtraSmall: 0.4, pExtraMulti: 0.7, pExtraByRound: {},
-      useTaskFeatures: opts.useTaskFeatures ?? true,
-      useElapsed: opts.useElapsed ?? true,
-      useRoundHazard: opts.useRoundHazard ?? true,
-    }
-  }
-
-  let byQuest: Map<string, Task[]>
-  if (preGrouped) {
-    byQuest = preGrouped
-  } else {
-    byQuest = new Map<string, Task[]>()
-    for (let i = 0; i < tasks.length; i++) {
-      const t = tasks[i]!
-      const arr = byQuest.get(t.quest)
-      if (arr) arr.push(t)
-      else byQuest.set(t.quest, [t])
-    }
-  }
-
-  let fullCount = 0
-  const decay = opts.rankDecay ?? RANK_DECAY
-  const taskDurs: EtaSample[] = []
-  const repairDurs: EtaSample[] = []
-  const byRole = new Map<string, EtaSample[]>()
-  const byModel = new Map<string, EtaSample[]>()
-  const shortBriefDurs: EtaSample[] = []
-  const judgeRoundDurs: EtaSample[] = []
-  const shortCheckDurs: EtaSample[] = []
-  const fromJudgeDurs: EtaSample[] = []
-  const liveDurs: EtaSample[] = []
-  const workTotals: EtaSample[] = []
-
-  let smallYes = 0, smallTot = 0, multiYes = 0, multiTot = 0
-  const roundYes = new Map<number, number>()
-  const roundTot = new Map<number, number>()
-
-  for (let i = 0; i < n; i++) {
-    const q = delivered[i]!
-    const qt = byQuest.get(q.id) ?? []
-    const end = q.ended ?? q.at
-    const full = beginsWithPosted(q)
-    if (full) fullCount++
-    const an = getAnalysis(q, qt, end)
-    const recencyW = opts.equalWeights
-      ? 1
-      : opts.ageHalfLifeHours !== undefined
-        ? Math.pow(0.5, Math.max(0, (refNow - end) / 3_600_000) / opts.ageHalfLifeHours)
-        : Math.pow(decay, n - 1 - i)
-    const w = recencyW * (full ? 1 : LEGACY_WEIGHT)
-    if (an.workMinutes > 0.1) workTotals.push({ v: an.workMinutes, w })
-
-    // Per-task working duration (fast single-run path avoids allocating Interval arrays for 95% of tasks).
-    const singleDur = new Map<number, number>()
-    let multiByN: Map<number, Interval[]> | undefined
-    for (let j = 0; j < an.runs.length; j++) {
-      const r = an.runs[j]!
-      if ((r.who === "task" || r.who === "check") && r.n !== undefined && r.ended !== undefined) {
-        const mArr = multiByN?.get(r.n)
-        if (mArr) {
-          mArr.push([r.started, r.ended])
-        } else if (singleDur.has(r.n)) {
-          // Second run for same task number -> promote to interval merge.
-          if (!multiByN) multiByN = new Map()
-          const first = an.runs.find(x => (x.who === "task" || x.who === "check") && x.n === r.n && x.ended !== undefined)!
-          multiByN.set(r.n, [[first.started, first.ended!], [r.started, r.ended]])
-        } else {
-          singleDur.set(r.n, Math.max(0, r.ended - r.started))
-        }
-      }
-    }
-    let origTasks = 0
-    const qTaskObs: { min: number; role: string; model: string; briefLen: number }[] = []
-    for (let j = 0; j < qt.length; j++) {
-      const t = qt[j]!
-      if (t.role !== "repair") origTasks++
-      const mIvs = multiByN?.get(t.n)
-      const ms = mIvs ? unionMs(mergeIntervals(mIvs)) : singleDur.get(t.n)
-      if (!ms) continue
-      const min = ms / 60_000
-      if (min > 0.2) {
-        qTaskObs.push({ min, role: t.role ?? "builder", model: modelBase(t.run?.model ?? t.model), briefLen: t.brief.length })
-      }
-    }
-    const perTaskW = qTaskObs.length ? w / qTaskObs.length : w
-    for (let j = 0; j < qTaskObs.length; j++) {
-      const o = qTaskObs[j]!
-      const sample: EtaSample = { v: o.min, w: perTaskW }
-      if (o.role === "repair") repairDurs.push(sample)
-      else taskDurs.push(sample)
-      const rArr = byRole.get(o.role)
-      if (rArr) rArr.push(sample)
-      else byRole.set(o.role, [sample])
-      if (o.model) {
-        const mArr = byModel.get(o.model)
-        if (mArr) mArr.push(sample)
-        else byModel.set(o.model, [sample])
-      }
-      if (o.briefLen > 0 && o.briefLen < 500) shortBriefDurs.push(sample)
-    }
-
-    // Separate full Judge runs from short checks.
-    const fullJRuns: number[] = []
-    for (let j = 0; j < an.runs.length; j++) {
-      const r = an.runs[j]!
-      if (r.who === "judge" && r.ended !== undefined) {
-        const min = (r.ended - r.started) / 60_000
-        if (min <= 0.1) continue
-        if (r.short) shortCheckDurs.push({ v: min, w })
-        else fullJRuns.push(min)
-      }
-    }
-    for (let j = 0; j < fullJRuns.length; j++) judgeRoundDurs.push({ v: fullJRuns[j]!, w: w / fullJRuns.length })
-
-    if (an.workMinutesAtFirstJudge !== undefined) {
-      fromJudgeDurs.push({ v: Math.max(0.5, an.workMinutes - an.workMinutesAtFirstJudge), w })
-    } else if (fullJRuns.length) {
-      let sum = 0
-      for (let j = 0; j < fullJRuns.length; j++) sum += fullJRuns[j]!
-      fromJudgeDurs.push({ v: sum + (an.stepMs.live ?? 0) / 60_000, w })
-    }
-
-    if (an.workMinutesAtPushing.length) {
-      const pw = w / an.workMinutesAtPushing.length
-      for (let j = 0; j < an.workMinutesAtPushing.length; j++) {
-        liveDurs.push({ v: Math.max(0.2, an.workMinutes - an.workMinutesAtPushing[j]!), w: pw })
-      }
-    } else if (an.stepMs.live !== undefined) {
-      liveDurs.push({ v: an.stepMs.live / 60_000, w })
-    }
-
-    // Round-to-pass hazard by quest size & round number.
-    const isSmall = origTasks <= 1
-    for (let j = 0; j < an.roundOutcomes.length; j++) {
-      const ro = an.roundOutcomes[j]!
-      if (isSmall) { smallTot += w; if (ro.hadAnother) smallYes += w }
-      else { multiTot += w; if (ro.hadAnother) multiYes += w }
-      roundTot.set(ro.round, (roundTot.get(ro.round) ?? 0) + w)
-      if (ro.hadAnother) roundYes.set(ro.round, (roundYes.get(ro.round) ?? 0) + w)
-    }
-  }
-
-  const allTaskTable = taskDurs.length >= 3 ? toQuantileTable(taskDurs, 12) : EMPTY_TABLE
-  const overallMed = allTaskTable.length ? Math.max(1, tableQuantile(allTaskTable, 0.5)) : 15
-
-  const repairTable = repairDurs.length >= 3 ? toQuantileTable(repairDurs, 12) : EMPTY_TABLE
-  const roleTables: Record<string, Float64Array> = {}
-  for (const [role, arr] of byRole) {
-    if (role === "repair") {
-      if (repairTable.length) roleTables.repair = repairTable
-    } else if (role === "builder" && arr.length === taskDurs.length && allTaskTable.length) {
-      roleTables.builder = allTaskTable
-    } else if (arr.length >= 4) {
-      roleTables[role] = toQuantileTable(arr, 12)
-    }
-  }
-  const modelMult: Record<string, number> = {}
-  for (const [mod, arr] of byModel) {
-    if (arr.length >= 5) {
-      const ratio = weightedQuantile(arr, 0.5) / overallMed
-      modelMult[mod] = Math.max(0.65, Math.min(1.5, 0.7 + 0.3 * ratio))
-    }
-  }
-  const shortBriefMult = shortBriefDurs.length >= 4
-    ? Math.max(0.65, Math.min(1.2, 0.6 + 0.4 * (weightedQuantile(shortBriefDurs, 0.5) / overallMed)))
-    : 1
-
-  const pExtraByRound: Record<number, number> = {}
-  for (const [r, tot] of roundTot) {
-    if (tot > 0) pExtraByRound[r] = Math.max(0.15, Math.min(0.85, (roundYes.get(r) ?? 0) / tot))
-  }
-
-  return {
-    count: n,
-    fullCount,
-    taskDurs: allTaskTable,
-    repairDurs: repairTable,
-    roleTables,
-    modelMult,
-    shortBriefMult,
-    judgeRoundDurs: judgeRoundDurs.length >= 3 ? toQuantileTable(judgeRoundDurs, 12) : EMPTY_TABLE,
-    shortCheckDurs: shortCheckDurs.length >= 2 ? toQuantileTable(shortCheckDurs, 8) : EMPTY_TABLE,
-    fromJudgeDurs: fromJudgeDurs.length >= 3 ? toQuantileTable(fromJudgeDurs, 12) : EMPTY_TABLE,
-    liveDurs: liveDurs.length >= 3 ? toQuantileTable(liveDurs, 12) : EMPTY_TABLE,
-    pExtraSmall: smallTot > 0 ? Math.max(0.15, Math.min(0.85, smallYes / smallTot)) : 0.4,
-    pExtraMulti: multiTot > 0 ? Math.max(0.15, Math.min(0.85, multiYes / multiTot)) : 0.7,
-    pExtraByRound,
-    ...(workTotals.length > 0 && { medianWorkMin: weightedQuantile(workTotals, 0.5) }),
-    useTaskFeatures: opts.useTaskFeatures ?? true,
-    useElapsed: opts.useElapsed ?? true,
-    useRoundHazard: opts.useRoundHazard ?? true,
-  }
-}
-
-/**
- * Estimates remaining working minutes until live from workspace history and remaining work.
- * - `mid` is set only on stages where empirical median factor error beats 1.6 (working, short check, going live).
- * - `high` is calibrated as the 8-in-10 "at most" bound.
- * - Returns undefined whenever it would be a guess (too little history, before plan, waiting, or stuck).
- */
 /** The Angel passed it in the first round and nothing came back. The one meaning of "first try" on every page. */
 export const passedFirstTry = (q: Pick<Quest, "round" | "events">) =>
   (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back")
-
-export function estimateEta(
-  q: Quest,
-  qTasks: readonly Task[],
-  model: EtaModel,
-  now: number,
-  slots = 2,
-): Eta | undefined {
-  if (model.fullCount < MIN_ETA_QUESTS) return undefined
-  if (
-    q.state === "delivered" || q.state === "stopped" || q.state === "stuck"
-    || q.state === "paused" || q.state === "asking" || q.state === "push?"
-    || q.state === "posted" || q.state === "planning"
-  ) return undefined
-  if (q.wants) return undefined
-  if (q.state === "working" && !q.anyway && q.behind?.length) return undefined
-
-  const an = getAnalysis(q, qTasks, now)
-  if (an.openWait.open) return undefined
-
-  const useFeatures = model.useTaskFeatures !== false
-  const useElapsed = model.useElapsed !== false
-  const useHazard = model.useRoundHazard !== false
-
-  const liveTable = model.liveDurs.length ? model.liveDurs : DEFAULT_LIVE_TABLE
-  const liveLo = tableQuantile(liveTable, 0.2)
-  const liveMid = tableQuantile(liveTable, 0.5)
-  const liveHi = Math.max(2, tableQuantile(liveTable, 0.85))
-
-  if (q.state === "pushing" || q.state === "going") {
-    const elapsed = useElapsed && q.pushed ? Math.max(0, (now - q.pushed) / 60_000) : 0
-    const low = Math.max(0, Math.floor(liveLo - elapsed))
-    const mid = Math.max(1, Math.round(liveMid - elapsed))
-    const high = Math.max(mid, Math.ceil(liveHi - elapsed), 2)
-    return {
-      low,
-      mid,
-      high,
-      at: now + mid * 60_000,
-      why: `Working time from ${model.count} delivered quests.`,
-    }
-  }
-
-  if (!model.judgeRoundDurs.length || !model.fromJudgeDurs.length) return undefined
-
-  const hard = q.plan?.hard ?? 3
-  const hardMult = useFeatures ? (hard <= 1 ? 0.45 : hard === 2 ? 0.85 : hard === 3 ? 1.0 : hard === 4 ? 1.15 : 1.35) : 1.0
-  const fjMed = tableQuantile(model.fromJudgeDurs, 0.5) * Math.max(0.55, hardMult)
-  const fjHi = tableQuantile(model.fromJudgeDurs, 0.80) * Math.max(0.6, hardMult)
-
-  if (q.state === "judging") {
-    const elapsed = useElapsed && q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / 60_000) : 0
-    if (q.short) {
-      const sTable = model.shortCheckDurs.length ? model.shortCheckDurs : DEFAULT_SHORT_TABLE
-      const low = Math.max(0, Math.floor(condRemaining(sTable, 1, elapsed, 0.2) + liveLo))
-      const mid = Math.max(1, Math.round(condRemaining(sTable, 1, elapsed, 0.5) + liveMid))
-      const high = Math.max(mid + 1, Math.ceil(condRemaining(sTable, 1, elapsed, 0.85) + liveHi))
-      return {
-        low,
-        mid,
-        high,
-        at: now + mid * 60_000,
-        why: `Quick check after other work went live.`,
-      }
-    }
-    // Full Angel rounds cannot beat factor 1.6 for a single point estimate -> give "at most" only.
-    const low = Math.max(0, Math.floor(condRemaining(model.judgeRoundDurs, 1, elapsed, 0.2) + liveLo))
-    const jHi = condRemaining(model.judgeRoundDurs, 1, elapsed, 0.8) + liveHi
-    const high = Math.max(low + 1, Math.ceil(Math.max(jHi, fjHi - elapsed)))
-    return {
-      low,
-      high,
-      at: now + high * 60_000,
-      why: "At most; Angel rounds vary too much for one number.",
-    }
-  }
-
-  // q.state === "working"
-  if (!qTasks.length) return undefined
-  const open: Task[] = []
-  let origTasks = 0
-  for (let i = 0; i < qTasks.length; i++) {
-    const t = qTasks[i]!
-    if (t.role !== "repair") origTasks++
-    if (t.state !== "done") open.push(t)
-  }
-  if (!open.length) {
-    const low = Math.max(0, Math.floor(tableQuantile(model.judgeRoundDurs, 0.2) + liveLo))
-    const high = Math.max(low + 1, Math.ceil(fjHi))
-    return {
-      low,
-      high,
-      at: now + high * 60_000,
-      why: "At most; Angel rounds vary too much for one number.",
-    }
-  }
-  if (!model.taskDurs.length) return undefined
-
-  let allRepair = true
-  for (let i = 0; i < open.length; i++) if (open[i]!.role !== "repair") { allRepair = false; break }
-  const isRepairStage = q.round > 1 || allRepair
-
-  const taskEstimate = (t: Task): { lo: number; mid: number; hi: number } => {
-    if (useElapsed && t.state === "running" && t.check && !t.check.ended) {
-      const el = Math.max(0, (now - t.check.started) / 60_000)
-      return { lo: Math.max(0.5, 1.5 - el), mid: Math.max(1, 3.5 - el), hi: Math.max(2, 6 - el) }
-    }
-    const role = t.role ?? "builder"
-    const baseTable = useFeatures ? (model.roleTables[role] ?? model.taskDurs) : model.taskDurs
-    let mult = hardMult
-    if (useFeatures) {
-      const fN = t.files?.length ?? 0
-      if (fN > 0) mult *= Math.max(0.7, Math.min(1.45, Math.sqrt(fN / 6)))
-      if (t.brief.length > 0 && t.brief.length < 500) mult *= model.shortBriefMult
-      const mb = modelBase(t.run?.model ?? t.model)
-      if (mb && model.modelMult[mb] !== undefined) mult *= model.modelMult[mb]!
-      if (role === "scout" && !model.roleTables.scout) mult *= 0.65
-      mult = Math.max(0.4, Math.min(1.9, mult))
-    }
-
-    if (useElapsed && t.state === "running" && t.run && !t.run.ended) {
-      const el = Math.max(0, (now - t.run.started) / 60_000)
-      return {
-        lo: condRemaining(baseTable, mult, el, 0.2),
-        mid: condRemaining(baseTable, mult, el, 0.5),
-        hi: condRemaining(baseTable, mult, el, 0.8),
-      }
-    }
-    return {
-      lo: tableQuantile(baseTable, 0.2) * mult,
-      mid: tableQuantile(baseTable, 0.5) * mult,
-      hi: tableQuantile(baseTable, 0.8) * mult,
-    }
-  }
-
-  const openByN = new Map<number, Task>()
-  const estByN = new Map<number, { lo: number; mid: number; hi: number }>()
-  for (let i = 0; i < open.length; i++) {
-    const t = open[i]!
-    openByN.set(t.n, t)
-    estByN.set(t.n, taskEstimate(t))
-  }
-
-  const critPath = (field: "lo" | "mid" | "hi"): number => {
-    const memo = new Map<number, number>()
-    const visiting = new Set<number>()
-    const go = (t: Task): number => {
-      const c = memo.get(t.n)
-      if (c !== undefined) return c
-      const self = estByN.get(t.n)![field]
-      if (visiting.has(t.n)) return self
-      visiting.add(t.n)
-      let mx = 0
-      for (let i = 0; i < t.after.length; i++) {
-        const p = openByN.get(t.after[i]!)
-        if (p) { const d = go(p); if (d > mx) mx = d }
-      }
-      visiting.delete(t.n)
-      const v = self + mx
-      memo.set(t.n, v)
-      return v
-    }
-    let maxP = 0
-    let sumAll = 0
-    for (let i = 0; i < open.length; i++) {
-      const t = open[i]!
-      const d = go(t)
-      if (d > maxP) maxP = d
-      sumAll += estByN.get(t.n)![field]
-    }
-    return Math.max(maxP, sumAll / Math.max(1, slots))
-  }
-
-  const bLo = critPath("lo")
-  const bMid = critPath("mid")
-  const bHi = critPath("hi")
-
-  const jScale = hard <= 1 ? 0.6 : 1
-  const jLo = tableQuantile(model.judgeRoundDurs, 0.2) * jScale
-  const jMid = tableQuantile(model.judgeRoundDurs, 0.5) * jScale
-  const low = Math.max(0, Math.floor(bLo + jLo + liveLo))
-
-  // RSS combination for calibrated 8-in-10 `high` ("at most").
-  const dB = Math.max(0, bHi - bMid)
-  const dJ = Math.max(0, fjHi - fjMed)
-  const high = Math.max(low + 1, Math.ceil(bMid + fjMed + Math.sqrt(dB * dB + dJ * dJ)))
-
-  if (isRepairStage) {
-    // Repair rounds cannot beat factor 1.6 -> omit mid, give "at most" only.
-    return {
-      low,
-      high,
-      at: now + high * 60_000,
-      why: "At most; repair rounds vary too much for one number.",
-    }
-  }
-
-  // Combine empirical build DAG + post-Judge median, scaled gently by round/size/finding hazard.
-  let postMid = fjMed
-  if (useHazard) {
-    const baseP = origTasks <= 1 ? model.pExtraSmall : model.pExtraMulti
-    const roundP = model.pExtraByRound[q.round]
-    let pExtra = roundP !== undefined ? 0.65 * baseP + 0.35 * roundP : baseP
-    if (useFeatures && hard <= 1) pExtra *= 0.5
-    let openMust = 0
-    if (q.findings?.length) {
-      for (let i = 0; i < q.findings.length; i++) {
-        const f = q.findings[i]!
-        if (f.open && f.weight === "must") openMust++
-      }
-    }
-    if (openMust >= 4) pExtra = Math.min(0.85, pExtra + 0.15)
-    pExtra = Math.max(0.15, Math.min(0.85, pExtra))
-    const avgP = Math.max(0.2, 0.5 * (model.pExtraSmall + model.pExtraMulti))
-    const hazMult = Math.max(0.75, Math.min(1.25, 0.75 + 0.25 * (pExtra / avgP)))
-    postMid = fjMed * hazMult
-  }
-  const rawMid = bMid + postMid
-  const mid = Math.min(high, Math.max(low, Math.max(1, Math.round(rawMid))))
-  return {
-    low,
-    mid,
-    high,
-    at: now + mid * 60_000,
-    why: `Working time from ${model.count} delivered quests.`,
-  }
-}
 
 // --- Quest text builders (plain human words, <= 90 chars per line) ---
 
 const isJoinTask = (t: Task, q: Quest): boolean => {
   if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
-  if (t.role !== "repair" || /repair what the (?:judge|short check) found/i.test(t.title)) return false
+  if (t.role !== "repair" || /repair what the (?:judge|angel|short check) found/i.test(t.title)) return false
   if (t.state === "done") return false
   const evs = q.events ?? []
   for (let i = evs.length - 1; i >= 0; i--) {
@@ -1634,6 +1028,7 @@ function behindWhySentence(
     if (blocker) {
       if (blocker.state === "stuck") return `${lead} quest ${n}, which is stuck.`
       if (needsYou(blocker)) return `${lead} quest ${n}, which needs you.`
+      if (blocker.may && (blocker.state === "asking" || blocker.state === "push?")) return `${lead} quest ${n}, which waits for the owner.`
       if (blocker.state === "paused") return `${lead} quest ${n}, which is paused.`
       if (model) {
         const bTasks = tasksByQuest?.get(blocker.id) ?? []
@@ -1696,6 +1091,13 @@ function campaignWaitingWhy(
   return `Next in ${name}.`
 }
 
+const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
+
+function questionLine(raw: string): string {
+  const s = oneLine(raw)
+  return s.length <= 160 ? s : `${s.slice(0, 159).trimEnd()}…`
+}
+
 function buildWhy(
   q: Quest,
   an: QuestAnalysis,
@@ -1710,6 +1112,14 @@ function buildWhy(
   },
 ): string | undefined {
   if (opts.guest || opts.archived) return undefined
+  // What a member may not do waits for the owner.
+  if (q.may && !needsYou(q)) {
+    if (q.state === "asking") return "The plan waits for the owner."
+    if (q.state === "push?") return "It passed. The owner puts it live."
+    if (q.wants?.models.some(m => m.until === undefined)) return "The owner picks another model."
+    if (an.openWait.open && an.openWait.cause === "owner") return "It waits for the owner."
+    if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") return "It waits for the owner."
+  }
 
   if (q.wants && q.state !== "delivered" && q.state !== "stopped") {
     const age = fmtWaitAge(an.openWait.at, now)
@@ -1736,10 +1146,17 @@ function buildWhy(
       }
       return "Waits a moment, then goes on by itself."
     }
-    if (q.help?.state === "asked" && q.help.question) {
-      return fitCompleteSentence(q.help.question, MAX_LINE, true, true) || STUCK_WHY[inferStuckCause(q)]
+    const stuckCause = inferStuckCause(q)
+    const fallbackStuck = q.small && stuckCause === "plans" ? STUCK_WHY.error : STUCK_WHY[stuckCause]
+    if (!q.may && q.help?.state === "asked" && q.help.question) {
+      return questionLine(q.help.question) || fallbackStuck
     }
-    return STUCK_WHY[inferStuckCause(q)]
+    return fallbackStuck
+  }
+
+  if (CASE_STATES.has(q.state) && q.help?.case) {
+    if (q.help.state === "looking") return caseLookingLine(q.help.case)
+    if (q.help.state === "asked" && q.help.question) return questionLine(q.help.question)
   }
 
   const campName = campaignNameOf(q)
@@ -1786,6 +1203,10 @@ function buildWhy(
     return age ? `Passed ${age} ago; goes live when you approve.` : undefined
   }
 
+  if (!q.small && q.large && q.state === "planning") {
+    return "This was not small after all, so a Leader is planning it."
+  }
+
   // Explain long times from real rounds, joins, replans, retries, or lost runs.
   const clauses: string[] = []
   if (an.judgeBacks > 0) clauses.push(`The Angel found something ${timesWord(an.judgeBacks)}`)
@@ -1817,12 +1238,16 @@ function buildStateLabel(
 ): { state: string; tone: Tone } {
   if (opts.archived) {
     if (q.state === "delivered") return { state: opts.live ? "Live" : "Delivered", tone: "done" }
-    if (q.state === "stopped") return { state: "Stopped", tone: "calm" }
+    if (q.state === "stopped") return { state: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     return { state: "Archived", tone: "calm" }
   }
   if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
     // With every model at its limit there is nothing to choose: it goes on by itself.
-    return q.wants.models.some(m => m.until === undefined) ? { state: "Choose model", tone: "you" } : { state: "Waiting", tone: "wait" }
+    return needsYou(q) ? { state: "Choose model", tone: "you" } : { state: "Waiting", tone: "wait" }
+  }
+  if (!opts.guest && CASE_STATES.has(q.state) && q.help?.case) {
+    if (q.help.state === "looking") return { state: "Looking", tone: "run" }
+    if (q.help.state === "asked") return needsYou(q) ? { state: "Needs you", tone: "you" } : { state: "Waiting", tone: "wait" }
   }
   switch (q.state) {
     case "posted":
@@ -1832,7 +1257,7 @@ function buildStateLabel(
         ? { state: "Waiting", tone: "wait" }
         : { state: "Planning", tone: "run" }
     case "asking":
-      return { state: "Plan ready", tone: "you" }
+      return { state: "Plan ready", tone: needsYou(q) ? "you" : "wait" }
     case "working": {
       if (!opts.guest && !q.anyway && q.behind?.length) return { state: "Waiting", tone: "wait" }
       const running: Task[] = []
@@ -1854,7 +1279,7 @@ function buildStateLabel(
       if (!opts.guest && q.short) return { state: "Quick check", tone: "run" }
       return { state: q.round > 1 ? `Angel, round ${q.round}` : "Angel", tone: "run" }
     case "push?":
-      return { state: "Ready for live", tone: "you" }
+      return { state: "Ready for live", tone: needsYou(q) ? "you" : "wait" }
     case "pushing":
       if (!opts.guest && an.openWait.open) return { state: "Waiting", tone: "wait" }
       return { state: "Going live", tone: "run" }
@@ -1863,7 +1288,7 @@ function buildStateLabel(
     case "delivered":
       return { state: "Live", tone: "done" }
     case "stopped":
-      return { state: "Stopped", tone: "calm" }
+      return { state: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck":
       if (!opts.guest && q.help?.state === "looking") return { state: "Looking", tone: "run" }
       if (!opts.guest && q.help?.state === "waiting") return { state: "Waiting", tone: "wait" }
@@ -1886,7 +1311,7 @@ function buildDoing(
   }
 
   const out: Doing[] = []
-  const meta = (r?: Run) => opts.guest || !r ? {} : { ...(shortModel(r.model) && { model: shortModel(r.model) }), server: r.server }
+  const meta = (r?: Run) => opts.guest || !r ? {} : { ...(shortModel(r.model) && { model: shortModel(r.model) }), server: r.server, ...((r.from || r.here) && { here: `${r.from ? `Moved here from ${r.from}. ` : ""}${r.here ?? ""}`.trim() }) }
   const leaderName = leader?.name || "The Leader"
 
   if (q.state === "planning") {
@@ -1969,7 +1394,7 @@ function buildDoing(
           who: "Ichor",
           kind: "ichor",
           does: t.checked
-            ? `Joining finished part: ${fitLabel(t.title, MAX_LINE - 23) || `Part ${t.n}`}`
+            ? `Putting in finished part: ${fitLabel(t.title, MAX_LINE - 26) || `Part ${t.n}`}`
             : `Preparing check for: ${fitLabel(t.title, MAX_LINE - 21) || `Part ${t.n}`}`,
           since: t.run?.ended ?? an.lastEvent?.at ?? q.at,
         })
@@ -1977,7 +1402,7 @@ function buildDoing(
     }
 
     if (!out.length && q.state === "working" && !an.openWait.open && !(!q.anyway && q.behind?.length)) {
-      if (an.lastEvent?.what === "step" && an.lastEvent.step === "join") {
+      if (an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined) {
         out.push({
           key: `join-${q.id}`,
           who: leader ? leaderName : "Ichor",
@@ -1985,6 +1410,14 @@ function buildDoing(
           kind: leader ? "leader" : "ichor",
           does: `${leader ? leaderName : "Ichor"} joins it with what went live meanwhile`,
           since: an.lastEvent.at,
+        })
+      } else if (qTasks.some(t => t.role === "repair" && t.state === "waiting" && isJoinTask(t, q))) {
+        out.push({
+          key: `join-${q.id}`,
+          who: "Ichor",
+          kind: "ichor",
+          does: "Preparing to join it with what went live meanwhile",
+          since: an.lastEvent?.at ?? q.at,
         })
       } else if (qTasks.length > 0 && qTasks.every(t => t.state === "done")) {
         out.push({
@@ -2015,13 +1448,21 @@ function buildDoing(
           key: `judge-${q.judge.thread || q.id}`,
           who: "Angel",
           kind: "judge",
-          does: q.round > 1 ? `The Angel tries everything, round ${q.round}` : "The Angel tries everything",
+          does: q.small
+            ? "The Angel is looking at this small change"
+            : q.round > 1
+              ? `The Angel tries everything, round ${q.round}`
+              : "The Angel tries everything",
           since: q.judge.started,
           ...meta(q.judge),
         })
       }
     } else if (!an.openWait.open) {
-      const joining = an.lastEvent?.what === "step" && an.lastEvent.step === "join"
+      const joining = an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined
+      if (an.lastEvent?.what === "step" && an.lastEvent.step === "test") {
+        out.push({ key: `test-${q.id}`, who: "Ichor", kind: "ichor", does: "All parts together: compiled and tested once", since: an.lastEvent.at })
+        return out
+      }
       out.push({
         key: `prep-judge-${q.id}`,
         who: joining && leader ? leaderName : "Ichor",
@@ -2085,6 +1526,13 @@ function buildLeft(
   const eff: QuestState = q.state === "paused" ? (q.before ?? "working") : q.state
 
   if (eff === "posted" || eff === "planning") {
+    if (q.small) {
+      return [
+        { key: "step-build", text: "Make this small change", state: "now" },
+        { key: "step-judge", text: "The Angel looks at it once", state: "next" },
+        { key: "step-live", text: liveLabel, state: "next" },
+      ]
+    }
     return [
       { key: "step-plan", text: "Write the plan", state: eff === "planning" ? "now" : "next" },
       { key: "step-build", text: "Build the planned parts", state: "next" },
@@ -2110,7 +1558,11 @@ function buildLeft(
     } else {
       out.push({
         key: "step-judge",
-        text: q.round > 1 ? `The Angel tries everything, round ${q.round}` : "The Angel tries everything",
+        text: q.small
+          ? "The Angel looks at this small change"
+          : q.round > 1
+            ? `The Angel tries everything, round ${q.round}`
+            : "The Angel tries everything",
         state: "now",
       })
     }
@@ -2119,7 +1571,7 @@ function buildLeft(
   }
 
   const tail: Line[] = [
-    { key: "step-judge", text: "The Angel tries everything", state: "next" },
+    { key: "step-judge", text: q.small ? "The Angel looks at it once" : "The Angel tries everything", state: "next" },
     { key: "step-live", text: liveLabel, state: "next" },
   ]
   const head: Line[] = []
@@ -2305,7 +1757,11 @@ function buildDone(q: Quest, qTasks: readonly Task[], an: QuestAnalysis): Line[]
   return out
 }
 
-function buildYou(
+function buildYou(q: Quest, opts: { live?: boolean; archived?: boolean; guest?: boolean }): { text: string; moves: Move[] } | undefined {
+  const you = allYou(q, opts)
+  return you && { ...you, moves: you.moves.filter(m => can(q, (m.id.startsWith("model:") ? "model" : m.id) as ActionWhat)) }
+}
+function allYou(
   q: Quest,
   opts: { live?: boolean; archived?: boolean; guest?: boolean },
 ): { text: string; moves: Move[] } | undefined {
@@ -2332,6 +1788,16 @@ function buildYou(
   }
 
   if (q.state === "asking") {
+    if (q.small) {
+      return {
+        text: "This small change is ready. Start building.",
+        moves: [
+          { id: "go", say: "Start", tip: "Approve and begin building.", main: true },
+          { id: "change", say: "Change", tip: "Ask to revise this change." },
+          { id: "stop", say: "Stop", tip: "Cancel this quest without building it.", asksFirst: true },
+        ],
+      }
+    }
     return {
       text: "The plan is ready. Read it and start building.",
       moves: [
@@ -2344,7 +1810,7 @@ function buildYou(
 
   if (q.state === "push?") {
     return {
-      text: "The Angel passed it. Check the proof and put it live.",
+      text: noticeOf(q).line,
       moves: [
         { id: "push", say: "Go live", tip: "Put the finished work live.", main: true },
         { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
@@ -2353,8 +1819,8 @@ function buildYou(
   }
 
   if (q.state === "stuck") {
-    const text = q.help?.state === "asked" && q.help.question
-      ? (fitCompleteSentence(q.help.question, MAX_LINE, true, true) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
+    const text = !q.may && q.help?.state === "asked" && q.help.question
+      ? (questionLine(q.help.question) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
       : `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`
     return {
       text,
@@ -2365,6 +1831,16 @@ function buildYou(
     }
   }
 
+  if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
+    const text = q.help.question ? questionLine(q.help.question) : "The God has a question for you."
+    return {
+      text,
+      moves: [
+        { id: "say", say: "Answer", tip: "Answer the God's question for this quest.", main: true },
+        { id: "stop", say: "Stop", tip: "Stop this quest.", asksFirst: true },
+      ],
+    }
+  }
   if ((q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length && (q.behindStopped ?? []).some(n => q.behind!.includes(n))) {
     const stopped = [...new Set(q.behindStopped!)].filter(n => q.behind!.includes(n))
     const text = stopped.length === 1
@@ -2456,8 +1932,8 @@ function buildQuestStats(
     name: "Parts",
     value: `${doneCount}/${qTasks.length}`,
     tip: qTasks.length
-      ? `${doneCount} of ${qTasks.length} planned parts are finished.`
-      : "No parts planned yet.",
+      ? `${doneCount} of ${qTasks.length} ${q.small ? "parts" : "planned parts"} are finished.`
+      : q.small ? "No builder work yet." : "No parts planned yet.",
     ...(qTasks.length > 0 && doneCount === qTasks.length && { tone: "done" }),
   })
 
@@ -2785,12 +2261,23 @@ export function questGlance(q: Quest, ctx: QuestGlanceCtx): QuestGlance {
 
 // --- GodGlance ---
 
+const EMPTY_MESSAGES: readonly Message[] = []
+const EMPTY_USERS: readonly User[] = []
+const EMPTY_ROUTINES: readonly Routine[] = []
+
 type GodCacheEntry = {
   quests: readonly Quest[]
   tasks: readonly Task[]
+  projects: readonly Project[] | undefined
+  messages: readonly Message[]
+  users: readonly User[]
   leaders: readonly Leader[]
   servers: readonly Server[]
+  routines: readonly Routine[]
+  settings: Settings | undefined
   guest: boolean
+  owner: boolean
+  member: string | undefined
   bucket: number
   value: GodGlance
 }
@@ -2798,26 +2285,13 @@ const godCache = new WeakMap<Project, GodCacheEntry>()
 
 function buildGodLine(
   project: Project,
-  youCount: number,
-  runCount: number,
-  waitCount: number,
+  scope: ScopeCounts,
   deliveredCount: number,
   guest: boolean,
 ): string {
   if (project.archived) return "This workspace is archived."
-  const parts: string[] = []
-  if (runCount > 0) parts.push(`${plural(runCount, "quest")} ${runCount === 1 ? "is" : "are"} running`)
-  if (youCount > 0) {
-    const label = guest
-      ? `${youCount} ${youCount === 1 ? "waits" : "wait"} for the owner`
-      : `${youCount} ${youCount === 1 ? "needs" : "need"} you`
-    parts.push(label)
-  }
-  if (waitCount > 0) parts.push(`${waitCount} ${waitCount === 1 ? "is" : "are"} waiting`)
-  if (parts.length) {
-    const raw = `${parts.join(", ")}.`
-    return raw[0]!.toUpperCase() + raw.slice(1)
-  }
+  const summary = formatCountLine(scope, { guest })
+  if (summary) return summary
   if (deliveredCount > 0) return `All quiet. ${plural(deliveredCount, "quest")} delivered.`
   return "All quiet. No quests yet."
 }
@@ -2826,22 +2300,51 @@ function buildGodLine(
 export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const now = ctx.now ?? Date.now()
   const guest = !!ctx.guest
+  const owner = ctx.owner !== false
+  const member = !guest && !owner ? ctx.member : undefined
   const leaders = ctx.leaders ?? []
   const servers = ctx.servers ?? []
+  const messages = ctx.messages ?? EMPTY_MESSAGES
+  const users = ctx.users ?? EMPTY_USERS
+  const routines = ctx.routines ?? EMPTY_ROUTINES
+  const settings = ctx.settings
   const bucket = Math.floor(now / TIME_BUCKET_MS)
 
   const hit = godCache.get(project)
   if (
     hit
     && hit.guest === guest
+    && hit.owner === owner
+    && hit.member === member
     && hit.bucket === bucket
+    && hit.settings === settings
+    && (hit.projects === ctx.projects || (!!hit.projects && !!ctx.projects && sameArray(hit.projects, ctx.projects)))
     && sameArray(hit.quests, ctx.quests)
     && sameArray(hit.tasks, ctx.tasks)
+    && sameArray(hit.messages, messages)
+    && sameArray(hit.users, users)
     && sameArray(hit.leaders, leaders)
     && sameArray(hit.servers, servers)
+    && sameArray(hit.routines, routines)
   ) {
     return hit.value
   }
+
+  const allCounts = counts({
+    projects: ctx.projects ?? [project],
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    messages,
+    users,
+    leaders,
+    routines,
+    settings,
+    guest,
+    owner,
+    ...(member ? { member } : {}),
+    now,
+  })
+  const scope = allCounts.forProject(project.id)
 
   const pQuests: Quest[] = []
   const questByN = new Map<number, Quest>()
@@ -2874,14 +2377,13 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const model = getCachedEtaModel(pQuests, ctx.tasks, project.id, tasksByQuest, now)
   const slots = countSlots(servers)
 
-  pQuests.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+  pQuests.sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   const you: QuestGlance[] = []
   const running: QuestGlance[] = []
   const waiting: QuestGlance[] = []
   const lately: QuestGlance[] = []
 
-  let activeAgents = project.god && !project.god.ended ? 1 : 0
   let deliveredCount = 0
 
   for (let i = 0; i < pQuests.length; i++) {
@@ -2889,26 +2391,31 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const leader = q.hero ? leaderById.get(q.hero) : undefined
     const g = questGlanceInternal(q, qTasks, project, leader, questByN, tasksByQuest, model, slots, now, guest)
-    for (let j = 0; j < g.now.length; j++) if (g.now[j]!.kind !== "ichor") activeAgents++
+    const group = allCounts.questGroup.get(q.id)
 
-    if (q.state === "delivered" || q.state === "stopped") {
+    if (q.state === "delivered" || q.state === "stopped" || group === "done") {
       if (q.state === "delivered") deliveredCount++
       lately.push(g)
-    } else if (g.you || (guest && (q.state === "asking" || q.state === "push?" || q.state === "stuck"))) {
+    } else if (group === "you") {
       you.push(g)
-    } else if (g.tone === "run") {
+    } else if (group === "run") {
       running.push(g)
     } else {
       waiting.push(g)
     }
   }
 
+  const youCount = guest ? scope.forOwner : scope.needsYou
+  const runCount = scope.running
+  const waitCount = scope.waiting
+  const activeAgents = scope.agentsCount
+
   let tone: Tone
   if (project.archived) tone = "calm"
   else if (you.some(g => g.tone === "bad")) tone = "bad"
-  else if (you.length > 0) tone = "you"
-  else if (running.length > 0) tone = "run"
-  else if (waiting.length > 0) tone = "wait"
+  else if (youCount > 0) tone = "you"
+  else if (runCount > 0) tone = "run"
+  else if (waitCount > 0) tone = "wait"
   else if (deliveredCount > 0) tone = "done"
   else tone = "calm"
 
@@ -2919,15 +2426,17 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
       name: "Open",
       value: String(openTotal),
       tip: `${plural(openTotal, "open quest")} in ${project.name}.`,
-      ...(openTotal > 0 && { tone: you.length ? "you" : "run" }),
+      ...(openTotal > 0 && { tone: youCount ? "you" : runCount ? "run" : "wait" }),
     },
-    {
-      key: "agents",
-      name: "Agents",
-      value: String(activeAgents),
-      tip: `${plural(activeAgents, "agent")} working in ${project.name} right now.`,
-      ...(activeAgents > 0 && { tone: "run" }),
-    },
+    ...(!guest
+      ? [{
+          key: "agents",
+          name: "Agents",
+          value: String(activeAgents),
+          tip: `${plural(activeAgents, "agent")} working in ${project.name} right now.`,
+          ...(activeAgents > 0 && { tone: "run" as Tone }),
+        }]
+      : []),
     {
       key: "delivered",
       name: "Delivered",
@@ -2969,7 +2478,7 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     id: project.id,
     name: project.name,
     tone,
-    line: buildGodLine(project, you.length, running.length, waiting.length, deliveredCount, guest),
+    line: buildGodLine(project, scope, deliveredCount, guest),
     you,
     running,
     waiting,
@@ -2977,7 +2486,22 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
     stats,
   }
 
-  godCache.set(project, { quests: ctx.quests, tasks: ctx.tasks, leaders, servers, guest, bucket, value })
+  godCache.set(project, {
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    projects: ctx.projects,
+    messages,
+    users,
+    leaders,
+    servers,
+    routines,
+    settings,
+    guest,
+    owner,
+    member,
+    bucket,
+    value,
+  })
   return value
 }
 
@@ -3007,7 +2531,7 @@ export function leaderGlance(leader: Leader, ctx: LeaderGlanceCtx): LeaderGlance
       else if (!active) active = q
     }
   }
-  finished.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+  finished.sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   let tone: Tone
   let state: string
@@ -3115,18 +2639,18 @@ type ServerCacheEntry = {
   tasks: readonly Task[]
   projects: readonly Project[]
   leaders: readonly Leader[]
+  routines: readonly Routine[]
   bucket: number
   value: ServerGlance
 }
 const serverCache = new WeakMap<Server, ServerCacheEntry>()
-
-const OVER_STATES: readonly QuestState[] = ["delivered", "stopped", "stuck", "paused", "going"]
 
 /** Projects one Server into a ServerGlance (what runs now, what finished recently, load numbers). */
 export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance {
   const now = ctx.now ?? Date.now()
   const projects = ctx.projects ?? []
   const leaders = ctx.leaders ?? []
+  const routines = ctx.routines ?? EMPTY_ROUTINES
   const bucket = Math.floor(now / TIME_BUCKET_MS)
 
   const hit = serverCache.get(server)
@@ -3137,149 +2661,88 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     && sameArray(hit.tasks, ctx.tasks)
     && sameArray(hit.projects, projects)
     && sameArray(hit.leaders, leaders)
+    && sameArray(hit.routines, routines)
   ) {
     return hit.value
   }
 
-  const questById = new Map<string, Quest>()
-  for (let i = 0; i < ctx.quests.length; i++) questById.set(ctx.quests[i]!.id, ctx.quests[i]!)
+  const allCounts = counts({
+    projects,
+    quests: ctx.quests,
+    tasks: ctx.tasks,
+    leaders,
+    routines,
+    guest: false,
+    now,
+  })
+  const running: Doing[] = allCounts.all.agents.filter(a => a.server === server.id)
+
   const leaderById = new Map<string, Leader>()
   for (let i = 0; i < leaders.length; i++) leaderById.set(leaders[i]!.id, leaders[i]!)
 
-  const running: Doing[] = []
   const finishedRuns: { at: number; line: Line }[] = []
-
-  for (let i = 0; i < projects.length; i++) {
-    const p = projects[i]!
-    if (p.god && !p.god.ended && p.god.server === server.id) {
-      running.push({
-        key: `god-${p.id}`,
-        who: p.name,
-        kind: "ichor",
-        does: `${p.name}'s God is answering`,
-        since: p.god.started,
-        ...(shortModel(p.god.model) && { model: shortModel(p.god.model) }),
-        server: server.id,
-      })
-    }
-  }
 
   for (let i = 0; i < ctx.quests.length; i++) {
     const q = ctx.quests[i]!
-    const open = !OVER_STATES.includes(q.state)
     const leader = q.hero ? leaderById.get(q.hero) : undefined
     const lName = leader?.name || "Leader"
-    if (q.leader && q.leader.server === server.id) {
-      if (open && !q.leader.ended) {
-        running.push({
-          key: `plan-${q.id}`,
-          who: lName,
-          ...(leader && { sigil: leader.avatar }),
-          kind: "leader",
-          does: `${lName} plans Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 14)) || `Quest ${q.n}`}`,
-          since: q.leader.started,
-          ...(shortModel(q.leader.model) && { model: shortModel(q.leader.model) }),
-          server: server.id,
-        })
-      } else if (q.leader.ended) {
-        finishedRuns.push({
-          at: q.leader.ended,
-          line: {
-            key: `did-plan-${q.id}`,
-            text: `${lName} planned Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 17)) || `Quest ${q.n}`}.`,
-            state: "done",
-            ms: Math.max(0, q.leader.ended - q.leader.started),
-          },
-        })
-      }
+    if (q.leader && q.leader.server === server.id && q.leader.ended) {
+      finishedRuns.push({
+        at: q.leader.ended,
+        line: {
+          key: `did-plan-${q.id}`,
+          text: `${lName} planned Q${q.n}: ${fitLabel(q.title, Math.max(16, MAX_LINE - lName.length - 17)) || `Quest ${q.n}`}.`,
+          state: "done",
+          ms: Math.max(0, q.leader.ended - q.leader.started),
+        },
+      })
     }
-    if (q.judge && q.judge.server === server.id) {
-      if (open && !q.judge.ended) {
-        running.push({
-          key: `judge-${q.id}`,
-          who: q.short ? "Checker" : "Angel",
-          kind: q.short ? "checker" : "judge",
-          does: q.short
-            ? `Quick check on Quest ${q.n}`
-            : q.round > 1 ? `The Angel tries Quest ${q.n}, round ${q.round}` : `The Angel tries Quest ${q.n}`,
-          since: q.judge.started,
-          ...(shortModel(q.judge.model) && { model: shortModel(q.judge.model) }),
-          server: server.id,
-        })
-      } else if (q.judge.ended) {
-        finishedRuns.push({
-          at: q.judge.ended,
-          line: {
-            key: `did-judge-${q.id}`,
-            text: `Angel checked Q${q.n}: ${fitLabel(q.title, MAX_LINE - 19) || `Quest ${q.n}`}.`,
-            state: "done",
-            ms: Math.max(0, q.judge.ended - q.judge.started),
-          },
-        })
-      }
+    if (q.judge && q.judge.server === server.id && q.judge.ended) {
+      finishedRuns.push({
+        at: q.judge.ended,
+        line: {
+          key: `did-judge-${q.id}`,
+          text: `Angel checked Q${q.n}: ${fitLabel(q.title, MAX_LINE - 19) || `Quest ${q.n}`}.`,
+          state: "done",
+          ms: Math.max(0, q.judge.ended - q.judge.started),
+        },
+      })
     }
   }
 
   for (let i = 0; i < ctx.tasks.length; i++) {
     const t = ctx.tasks[i]!
-    const q = questById.get(t.quest)
-    const open = q ? !OVER_STATES.includes(q.state) : false
-    if (t.check && t.check.server === server.id) {
-      if (open && t.state === "running" && !t.check.ended) {
-        running.push({
-          key: `check-${t.id}`,
-          who: "Checker",
-          kind: "checker",
-          does: `Checks: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}`,
-          since: t.check.started,
-          ...(shortModel(t.check.model) && { model: shortModel(t.check.model) }),
-          server: server.id,
-        })
-      } else if (t.check.ended) {
-        finishedRuns.push({
-          at: t.check.ended,
-          line: {
-            key: `did-check-${t.id}`,
-            text: `Verified: ${fitLabel(t.title, MAX_LINE - 11) || `Part ${t.n}`}.`,
-            state: "done",
-            ms: Math.max(0, t.check.ended - t.check.started),
-          },
-        })
-      }
+    if (t.check && t.check.server === server.id && t.check.ended) {
+      finishedRuns.push({
+        at: t.check.ended,
+        line: {
+          key: `did-check-${t.id}`,
+          text: `Verified: ${fitLabel(t.title, MAX_LINE - 11) || `Part ${t.n}`}.`,
+          state: "done",
+          ms: Math.max(0, t.check.ended - t.check.started),
+        },
+      })
     }
-    if (t.run && t.run.server === server.id) {
-      if (open && t.state === "running" && !t.run.ended) {
-        running.push({
-          key: `task-${t.id}`,
-          who: t.role === "scout" ? "Scout" : t.role === "tester" ? "Tester" : "Builder",
-          kind: "builder",
-          does: fitLabel(t.title, MAX_LINE) || `Part ${t.n}`,
-          since: t.run.started,
-          ...(shortModel(t.run.model) && { model: shortModel(t.run.model) }),
-          server: server.id,
-        })
-      } else if (t.run.ended) {
-        finishedRuns.push({
-          at: t.run.ended,
-          line: {
-            key: `did-task-${t.id}`,
-            text: `Built: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}.`,
-            state: "done",
-            ms: Math.max(0, t.run.ended - t.run.started),
-          },
-        })
-      }
+    if (t.run && t.run.server === server.id && t.run.ended) {
+      finishedRuns.push({
+        at: t.run.ended,
+        line: {
+          key: `did-task-${t.id}`,
+          text: `Built: ${fitLabel(t.title, MAX_LINE - 8) || `Part ${t.n}`}.`,
+          state: "done",
+          ms: Math.max(0, t.run.ended - t.run.started),
+        },
+      })
     }
   }
 
-  running.sort((a, b) => a.since - b.since)
   finishedRuns.sort((a, b) => b.at - a.at)
   const did = finishedRuns.slice(0, 10).map(x => x.line)
 
   const l = server.load
   const r = server.rented
   const stale = !!l && now - l.at > STALE_MS
-  const activeCount = l?.turns ?? running.length
+  const activeCount = running.length
 
   let tone: Tone
   let state: string
@@ -3349,7 +2812,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     key: "host",
     name: "Host",
     value: r ? "Rented" : "Own",
-    tip: r ? "Rented automatically when own servers are full." : "One of your own servers.",
+    tip: r ? "Rented automatically when own servers have no room." : "One of your own servers.",
   })
 
   const value: ServerGlance = {
@@ -3362,7 +2825,7 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
     did,
     stats,
   }
-  serverCache.set(server, { quests: ctx.quests, tasks: ctx.tasks, projects, leaders, bucket, value })
+  serverCache.set(server, { quests: ctx.quests, tasks: ctx.tasks, projects, leaders, routines, bucket, value })
   return value
 }
 

@@ -202,7 +202,7 @@ try {
   store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: clock })
   store.save("user", { id: "owner2", name: "Mario", email: "owner@example.com", role: "owner", at: clock })
   store.save("user", { id: "guest1", name: "Ann", email: "ann@example.com", role: "guest", at: clock })
-  const room = store.save("room", { id: "r1", name: "Hall", owner: "owner", members: ["owner", "owner2", "guest1"], gods: [p1.id], at: clock })
+  store.savePeople(p1.id, ["guest1"], [])
 
   const sOwner1 = mkSession("owner", "", byKey)
   const sOwner2 = mkSession("owner2", "owner@example.com", "ts")
@@ -228,7 +228,7 @@ try {
   // Verify Scenario 11: the change of old devices
   {
     const migratedOwner = JSON.parse(auth.db.query<{ prefs: string }, [string]>("SELECT prefs FROM push_devices WHERE id = ?").get(auth.sha(epOldV1))!.prefs)
-    eq(migratedOwner.v, 2, "Old owner row migrated to v:2")
+    eq(migratedOwner.v, 3, "Old owner row migrated to v:3")
     eq(migratedOwner.needs, true, "Migrated owner needs=true")
     eq(migratedOwner.live, false, "Migrated owner live=false (delivered turned off)")
     eq(migratedOwner.called, false, "Migrated owner called=false")
@@ -238,9 +238,9 @@ try {
     need(!auth.db.query("SELECT 1 FROM push_queue WHERE device = ?").get(auth.sha(epOldV1)), "Legacy v1 queue row cleared on migration")
 
     const migratedGuest = JSON.parse(auth.db.query<{ prefs: string }, [string]>("SELECT prefs FROM push_devices WHERE id = ?").get(auth.sha(epOldGuest))!.prefs)
-    eq(migratedGuest.v, 2, "Old guest row migrated to v:2")
-    eq(migratedGuest.needs, false, "Migrated guest needs=false")
-    eq(migratedGuest.live, false, "Migrated guest live=false")
+    eq(migratedGuest.v, 3, "Old member row migrated to v:3")
+    eq(migratedGuest.needs, true, "A member hears what waits for them")
+    eq(migratedGuest.live, true, "A member hears when their own wish is live")
     eq(migratedGuest.called, true, "Migrated guest called=true")
     eq(migratedGuest.quiet, true, "Migrated guest preserved quiet=true")
     eq(migratedGuest.from, "21:00", "Migrated guest preserved from")
@@ -300,7 +300,7 @@ try {
     eq(hitsA.length, 1, "Three at once must become ONE notification per device")
     eq(hitsA[0]!.payload.title, "3 things need you", "Bundled title")
     eq(hitsA[0]!.payload.tag, "needs", "Bundled tag")
-    eq(hitsA[0]!.payload.url, "/#w/p1/board", "Same-workspace bundle URL")
+    eq(hitsA[0]!.payload.url, "/ichor/board", "Same-workspace bundle URL")
     eq(hitsA[0]!.payload.keys.length, 3, "Bundled keys count")
     need(!hitsA[0]!.payload.actions, "Bundled notification has no buttons")
     sent.length = 0
@@ -500,27 +500,77 @@ try {
     sent.length = 0
   }
 
-  // Scenario 12: Guests get ONLY @name calls (never needs, never live), owners get NO @name calls
+  // Scenario 12: A member hears of their own wishes, of what they are asked, of answers and of @name, and never of quests of others. Owners get NO @name calls
   {
     clock = Date.UTC(2026, 5, 21, 12, 0, 0)
-    // Quest waiting in guest's room + delivered in guest's room -> guest gets NOTHING
-    const qRoom = store.save("quest", { id: "q-room-g", n: 14, project: p1.id, room: room.id, title: "Room work", goal: "g", state: "asking", round: 1, at: clock })
+    // A quest that waits for the owner, and one that went live -> a member gets NOTHING
+    const qShared = store.save("quest", { id: "q-shared-g", n: 14, project: p1.id, title: "Shared work", goal: "g", state: "asking", round: 1, at: clock })
     await push.flushOnce(clock, recordSend)
     await push.flushOnce(clock + 120_000, recordSend)
-    eq(sent.filter(s => s.endpoint === epGuest).length, 0, "Guest must never get needs notification")
-    store.save("quest", { ...qRoom, state: "delivered", built: "Done" })
+    eq(sent.filter(s => s.endpoint === epGuest).length, 0, "A member is told of a quest of somebody else that waits")
+    store.save("quest", { ...qShared, state: "delivered", built: "Done" })
     await push.flushOnce(clock + 125_000, recordSend)
-    eq(sent.filter(s => s.endpoint === epGuest).length, 0, "Guest must never get live notification")
+    eq(sent.filter(s => s.endpoint === epGuest).length, 0, "A member is told that a quest of somebody else is live")
+    // One of somebody else that is stuck: they could help, and it does not call them.
+    const qOther = store.save("quest", { id: "q-other-stuck", n: 41, project: p1.id, title: "Not mine", goal: "g", state: "stuck", by: "owner", round: 1, at: clock, events: [{ at: clock, what: "stuck" }] })
+    await push.flushOnce(clock + 126_000, recordSend); await push.flushOnce(clock + 126_000 + push.WAIT_MS, recordSend)
+    eq(sent.filter(s => s.endpoint === epGuest).length, 0, "A member is told that a quest of somebody else is stuck")
+    store.save("quest", { ...qOther, state: "stopped" }); await push.flushOnce(clock + 126_000 + push.WAIT_MS + 1, recordSend)
     sent.length = 0
 
     // Owner mentions @Ann and @Mario -> ONLY guest Ann gets called, owner Mario gets NOTHING!
-    store.save("message", { id: "m-g-call", project: p1.id, room: room.id, from: "you", by: "owner", text: "Hi @Ann and @Mario", at: clock + 130_000 })
+    store.save("message", { id: "m-g-call", project: p1.id, from: "you", by: "owner", text: "Hi @Ann and @Mario", at: clock + 130_000 })
     await push.flushOnce(clock + 131_000, recordSend)
     eq(sent.length, 1, "Only guest should get @name call")
     eq(sent[0]!.endpoint, epGuest, "Guest device gets call")
     eq(sent[0]!.payload.kind, "called", "Call kind")
-    eq(sent[0]!.payload.tag, `call-${room.id}`, "Call tag")
-    eq(sent[0]!.payload.badge, 0, "Guest badge is always 0")
+    eq(sent[0]!.payload.tag, `call-${p1.id}`, "Call tag")
+    eq(sent[0]!.payload.badge, 0, "Nothing waits for the member")
+    sent.length = 0
+    // The God asks the member something -> they are told, and the owner is not.
+    store.save("message", { id: "m-g-asks", project: p1.id, from: "god", asks: true, to: "guest1", text: "Round or square?", at: clock + 140_000 })
+    await push.flushOnce(clock + 141_000, recordSend)
+    await push.flushOnce(clock + 141_000 + 120_000, recordSend)
+    eq(sent.map(s => s.endpoint).join(), epGuest, "A question to a member goes to the member alone")
+    need(sent[0]!.payload.title === `${p1.name}: Round or square?` && sent[0]!.payload.badge === 1, `A question to a member: ${JSON.stringify(sent[0]!.payload)}`)
+    sent.length = 0
+    store.save("message", { id: "m-g-round", project: p1.id, from: "you", by: "guest1", text: "Round.", note: "done", at: clock + 300_000 })
+    await push.flushOnce(clock + 301_000, recordSend); sent.length = 0
+
+    // Their own wish waits, is stuck, and is live. What it says of another God stays unnamed.
+    const day = clock + 400_000
+    store.save("project", { ...p1, id: "p-quarry", name: "Quarry", url: "https://example.invalid/granite.git", members: [] })
+    const mine = store.save("quest", { id: "q-mine", n: 42, project: p1.id, title: "Paint it like Quarry", goal: "g", state: "asking", by: "guest1", round: 1, at: day, plan: { summary: "Red, as in Quarry.", tests: [], risks: [], assumed: [] }, events: [{ at: day, what: "planned" }] })
+    const toMember = async (at: number) => { sent.length = 0; await push.flushOnce(at, recordSend); return sent.filter(s => s.endpoint === epGuest).map(s => s.payload) }
+    eq((await toMember(day)).length, 0, "Two minutes pass first")
+    const [plan] = await toMember(day + push.WAIT_MS)
+    need(plan?.kind === "needs" && plan.title.includes("may the team start 'Paint it like another God") && plan.url === "/ichor/42-paint-it-like-another-god", `Their plan waits: ${JSON.stringify(plan)}`)
+    store.save("quest", { ...mine, state: "stuck", events: [...mine.events!, { at: day + 200_000, what: "go" }, { at: day + 210_000, what: "stuck" }] })
+    await toMember(day + 210_000)
+    const [stuck] = (await toMember(day + 210_000 + push.WAIT_MS)).filter(p => !p.close)
+    need(stuck?.title.endsWith("is stuck. Try again?") && stuck.actions?.[0]?.title === "Try again", `Their quest is stuck: ${JSON.stringify(stuck)}`)
+    store.save("quest", { ...mine, state: "delivered", built: "Red like Quarry.", ended: day + 400_000 })
+    const [isLive] = (await toMember(day + 400_000)).filter(p => !p.close)
+    need(isLive?.kind === "live" && isLive.title.endsWith("is live") && isLive.badge === 0, `Their quest is live: ${JSON.stringify(isLive)}`)
+    need(!/quarry|granite/i.test(JSON.stringify([plan, stuck, isLive])), `A notification names another God: ${JSON.stringify([plan, stuck, isLive])}`)
+
+    // Somebody answers their message, without calling them by name. An answer to somebody else is not theirs.
+    store.save("message", { id: "m-g-back", project: p1.id, from: "you", by: "owner", text: "Good idea.", re: { message: "m-g-round", from: "you", text: "Round." }, at: day + 500_000 })
+    const [back] = await toMember(day + 500_000)
+    need(back?.kind === "called" && back.title === `Owner answered you in ${p1.name}`, `An answer to a member: ${JSON.stringify(back)}`)
+    store.save("message", { id: "m-g-back2", project: p1.id, from: "you", by: "owner", text: "Mine again.", re: { message: "m-g-call", from: "you", text: "Hi" }, at: day + 510_000 })
+    eq((await toMember(day + 510_000)).length, 0, "An answer to somebody else reaches a member")
+    // They can turn it off.
+    push.setPrefs(sGuest.me, epGuest, { live: false }, undefined, day)
+    store.save("quest", { ...mine, id: "q-mine2", n: 43, state: "working" }); store.save("quest", { ...mine, id: "q-mine2", n: 43, state: "delivered", ended: day + 520_000 })
+    eq((await toMember(day + 520_000)).length, 0, "What a member turned off comes anyway")
+    push.setPrefs(sGuest.me, epGuest, { live: true }, undefined, day)
+    // Taken out of the God, nothing comes any more.
+    store.savePeople(p1.id, [], [])
+    store.save("quest", { ...mine, id: "q-mine3", n: 44, state: "stuck", events: [{ at: day + 530_000, what: "stuck" }] })
+    await toMember(day + 530_000)
+    eq((await toMember(day + 530_000 + push.WAIT_MS)).length, 0, "Somebody who was taken out still hears of the God")
+    store.savePeople(p1.id, ["guest1"], []); store.save("quest", { ...mine, id: "q-mine3", n: 44, state: "stopped" })
     sent.length = 0
   }
 
@@ -547,15 +597,21 @@ try {
     const modNeed = push.currentNeeds().find(n => n.quest === qAnsMod.id)!
     need(modNeed && modNeed.answers[0]?.do === "model", "Missing model need")
 
-    // Guest forbidden (403)
-    eq((await callAnswer(sGuest.cookie, { endpoint: epGuest, key: modNeed.key, action: "0" })).status, 403, "Guest cannot call /push/answer")
+    // A member cannot answer what waits for somebody else, and can what waits for them.
+    eq(((await (await callAnswer(sGuest.cookie, { endpoint: epGuest, key: modNeed.key, action: "0" })).json()) as { ok: boolean }).ok, false, "A member answers for the owner")
+    eq(store.get("quest", qAnsMod.id)?.instead, undefined, "A member chose the model of somebody else's quest")
+    store.save("quest", { id: "q-ans-own", n: 45, project: p1.id, title: "Mine stuck", goal: "g", state: "stuck", by: "guest1", round: 1, at: clock, events: [{ at: clock, what: "stuck" }] })
+    const ownNeed = push.needsFor(sGuest.me).find(n => n.quest === "q-ans-own")!
+    eq(((await (await callAnswer(sGuest.cookie, { endpoint: epGuest, key: ownNeed.key, action: "0" })).json()) as { ok: boolean }).ok, true, "A member cannot try their own quest again")
+    need(store.get("quest", "q-ans-own")?.state !== "stuck", "Their quest did not go on")
+    store.save("quest", { ...store.get("quest", "q-ans-own")!, state: "stopped" })
     // Wrong device (owner1 passing owner2's endpoint) -> 403
     eq((await callAnswer(sOwner1.cookie, { endpoint: epB, key: modNeed.key, action: "0" })).status, 403, "Wrong device must be 403")
     // Forbidden/unknown action ("go", "push", "stop", "9") -> ok:false
     for (const bad of ["go", "push", "stop", "9"]) {
       const rBad = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: bad })).json() as { ok: boolean; url?: string }
       eq(rBad.ok, false, `Action '${bad}' must be rejected`)
-      eq(rBad.url, modNeed.url, `Rejected action '${bad}' returns need url`)
+      eq(rBad.url, "/ichor/15-pick-model", `Rejected action '${bad}' returns need url`)
     }
     // Valid action "0" -> picks a/m2 via act()!
     const rModOk = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: "0" })).json() as { ok: boolean }
@@ -564,7 +620,7 @@ try {
     // Second tap on now-closed need -> { ok: false, url }
     const rModClosed = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: "0" })).json() as { ok: boolean; url?: string }
     eq(rModClosed.ok, false, "Closed need must return ok:false")
-    eq(rModClosed.url, `/#w/p1/quest/${qAnsMod.id}`, "Closed need returns quest URL")
+    eq(rModClosed.url, "/ichor/15-pick-model", "Closed need returns quest URL")
 
     // 13b. Stuck quest "Try again" via answer route
     const qAnsStuck = store.save("quest", {

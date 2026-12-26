@@ -1,4 +1,5 @@
 /** The lasting Leaders of a workspace: who takes a quest, what they know, how they grow, and the tavern where they talk. */
+import { refreshFounders } from "./city-places.ts"
 import { AVATARS, levelOf, memoryRoom, pointsFor } from "./level.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, newId, save } from "./store.ts"
@@ -79,6 +80,18 @@ export function alike(a: string, b: string): boolean {
     || (rHit >= 3 && hit >= 10 && hit * 2 >= min && hit * 3 >= union)
 }
 
+export function saveLeaderEdit(previous: Leader, next: Leader): Leader {
+  const saved = save("leader", next)
+  if (previous.field !== saved.field) {
+    const project = get("project", saved.project)
+    if (project?.places) {
+      const places = refreshFounders(project, all("leader"))
+      if (places !== project.places) save("project", { ...project, places })
+    }
+  }
+  return saved
+}
+
 /** Updates a Leader's field from its plan, unless the owner named it or the text is unusable. */
 export function setField(id: string, raw: unknown): Leader | undefined {
   const l = get("leader", id)
@@ -87,7 +100,7 @@ export function setField(id: string, raw: unknown): Leader | undefined {
   if (!s || s.length > 30 || s.split(" ").length > 3 || !/\p{L}/u.test(s)) return l
   const field = s[0]!.toUpperCase() + s.slice(1)
   if (field === l.field && l.named === "leader") return l
-  return save("leader", { ...l, field, named: "leader" })
+  return saveLeaderEdit(l, { ...l, field, named: "leader" })
 }
 
 // --- Fit by words ---
@@ -283,8 +296,7 @@ export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: 
   const wanted = about(q)
   const rank = (list: Memory[]) => list.map(m => ({ m, n: shared(wanted, m.text) })).sort((a, b) => b.n - a.n || b.m.at - a.m.at)
 
-  // Guests read what comes back into a room, so the God's memory stays out of room quests.
-  const godAll = q.room ? [] : rank(p.memory ?? [])
+  const godAll = rank(p.memory ?? [])
   const godNew = godAll.filter(x => !x.n).slice(0, 3)
 
   const noteList: string[] = []

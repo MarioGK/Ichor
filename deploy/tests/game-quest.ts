@@ -20,7 +20,7 @@ import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { partialNote, say, usual } from "../../src/status.ts"
-import type { Project, Quest, Room, Task } from "../../src/types.ts"
+import type { Project, Quest, Task } from "../../src/types.ts"
 import { buildWounds, extractJudgeRounds, liveTryTarget, shouldShowJudgeFight } from "../../src/web/game/fight.tsx"
 import { questGlance, QuestPageView, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { findChromium } from "../logo-shots.ts"
@@ -332,7 +332,7 @@ for (const q of quests) {
   }
 }
 
-// Archived, missing, room, legacy, wants, deep-link
+// Archived, missing, legacy, wants, deep-link
 {
   const archHtml = renderPage(byKey.asking, { locked: true })
   need(archHtml.includes("This workspace is archived") && archHtml.includes("Bring it back"), "archived: missing banner")
@@ -341,18 +341,49 @@ for (const q of quests) {
   const missHtml = renderPage(undefined)
   need(missHtml.includes("This quest is gone") && missHtml.includes("Back to the quest board"), "missing: missing empty state")
 
-  const room: Room = { id: "r1", name: "Hall of Lanterns", owner: "owner", members: ["owner"], gods: [project.id], at: NOW }
-  need(renderPage(byKey.working_tasks, { room, project: undefined }).includes("Hall of Lanterns"), "room: missing room name")
 
   const legHtml = renderPage(byKey.delivered_legacy, { target: "timeline" })
   need(hasText(legHtml, partialNote) && legHtml.includes("Quest posted") && legHtml.includes("Delivered"), "legacy: missing partialNote/timeline")
 
   const wantsNone = renderPage(byKey.working_wants_none_free)
-  need(wantsNone.includes('<details class="gq-other-models" open=""') && wantsNone.includes("at limit until"),
-    "wants_none_free: Other models must be open with limit time")
+  need(wantsNone.includes("mp-limit-primary") && wantsNone.includes("Other models"),
+    "wants_none_free: Other models selector must be the prominent control")
 
   const taskTarget = renderPage(heavyQuest, { tasks: heavyTasks, target: "task/q-heavy-19-5" })
   need(taskTarget.includes('aria-label="Part 5 details"'), "deep-link task/q-heavy-19-5 must open Part 5 details")
+
+  // Addition status lines below buttons: open -> sorting now with words; next quest -> link; steered into same quest -> gone; guest -> hidden.
+  const nextQuestObj: Quest = { ...byKey.posted!, id: "q-next-91", n: 91, title: "Webhook retry dashboard" }
+  const addMsgs = [
+    { id: "m-add-open", project: project.id, from: "you" as const, text: "Also add Slack alerts for overdue invoices", about: byKey.working_tasks!.id, note: "open" as const, at: NOW - 2_000 },
+    { id: "m-add-next", project: project.id, from: "you" as const, text: "Add webhook retry dashboard", about: byKey.working_tasks!.id, note: "done" as const, became: { kind: "quest" as const, quest: nextQuestObj.id }, quest: nextQuestObj.id, at: NOW - 1_000 },
+    { id: "m-add-same", project: project.id, from: "you" as const, text: "Use UTF-8 BOM in CSV", about: byKey.working_tasks!.id, note: "done" as const, became: { kind: "steer" as const, quest: byKey.working_tasks!.id }, quest: byKey.working_tasks!.id, at: NOW - 500 },
+  ]
+  const addHtml = renderPage(byKey.working_tasks, { quests: [...quests, nextQuestObj], messages: addMsgs })
+  need(addHtml.includes("Addition arrived, sorting now:") && addHtml.includes("Also add Slack alerts for overdue invoices"),
+    "quest page must show plain sorting line with words for open addition")
+  need(addHtml.includes("Became next quest #91: Webhook retry dashboard") && addHtml.includes(`#w/${project.id}/quest/${nextQuestObj.id}`),
+    "quest page must link to the next quest when addition became one")
+  need(!addHtml.includes("Use UTF-8 BOM in CSV"),
+    "quest page must hide addition line once words went into this quest")
+  const guestAddHtml = renderPage(byKey.working_tasks, { quests: [...quests, nextQuestObj], messages: addMsgs, guest: true })
+  need(!guestAddHtml.includes("gq-additions") && !guestAddHtml.includes("sorting now"),
+    "guest view must not show owner addition sorting lines")
+
+  // What is said on the Go live card goes through the God too, and has its one line there.
+  const goLiveAddHtml = renderPage(byKey.push_ask, { messages: [{ id: "m-golive", project: project.id, from: "you" as const, text: "Make the export button red", about: byKey.push_ask!.id, note: "open" as const, at: NOW - 1_000 }] })
+  need(goLiveAddHtml.includes('data-golive-card="true"') && (goLiveAddHtml.match(/Addition arrived, sorting now:/g) ?? []).length === 1 && goLiveAddHtml.includes("Make the export button red"),
+    `the page of a quest that waits for Go live must show exactly one line for an addition: ${goLiveAddHtml.includes("data-golive-card=\"true\"")} ${(goLiveAddHtml.match(/Addition arrived, sorting now:/g) ?? []).length}`)
+
+  // Victory mode (isLive early return without QuestOrders) renders additions exactly once.
+  const victoryAddMsgs = [
+    { id: "m-vic-next", project: project.id, from: "you" as const, text: "Add webhook retry dashboard", about: victoryQuest.id, note: "done" as const, became: { kind: "quest" as const, quest: nextQuestObj.id }, quest: nextQuestObj.id, at: NOW - 1_000 },
+  ]
+  const victoryAddHtml = renderPage(victoryQuest, { tasks: victoryTasks, quests: [...quests, nextQuestObj], messages: victoryAddMsgs })
+  need((victoryAddHtml.match(/class="gq-additions"/g) ?? []).length === 1,
+    "victory mode must render gq-additions exactly once (no QuestOrders duplicate)")
+  need(victoryAddHtml.includes("Became next quest #91: Webhook retry dashboard"),
+    "victory mode must link to the next quest made from an addition")
 }
 
 console.log(`SSR checks passed (${quests.length + 4} quests, zero repetition, zero T3 links, red-stitch repairs, Victory red-lit, guest isolation).`)
@@ -499,7 +530,7 @@ const built = await Bun.build({
   entrypoints: [harnessTsx],
   outdir: join(tmp, "dist"),
   target: "browser",
-  splitting: false,
+  splitting: true,
 })
 if (!built.success) {
   throw new Error(`Harness build failed: ${built.logs.map(l => l.message).join("\n")}`)
@@ -507,8 +538,10 @@ if (!built.success) {
 const bundleJs = readFileSync(join(tmp, "dist", "harness.js"), "utf8")
 const cssFiles = [
   "src/web/style.css",
+  "src/web/now.css",
   "src/web/effects.css",
   "src/web/game/kit.css",
+  "src/web/game/golive.css",
   "src/web/game/fight.css",
   "src/web/game/quest.css",
 ]
@@ -522,8 +555,13 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   fetch(req) {
     const u = new URL(req.url)
-    if (u.pathname === "/bundle.js") return new Response(bundleJs, { headers: { "content-type": "application/javascript; charset=utf-8" } })
-    if (u.pathname === "/bundle.css") return new Response(combinedCss, { headers: { "content-type": "text/css; charset=utf-8" } })
+    const cache = "public, max-age=3600"
+    if (u.pathname === "/bundle.js") return new Response(bundleJs, { headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": cache } })
+    if (u.pathname.endsWith(".js")) {
+      const distFile = join(tmp, "dist", u.pathname.replace(/^\/+/, ""))
+      if (existsSync(distFile)) return new Response(readFileSync(distFile), { headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": cache } })
+    }
+    if (u.pathname === "/bundle.css") return new Response(combinedCss, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": cache } })
     if (u.pathname.startsWith("/media/")) return new Response(sampleShotSvg, { headers: { "content-type": "image/svg+xml" } })
     if (u.pathname.endsWith(".svg")) {
       const distFile = join(tmp, "dist", u.pathname.replace(/^\/+/, ""))
@@ -576,7 +614,7 @@ try {
   ws.onmessage = ev => {
     const m = JSON.parse(String(ev.data))
     if (m.method === "Runtime.exceptionThrown") {
-      pageErrors.push(m.params?.exceptionDetails?.text ?? "Runtime exception")
+      pageErrors.push(m.params?.exceptionDetails?.exception?.description?.slice(0, 300) ?? m.params?.exceptionDetails?.text ?? "Runtime exception")
     }
     if (typeof m.id === "number" && pending.has(m.id)) {
       const p = pending.get(m.id)!
@@ -608,13 +646,17 @@ try {
     await evalPage(`document.documentElement.dataset.theme = "${theme}"`)
   }
 
+  let navSeq = 0
   const loadScenario = async (s: string, stress = false) => {
-    await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/?s=${s}${stress ? "&stress=1" : ""}` })
-    for (let i = 0; i < 80; i++) {
-      const ok = await evalPage<boolean>(`Boolean(document.querySelector(".gq-page h1"))`)
-      if (ok) break
+    const seq = ++navSeq
+    await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/?s=${s}${stress ? "&stress=1" : ""}&nav=${seq}` })
+    let loaded = false
+    for (const end = Date.now() + 15_000; Date.now() < end;) {
+      const ok = await evalPage<boolean>(`location.search.includes("nav=${seq}") && Boolean(document.querySelector(".gq-page h1"))`).catch(() => false)
+      if (ok) { loaded = true; break }
       await Bun.sleep(30)
     }
+    need(loaded, `Scenario ${s} did not mount within 15s`)
     await Bun.sleep(100)
   }
 

@@ -2,15 +2,18 @@
  * Attachment cards for messages and quests, plus the lazy-mounted `<Files />` viewer host.
  * Keeps `viewer.tsx` (and `pdfview.ts` / `csv.ts`) out of the initial page load until a file is opened.
  */
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { kindOf, label, type Kind } from "../kinds.ts"
 import type { Media } from "../types.ts"
 import { FileName } from "./filename.tsx"
+import type { IconName } from "./icons.tsx"
+import { openPicture } from "./picture-open.ts"
 import { Icon, size } from "./ui.tsx"
 import type { ViewerFile } from "./viewer.tsx"
 import "./filecard.css"
 
 const SAFE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif|heic)$/i
+const DISPLAYABLE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif)$/i
 const TEXT_EXTS = new Set(["txt", "md", "markdown", "log", "rst", "adoc", "text", "rtf"])
 const ARCHIVE_EXTS = new Set(["7z", "rar", "gz", "tgz", "tar", "xz", "txz", "bz2", "tbz2", "zst", "lz4"])
 const ZIP_EXTS = new Set(["zip", "odt", "ods", "odp", "odg", "odf", "epub"])
@@ -215,45 +218,38 @@ export function Files() {
 
 // --- Icons ---
 
-const KIND_PATHS: Record<Kind, string> = {
-  pdf: "M6 3h9l4 4v14H6z M14 3v5h5 M9 13h6 M9 16.5h4",
-  word: "M6 3h9l4 4v14H6z M14 3v5h5 M9 11.5h6 M9 14.5h6 M9 17.5h4",
-  oldoffice: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h6 M9 15.5h5",
-  excel: "M4 5h16v14H4z M4 10h16 M4 14.5h16 M10 10v9",
-  table: "M4 5h16v14H4z M4 10h16 M4 14.5h16 M10 10v9",
-  powerpoint: "M3 5h18v11H3z M12 16v4 M8 20h8 M7 9h6 M7 12.5h4",
-  code: "M8.5 8L4.5 12l4 4 M15.5 8l4 4-4 4 M13.5 6.5l-3 11",
-  html: "M4 5h16v14H4z M4 9h16 M9.5 12.5L7.5 14.5l2 2 M14.5 12.5l2 2-2 2",
-  svg: "M5 5h4v4H5z M15 5h4v4h-4z M15 15h4v4h-4z M9 7h6 M17 9v6 M7 9v8h8",
-  text: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h6 M9 15.5h5",
-  zip: "M4 6h16v14H4z M4 10h16 M12 6v4 M10 14h4",
-  archive: "M4 6h16v14H4z M4 10h16 M12 6v4 M10 14h4",
-  program: "M12 3l9 9-9 9-9-9z M12 8.5v4.5 M12 15.5v1",
-  picture: "M4 5h16v14H4z M8 15l3-4 3 3 2-2 3 3 M9 9.5h.01",
-  sound: "M6 10h4l5-4v12l-5-4H6z M18 9a4 4 0 010 6",
-  video: "M3 6h13v12H3z M16 10l5-3v10l-5-3z",
-  unknown: "M6 3h9l4 4v14H6z M14 3v5h5",
+const KIND_ICONS: Record<Kind, IconName> = {
+  pdf: "file",
+  word: "note",
+  oldoffice: "file",
+  excel: "list",
+  table: "list",
+  powerpoint: "picture",
+  code: "diff",
+  html: "diff",
+  svg: "picture",
+  text: "note",
+  zip: "archive",
+  archive: "archive",
+  program: "alert",
+  picture: "picture",
+  sound: "sound-on",
+  video: "play",
+  unknown: "file",
 }
 
 function KindIcon({ kind }: { kind: Kind }) {
-  return (
-    <svg className="fc-svg" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={KIND_PATHS[kind]} />
-    </svg>
-  )
+  return <Icon name={KIND_ICONS[kind]} size={18} />
 }
 
 function DownloadIcon() {
-  return (
-    <svg className="fc-svg" width={17} height={17} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 4v11 M7.5 11.5L12 16l4.5-4.5 M5 19h14" />
-    </svg>
-  )
+  return <Icon name="download" size={17} />
 }
 
 // --- Attachment renderer ---
 
-export function FileAttachment({ id, media }: { id: string; media?: Media }) {
+export function FileAttachment({ id, media, onMark }: { id: string; media?: Media; onMark?: (file: File) => true | string | Promise<true | string> }) {
+  const [broken, setBroken] = useState(false)
   const url = `/media/${encodeURIComponent(id)}`
 
   // Document not present (yet): show as before and never break.
@@ -276,11 +272,28 @@ export function FileAttachment({ id, media }: { id: string; media?: Media }) {
   // Inline pictures, sound and video stay as they are, with a quiet >=44px Download that never blocks controls.
   // SVG and HTML are strictly excluded above regardless of MIME type or file name.
   if (!blocked && kind === "picture" && (SAFE_IMAGE_MIME.test(mime) || (media.kind === "picture" && !mime.includes("svg")))) {
+    const canDisplay = !broken && (DISPLAYABLE_IMAGE_MIME.test(mime) || (media.kind === "picture" && mime !== "image/heic" && !/\.heic$/i.test(media.name)))
+    if (!canDisplay) {
+      return (
+        <a className="attached" href={url} download={media.name} rel="noreferrer">
+          <Icon name="file" />
+          <span>
+            <b>{media.name}</b>
+            <small>{size(media.size)}</small>
+          </span>
+        </a>
+      )
+    }
     return (
       <div className="fc-media fc-media-pic" data-kind="picture" data-media-id={id}>
-        <a className="shot" href={url} target="_blank" rel="noreferrer">
-          <img src={url} alt={media.name} loading="lazy" />
-        </a>
+        <button
+          type="button"
+          className="shot"
+          aria-label={`Open ${media.name}`}
+          onClick={() => openPicture({ src: url, name: media.name, type: media.type, onMark })}
+        >
+          <img src={url} alt={media.name} loading="lazy" onError={() => setBroken(true)} />
+        </button>
         <div className="fc-media-bar">
           <a
             className="fc-media-dl"

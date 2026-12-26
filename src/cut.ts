@@ -63,6 +63,62 @@ Slow, several topics:
 - Quest 5 (notifications and sharing): 3 Angel rounds, about 5 hours. Better cut: two quests side by side.
 `
 
+/** Fixed mechanism guide appended whenever skills/cut-a-wish/SKILL.md is given to the God, so editing the skill cannot break campaigns. */
+export const CUT_FORM = `When cutting one wish into a campaign of several quests in "quests" (use as many small quests as needed, up to 25, so each stays <= 3 parts and <= 10 files, never > 15):
+- Add "campaign":"short name" (<=60 chars, same name for the quests of this wish) and "after":[places in this quests[] list, 1 = first] (only earlier places).
+- List them in the order to build. At least one quest must have no "after". Use "after" only for a real code dependency; sibling quests building on the same base quest both name that base quest in "after" instead of chaining after each other.
+- Put every demand, limit, edge case and proof of the wish, in its exact words, into the "goal" of exactly one quest, because the Leader and the Angel of a quest count only its goal. Never leave a demand to an uncreated quest.
+- Reply in exactly two lines: line 1 says what comes first, line 2 says what comes after.`
+
+export type CampaignPeer = { n: number; title: string; order: number; state: Quest["state"] }
+
+/** Words that belong to this quest itself (skipping the first `whole` campaign-wide words). */
+export function ownWords(q: Pick<Quest, "words" | "whole">): string[] {
+  const words = q.words ?? []
+  const skip = typeof q.whole === "number" && q.whole > 0 ? Math.min(q.whole, words.length) : 0
+  return skip ? words.slice(skip) : words
+}
+
+/** Campaign-wide wish words (the first `whole` entries of `words`), empty for normal quests. */
+export function wholeWords(q: Pick<Quest, "words" | "whole">): string[] {
+  const words = q.words ?? []
+  const count = typeof q.whole === "number" && q.whole > 0 ? Math.min(q.whole, words.length) : 0
+  return count ? words.slice(0, count) : []
+}
+
+export function campaignForLeader(q: Quest, peers?: CampaignPeer[]): string | undefined {
+  if (!q.campaign) return undefined
+  const total = Math.max(q.campaign.order, (peers?.length ?? 0) + 1)
+  const others = peers?.length
+    ? `Other parts of this campaign:\n${peers.map(o => `- Quest ${o.n}: ${o.title} (${o.state === "judging" ? "with the Angel" : o.state})`).join("\n")}`
+    : ""
+  const whole = wholeWords(q)
+  const wholeBlock = whole.length
+    ? `Whole campaign wish (for orientation only — do not plan other parts):\n${whole.map(w => `- ${w}`).join("\n").slice(-30_000)}`
+    : ""
+  return [
+    `This quest is part ${q.campaign.order} of ${total} in campaign "${q.campaign.name}". Plan ONLY this quest's goal.`,
+    others,
+    wholeBlock,
+  ].filter(Boolean).join("\n")
+}
+
+export function campaignForParty(q: Quest, peers?: CampaignPeer[]): string | undefined {
+  if (!q.campaign) return undefined
+  const total = Math.max(q.campaign.order, (peers?.length ?? 0) + 1)
+  const titles = peers?.length
+    ? ` Other parts (do not do these): ${peers.map(o => o.title).join("; ")}.`
+    : " Do not do other parts of the campaign."
+  return `Part ${q.campaign.order} of ${total} in campaign "${q.campaign.name}".${titles}`
+}
+
+export function campaignForJudge(q: Quest, peers?: CampaignPeer[]): string | undefined {
+  if (!q.campaign) return undefined
+  const total = Math.max(q.campaign.order, (peers?.length ?? 0) + 1)
+  const titles = peers?.length ? ` Other parts: ${peers.map(o => o.title).join("; ")}.` : ""
+  return `This quest is part ${q.campaign.order} of ${total} in campaign "${q.campaign.name}".${titles} Check only the wishes listed here; a missing thing belonging to another part is no finding.`
+}
+
 export type QuestCampaign = { id: string; name: string; order: number }
 export type CutQuest = Quest & { campaign?: QuestCampaign }
 

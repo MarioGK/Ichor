@@ -2,7 +2,7 @@
 
 Ichor is the easiest and most fun way to get real work done: it feels like playing a game, while something that matters is delivered. Every part must make the work quicker, clearer or easier. What is only decoration, or costs an extra tap, stays out.
 
-How it is built is in `README.md`. Bun, TypeScript and React, no build step. How the pages look, and where they are, is in `docs/ui.md`: read it before you change a page.
+Where new code goes, so that quests do not meet in the same file, is in `docs/design.md`: read it before you write code. How it is built is in `README.md`. Bun, TypeScript and React, no build step. How the pages look, and where they are, is in `docs/ui.md`: read it before you change a page.
 
 The word people see is "Angel"; only code and data say "judge" (state `judging`, role `judge`, `models.judge`), so every new text says Angel.
 
@@ -13,7 +13,7 @@ The owner wants finished work on `main` and live by itself. Do not ask whether t
 - **You work for a quest of Ichor** (your prompt names a quest or a task): commit, and push only the branch that your prompt names. Never push to `main` yourself. When the Angel has passed the quest, Ichor puts it on `main` and live by itself.
 - **You work outside of a quest:** send the change to Ichor's God (skill `babysit-ichor`), and it goes the same way. Edit directly only when Ichor itself is down, or when the owner asks for it in this thread. Then, when it is done:
   1. `git fetch` and join with `origin/main`.
-  2. `bun run check` passes, and you read your own diff.
+  2. The tests that concern your change pass, `bun run starts` passes, and you read your own diff. All tests run after it is live.
   3. Commit, with a message that says what is different for the owner, and push to `main`. Never force.
   4. `bun deploy/ichor.ts live COMMIT` waits until it runs on beta, about 20 seconds. Then try the change on the live page.
   5. When it is broken there: `git revert`, push, and say so.
@@ -44,3 +44,5 @@ The owner uses Ichor mostly on the phone. A change that shows on a page is done 
 - It must also work in Safari on the iPhone. Say plainly what you could not try on a real phone.
 
 Then the same at 1440 px.
+
+Icons come only from the one set in `src/web/game/sigil/` through `Icon` (names and meanings: `docs/sigils/icons.md`): one solid colour (the colour of the text), no red or grey parts, heavy straight edges like the voice icon, no thin or round lines, no emoji; `bun deploy/icons.ts` draws them all.

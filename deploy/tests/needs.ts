@@ -4,7 +4,7 @@
  * - every entry of RULE (QuestState, WaitCause, Happened["what"], Kind, chat notices) vs openNeeds and say()
  * - source scan failing whenever any tellChat(/about( prefix in src/ is missing from RULE.notice
  * - stable vs new keys across retries, main moves, model limits, Try again, changed plans, money and messages
- * - settling for questions (person vs habit vs God, room owner vs guest), unread notes, waits-about, and quests
+ * - settling for questions (person vs habit vs God, owner vs member), unread notes, waits-about, and quests
  * - exact words, lengths, URLs, answers and ordering for all 8 NeedKinds + archived exclusion
  * - gitWait (quests.ts), place (servers.ts), GOD prompt limit & god.apply answers + waits(about)
  * - all 58 quests of deploy/made-up.ts
@@ -12,7 +12,8 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import * as elastic from "../../src/elastic.ts"
-const { defaults: rentDefaults, rentLimit, rentStatus } = elastic
+import { limitOf } from "../../src/rent-money.ts"
+const { defaults: rentDefaults, rentStatus } = elastic
 import { apply, godStep, wish } from "../../src/god.ts"
 import { needsYou, openNeeds, RULE, type Need, type NeedKind } from "../../src/needs.ts"
 import { GOD } from "../../src/prompts.ts"
@@ -20,7 +21,7 @@ import { gitWait } from "../../src/quests.ts"
 import { place } from "../../src/servers.ts"
 import { needsYou as statusNeedsYou, say } from "../../src/status.ts"
 import { all, openStore, save } from "../../src/store.ts"
-import type { Happened, Kind, Message, Project, Quest, QuestState, Room, Settings, User, WaitCause } from "../../src/types.ts"
+import type { Happened, Kind, Message, Project, Quest, QuestState, Settings, User, WaitCause } from "../../src/types.ts"
 import { byKey, NOW, project as madeUpProject, quests as madeUpQuests, tasks as madeUpTasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -53,9 +54,6 @@ const guestUser: User = { id: "guest-1", name: "Ann", email: "ann@example.com", 
 const users: User[] = [ownerUser, guestUser]
 const projects: Project[] = [pLive, pNoLive, pArchived, pOther]
 
-const roomOpen: Room = { id: "r1", name: "Hall", owner: ownerUser.id, members: [ownerUser.id, guestUser.id], gods: [pLive.id], at: NOW - 50_000 }
-const roomArchived: Room = { ...roomOpen, id: "r-arch", name: "Old Hall", archived: NOW - 5_000 }
-const rooms: Room[] = [roomOpen, roomArchived]
 
 function mkQuest(over: Partial<Quest> = {}): Quest {
   return {
@@ -103,7 +101,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     const entry = RULE.questState[st]
     need(entry.why.trim().length > 0, `RULE.questState.${st} missing why`)
     const q = mkQuest({ id: `q-st-${st}`, state: st })
-    const got = openNeeds({ quests: [q], messages: [], projects, rooms, users })
+    const got = openNeeds({ quests: [q], messages: [], projects, users })
     eq(got.length > 0, entry.yes, `openNeeds questState ${st}`)
     eq(needsYou(q), entry.yes, `needsYou questState ${st}`)
     const s = say(q, [], { ask: true, live: true })
@@ -123,7 +121,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
       why: `RAW_WHY_${cause}_SECRET_DETAILS`,
       events: [{ at: NOW - 5_000, what: "waits", cause, why: `RAW_WHY_${cause}_SECRET_DETAILS` }],
     })
-    const got = openNeeds({ quests: [q], messages: [], projects, rooms, users })
+    const got = openNeeds({ quests: [q], messages: [], projects, users })
     eq(got.length > 0, entry.yes, `openNeeds waitCause ${cause}`)
     eq(needsYou(q), entry.yes, `needsYou waitCause ${cause}`)
     const s = say(q, [], { ask: true, live: true })
@@ -146,12 +144,12 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(needsYou(qOwner), false, `${st} with owner wait must not need`)
     eq(say(qWants).needs, false, `say ${st} with wants must not need`)
     eq(say(qOwner).needs, false, `say ${st} with owner wait must not need`)
-    eq(openNeeds({ quests: [qWants, qOwner], messages: [], projects, rooms, users }).length, 0, `openNeeds ${st} must be empty`)
+    eq(openNeeds({ quests: [qWants, qOwner], messages: [], projects, users }).length, 0, `openNeeds ${st} must be empty`)
   }
 
-  // 2c. Happened["what"] (all 23)
+  // 2c. Happened["what"] (all 24)
   const evKinds = Object.keys(RULE.event) as Happened["what"][]
-  eq(evKinds.length, 23, "RULE.event must list all 23 Happened['what'] values")
+  eq(evKinds.length, 24, "RULE.event must list all 24 Happened['what'] values")
   for (const what of evKinds) {
     const entry = RULE.event[what]
     need(entry.why.trim().length > 0, `RULE.event.${what} missing why`)
@@ -160,21 +158,21 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
       state: what === "stuck" ? "stuck" : "working",
       events: [{ at: NOW - 1000, what, ...(what === "waits" ? { cause: "room" as const } : {}) }],
     })
-    const got = openNeeds({ quests: [q], messages: [], projects, rooms, users })
+    const got = openNeeds({ quests: [q], messages: [], projects, users })
     eq(got.length > 0, entry.yes, `openNeeds event ${what}`)
     eq(say(q).needs, entry.yes, `say().needs event ${what}`)
   }
 
-  // 2d. Kind (all 13)
+  // 2d. Kind (all 15)
   const docKinds = Object.keys(RULE.doc) as Kind[]
-  eq(docKinds.length, 13, "RULE.doc must list all 13 Kind values")
+  eq(docKinds.length, 15, "RULE.doc must list all 15 Kind values")
   for (const k of docKinds) {
     need(RULE.doc[k].why.trim().length > 0, `RULE.doc.${k} missing why`)
   }
   eq(RULE.doc.quest.yes, true, "RULE.doc.quest.yes")
   eq(RULE.doc.message.yes, true, "RULE.doc.message.yes")
   eq(RULE.doc.settings.yes, true, "RULE.doc.settings.yes")
-  for (const k of ["server", "project", "task", "leader", "tavern", "user", "room", "media", "routine", "habit"] as const) {
+  for (const k of ["server", "project", "task", "leader", "tavern", "user", "room", "media", "routine", "habit", "schedule", "todo"] as const) {
     eq(RULE.doc[k].yes, false, `RULE.doc.${k}.yes must be false`)
   }
 
@@ -191,12 +189,12 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
       ...(prefix === "waits" ? { about: openNote.id } : {}),
       at: NOW - 5_000,
     }
-    const got = openNeeds({ quests: [], messages: [openNote, msg], projects, rooms, users })
+    const got = openNeeds({ quests: [], messages: [openNote, msg], projects, users })
     eq(got.length > 0, entry.yes, `openNeeds notice prefix "${prefix}"`)
     if (prefix === "waits") {
       // Without asks:true, waits- does NOT need the owner (e.g. server busy/away).
       const busyWait: Message = { id: "waits-busy-1", project: pLive.id, from: "god", text: "All servers are full.", at: NOW - 4_000 }
-      eq(openNeeds({ quests: [], messages: [openNote, busyWait], projects, rooms, users }).length, 0, "waits without asks:true must not need")
+      eq(openNeeds({ quests: [], messages: [openNote, busyWait], projects, users }).length, 0, "waits without asks:true must not need")
     }
   }
 }
@@ -247,7 +245,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     at: NOW - 74_000, events: [{ at: NOW - 74_000, what: "posted" }, { at: NOW - 55_000, what: "passed" }],
   })
   const qStuck = mkQuest({
-    id: "q-stuck", n: 13, state: "stuck", title: "Dark mode", room: roomOpen.id,
+    id: "q-stuck", n: 13, state: "stuck", title: "Dark mode",
     why: "RAW_SECRET_STACK_TRACE_SHOULD_NOT_SHOW",
     at: NOW - 70_000, events: [{ at: NOW - 70_000, what: "posted" }, { at: NOW - 50_000, what: "stuck", cause: "rounds", why: "RAW_SECRET_STACK_TRACE_SHOULD_NOT_SHOW" }],
   })
@@ -285,7 +283,6 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     at: NOW - 55_000, events: [{ at: NOW - 55_000, what: "posted" }, { at: NOW - 35_000, what: "waits", cause: "room" }],
   })
   const qArchivedWs = mkQuest({ id: "q-arch-ws", n: 18, project: pArchived.id, state: "asking", title: "Archived ws" })
-  const qArchivedRoom = mkQuest({ id: "q-arch-room", n: 19, project: pLive.id, room: roomArchived.id, state: "asking", title: "Archived room" })
 
   const mFailedNote: Message = { id: "m-fail", project: pLive.id, from: "you", by: ownerUser.id, text: "Make the logo crisp", note: "open", state: "failed", at: NOW - 34_000 }
   const mOpenForWait: Message = { id: "m-wait-note", project: pLive.id, from: "you", by: ownerUser.id, text: "Deploy beta", note: "open", at: NOW - 32_000 }
@@ -300,9 +297,9 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     answers: ["Use owl.svg", "Use lantern.png", "Third ignored"],
     at: NOW - 30_000,
   }
-  const mRoomOwnerPrompt: Message = { id: "m-r-p", project: pLive.id, room: roomOpen.id, from: "you", by: ownerUser.id, text: "Check header", at: NOW - 28_000 }
-  const mRoomAsk: Message = {
-    id: "m-r-ask", project: pLive.id, room: roomOpen.id, from: "god", asks: true,
+  const mOtherPrompt: Message = { id: "m-r-p", project: pOther.id, from: "you", by: ownerUser.id, text: "Check header", at: NOW - 28_000 }
+  const mOtherAsk: Message = {
+    id: "m-r-ask", project: pOther.id, from: "god", asks: true,
     text: "Pick a header style\nMinimal or framed.",
     at: NOW - 25_000,
   }
@@ -314,8 +311,6 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     at: NOW - 22_000,
   }
   const mArchWs: Message = { id: "m-arch-ws", project: pArchived.id, from: "god", asks: true, text: "Archived?", at: NOW - 10_000 }
-  const mArchRoomPrompt: Message = { id: "m-ar-p", project: pLive.id, room: roomArchived.id, from: "you", by: ownerUser.id, text: "Hi", at: NOW - 12_000 }
-  const mArchRoom: Message = { id: "m-ar-q", project: pLive.id, room: roomArchived.id, from: "god", asks: true, text: "Archived room?", at: NOW - 10_000 }
 
   const settingsMoney: Settings = {
     id: "main",
@@ -324,10 +319,9 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   }
 
   const allNeeds = openNeeds({
-    quests: [qPlan, qReadyLive, qReadyNoLive, qStuck, qModel, qModelAllLimited, qOwner, qRoomWait, qArchivedWs, qArchivedRoom],
-    messages: [mOwnerAsk, mRoomOwnerPrompt, mRoomAsk, mNoFallback, mExplicitFalse, mSuggest, mFailedNote, mOpenForWait, mWaitOwner, mArchWs, mArchRoomPrompt, mArchRoom],
+    quests: [qPlan, qReadyLive, qReadyNoLive, qStuck, qModel, qModelAllLimited, qOwner, qRoomWait, qArchivedWs],
+    messages: [mOwnerAsk, mOtherPrompt, mOtherAsk, mNoFallback, mExplicitFalse, mSuggest, mFailedNote, mOpenForWait, mWaitOwner, mArchWs],
     projects,
-    rooms,
     users,
     settings: settingsMoney,
   })
@@ -361,12 +355,12 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   checkNeedShape(nReadyNoLive, "ready-nolive", "Notes")
   eq(nReadyNoLive.title, "Notes: add 'Dark mode' to the project?", "ready no-live title")
 
-  // stuck (room quest uses /#r/.../quest/...)
+  // stuck
   const nStuck = byKind("stuck")[0]!
   checkNeedShape(nStuck, "stuck", "Ichor")
   eq(nStuck.title, "Ichor: 'Dark mode' is stuck. Try again?", "stuck title")
   need(!nStuck.body.includes("RAW_SECRET"), "stuck body must never include raw q.why")
-  eq(nStuck.url, "/#r/r1/quest/q-stuck", "room quest url")
+  eq(nStuck.url, `/#w/${pLive.id}/quest/q-stuck`, "quest url")
   eq(JSON.stringify(nStuck.answers), JSON.stringify([{ label: "Try again", do: "again" }]), "stuck answer")
 
   // model (first 2 free models only; all-limited quest excluded!)
@@ -396,7 +390,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(!/\d/.test(moneyParts[1]!), `money reason segment must not contain numbers: ${nMoney.key}`)
   need(moneyParts[2]!.length > 0, `money key must include period or occurrence: ${nMoney.key}`)
 
-  // questions (workspace + room, no ? fallback, no suggest)
+  // questions (two Gods, no ? fallback, no suggest)
   const qs = byKind("question")
   eq(qs.length, 2, "expected 2 questions")
   const nQ1 = qs.find(n => n.message === "m-q-1")!
@@ -410,11 +404,11 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     { label: "Use lantern.png", do: "say", text: "Use lantern.png" },
   ]), "question answers capped at 2")
 
-  const nQRoom = qs.find(n => n.message === "m-r-ask")!
-  checkNeedShape(nQRoom, "question-room", "Ichor")
-  eq(nQRoom.title, "Ichor: Pick a header style", "question without ? falls back to first line")
-  eq(nQRoom.body, "Minimal or framed.", "question without ? body is rest")
-  eq(nQRoom.url, "/#r/r1/chat/m-r-ask", "question room url")
+  const nQOther = qs.find(n => n.message === "m-r-ask")!
+  checkNeedShape(nQOther, "question-other", "Beta")
+  eq(nQOther.title, "Beta: Pick a header style", "question without ? falls back to first line")
+  eq(nQOther.body, "Minimal or framed.", "question without ? body is rest")
+  eq(nQOther.url, `/#w/${pOther.id}/chat/m-r-ask`, "question url")
 
   // unread (failed note + owner waits-about)
   const unreads = byKind("unread")
@@ -436,7 +430,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     ["no waiting quest", settingsMoney, []],
     ["only paused waiting quest", settingsMoney, [{ ...qRoomWait, state: "paused" as const }]],
   ] as const) {
-    const got = openNeeds({ quests: qsList, messages: [], projects, rooms, users, settings: s })
+    const got = openNeeds({ quests: qsList, messages: [], projects, users, settings: s })
     eq(got.filter(n => n.kind === "money").length, 0, `money negative case: ${label}`)
   }
 }
@@ -456,13 +450,13 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
       { at: 2_000_000, what: "waits", cause: "owner" }, // same limit 30 min later
     ],
   })
-  const k1 = openNeeds({ quests: [qLimit1], messages: [], projects, rooms, users })[0]!.key
-  const k2 = openNeeds({ quests: [qLimit2], messages: [], projects, rooms, users })[0]!.key
+  const k1 = openNeeds({ quests: [qLimit1], messages: [], projects, users })[0]!.key
+  const k2 = openNeeds({ quests: [qLimit2], messages: [], projects, users })[0]!.key
   eq(k1, k2, "same model limit coming back after 30 min must keep the same key")
   need(k1.includes("party/a/b"), `model key must include tier and model: ${k1}`)
 
   const qLimitOtherModel = mkQuest({ ...qLimit1, wants: { tier: "judge", model: "x/y", models: [{ model: "c/d" }] } })
-  const kOtherModel = openNeeds({ quests: [qLimitOtherModel], messages: [], projects, rooms, users })[0]!.key
+  const kOtherModel = openNeeds({ quests: [qLimitOtherModel], messages: [], projects, users })[0]!.key
   need(kOtherModel !== k1, "different tier/model must produce a different key")
 
   // ready -> judging -> ready because main moved keeps the key
@@ -480,8 +474,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
       { at: 7000, what: "passed" },
     ],
   })
-  const kr1 = openNeeds({ quests: [qReady1], messages: [], projects, rooms, users })[0]!.key
-  const kr2 = openNeeds({ quests: [qReady2], messages: [], projects, rooms, users })[0]!.key
+  const kr1 = openNeeds({ quests: [qReady1], messages: [], projects, users })[0]!.key
+  const kr2 = openNeeds({ quests: [qReady2], messages: [], projects, users })[0]!.key
   eq(kr1, kr2, "ready -> judging -> ready after main moved must keep the key")
   eq(kr1, "qk2:ready::2000", "ready key uses last person event (go)")
 
@@ -491,15 +485,15 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     ...qStuck1,
     events: [...qStuck1.events!, { at: 3000, what: "resumed" }, { at: 4000, what: "stuck" }],
   })
-  const ks1 = openNeeds({ quests: [qStuck1], messages: [], projects, rooms, users })[0]!.key
-  const ks2 = openNeeds({ quests: [qStuck2], messages: [], projects, rooms, users })[0]!.key
+  const ks1 = openNeeds({ quests: [qStuck1], messages: [], projects, users })[0]!.key
+  const ks2 = openNeeds({ quests: [qStuck2], messages: [], projects, users })[0]!.key
   need(ks1 !== ks2 && ks1 === "qk3:stuck::1000" && ks2 === "qk3:stuck::3000", `Try again must make a new key: ${ks1} vs ${ks2}`)
 
   // Changed plan (added) makes a new key
   const qAsk1 = mkQuest({ id: "qk4", state: "asking", at: 1000, events: [{ at: 1000, what: "posted" }, { at: 2000, what: "planned" }] })
   const qAsk2 = mkQuest({ ...qAsk1, events: [...qAsk1.events!, { at: 3500, what: "added" }, { at: 4500, what: "planned" }] })
-  const ka1 = openNeeds({ quests: [qAsk1], messages: [], projects, rooms, users })[0]!.key
-  const ka2 = openNeeds({ quests: [qAsk2], messages: [], projects, rooms, users })[0]!.key
+  const ka1 = openNeeds({ quests: [qAsk1], messages: [], projects, users })[0]!.key
+  const ka2 = openNeeds({ quests: [qAsk2], messages: [], projects, users })[0]!.key
   need(ka1 !== ka2 && ka2 === "qk4:plan::3500", `Changed plan must make a new key: ${ka1} vs ${ka2}`)
 
   // Owner blocks with different reasons in the same quest must produce different keys; same reason kind keeps same key
@@ -530,12 +524,12 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     ...qOwnerDisk,
     why: "No model is chosen for the judge. Choose one in the settings of the workspace.",
   })
-  const koDisk = openNeeds({ quests: [qOwnerDisk], messages: [], projects, rooms, users })[0]!.key
-  const koGit1 = openNeeds({ quests: [qOwnerGit1], messages: [], projects, rooms, users })[0]!.key
-  const koGit2 = openNeeds({ quests: [qOwnerGit2], messages: [], projects, rooms, users })[0]!.key
-  const koNoSrv = openNeeds({ quests: [qOwnerNoSrv], messages: [], projects, rooms, users })[0]!.key
-  const koModP = openNeeds({ quests: [qOwnerNoModParty], messages: [], projects, rooms, users })[0]!.key
-  const koModJ = openNeeds({ quests: [qOwnerNoModJudge], messages: [], projects, rooms, users })[0]!.key
+  const koDisk = openNeeds({ quests: [qOwnerDisk], messages: [], projects, users })[0]!.key
+  const koGit1 = openNeeds({ quests: [qOwnerGit1], messages: [], projects, users })[0]!.key
+  const koGit2 = openNeeds({ quests: [qOwnerGit2], messages: [], projects, users })[0]!.key
+  const koNoSrv = openNeeds({ quests: [qOwnerNoSrv], messages: [], projects, users })[0]!.key
+  const koModP = openNeeds({ quests: [qOwnerNoModParty], messages: [], projects, users })[0]!.key
+  const koModJ = openNeeds({ quests: [qOwnerNoModJudge], messages: [], projects, users })[0]!.key
   need(koDisk !== koGit1, `different owner block reasons must have different keys: ${koDisk} vs ${koGit1}`)
   need(koDisk.includes(":disk:"), `disk owner key must include kind: ${koDisk}`)
   need(koGit1.includes(":git-access:"), `git owner key must include kind: ${koGit1}`)
@@ -550,9 +544,9 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const m10: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jun25, day_usd: 1, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true } }
   const m25: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jun26, day_usd: 1, month_usd: 25, why: "The limit for this month (25 USD) is used up.", owner: true } }
   const mJul: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jul22, day_usd: 1, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true } }
-  const kmJun10 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: m10 })[0]!.key
-  const kmJun25 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: m25 })[0]!.key
-  const kmJul10 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: mJul })[0]!.key
+  const kmJun10 = openNeeds({ quests: [qW], messages: [], projects, users, settings: m10 })[0]!.key
+  const kmJun25 = openNeeds({ quests: [qW], messages: [], projects, users, settings: m25 })[0]!.key
+  const kmJul10 = openNeeds({ quests: [qW], messages: [], projects, users, settings: mJul })[0]!.key
   eq(kmJun10, kmJun25, "money key must strip USD numbers within the same month")
   need(kmJun10 !== kmJul10, `money month limit in June and July must have different keys: ${kmJun10} vs ${kmJul10}`)
 
@@ -560,8 +554,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const pdJun: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jun25, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true } }
   const pdJul: Settings = { id: "main", rent: { ...rentDefaults, on: true }, rent_state: { at: jul22, day_usd: 0, month_usd: 0, why: "The account at Agent 37 is past due.", owner: true } }
   need(
-    openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: pdJun })[0]!.key
-      !== openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: pdJul })[0]!.key,
+    openNeeds({ quests: [qW], messages: [], projects, users, settings: pdJun })[0]!.key
+      !== openNeeds({ quests: [qW], messages: [], projects, users, settings: pdJul })[0]!.key,
     "past due in June and July must have different keys",
   )
 
@@ -578,8 +572,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const jun28 = Date.UTC(2026, 5, 28, 12, 0, 0)
   const s2 = rentSince({ at: jun26 + 3_600_000, day_usd: 0, month_usd: 0 }, { at: jun28, why: "The account at Agent 37 is past due.", owner: true })
   eq(s2, jun28, "second past-due occurrence in same month gets new since")
-  const kPd1 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: { ...pdJun, rent_state: { ...pdJun.rent_state!, since: s1 } } })[0]!.key
-  const kPd2 = openNeeds({ quests: [qW], messages: [], projects, rooms, users, settings: { ...pdJun, rent_state: { ...pdJun.rent_state!, at: jun28, since: s2 } } })[0]!.key
+  const kPd1 = openNeeds({ quests: [qW], messages: [], projects, users, settings: { ...pdJun, rent_state: { ...pdJun.rent_state!, since: s1 } } })[0]!.key
+  const kPd2 = openNeeds({ quests: [qW], messages: [], projects, users, settings: { ...pdJun, rent_state: { ...pdJun.rent_state!, at: jun28, since: s2 } } })[0]!.key
   need(kPd1 !== kPd2, `second past-due occurrence in same month must get a new key: ${kPd1} vs ${kPd2}`)
   const sMonthRoll = rentSince(
     { at: jun25, day_usd: 1, month_usd: 10, why: "The limit for this month (10 USD) is used up.", owner: true, since: jun25 },
@@ -599,33 +593,37 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const backLater: Message = { id: "ms-b", project: pLive.id, from: "you", back: true, text: "Answer back", at: 2600 }
   // Message in another project does NOT settle
   const otherChatLater: Message = { id: "ms-o", project: pNoLive.id, from: "you", by: ownerUser.id, text: "Blue", at: 2700 }
-  eq(openNeeds({ quests: [], messages: [ask, habitLater, otherGodLater, backLater, otherChatLater], projects, rooms, users }).length, 1,
+  eq(openNeeds({ quests: [], messages: [ask, habitLater, otherGodLater, backLater, otherChatLater], projects, users }).length, 1,
     "habit, other God, back, and other chat must not settle question")
 
   // Person writing later in same chat settles!
   const personLater: Message = { id: "ms-p", project: pLive.id, from: "you", by: ownerUser.id, text: "Blue", at: 3000 }
-  eq(openNeeds({ quests: [], messages: [ask, habitLater, personLater], projects, rooms, users }).length, 0,
+  eq(openNeeds({ quests: [], messages: [ask, habitLater, personLater], projects, users }).length, 0,
     "person writing later must settle question")
 
-  // Room question: last person before it was guest -> NO need; last person before it was owner -> YES need
-  const rGuest: Message = { id: "mr-g", project: pLive.id, room: roomOpen.id, from: "you", by: guestUser.id, text: "Can you change it?", at: 1000 }
-  const rAskAfterGuest: Message = { id: "mr-q1", project: pLive.id, room: roomOpen.id, from: "god", asks: true, text: "Which option?", at: 1100 }
-  eq(openNeeds({ quests: [], messages: [rGuest, rAskAfterGuest], projects, rooms, users }).length, 0,
-    "room question after guest must not need owner")
-
-  const rOwner: Message = { id: "mr-o", project: pLive.id, room: roomOpen.id, from: "you", by: ownerUser.id, text: "Make it red", at: 1050 }
-  eq(openNeeds({ quests: [], messages: [rGuest, rOwner, rAskAfterGuest], projects, rooms, users }).length, 1,
-    "room question after owner must need owner")
-
-  // Guest writing later in the same room settles the room question
-  const rGuestLater: Message = { id: "mr-g2", project: pLive.id, room: roomOpen.id, from: "you", by: guestUser.id, text: "Option B", at: 1200 }
-  eq(openNeeds({ quests: [], messages: [rGuest, rOwner, rAskAfterGuest, rGuestLater], projects, rooms, users }).length, 0,
-    "person writing later in room settles question")
+  // Several people in one chat: what the God asks a member waits for that member and for nobody else.
+  const member: Message = { id: "mr-g", project: pLive.id, from: "you", by: guestUser.id, text: "Can you change it?", at: 1000 }
+  const askMember: Message = { id: "mr-q1", project: pLive.id, from: "god", asks: true, to: guestUser.id, text: "Which option?", at: 1100 }
+  const askOwner: Message = { id: "mr-q2", project: pLive.id, from: "god", asks: true, text: "May it cost money?", at: 1150 }
+  const keys = (messages: Message[], who?: string) => openNeeds({ quests: [], messages, projects, users, ...(who && { member: who }) }).map(n => n.key).join()
+  eq(keys([member, askMember, askOwner]), "ask:mr-q2", "the owner has to answer only what is asked of the owner")
+  eq(keys([member, askMember, askOwner], guestUser.id), "ask:mr-q1", "a member has to answer only what is asked of them")
+  eq(keys([member, askMember, askOwner], "somebody-else"), "", "a question to one member waits for another one")
+  const memberLater: Message = { id: "mr-g2", project: pLive.id, from: "you", by: guestUser.id, text: "Option B", at: 1200 }
+  eq(keys([member, askMember, askOwner, memberLater], guestUser.id), "", "answering settles a member's question")
+  eq(keys([member, askMember, askOwner, memberLater]), "ask:mr-q2", "a member's words settle a question to the owner")
+  const ownerLater: Message = { id: "mr-o", project: pLive.id, from: "you", by: ownerUser.id, text: "No", at: 1250 }
+  eq(keys([member, askMember, askOwner, ownerLater]), "", "answering settles the owner's question")
+  eq(keys([member, askMember, askOwner, ownerLater], guestUser.id), "ask:mr-q1", "the owner's words settle a question to a member")
+  const failed: Message = { ...member, id: "mr-f", note: "open", state: "failed" }
+  eq(keys([failed], guestUser.id), "note:mr-f", "a member does not see that their words were not read")
+  eq(keys([{ ...failed, by: ownerUser.id }], guestUser.id), "", "a member is told of the owner's unread words")
+  need(openNeeds({ quests: [], messages: [failed], projects, users })[0]!.title === "Ichor: could not read a message", "the owner is told it was their message")
 
   // waits-about settles when note is no longer open
   const noteDone: Message = { id: "nw-1", project: pLive.id, from: "you", by: ownerUser.id, text: "Do it", note: "done", at: 1000 }
   const waitsMsg: Message = { id: "waits-nw-1-xyz", project: pLive.id, from: "god", asks: true, about: noteDone.id, text: "I cannot read your message yet.", at: 1100 }
-  eq(openNeeds({ quests: [], messages: [noteDone, waitsMsg], projects, rooms, users }).length, 0,
+  eq(openNeeds({ quests: [], messages: [noteDone, waitsMsg], projects, users }).length, 0,
     "waits-about must settle when note is done")
 }
 
@@ -650,14 +648,14 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(rentStatus({ hasKey: false, rentOn: true }).owner, true, "elastic missing AGENT37_KEY -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, missing: "No machine can be made. Ichor still needs MODEL_KEY." }).owner, true, "elastic missing relay key -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, pastDue: true }).owner, true, "elastic past due -> owner:true")
-  const monthHit = rentLimit({ day: 0.5, month: 10, more: 0.1, day_usd: 1, month_usd: 10 })
+  const monthHit = limitOf({ day: 0.5, month: 10, more: 0.1, day_usd: 1, month_usd: 10 })
   need(monthHit && monthHit.owner === true, "elastic month limit -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, spent: monthHit }).owner, true, "elastic status month limit -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: true, barred: monthHit }).owner, true, "elastic status barred month limit -> owner:true")
   const lowBal = { why: "The balance at Agent 37 (0.00 USD) does not cover one day of a machine.", owner: true }
   eq(rentStatus({ hasKey: true, rentOn: true, barred: lowBal }).owner, true, "elastic status barred low balance -> owner:true")
   eq(rentStatus({ hasKey: true, rentOn: false, barred: lowBal }).owner, false, "elastic status barred ignored when rent off -> owner:false")
-  const dayHit = rentLimit({ day: 1, month: 2, more: 0.1, day_usd: 1, month_usd: 10 })
+  const dayHit = limitOf({ day: 1, month: 2, more: 0.1, day_usd: 1, month_usd: 10 })
   need(dayHit && dayHit.owner === false, "elastic day limit -> owner:false")
   eq(rentStatus({ hasKey: true, rentOn: true, spent: dayHit }).owner, false, "elastic status day limit -> owner:false")
   eq(rentStatus({ hasKey: true, rentOn: true, barred: dayHit }).owner, false, "elastic status barred day limit -> owner:false")
@@ -671,7 +669,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     rent: { ...rentDefaults, on: true },
     rent_state: { at: NOW - 4_000, balance_usd: 0, day_usd: 0, month_usd: 0, why: lowBal.why, owner: true, since: NOW - 4_000 },
   }
-  const balNeeds = openNeeds({ quests: [qWaitBal], messages: [], projects, rooms, users, settings: balSettings })
+  const balNeeds = openNeeds({ quests: [qWaitBal], messages: [], projects, users, settings: balSettings })
   eq(balNeeds.length, 1, "low balance with waiting quest must produce 1 money need")
   eq(balNeeds[0]!.title, "Ichor: rented server balance is too low", "low balance moneyTitle")
 
@@ -712,14 +710,14 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(waitMsgs[0]!.asks, true, "waits- message for owner cause must have asks:true")
   eq(waitMsgs[0]!.about, n1.id, "waits- message for owner cause must have about = note id")
 
-  const storeNeeds = openNeeds({ quests: [], messages: all("message"), projects: all("project"), rooms: [], users: all("user") })
+  const storeNeeds = openNeeds({ quests: [], messages: all("message"), projects: all("project"), users: all("user") })
   eq(storeNeeds.length, 1, "openNeeds should surface god waits-about as 1 unread need")
   eq(storeNeeds[0]!.kind, "unread", "god waits-about kind must be unread")
 
   // god.apply() saves answers (<=2, <=30 chars) ONLY when asks === true
   const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: Date.now() }
   const nAsk = wish(p, { text: "Change logo", by: ownerUser.id })
-  apply(p, undefined, [nAsk], {
+  apply(p, [nAsk], {
     reply: "Which logo should we use?",
     asks: true,
     answers: ["  Lantern icon  ", "Owl icon with a very very long label over thirty characters", "Third option"],
@@ -732,7 +730,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(mAskSaved!.answers![1]!.length <= 30, `apply answer 2 must be <= 30 chars: ${mAskSaved!.answers![1]}`)
 
   const nNoAsk = wish(p, { text: "Status", by: ownerUser.id })
-  apply(p, undefined, [nNoAsk], {
+  apply(p, [nNoAsk], {
     reply: "All done. Shall I also tidy CSS?",
     asks: false,
     answers: ["Yes", "No"],
@@ -749,7 +747,6 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     tasks: madeUpTasks,
     messages: [],
     projects: [madeUpProject],
-    rooms: [],
     users,
   })
   const needByQuest = new Map(got.map(n => [n.quest!, n]))

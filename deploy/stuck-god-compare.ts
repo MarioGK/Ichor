@@ -21,6 +21,8 @@ const COMPARED_KIND_MAP = {
   media: true,
   routine: true,
   habit: true,
+  todo: true,
+  schedule: true,
   settings: true,
 } satisfies Record<ComparedKind, true>
 
@@ -269,7 +271,7 @@ export function compareStore(
     }
     if (id === ctx.stuckQuestId) {
       const label = `quest ${bq.n}`
-      for (const field of ["id", "n", "project", "at", "room", "by", "title", "goal", "words", "media"] as const) {
+      for (const field of ["id", "n", "project", "at", "by", "title", "goal", "words", "media"] as const) {
         const err = diffField(label, field, bq[field], aq[field])
         if (err) errors.push(err)
       }

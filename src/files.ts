@@ -6,12 +6,13 @@
  */
 import { mkdirSync } from "node:fs"
 import { open, rm } from "node:fs/promises"
+import { bringFilm } from "./film.ts"
 import { label, type Kind, type Readable } from "./kinds.ts"
 import { read as readMedia } from "./media.ts"
 import { isTransient, type ReadableOptions } from "./readable.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
-import { home } from "./store.ts"
+import { get, home } from "./store.ts"
 import type { Server } from "./types.ts"
 import { peekZipFileCount, unpackSafe, type SafeUnpackOptions, type SafeUnpackResult } from "./unpack.ts"
 import { kindOfFile, view } from "./view.ts"
@@ -140,6 +141,7 @@ stream=""
 
 target="$base/$ID"
 [ ! -L "$target" ] || { echo "Symlink at target directory." >&2; exit 1; }
+[ ! -e "$target" ] || [ -d "$target" ] || { echo "Target is not a directory." >&2; exit 1; }
 
 if [ -e "$target" ]; then
   old=$(mktemp -d "$base/.old-$ID.XXXXXX")
@@ -352,6 +354,11 @@ async function prepareAndCopyOne(
   const unpackFn = opts?.unpack ?? unpackSafe
 
   try {
+    const doc = get("media", id)
+    if (s && doc?.type.startsWith("video/")) {
+      return { kind: "line", line: await bringFilm(s, doc, MEDIA_MOST, runFn) }
+    }
+
     const m = await readMedia(id).catch(() => undefined)
     if (!s || !m) {
       return { kind: "line", line: "- One file could not be read, so you do not have it." }

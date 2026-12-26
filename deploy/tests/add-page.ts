@@ -272,21 +272,17 @@ try {
   await waitFor(`document.querySelector(".gk-tip-pop[role=tooltip]")`, "shared Tip tooltip opens on click")
   await evalPage(`document.querySelector(".gk-sheet .gk-tip-btn").click()`)
   await waitFor(`!document.querySelector(".gk-tip-pop[role=tooltip]")`, "shared Tip tooltip closes on second click")
-  need(await evalPage<string>(`location.hash`) === "", "Opening dialog from empty Ichor must not change hash")
+  need(await evalPage<string>(`location.pathname + location.hash`) === "/", "Opening dialog from empty Ichor must not change hash")
 
   // --- 2. Without a GitHub key: quiet line + fold, NO field for the key ---
   await waitFor(`document.querySelector(".add-nokey")`, "no-key guidance")
-  const noKeyInfo = await evalPage<{ text: string; foldText: string; inputs: number }>(`(() => {
-    const fold = document.querySelector(".add-key-fold");
-    fold.open = true;
-    return {
-      text: document.querySelector(".add-nokey")?.textContent || "",
-      foldText: fold.textContent || "",
-      inputs: document.querySelectorAll(".add-nokey input").length,
-    };
-  })()`)
+  const noKeyInfo = await evalPage<{ text: string; high: number; inputs: number }>(`(() => ({
+    text: document.querySelector(".add-nokey")?.textContent || "",
+    high: document.querySelector(".add-nokey button")?.getBoundingClientRect().height || 0,
+    inputs: document.querySelectorAll(".add-nokey input").length,
+  }))()`)
   need(noKeyInfo.inputs === 0, "Dialog must never offer an input field for the GitHub key")
-  need(noKeyInfo.foldText.includes("github") && noKeyInfo.foldText.includes("GITHUB_TOKEN"), `No-key fold missing instructions: ${noKeyInfo.foldText}`)
+  need(noKeyInfo.text.includes("Open GitHub settings") && noKeyInfo.high >= 44, `The way to the Ichor app is missing: ${JSON.stringify(noKeyInfo)}`)
 
   // --- 3. Closing by Escape, Back, and outside backdrop tap keeps typed text and hash; Ctrl+K ignored while open ---
   await setInput(".add-input", "owner/lantern-web")
@@ -302,7 +298,7 @@ try {
   // Escape closes dialog, keeps text, leaves hash unchanged
   await pressKey("Escape", "Escape", 27)
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed on Escape")
-  need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after Escape")
+  need(await evalPage<string>(`location.pathname + location.hash`) === "/", "Hash must stay unchanged after Escape")
 
   // Reopen -> draft text kept!
   await clickWelcomeAdd()
@@ -311,7 +307,7 @@ try {
   // Browser Back closes dialog, keeps text, leaves hash unchanged
   await evalPage(`history.back()`)
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed on Back")
-  need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after Back")
+  need(await evalPage<string>(`location.pathname + location.hash`) === "/", "Hash must stay unchanged after Back")
 
   // Reopen -> outside tap / backdrop click closes dialog and keeps text
   await clickWelcomeAdd()
@@ -319,7 +315,7 @@ try {
   await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 })
   await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 })
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed on outside backdrop click")
-  need(await evalPage<string>(`location.hash`) === "", "Hash must stay unchanged after backdrop click")
+  need(await evalPage<string>(`location.pathname + location.hash`) === "/", "Hash must stay unchanged after backdrop click")
 
   // Reopen and verify draft kept
   await clickWelcomeAdd()
@@ -442,10 +438,10 @@ try {
   // Restore network and Add for real!
   await cdp("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
   await evalPage(`document.querySelector(".add-submit").click()`)
-  await waitFor(`/^#w\\/[^/]+\\/chat$/.test(location.hash) && document.querySelectorAll(".wish-btn").length === 3`, "navigated to #w/ID/chat with hello and 3 wishes")
+  await waitFor(`/^\\/[^/]+\\/chat$/.test(location.pathname) && document.querySelectorAll(".wish-btn").length === 3`, "navigated to its chat with hello and 3 wishes")
 
-  const addedHash = await evalPage<string>(`location.hash`)
-  const addedId = addedHash.split("/")[1]!
+  const addedPath = await evalPage<string>(`location.pathname`)
+  const addedId = (await evalPage<string>(`localStorage.getItem("last")`)).split("/")[1]!
   need(!await evalPage<string | null>(`localStorage.getItem("ichor.add.draft")`), "Draft must be cleared after successful Add")
   need(!await evalPage<boolean>(`Boolean(history.state && history.state.ichorAdd)`), "location.replace must replace the dialog history entry so back does not reopen it")
 
@@ -552,17 +548,17 @@ try {
 
   // --- 6. #settings/add opens dialog and becomes #settings; Settings has NO address form ---
   await evalPage(`location.hash = "#settings/add"`)
-  await waitFor(`location.hash === "#settings" && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`, "#settings/add opens dialog and becomes #settings")
+  await waitFor(`location.pathname === "/settings" && Boolean(document.querySelector(".gk-sheet[role=dialog]"))`, "#settings/add opens dialog and becomes #settings")
   await pressKey("Escape", "Escape", 27)
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed after #settings/add")
   const settingsForm = await evalPage<boolean>(`Boolean(document.querySelector("#add-workspace, main form input[name=url]"))`)
   need(!settingsForm, "Settings page must no longer have an Add a workspace form")
 
   // --- 7. Opens from Menu rail and from Search (empty & owner/name via keyboard) ---
-  await evalPage(`location.hash = ${JSON.stringify(addedHash)}`)
+  await evalPage(`location.hash = "#w/${addedId}/chat"`)
   await waitFor(`document.querySelector(".rail .mn-add")`, "rail add button")
   await evalPage(`document.querySelector(".rail .mn-add").click()`)
-  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && location.hash === ${JSON.stringify(addedHash)}`, "opened from menu rail")
+  await waitFor(`document.querySelector(".gk-sheet[role=dialog]") && location.pathname === ${JSON.stringify(addedPath)}`, "opened from menu rail")
   await pressKey("Escape", "Escape", 27)
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed after rail open")
 
@@ -592,13 +588,13 @@ try {
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]")`, "closed before archiving")
 
   // Archive the only workspace -> Welcome all-archived has "Add a workspace" (not Open Settings), and dialog shows "Bring it back"
-  await evalPage(`location.hash = "#w/${addedId}/setup"`)
+  await evalPage(`location.hash = "#w/${addedId}/setup/archive"`)
   await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Archive")`, "workspace setup Archive button")
   await evalPage(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Archive").click()`)
   await waitFor(`document.querySelector("button[data-armed]")`, "Archive button armed")
   await evalPage(`document.querySelector("button[data-armed]").click()`)
   await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Bring it back")`, "workspace archived")
-  await evalPage(`location.hash = ""`)
+  await evalPage(`history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate"))`)
   await waitFor(`document.querySelector(".gt-stage h2")?.textContent?.includes("Every workspace is archived")`, "all-archived Welcome")
   const archWelcome = await evalPage<{ hasAdd: boolean; hasOpenSettings: boolean }>(`({
     hasAdd: [...document.querySelectorAll(".gt-stage button")].some(b => b.textContent?.trim() === "Add a workspace"),

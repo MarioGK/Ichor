@@ -11,18 +11,19 @@
  * - taskSay returns "Being proven" when task.proofs has one with state "runs"
  * - task rows show a proof line; task Details has "Helper's note" (not green) and "Note for the next one"
  * - cards for push?, going and delivered show proof count linking to quest page; What the Judge saw stays below
- * - guests get NO proofs or asked from src/rooms.ts and see NO proofs on cards
+ * - a member gets the proofs of their own God and nothing of another one; a card for a guest shows none
  * - src/web/proof.tsx imports provenRows from src/proven.ts
  */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { provenCount, provenRows } from "../../src/proven.ts"
-import { guest, type Scope } from "../../src/rooms.ts"
+import { proofLine, provenCount, provenRows } from "../../src/proven.ts"
+import { member, type Seen } from "../../src/member.ts"
 import { taskSay, usual } from "../../src/status.ts"
 import type { Proof, Quest, Task } from "../../src/types.ts"
 import { QuestCardView } from "../../src/web/quest.tsx"
+import { TaskProofLine } from "../../src/web/proof.tsx"
 import { QuestPageView, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
@@ -417,26 +418,71 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   need(!guestCard.includes("card-proof") && !guestCard.includes("3 of 3 proven") && !guestCard.includes("export.ts"), "guest card must not show proofs")
 }
 
-// 13. Guests get NO proofs or asked from src/rooms.ts (neither on quests nor on tasks).
+// 13. A member of this God gets its proofs, somebody of another God gets nothing.
 {
-  const scope: Scope = {
-    me: { id: "u-guest", owner: false, session: "s-guest" },
-    rooms: new Set(["r-1"]),
-    gods: new Set([project.id]),
-    members: new Set(["owner", "u-guest"]),
-    seen: { me: { id: "u-guest" }, gods: new Set(), people: new Set(), others: [] },
-  }
-  const roomQuest: Quest = { ...byKey.proof_all!, room: "r-1" }
-  const gq = guest(scope, "quest", roomQuest) as Record<string, unknown> | undefined
-  need(gq, "guest should see the room quest")
-  need(!("proofs" in gq), "guest quest from src/rooms.ts must NOT contain proofs")
-  need(!("asked" in gq), "guest quest from src/rooms.ts must NOT contain asked")
-  const rawJson = JSON.stringify(gq)
-  need(!rawJson.includes("export.ts") && !rawJson.includes("media_proof_all_1"), "guest quest JSON leaked proof data")
-
+  const who = (god: string): Seen => ({ me: { id: "u-mem" }, gods: new Set([god]), people: new Set() })
+  const mine = member(who(project.id), "quest", byKey.proof_all!) as Quest | undefined
+  need(mine?.proofs?.length === byKey.proof_all!.proofs!.length, "A member does not get the proofs of their God.")
+  need(member(who("elsewhere"), "quest", byKey.proof_all!) === undefined, "A quest of another God reaches a member.")
   const qTask = tasks.find(t => t.quest === byKey.proof_all!.id)!
-  const gt = guest(scope, "task", qTask)
-  need(gt === undefined, "guest must get undefined for task documents from src/rooms.ts")
+  need(member(who("elsewhere"), "task", qTask) === undefined, "A task of another God reaches a member.")
 }
 
-console.log("All proof-page checks passed (order, green-only-when-proven, Not proven visible, Judge claim never green, HTML tags as text, >6 ordering, asking plan proofs, task Being proven, cards, guest privacy).")
+// 14. Small quests have no plan. A task's command and the Angel's links answer different questions.
+{
+  const base = byKey.proof_all!
+  const command = base.proofs![0]!
+  const wish = base.asked![0]!
+  const small: Quest = { ...base, small: true, plan: undefined, asked: [], proofs: [] }
+  const task: Task = {
+    id: "small-export", quest: small.id, n: 1, title: "Export plain text", brief: wish.what,
+    after: [], state: "done", tries: 1,
+  }
+  const seen: Seen = { me: { id: "u-mem" }, gods: new Set([project.id]), people: new Set() }
+  function check(q: Quest, part: Task | undefined, count: number, reason: string, taskText?: string) {
+    const mine = member(seen, "quest", q) as Quest | undefined
+    need(mine?.small, "Member lost the small quest flag")
+    const parts = part ? [part] : []
+    const total = part ? 1 : 0
+    const tally = `${count} of ${total} proven`
+    for (const view of [q, mine]) {
+      const html = renderPage(view, { tasks: parts })
+      const start = html.indexOf('data-target="proof"')
+      need(start >= 0, "Missing small quest Proof section")
+      const card = visibleOnPage(html.slice(start, html.indexOf("</section>", start)))
+      const line = part ? renderToStaticMarkup(createElement(TaskProofLine, { q: view, task: part })) : ""
+      const summary = proofLine(view, parts)
+      need(!/\bplan(?:ned)?\b/i.test(card + line + summary), "Small proof mentioned a plan")
+      need(card.includes(tally) && card.includes(reason), `Expected ${tally} and ${reason} in ${card}`)
+      need(card.includes('data-proof="proven"') === (count === 1), "Incorrect small proof badge")
+      if (taskText) need(line.includes(taskText), `Expected ${taskText} in ${line}`)
+      if (view.asked?.length && !count) {
+        need(card.includes("Not proven") && card.includes("The Angel says: " + wish.saw), "Missing visible Angel observation")
+      }
+      need(proofLine(view, parts, true) === tally + ".", "Guest summary must contain only counts")
+    }
+  }
+
+  for (const state of ["waiting", "running"] as const) {
+    check({ ...small, state: "working" }, { ...task, state }, 0, 'data-proof="waits"', "Waiting for proof")
+  }
+  const missing = "The builder gave no proof command."
+  check(small, task, 0, missing, missing)
+  check(small, undefined, 0, "No proof check is available yet.")
+  need(proofLine(small, []).includes("No proof check is available yet."), "Missing empty small summary")
+
+  const unlinked: Quest = { ...small, proofs: [command], asked: [{ ...wish, proofs: [] }] }
+  check(unlinked, task, 0, "The Angel linked no proof to this wish.", missing)
+  const checked = { ...task, proofs: [command] }
+  check({ ...unlinked, asked: [{ ...wish, proofs: ["unknown"] }] }, checked, 0, "The named proof was not found.", "Proven")
+  check({ ...unlinked, asked: [wish] }, checked, 1, "bun deploy/tests/export.ts", "bun deploy/tests/export.ts")
+  const failed: Proof = { id: command.id, what: command.what, state: "bad", why: "Export was empty." }
+  check({ ...small, proofs: [failed], asked: [wish] }, { ...task, proofs: [failed] }, 0, failed.why!, failed.why)
+
+  const ordinary = { ...small, small: false }
+  need(proofLine(ordinary, [task]).includes("Its plan named no proof."), "Ordinary task wording changed")
+  need(proofLine(ordinary, []).includes("no proof checks were planned."), "Ordinary empty summary changed")
+  need(renderPage(ordinary, { tasks: [] }).includes("No proof checks were planned."), "Ordinary empty card changed")
+}
+
+console.log("All proof-page checks passed (order, green-only-when-proven, Not proven visible, Judge claim never green, HTML tags as text, >6 ordering, asking plan proofs, task Being proven, cards, guest privacy, small quests).")

@@ -30,6 +30,14 @@ True black, forged silver, arterial red for what lives, one gold that means only
 - Strength None, Calm, Strong, Wild from the settings counts for all of it. With reduced motion nothing moves and nothing is lost.
 - 60 frames on a normal phone with 60 quests; only `transform` and `opacity` move; no big blur; nothing runs while the page is hidden.
 
+### Effects, for whoever changes a page
+
+- A moment starts in one place, `src/web/effects/happened.ts`, from what changed. A page never starts one by itself. It plays where the quest is seen: give a card `data-quest`, a line of news `data-news-quest`, a sign on the map `data-place`, a city `data-city`.
+- Everything that moves is in `src/web/effects/catalogue.ts` and can be played under Settings, Effects.
+- A rule for less motion stands inside `:root:not([data-motion="anyway"])`, and code asks `reducedMotion()`, never the device.
+- One sign of life for each quest. A tap is answered by `feel()`, a number that changes stands in `<CountUp>`.
+- Tests: `moments.ts`, `effects-page.ts`, `effects-fast.ts`.
+
 ## Where the pages are
 
 Since 25 December 2026 every page is in `src/web/game/`. The old files are gone. A branch that still changes one of them moves its change to the new file, in the new look, with the same feature and its test. Never bring an old file back, and never drop the feature because of the conflict.
@@ -37,17 +45,43 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 | Old | New |
 |---|---|
 | `src/web/chat.tsx` | `game/chat.tsx` (rows: `buildChatStream`; a message: `Message`; the head: `GodHead`) |
-| `src/web/board.tsx` | `game/board.tsx`, `game/heroes.tsx` (Leaders, Tavern), `game/trophies.tsx` |
+| `src/web/board.tsx` | `game/board.tsx`, `game/heroes.tsx` (Heroes), `game/trophies.tsx`, `game/notes.tsx` (quest & history notes) |
 | `src/web/questpage.tsx` | `game/quest.tsx`, `game/fight.tsx` (the Angel and the proof) |
 | `src/web/rail.tsx` | `game/menu.tsx` (menu and the bar of the phone) |
-| `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx`, `game/history.tsx` |
+| `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx` (`game/own-server.tsx`), `game/history.tsx` |
 | `src/web/share.tsx`, Gate, Welcome, Notices | `game/gate.tsx` |
+| `src/web/settings.tsx` | `settings/` (one file for each tab in `settings/tabs/`) |
 
-Not moved: `composer.tsx`, `settings.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
+People who share a God are in `src/web/people.tsx`; the head of the chat says who else is here.
+
+Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `atlas/` (the map).
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
 
-One truth for each thing: words, time left and "first try" from `glance.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
+One truth for each thing: words, time left and "first try" from `glance.ts`; counts come from `src/web/counts.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
+
+## The map
+
+- From far away, the map shows only the citadel and the cities, never single quests.
+- One road leads from the citadel to each city; no lines between single quests in the world view.
+- Places never jump: cities keep stable slots in `src/web/atlas/cities.ts`.
+- Counts come only from `src/web/counts.ts`.
+- Gold is used only for what needs the owner.
+- Only what is running moves, and at most one thing moves in each city.
+- World map CSS rules live in `src/web/atlas/world-map.css` (same reduced-motion, hidden-pause and >= 12 px rules as `atlas.css`).
+
+## Settings: how to add a tab or a setting
+
+1. A tab is one file in `src/web/settings/tabs/`. Copy a small one, such as `where.tsx`, and add its import and its place in `settings/tabs.ts`. Nothing else has to change.
+2. `items({...})` lists its settings: `name`, `what` (one short sentence, always seen), `help` (behind the "?"), `words` (what people also look for), `who` (`"owner"` when a member may not change it, as in `src/rights.ts`).
+3. `place` is `"ichor"` (`#settings/TAB`), `"god"` (`#w/ID/setup/TAB`) or `"room"`. `scope` says for whom it counts when that is not the whole place.
+4. `now` gives the value in a few words for the list, so that one sees it without opening the tab.
+5. `View` draws it with the rows of `settings/row.tsx`: `Switch`, `Choice`, `Several`, `Text`, `Num`, `Time`, `Slide`, and `Own` for everything else, inside a `Section`.
+6. `save` of a row is `v => change("order", {...})`. `change` waits for the answer of Ichor, so "Saved", "Not saved", Undo, no connection and two people at once are done for you. Never use `order` for a value.
+7. Give `usual`, and the row offers the way back to it. Give `ask` with a sentence when a change is dangerous or costs money.
+8. A new value needs its check in its file in `src/orders/`, its line in `src/rights.ts` and its field in `src/member.ts` when a member may see it.
+9. What is large loads in the tab: `later(...)`, as in `tabs/github.tsx`.
+10. Add it to `deploy/tests/settings-page.ts` (changed in the page, looked for in the store). `deploy/tests/settings.ts` checks the words by itself.
 
 ## Rules for the code
 
@@ -55,3 +89,7 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; the
 - `kit.tsx` and `kit.css` hold every shared part. A page takes them and brings only its own layout. No second button, card, tooltip or meter.
 - No library. No build step. Load what is large only when it is shown.
 - AGENTS.md counts, above all "Great on the phone" and "Proof, not words".
+
+## Pre-"Go live" card (for Quest page, Conversation, Board, and Inbox)
+
+`GoLiveCard` in `src/web/game/golive.tsx` (`golive.css`) is the one gold card shown for a quest in state `push?` (never for guests or archived workspaces). It uses only parts from `kit.tsx`, takes all wording from `src/notice.ts`, and reads no global state so the inbox (Quest 17) can drop it in unchanged. Pass `quest` (fields used by `noticeOf`), `moves` (ordered `Move[]` such as Go live / Add it to the project, Change something, and Stop with `asksFirst: true`), and `onMove(move)`; optional `header`, `composer`, `footer`, `expandedMoveId`, `busyId`, `disabled`, `mediaUrl`, `title`, and `as` adapt the outer forged `Plate` to each surface without duplicating buttons or sentences.

@@ -15,7 +15,7 @@ export type Person = Pick<User, "id" | "role"> & { looked?: Record<string, numbe
 export type SeenEntry = {
   key: string
   at: number
-  message?: Pick<Message, "from" | "by">
+  message?: Pick<Message, "from" | "by" | "todos">
   quest?: Pick<Quest, "id">
 }
 
@@ -69,7 +69,7 @@ const maxOpt = (a: number | undefined, b: number | undefined): number | undefine
   a === undefined ? b : b === undefined ? a : Math.max(a, b)
 
 /**
- * The unread mark of `me` for `chatKey` ("w:<projectId>" or "r:<roomId>").
+ * The unread mark of `me` for `chatKey` ("w:<projectId>").
  * For the owner, this is the highest mark across all user documents with role "owner"
  * (because the key link and TerraScale sign-in are two ids of the same person).
  * For a guest, only their own user document counts.
@@ -132,7 +132,7 @@ export function firstNew(
   for (const entry of entries) {
     if (entry.message === undefined && entry.quest === undefined) continue
     if (!Number.isFinite(entry.at) || !(entry.at > mark)) continue
-    if (entry.message && isOwnMessage(me, entry.message, users)) continue
+    if (entry.message && (entry.message.todos?.length || isOwnMessage(me, entry.message, users))) continue
     found.push(entry)
   }
   const first = found[0]

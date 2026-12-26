@@ -1,0 +1,460 @@
+/** Calm Blood Atlas world map: citadel in the middle, cities around it, one static road to each, and thumb controls. */
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from "react"
+import type { Project } from "../../types.ts"
+import { svgUrl } from "../game/art.tsx"
+import { Button } from "../game/kit.tsx"
+import { cityBuilding, cityGlow } from "../game/sigil/city.ts"
+import { mapGround } from "../game/sigil/world.ts"
+import { useCamera } from "./camera.ts"
+import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
+import {
+  CONTROLS_H,
+  placeWords,
+  worldLayout,
+  type Box,
+  type City,
+  type WorldLayout,
+  type WorldModel,
+} from "./cities.ts"
+import css from "./world-map.css" with { type: "text" }
+
+const ROAD_ORDER: Record<"calm" | "run" | "you", number> = {
+  calm: 0,
+  run: 1,
+  you: 2,
+}
+
+const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
+  width,
+  height,
+  roads,
+}: {
+  width: number
+  height: number
+  roads: WorldLayout["roads"]
+}) {
+  const patId = useId().replace(/[^a-z0-9]/gi, "")
+  const gridUrl = useMemo(() => svgUrl(mapGround("grid", { tone: "dark", size: 240 })), [])
+  const orderedRoads = useMemo(
+    () => [...roads].sort((a, b) => ROAD_ORDER[a.tone] - ROAD_ORDER[b.tone]),
+    [roads],
+  )
+
+  return (
+    <svg
+      className="atlas-svg"
+      aria-hidden="true"
+      viewBox={`0 0 ${width} ${height}`}
+      width={width}
+      height={height}
+    >
+      <defs>
+        <pattern id={`wg-${patId}`} width="240" height="240" patternUnits="userSpaceOnUse">
+          <image href={gridUrl} width="240" height="240" opacity="0.22" />
+        </pattern>
+      </defs>
+      <rect className="atlas-ground" x="0" y="0" width={width} height={height} fill={`url(#wg-${patId})`} />
+      <g className="atlas-roads">
+        {orderedRoads.map(r => (
+          <path
+            key={r.id}
+            className="atlas-road"
+            data-road={r.id}
+            data-tone={r.tone}
+            d={r.d}
+          />
+        ))}
+      </g>
+    </svg>
+  )
+})
+
+const CityCard = memo(function CityCard({
+  city,
+  item,
+  selected,
+  onSelect,
+  onFocus,
+}: {
+  city: City
+  item: WorldLayout["cities"][number]
+  selected: boolean
+  onSelect: (id: string) => void
+  onFocus?: (box: Box) => void
+}) {
+  const { box, art, border } = item
+  const buildingSrc = useMemo(
+    () => svgUrl(cityBuilding(city.slot, city.stage, city.tone, { tone: "dark" })),
+    [city.slot, city.stage, city.tone],
+  )
+  const glowSrc = useMemo(
+    () => (city.tone === "run" ? svgUrl(cityGlow(city.slot, city.stage, city.tone, { tone: "dark" })) : undefined),
+    [city.slot, city.stage, city.tone],
+  )
+
+  const words = placeWords(city).trim()
+  const ariaLabel = words ? `${city.name}. ${words}` : `${city.name}.`
+
+  return (
+    <li className="atlas-city-item">
+      <button
+        type="button"
+        className="atlas-city"
+        data-place={city.id}
+        data-tone={city.tone}
+        data-stage={city.stage}
+        data-selected={selected || undefined}
+        data-holds={city.holds.join(" ")}
+        aria-label={ariaLabel}
+        style={{ ...boxStyle(box), borderWidth: `${border}px` }}
+        onClick={e => {
+          e.stopPropagation()
+          onSelect(city.id)
+        }}
+        onFocus={() => onFocus?.(box)}
+      >
+        <span
+          className="atlas-city-frame"
+          style={boxStyle(art, border)}
+          aria-hidden="true"
+        >
+          <img
+            className="atlas-city-art"
+            src={buildingSrc}
+            width={art.w}
+            height={art.h}
+            alt=""
+            draggable={false}
+          />
+          {glowSrc && (
+            <img
+              className="atlas-city-glow"
+              src={glowSrc}
+              width={art.w}
+              height={art.h}
+              alt=""
+              draggable={false}
+            />
+          )}
+        </span>
+        <PlaceBody layout={item} />
+      </button>
+    </li>
+  )
+})
+
+export type WorldViewProps = {
+  project: Project
+  world: WorldModel
+  layout: WorldLayout
+  selectedId: string | null
+  announcement?: string
+  onSelectCity: (id: string) => void
+  onSelectCitadel: () => void
+  stageRef?: RefObject<HTMLDivElement | null>
+  layerRef?: RefObject<HTMLDivElement | null>
+  onFocusPlace?: (box: Box) => void
+  isWhole?: boolean
+  onZoomIn?: () => void
+  onZoomOut?: () => void
+  onWhole?: () => void
+}
+
+/** Pure world map view (props in, no live store) so tests render it directly with renderToStaticMarkup. */
+export const WorldView = memo(function WorldView({
+  project,
+  world,
+  layout,
+  selectedId,
+  announcement,
+  onSelectCity,
+  onSelectCitadel,
+  stageRef,
+  layerRef,
+  onFocusPlace,
+  isWhole,
+  onZoomIn,
+  onZoomOut,
+  onWhole,
+}: WorldViewProps) {
+  const cityById = useMemo(() => new Map(world.cities.map(c => [c.id, c])), [world.cities])
+
+  const noCities = world.cities.length === 0
+  const hasQuests =
+    world.citadel.running > 0
+    || world.citadel.waiting > 0
+    || world.citadel.needs > 0
+    || world.citadel.delivered > 0
+    || world.citadel.stuck > 0
+    || world.citadel.holds.length > 0
+
+  let emptyNote: string | null = null
+  if (noCities) {
+    if (!hasQuests) {
+      emptyNote = project.archived
+        ? "No quests yet."
+        : `No quests yet. Write below what you want ${project.name} to do.`
+    } else {
+      emptyNote = "No cities yet. The first Leader founds one."
+    }
+  }
+
+  // When layerRef is passed, useCamera owns layer.style.transform imperatively so re-renders never snap the camera.
+  const worldStyle: CSSProperties = layerRef
+    ? { width: `${layout.width}px`, height: `${layout.height}px` }
+    : {
+        width: `${layout.width}px`,
+        height: `${layout.height}px`,
+        transform: `translate(${layout.fit.x}px, ${layout.fit.y}px) scale(${layout.fit.z})`,
+      }
+
+  return (
+    <section className="atlas-map" aria-label={`${project.name} map`} data-size={layout.size}>
+      <style>{css}</style>
+      <div ref={stageRef} className="atlas-stage">
+        <div ref={layerRef} className="atlas-world" style={worldStyle}>
+          <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} />
+
+          <Citadel
+            name={project.name}
+            place={world.citadel}
+            layout={layout.citadel}
+            selected={selectedId === "citadel"}
+            onSelect={onSelectCitadel}
+            onFocus={onFocusPlace}
+          />
+
+          <ul className="atlas-cities" aria-label="Cities">
+            {layout.cities.map(item => {
+              const city = cityById.get(item.id)
+              if (!city) return null
+              return (
+                <CityCard
+                  key={city.id}
+                  city={city}
+                  item={item}
+                  selected={selectedId === city.id}
+                  onSelect={onSelectCity}
+                  onFocus={onFocusPlace}
+                />
+              )
+            })}
+          </ul>
+        </div>
+
+        {emptyNote && (
+          <p className="atlas-empty-note" style={{ bottom: `${CONTROLS_H + 10}px` }}>
+            {emptyNote}
+          </p>
+        )}
+
+        <div
+          className="atlas-controls"
+          role="group"
+          aria-label="Move the map"
+          style={{ height: `${CONTROLS_H}px` }}
+        >
+          <Button
+            kind="quiet"
+            className="atlas-ctrl atlas-ctrl-zoom"
+            aria-label="Zoom out"
+            title="Zoom out"
+            onClick={onZoomOut}
+          >
+            −
+          </Button>
+          <Button
+            kind="quiet"
+            className="atlas-ctrl atlas-ctrl-whole"
+            disabled={Boolean(isWhole)}
+            onClick={onWhole}
+          >
+            Whole world
+          </Button>
+          <Button
+            kind="quiet"
+            className="atlas-ctrl atlas-ctrl-zoom"
+            aria-label="Zoom in"
+            title="Zoom in"
+            onClick={onZoomIn}
+          >
+            +
+          </Button>
+        </div>
+      </div>
+
+      <div className="atlas-sr-only" aria-live="polite" aria-atomic="true">
+        {announcement ?? ""}
+      </div>
+    </section>
+  )
+})
+
+export type WorldMapProps = {
+  project: Project
+  world: WorldModel
+  selectedId: string | null
+  announcement: string
+  onSelectCity: (id: string) => void
+  onSelectCitadel: () => void
+  onClearSelection: () => void
+}
+
+function isWritingFocused(): boolean {
+  if (typeof document === "undefined") return false
+  const el = document.activeElement
+  return !!el && !!el.closest?.(".atlas .write")
+}
+
+function worldKey(w: WorldModel): string {
+  const c = w.citadel
+  const parts: string[] = [
+    `C:${c.tone}|${c.running}|${c.waiting}|${c.needs}|${c.delivered}|${c.stuck}|${c.eta ?? ""}`,
+  ]
+  for (const city of w.cities) {
+    parts.push(
+      `T:${city.id}|${city.name}|${city.slot}|${city.tone}|${city.running}|${city.waiting}|${city.needs}|${city.delivered}|${city.stage}|${city.eta ?? ""}`,
+    )
+  }
+  return parts.join("\n")
+}
+
+export const WorldMap = memo(function WorldMap({
+  project,
+  world,
+  selectedId,
+  announcement,
+  onSelectCity,
+  onSelectCitadel,
+  onClearSelection,
+}: WorldMapProps) {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const layerRef = useRef<HTMLDivElement | null>(null)
+
+  const [size, setSize] = useState<{ width: number; height: number }>(() => {
+    if (typeof window === "undefined") return { width: 390, height: 520 }
+    const w = Math.max(320, Math.round(window.innerWidth >= 1180 ? window.innerWidth - 268 - 384 : window.innerWidth))
+    const h = Math.max(260, Math.round(window.innerHeight - 190))
+    return { width: w, height: h }
+  })
+
+  const measure = useCallback(() => {
+    const el = hostRef.current
+    if (!el || isWritingFocused()) return
+    const rect = el.getBoundingClientRect()
+    const w = Math.round(rect.width)
+    const h = Math.round(rect.height)
+    if (w < 80 || h < 80) return
+    setSize(prev => (prev.width === w && prev.height === h ? prev : { width: w, height: h }))
+  }, [])
+
+  useLayoutEffect(() => {
+    measure()
+  }, [measure])
+
+  useEffect(() => {
+    const el = hostRef.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(() => measure())
+    ro.observe(el)
+    const onFocusOut = (e: FocusEvent) => {
+      if ((e.target as Element | null)?.closest?.(".atlas .write")) {
+        setTimeout(measure, 120)
+      }
+    }
+    document.addEventListener("focusout", onFocusOut)
+    return () => {
+      ro.disconnect()
+      document.removeEventListener("focusout", onFocusOut)
+    }
+  }, [measure])
+
+  // Re-run worldLayout only when what is drawn or the host size changes.
+  const key = worldKey(world)
+  const stableRef = useRef({ key, world })
+  if (stableRef.current.key !== key) {
+    stableRef.current = { key, world }
+  }
+
+  const layout = useMemo(
+    () => worldLayout(stableRef.current.world, { width: size.width, height: size.height }),
+    [key, size.width, size.height],
+  )
+
+  const cam = useCamera({
+    id: project.id,
+    stage: stageRef,
+    layer: layerRef,
+    fit: layout.fit,
+    world: { width: layout.width, height: layout.height },
+    view: size,
+  })
+
+  // Tap on empty land clears selection; a drag to pan does not.
+  const downRef = useRef<{ x: number; y: number } | null>(null)
+  const movedRef = useRef(false)
+
+  const onPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    downRef.current = { x: e.clientX, y: e.clientY }
+    movedRef.current = false
+  }, [])
+
+  const onPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = downRef.current
+    if (!start || movedRef.current) return
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
+      movedRef.current = true
+    }
+  }, [])
+
+  const onHostClick = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
+    const dragged = movedRef.current
+    downRef.current = null
+    movedRef.current = false
+    if (dragged) return
+    const target = e.target as Element | null
+    if (target?.closest?.("button, a, .atlas-controls")) return
+    onClearSelection()
+  }, [onClearSelection])
+
+  return (
+    <div
+      ref={hostRef}
+      className="atlas-map-host"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onClick={onHostClick}
+    >
+      <WorldView
+        project={project}
+        world={world}
+        layout={layout}
+        selectedId={selectedId}
+        announcement={announcement}
+        onSelectCity={onSelectCity}
+        onSelectCitadel={onSelectCitadel}
+        stageRef={stageRef}
+        layerRef={layerRef}
+        onFocusPlace={cam.show}
+        isWhole={cam.isWhole}
+        onZoomIn={cam.zoomIn}
+        onZoomOut={cam.zoomOut}
+        onWhole={cam.whole}
+      />
+    </div>
+  )
+})

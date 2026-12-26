@@ -1,31 +1,25 @@
 /**
- * SSR checks for the Blood Atlas map, citadel, signs, labels, screen-reader list, and sheet:
- * - pure views render with renderToStaticMarkup and zero live store access
- * - for deploy/made-up.ts, every non-stopped quest is in the SVG (as own sign or inside a fold) and in the SR list
- * - every QuestState renders its sign, SR list entry, and sheet with say()'s now/next/you, status.act button, and quest page link
+ * SSR checks for the Blood Atlas sheets (quest, wish, citadel, needs), citadelStage/citadelCaption,
+ * and CSS/source hygiene across atlas.css and world-map.css:
+ * - every QuestState renders its sheet with say()'s now/next/you, eta()'s estimate, status.act button, and quest page link
  * - sheet buttons sit in a dedicated .atlas-sheet-foot outside the scrolling .atlas-sheet-body (and archived shows only Open)
- * - exact SVG layer draw order: rings -> veins -> cracks -> leaders -> citadel -> signs -> labels
- * - SVG is aria-hidden="true"; hero signs use Leader sigil images (never letters); 44x44 tap areas on every sign
- * - no font-size below 12 px anywhere in SVG or CSS
- * - citadel renders in all 3 sizes (young 0..3, rising 4..9, grown 10+), whole and cracked, with external caption >= 12 px
- * - folded pieces render count and sheet rows of quest links; wishes render dashed '?' sign and all wish sheet states
- * - empty map renders young citadel and prompt to write below
- * - data-place used everywhere, data-quest never appears; atlas.css has prefers-reduced-motion and hidden pause rules
+ * - citadelStage and citadelCaption cover young (0..3), rising (4..9), grown (10+), whole and cracked
+ * - citadel sheet shows stuck quests and the 1440px developer overview (Now, Next to go live, Live today, Servers, Stats)
+ * - wish sheet renders all states and chat link; needs sheet lists every needing quest
+ * - data-place used everywhere, data-quest never appears; atlas.css and world-map.css obey reduced-motion,
+ *   hidden-pause, no-filter, no-stroke-dashoffset, and >= 12 px font rules
  */
 import { readdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { say } from "../../src/status.ts"
-import type { Message, Project } from "../../src/types.ts"
-import { Citadel, citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
-import { layoutAtlas, type AtlasState, type PlaceLayout } from "../../src/web/atlas/layout.ts"
-import { AtlasMapView } from "../../src/web/atlas/map.tsx"
+import type { Message } from "../../src/types.ts"
+import { citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries } from "../../src/web/atlas/needs.tsx"
 import { AtlasSheetView, type SheetData, type WishStatusKind } from "../../src/web/atlas/sheet.tsx"
-import { PlaceSign } from "../../src/web/atlas/sign.tsx"
-import type { OutboxItem } from "../../src/web/outbox.ts"
+import { textWidth } from "../../src/web/atlas/text-width.ts"
 import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -43,27 +37,50 @@ function escapeHtml(s: string): string {
 
 const hasText = (html: string, text: string) => html.includes(text) || html.includes(escapeHtml(text))
 
-function assertNoTinyFonts(html: string, label: string) {
-  for (const m of html.matchAll(/font-size="([0-9.]+)"/g)) {
-    const n = Number(m[1])
-    need(n >= 12, `${label}: found SVG font-size="${m[1]}" below 12 px`)
-  }
-  for (const m of html.matchAll(/font-size:\s*([0-9.]+)px/g)) {
-    const n = Number(m[1])
-    need(n >= 12, `${label}: found inline font-size ${m[1]}px below 12 px`)
-  }
-}
-
-const leaderAvatars: Record<string, number> = Object.fromEntries(leaders.map(l => [l.id, l.avatar]))
 const noop = () => {}
 const noopTell = () => true
 
+// Whole-string advances read from DejaVu Sans Bold's Unicode cmap and hmtx
+// independently of the layout tables, in font units at 2048 units per em.
+{
+  const references: [string, number][] = [
+    ["Authentication", 17150],
+    ["Payments", 11397],
+    ["São Paulo", 11427],
+    ["Sa\u0303o Paulo", 11427],
+    ["Łódź", 5380],
+    ["WWWmmm", 13179],
+    ["A/B: 5%", 8903],
+    ["150", 4275],
+    ["1 stuck", 8370],
+    ["12 delivered", 14411],
+    ["10 running", 12573],
+    ["1 needs you", 13972],
+    ["3 waiting", 10719],
+    ["Next live ~45 min", 20530],
+  ]
+  for (const digit of "0123456789") references.push([digit, 1425])
+  for (const font of [12, 13.5, 16]) {
+    for (const [label, units] of references) {
+      const expected = units * font / 2048
+      const actual = textWidth(label, font)
+      need(actual === expected, `${label} at ${font}px measured ${actual}px, expected ${expected}px`)
+    }
+    const unknown = textWidth("\u{20000}", font)
+    need(unknown >= font && unknown < 2 * font, "Reserve a wide glyph once per supplementary code point")
+  }
+
+  const source = readFileSync(resolve(import.meta.dir, "../../src/web/atlas/text-width.ts"), "utf8")
+  const host = /\b(import|require|Bun|process|globalThis|window|document|navigator|fetch|OffscreenCanvas|FontFace|measureText|React)\b/
+  need(!host.test(source), "Map text measurement must stay independent of imports and host APIs")
+}
+
 // =========================================================================
-// 1. Full made-up.ts map: SVG places/folds, SR list, draw order, tap targets, hero sigils, no tiny fonts
+// 1. Sheet for EVERY quest in deploy/made-up.ts: now/next/you, status.act button, Open link, foot outside body
 // =========================================================================
 
 {
-  const model = atlasModel({
+  const sheetModel = atlasModel({
     project,
     quests,
     tasks,
@@ -72,201 +89,6 @@ const noopTell = () => true
     leaders,
     now: NOW,
   })
-  const layout = layoutAtlas({
-    width: 390,
-    height: 560,
-    campaigns: model.campaigns,
-    places: model.places,
-    links: model.links,
-  })
-
-  const html = renderToStaticMarkup(createElement(AtlasMapView, {
-    project,
-    model,
-    layout,
-    leaderAvatars,
-    selectedId: null,
-    focusedId: null,
-    onSelectPlace: noop,
-    onSelectEntry: noop,
-    onSelectCitadel: noop,
-    onClearSelection: noop,
-    onFocusPlace: noop,
-  }))
-
-  need(!html.includes("data-quest"), "AtlasMapView must never output data-quest.")
-  need(html.includes('<svg class="atlas-svg" aria-hidden="true"'), "SVG must be aria-hidden=\"true\".")
-  assertNoTinyFonts(html, "made-up map")
-
-  // Exact SVG layer order: rings -> veins -> cracks -> leaders -> citadel -> signs -> labels
-  const orderMarkers = [
-    'class="atlas-rings"',
-    'class="atlas-veins"',
-    'class="atlas-cracks"',
-    'class="atlas-leaders"',
-    'class="atlas-citadel"',
-    'class="atlas-places"',
-    'class="atlas-labels"',
-  ]
-  let lastIdx = -1
-  for (const marker of orderMarkers) {
-    const idx = html.indexOf(marker)
-    need(idx > lastIdx, `SVG draw order violated at ${marker} (idx ${idx}, prev ${lastIdx})`)
-    lastIdx = idx
-  }
-
-  // Every non-stopped quest is either directly in SVG as data-place OR inside a folded SVG place, AND in the SR list
-  const svgPlaceIds = new Set<string>()
-  for (const p of layout.places) {
-    need(html.includes(`data-place="${p.id}"`), `Missing SVG node data-place="${p.id}"`)
-    for (const id of p.ids) svgPlaceIds.add(id)
-  }
-  for (const q of quests) {
-    if (q.state === "stopped") {
-      need(!svgPlaceIds.has(q.id), `Stopped quest ${q.id} must not be on the map`)
-      continue
-    }
-    need(svgPlaceIds.has(q.id), `Quest ${q.id} missing from SVG places/folds`)
-    need(html.includes(`data-sr-place="${q.id}"`), `Quest ${q.id} missing from SR list`)
-    const detail = model.byId[q.id]!
-    need(detail.kind === "quest", `Detail for ${q.id} must be quest`)
-    need(hasText(html, detail.title), `SR list missing title for ${q.id}`)
-    need(hasText(html, detail.sub), `SR list missing state word for ${q.id}`)
-    need(hasText(html, detail.status.now), `SR list missing now sentence for ${q.id}`)
-  }
-
-  // 44x44 tap target on every SVG sign
-  const tapCount = [...html.matchAll(/class="atlas-tap" x="-22" y="-22" width="44" height="44"/g)].length
-  need(tapCount === layout.places.length, `Expected ${layout.places.length} 44x44 sign tap rects, got ${tapCount}`)
-}
-
-// 1b. Active workspace with Leaders at work: hero signs use Leader sigil <image>, never letters
-{
-  const activeSubset = quests.filter(q =>
-    ["q-asking", "q-working", "q-judging", "q-stuck-rounds", "q-push-ask", "q-deliv-1", "q-deliv-2", "q-working-behind"].includes(q.id),
-  )
-  const subModel = atlasModel({
-    project,
-    quests: activeSubset,
-    tasks,
-    messages: [],
-    sending: [],
-    leaders,
-    now: NOW,
-  })
-  const subLayout = layoutAtlas({
-    width: 960,
-    height: 680,
-    campaigns: subModel.campaigns,
-    places: subModel.places,
-    links: subModel.links,
-  })
-  const subHtml = renderToStaticMarkup(createElement(AtlasMapView, {
-    project,
-    model: subModel,
-    layout: subLayout,
-    leaderAvatars,
-    selectedId: null,
-    focusedId: null,
-    onSelectPlace: noop,
-    onSelectEntry: noop,
-    onSelectCitadel: noop,
-    onClearSelection: noop,
-    onFocusPlace: noop,
-  }))
-  // Active subset: quest sigil images + Angel badge + Hero being badge + real mapGround
-  const heroPlaces = subLayout.places.filter(p => p.hero)
-  need(heroPlaces.length >= 2, `Expected >= 2 active places with heroes, got ${heroPlaces.length}`)
-  need(subHtml.includes('class="atlas-quest-sigil"'), "Missing forged quest sigil artwork on places.")
-  need(subHtml.includes('data-badge="angel"'), "Judging place must render distinct Angel corner badge.")
-  need(subHtml.includes('class="atlas-hero-badge"'), "Missing hero sigil badge.")
-  need(subHtml.includes("<image href="), "Hero badge must render Leader sigil <image>, not text.")
-  need(!/class="atlas-hero-badge"[^>]*>(?:(?!<\/g>)[\s\S])*<text/.test(subHtml), "Hero badge must not contain a letter <text>.")
-  need(subHtml.includes('data-flow="link"'), "Linked waiting quests must render a link vein.")
-  need(!/\bJudging\b/.test(subHtml), "AtlasMap must say Angel, never Judging.")
-  assertNoTinyFonts(subHtml, "active subset map")
-}
-
-// =========================================================================
-// 2. Every AtlasState sign renders cleanly (including all 10 states + folded live/planned)
-// =========================================================================
-
-{
-  const allStates: AtlasState[] = [
-    "live",
-    "building",
-    "judging",
-    "stuck",
-    "needs-plan",
-    "needs-live",
-    "needs-model",
-    "waiting",
-    "planned",
-    "unknown",
-  ]
-  for (const st of allStates) {
-    const place: PlaceLayout = {
-      id: `p-${st}`,
-      kind: "quest",
-      state: st,
-      needs: st === "stuck" || st === "needs-plan" || st === "needs-live" || st === "needs-model",
-      x: 100,
-      y: 100,
-      r: 15,
-      tap: { x: 78, y: 78, w: 44, h: 44 },
-      count: 1,
-      ids: [`p-${st}`],
-      title: `Place ${st}`,
-      sub: st,
-      ...(st === "building" ? { hero: "lead-sable" } : {}),
-    }
-    const html = renderToStaticMarkup(createElement("svg", null, createElement(PlaceSign, {
-      place,
-      heroAvatar: st === "building" ? 1 : undefined,
-      selected: false,
-      focused: false,
-      onSelect: noop,
-    })))
-    need(html.includes(`data-place="p-${st}"`) && html.includes(`data-state="${st}"`), `Sign failed for state ${st}`)
-    need(html.includes('width="44" height="44"'), `Sign ${st} missing 44x44 tap target`)
-    if (st === "unknown") {
-      need(html.includes(">?<") && html.includes("stroke-dasharray"), "Unknown wish sign must be dashed with '?'")
-    }
-    assertNoTinyFonts(html, `sign ${st}`)
-  }
-
-  // Folded live & planned pieces carry their count at >= 12 px
-  for (const [st, count, expected] of [["live", 5, ">5<"], ["planned", 4, ">+4<"]] as const) {
-    const fold: PlaceLayout = {
-      id: `fold-${st}`,
-      kind: "folded",
-      state: st,
-      needs: false,
-      x: 120,
-      y: 120,
-      r: 13,
-      tap: { x: 98, y: 98, w: 44, h: 44 },
-      count,
-      ids: ["q1", "q2"],
-      title: `${count} ${st}`,
-      sub: st,
-    }
-    const html = renderToStaticMarkup(createElement("svg", null, createElement(PlaceSign, {
-      place: fold,
-      selected: false,
-      focused: false,
-      onSelect: noop,
-    })))
-    need(html.includes(expected), `Folded ${st} missing count ${expected}: ${html}`)
-    assertNoTinyFonts(html, `folded ${st}`)
-  }
-}
-
-// =========================================================================
-// 3. Sheet for EVERY quest in deploy/made-up.ts: now/next/you, status.act button, Open link, foot outside body
-// =========================================================================
-
-{
   for (const q of quests) {
     const qTasks = tasks.filter(t => t.quest === q.id)
     const status = say(q, qTasks, {
@@ -276,10 +98,13 @@ const noopTell = () => true
       title: titleOf,
       now: NOW,
     })
+    const detail = sheetModel.byId[q.id]
+    const questEta = detail?.kind === "quest" ? detail.eta : undefined
     const data: SheetData = {
       kind: "quest",
       quest: q,
       status,
+      eta: questEta,
       archived: false,
     }
     const html = renderToStaticMarkup(createElement(AtlasSheetView, {
@@ -300,6 +125,13 @@ const noopTell = () => true
     need(hasText(html, status.now), `${tag}: missing say().now`)
     need(hasText(html, status.next), `${tag}: missing say().next`)
     need(hasText(html, status.you), `${tag}: missing say().you`)
+    if (questEta) {
+      need(hasText(html, questEta.text), `${tag}: missing eta().text (${questEta.text})`)
+      if (questEta.stepText) need(hasText(html, questEta.stepText), `${tag}: missing eta().stepText`)
+      if (questEta.longer) need(hasText(html, questEta.longer), `${tag}: missing eta().longer`)
+    } else {
+      need(!html.includes('class="eta-line"'), `${tag}: closed/stuck/paused quest must not show EtaLine`)
+    }
     need(html.includes(`href="#w/${project.id}/quest/${q.id}"`), `${tag}: missing quest page link`)
     need(html.includes(">Open<"), `${tag}: missing Open link`)
 
@@ -336,11 +168,10 @@ const noopTell = () => true
 }
 
 // =========================================================================
-// 4. Citadel in its three sizes (young <=3, rising 4..9, grown 10+), whole and cracked, caption >= 12 px
+// 2. citadelStage, citadelCaption, and Citadel sheet with developer overview
 // =========================================================================
 
 {
-  const layout = layoutAtlas({ width: 390, height: 560, campaigns: [], places: [], links: [] })
   const cases: [number, number, "young" | "rising" | "grown", string][] = [
     [0, 0, "young", "0 delivered"],
     [3, 0, "young", "3 delivered"],
@@ -354,28 +185,6 @@ const noopTell = () => true
     need(citadelStage(delivered) === expectedStage, `Wrong stage for ${delivered}`)
     const cap = citadelCaption(delivered, stuck)
     need(cap.text === expectedCap && cap.damaged === (stuck > 0), `Wrong caption for ${delivered}/${stuck}: ${JSON.stringify(cap)}`)
-
-    const html = renderToStaticMarkup(createElement("svg", null, createElement(Citadel, {
-      citadel: layout.citadel,
-      delivered,
-      stuck,
-      selected: false,
-      focused: false,
-      onSelect: noop,
-    })))
-    need(html.includes(`data-stage="${expectedStage}"`), `Citadel missing data-stage="${expectedStage}"`)
-    need(html.includes('data-citadel-stage="'), `Citadel missing data-citadel-stage`)
-    need(html.includes('class="atlas-citadel-art"'), `Citadel missing forged sigil/world.ts artwork`)
-    need(html.includes('data-place="citadel"'), "Citadel missing data-place=\"citadel\"")
-    need(hasText(html, expectedCap), `Citadel missing external caption "${expectedCap}"`)
-    if (stuck > 0) {
-      need(html.includes('data-cracked="true"'), `Cracked citadel ${delivered}/${stuck} missing data-cracked`)
-      need(html.includes('data-citadel-state="cracked"'), `Cracked citadel ${delivered}/${stuck} must pass cracked state to world.ts citadel()`)
-      need(html.includes('data-damaged="true"'), `Cracked citadel caption missing data-damaged`)
-    } else {
-      need(!html.includes("data-cracked"), `Whole citadel ${delivered}/${stuck} must not have data-cracked`)
-    }
-    assertNoTinyFonts(html, `citadel ${delivered}/${stuck}`)
   }
 
   // Citadel sheet with stuck quests + 1440px developer overview shows Now, Next to go live, Live today, Servers, Stats
@@ -408,7 +217,7 @@ const noopTell = () => true
   need(citSheetHtml.includes("12 quests delivered"), "Citadel sheet missing delivered count")
   need(citSheetHtml.includes("Next to go live") && citSheetHtml.includes("~9 min"), "Citadel overview missing Next to go live ETA")
   need(citSheetHtml.includes("Live today") && citSheetHtml.includes("Print-ready notes"), "Citadel overview missing Live today")
-  need(citSheetHtml.includes("Servers") && citSheetHtml.includes("2 active"), "Citadel overview missing Servers")
+  need(citSheetHtml.includes("Servers") && citSheetHtml.includes("2 agents"), "Citadel overview missing Servers")
   need(!citSheetHtml.includes("data-quest"), "Citadel overview must never output data-quest")
   need(hasText(citSheetHtml, stuckQ.title), "Citadel sheet missing stuck quest title")
   if (stuckStatus.act) {
@@ -417,32 +226,10 @@ const noopTell = () => true
 }
 
 // =========================================================================
-// 5. Empty map, Folded sheet, Needs sheet, and Wish (map sign + all sheet states)
+// 3. Wish sheet (all states) and Needs sheet
 // =========================================================================
 
 {
-  // Empty map: young citadel + sentence to write below
-  const emptyModel = atlasModel({ project, quests: [], tasks: [], messages: [], sending: [], leaders, now: NOW })
-  const emptyLayout = layoutAtlas({ width: 390, height: 520, campaigns: [], places: [], links: [] })
-  const emptyHtml = renderToStaticMarkup(createElement(AtlasMapView, {
-    project,
-    model: emptyModel,
-    layout: emptyLayout,
-    leaderAvatars,
-    selectedId: null,
-    focusedId: null,
-    onSelectPlace: noop,
-    onSelectEntry: noop,
-    onSelectCitadel: noop,
-    onClearSelection: noop,
-    onFocusPlace: noop,
-  }))
-  need(emptyHtml.includes('data-stage="young"'), "Empty map must show young citadel")
-  need(emptyHtml.includes("0 delivered"), "Empty map must show 0 delivered caption")
-  need(emptyHtml.includes("Write below what you want"), "Empty map missing write-below hint")
-  assertNoTinyFonts(emptyHtml, "empty map")
-
-  // Wish on map (open message + outbox sending)
   const openMsg: Message = {
     id: "m-wish-1",
     project: project.id,
@@ -451,47 +238,6 @@ const noopTell = () => true
     at: NOW - 5_000,
     note: "open",
   }
-  const sendingItem: OutboxItem = {
-    id: "000000000001abcdef123456",
-    person: "owner",
-    chat: project.id,
-    target: { project: project.id },
-    text: "Export bookmarks as Markdown",
-    at: NOW - 1_000,
-  }
-  const wishModel = atlasModel({
-    project,
-    quests: [],
-    tasks: [],
-    messages: [openMsg],
-    sending: [sendingItem],
-    leaders,
-    now: NOW,
-  })
-  const wishLayout = layoutAtlas({
-    width: 390,
-    height: 520,
-    campaigns: wishModel.campaigns,
-    places: wishModel.places,
-    links: wishModel.links,
-  })
-  const wishMapHtml = renderToStaticMarkup(createElement(AtlasMapView, {
-    project,
-    model: wishModel,
-    layout: wishLayout,
-    leaderAvatars,
-    selectedId: null,
-    focusedId: null,
-    onSelectPlace: noop,
-    onSelectEntry: noop,
-    onSelectCitadel: noop,
-    onClearSelection: noop,
-    onFocusPlace: noop,
-  }))
-  need(wishMapHtml.includes('data-place="wish-m-wish-1"'), "Open wish missing from SVG")
-  need(wishMapHtml.includes(`data-place="wish-${sendingItem.id}"`), "Outbox wish missing from SVG")
-  need(wishMapHtml.includes('data-state="unknown"') && wishMapHtml.includes(">?<"), "Wish sign must render unknown dashed '?'")
-  assertNoTinyFonts(wishMapHtml, "wish map")
 
   // Wish sheet in all states: sending, with-god, answered, dropped
   const wishStates: [WishStatusKind, string][] = [
@@ -521,29 +267,6 @@ const noopTell = () => true
     need(html.includes(`href="#w/${project.id}/chat/m-wish-1"`), `Wish sheet ${statusKind} missing chat link`)
   }
 
-  // Folded piece sheet renders 44px rows linking to each quest page
-  const deliveredQs = quests.filter(q => q.state === "delivered").slice(0, 3)
-  const foldHtml = renderToStaticMarkup(createElement(AtlasSheetView, {
-    data: {
-      kind: "folded",
-      foldId: "fold-live",
-      title: "3 Delivered",
-      state: "live",
-      quests: deliveredQs.map(q => ({ quest: q, sub: "Delivered" })),
-      wishes: [],
-    },
-    open: true,
-    canClose: true,
-    onClose: noop,
-    onTell: noopTell,
-    onAct: noop,
-    onSelectQuest: noop,
-  }))
-  for (const q of deliveredQs) {
-    need(foldHtml.includes(`href="#w/${project.id}/quest/${q.id}"`), `Folded sheet missing quest link for ${q.id}`)
-    need(hasText(foldHtml, q.title), `Folded sheet missing title for ${q.id}`)
-  }
-
   // Full needs sheet (behind '+N more') renders every needing quest with its button
   const entries = needsEntries(project, quests, tasks, NOW)
   const needsHtml = renderToStaticMarkup(createElement(AtlasSheetView, {
@@ -562,22 +285,25 @@ const noopTell = () => true
 }
 
 // =========================================================================
-// 6. CSS hygiene: reduced-motion rule, hidden-page pause, no tiny fonts, no data-quest in src/web/atlas/
+// 4. CSS hygiene: reduced-motion rule, hidden-page pause, no tiny fonts, no data-quest in src/web/atlas/
 // =========================================================================
 
 {
   const repo = resolve(import.meta.dir, "../..")
   const atlasDir = join(repo, "src/web/atlas")
-  const css = readFileSync(join(atlasDir, "atlas.css"), "utf8")
 
-  need(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/.test(css), "atlas.css must include @media (prefers-reduced-motion: reduce)")
-  need(css.includes("animation: none !important"), "atlas.css reduced-motion must disable animations")
-  need(css.includes(".atlas[data-hidden]"), "atlas.css must stop/pause animations while page is hidden")
-  need(!/\bfilter\s*:/.test(css), "atlas.css must not use blur or filter")
-  need(!/stroke-dashoffset/.test(css), "atlas.css must animate only transform and opacity, not stroke-dashoffset")
-  for (const m of css.matchAll(/font-size:\s*([0-9.]+)px/g)) {
-    const n = Number(m[1])
-    need(n >= 12, `atlas.css has font-size ${m[1]}px below 12 px`)
+  for (const cssName of ["atlas.css", "world-map.css"]) {
+    const css = readFileSync(join(atlasDir, cssName), "utf8")
+
+    need(/@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/.test(css), `${cssName} must include @media (prefers-reduced-motion: reduce)`)
+    need(/animation\s*:\s*none\s*!important/.test(css), `${cssName} reduced-motion must disable animations`)
+    need(css.includes(".atlas[data-hidden]"), `${cssName} must stop/pause animations while page is hidden`)
+    need(!/\bfilter\s*:/.test(css), `${cssName} must not use blur or filter`)
+    need(!/stroke-dashoffset/.test(css), `${cssName} must animate only transform and opacity, not stroke-dashoffset`)
+    for (const m of css.matchAll(/font-size:\s*([0-9.]+)px/g)) {
+      const n = Number(m[1])
+      need(n >= 12, `${cssName} has font-size ${m[1]}px below 12 px`)
+    }
   }
 
   const files = readdirSync(atlasDir).filter(f => /\.(ts|tsx|css)$/.test(f))

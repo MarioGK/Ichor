@@ -26,7 +26,7 @@
  *      guest in a >300-message room, search jump by address still works, Back still works
  */
 import { defaults as rentDefaults } from "../../src/elastic.ts"
-import type { Media, Message, Project, Quest, Room, User } from "../../src/types.ts"
+import type { Media, Message, Project, Quest, User } from "../../src/types.ts"
 import { parseDraftReply } from "../../src/web/outbox.ts"
 import {
   copyTextForMessage,
@@ -53,7 +53,6 @@ function eq<T>(actual: T, expected: T, what: string) {
     { id: "guest-1", name: "Maya", email: "m@e.com", role: "guest", at: 2 },
   ]
   const projects: Project[] = [{ ...sampleProject, id: "lantern", name: "Lantern" }]
-  const room: Room = { id: "r1", name: "Hall", owner: "owner", members: ["owner", "guest-1"], gods: ["lantern"], at: 1 }
   const media: Media[] = [
     { id: "med-1", name: "banner.png", type: "image/png", size: 120, by: "owner", at: 1, project: "lantern" },
     { id: "med-2", name: "notes.txt", type: "text/plain", size: 40, by: "owner", at: 2, project: "lantern" },
@@ -86,14 +85,14 @@ function eq<T>(actual: T, expected: T, what: string) {
   eq(draftReplyForQuest(qAsk).who, "Quest 4", "owner draft quest who")
   eq(draftReplyForQuest(qAsk, { guest: true }).who, "Quest", "guest draft quest who")
 
-  const refRoom = formatReplyRef(
-    { message: "m1", from: "you", by: "owner", text: "Hello room" },
-    { users, projects, quests: [qAsk], meId: "guest-1", room, guest: true },
+  const refOther = formatReplyRef(
+    { message: "m1", from: "you", by: "owner", text: "Hello there" },
+    { users, projects, quests: [qAsk], meId: "guest-1", guest: true },
   )
-  eq(refRoom.who, "Owner", "guest sees owner's name in ReplyRef")
+  eq(refOther.who, "Owner", "guest sees owner's name in ReplyRef")
   const refSelf = formatReplyRef(
-    { message: "m1", from: "you", by: "owner", text: "Hello room" },
-    { users, projects, quests: [qAsk], meId: "owner", room },
+    { message: "m1", from: "you", by: "owner", text: "Hello there" },
+    { users, projects, quests: [qAsk], meId: "owner" },
   )
   eq(refSelf.who, "You", "owner sees You in ReplyRef")
 
@@ -112,7 +111,7 @@ if (!chromeBin) {
 }
 
 const PNG_1X1 = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8XQAAAAASUVORK5CYII=",
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP8/x8AAwMCAHwG0LwAAAAASUVORK5CYII=",
   "base64",
 )
 const now = Date.now()
@@ -121,11 +120,11 @@ const RAW_MD = "**Check** `spacing` on [docs](https://example.invalid)\nLine two
 const GUEST_TOKEN = "guest-session-token-reply-page-check-1234567890"
 
 const DEEP_COUNT = 320
-const ROOM_DEEP_COUNT = 310
+const WEST_COUNT = 310
 
 const deepDocs: SeedDoc[] = [
   { kind: "project", doc: { ...sampleProject, id: "deep", name: "Deep Archive", url: "https://example.invalid/deep.git", archived: undefined } },
-  { kind: "room", doc: { id: "room-deep", name: "West Hall", owner: "owner", members: ["owner", "guest-1"], gods: ["deep"], at: ago(3000) } },
+  { kind: "project", doc: { ...sampleProject, id: "west", name: "West Hall", url: "https://example.invalid/west.git", archived: undefined, members: ["guest-1"] } },
   // Quest posted BEFORE the very first message of `deep` (tests the `since` trap).
   {
     kind: "quest",
@@ -157,20 +156,19 @@ const deepDocs: SeedDoc[] = [
       plan: { summary: "Plan for old quest.", tests: [], risks: [], assumed: [] },
     },
   },
-  // Old room quest posted BEFORE the very first message of `room-deep` (guest trap check).
+  // Old quest posted BEFORE the very first message of `west` (guest trap check).
   {
     kind: "quest",
     doc: {
       id: "q-rdeep-before",
       n: 3,
-      project: "deep",
-      room: "room-deep",
-      title: "Room quest posted before first room note",
-      goal: "Room founding goal",
+      project: "west",
+      title: "Quest posted before the first shared note",
+      goal: "Founding goal",
       state: "asking",
       round: 1,
       at: ago(2700),
-      plan: { summary: "Room plan.", tests: [], risks: [], assumed: [] },
+      plan: { summary: "A plan.", tests: [], risks: [], assumed: [] },
     },
   },
   // 320 workspace messages in `deep` (newest 300 loaded initially; 1..20 are older than newest 300).
@@ -287,25 +285,24 @@ const deepDocs: SeedDoc[] = [
     }
     return { kind: "message", doc: { id, project: "deep", from: n % 2 ? "you" : "god", ...(n % 2 ? { by: "owner" } : {}), text: `Deep log entry #${n}`, at } }
   }),
-  // 310 room messages in `room-deep` (guest loads newest 300; 1..10 are older than newest 300).
-  ...Array.from({ length: ROOM_DEEP_COUNT }, (_, idx): SeedDoc => {
+  // 310 messages in `west` (guest loads newest 300; 1..10 are older than newest 300).
+  ...Array.from({ length: WEST_COUNT }, (_, idx): SeedDoc => {
     const n = idx + 1
     const id = `m-rdeep-${String(n).padStart(3, "0")}`
     const at = ago(2400 - n * 5)
     if (n === 4) {
-      return { kind: "message", doc: { id, project: "deep", room: "room-deep", from: "you", by: "owner", text: "Early Deep Hall room anchor note.", at } }
+      return { kind: "message", doc: { id, project: "west", from: "you", by: "owner", text: "Early Deep Hall anchor note.", at } }
     }
     if (n === 308) {
       return {
         kind: "message",
         doc: {
           id: "m-rdeep-reply-quest",
-          project: "deep",
-          room: "room-deep",
+          project: "west",
           from: "you",
           by: "guest-1",
-          text: "Checking the founding room quest.",
-          re: { quest: "q-rdeep-before", project: "deep", from: "quest", text: "Room quest posted before first room note" },
+          text: "Checking the founding quest.",
+          re: { quest: "q-rdeep-before", project: "west", from: "quest", text: "Quest posted before the first shared note" },
           at,
         },
       }
@@ -315,12 +312,11 @@ const deepDocs: SeedDoc[] = [
         kind: "message",
         doc: {
           id: "m-rdeep-reply-old",
-          project: "deep",
-          room: "room-deep",
+          project: "west",
           from: "you",
           by: "guest-1",
-          text: "Pointing back to the early room note.",
-          re: { message: "m-rdeep-004", project: "deep", from: "you", by: "owner", text: "Early Deep Hall room anchor note." },
+          text: "Pointing back to the early note.",
+          re: { message: "m-rdeep-004", project: "west", from: "you", by: "owner", text: "Early Deep Hall anchor note." },
           at,
         },
       }
@@ -330,17 +326,16 @@ const deepDocs: SeedDoc[] = [
         kind: "message",
         doc: {
           id: "m-rdeep-reply-gone",
-          project: "deep",
-          room: "room-deep",
+          project: "west",
           from: "you",
           by: "guest-1",
-          text: "Pointing to a deleted room note.",
-          re: { message: "m-rdeep-vanished-999", project: "deep", from: "you", by: "owner", text: "Vanished room note" },
+          text: "Pointing to a deleted note.",
+          re: { message: "m-rdeep-vanished-999", project: "west", from: "you", by: "owner", text: "Vanished note" },
           at,
         },
       }
     }
-    return { kind: "message", doc: { id, project: "deep", room: "room-deep", from: "you", by: n % 2 ? "owner" : "guest-1", text: `Room history entry #${n}`, at } }
+    return { kind: "message", doc: { id, project: "west", from: "you", by: n % 2 ? "owner" : "guest-1", text: `History entry #${n}`, at } }
   }),
 ]
 
@@ -351,8 +346,8 @@ const docs: SeedDoc[] = [
   { kind: "project", doc: { ...sampleProject, id: "lantern", name: "Lantern", archived: undefined } },
   { kind: "project", doc: { ...sampleProject, id: "cinder", name: "Cinder Notes", url: "https://example.invalid/cinder.git", archived: undefined } },
   { kind: "project", doc: { ...sampleProject, id: "vault", name: "Old Vault", url: "https://example.invalid/vault.git", archived: ago(200) } },
-  { kind: "room", doc: { id: "room-hall", name: "Design Hall", owner: "owner", members: ["owner", "guest-1"], gods: ["lantern"], at: ago(500) } },
-  { kind: "media", doc: { id: "med-banner", name: "banner.png", type: "image/png", size: PNG_1X1.length, by: "owner", at: ago(20), project: "lantern" } },
+  { kind: "project", doc: { ...sampleProject, id: "hall", name: "Design Hall", url: "https://example.invalid/hall.git", archived: undefined, members: ["guest-1"] } },
+  { kind: "media", doc: { id: "medbanner", name: "banner.png", type: "image/png", size: PNG_1X1.length, by: "owner", at: ago(20), project: "lantern" } },
   {
     kind: "quest",
     doc: {
@@ -368,10 +363,9 @@ const docs: SeedDoc[] = [
   {
     kind: "quest",
     doc: {
-      id: "q-room",
+      id: "q-hall",
       n: 9,
-      project: "lantern",
-      room: "room-hall",
+      project: "hall",
       title: "Polish shared gallery header",
       goal: "Polish header",
       state: "asking",
@@ -382,7 +376,7 @@ const docs: SeedDoc[] = [
   },
   { kind: "message", doc: { id: "m-owner-md", project: "lantern", from: "you", by: "owner", text: RAW_MD, at: ago(25) } },
   { kind: "message", doc: { id: "m-god-1", project: "lantern", from: "god", text: "Ready to adjust the mobile spacing whenever you say go.", at: ago(24) } },
-  { kind: "message", doc: { id: "m-pic", project: "lantern", from: "you", by: "owner", text: "", media: ["med-banner"], at: ago(20) } },
+  { kind: "message", doc: { id: "m-pic", project: "lantern", from: "you", by: "owner", text: "", media: ["medbanner"], at: ago(20) } },
   { kind: "message", doc: { id: "asking-q-ask-0-0-aaa", project: "lantern", from: "god", quest: "q-ask", text: "Plan for quest 4 is ready.", at: ago(18) } },
   { kind: "message", doc: { id: "done-q-orphan-0-0-aaa", project: "lantern", from: "god", quest: "q-orphan-gone", text: "Earlier quest update kept on the timeline.", at: ago(17) } },
   {
@@ -399,8 +393,8 @@ const docs: SeedDoc[] = [
   },
   { kind: "message", doc: { id: "m-cinder-1", project: "cinder", from: "you", by: "owner", text: "Private Cinder secret note.", at: ago(10) } },
   { kind: "message", doc: { id: "m-vault-1", project: "vault", from: "god", text: "Archived workspace message stays copyable.", at: ago(210) } },
-  { kind: "message", doc: { id: "m-room-owner", project: "lantern", room: "room-hall", from: "you", by: "owner", text: "Let us review the shared header today.", at: ago(12) } },
-  { kind: "message", doc: { id: "m-room-god", project: "lantern", room: "room-hall", from: "god", text: "Posted the header plan in Design Hall.", at: ago(11) } },
+  { kind: "message", doc: { id: "m-hall-owner", project: "hall", from: "you", by: "owner", text: "Let us review the shared header today.", at: ago(12) } },
+  { kind: "message", doc: { id: "m-hall-god", project: "hall", from: "god", text: "Posted the header plan in Design Hall.", at: ago(11) } },
   { kind: "server", doc: { id: "local", ssh: null, on: true, load: { at: ago(0), online: true, cores: 4, load1: 0.3, freeGb: 8, totalGb: 16, diskGb: 50 } } },
   { kind: "settings", doc: { id: "main", rent: { ...rentDefaults } } },
 ]
@@ -408,7 +402,7 @@ const docs: SeedDoc[] = [
 const ichor = await startIchor({
   docs,
   sessions: [{ token: GUEST_TOKEN, user: "guest-1", email: "maya@example.com" }],
-  media: [{ id: "med-banner", bytes: PNG_1X1 }],
+  media: [{ id: "medbanner", bytes: PNG_1X1 }],
 })
 const browser = await startBrowser({ chromeBin })
 
@@ -953,30 +947,30 @@ try {
   {
     // Put Owner in Design Hall first so we verify live broadcast to everyone in the room
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
-    await ownerPage.eval(`location.hash = "#r/room-hall"`)
+    await ownerPage.eval(`location.hash = "#w/hall/chat"`)
     await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Hall"`, "owner in Design Hall")
 
     const guestPage = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
     await guestPage.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
-    await guestPage.goto(ichor.url)
+    await guestPage.goto(`${ichor.url}/#w/hall/chat`)
     await guestPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Hall"`, "guest landed in Design Hall")
     await installClipboardSpy(guestPage)
 
     const guestSeesPrivate = await guestPage.eval<boolean>(`document.body.innerText.includes("Cinder Notes") || document.body.innerText.includes("Private Cinder secret")`)
     need(!guestSeesPrivate, "guest must never see owner workspaces or private messages")
 
-    // Guest copies room quest card -> omits Quest 9 number
+    // A member copies a quest card with its number, like the owner
     await guestPage.eval(`document.querySelector(".gchat-item-quest").focus()`)
     await guestPage.key("c")
     await guestPage.waitFor(`window.__copied.length === 1`, "guest copied room quest")
     const gq = await guestPage.eval<string>(`window.__copied[0]`)
-    need(gq.startsWith("Polish shared gallery header\n") && !gq.includes("Quest 9"), `guest quest copy must omit quest number: ${gq}`)
+    need(gq.startsWith("Quest 9: Polish shared gallery header\n"), `a member copies a quest like the owner: ${gq}`)
 
-    // Guest replies to Owner's room message (no @name added)
-    await guestPage.eval(`document.querySelector('.gchat-item[data-msg="m-room-owner"]').focus()`)
+    // Guest replies to the owner's message (no @name added)
+    await guestPage.eval(`document.querySelector('.gchat-item[data-msg="m-hall-owner"]').focus()`)
     await guestPage.key("r")
     await guestPage.waitFor(`document.querySelector(".composer-reply-who")?.textContent === "Owner"`, "guest composer shows Owner")
-    eq(await guestPage.eval<string>(`document.querySelector(".say textarea").value`), "", "reply in room must not insert @name")
+    eq(await guestPage.eval<string>(`document.querySelector(".say textarea").value`), "", "a reply must not insert @name")
     await guestPage.type("I checked the spacing and it looks clean.")
     await guestPage.key("Enter")
 
@@ -1033,7 +1027,7 @@ try {
     await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "Enter jumped and flashed loaded message")
     const loadedJump = await ownerPage.eval<{ visible: boolean; flash: boolean; distFromBottom: number }>(inViewScript("m-deep-loaded"))
     need(loadedJump?.visible && loadedJump.flash, `loaded message must be visible with data-flash: ${JSON.stringify(loadedJump)}`)
-    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat", "reply jump must not change address")
+    eq(await ownerPage.eval<string>(`location.pathname`), "/deep-archive/chat", "reply jump must not change address")
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button visible after jump")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "To the end button scrolled back to end")
@@ -1063,7 +1057,7 @@ try {
     await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-005"][data-flash]')`, "old >300 message fetched and flashed")
     const oldMsgJump = await ownerPage.eval<{ visible: boolean; flash: boolean; scrollTop: number }>(inViewScript("m-deep-005"))
     need(oldMsgJump?.visible && oldMsgJump.flash, `old >300 message not visible/flashed: ${JSON.stringify(oldMsgJump)}`)
-    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat", "old message jump must not change address")
+    eq(await ownerPage.eval<string>(`location.pathname`), "/deep-archive/chat", "old message jump must not change address")
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button after old message jump")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end from old message")
@@ -1081,7 +1075,8 @@ try {
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "back to end after quest card")
 
-    // 7. Original that is gone: plain sentence, reading place does not jump away
+    // 7. Original that is gone: plain sentence, reading place does not jump away. The button is gone a little before the end is reached.
+    await ownerPage.waitFor(`(() => { const c = document.querySelector(".chat"), top = Math.round(c.scrollTop), same = window.__restAt === top; window.__restAt = top; return same && c.scrollHeight - c.clientHeight - top <= 2 })()`, "the chat rests at its end")
     const scrollBeforeGone = await ownerPage.eval<number>(`Math.round(document.querySelector(".chat").scrollTop)`)
     await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-gone-msg"] .reply-quote-btn').click()`)
     await ownerPage.waitFor(`document.querySelector('.jump-notice[data-kind="gone"]')?.textContent?.includes("no longer here")`, "gone message plain sentence")
@@ -1116,18 +1111,18 @@ try {
     await ownerPage.type("zephyr-9174")
     await ownerPage.waitFor(`document.querySelector(".sr-hit")`, "search hit for ancient message")
     await ownerPage.key("Enter")
-    await ownerPage.waitFor(`location.hash === "#w/deep/chat/m-deep-005" && document.querySelector('.gchat-item[data-item="m-deep-005"][data-flash]')`, "search jump by address brought m-deep-005 into view")
+    await ownerPage.waitFor(`location.pathname === "/deep-archive/chat/m-deep-005" && document.querySelector('.gchat-item[data-item="m-deep-005"][data-flash]')`, "search jump by address brought m-deep-005 into view")
     // Now jump by reply line while on #w/deep/chat/m-deep-005 -> reply jump wins and address stays #w/deep/chat/m-deep-005!
     await ownerPage.eval(`document.querySelector(".fresh")?.click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "at end before reply-over-search jump")
     await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
     await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "reply jump after search jump won")
-    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat/m-deep-005", "reply jump left search hash untouched")
+    eq(await ownerPage.eval<string>(`location.pathname`), "/deep-archive/chat/m-deep-005", "reply jump left search hash untouched")
     // Back goes straight back to #w/deep/chat, then #w/cinder/chat (no extra history entries from reply jumps!)
     await ownerPage.eval(`history.back()`)
-    await ownerPage.waitFor(`location.hash === "#w/deep/chat"`, "Back returned from search jump to #w/deep/chat")
+    await ownerPage.waitFor(`location.pathname === "/deep-archive/chat"`, "Back returned from search jump to #w/deep/chat")
     await ownerPage.eval(`history.back()`)
-    await ownerPage.waitFor(`location.hash === "#w/cinder/chat"`, "Second Back returned to #w/cinder/chat")
+    await ownerPage.waitFor(`location.pathname === "/cinder-notes/chat"`, "Second Back returned to #w/cinder/chat")
 
     // 10. Phone 390px: tap target >= 44px, 0 overflow, hold on reply line shows Reply/Copy (no jump!), tap jumps!
     await ownerPage.setViewport({ width: 390, height: 800, mobile: true, theme: "dark" })
@@ -1172,18 +1167,18 @@ try {
     // 11. Guest in a >300-message room: jump to quest before first message, jump to old >300 message,
     //     new live message from owner does NOT pull guest away, and gone original says so!
     await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
-    await ownerPage.eval(`location.hash = "#r/room-deep"`)
+    await ownerPage.eval(`location.hash = "#w/west/chat"`)
     await ownerPage.waitFor(`document.querySelector(".gchat-head-title")?.textContent === "West Hall"`, "owner in West Hall")
 
     const guestDeep = await browser.newPage({ width: 390, height: 800, mobile: true, theme: "light", isolated: true })
     await guestDeep.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
-    await guestDeep.goto(`${ichor.url}/#r/room-deep`)
+    await guestDeep.goto(`${ichor.url}/#w/west/chat`)
     await guestDeep.waitFor(`document.querySelector('.gchat-item[data-msg="m-rdeep-reply-gone"]')`, "guest loaded Deep Hall")
 
-    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="m-rdeep-004"]'))`), false, "guest room old msg not loaded initially")
-    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="quest-q-rdeep-before"]'))`), false, "guest room quest before first msg hidden initially")
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="m-rdeep-004"]'))`), false, "old message not loaded initially")
+    eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-item="quest-q-rdeep-before"]'))`), false, "quest before first msg hidden initially")
 
-    // Guest taps reply to founding room quest (posted before first room message!)
+    // Guest taps reply to founding quest (posted before first room message!)
     const gqPos = await guestDeep.eval<{ x: number; y: number }>(`(() => {
       const btn = document.querySelector('.gchat-item[data-msg="m-rdeep-reply-quest"] .reply-quote-btn');
       btn.scrollIntoView({ block: "center" });
@@ -1191,7 +1186,7 @@ try {
       return { x: Math.round(r.left + 30), y: Math.round(r.top + r.height / 2) };
     })()`)
     await guestDeep.touchTap(gqPos.x, gqPos.y)
-    await guestDeep.waitFor(`document.querySelector('.gchat-item[data-item="quest-q-rdeep-before"][data-flash]')`, "guest jumped to founding room quest")
+    await guestDeep.waitFor(`document.querySelector('.gchat-item[data-item="quest-q-rdeep-before"][data-flash]')`, "guest jumped to founding quest")
 
     // Reload guest so m-rdeep-004 is unloaded again, then tap reply to old >300 room message
     await guestDeep.reload()

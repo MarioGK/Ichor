@@ -327,8 +327,10 @@
 
 .wd-place-meta {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 8px;
+  gap: 3px 6px;
   font-size: 11px;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
@@ -342,7 +344,7 @@
   flex: none;
 }
 
-/* 3. BOTTOM TWO-COLUMN STRIP: Quiet strip of beings + Today's wins as relics */
+/* 3. BOTTOM STRIP: Quiet strip of beings */
 .wd-lower {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -424,137 +426,28 @@
   flex: none;
 }
 
-/* Today's wins as small relics */
-.wd-relics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.wd-relic-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 46px;
-  max-width: 100%;
-  padding: 5px 11px 5px 7px;
-  border: 1px solid var(--seam);
-  border-radius: 3px;
-  background: var(--plate);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.wd-relic-chip:hover {
-  border-color: var(--blood-border);
-  background: var(--raise);
-}
-
-.wd-relic-svg {
-  width: 30px;
-  height: 30px;
-  flex: none;
-  display: grid;
-  place-items: center;
-}
-
-.wd-relic-svg img {
-  width: 30px;
-  height: 30px;
-  display: block;
-}
-
-.wd-relic-body {
-  min-width: 0;
-  display: grid;
-  gap: 1px;
-}
-
-.wd-relic-title {
-  font-size: 12.5px;
-  font-weight: 660;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 30ch;
-}
-
-.wd-relic-meta {
-  font-size: 11px;
-  color: var(--dim);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.wd-relic-god {
-  color: var(--blood-bright);
-  font-weight: 640;
-}
-
-/* Guest rooms list */
-.wd-rooms {
-  display: grid;
-  gap: 6px;
-}
-
-.wd-room-row {
-  width: 100%;
-  min-height: 48px;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 11px;
-  border: 1px solid var(--seam);
-  border-radius: 3px;
-  background: var(--plate);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.wd-room-row:hover {
-  border-color: var(--seam-2);
-  background: var(--raise);
-}
-
-.wd-room-body {
-  min-width: 0;
-  display: grid;
-  gap: 1px;
-}
-
-.wd-room-body b {
-  font-size: 14px;
-  font-weight: 660;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wd-room-body small {
-  font-size: 12px;
-  color: var(--dim);
-}
-
-@media (min-width: 1020px) {
-  .wd-lower {
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-    gap: 18px;
-  }
-}
-
 @media (max-width: 759px) {
   .wd-head {
     max-height: none;
     padding: 8px 12px;
     flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .wd-head-left {
+    flex: 1 1 180px;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    overflow: visible;
   }
 
   .wd-head-summary {
-    display: none;
+    flex: 1 1 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
   }
 
   .wd-body {
@@ -605,14 +498,6 @@
 
   .wd-place-line {
     font-size: 11.5px;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    line-height: 1.3;
   }
 }
-
-/* A long God's name shortens instead of widening the page. */
-.wd-relic-chip { min-width: 0 }
-.wd-relic-body { grid-template-columns: minmax(0, 1fr) }
-.wd-relic-meta { overflow: hidden; text-overflow: ellipsis }

@@ -1,58 +1,25 @@
 /** Small pieces that many parts of the page share. */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { badge, needsYou } from "../status.ts"
-import type { Leader, Quest, Room } from "../types.ts"
+import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { Icon, StateIcon } from "./icons.tsx"
 import { useProjectLogoId } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind, type Surface } from "./plate.ts"
 import { isBehind } from "./promises.tsx"
 import { folderHref, parseRoute, type Route } from "./routes.ts"
 import { sigil, sigils, vacant } from "./sigils.ts"
+import { go, onWhere, where } from "./where.ts"
 
-export { folderHref, mark, parseRoute }
+export { folderHref, Icon, mark, parseRoute, StateIcon }
 export type { Route, Surface }
-
-// Clean lines in the sharp shapes of the brand.
-const paths = {
-  back: "M15 4l-8 8 8 8", plus: "M12 4v16M4 12h16", close: "M6 6l12 12M18 6L6 18", down: "M6 9l6 6 6-6",
-  send: "M3 11.5L21 3l-6.5 18-3.2-7.6z M11.3 13.4L21 3", clip: "M20 11l-8.3 8.3a5 5 0 01-7-7L13 4a3.4 3.4 0 014.8 4.8L9.5 17a1.7 1.7 0 01-2.4-2.4L14.5 7",
-  mic: "M12 3l3 3v6l-3 3-3-3V6z M5 11v1l7 7 7-7v-1 M12 19v3", stop: "M7 7h10v10H7z",
-  tune: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4v6M8 14v6", server: "M4 4h16v6H4zM4 14h16v6H4zM7 7h3M7 17h3",
-  gear: "M12 2l3 3h4v4l3 3-3 3v4h-4l-3 3-3-3H5v-4l-3-3 3-3V5h4z M12 9l3 3-3 3-3-3z",
-  out: "M10 5H4v15h15v-6 M14 4h6v6 M20 4l-9 9", file: "M6 3h9l4 4v14H6z M14 3v5h5",
-  folder: "M3 6h7l2 2h9v11H3z",
-  quests: "M5 21V3 M5 4h14l-4 4.5 4 4.5H5", chat: "M3 4h18v13h-9l-6 4v-4H3z", list: "M4 6h16M4 12h16M4 18h16",
-  map: "M12 3l9 9-9 9-9-9z M12 8.5L15.5 12 12 15.5 8.5 12z M12 3v3 M12 18v3 M3 12h3 M18 12h3",
-  more: "M11 5h2v2h-2z M11 11h2v2h-2z M11 17h2v2h-2z",
-  fresh: "M4 12a8 8 0 1 1 2.4 5.7M4 7v5h5",
-}
-export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
-  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
 
 export const needs = (q: Quest) => needsYou(q)
 export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 export const isShortCheck = (q: Quest) => q.state === "judging" && !!q.short
-
-const stateShapes: Record<Quest["state"], string> = {
-  posted: "M3 2.5h10l-2.5 4.5L13 11.5H3V2.5z M3 11.5V14",
-  planning: "M8 1.5L14.5 8 8 14.5 1.5 8z M8 4.8v6.4 M4.8 8h6.4",
-  asking: "M8 1.5L14.5 8 8 14.5 1.5 8z M8 4.6v4.1 M8 10.6v1.1",
-  working: "M3 3.5L7.5 8 3 12.5 M8.5 3.5L13 8l-4.5 4.5",
-  judging: "M8 2v12 M2.5 5h11 M5 14h6 M2.5 5L1.3 8.8h2.4z M13.5 5l-1.2 3.8h2.4z",
-  "push?": "M3 2.5h10 M8 13.5V5.5 M4.5 9L8 5.5 11.5 9",
-  pushing: "M3.5 12L8 7.5 12.5 12 M3.5 7.5L8 3 12.5 7.5",
-  going: "M8 5L11 8 8 11 5 8z M3.5 4L1.5 8l2 4 M12.5 4l2 4-2 4",
-  delivered: "M8 1.5L14.5 8 8 14.5 1.5 8z M5 8.2l2.1 2.1L11.2 6",
-  stuck: "M8 1.5L14 4.8v6.4L8 14.5 2 11.2V4.8z M5.5 5.5l5 5 M10.5 5.5l-5 5",
-  paused: "M5 3v10 M11 3v10",
-  stopped: "M3.5 3.5h9v9h-9z",
-}
-
-export const StateIcon = ({ state, size = 16 }: { state: Quest["state"]; size?: number }) =>
-  <svg className="state-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true"><path d={stateShapes[state]} /></svg>
 
 /** A state has a shape as well as a color. The short badge never repeats say()'s sentence. */
 export function State({ q, guest, large, waiting }: { q: Quest; guest?: boolean; large?: boolean; waiting?: boolean }) {
@@ -77,7 +44,7 @@ export function day(at: number) {
 export const short = (at: number) => new Date(at).toDateString() === new Date().toDateString() ? clock(at) : new Date(at).toLocaleDateString([], { day: "numeric", month: "short" })
 export const money = (n?: number) => n === undefined ? "unknown" : `$${n.toFixed(2)}`
 export const size = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
-export const safeLink = (url?: string) => url && /^(https?|t3|t3code):/i.test(url) ? url : undefined
+export const safeLink = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
 
 // One clock for every running time on the page.
 let tick = Date.now(), timer: ReturnType<typeof setInterval> | undefined
@@ -169,10 +136,7 @@ function WorkspaceTile({ id, size, surface }: { id: string; size: number; surfac
   return <WorkspaceLogo projectId={id} logoId={logoId} size={size} surface={surface} />
 }
 
-export const Tile = ({ kind, id, size = 40, surface }: { kind: "workspace" | "room"; id: string; size?: number; surface?: Surface }) =>
-  kind === "workspace"
-    ? <WorkspaceTile id={id} size={size} surface={surface} />
-    : <Sigil kind="room" src={pick(id)} size={size} />
+export const Tile = ({ id, size = 40, surface }: { kind?: "workspace"; id: string; size?: number; surface?: Surface }) => <WorkspaceTile id={id} size={size} surface={surface} />
 export const Person = ({ id, size = 32 }: { id?: string; size?: number }) =>
   <Sigil kind="person" src={pick(id ?? "")} size={size} />
 export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) =>
@@ -185,13 +149,13 @@ export function Sure({ children, ask, onYes, className }: { children: ReactNode;
   return <button type="button" className={className} data-armed={armed || undefined} onClick={() => { if (armed) onYes(); arm(!armed) }}>{armed ? ask : children}</button>
 }
 
-export function Known({ title, empty, items, forget, open }: { title?: string; empty: string; items: { id: string; name?: string; text: string; note?: string }[]; forget: (id: string) => void; open?: boolean }) {
+export function Known({ title, empty, items, forget, open }: { title?: string; empty: string; items: { id: string; name?: string; text: string; note?: string }[]; /** Without it nothing can be taken away here. */ forget?: (id: string) => unknown; open?: boolean }) {
   const list = !items.length ? <p><small>{empty}</small></p>
     : <ul className="known">{items.map(x => <li key={x.id}>
       <div>{x.name && <b>{x.name}</b>}<Markdown text={x.text} />{x.note && <small>{x.note}</small>}</div>
-      <Sure className="quiet" ask="Forget it?" onYes={() => forget(x.id)}>Forget</Sure>
+      {forget && <Sure className="quiet" ask="Forget it?" onYes={() => forget(x.id)}>Forget</Sure>}
     </li>)}</ul>
-  return title ? <details className="known" open={open || undefined}><summary>{title} <span>{items.length}</span></summary>{list}</details> : list
+  return title ? <details className="known" open={open || undefined}><summary className="fold-sum"><Icon name="down" size={14} />{title} <span>{items.length}</span></summary>{list}</details> : list
 }
 
 /**
@@ -236,13 +200,12 @@ export function Field({ value, save, lines, ...x }: { value: string; save: (v: s
 
 let route: Route, from = ""
 function read(): Route {
-  if (route && from === location.hash) return route
-  from = location.hash
-  return route = parseRoute(from)
+  const at = where()
+  if (route && from === at) return route
+  return route = parseRoute(from = at)
 }
-const moved = (f: () => void) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f))
-export const useRoute = () => useSyncExternalStore(moved, read)
-export const go = (to: string) => { location.hash = to }
+export const useRoute = () => useSyncExternalStore(onWhere, read)
+export { go }
 
 /** The address of a quest page. */
-export const questPath = (q: Pick<Quest, "id" | "project">, room?: Pick<Room, "id">) => room ? `r/${room.id}/quest/${q.id}` : `w/${q.project}/quest/${q.id}`
+export const questPath = (q: Pick<Quest, "id" | "project">) => `w/${q.project}/quest/${q.id}`

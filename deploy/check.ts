@@ -6,9 +6,13 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
+import { ownTmp } from "./own-tmp.ts"
+import { refuseInWriter } from "./writer.ts"
 import { testParts } from "./tests.ts"
 
 const root = join(import.meta.dir, "..")
+refuseInWriter(root)
+await ownTmp()
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
@@ -43,12 +47,18 @@ const parts: RunPart[] = [
 const jobs = limit(2)
 const started = Date.now()
 const track = tracker()
+// After going live the types come first: a name used before it is made stops quests at once (25 December 2026), and nothing else says it so soon.
+if (process.env.ICHOR_PROOF) {
+  const [types] = await runParts(parts.splice(0, 1), 1, track)
+  if (!types!.ok) { console.error("Failed: tsc --noEmit"); process.exit(1) }
+}
 let results = await runParts(parts, jobs, track)
 
 // Beside many other agents a test can fail only because the server was full. A few failures get one more try, alone and one after the other.
+// In Ichor's own check after going live nearly all do: only what fails twice counts.
 // A real mistake fails again.
 const again = results.filter(r => !r.ok && !r.name.startsWith("tsc"))
-if (again.length && again.length <= 6 && !track.stopping) {
+if (again.length && again.length <= (process.env.ICHOR_PROOF ? 30 : 6) && !track.stopping) {
   console.log(`\nOnce more, alone: ${again.map(r => r.name).join(", ")}`)
   const second = await runParts(parts.filter(p => again.some(r => r.name === p.name)), 1, track)
   for (const r of second) if (r.ok) console.log(`${r.name} passed alone, so it was the load.`)

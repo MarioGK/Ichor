@@ -6,11 +6,14 @@
     "dev": "ICHOR_DEV=1 bun --watch src/main.ts",
     "start": "bun src/main.ts",
     "check": "bun deploy/check.ts",
+    "eta": "bun deploy/eta.ts",
+    "starts": "bun deploy/starts.ts",
     "phone": "bun deploy/phone.ts",
     "trial": "bun deploy/trial.ts",
     "ship": "bun deploy/ship.ts"
   },
   "dependencies": {
+    "@pierre/diffs": "1.7.3",
     "@terrascale/sdk": "./vendor/terrascale-sdk-46f4d2440f1666fb.tgz",
     "pdfjs-dist": "6.4.299",
     "react": "^19.0.0",

@@ -1,12 +1,15 @@
 /**
- * Runs Ichor and puts every commit of main live: gets it, checks it, switches to it, and goes back when it does not answer.
+ * Runs Ichor and puts every commit of main live: gets it, tries that it starts, switches to it, and goes back when it does not answer.
  * Nothing is built. The old version runs until the new one is checked, so the pause is only the restart.
  */
 import { $ } from "bun"
-import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 
 const repo = process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor", branch = process.env.ICHOR_BRANCH ?? "main"
 const root = process.env.ICHOR_RELEASES ?? `${process.env.HOME}/.local/share/ichor-releases`, port = process.env.ICHOR_PORT ?? "4100"
+const againMs = 600_000, soonMs = Number(process.env.ICHOR_FOLLOW_SOON_MS ?? 60_000)
+/** So long Ichor runs at least before the next version starts it again. What comes meanwhile goes live together: each start costs all tests that run. */
+const gapMs = Number(process.env.ICHOR_FOLLOW_GAP_MS ?? 90_000)
 const commitLike = /^[0-9a-f]{40,64}$/, me = import.meta.path
 await $`mkdir -p ${root}`
 const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
@@ -14,9 +17,26 @@ const current = () => { try { return readlinkSync(`${root}/current`) } catch { r
 function use(commit: string) { rmSync(`${root}/next`, { force: true }); symlinkSync(commit, `${root}/next`); renameSync(`${root}/next`, `${root}/current`) }
 const same = (a: string, b: string) => { try { return readFileSync(a, "utf8") === readFileSync(b, "utf8") } catch { return false } }
 
-let app: Bun.Subprocess | undefined, runs = "", ending = false
+/** What runs reads these from no version: tests, texts and tools for people. All else needs a restart. */
+const QUIET = /^(?:docs\/|[^/]+\.md$|deploy\/(?!follow\.ts$|boot\.sh$|Containerfile$|rent\/))/
+/** True when the version that runs and this one differ only in what does not run. */
+async function quiet(from: string, to: string) {
+  const files = async (c: string) => new Map((await $`git -C ${root}/${c} ls-tree -r HEAD`.quiet().text()).split("\n").filter(Boolean).map(l => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t"))] as const))
+  try {
+    const [a, b] = [await files(from), await files(to)]
+    return a.size > 0 && b.size > 0 && [...new Set([...a.keys(), ...b.keys()])].every(f => a.get(f) === b.get(f) || QUIET.test(f))
+  } catch { return false }
+}
+/** The folder that the running Ichor was started from. It stays while it runs, also when a quiet version came after it. */
+let from = ""
+let app: Bun.Subprocess | undefined, runs = "", ending = false, startedAt = 0, quick = 0
+/** A power cut right after a version was written leaves its files empty, and an empty program ends at once and without an error. */
+const whole = (commit: string) => ["src/main.ts", "src/web/index.html", "deploy/follow.ts", "package.json"].every(f => { try { return statSync(`${root}/${commit}/${f}`).size > 0 } catch { return false } })
+/** The newest other version that is whole. */
+const lastGood = (not: string) => readdirSync(root).filter(d => commitLike.test(d) && d !== not && whole(d)).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs)[0]
 function start(commit: string) {
-  runs = commit
+  runs = from = commit
+  startedAt = Date.now()
   app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${root}/${commit}`, env: { ...process.env, ICHOR_VERSION: commit }, stdout: "inherit", stderr: "inherit" })
 }
 async function stop() {
@@ -35,35 +55,83 @@ async function live(commit: string) {
 }
 async function get(commit: string) {
   const dir = `${root}/${commit}`
-  if (existsSync(dir)) return
+  if (existsSync(dir) && whole(commit)) return
+  rmSync(dir, { recursive: true, force: true })
   rmSync(`${dir}.part`, { recursive: true, force: true })
   await $`git init -q --object-format=${commit.length === 64 ? "sha256" : "sha1"} ${dir}.part && git -C ${dir}.part fetch -q --depth 1 ${repo} ${commit} && git -C ${dir}.part checkout -q FETCH_HEAD`
-  // Its test runs beside the live version and must not see the secrets.
+  // It starts beside the live version, with an empty home, and must not see the secrets. All other tests run elsewhere and hold up nobody.
   const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp" }
-  await $`bun install --frozen-lockfile --silent && bun run check`.cwd(`${dir}.part`).env(env)
+  await $`bun install --frozen-lockfile --silent`.cwd(`${dir}.part`).env(env)
+  if ((await $`bun deploy/starts.ts`.cwd(`${dir}.part`).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not start.")
+  // On the disk for sure, before anything points to it.
+  await $`sync`.nothrow().quiet()
   renameSync(`${dir}.part`, dir)
+  await $`sync`.nothrow().quiet()
 }
 
 for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, async () => { ending = true; await stop(); process.exit(0) })
-const first = current()
-if (first && existsSync(`${root}/${first}`)) { start(first); say(`${first.slice(0, 9)} runs`) }
+const saved = current(), first = saved && whole(saved) ? saved : lastGood(saved)
+if (first) {
+  if (first !== saved) { say(`${saved.slice(0, 9)} is not whole, so ${first.slice(0, 9)} runs`); use(first) }
+  start(first); say(`${first.slice(0, 9)} runs`)
+}
 
+/**
+ * GitHub tells Ichor when main has moved, and Ichor writes the commit into this file (`src/moved.ts`). Once that has worked, GitHub is asked
+ * only once a minute, to be sure. When main moved and nobody told, it is asked every two seconds again, until something is told.
+ */
+const told = () => { try { return readFileSync(`${root}/moved`, "utf8").trim() } catch { return "" } }
+const OFTEN_MS = 2_000, SELDOM_MS = Number(process.env.ICHOR_SELDOM_MS ?? 60_000)
+let heard = told(), hears = false, looked = 0, newest = "", soon = 0
 const bad = new Map<string, number>()
-for (;;) {
-  if (app && app.exitCode !== null && !ending) { say(`Ichor ended with ${app.exitCode}. It starts again.`); await Bun.sleep(1_000); start(runs) }
+/** A version that does not start is written down for the Ichor that runs on: after the second time it takes the change back. */
+class NoStart extends Error {}
+function failed(commit: string) {
+  const file = `${root}/failed.json`
+  let times = 0
+  try { const f = JSON.parse(readFileSync(file, "utf8")) as { commit: string; times: number }; if (f.commit === commit) times = f.times } catch {}
+  writeFileSync(file, JSON.stringify({ commit, times: times + 1, at: Date.now() }))
+  return times + 1
+}
+for (;; await Bun.sleep(200)) {
+  if (app && app.exitCode !== null && !ending) {
+    quick = Date.now() - startedAt < 30_000 ? quick + 1 : 0
+    const back = quick >= 3 ? lastGood(runs) : undefined
+    if (back) { say(`${runs.slice(0, 9)} ended three times at once, so ${back.slice(0, 9)} runs again.`); bad.set(runs, Date.now()); rmSync(`${root}/${runs}`, { recursive: true, force: true }); use(back); quick = 0; start(back) }
+    else { say(`Ichor ended with ${app.exitCode}. It starts again.`); await Bun.sleep(1_000); start(runs) }
+  }
+  const word = told(), news = word !== heard
+  // GitHub may need a moment until it also shows what it has told.
+  if (news) { heard = word; hears = true; soon = Date.now() + 20_000 }
+  // A version that did not start gets its second try as soon as before.
+  const often = !hears || !newest || newest !== runs || (Date.now() < soon && newest !== heard)
+  if (!news && Date.now() - looked < (often ? OFTEN_MS : SELDOM_MS)) continue
+  looked = Date.now()
   const commit = (await $`git ls-remote ${repo} ${`refs/heads/${branch}`}`.nothrow().quiet().text()).split("\t")[0] ?? ""
+  if (newest && commit && commit !== newest && commit !== heard && told() === heard) hears = false
+  newest = commit
   // Something outside can be the reason, so a commit gets another try after ten minutes.
-  if (commitLike.test(commit) && commit !== runs && Date.now() - (bad.get(commit) ?? 0) > 600_000) {
+  if (commitLike.test(commit) && commit !== runs && Date.now() - (bad.get(commit) ?? 0) > againMs) {
     const began = Date.now(), before = runs
     try {
       await get(commit)
-      if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new Error(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
+      const still = app?.exitCode === null && !!from && await quiet(from, commit)
+      if (!still && app?.exitCode === null && Date.now() - startedAt < gapMs) continue
+      if (still) {
+        // Ichor says this version from now on, and goes on without a pause.
+        writeFileSync(`${root}/same.new`, `${from} ${commit}`); renameSync(`${root}/same.new`, `${root}/same`)
+        runs = commit
+      } else if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new NoStart(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
       use(commit)
       say(`${commit.slice(0, 9)} is live after ${((Date.now() - began) / 1000).toFixed(1)} s`)
-      for (const old of readdirSync(root).filter(d => commitLike.test(d) && d !== commit).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs).slice(4)) rmSync(`${root}/${old}`, { recursive: true, force: true })
+      for (const old of readdirSync(root).filter(d => commitLike.test(d) && d !== commit && d !== from).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs).slice(4)) rmSync(`${root}/${old}`, { recursive: true, force: true })
       // A new follower takes over. The one that calls it starts it from the live version.
       if (!same(me, `${root}/${commit}/deploy/follow.ts`) && process.env.ICHOR_RELEASES) { await stop(); process.exit(0) }
-    } catch (e) { bad.set(commit, Date.now()); rmSync(`${root}/${commit}.part`, { recursive: true, force: true }); say(`${commit.slice(0, 9)} is not live: ${e instanceof Error ? e.message : e}`) }
+    } catch (e) {
+      // The second try comes soon: only then is it sure that the version itself is the reason.
+      bad.set(commit, e instanceof NoStart && failed(commit) < 2 ? Date.now() - againMs + soonMs : Date.now()); rmSync(`${root}/${commit}.part`, { recursive: true, force: true }); say(`${commit.slice(0, 9)} is not live: ${e instanceof Error ? e.message : e}`)
+    }
+    // While Ichor was away nobody could tell it anything.
+    looked = 0
   }
-  await Bun.sleep(3_000)
 }

@@ -152,18 +152,21 @@
   margin-left: auto;
 }
 
-.gq-eta-single {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border: 1px solid var(--seam-2);
-  border-radius: 2px;
-  background: var(--plate-2);
-  color: var(--text);
+.gq-hud .eta-line {
+  padding-top: 6px;
+  border-top: 1px solid var(--seam);
+}
+.gq-hud .eta-line[data-large] .eta-line-main {
+  font-size: 13.5px;
+  line-height: 1.28;
+}
+.gq-hud .eta-line[data-large] .eta-line-step {
   font-size: 12px;
-  font-weight: 640;
-  white-space: nowrap;
+  line-height: 1.26;
+}
+.gq-hud .eta-line[data-large] .eta-line-longer {
+  font-size: 12px;
+  line-height: 1.28;
 }
 
 .gq-hud-main {
@@ -497,61 +500,6 @@ button.gq-line:hover {
   border-color: var(--bad-border);
 }
 
-.gq-other-models {
-  border: 1px solid var(--seam-2);
-  border-radius: 3px;
-  background: var(--plate);
-  padding: 8px 10px;
-}
-
-.gq-other-models summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  font-size: 13px;
-  font-weight: 640;
-  cursor: pointer;
-  list-style: none;
-}
-
-.gq-other-models summary::-webkit-details-marker { display: none; }
-
-.gq-model-grid {
-  display: grid;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.gq-model-pick {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  padding: 6px 11px;
-  border: 1px solid var(--seam-2);
-  border-radius: 3px;
-  background: var(--plate-2);
-  color: var(--text);
-  font-size: 13px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.gq-model-pick:hover:not(:disabled) {
-  border-color: var(--blood-bright);
-  background: var(--raise);
-}
-
-.gq-model-pick:disabled {
-  color: var(--dim);
-  cursor: not-allowed;
-}
-
-.gq-model-name { min-width: 0; overflow-wrap: anywhere; }
-.gq-model-until { font-size: 11.5px; color: var(--dim); white-space: nowrap; }
-
 .gq-composer {
   display: grid;
   gap: 8px;
@@ -586,6 +534,41 @@ button.gq-line:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.gq-additions {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gq-addition-line {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.gq-addition-words {
+  color: var(--text);
+}
+
+.gq-addition-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 0;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.gq-addition-link:hover {
+  color: var(--blood-bright);
 }
 
 /* ==========================================================================
@@ -882,6 +865,8 @@ button.gq-line:hover {
 .gq-commit-sha { font-size: 12px; padding: 5px 8px; border: 1px solid var(--seam); border-radius: 2px; background: var(--ground); overflow-wrap: anywhere; }
 .gq-skills { display: grid; gap: 6px; }
 .gq-skills li { display: grid; gap: 2px; padding: 7px 9px; border: 1px solid var(--seam); border-radius: 3px; background: var(--plate-2); font-size: 13px; }
+.gq-joined { display: inline-flex; align-items: center; min-height: 44px; color: var(--blood-bright); }
+.gq-better { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .gq-dim, .gq-partial-note { font-size: 12.5px; color: var(--dim); }
 
 /* Timeline */
@@ -945,6 +930,26 @@ button.gq-line:hover {
     font-size: 16.5px;
   }
 
+  .gq-page[data-state="push?"] .gq-hud {
+    padding: 7px 9px;
+    gap: 5px;
+  }
+
+  .gq-page[data-state="push?"] .gq-title {
+    font-size: 15.5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .gq-page[data-state="push?"] .gq-gets {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
   .gq-gets {
     font-size: 13px;
   }
@@ -969,10 +974,12 @@ button.gq-line:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gq-fold-chev,
-  .gq-node,
-  .gq-vein-fill {
-    transition: none !important;
+  :root:not([data-motion="anyway"]) {
+    .gq-fold-chev,
+    .gq-node,
+    .gq-vein-fill {
+      transition: none !important;
+    }
   }
 }
 
@@ -982,13 +989,133 @@ button.gq-line:hover {
 /* Gold means only "you are needed". What is not proven yet is plain, and red when the Angel found it missing. */
 .gq-page .proof-section { --ask: var(--dim) }
 
+/* Four-tab bar (Quest, Agents, Changes, Proof) and in-Ichor agent/changes links. */
+.gq-page > .qp-tabs-bar {
+  flex: none;
+  border-bottom: 1px solid var(--seam);
+  background: var(--ground);
+  padding: 0 12px;
+}
+
+.gq-page .qp-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  max-width: 1400px;
+  margin: 0 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.gq-page .qp-tabs::-webkit-scrollbar { display: none; }
+
+.gq-page .qp-tabs [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dim);
+  font-size: 13.5px;
+  font-weight: 640;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gq-page .qp-tabs [role="tab"][aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--blood-bright);
+}
+
+.gq-shell[data-wide="true"] {
+  max-width: none;
+}
+
+.gq-part-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gq-proof-heading {
+  font-size: 18px;
+  font-weight: 740;
+  line-height: 1.25;
+  color: var(--text);
+  outline: none;
+}
+
+.qp-proof-tab {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.qp-proof-checks {
+  display: grid;
+  gap: 10px;
+  padding-left: 0;
+  list-style: none;
+}
+
+.qp-proof-check {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate-2);
+}
+
+.qp-proof-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qp-proof-check-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .gq-page > .qp-tabs-bar {
+    padding: 0 6px;
+  }
+
+  .gq-page .qp-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+  }
+
+  .gq-page .qp-tabs [role="tab"] {
+    padding: 0 4px;
+    font-size: 13px;
+  }
+
+  .gq-page > .qp-tabs-bar + .gq-scroll {
+    padding-top: 6px;
+  }
+}
+
 /* The report of a quest that only looked, on its page and in the chat. */
 .report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; overflow-wrap: anywhere; color: var(--text); line-height: 1.45; text-align: left; }
 .report-short { margin: 0; font-size: 16px; font-weight: 600; }
 .report-fold { min-width: 0; border-top: 1px solid var(--seam); }
-.report-fold > summary { min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
-.report-fold > summary::before { content: "▸"; color: var(--dim); }
-.report-fold[open] > summary::before { content: "▾"; }
+.report-fold > summary { min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; list-style: none; }
+.report-fold > summary::-webkit-details-marker { display: none; }
+.report-fold > summary > .icon { color: var(--dim); transform: rotate(-90deg); }
+.report-fold[open] > summary > .icon { transform: none; }
 .report-fold > summary code { margin-left: auto; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
 .report-suggests { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .report-suggests li { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--seam); justify-items: start; }

@@ -698,64 +698,6 @@
   color: var(--dim);
 }
 
-.jf-lightbox {
-  margin: auto;
-  padding: 0;
-  border: 1px solid var(--seam-2);
-  border-radius: 4px;
-  background: var(--plate);
-  color: var(--text);
-  max-width: min(94vw, 980px);
-  max-height: 92dvh;
-  overflow: hidden;
-}
-
-.jf-lightbox::backdrop {
-  background: rgba(0, 0, 0, 0.82);
-}
-
-.jf-lightbox-inner {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  max-height: 92dvh;
-}
-
-.jf-lightbox-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--seam);
-}
-
-.jf-lightbox-who {
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--dim);
-}
-
-.jf-lightbox-inner img {
-  display: block;
-  max-width: 100%;
-  max-height: 74dvh;
-  width: auto;
-  height: auto;
-  margin: auto;
-  object-fit: contain;
-  background: var(--ground);
-}
-
-.jf-lightbox-cap {
-  padding: 10px 14px;
-  border-top: 1px solid var(--seam);
-  font-size: 13.5px;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
 .jf-later {
   display: grid;
   gap: 6px;
@@ -861,9 +803,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .jf-scale-beam,
-  .jf-mark-repair {
-    transition: none !important;
-    animation: none !important;
+  :root:not([data-motion="anyway"]) {
+    .jf-scale-beam,
+    .jf-mark-repair {
+      transition: none !important;
+      animation: none !important;
+    }
   }
 }

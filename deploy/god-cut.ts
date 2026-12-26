@@ -414,7 +414,7 @@ async function runCutWorker(srcDir: string, godModel: string, leaderModel: strin
 
     const note = store.get("message", msg.id)
     const reply = store.all("message")
-      .filter(m => m.project === ichor.id && !m.room && m.from === "god" && m.id.startsWith(`reply-${msg.id}-`))
+      .filter(m => m.project === ichor.id && m.from === "god" && m.id.startsWith(`reply-${msg.id}-`))
       .at(-1)
     const quests: StoredQuestSummary[] = store.all("quest")
       .filter(q => q.project === ichor.id)

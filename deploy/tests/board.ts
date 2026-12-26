@@ -12,7 +12,7 @@
  */
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { line, say, usual, usualWords } from "../../src/status.ts"
+import { eta, line, say, usual } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
 import { QuestsView, splitDoneQuests } from "../../src/web/game/board.tsx"
 import { StateLine } from "../../src/web/game/chat.tsx"
@@ -142,7 +142,8 @@ for (const q of quests) {
   need(!guestHtml.includes("quest-details"), `${gTag}: guest must see no Details`)
   need(!guestHtml.includes('class="face"'), `${gTag}: guest must see no Leader sigil`)
   need(!guestHtml.includes('class="step-time"'), `${gTag}: guest must see steps without times`)
-  need(!guestHtml.includes("stepline-usual"), `${gTag}: guest must see no usual times`)
+  need(!guestHtml.includes("eta-line"), `${gTag}: guest must see no ETA line`)
+  need(!guestHtml.includes("Too early to say"), `${gTag}: guest must see no Too early to say`)
   need(!guestHtml.includes('class="age"'), `${gTag}: guest must see no age`)
   need(!guestHtml.includes("Thread"), `${gTag}: guest must see no thread links`)
   need(!guestHtml.includes("Taken for granted") && !guestHtml.includes("What the Angel saw"), `${gTag}: guest must see no owner review lists`)
@@ -181,10 +182,14 @@ for (const q of quests) {
   need(askHtml.includes(byKey.asking!.plan!.summary), "asking: missing plan summary")
   need(askHtml.includes("Taken for granted"), "asking: missing Taken for granted")
   need(askHtml.includes("What can go wrong"), "asking: missing What can go wrong")
-  need(askHtml.includes(usualWords(usualAll.plan)!), "asking: missing usual plan range when >=5 delivered")
+  const askEta = eta(byKey.asking!, tasks.filter(t => t.quest === byKey.asking!.id), usualAll, { now: NOW, live: !!project.live })!
+  need(askEta.known && hasText(askHtml, askEta.text), `asking: missing eta text when >=5 delivered: ${askEta.text}`)
+  need(askEta.stepText && hasText(askHtml, askEta.stepText), `asking: missing eta stepText: ${askEta.stepText}`)
+  need(!askHtml.includes("usually "), "card must not show old 'usually ' step range")
 
-  // Without >=5 delivered quests, usual() is empty and no "usually" text appears.
+  // Without >=5 delivered quests, usual() is empty and 'Too early to say' appears (never invented numbers or percentages).
   const askNoUsual = renderCard("asking", { usualMap: {} })
+  need(askNoUsual.includes("Too early to say"), "card must show 'Too early to say' when usual() is empty")
   need(!askNoUsual.includes("usually "), "card must not show usual text when usual() is empty")
   need(!askNoUsual.includes("%"), "card must never invent percentages")
 
@@ -221,29 +226,30 @@ for (const q of quests) {
   need(behindHtml.includes("Comes after quest 14."), "working_behind: missing plain order line")
   need(behindHtml.includes(">Add something<") && behindHtml.includes(">Pause<") && behindHtml.includes(">Stop<"), "working_behind: missing Add something / Pause / Stop")
 
-  // working_wants: model choice main button + Other models with limited model + until
+  // working_wants: model choice main button + Other models selector
   const wantsHtml = renderCard("working_wants")
   need(wantsHtml.includes(">Use anvil (high)<"), "working_wants: missing main model button")
-  need(wantsHtml.includes("Other models"), "working_wants: missing Other models disclosure")
-  need(wantsHtml.includes("spark, medium") && wantsHtml.includes("at limit until"), "working_wants: missing limited model with until time")
-  need(wantsHtml.includes("reed, low"), "working_wants: missing second free model under Other models")
+  need(wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"), "working_wants: missing Other models selector")
 
-  // working_wants_none_free: 0 main buttons, Other models open showing limited models
+  // working_wants_none_free: 0 main buttons, Other models selector prominent
   const wantsNoneHtml = renderCard("working_wants_none_free")
   need(countMatches(wantsNoneHtml, /data-main-button=""/g) === 0, "working_wants_none_free: expected 0 main buttons")
-  need(wantsNoneHtml.includes('<details class="other-models" open=""'), "working_wants_none_free: Other models should be open when none free")
-  need(wantsNoneHtml.includes("at limit until"), "working_wants_none_free: missing limit times")
+  need(wantsNoneHtml.includes("mp-limit-primary") && wantsNoneHtml.includes("Other models"), "working_wants_none_free: Other models selector should be primary when none free")
 
-  // delivered: what was built (and hidden when hideBuilt=true), commit & thread inside closed Details
+  // delivered: what was built (and hidden when hideBuilt=true), commit linking into Changes inside closed Details, in-Ichor Open link, never an external T3 Code link
   const delivHtml = renderCard("delivered")
   need(hasText(delivHtml, byKey.delivered!.built!), "delivered: missing built summary")
-  need(delivHtml.includes("https://t3.example.invalid/1") && delivHtml.includes("Thread"), "delivered: missing thread link inside Details")
+  need(delivHtml.includes(`href="#w/${project.id}/quest/${byKey.delivered!.id}/changes/quest"`), "delivered: commit in Details must link to Changes view")
+  need(delivHtml.includes(`href="#w/${project.id}/quest/${byKey.delivered!.id}/agent/th-q-deliv-6-1"`), "delivered: task agent in Details must link to in-Ichor agent page")
+  need(!delivHtml.includes("target=\"_blank\""), "delivered: agent/changes links must open inside Ichor, never a new window")
+  need(!delivHtml.includes("https://t3.example.invalid/1") && !/T3 Code|t3\.codes/i.test(delivHtml), "delivered: external T3 Code link or mention must not appear")
   const delivHidden = renderCard("delivered", { hideBuilt: true })
   need(!hasText(delivHidden, byKey.delivered!.built!), "delivered (hideBuilt): built summary should be hidden")
 
-  // planning: thread link inside closed Details, Pause, Add something, Stop
+  // planning: Pause, Add something, Stop, in-Ichor Open for Leader inside closed Details, and no external T3 Code link
   const planHtml = renderCard("planning")
-  need(planHtml.includes("https://t3.example.invalid/10") && planHtml.includes("Thread"), "planning: missing leader thread link in Details")
+  need(planHtml.includes(`href="#w/${project.id}/quest/${byKey.planning!.id}/agent/th-plan-10"`), "planning: Leader in Details must link to in-Ichor agent page")
+  need(!planHtml.includes("https://t3.example.invalid/10") && !/T3 Code|t3\.codes/i.test(planHtml), "planning: external T3 Code link or mention must not appear")
   need(planHtml.includes(">Pause<") && planHtml.includes(">Add something<") && planHtml.includes(">Stop<"), "planning: missing Pause / Add something / Stop")
 }
 
@@ -267,7 +273,6 @@ for (const q of quests) {
     leaders,
     project,
     notes: [openNote],
-    inRoom: false,
     chosen: "",
     guest: false,
     now: NOW,
@@ -307,7 +312,6 @@ for (const q of quests) {
     leaders,
     project,
     notes: [],
-    inRoom: false,
     chosen: "",
     guest: false,
     initialDoneOpen: true,
@@ -331,7 +335,6 @@ for (const q of quests) {
     leaders,
     project,
     notes: [],
-    inRoom: false,
     chosen: byKey.delivered_legacy!.id,
     guest: false,
     now: NOW,
@@ -349,7 +352,6 @@ for (const q of quests) {
     leaders,
     project,
     notes: [],
-    inRoom: true,
     chosen: "",
     guest: true,
     now: NOW,
@@ -366,7 +368,6 @@ for (const q of quests) {
     leaders: [],
     project,
     notes: [],
-    inRoom: false,
     chosen: "",
     guest: false,
     now: NOW,
@@ -458,4 +459,39 @@ for (const q of quests) {
     "two-line delivery must preserve both lines verbatim")
 }
 
-console.log(`All board, card & chat checks passed (${quests.length} quests x owner/guest/full/small, grouping, Done fold, StateLine).`)
+// 5. Small quest card (src/web/quest.tsx + src/web/now.tsx): 3 steps (Build, Angel, Live), no empty Leader face, no normal usual range.
+{
+  const smallQ: Quest = {
+    id: "q-small-card",
+    n: 50,
+    project: project.id,
+    title: "Small colour change with a very long title that still wraps cleanly on narrow screens",
+    goal: "Change one button colour.",
+    small: true,
+    wished: NOW - 5 * 60_000,
+    state: "working",
+    round: 1,
+    at: NOW - 4 * 60_000,
+    events: [{ at: NOW - 4 * 60_000, what: "posted" }],
+  }
+  const smallCardHtml = renderToStaticMarkup(createElement(QuestCardView, {
+    q: smallQ,
+    tasks: [],
+    project,
+    usualMap: usualAll,
+    titleOf,
+    owner: true,
+    full: true,
+    tell: noopTell,
+    now: NOW,
+  }))
+  need(smallCardHtml.includes('data-steps="3"'), "small quest card StepLine must render 3 steps")
+  need(smallCardHtml.includes(">Build<") && smallCardHtml.includes(">Angel<") && smallCardHtml.includes(">Live<"), "small quest card missing Build/Angel/Live")
+  need(!smallCardHtml.includes(">Plan<") && !smallCardHtml.includes(">Check<"), "small quest card must omit Plan and Check")
+  need(!smallCardHtml.includes('class="face"'), "small quest card must not render an empty Leader face")
+  need(!smallCardHtml.includes("stepline-usual"), "small quest card must not show normal-quest usual range")
+  need(hasText(smallCardHtml, "A builder is making this small change."), "small quest card missing small now text")
+  need(hasText(smallCardHtml, "Then the Angel looks at it once."), "small quest card missing small next text")
+}
+
+console.log(`All board, card & chat checks passed (${quests.length} quests x owner/guest/full/small, grouping, Done fold, StateLine, small card).`)

@@ -1,10 +1,8 @@
 /**
  * Comprehensive SSR + headless Chromium verification for src/web/game/kit.tsx, kit.css,
- * forged SVG art (quest.ts, being.ts, icons.ts, world.ts), Bridge layout, real glances (11, 18, 31),
+ * forged SVG art (quest.ts, being.ts, icons.ts, world.ts), real glances (11, 18, 31),
  * and extended src/web/effects/*:
  * - 360, 390, and 1440 px viewports in dark and light themes
- * - Compact phone Hud (<= 230 px at 390 px), no Ring beside progress bar, Hud+You+Now+Left[0] above 844 px fold
- * - 3-column Bridge layout at 1440 x 900
  * - Single-number ETA ("about 25 min", smaller "at most 50"), never "4-94 min"
  * - Live tone is lit arterial red (not green); green only on small proof checks
  * - Real forged SVG art through SigilFrame & Glyph (quest sigils, beings, citadel, relics, icons), zero corner red bobbles
@@ -20,21 +18,16 @@ import { basename, join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import {
-  Bridge,
   Button,
   Done,
   Empty,
   formatEta,
   formatEtaParts,
-  GodCard,
-  Hud,
   Left,
   List,
   Meter,
   Now,
   Plate,
-  QuestCard,
-  Ring,
   SigilFrame,
   Skeleton,
   Stats,
@@ -82,31 +75,17 @@ function need(ok: unknown, msg: string): asserts ok {
   }
 
   const q0 = sampleQuests[0]!
-  for (const size of ["line", "card", "large"] as const) {
-    const html = renderToStaticMarkup(createElement(QuestCard, { quest: q0, size, now: BASE_NOW }))
-    need(html.includes(q0.title), `QuestCard(${size}) missing title`)
-    need(html.includes(`data-size="${size}"`), `QuestCard(${size}) missing data-size`)
-    need(html.includes("data:image/svg+xml"), `QuestCard(${size}) must include forged SVG sigil`)
-  }
-
-  // Real glances 11, 18, 31 from glance.ts render cleanly in SSR.
   const real = buildRealGlances([11, 18, 31])
   need(real.glances.length === 3, `Expected 3 real glances (11, 18, 31), got ${real.glances.length}`)
   for (const rg of real.glances) {
-    const html = renderToStaticMarkup(createElement(QuestCard, { quest: rg, size: "large", now: real.now }))
-    need(html.includes(`#${rg.n}`) && html.includes("gk-bridge"), `Real quest #${rg.n} SSR missing Bridge or #n`)
+    const html = renderToStaticMarkup(createElement("div", null, createElement(SigilFrame, { kind: "quest", quest: rg, size: 42 }), createElement(Now, { items: rg.now, now: real.now }), createElement(Left, { items: rg.left, why: rg.why })))
+    need(html.includes("data:image/svg+xml"), `Real quest #${rg.n} has no picture`)
   }
-
-  const godHtml = renderToStaticMarkup(createElement(GodCard, { god: sampleGods[0]! }))
-  need(godHtml.includes("Lantern") && godHtml.includes("data:image/svg+xml"), "GodCard missing forged citadel art")
 
   const primitivesHtml = renderToStaticMarkup(
     createElement("div", null,
-      createElement(Bridge, {
-        lead: createElement(Hud, { title: q0.title, n: q0.n, gets: q0.gets, state: q0.state, tone: q0.tone, eta: q0.eta, progress: q0.progress }),
-        work: createElement(Now, { items: q0.now, now: BASE_NOW }),
-        rail: createElement(Done, { items: q0.done }),
-      }),
+      createElement(Now, { items: q0.now, now: BASE_NOW }),
+      createElement(Done, { items: q0.done }),
       createElement(Left, { items: q0.left, eta: q0.eta, why: q0.why }),
       createElement(Stats, { items: q0.stats }),
       createElement(Button, { kind: "danger", children: "Stop" }),
@@ -115,11 +94,10 @@ function need(ok: unknown, msg: string): asserts ok {
       createElement(SigilFrame, { kind: "quest", quest: q0, size: 44 }),
       createElement(SigilFrame, { kind: "leader", being: "sable", level: 5, beingState: "working", size: 44 }),
       createElement(SigilFrame, { kind: "citadel", citadelStage: 4, citadelHealth: "whole", size: 44 }),
-      createElement(SigilFrame, { kind: "relic", relic: "sovereign", size: 44 }),
+      createElement(SigilFrame, { kind: "relic", size: 44 }),
       createElement(Meter, { value: 0.6, parts: { done: 3, total: 5 } }),
-      createElement(Ring, { value: 0.6, parts: { done: 3, total: 5 } }),
       createElement(Empty, { title: "None" }),
-      createElement(Skeleton, { kind: "card" }),
+      createElement(Skeleton, {}),
       createElement(Toast, { item: { id: "1", text: "Saved" } }),
       createElement<ListProps<QuestGlance>>(List, {
         items: [q0],
@@ -127,11 +105,10 @@ function need(ok: unknown, msg: string): asserts ok {
         label: "Quests",
         renderItem: q => createElement("span", null, q.title),
       }),
-      createElement(QuestCard, { quest: longWordQuest, size: "card" }),
     ),
   )
-  need(primitivesHtml.includes("gk-hud") && primitivesHtml.includes("gk-bridge") && primitivesHtml.includes("gk-meter"), "SSR primitives incomplete")
-  console.log(`PASS SSR: all kit components, Bridge, forged SVG art, ETA formatter, and real glances (${real.source}) render cleanly`)
+  need(primitivesHtml.includes("gk-now") && primitivesHtml.includes("gk-skel") && primitivesHtml.includes("gk-meter"), "SSR primitives incomplete")
+  console.log(`PASS SSR: all kit components, forged SVG art, ETA formatter, and real glances (${real.source}) render cleanly`)
 }
 
 // ==========================================================================
@@ -553,129 +530,32 @@ try {
   console.log(`PASS layout/targets/contrast/longwords/eta across 360, 390, 1440 (dark & light); min contrast = ${worstContrast}:1`)
 
   // ------------------------------------------------------------------------
-  // B. HUD height <= 230px at 390px, fold visibility, Bridge 3-col at 1440x900,
-  //    real glances 11/18/31, lit-red Live, forged SVG art (zero red bobble)
+  // B. Real glances 11/18/31, lit-red Live, forged SVG art (zero red bobble), no name said twice
   // ------------------------------------------------------------------------
   {
-    const pPhone = await cdp.openPage({ url: `${gallery.url}/?theme=dark&tab=hud`, width: 390, height: 844, theme: "dark" })
-    const hudStats = await cdp.eval<{
-      hudH: number
-      ringInHud: number
-      etaInLeft: number
-      godPlateTone: string | null
-      godTagText: string
-      dupRole: boolean
-      bridgeHeightToFirstLeft: number
-      youVisible: boolean
-      nowVisible: boolean
-      firstLeftVisible: boolean
-      sigilImgCount: number
-      redBobbles: number
-    }>(
-      pPhone.sessionId,
-      `(() => {
-        const hud = document.querySelector(".gk-hud");
-        const you = document.querySelector(".gk-you");
-        const now = document.querySelector(".gk-now");
-        const left0 = document.querySelector(".gk-left .gk-line");
-        const br = document.querySelector(".gk-bridge").getBoundingClientRect();
-        const hr = hud.getBoundingClientRect();
-        const lr = left0.getBoundingClientRect();
-        const god = document.querySelector(".gk-gcard");
-        const sigilImgCount = document.querySelectorAll(".gk-sigil img[src^='data:image/svg+xml']").length;
-        const redBobbles = [...document.querySelectorAll(".gk-sigil")].filter(el => {
-          const c = getComputedStyle(el, "::after").content;
-          return c && c !== "none" && c !== '""';
-        }).length;
-        const dupRole = [...document.querySelectorAll(".gk-now-who")].some(el => {
-          const n = el.querySelector(".gk-now-who-name")?.textContent?.trim().toLowerCase();
-          const k = el.querySelector(".gk-now-kind")?.textContent?.trim().toLowerCase();
-          return Boolean(n && k && n === k);
-        });
-        return {
-          hudH: Math.round(hr.height),
-          ringInHud: hud.querySelectorAll(".gk-ring").length,
-          etaInLeft: document.querySelectorAll(".gk-left .gk-eta").length,
-          godPlateTone: god?.getAttribute("data-tone") ?? null,
-          godTagText: god?.querySelector(".gk-ghead .gk-tag")?.textContent?.trim() ?? "",
-          dupRole,
-          bridgeHeightToFirstLeft: Math.round(lr.bottom - br.top),
-          youVisible: you.getBoundingClientRect().bottom <= 844,
-          nowVisible: now.getBoundingClientRect().top < 844,
-          firstLeftVisible: lr.bottom - br.top <= 844,
-          sigilImgCount,
-          redBobbles,
-        };
-      })()`,
-    )
-    need(hudStats.hudH <= 230, `Hud height at 390px must be <= 230px, got ${hudStats.hudH}px`)
-    need(hudStats.ringInHud === 0, `Hud must not show a Ring beside the progress bar`)
-    need(hudStats.etaInLeft === 0, `ETA must appear once in Hud, not repeated in Left`)
-    need(hudStats.godPlateTone !== "you", `GodCard outer plate must not be whole gold, got tone=${hudStats.godPlateTone}`)
-    need(hudStats.godTagText === "2 need you", `Expected "2 need you", got "${hudStats.godTagText}"`)
-    need(!hudStats.dupRole, `Now must not repeat identical name & role`)
-    need(hudStats.firstLeftVisible && hudStats.youVisible && hudStats.nowVisible, `Hud+You+Now+Left[0] must fit inside 844px fold: ${JSON.stringify(hudStats)}`)
-    need(hudStats.sigilImgCount >= 3, `Expected forged SVG art images in Hud & Now, got ${hudStats.sigilImgCount}`)
-    need(hudStats.redBobbles === 0, `SigilFrame must have zero red corner bobbles, got ${hudStats.redBobbles}`)
-
-    // Real glances 11, 18, 31 on 390px phone + screenshots 24, 26, 27
-    await cdp.eval(pPhone.sessionId, `window.__kitGallery.setTab("real")`)
-    const realShots: [number, string][] = [
-      [11, "24-real-q11-390-dark.png"],
-      [18, "26-real-q18-390-dark.png"],
-      [31, "27-real-q31-390-dark.png"],
-    ]
-    const realHudHeights: Record<number, number> = {}
-    for (const [qn, file] of realShots) {
-      await cdp.eval(pPhone.sessionId, `window.__kitGallery.setRealN(${qn})`)
+    const p = await cdp.openPage({ url: `${gallery.url}/?theme=dark&tab=hud`, width: 390, height: 844, theme: "dark" })
+    const said = await cdp.eval<{ dupRole: boolean; art: number; bobbles: number; etaInLeft: number }>(p.sessionId, `(() => ({
+      art: document.querySelectorAll(".gk-sigil img[src^='data:image/svg+xml']").length,
+      bobbles: [...document.querySelectorAll(".gk-sigil")].filter(el => { const c = getComputedStyle(el, "::after").content; return c && c !== "none" && c !== '""' }).length,
+      etaInLeft: document.querySelectorAll(".gk-left .gk-eta").length,
+      dupRole: [...document.querySelectorAll(".gk-now-who")].some(el => { const n = el.querySelector(".gk-now-who-name")?.textContent?.trim().toLowerCase(), k = el.querySelector(".gk-now-kind")?.textContent?.trim().toLowerCase(); return Boolean(n && k && n === k) }),
+    }))()`)
+    need(!said.dupRole, "Now must not repeat identical name & role")
+    need(said.art >= 1 && said.bobbles === 0 && said.etaInLeft === 0, `Pictures, or what is said twice: ${JSON.stringify(said)}`)
+    await cdp.eval(p.sessionId, `window.__kitGallery.setTab("real")`)
+    for (const qn of [11, 18, 31]) {
+      await cdp.eval(p.sessionId, `window.__kitGallery.setRealN(${qn})`)
       await Bun.sleep(100)
-      const h = await cdp.eval<number>(pPhone.sessionId, `Math.round(document.querySelector(".gk-hud").getBoundingClientRect().height)`)
-      realHudHeights[qn] = h
-      need(h <= 230, `Real Quest #${qn} Hud height at 390px exceeded 230px: ${h}px`)
-      const sp = await cdp.shot(pPhone.sessionId, file, false)
+      need(await cdp.eval<boolean>(p.sessionId, `document.querySelector("[data-testid='real-glances'] article")?.textContent.includes("#${qn}")`), `Real quest #${qn} is not shown.`)
+      const sp = await cdp.shot(p.sessionId, `24-real-q${qn}-390-dark.png`, false)
       if (sp) savedShots.push(sp)
     }
-    await cdp.closePage(pPhone.targetId)
-
-    // Desktop 1440 x 900 Bridge 3-column check + real Q11 dark & Q31 light screenshots + lit-red Live check
-    const pDesk = await cdp.openPage({ url: `${gallery.url}/?theme=dark&tab=real&q=11`, width: 1440, height: 900, theme: "dark" })
-    const deskCheck = await cdp.eval<{ cols: number; sideBySide: boolean; bridgeBottom: number; liveBg: string }>(
-      pDesk.sessionId,
-      `(() => {
-        const cols = [...document.querySelectorAll(".gk-bridge-col")].map(el => el.getBoundingClientRect());
-        const sideBySide = cols.length === 3 && cols[0].left < cols[1].left && cols[1].left < cols[2].left;
-        const br = document.querySelector(".gk-bridge").getBoundingClientRect();
-        return { cols: cols.length, sideBySide, bridgeBottom: Math.round(br.bottom), liveBg: "" };
-      })()`,
-    )
-    need(deskCheck.sideBySide, `Bridge at 1440px must render 3 columns side by side: ${JSON.stringify(deskCheck)}`)
-    const sp25 = await cdp.shot(pDesk.sessionId, "25-real-q11-1440-dark.png", false)
-    if (sp25) savedShots.push(sp25)
-
-    // Verify Live ("done") tag is lit arterial red, NOT green!
-    await cdp.eval(pDesk.sessionId, `window.__kitGallery.setTab("cards")`)
-    for (let i = 0; i < 100 && !(await cdp.eval<boolean>(pDesk.sessionId, `!!document.querySelector(".gk-tag[data-tone='done']")`)); i++) await Bun.sleep(40)
-    const liveRgb = await cdp.eval<number[]>(
-      pDesk.sessionId,
-      `(() => {
-        const tag = document.querySelector(".gk-tag[data-tone='done']");
-        const bg = getComputedStyle(tag).backgroundColor;
-        const m = bg.match(/rgba?\\(\\s*(\\d+),\\s*(\\d+),\\s*(\\d+)/);
-        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
-      })()`,
-    )
+    await cdp.eval(p.sessionId, `window.__kitGallery.setTab("cards")`)
+    for (let i = 0; i < 100 && !(await cdp.eval<boolean>(p.sessionId, `!!document.querySelector(".gk-tag[data-tone='done']")`)); i++) await Bun.sleep(40)
+    const liveRgb = await cdp.eval<number[]>(p.sessionId, `(() => { const m = getComputedStyle(document.querySelector(".gk-tag[data-tone='done']")).backgroundColor.match(/rgba?\\(\\s*(\\d+),\\s*(\\d+),\\s*(\\d+)/); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0] })()`)
     need(liveRgb[0]! > 150 && liveRgb[0]! > liveRgb[1]! * 2, `Live tag must be lit arterial red, not green: rgb(${liveRgb.join(",")})`)
-    await cdp.closePage(pDesk.targetId)
-
-    // Real Q31 light at 1440x900
-    const pDeskLight = await cdp.openPage({ url: `${gallery.url}/?theme=light&tab=real&q=31`, width: 1440, height: 900, theme: "light" })
-    const sp28 = await cdp.shot(pDeskLight.sessionId, "28-real-q31-1440-light.png", false)
-    if (sp28) savedShots.push(sp28)
-    await cdp.closePage(pDeskLight.targetId)
-
-    console.log(
-      `PASS HUD/Bridge/Art/Live: 390px Hud=${hudStats.hudH}px (Q11=${realHudHeights[11]}px, Q18=${realHudHeights[18]}px, Q31=${realHudHeights[31]}px <= 230px), Bridge 3-col@1440px, Live=rgb(${liveRgb.join(",")}), redBobbles=0`,
-    )
+    await cdp.closePage(p.targetId)
+    console.log(`PASS Art/Live: real glances 11, 18, 31, Live=rgb(${liveRgb.join(",")}), redBobbles=0`)
   }
 
   // ------------------------------------------------------------------------
@@ -878,7 +758,7 @@ try {
   }
 
   // ------------------------------------------------------------------------
-  // F. Performance: 60 QuestCards (with forged questSigils!) @ 4x CPU throttle >= 55 fps
+  // F. Performance: 60 cards (with forged questSigils!) @ 4x CPU throttle >= 55 fps
   // ------------------------------------------------------------------------
   {
     const p = await cdp.openPage({ url: `${gallery.url}/?theme=dark&tab=stress`, width: 390, height: 844, theme: "dark" })

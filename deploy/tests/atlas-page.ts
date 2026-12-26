@@ -8,16 +8,18 @@ import { fileURLToPath } from "node:url"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { say } from "../../src/status.ts"
-import type { Message, Project, Room } from "../../src/types.ts"
+import type { Message, Project } from "../../src/types.ts"
+import { worldLayout, worldModel } from "../../src/web/atlas/cities.ts"
 import { AtlasFallback, AtlasPlaceholder } from "../../src/web/atlas/host.tsx"
-import { layoutAtlas } from "../../src/web/atlas/layout.ts"
-import { AtlasMapView } from "../../src/web/atlas/map.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { escapeTarget, resolveView } from "../../src/web/atlas/route.ts"
 import { latestUnseenReply, oneLineReply } from "../../src/web/atlas/seen.ts"
+import { WorldView } from "../../src/web/atlas/world-map.tsx"
+import { counts } from "../../src/web/counts.ts"
 import { QuestsView } from "../../src/web/game/board.tsx"
 import { parseRoute } from "../../src/web/ui.tsx"
+import { oldLink } from "../../src/web/routes.ts"
 import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -35,14 +37,6 @@ function escapeHtml(s: string): string {
 
 const hasText = (html: string, text: string) => html.includes(text) || html.includes(escapeHtml(text))
 
-const room: Room = {
-  id: "r1",
-  name: "Hall",
-  owner: "owner",
-  members: ["owner", "guest-1"],
-  gods: [project.id],
-  at: NOW,
-}
 
 const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forge", archived: NOW - 10_000 }
 
@@ -69,10 +63,6 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vHome = resolveView({ route: rHome, seen: true, guest: false, project, lastViews })
   need(vHome.view === "atlas" && vHome.showAtlas && !vHome.showBoard, "Empty hash with workspace must show Atlas.")
 
-  // Start without address (#) when chosen is room -> Chat
-  const vHomeRoom = resolveView({ route: rHome, seen: true, guest: false, room, lastViews })
-  need(vHomeRoom.view === "chat" && !vHomeRoom.showAtlas && vHomeRoom.showBoard, "Empty hash with room must show Chat.")
-
   // #w/ID/chat -> Chat
   const rChat = parseRoute(`#w/${project.id}/chat`)
   need(rChat.at === "w" && rChat.view === "chat" && rChat.quest === "", `Wrong #w/ID/chat route: ${JSON.stringify(rChat)}`)
@@ -85,19 +75,17 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vChatMsg = resolveView({ route: rChatMsg, seen: true, guest: false, project, lastViews })
   need(vChatMsg.view === "chat" && !vChatMsg.showAtlas && vChatMsg.showBoard, "#w/ID/chat/MSG must show Chat.")
 
-  // Rooms keep chat as start page
-  const rRoom = parseRoute(`#r/${room.id}`)
-  need(rRoom.at === "r" && rRoom.view === "chat", `Room default view must be chat: ${JSON.stringify(rRoom)}`)
-  const vRoom = resolveView({ route: rRoom, seen: true, guest: false, room, lastViews })
-  need(vRoom.view === "chat" && !vRoom.showAtlas && vRoom.showBoard, "Room #r/ID must show Chat.")
+  // A link to a room of before leads to the God that has taken it in
+  need(oldLink("#r/r1/board", [{ id: project.id, was: ["r1"] }]) === `w/${project.id}/board`, "An old link to a room must lead to its God.")
+  need(!parseRoute("#r/r1").matched, "There is no page for rooms any more.")
 
   // Guests keep chat as start page even if hash is #w/ID or #
-  const vGuestW = resolveView({ route: rAtlas, seen: true, guest: true, room, lastViews })
+  const vGuestW = resolveView({ route: rAtlas, seen: true, guest: true, lastViews })
   need(vGuestW.view === "chat" && !vGuestW.showAtlas, "Guest must never see Atlas.")
-  const vGuestHome = resolveView({ route: rHome, seen: true, guest: true, room, lastViews })
+  const vGuestHome = resolveView({ route: rHome, seen: true, guest: true, lastViews })
   need(vGuestHome.view === "chat" && !vGuestHome.showAtlas, "Guest at # must see Chat.")
 
-  // #w/ID/board, /board/QUEST, /leaders, /tavern, /quest/..., /history, /setup stay unchanged
+  // #w/ID/board, /board/QUEST, /leaders, /quest/..., /history, /setup stay unchanged; old /tavern leads to History
   const vBoard = resolveView({ route: parseRoute(`#w/${project.id}/board`), seen: true, guest: false, project, lastViews })
   need(vBoard.view === "board" && !vBoard.showAtlas && vBoard.showBoard, "#w/ID/board must show Board.")
   const rBoardQ = parseRoute(`#w/${project.id}/board/q-asking`)
@@ -105,7 +93,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const vLeaders = resolveView({ route: parseRoute(`#w/${project.id}/leaders`), seen: true, guest: false, project, lastViews })
   need(vLeaders.view === "board" && !vLeaders.showAtlas && vLeaders.showBoard, "#w/ID/leaders must show Board.")
   const vTavern = resolveView({ route: parseRoute(`#w/${project.id}/tavern`), seen: true, guest: false, project, lastViews })
-  need(vTavern.view === "board" && !vTavern.showAtlas && vTavern.showBoard, "#w/ID/tavern must show Board.")
+  need(vTavern.page === "history" && vTavern.view === "page" && !vTavern.showAtlas && !vTavern.showBoard, "#w/ID/tavern must open History.")
   const rQuest = parseRoute(`#w/${project.id}/quest/q-working/task/t1`)
   need(rQuest.view === "quest" && rQuest.quest === "q-working" && rQuest.target === "task/t1", "#w/ID/quest/... parse failed.")
   const vQuest = resolveView({ route: rQuest, seen: true, guest: false, project, lastViews })
@@ -136,18 +124,12 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   need(backFromBoard.backTo === `w/${project.id}/board` && backFromBoard.backLabel === "Back to the quest board" && backFromBoard.backShort === "Board",
     `Wrong back from Board: ${JSON.stringify(backFromBoard)}`)
 
-  resolveView({ route: parseRoute(`#r/${room.id}`), seen: true, guest: false, room, lastViews: lv })
-  const backFromRoom = resolveView({ route: parseRoute(`#r/${room.id}/quest/q1`), seen: true, guest: false, room, lastViews: lv })
-  need(backFromRoom.backTo === `r/${room.id}` && backFromRoom.backLabel === "Back to the room" && backFromRoom.backShort === "Room",
-    `Wrong back from Room: ${JSON.stringify(backFromRoom)}`)
-
   // Escape leads to Atlas from workspace views
-  for (const view of ["chat", "board", "leaders", "tavern", "history", "setup"]) {
+  for (const view of ["chat", "board", "leaders", "trophies", "history", "setup"]) {
     const dest = escapeTarget(parseRoute(`#w/${project.id}/${view}`), false, `w/${project.id}`)
     need(dest === `w/${project.id}`, `Escape from #w/ID/${view} should go to Atlas, got ${dest}`)
   }
   need(escapeTarget(parseRoute(`#w/${project.id}`), false, `w/${project.id}`) === undefined, "Escape on Atlas should be a no-op.")
-  need(escapeTarget(parseRoute(`#r/${room.id}/board`), false, `r/${room.id}`) === `r/${room.id}`, "Escape from room board should go to room chat.")
   need(escapeTarget(parseRoute(`#w/${project.id}/quest/q1`), true, `w/${project.id}/chat`) === `w/${project.id}/chat`, "Escape on quest page should go to backTo.")
 }
 
@@ -163,7 +145,6 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     leaders,
     projects: [project],
     notes: [],
-    inRoom: false,
     chosen: "",
     guest: false,
     project,
@@ -227,52 +208,50 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
 }
 
 // =========================================================================
-// 3. AtlasMap SVG + SR list smoke check (data-place, never data-quest)
+// 3. WorldView SSR smoke check (cities, citadel, data-place, never data-quest)
 // =========================================================================
 
 {
+  const scope = counts({ projects: [project], quests, tasks, leaders, now: NOW }).forProject(project.id)
   const model = atlasModel({ project, quests, tasks, messages: [], sending: [], leaders, now: NOW })
-  const layout = layoutAtlas({ width: 390, height: 560, campaigns: model.campaigns, places: model.places, links: model.links })
-  const leaderAvatars = Object.fromEntries(leaders.map(l => [l.id, l.avatar]))
+  const world = worldModel({ project, quests, leaders, scope, model, now: NOW })
+  const layout = worldLayout(world, { width: 390, height: 560 })
   const noop = () => {}
-  const mapHtml = renderToStaticMarkup(createElement(AtlasMapView, {
+  const mapHtml = renderToStaticMarkup(createElement(WorldView, {
     project,
-    model,
+    world,
     layout,
-    leaderAvatars,
     selectedId: null,
-    focusedId: null,
-    onSelectPlace: noop,
-    onSelectEntry: noop,
+    onSelectCity: noop,
     onSelectCitadel: noop,
-    onClearSelection: noop,
-    onFocusPlace: noop,
   }))
-  need(!mapHtml.includes("data-quest"), "AtlasMap must never render data-quest.")
-  need(mapHtml.includes('class="atlas-svg"') && mapHtml.includes('class="atlas-places"'), "AtlasMap missing SVG places layer.")
-  for (const q of quests) {
-    if (q.state === "stopped") {
-      need(!mapHtml.includes(`data-place="${q.id}"`), `Stopped quest ${q.id} should not appear on the map.`)
-    } else {
-      need(mapHtml.includes(`data-sr-place="${q.id}"`), `AtlasMap missing SR list entry for ${q.id}`)
-    }
+  need(!mapHtml.includes("data-quest"), "WorldView must never render data-quest.")
+  need(/\bclass="(?:[^"]*\s)?atlas-svg(?:\s[^"]*)?"/.test(mapHtml), "WorldView missing atlas-svg.")
+  need(mapHtml.includes('data-place="citadel"'), "WorldView missing citadel with data-place='citadel'.")
+
+  const fields = [...new Set(leaders.filter(l => l.project === project.id && l.field.trim()).map(l => l.field.trim()))]
+  const cityButtons = [...mapHtml.matchAll(/<button\b[^>]*\bclass="(?:[^"]*\s)?atlas-city(?:\s[^"]*)?"[^>]*>[\s\S]*?<\/button>/g)].map(m => m[0])
+  need(cityButtons.length === fields.length, `Expected ${fields.length} city buttons (${fields.join(", ")}), got ${cityButtons.length}.`)
+  for (const field of fields) {
+    need(cityButtons.some(btn => hasText(btn, field)), `WorldView missing button.atlas-city for field "${field}".`)
   }
-  const emptyModel = atlasModel({ project, quests: [], tasks: [], messages: [], sending: [], leaders, now: NOW })
-  const emptyLayout = layoutAtlas({ width: 390, height: 560, campaigns: [], places: [], links: [] })
-  const emptyMapHtml = renderToStaticMarkup(createElement(AtlasMapView, {
+  for (const q of quests) {
+    need(!mapHtml.includes(`data-place="${q.id}"`), `WorldView must not render quest ${q.id} as data-place.`)
+  }
+
+  const emptyScope = counts({ projects: [project], quests: [], tasks: [], leaders: [], now: NOW }).forProject(project.id)
+  const emptyModel = atlasModel({ project, quests: [], tasks: [], messages: [], sending: [], leaders: [], now: NOW })
+  const emptyWorld = worldModel({ project, quests: [], leaders: [], scope: emptyScope, model: emptyModel, now: NOW })
+  const emptyLayout = worldLayout(emptyWorld, { width: 390, height: 560 })
+  const emptyMapHtml = renderToStaticMarkup(createElement(WorldView, {
     project,
-    model: emptyModel,
+    world: emptyWorld,
     layout: emptyLayout,
-    leaderAvatars,
     selectedId: null,
-    focusedId: null,
-    onSelectPlace: noop,
-    onSelectEntry: noop,
+    onSelectCity: noop,
     onSelectCitadel: noop,
-    onClearSelection: noop,
-    onFocusPlace: noop,
   }))
-  need(emptyMapHtml.includes("No quests yet") && !emptyMapHtml.includes("data-quest"), "Empty AtlasMap state wrong.")
+  need(emptyMapHtml.includes("No quests yet") && !emptyMapHtml.includes("data-quest"), "Empty WorldView state wrong.")
 }
 
 // =========================================================================
@@ -283,7 +262,6 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const msgs: Message[] = [
     { id: "m1", project: project.id, from: "god", text: "Older answer", at: 1000 },
     { id: "done-q1-0-0-abc", project: project.id, from: "god", quest: "q1", text: "Quest delivered", at: 3000 },
-    { id: "m-room", project: project.id, room: room.id, from: "god", text: "Room reply", at: 4000 },
     { id: "m2", project: project.id, from: "god", text: "**Newest** answer\non two lines", at: 2000 },
   ]
   const pick = latestUnseenReply(project.id, msgs, 1500)
@@ -349,17 +327,17 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const entryOut = jsOutputs.find(o => o.path.replace(/^\./, "") === entryScriptHref)
   need(entryOut, `Entry script ${entryScriptHref} not found among build outputs.`)
   const entryJs = await entryOut.text()
-  need(!entryJs.includes("atlas-needs") && !entryJs.includes("atlas-places"), "Atlas code leaked into the initial entry script.")
+  need(!entryJs.includes("atlas-needs") && !entryJs.includes("atlas-city"), "Atlas code leaked into the initial entry script.")
 
   const lazyTexts = await Promise.all(jsOutputs.filter(o => o !== entryOut).map(o => o.text()))
-  const atlasChunk = lazyTexts.find(t => t.includes("atlas-needs") && t.includes("atlas-places"))
+  const atlasChunk = lazyTexts.find(t => t.includes("atlas-needs") && t.includes("atlas-city"))
   need(atlasChunk, "Atlas was not emitted into a lazy JS chunk of its own.")
   need(atlasChunk.includes(".atlas-need-act"), "Atlas CSS text was not embedded inside the lazy Atlas chunk.")
 
   const cssOutputs = built.outputs.filter(o => o.path.endsWith(".css"))
   for (const c of cssOutputs) {
     const cssText = await c.text()
-    need(!cssText.includes("atlas-needs") && !cssText.includes("atlas-places"), `Atlas CSS leaked into initial stylesheet ${c.path}.`)
+    need(!cssText.includes("atlas-needs") && !cssText.includes("atlas-city"), `Atlas CSS leaked into initial stylesheet ${c.path}.`)
   }
 }
 

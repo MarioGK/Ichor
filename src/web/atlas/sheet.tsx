@@ -4,8 +4,9 @@
  * Every user-facing string uses "Angel" (never "Judge") and `data-place`.
  */
 import { memo, useMemo, useState, type RefObject } from "react"
-import type { Status, StatusAction } from "../../status.ts"
+import type { QuestEta, Status, StatusAction } from "../../status.ts"
 import type { Project, Quest } from "../../types.ts"
+import { agentsLabel, formatCountLine, type CountGroup } from "../counts.ts"
 import { SvgArt, useSubject } from "../game/art.tsx"
 import {
   Button,
@@ -13,18 +14,17 @@ import {
   Left,
   Now,
   pickQuestSigil,
-  Plate,
   Stats,
   Tag,
   useThemeMode,
 } from "../game/kit.tsx"
 import { questSigil, type QuestState as SigilQuestState } from "../game/sigil/quest.ts"
 import type { Doing, QuestGlance, Stat, Tone } from "../game/types.ts"
-import { MainButton, NowNext } from "../now.tsx"
+import { EtaLine, MainButton, NowNext } from "../now.tsx"
 import { Orders, questPath } from "../quest.tsx"
 import { clock } from "../ui.tsx"
-import type { AtlasState } from "./layout.ts"
-import { angelCopy, compactEta } from "./model.ts"
+import type { City, WorldModel } from "./cities.ts"
+import { angelCopy, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import type { NeedEntry } from "./needs.tsx"
 
 export type WishStatusKind =
@@ -59,12 +59,13 @@ export type ServerSummaryItem = {
   name: string
   up: boolean
   active: number
-  busy: number
+  busy?: number
 }
 
 export type CitadelOverview = {
   now: Doing[]
   nowQuestByKey: Record<string, string>
+  nowHrefByKey?: Record<string, string>
   nextLive: NextLiveItem[]
   liveToday: LiveTodayItem[]
   servers: ServerSummaryItem[]
@@ -72,12 +73,39 @@ export type CitadelOverview = {
   clockNow?: number
 }
 
+export type SheetQuestGroup = "you" | "run" | "wait" | "done"
+
+export type SheetQuestItem = {
+  quest: Quest
+  sub: string
+  group: SheetQuestGroup
+}
+
+export type SheetWishItem = {
+  messageId: string
+  projectId: string
+  title: string
+  sub: string
+}
+
+export type CitadelHere = {
+  quests: SheetQuestItem[]
+  wishes: SheetWishItem[]
+}
+
 export type SheetData =
+  | {
+      kind: "city"
+      city: City
+      archived: boolean
+      quests: SheetQuestItem[]
+    }
   | {
       kind: "quest"
       quest: Quest
       status: Status
       glance?: QuestGlance
+      eta?: QuestEta
       archived: boolean
       campaignName?: string
     }
@@ -91,21 +119,13 @@ export type SheetData =
       steeredQuest?: Quest
     }
   | {
-      kind: "folded"
-      foldId: string
-      title: string
-      state: AtlasState
-      campaignName?: string
-      quests: { quest: Quest; sub: string }[]
-      wishes: { messageId: string; projectId: string; title: string; sub: string }[]
-    }
-  | {
       kind: "citadel"
       project: Project
       delivered: number
       stuck: { quest: Quest; status: Status }[]
       archived: boolean
       overview?: CitadelOverview
+      here?: CitadelHere
     }
   | {
       kind: "needs"
@@ -120,8 +140,60 @@ export type AtlasSheetViewProps = {
   onTell: (questId: string, what: string, text?: string) => boolean
   onAct: (questId: string, act: StatusAction) => void
   onSelectQuest: (questId: string) => void
+  onOpenHref?: (href: string) => void
   sheetRef?: RefObject<HTMLElement | null>
   headingRef?: RefObject<HTMLHeadingElement | null>
+}
+
+/** Build sheet quest rows from quest ids using Counts.questGroup and model.byId[id].sub. */
+export function buildSheetQuestItems(
+  ids: readonly string[],
+  opts: {
+    questById: ReadonlyMap<string, Quest>
+    modelById: Record<string, AtlasPlaceDetail>
+    questGroup: ReadonlyMap<string, CountGroup>
+    archived: boolean
+  },
+): SheetQuestItem[] {
+  const out: SheetQuestItem[] = []
+  for (const id of ids) {
+    const quest = opts.questById.get(id)
+    if (!quest || quest.state === "stopped") continue
+    const detail = opts.modelById[id]
+    const sub = detail?.kind === "quest" ? detail.sub : ""
+    const group: SheetQuestGroup = opts.archived
+      ? (quest.state === "delivered" ? "done" : "wait")
+      : (opts.questGroup.get(id) ?? (quest.state === "delivered" ? "done" : "wait"))
+    out.push({ quest, sub, group })
+  }
+  return out
+}
+
+/** Build the citadel's leaderless quests and open wishes for the "At the citadel" section. */
+export function buildCitadelHere(
+  citadel: Pick<WorldModel["citadel"], "quests" | "wishes">,
+  opts: {
+    projectId: string
+    questById: ReadonlyMap<string, Quest>
+    modelById: Record<string, AtlasPlaceDetail>
+    questGroup: ReadonlyMap<string, CountGroup>
+    archived: boolean
+  },
+): CitadelHere {
+  const quests = buildSheetQuestItems(citadel.quests, opts)
+  const wishes: SheetWishItem[] = []
+  for (const id of citadel.wishes) {
+    const detail = opts.modelById[id] ?? opts.modelById[`wish-${id}`]
+    if (detail?.kind === "wish") {
+      wishes.push({
+        messageId: detail.messageId,
+        projectId: opts.projectId,
+        title: detail.title,
+        sub: detail.sub,
+      })
+    }
+  }
+  return { quests, wishes }
 }
 
 function wishPill(kind: WishStatusKind): string {
@@ -152,9 +224,9 @@ function wishLine(kind: WishStatusKind, why?: string): string {
 
 function sheetPlaceAttr(data: SheetData): string {
   switch (data.kind) {
+    case "city": return data.city.id
     case "quest": return data.quest.id
     case "wish": return `wish-${data.messageId}`
-    case "folded": return data.foldId
     case "citadel": return "citadel"
     case "needs": return "needs"
   }
@@ -227,7 +299,131 @@ function sigilStateForAtlas(st: AtlasState): SigilQuestState {
   return "planned"
 }
 
-/** Pure sheet view (props in, no live store) so deploy/tests/atlas-map.ts can render every state directly. */
+function CityQuestRow({ item, group }: { item: SheetQuestItem; group: SheetQuestGroup }) {
+  const { quest, sub } = item
+  return (
+    <li>
+      <a
+        className="atlas-fold-row"
+        data-place={quest.id}
+        data-group={group}
+        href={`#${questPath(quest)}`}
+      >
+        <SheetQuestSigil
+          id={quest.id}
+          title={quest.title}
+          state={sigilStateForQuest(quest)}
+          size={26}
+        />
+        {quest.n !== undefined && <span className="atlas-fold-num gk-num">#{quest.n}</span>}
+        <span className="atlas-fold-title">{quest.title}</span>
+        {sub && <span className="atlas-fold-sub">{angelCopy(sub)}</span>}
+      </a>
+    </li>
+  )
+}
+
+/** Grouped quest list for a city or the citadel's leaderless quests; delivered rows render only when opened. */
+export function CityQuestList({
+  quests,
+  wishes = [],
+  archived = false,
+  emptyText,
+  initialDeliveredOpen = false,
+}: {
+  quests: readonly SheetQuestItem[]
+  wishes?: readonly SheetWishItem[]
+  archived?: boolean
+  emptyText?: string
+  initialDeliveredOpen?: boolean
+}) {
+  const [deliveredOpen, setDeliveredOpen] = useState(initialDeliveredOpen)
+
+  if (quests.length === 0 && wishes.length === 0) {
+    return emptyText ? <p className="atlas-city-empty">{emptyText}</p> : null
+  }
+
+  const you: SheetQuestItem[] = []
+  const run: SheetQuestItem[] = []
+  const wait: SheetQuestItem[] = []
+  const done: SheetQuestItem[] = []
+
+  for (const item of quests) {
+    if (archived) {
+      if (item.group === "done" || item.quest.state === "delivered") done.push(item)
+      else wait.push(item)
+      continue
+    }
+    if (item.group === "you") you.push(item)
+    else if (item.group === "run") run.push(item)
+    else if (item.group === "wait") wait.push(item)
+    else done.push(item)
+  }
+
+  const groups: { key: "you" | "run" | "wait"; label: string; items: SheetQuestItem[] }[] = [
+    { key: "you", label: "Needs you", items: you },
+    { key: "run", label: "Running", items: run },
+    { key: "wait", label: "Waiting", items: wait },
+  ]
+
+  return (
+    <div className="atlas-city-groups">
+      {groups.map(g => g.items.length > 0 && (
+        <section key={g.key} className="atlas-city-group" data-group={g.key} aria-label={g.label}>
+          <div className="gk-section-head atlas-city-group-head" data-group={g.key}>
+            <span>{g.label}</span>
+            <span className="gk-num">{g.items.length}</span>
+          </div>
+          <ul className="atlas-fold-list">
+            {g.items.map(item => (
+              <CityQuestRow key={item.quest.id} item={item} group={g.key} />
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      {wishes.length > 0 && (
+        <ul className="atlas-fold-list">
+          {wishes.map(w => (
+            <li key={w.messageId}>
+              <a
+                className="atlas-fold-row"
+                data-place={`wish-${w.messageId}`}
+                href={`#w/${w.projectId}/chat/${w.messageId}`}
+              >
+                <span className="atlas-fold-num">?</span>
+                <span className="atlas-fold-title">{w.title}</span>
+                <span className="atlas-fold-sub">{angelCopy(w.sub)}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {done.length > 0 && (
+        <details
+          className="atlas-city-done"
+          open={deliveredOpen || undefined}
+          onToggle={e => setDeliveredOpen(e.currentTarget.open)}
+        >
+          <summary className="atlas-city-done-sum">
+            <Glyph name="down" size={14} className="atlas-city-done-arrow" />
+            <span>{done.length} delivered</span>
+          </summary>
+          {deliveredOpen && (
+            <ul className="atlas-fold-list">
+              {done.map(item => (
+                <CityQuestRow key={item.quest.id} item={item} group="done" />
+              ))}
+            </ul>
+          )}
+        </details>
+      )}
+    </div>
+  )
+}
+
+/** Pure sheet view (props in, no live store) so server tests can render every state directly. */
 export const AtlasSheetView = memo(function AtlasSheetView({
   data,
   open,
@@ -236,6 +432,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
   onTell,
   onAct,
   onSelectQuest,
+  onOpenHref,
   sheetRef,
   headingRef,
 }: AtlasSheetViewProps) {
@@ -244,12 +441,21 @@ export const AtlasSheetView = memo(function AtlasSheetView({
 
   const placeId = sheetPlaceAttr(data)
   const isNeeds =
-    (data.kind === "quest" && !data.archived && data.status.needs)
+    (data.kind === "city" && !data.archived && data.city.needs > 0)
+    || (data.kind === "quest" && !data.archived && data.status.needs)
     || (data.kind === "citadel" && data.stuck.length > 0)
     || data.kind === "needs"
 
   const questBadge = data.kind === "quest" ? questStateBadge(data.quest, data.status, data.glance) : null
-  const questEta = data.kind === "quest" ? compactEta(data.glance?.eta) : undefined
+  const questEtaShort = data.kind === "quest" ? data.eta?.short : undefined
+  const cityCountLine = data.kind === "city"
+    ? formatCountLine({
+        needsYou: data.city.needs,
+        forOwner: data.city.needs,
+        running: data.city.running,
+        waiting: data.city.waiting,
+      })
+    : ""
 
   return <aside
     ref={sheetRef}
@@ -264,6 +470,21 @@ export const AtlasSheetView = memo(function AtlasSheetView({
 
     <header className="atlas-sheet-head">
       <div className="atlas-sheet-meta">
+        {data.kind === "city" && <>
+          <Tag
+            tone={data.archived ? "calm" : data.city.tone}
+            size="sm"
+            pulse={!data.archived && data.city.tone === "run"}
+          >
+            {cityCountLine || "Nothing happens here now"}
+          </Tag>
+          {data.city.eta && (
+            <span className="atlas-sheet-eta gk-num">
+              <Glyph name="clock" size={12} />
+              <span>Next live {angelCopy(data.city.eta)}</span>
+            </span>
+          )}
+        </>}
         {data.kind === "quest" && questBadge && <>
           {data.quest.n !== undefined && <span className="atlas-sheet-num gk-num">#{data.quest.n}</span>}
           {data.campaignName && <span className="atlas-sheet-camp">{data.campaignName}</span>}
@@ -275,10 +496,10 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           >
             {questBadge.text}
           </Tag>
-          {questEta && (
+          {questEtaShort && (
             <span className="atlas-sheet-eta gk-num">
               <Glyph name="clock" size={12} />
-              <span>{questEta}</span>
+              <span>{questEtaShort}</span>
             </span>
           )}
         </>}
@@ -287,12 +508,6 @@ export const AtlasSheetView = memo(function AtlasSheetView({
             {wishPill(data.statusKind)}
           </Tag>
         )}
-        {data.kind === "folded" && <>
-          {data.campaignName && <span className="atlas-sheet-camp">{data.campaignName}</span>}
-          <Tag tone={data.state === "live" ? "run" : "calm"} size="sm">
-            {angelCopy(data.title)}
-          </Tag>
-        </>}
         {data.kind === "citadel" && (
           <Tag
             tone={data.stuck.length > 0 ? "you" : "run"}
@@ -326,6 +541,16 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     </header>
 
     <div className="atlas-sheet-body">
+      {data.kind === "city" && <>
+        <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.city.name}</h2>
+        <CityQuestList
+          key={data.city.id}
+          quests={data.quests}
+          archived={data.archived}
+          emptyText="No quests here yet."
+        />
+      </>}
+
       {data.kind === "quest" && <>
         <div className="atlas-sheet-title-row">
           <SheetQuestSigil
@@ -338,6 +563,8 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         </div>
 
         <NowNext status={data.status} />
+
+        {data.eta && <EtaLine eta={data.eta} />}
 
         {data.glance && data.glance.now.length > 0 && (
           <Now items={data.glance.now} label="At work" />
@@ -352,38 +579,6 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">Wish</h2>
         <p className="atlas-wish-state">{wishLine(data.statusKind, data.why)}</p>
         <blockquote className="atlas-wish-words">{data.text.trim() || "Attached file"}</blockquote>
-      </>}
-
-      {data.kind === "folded" && <>
-        <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">
-          {data.campaignName ? `${data.campaignName} — ${angelCopy(data.title)}` : angelCopy(data.title)}
-        </h2>
-        <ul className="atlas-fold-list">
-          {data.quests.map(({ quest, sub }) => (
-            <li key={quest.id}>
-              <a className="atlas-fold-row" data-place={quest.id} href={`#${questPath(quest)}`}>
-                <SheetQuestSigil
-                  id={quest.id}
-                  title={quest.title}
-                  state={sigilStateForQuest(quest)}
-                  size={26}
-                />
-                <span className="atlas-fold-num gk-num">#{quest.n}</span>
-                <span className="atlas-fold-title">{quest.title}</span>
-                <span className="atlas-fold-sub">{angelCopy(sub)}</span>
-              </a>
-            </li>
-          ))}
-          {data.wishes.map(w => (
-            <li key={w.messageId}>
-              <a className="atlas-fold-row" data-place={`wish-${w.messageId}`} href={`#w/${w.projectId}/chat/${w.messageId}`}>
-                <span className="atlas-fold-num">?</span>
-                <span className="atlas-fold-title">{w.title}</span>
-                <span className="atlas-fold-sub">{w.sub}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
       </>}
 
       {data.kind === "citadel" && <>
@@ -431,6 +626,22 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           </ul>
         )}
 
+        {/* Quests with no Leader yet and open wishes at the citadel */}
+        {data.here && (data.here.quests.length > 0 || data.here.wishes.length > 0) && (
+          <section className="atlas-dev-sec atlas-citadel-here" aria-label="At the citadel">
+            <div className="gk-section-head">
+              <span>At the citadel</span>
+              <span className="gk-num">{data.here.quests.length + data.here.wishes.length}</span>
+            </div>
+            <CityQuestList
+              key="citadel-here"
+              quests={data.here.quests}
+              wishes={data.here.wishes}
+              archived={data.archived}
+            />
+          </section>
+        )}
+
         {/* Developer Command Glance: Stats + Servers, Now (agents at work), Next to go live with ETA, Live today */}
         {data.overview && <>
           {data.overview.stats.length > 0 && (
@@ -452,8 +663,8 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                     <span className="atlas-srv-name">{s.name}</span>
                     <span className="atlas-srv-meta gk-num">
                       {s.up
-                        ? (s.active > 0 ? `${s.active} active` : s.busy > 0 ? `${s.busy} busy` : "idle")
-                        : "offline"}
+                        ? (s.active > 0 ? agentsLabel(s.active) : "idle")
+                        : (s.active > 0 ? `${agentsLabel(s.active)} · offline` : "offline")}
                     </span>
                   </li>
                 ))}
@@ -465,11 +676,17 @@ export const AtlasSheetView = memo(function AtlasSheetView({
             <div className="atlas-dev-now-wrap">
               <Now
                 items={showAllNow ? data.overview.now : data.overview.now.slice(0, 3)}
+                count={data.overview.now.length}
                 label="Now"
                 now={data.overview.clockNow}
                 onSelect={d => {
                   const qid = data.overview?.nowQuestByKey[d.key]
-                  if (qid) onSelectQuest(qid)
+                  if (qid) {
+                    onSelectQuest(qid)
+                    return
+                  }
+                  const href = data.overview?.nowHrefByKey?.[d.key]
+                  if (href && onOpenHref) onOpenHref(href)
                 }}
               />
               {data.overview.now.length > 3 && (
@@ -480,7 +697,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                   aria-expanded={showAllNow}
                   onClick={() => setShowAllNow(v => !v)}
                 >
-                  {showAllNow ? "Show fewer" : `+${data.overview.now.length - 3} more active`}
+                  {showAllNow ? "Show fewer" : `+${data.overview.now.length - 3} more`}
                 </Button>
               )}
             </div>
@@ -547,11 +764,15 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         <ul className="atlas-needs-sheet-list">
           {data.entries.map(entry => (
             <li key={entry.id} className="atlas-need" data-place={entry.id} data-needs="">
-              <button type="button" className="atlas-need-open" onClick={() => onSelectQuest(entry.id)}>
+              <button
+                type="button"
+                className="atlas-need-open"
+                onClick={() => (entry.href && onOpenHref ? onOpenHref(entry.href) : onSelectQuest(entry.id))}
+              >
                 <span className="atlas-need-title">{entry.title}</span>
                 <span className="atlas-need-you">{angelCopy(entry.you)}</span>
               </button>
-              {entry.act && (
+              {entry.act ? (
                 <Button
                   kind="you"
                   size="sm"
@@ -560,7 +781,16 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                 >
                   {angelCopy(entry.act.label)}
                 </Button>
-              )}
+              ) : entry.href && onOpenHref ? (
+                <Button
+                  kind="you"
+                  size="sm"
+                  className="atlas-need-act"
+                  onClick={() => onOpenHref(entry.href!)}
+                >
+                  {entry.kind === "question" ? "Answer" : "Open"}
+                </Button>
+              ) : null}
             </li>
           ))}
         </ul>

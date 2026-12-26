@@ -558,10 +558,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gt-loader-bar {
-    animation: none !important;
-    width: 100%;
-    opacity: 0.65;
+  :root:not([data-motion="anyway"]) {
+    .gt-loader-bar {
+      animation: none !important;
+      width: 100%;
+      opacity: 0.65;
+    }
   }
 }
 

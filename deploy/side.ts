@@ -3,8 +3,14 @@ import { spawn } from "node:child_process"
 import { existsSync, rmSync } from "node:fs"
 import { availableParallelism } from "node:os"
 
-/** Parallel worker limit: at most a quarter of the cores, at most 8, and at least `min`. */
-export const limit = (min = 1) => Math.min(8, Math.max(min, Math.floor(availableParallelism() / 4)))
+/**
+ * Parallel worker limit: at most a quarter of the cores, at most 8, and at least `min`. In Ichor's own workshop nothing else
+ * is compiled or tested beside it, so there it takes a third of the cores, at most 14.
+ * A rented machine is paid by the minute, and most checks wait for a browser: there it is more than the cores.
+ */
+export const limit = (min = 1) => process.env.ICHOR_RENTED ? Math.max(min, Math.ceil(availableParallelism() * 1.5)) : process.env.ICHOR_PROOF
+  ? Math.min(14, Math.max(min, Math.floor(availableParallelism() / 3)))
+  : Math.min(8, Math.max(min, Math.floor(availableParallelism() / 4)))
 
 /** Runs `fn` over `items` with at most `max` running side by side, keeping input order. */
 export async function pool<T, R>(items: readonly T[], max: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {

@@ -248,36 +248,6 @@
   gap: 6px;
 }
 
-.add-key-fold summary {
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--dim);
-  display: list-item;
-  padding: 4px 0;
-}
-
-.add-key-fold summary:hover {
-  color: var(--text);
-}
-
-.add-key-fold ol {
-  list-style: decimal;
-  padding-left: 20px;
-  margin-top: 6px;
-  display: grid;
-  gap: 5px;
-  font-size: 13px;
-  color: var(--text);
-  line-height: 1.45;
-}
-
-.add-key-fold code {
-  font: .9em var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
-  background: var(--raise);
-  border-radius: 4px;
-  padding: 1px 5px;
-}
-
 /* More choices fold */
 
 .add-more {
@@ -290,7 +260,6 @@
 
 .add-more > summary {
   cursor: pointer;
-  display: list-item;
   padding: 10px 0;
   font-size: 13.5px;
   color: var(--text);
@@ -298,11 +267,14 @@
 }
 
 .add-more-title {
+  flex: none;
+  white-space: nowrap;
   font-weight: 600;
-  margin-right: 8px;
 }
 
 .add-more-summary {
+  flex: 1;
+  min-width: 0;
   font-size: 12.5px;
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -466,7 +438,6 @@
     padding: 10px 11px;
   }
 
-  .add-key-fold summary,
   .add-more > summary {
     min-height: 44px;
     padding-block: 11px;

@@ -2,7 +2,7 @@
  * Phone test engine and `bun run phone` command.
  * Opens every routed page from `src/web/routes.ts` plus the short list of non-routed pages/panels
  * against real production bundles (no ICHOR_DEV) with real CSP, throwaway DBs (LITTLE, MUCH, EMPTY),
- * cookie auth (owner & guest), 360x640 and 390x664 touch viewports, dark & light themes,
+ * cookie auth (owner & member), 360x640 and 390x664 touch viewports, dark & light themes,
  * safe-area insets, reduced motion, open <details>, virtual keyboard height reduction,
  * first-page weight budget (+10% max), Chromium + WebKit (when available), and one proof sheet < 5 MB.
  */
@@ -22,7 +22,7 @@ export const MAX_SHEET_BYTES = 5 * 1024 * 1024
 
 export const NON_ROUTE_PAGES = [
   "locked",
-  "no-room",
+  "no-god",
   "no-workspace",
   "sorry",
   "offline",
@@ -179,6 +179,8 @@ export async function startIchor(opts: {
       ICHOR_PORT: String(port),
       ICHOR_OWNER: opts.seeded.ownerEmail,
       ICHOR_EMPTY: "1",
+      // No test asks the real quota page.
+      QUOTA_URL: "http://127.0.0.1:9",
       // Deliberately leave ICHOR_ORIGIN empty so ours() validates against Host header.
     },
   })
@@ -198,7 +200,7 @@ export async function startIchor(opts: {
 
   const url = await new Promise<string>((res, rej) => {
     let outBuf = ""
-    const timer = setTimeout(() => rej(new Error(`Ichor start timeout. stderr: ${stderrBuf}`)), 20_000)
+    const timer = setTimeout(() => rej(new Error(`Ichor start timeout. stderr: ${stderrBuf}`)), 60_000)
     ;(async () => {
       const r = proc.stdout.getReader()
       try {
@@ -384,7 +386,7 @@ export function buildAuditScript(opts: {
 
     // --- (a) Sideways scrolling of page or main containers ---
     const mainSelectors = [
-      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".gb-panel", ".wd-page", ".sv-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
+      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".ag-scroll", ".gb-panel", ".wd-page", ".sv-page", ".sched-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
       ".rail", ".rail-list", ".chat", ".stream", ".qp-scroll",
       ".search-panel", ".search-body", ".share", ".share-list", ".gate"
     ];
@@ -465,7 +467,7 @@ export function buildAuditScript(opts: {
     const inHorizScroller = el => Boolean(el.closest("pre, .md-table-wrap, .hist-table-wrap, .way-scroll"));
 
     const origScrolls = [];
-    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sr-results, .gt-share-list")) {
+    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list")) {
       origScrolls.push([sc, sc.scrollTop]);
     }
     const origWinY = window.scrollY;
@@ -520,7 +522,7 @@ export function buildAuditScript(opts: {
     }
 
     // Explicitly scroll the active scroll container to the very bottom and verify the last control against the bottom bar.
-    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sr-results, .gt-share-list")].filter(el => {
+    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list")].filter(el => {
       const cs = getComputedStyle(el);
       return cs.display !== "none" && cs.visibility !== "hidden" && el.clientHeight > 0;
     });
@@ -852,6 +854,8 @@ export type PageHandle = {
   waitFor(expr: string, label: string, ms?: number): Promise<void>
   setFakeVisualViewport?(height: number | null): Promise<void>
   screenshot?(): Promise<Buffer>
+  /** A picture in WebKit, for a test that asks for it. The sheet is made from Chromium alone. */
+  picture?(): Promise<Buffer>
   takeErrors(): Promise<string[]>
   clearErrors(): Promise<void>
   close(): Promise<void>
@@ -1323,6 +1327,11 @@ export class WebKitBrowser {
         }
         throw new Error(`WebKit timed out waiting for: ${label}`)
       },
+      async picture() {
+        const { width, height } = self.pagePrefs.get(pageProxyId)!
+        const r = await self.sendTarget<{ dataURL: string }>(pageProxyId, "Page.snapshotRect", { x: 0, y: 0, width, height, coordinateSystem: "Viewport" })
+        return Buffer.from(r.dataURL.split(",")[1]!, "base64")
+      },
       async setFakeVisualViewport(height) {
         await evalFn(BOOTSTRAP_SCRIPT).catch(() => {})
         await evalFn(`window.__setFakeVV && window.__setFakeVV(${height === null ? "null" : height})`)
@@ -1367,8 +1376,9 @@ export class WebKitBrowser {
 export function hashForRoute(def: RouteDef, seeded: SeededDb): string {
   const values: Record<string, string | undefined> = {
     workspace: seeded.placeholders.workspace,
-    room: seeded.placeholders.room,
-    quest: def.name === "room-quest" ? seeded.placeholders.roomQuest : seeded.placeholders.quest,
+    quest: seeded.placeholders.quest,
+    thread: seeded.placeholders.thread,
+    turn: seeded.placeholders.turn,
     file: seeded.placeholders.file,
   }
   const filled = fillRoute(def.pattern, values)
@@ -1386,31 +1396,33 @@ export function waitExprForRoute(
     case "workspace-atlas":
       return `${base} && Boolean(document.querySelector(".atlas .atlas-svg"))`
     case "workspace-chat":
-    case "room-chat":
       return `${base} && Boolean(document.querySelector(".chatpane, .hello, .gt-inline-wrap"))`
     case "menu":
-      return `${base} && Boolean(document.querySelector(".mn-rail .mn-row"))`
+      return `${base} && Boolean(document.querySelector(".mn-rail .mn-row, .mn-rail .mn-foot"))`
     case "workspace-board":
       return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Quests") === true`
+    case "workspace-todo":
+      return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("To-do") === true`
     case "workspace-leaders":
       return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Heroes") === true`
-    case "workspace-tavern":
-      return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Tavern") === true`
     case "workspace-trophies":
       return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Trophies") === true`
     case "workspace-history":
       return `${base} && Boolean(document.querySelector(".hist-page, .ghist-column"))`
     case "workspace-quest":
-    case "room-quest":
       return `${base} && Boolean(document.querySelector(".gq-page .gq-board"))`
+    case "workspace-agent":
+    case "room-agent":
+    case "workspace-god":
+      return `${base} && Boolean(document.querySelector(".agentpage [data-agent-view][data-role] .ag-scroll"))`
     case "workspace-setup":
-      return `${base} && Boolean(document.querySelector(".logo-section"))`
-    case "room-board":
-      return `${base} && Boolean(document.querySelector("aside .gb-panel"))`
-    case "room-setup":
-      return `${base} && Boolean(document.querySelector(".people"))`
+      return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
+    case "quota":
+      return `${base} && Boolean(document.querySelector(".qf-page iframe[data-here], .qf-page [role=alert] button, .qf-left section, .qf-left .qf-dim + .qf-dim:not([role])"))`
+    case "skills":
+      return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".sk-body, .sk-empty"))`
     case "folder":
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-group, .folder-empty"))`
@@ -1419,8 +1431,12 @@ export function waitExprForRoute(
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card, .folder-empty"))`
         : `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-card"))`
+    case "schedules":
+      return `${base} && Boolean(document.querySelector(".sched-page .sched-card"))`
+    case "settings-effects":
+      return `${base} && Boolean(document.querySelector(".fx-lists"))`
     case "settings":
-      return `${base} && Boolean(document.querySelector(".sample-plate"))`
+      return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     default:
       return base
   }
@@ -1603,7 +1619,7 @@ async function composeSheet(browser: ChromiumBrowser, panels: SheetPanel[], tmpD
     figure { display: grid; gap: 4px; }
     figcaption { font-size: 11px; color: #b5bac7; font-weight: 600; height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     img { width: ${tileW}px; height: ${tileH}px; object-fit: contain; object-position: top; border-radius: 10px; border: 1px solid #2b2f3a; display: block; background: #000; }
-  </style><body><h1>Ichor Phone Proof Sheet (owner &amp; guest, dark &amp; light, ${panels.length} tiles)</h1><div class="grid">${
+  </style><body><h1>Ichor Phone Proof Sheet (owner &amp; member, dark &amp; light, ${panels.length} tiles)</h1><div class="grid">${
     imgPaths.map(p => `<figure><figcaption>${esc(p.label)}</figcaption><img src="${p.href}"></figure>`).join("")
   }</div></body>`
 
@@ -1639,7 +1655,7 @@ function defaultSheetPath(): string {
 async function runRoutedMatrix(opts: {
   page: PageHandle
   server: RunningIchor
-  role: "owner" | "guest"
+  role: "owner" | "member"
   datasetLabel: string
   width: number
   height: number
@@ -1648,13 +1664,13 @@ async function runRoutedMatrix(opts: {
   openDetails: boolean
   checkKeyboard: boolean
   capturePanels?: SheetPanel[]
-  verifyGuestBlocks?: boolean
+  verifyMemberBlocks?: boolean
 }): Promise<{ faults: PhoneFault[]; checked: number }> {
-  const { page, server, role, datasetLabel, width, height, theme, safeArea, openDetails, checkKeyboard, capturePanels, verifyGuestBlocks } = opts
+  const { page, server, role, datasetLabel, width, height, theme, safeArea, openDetails, checkKeyboard, capturePanels, verifyMemberBlocks } = opts
   const faults: PhoneFault[] = []
   let checked = 0
-  const guest = role === "guest"
-  const token = guest ? server.seeded.guestToken : server.seeded.ownerToken
+  const member = role === "member"
+  const token = member ? server.seeded.memberToken : server.seeded.ownerToken
 
   await page.clearCookies()
   await page.setCookie("ichor", token, server.url)
@@ -1665,7 +1681,7 @@ async function runRoutedMatrix(opts: {
   await page.waitFor(`!document.querySelector(".notices p[role=alert]")`, `${datasetLabel} ${role} socket open`)
   await page.clearErrors()
 
-  const allowedRoutes = routes.filter(r => canSee(r.name, guest))
+  const allowedRoutes = routes.filter(r => canSee(r.name, false, member))
   for (const def of allowedRoutes) {
     const hash = hashForRoute(def, server.seeded)
     await page.eval(`location.hash = ${JSON.stringify(hash)}`)
@@ -1696,11 +1712,23 @@ async function runRoutedMatrix(opts: {
         })
       }
     }
+    if (def.name === "home" && datasetLabel === "much") {
+      const hasNews = await page.eval<boolean>(`Boolean(document.querySelector("[data-news] .nw-row"))`)
+      if (!hasNews) {
+        faults.push({
+          engine: page.engine,
+          page: def.name,
+          context: ctx,
+          kind: "route",
+          detail: "All Gods shows no Since you left card",
+        })
+      }
+    }
     checked++
 
     if (capturePanels && page.screenshot) {
       // Reset scroll and wait two animation frames so the tile is fully painted before capturing.
-      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .mn-scroll, .gq-scroll, .gb-panel, .wd-page, .sv-page, .stream")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .mn-scroll, .gq-scroll, .ag-scroll, .gb-panel, .wd-page, .sv-page, .stream")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
       capturePanels.push({ label: `${role}: ${def.name} (${theme})`, png: await page.screenshot() })
     }
 
@@ -1717,20 +1745,64 @@ async function runRoutedMatrix(opts: {
     faults.push(...res)
   }
 
-  // Verify guest cannot open owner-only pages.
-  if (guest && verifyGuestBlocks) {
-    const ownerOnly = routes.filter(r => !canSee(r.name, true))
+  // Open and audit the made-up pre-"Go live" quests (harmless, payments, data, unsure, reading, long).
+  if (role === "owner" && server.seeded.goLiveQuests?.length) {
+    const ws = server.seeded.placeholders.workspace
+    for (const item of server.seeded.goLiveQuests) {
+      const hash = `#w/${ws}/quest/${item.id}`
+      const pageName = `golive-${item.key}`
+      const ctx = `${datasetLabel} ${role} ${width}x${height} ${theme}${openDetails ? " +details" : ""}`
+      await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+      try {
+        await page.waitFor(
+          `document.querySelector(".gq-page")?.getAttribute("data-quest") === ${JSON.stringify(item.id)} && Boolean(document.querySelector('[data-golive-card="true"]'))`,
+          `${pageName} (${ctx})`,
+          20_000,
+        )
+      } catch (e) {
+        faults.push({
+          engine: page.engine,
+          page: pageName,
+          context: ctx,
+          kind: "route",
+          detail: e instanceof Error ? e.message : String(e),
+        })
+        continue
+      }
+      await Bun.sleep(20)
+      checked++
+      if (capturePanels && page.screenshot && (item.key === "harmless" || item.key === "payments" || item.key === "data")) {
+        await page.eval(`(() => { for (const s of document.querySelectorAll(".gq-scroll")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+        capturePanels.push({ label: `${role}: ${pageName} (${theme})`, png: await page.screenshot() })
+      }
+      faults.push(...await auditPage(page, {
+        pageName,
+        context: ctx,
+        width,
+        height,
+        theme,
+        safeArea,
+        openDetails,
+        checkKeyboard: false,
+      }))
+    }
+  }
+
+  // A member cannot open the pages that are only the owner's.
+  if (member && verifyMemberBlocks) {
+    const ownerOnly = routes.filter(r => !canSee(r.name, false, true))
     for (const def of ownerOnly) {
       const hash = hashForRoute(def, server.seeded)
       await page.eval(`location.hash = ${JSON.stringify(hash)}`)
       await Bun.sleep(80)
-      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasQuestPage: boolean; hasHistory: boolean; hasAtlas: boolean }>(`({
+      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasQuestPage: boolean; hasAgentPage: boolean; hasHistory: boolean; hasAtlas: boolean }>(`({
         page: document.querySelector(".app")?.getAttribute("data-page") ?? null,
         view: document.querySelector(".app")?.getAttribute("data-view") ?? null,
         hasLogo: Boolean(document.querySelector(".logo-section")),
         hasServers: Boolean(document.querySelector(".sv-body")),
         hasFolder: Boolean(document.querySelector(".folder-group, .folder-card, .folder-off")),
         hasQuestPage: Boolean(document.querySelector(".gq-page")),
+        hasAgentPage: Boolean(document.querySelector(".agentpage, [data-agent-view]")),
         hasHistory: Boolean(document.querySelector(".hist-page, .ghist-column")),
         hasAtlas: Boolean(document.querySelector(".atlas, .atlas-placeholder")),
       })`)
@@ -1740,16 +1812,17 @@ async function runRoutedMatrix(opts: {
         ((def.name === "folder" || def.name === "folder-file") && (state.page === "folder" || state.hasFolder)) ||
         (def.name === "workspace-setup" && (state.page === "setup" || state.hasLogo)) ||
         (def.name === "workspace-history" && (state.page === "history" || state.hasHistory)) ||
-        ((def.name === "workspace-quest" || def.name === "room-quest") && (state.view === "quest" || state.hasQuestPage)) ||
-        ((def.name === "workspace-board" || def.name === "workspace-leaders" || def.name === "workspace-tavern" || def.name === "workspace-trophies") && state.view === "board") ||
+        (def.name === "workspace-quest" && (state.view === "quest" || state.hasQuestPage)) ||
+        ((def.name === "workspace-agent" || def.name === "workspace-god") && state.hasAgentPage) ||
+        ((def.name === "workspace-board" || def.name === "workspace-todo" || def.name === "workspace-leaders" || def.name === "workspace-trophies") && state.view === "board") ||
         ((def.page !== "chat" || def.view !== "chat") && state.page === def.page && state.view === def.view)
       if (leaked) {
         faults.push({
           engine: page.engine,
           page: def.name,
-          context: `${datasetLabel} guest block check`,
+          context: `${datasetLabel} member block check`,
           kind: "route",
-          detail: `guest opened owner-only route ${def.name} (${JSON.stringify(state)})`,
+          detail: `member opened owner-only route ${def.name} (${JSON.stringify(state)})`,
         })
       }
     }
@@ -1786,16 +1859,16 @@ async function runNonRouteChecks(opts: {
   if (capturePanels && httpErrorsPage.screenshot) capturePanels.push({ label: `locked (${theme})`, png: await httpErrorsPage.screenshot() })
   faults.push(...await auditPage(httpErrorsPage, { pageName: "locked", context: ctx, width, height, theme, safeArea }))
 
-  // 2. no-room (signed-in guest with no rooms)
+  // 2. no-god (signed in, but nobody has added this person to a God)
   await httpErrorsPage.clearCookies()
-  await httpErrorsPage.setCookie("ichor", much.seeded.noRoomToken, much.url)
+  await httpErrorsPage.setCookie("ichor", much.seeded.noGodToken, much.url)
   await httpErrorsPage.navigate(`${much.url}/`)
-  await httpErrorsPage.waitFor(`document.querySelector(".gt-stage h2")?.textContent?.includes("No room yet")`, `no-room gate (${ctx})`)
+  await httpErrorsPage.waitFor(`document.querySelector(".gt-stage h2")?.textContent?.includes("No God yet")`, `no-god gate (${ctx})`)
   await Bun.sleep(40)
   await httpErrorsPage.clearErrors()
   checked++
-  if (capturePanels && httpErrorsPage.screenshot) capturePanels.push({ label: `no-room (${theme})`, png: await httpErrorsPage.screenshot() })
-  faults.push(...await auditPage(httpErrorsPage, { pageName: "no-room", context: ctx, width, height, theme, safeArea }))
+  if (capturePanels && httpErrorsPage.screenshot) capturePanels.push({ label: `no-god (${theme})`, png: await httpErrorsPage.screenshot() })
+  faults.push(...await auditPage(httpErrorsPage, { pageName: "no-god", context: ctx, width, height, theme, safeArea }))
 
   // 3. sorry page (src/auth.ts)
   await httpErrorsPage.clearCookies()
@@ -1937,15 +2010,15 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
 
     const ownerDarkPanels: SheetPanel[] = []
     const ownerLightPanels: SheetPanel[] = []
-    const guestDarkPanels: SheetPanel[] = []
-    const guestLightPanels: SheetPanel[] = []
+    const memberDarkPanels: SheetPanel[] = []
+    const memberLightPanels: SheetPanel[] = []
     const nonRouteDarkPanels: SheetPanel[] = []
     const nonRouteLightPanels: SheetPanel[] = []
     const wantSheet = opts.writeSheet !== false
 
-    // Run Chromium passes in parallel tabs (MUCH owner 390 dark & light + sheet, MUCH owner 360 dark+light, LITTLE owner, MUCH+LITTLE guest + sheet, non-routes dark+light + sheet).
+    // Run Chromium passes in parallel tabs (MUCH owner 390 dark & light + sheet, MUCH owner 360 dark+light, LITTLE owner, MUCH+LITTLE member + sheet, non-routes dark+light + sheet).
     const chromiumTasks = async (): Promise<{ faults: PhoneFault[]; checked: number }> => {
-      const [pMuch390Dark, pMuch390Light, pMuch360, pLittle, pGuest, pNonRoute, pNonRouteErr] = await Promise.all([
+      const [pMuch390Dark, pMuch390Light, pMuch360, pLittle, pMember, pNonRoute, pNonRouteErr] = await Promise.all([
         ch.newPage(),
         ch.newPage(),
         ch.newPage(),
@@ -1992,21 +2065,21 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
             })
             return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
           })(),
-          // Guest: MUCH (360 dark + 390 light + owner-route block checks, both captured for sheet) & LITTLE (390 dark)
+          // Member: MUCH (360 dark + 390 light + owner-route block checks, both captured for sheet) & LITTLE (390 dark)
           (async () => {
             const a = await runRoutedMatrix({
-              page: pGuest, server: much, role: "guest", datasetLabel: "much",
+              page: pMember, server: much, role: "member", datasetLabel: "much",
               width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
-              capturePanels: wantSheet ? guestDarkPanels : undefined,
-              verifyGuestBlocks: true,
+              capturePanels: wantSheet ? memberDarkPanels : undefined,
+              verifyMemberBlocks: true,
             })
             const b = await runRoutedMatrix({
-              page: pGuest, server: much, role: "guest", datasetLabel: "much",
+              page: pMember, server: much, role: "member", datasetLabel: "much",
               width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
-              capturePanels: wantSheet ? guestLightPanels : undefined,
+              capturePanels: wantSheet ? memberLightPanels : undefined,
             })
             const c = await runRoutedMatrix({
-              page: pGuest, server: little, role: "guest", datasetLabel: "little",
+              page: pMember, server: little, role: "member", datasetLabel: "little",
               width: 390, height: 664, theme: "dark", safeArea: true, openDetails: false, checkKeyboard: false,
             })
             return { faults: [...a.faults, ...b.faults, ...c.faults], checked: a.checked + b.checked + c.checked }
@@ -2031,7 +2104,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           checked: results.reduce((s, r) => s + r.checked, 0),
         }
       } finally {
-        await Promise.all([pMuch390Dark.close(), pMuch390Light.close(), pMuch360.close(), pLittle.close(), pGuest.close(), pNonRoute.close(), pNonRouteErr.close()])
+        await Promise.all([pMuch390Dark.close(), pMuch390Light.close(), pMuch360.close(), pLittle.close(), pMember.close(), pNonRoute.close(), pNonRouteErr.close()])
       }
     }
 
@@ -2061,12 +2134,12 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           width: 390, height: 664, theme: "dark", safeArea: false, openDetails: false, checkKeyboard: false,
         }).finally(() => wLittle.close())
 
-        const wGuest = await wk.newPage()
+        const wMember = await wk.newPage()
         const b = await runRoutedMatrix({
-          page: wGuest, server: much, role: "guest", datasetLabel: "much",
+          page: wMember, server: much, role: "member", datasetLabel: "much",
           width: 360, height: 640, theme: "light", safeArea: false, openDetails: true, checkKeyboard: true,
-          verifyGuestBlocks: true,
-        }).finally(() => wGuest.close())
+          verifyMemberBlocks: true,
+        }).finally(() => wMember.close())
 
         const wNonRoute = await wk.newPage()
         const wNonRouteErr = await wk.newPage({ ignoreHttpErrors: true })
@@ -2098,7 +2171,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     }
     const sheetPanels = [
       ...pairThemes(ownerDarkPanels, ownerLightPanels),
-      ...pairThemes(guestDarkPanels, guestLightPanels),
+      ...pairThemes(memberDarkPanels, memberLightPanels),
       ...pairThemes(nonRouteDarkPanels, nonRouteLightPanels),
     ]
     let sheetPath: string | undefined

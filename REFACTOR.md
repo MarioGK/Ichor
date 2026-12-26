@@ -31,7 +31,7 @@ Browser / Phone (React 19 + @terrascale/sdk/react realtime)
 ┌───────────────────────────────────────────────────┐
 │  1. Ichor Server (Bun + TS on beta)               │
 │  Workspaces · Gods · Board · Quests               │
-│  Lasting Leaders · Tavern · Rooms · Routines      │
+│  Lasting Leaders · Tavern · People · Routines     │
 │  Backed by TerraScale (@terrascale/sdk realtime)  │
 └────────────────────────┬──────────────────────────┘
                          │
@@ -60,7 +60,7 @@ Browser / Phone (React 19 + @terrascale/sdk/react realtime)
   - Leaders claim open quests from the Quest Board (or are assigned by God), hold persistent memory, skills, procedural dark/crimson avatars, and **levels** earned from delivered quests, verified skills, and useful memory.
   - Leaders cut quests into tasks with dependencies and "done means", summon a **Party** (scout, builders, tester, and always an independent **Judge**), coordinate them, and deliver to God with proof.
 - **Tavern:** Workspace message board for Leaders to coordinate, hand off parts, and receive automatic file-overlap alerts from Ichor. Hard token/round limit.
-- **Multiplayer Rooms & God-to-God:** Multi-user rooms (via TerraScale Auth + realtime) with invites, presence, `@mentions`, and cross-workspace Gods. Gods can also message/commission each other with loop guards.
+- **Shared Gods & God-to-God:** Several people share a God and its one chat (via TerraScale Auth + realtime), with presence and `@mentions`. Gods can also message/commission each other with loop guards.
 - **Model Governance & Media:** Per-tier allowed models/effort (`god`, `leader`, `party`, `judge`, `helper`), free-text routing rules, `Ask me` vs `Automatic` fallback, and clipboard/voice/video uploads stored in TerraScale Files and passed into quests.
 - **Self-Care Routines:** Nightly `Tidy up` (dedupe/prune memory) and `Improve` (propose & test skill/instruction/model updates with one-click undo).
 
@@ -152,8 +152,8 @@ We will build a dedicated skill **`babysit-ichor`** (installed for coding agents
 - Add `Tidy up` and `Improve` self-care routines (with one-click undo).
 - **Gate:** Verify Leader claiming, leveling, Tavern coordination, and routines → **ask to commit & deploy to `beta`**.
 
-### Phase 7 — Multiplayer Rooms, Media, Model Governance & UI Polish
-- Add multiplayer **Rooms** (TerraScale Auth invites, live presence/typing, `@mentions`, cross-workspace Gods, owner-only push/go rights).
+### Phase 7 — Shared Gods, Media, Model Governance & UI Polish
+- Several people share a God (let in by address over TerraScale Auth, live presence/typing, `@mentions`, owner-only push rights).
 - Add God-to-God messaging across workspaces (with loop guard).
 - Add rich media attachments (Ctrl+V/drop images, voice transcription, video) stored via TerraScale Files and passed to Leaders/Party.
 - Add per-tier model allowlists, free-text model routing, `Ask me` vs `Automatic` fallback, and crimson/silver "winged bloom" UI + delivery bloom effects/sound.

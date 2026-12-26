@@ -1,6 +1,13 @@
 /** Threads of T3 Code, on any server, over its own command line. */
-import { reserve, run, type Ran } from "./servers.ts"
+import { onRented } from "./rent-models.ts"
+import { groupLine } from "./groups.ts"
+import * as hear from "./hear.ts"
+import { optionFor } from "./catalog.ts"
+import { pickLevel } from "./model-list.ts"
+import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
+import { tellShape } from "./shapes.ts"
+import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
 
 /**
@@ -11,15 +18,16 @@ const T3 = `T3=t3
 v=$(sed -n 's/.*"serverVersion":"\\([^"]*\\)".*/\\1/p' "\${T3CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json" 2>/dev/null)
 [ -n "$v" ] && [ -x "\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$v/t3" ] && T3="\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$v/t3"
 `
-const cli = (s: Server, script: string, env: Record<string, string>, input = "", ms = 60_000) =>
+export const cli = (s: Server, script: string, env: Record<string, string>, input = "", ms = 60_000) =>
   run(s, T3 + script, env, input, ms).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
 
 const FOLDER = `d="$HOME/ichor/projects/$ID"`
 const known = new Set<string>()
+const retired = new Set<string>()
 
 /** T3 Code takes no longer message. */
 const MOST = 120_000
-const fits = (text: string) => { if (text.length > MOST) throw new Error(`The message has ${text.length} characters, and T3 Code takes at most ${MOST}.`) }
+const fits = (text: string) => { if (text.length > MOST) throw new Error(`The message has ${text.length} characters, and an agent takes at most ${MOST}.`) }
 
 /** Errors that are likely gone a moment later. */
 const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connection (refused|reset|closed)|broken pipe|econn|not running|could not (reach|resolve)|database is locked|temporar|early eof|unable to access|index\.lock/i
@@ -49,12 +57,13 @@ export const titles = {
 }
 
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
-async function ready(s: Server, p: Project) {
+export async function ready(s: Server, p: Project) {
   const key = `${s.id} ${p.id}`
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
     [ -d "$d/.git" ] || git clone -q "$URL" "$d" 9>&-
-    git -C "$d" remote set-url origin "$URL"
+    ${STRUCTURE}
+    [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q --prune origin 9>&-
     flock -u 9
     [ -n "$KNOWN" ] || out=$("$T3" project add "$d" --title "$NAME" 2>&1) || case "$out" in *ProjectAlreadyExists*) ;; *) printf '%s\\n' "$out" | head -3 >&2; exit 1 ;; esac`
@@ -75,7 +84,7 @@ export async function refresh(s: Server, p: Project, branch: string | undefined)
     exec 9>"$d.lock"; flock -w 20 9
     w=$(git -C "$d" worktree list --porcelain | awk -v b="branch refs/heads/$BRANCH" '/^worktree /{w=substr($0,10)} $0==b{print w; exit}')
     [ -n "$w" ]
-    git -C "$d" remote set-url origin "$URL"
+    [ "$(git -C "$d" config remote.origin.url)" = "$URL" ] || git -C "$d" remote set-url origin "$URL"
     git -C "$d" fetch -q origin 9>&-
     git -C "$w" merge-base --is-ancestor "origin/$MAIN" HEAD || git -C "$w" merge -q --ff-only "origin/$MAIN" 9>&-`
   return (await cli(s, script, { ID: p.id, URL: p.url, BRANCH: branch, MAIN: p.branch }, "", 60_000)).ok
@@ -83,12 +92,19 @@ export async function refresh(s: Server, p: Project, branch: string | undefined)
 
 export type Listed = {
   threadId: string
+  projectId?: string
   title: string
   status: string
   link: string
+  createdAt?: string
   updatedAt: string
   settled?: boolean
-  pendingBackgroundTasks?: number
+  snoozed?: boolean
+  pinned?: boolean
+  blockedOnThreadWait?: boolean
+  pendingBackgroundTasks?: readonly unknown[] | number | null
+  waitingForInput?: boolean
+  parentThreadId?: string | null
 }
 
 /** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
@@ -99,21 +115,100 @@ export async function listThreads(s: Server, p: Project): Promise<Listed[] | und
   return list as Listed[]
 }
 
+/** Every thread of a T3 Code project (by project id or folder) on this server. `undefined` means the server did not say. */
+export async function listProjectThreads(s: Server, project: string): Promise<Listed[] | undefined> {
+  const r = await cli(s, `"$T3" thread list --project "$PROJ" --json`, { PROJ: project }, "", 30_000)
+  const list = r.ok ? read(r.out, "[") : undefined
+  if (!Array.isArray(list)) return
+  return list as Listed[]
+}
+
 /** The unsettled threads of the project with this title, newest first. `undefined` means that the server did not say. */
 async function titled(s: Server, p: Project, name: string): Promise<Listed[] | undefined> {
   const list = await listThreads(s, p)
   if (!list) return
   const oldName = name.includes("[ANGEL R") ? name.replace("[ANGEL R", "[JUDGE R") : undefined
-  return list.filter(t => !t.settled && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  return list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 }
 
-const GONE = /\bthread\b[^\r\n]*no longer available/i
+const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
 
-type Shown = { thread: { status: string; link: string; branch?: string | null; updatedAt: string; runCount?: number; pendingRequestCount?: number }; messages?: { role: string; text: string }[]; error?: unknown }
-async function show(s: Server, thread: string, messages = 0): Promise<Shown | Ran> {
+export type ThreadMessage = {
+  role: string
+  text: string
+  runId?: string
+  createdBy?: string
+  creationSource?: string
+  senderThreadId?: string
+}
+
+type ShownThread = {
+  status: string
+  link: string
+  branch?: string | null
+  worktreePath?: string | null
+  createdAt?: string
+  updatedAt: string
+  settled?: boolean
+  snoozed?: boolean
+  pinned?: boolean
+  waitingForInput?: boolean
+  blockedOnThreadWait?: boolean
+  pendingBackgroundTasks?: readonly unknown[] | number | null
+  runCount?: number
+  pendingRequestCount?: number
+  pendingRequests?: unknown[]
+}
+
+export type ThreadShown = {
+  thread: ShownThread
+  messages?: ThreadMessage[]
+  error?: unknown
+}
+
+async function show(s: Server, thread: string, messages = 0): Promise<ThreadShown | Ran> {
   const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", 25_000)
-  const d = read(r.out) as Shown | undefined
+  const d = read(r.out) as ThreadShown | undefined
   return d?.thread ? d : r
+}
+
+export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
+
+/** Fresh details of one thread via `t3 thread show`. */
+export async function threadInfo(s: Server, thread: string): Promise<ThreadInfo> {
+  const d = await show(s, thread, 0)
+  if ("thread" in d) return { ok: true, thread: d.thread }
+  return { ok: false, gone: GONE.test(said(d)), why: short(d) }
+}
+
+export type FetchMessagesResult =
+  | { ok: true; data: ThreadShown; reduced: boolean }
+  | { ok: false; gone: boolean; tooBig?: boolean; why: string }
+
+const FETCH_COUNTS = [500, 200, 100, 50, 20, 10, 5, 2, 1]
+
+/**
+ * Fetches messages of a thread with `t3 thread show --messages N --json`.
+ * Because `servers.ts` cuts stdout at 8,000,000 chars, retries with fewer messages when JSON is truncated.
+ */
+export async function fetchMessages(s: Server, thread: string, maxMessages = 500): Promise<FetchMessagesResult> {
+  const counts = FETCH_COUNTS.filter(n => n <= maxMessages)
+  if (!counts.length || counts[0] !== maxMessages) counts.unshift(Math.max(1, maxMessages))
+  let truncated = false
+  for (let i = 0; i < counts.length; i++) {
+    const n = counts[i]!
+    const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${n}` }, "", 30_000)
+    const d = read(r.out) as ThreadShown | undefined
+    if (d?.thread) return { ok: true, data: { ...d, messages: Array.isArray(d.messages) ? d.messages : [] }, reduced: i > 0 }
+    if (GONE.test(said(r))) return { ok: false, gone: true, why: "The agent's messages are gone from its server." }
+    // Cut stdout at 8M characters (or malformed/truncated JSON on exit 0) -> retry with fewer messages.
+    if (r.ok || r.out.length >= 7_500_000) {
+      truncated = true
+      continue
+    }
+    return { ok: false, gone: false, why: short(r) }
+  }
+  return { ok: false, gone: false, tooBig: truncated, why: truncated ? "The agent's messages were too large to read." : "The server did not answer." }
 }
 
 /** The branch of a thread: string when known, null when the thread is gone, undefined when unknown or the server did not say. */
@@ -124,10 +219,10 @@ export async function threadBranch(s: Server, thread: string): Promise<string | 
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
-async function started(s: Server, p: Project, name: string, branch: string) {
+async function started(s: Server, p: Project, name: string, branch: string, skip?: string) {
   const list = await titled(s, p, name)
   if (!list) return undefined
-  for (const t of list.slice(0, 5)) {
+  for (const t of list.filter(t => t.threadId !== skip).slice(0, 5)) {
     const d = await show(s, t.threadId)
     if (!("thread" in d)) return undefined
     if (d.thread.branch === branch || (!d.thread.branch && d.thread.status === "preparing")) return { thread: t.threadId, link: d.thread.link }
@@ -135,59 +230,94 @@ async function started(s: Server, p: Project, name: string, branch: string) {
   return null
 }
 
-const options = `set --; [ -z "$EFFORT" ] || set -- --option "effort=$EFFORT"`
+const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string }): Promise<Run> {
-  fits(x.message)
-  const free = reserve(s.id, x.title)
+  const message = groupLine(p, x.title) + tellShape(x.message, p)
+  fits(message)
+  const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
-    const m = model(x.model)
+    // A rented machine has the same model under another name. The run keeps the name that everybody knows.
+    const there = s.rented ? onRented(x.model) ?? x.model : x.model
+    const m = model(there)
+    const opt = optionFor(s.id, there)
+    const level = pickLevel(m.effort, opt.levels)
+    const optEnv = { OPT_ID: opt.id, OPT_VAL: level ?? "" }
     const made = (thread: string, link: string, branch = x.branch): Run => ({ server: s.id, thread, link, model: x.model, branch, started: Date.now() })
+    let replaceOld: Listed | undefined
 
-    // A workspace has one God, and its God stays in one thread.
+    // A workspace has one God, and its God stays in one thread unless configure does not take effect.
     if (x.title.startsWith("[GOD] ")) {
       const list = await titled(s, p, x.title)
-      if (!list) throw new Error(`T3 Code on ${s.id} does not list its threads.`)
+      if (!list) throw new Error(`The server ${s.id} does not list its agents.`)
       const old = list[0]
       if (old) {
-        const c = await cli(s, `${options}; "$T3" thread configure "$ID" --provider "$PROVIDER" --model "$MODEL" "$@" --json`, { ID: old.threadId, PROVIDER: m.provider, MODEL: m.name, EFFORT: m.effort ?? "" })
-        // A busy thread cannot change its model, and keeps the one it has until the next time.
-        if (!c.ok) console.warn("The God keeps its model for now:", short(c))
-        const run = made(old.threadId, old.link)
-        const fresh = await refresh(s, p, await threadBranch(s, old.threadId) || undefined)
-        await send(run, fresh ? x.message : x.message + OLD_COPY, s)
-        const d = await show(s, old.threadId)
-        return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
+        const c = await cli(s, `${options}; "$T3" thread configure "$ID" --provider "$PROVIDER" --model "$MODEL" "$@" --json`, { ID: old.threadId, PROVIDER: m.provider, MODEL: m.name, ...optEnv })
+        let configured = false
+        if (c.ok) {
+          const got = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: old.threadId })
+          const cfg = got.ok ? read(got.out) as { instanceId?: string; model?: string; options?: { id?: string; value?: unknown }[] } | undefined : undefined
+          const sameOpt = !level || (Array.isArray(cfg?.options) && cfg.options.some(o => o?.id === opt.id && String(o?.value) === level))
+          configured = cfg?.instanceId === m.provider && cfg?.model === m.name && sameOpt
+        }
+        if (configured) {
+          const run = made(old.threadId, old.link)
+          const fresh = await refresh(s, p, await threadBranch(s, old.threadId) || undefined)
+          await send(run, fresh ? x.message : x.message + OLD_COPY, s)
+          const d = await show(s, old.threadId)
+          return { ...run, branch: ("thread" in d && d.thread.branch) || x.branch }
+        }
+        console.warn("The God starts a new thread for its new model:", c.ok ? "configure did not take effect" : short(c))
+        replaceOld = old
       }
+    }
+
+    const finish = async (run: Run): Promise<Run> => {
+      if (replaceOld) {
+        const staleId = replaceOld.threadId, staleLink = replaceOld.link
+        retired.add(`${s.id} ${staleId}`)
+        const res = await settle({ server: s.id, thread: staleId }, s)
+        if (!res.ok) {
+          const stale: Run = { server: s.id, thread: staleId, link: staleLink, model: "", started: Date.now() }
+          void (async () => {
+            for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
+              await new Promise<void>(r => { const t = setTimeout(r, 10_000); t.unref?.() })
+              const l = await look(stale)
+              if (l.state === "done" || l.state === "failed") { await settle(stale, s); return }
+            }
+          })().catch(() => {})
+        }
+      }
+      return run
     }
 
     let why = `The server ${s.id} does not list its threads.`
     for (let n = 1; n <= 3; n++) {
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
-      const there = await started(s, p, x.title, x.branch)
-      if (there) return made(there.thread, there.link)
+      const there = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+      if (there) return finish(made(there.thread, there.link))
       if (there === null) {
         const r = await cli(s, `${FOLDER}; ${options}; "$T3" thread start "$d" - --title "$TITLE" --provider "$PROVIDER" --model "$MODEL" "$@" --worktree "$BASE" --branch "$BRANCH" --json`,
-          { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, EFFORT: m.effort ?? "", BASE: x.base, BRANCH: x.branch }, x.message, 120_000)
+          { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, message, 120_000)
         const id = read(r.out)?.threadId
         if (typeof id === "string") {
           const d = await show(s, id)
-          return made(id, "thread" in d ? d.thread.link : "")
+          return finish(made(id, "thread" in d ? d.thread.link : ""))
         }
         why = short(r)
         // The project was removed from T3 Code meanwhile: it is added again.
         if (/no t3 code project/i.test(said(r))) { known.delete(`${s.id} ${p.id}`); await ready(s, p) }
         else if (!passing.test(said(r))) {
-          const after = await started(s, p, x.title, x.branch)
-          if (after) return made(after.thread, after.link)
+          const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+          if (after) return finish(made(after.thread, after.link))
           break
         }
       }
       if (n < 3) await Bun.sleep(n * 5_000)
     }
-    throw new Error(`T3 Code on ${s.id} started nothing: ${why}`)
-  } finally { free() }
+    throw new Error(`The server ${s.id} started nothing: ${why}`)
+  } finally { free(); begun() }
 }
 
 const at = (r: Pick<Run, "server">) => {
@@ -198,16 +328,17 @@ const at = (r: Pick<Run, "server">) => {
 
 /** Gives a thread its next message. A busy thread gets it as its next turn. */
 export async function send(r: Run, text: string, s = at(r)) {
+  text = tellShape(text)
   fits(text)
   let before: number | undefined, why = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread)
     if ("thread" in d) {
       // One more turn than before: the message of a try without an answer did arrive.
-      if (before !== undefined && (d.thread.runCount ?? 0) > before) return
+      if (before !== undefined && (d.thread.runCount ?? 0) > before) return hear.unsure(r)
       before ??= d.thread.runCount ?? 0
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
-      if (x.ok) return
+      if (x.ok) return hear.unsure(r)
       why = short(x)
       if (!passing.test(said(x))) break
     } else {
@@ -216,35 +347,44 @@ export async function send(r: Run, text: string, s = at(r)) {
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  throw new Error(`T3 Code on ${r.server} did not take the message: ${why}`)
+  throw new Error(`The server ${r.server} did not take the message: ${why}`)
 }
 
-export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number }
+export type Look = { state: "busy" | "done" | "failed" | "unknown"; text: string; link: string; why?: string; runCount?: number; updatedAt?: string }
 
-export async function look(r: Run): Promise<Look> {
+/** What the server has said by itself, when it can be believed, else a real look at the thread. */
+export async function look(r: Run, fresh = false): Promise<Look> {
+  const h = !fresh && r.link ? hear.heard(r) : undefined
+  if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
+  const before = hear.word(r), real = await reallyLook(r)
+  hear.compare(r, before, real)
+  return real
+}
+
+async function reallyLook(r: Run): Promise<Look> {
   const d = await show(at(r), r.thread, 1)
   if (!("thread" in d)) {
-    const gone = /no longer available/i.test(said(d))
-    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The thread is gone from T3 Code." : short(d) }
+    const gone = GONE.test(said(d))
+    return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d) }
   }
   const { status, link, updatedAt, pendingRequestCount, runCount } = d.thread
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
-  if (pendingRequestCount) return { state: "failed", text, link, runCount, why: "The agent waits for an answer to a question. Open the thread to give it." }
+  if (pendingRequestCount) return { state: "failed", text, link, runCount, updatedAt, why: "The agent waits for an answer to a question. Open the agent to give it." }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
-  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount }
-  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
+  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, updatedAt, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
   // A message that was just sent has not begun its turn yet.
-  if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount }
-  return { state: "done", text, link, runCount }
+  if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
+  return { state: "done", text, link, runCount, updatedAt }
 }
 
 export type Settled = { ok: boolean; why?: string }
 
 /** Puts a finished thread out of the way in T3 Code. A running one stays. A missing thread counts as settled. */
-export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>): Promise<Settled> {
+export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s?: Server): Promise<Settled> {
   try {
-    const x = await cli(at(r), `"$T3" thread settle "$ID"`, { ID: r.thread }, "", 30_000)
+    const x = await cli(s ?? at(r), `"$T3" thread settle "$ID"`, { ID: r.thread }, "", 30_000)
     if (x.ok) return { ok: true }
     const why = short(x)
     if (GONE.test(said(x))) return { ok: true }
@@ -253,6 +393,21 @@ export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>): 
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
     console.warn("Not settled:", why)
+    return { ok: false, why }
+  }
+}
+
+/** Brings a settled thread back in T3 Code. */
+export async function unsettle(r: Pick<Run, "server" | "thread">): Promise<Settled> {
+  try {
+    const x = await cli(at(r), `"$T3" thread unsettle "$ID"`, { ID: r.thread }, "", 30_000)
+    if (x.ok) return { ok: true }
+    const why = short(x)
+    console.warn(`The thread ${r.thread} on ${r.server} was not unsettled:`, why)
+    return { ok: false, why }
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e)
+    console.warn("Not unsettled:", why)
     return { ok: false, why }
   }
 }
@@ -335,7 +490,7 @@ park() {
   t=$(mktemp -d)
   cp "$(git rev-parse --git-path index)" "$t/index" 2>/dev/null
   tree=$(GIT_INDEX_FILE="$t/index" git add -A && GIT_INDEX_FILE="$t/index" git write-tree)
-  rm -rf "$t"
+  rm -f "$t/index" "$t/index.lock"; rmdir "$t" 2>/dev/null || true
   [ -n "$tree" ] || { no "Git could not put its files together"; return; }
   c=$(git rev-parse HEAD)
   [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }
@@ -380,7 +535,7 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass)
     : [
         ...all("task").flatMap(t => [t.run, t.check]),
         ...all("quest").flatMap(q => [q.leader, q.judge]),
-        ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]),
+        ...all("project").flatMap(p => [p.god, p.memberGod]),
         ...all("routine").map(r => r.run),
       ]
   const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)

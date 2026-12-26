@@ -6,7 +6,6 @@ import type { QuestState } from "./types.ts"
 
 export { WAIT_PLACE }
 
-export const MIN_RUNNING = 6
 export const HOUR_MS = 60 * 60 * 1_000
 
 export type LineQuest = {
@@ -35,6 +34,10 @@ export type LineQuest = {
   buildsOn?: number[]
   /** True when the quest's workspace is archived. */
   archived?: boolean
+  /** True when the quest is in the fast lane (never waits behind others and never holds others). */
+  small?: boolean
+  /** Made by Ichor out of leftovers. Every wish of a person goes first. */
+  low?: boolean
 }
 
 export type LineDecision =
@@ -52,40 +55,42 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
   return !q.anyway && !!(q.behind?.length)
 }
 
-/** Whether a quest really works right now: begun, in an active state, not archived, and not itself held. */
+/** Whether a quest really works right now: begun, in an active state, not archived, not small, and not itself held. */
 export function reallyWorking(
-  q: Pick<LineQuest, "state" | "replanned" | "begun" | "anyway" | "behind" | "archived">,
+  q: Pick<LineQuest, "state" | "replanned" | "begun" | "anyway" | "behind" | "archived" | "small">,
 ): boolean {
-  return !q.archived && q.begun && isActiveState(q) && !isHeld(q)
+  return !q.archived && !q.small && q.begun && isActiveState(q) && !isHeld(q)
 }
 
-/** Whether another quest may begin given global running count, server headroom (agentsFit), and begun quests without a live agent yet. */
-export function hasPlace(running: number, agentsFit: number, starting: number): boolean {
-  return running < MIN_RUNNING || Math.floor(agentsFit / 2) - starting > 0
+/** Whether another quest may begin. Only memory counts: `agentsFit` more agents fit, and quests that have just begun take one each. */
+export function hasPlace(agentsFit: number, starting: number): boolean {
+  return agentsFit - starting > 0
 }
 
 /** Order of waiting quests: one-task quests or waited over an hour since `ready` first, then oldest by `at`, then by number. */
 export function compareLine(
-  a: Pick<LineQuest, "n" | "at" | "ready" | "tasks">,
-  b: Pick<LineQuest, "n" | "at" | "ready" | "tasks">,
+  a: Pick<LineQuest, "n" | "at" | "ready" | "tasks" | "low">,
+  b: Pick<LineQuest, "n" | "at" | "ready" | "tasks" | "low">,
   now: number,
 ): number {
   const pa = a.tasks === 1 || (a.ready !== undefined && now - a.ready > HOUR_MS) ? 0 : 1
   const pb = b.tasks === 1 || (b.ready !== undefined && now - b.ready > HOUR_MS) ? 0 : 1
-  return pa - pb || a.at - b.at || a.n - b.n
+  return Number(!!a.low) - Number(!!b.low) || pa - pb || a.at - b.at || a.n - b.n
 }
 
-/** Quests named in a quest's wish that are still open (not delivered, stopped, or stuck after pushing). */
-export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "pushed">>(
+/** Quests named in a quest's wish that are still open (not delivered, stopped, small, or stuck after pushing). */
+export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "pushed" | "small">>(
   q: T,
   allQuests: readonly T[],
 ): T[] {
+  if (q.small) return []
   const nums = q.buildsOn
   if (!nums?.length) return []
   const wanted = new Set(nums)
   return allQuests
     .filter(o =>
       o.project === q.project
+      && !o.small
       && o.n < q.n
       && wanted.has(o.n)
       && !isEnded(o.state)
@@ -96,7 +101,7 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
 
 /**
  * Decides in one synchronous pass which unbegun `working` quests may begin now,
- * which are held behind a quest that they build on, and which wait for a free place.
+ * which are held behind a quest that they build on, and which wait because memory is short on every server.
  * Shared files are no reason to wait: that made quests stand in line for hours. Git joins most of it by itself, and a clash is solved once, before the Angel.
  */
 export function decideLine(
@@ -104,17 +109,11 @@ export function decideLine(
   opts: { now: number; agentsFit: (project: string) => number },
 ): LineDecision[] {
   const candidates = allQuests
-    .filter(q => !q.archived && q.state === "working" && !q.begun && q.tasks > 0)
+    .filter(q => !q.archived && !q.small && q.state === "working" && !q.begun && q.tasks > 0)
     .sort((a, b) => compareLine(a, b, opts.now))
   if (!candidates.length) return []
 
-  let running = 0
-  let starting = 0
-  for (const o of allQuests) {
-    if (!reallyWorking(o)) continue
-    running++
-    if (!o.liveAgent) starting++
-  }
+  let starting = allQuests.filter(o => reallyWorking(o) && !o.liveAgent && o.state === "working").length
 
   const fitCache = new Map<string, number>()
   const fitOf = (project: string) => {
@@ -126,7 +125,6 @@ export function decideLine(
   const decisions: LineDecision[] = []
   const admit = (q: LineQuest) => {
     decisions.push({ id: q.id, action: "admit" })
-    running++
     starting++
   }
 
@@ -145,7 +143,7 @@ export function decideLine(
       })
       continue
     }
-    if (!hasPlace(running, fitOf(q.project), starting)) {
+    if (!hasPlace(fitOf(q.project), starting)) {
       decisions.push({ id: q.id, action: "room" })
       continue
     }

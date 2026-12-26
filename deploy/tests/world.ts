@@ -19,9 +19,9 @@ import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
-import type { Project, Quest, Room, Server, Task } from "../../src/types.ts"
+import type { Project, Quest, Server, Task } from "../../src/types.ts"
 import type { State } from "../../src/web/live.ts"
-import { Gate, NewVersion, NoRooms, NotFound, Notices, Welcome } from "../../src/web/game/gate.tsx"
+import { Gate, NewVersion, NoGod, NotFound, Notices, Welcome } from "../../src/web/game/gate.tsx"
 import { Menu, PhoneBar } from "../../src/web/game/menu.tsx"
 import { buildLocalEntries } from "../../src/web/game/search.tsx"
 import { buildTodayOrders, Servers } from "../../src/web/game/servers.tsx"
@@ -67,15 +67,6 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     name: "Legacy Docs",
     url: "https://example.invalid/old.git",
     archived: ago(4000),
-  }
-
-  const room: Room = {
-    id: "r-design",
-    name: "Design & Ship",
-    owner: "u-owner",
-    members: ["u-owner", "u-guest"],
-    gods: ["lantern", "forge"],
-    at: ago(1400),
   }
 
   // Remap made-up quests timestamps to be near `now` so "today" sections have rich real entries.
@@ -154,10 +145,9 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
       ],
     },
     {
-      id: "q-room-ask",
+      id: "q-icons-ask",
       n: 45,
       project: "lantern",
-      room: "r-design",
       title: "Finalize cut-corner icon weights for light mode",
       goal: "Match forged stroke weight across dark and light surfaces.",
       state: "asking",
@@ -240,7 +230,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     version: "test-v1",
     hellos: 1,
     project: [atlas, forge, lantern, archivedProj],
-    room: [room],
+    room: [],
     quest: quests,
     task: tasks,
     leader: leaders,
@@ -252,7 +242,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     message: [
       { id: "m1", project: "lantern", from: "you", text: "Ship offline draft recovery before Friday", at: ago(132), became: { kind: "quest", quest: "q-today-live-1" } },
       { id: "m2", project: "forge", from: "god", text: "Billing retries passed all checks on north.", at: ago(60) },
-      { id: "m3", project: "lantern", room: "r-design", from: "god", text: "Waiting on your word for light mode icons.", at: ago(15), asks: true },
+      { id: "m3", project: "lantern", from: "god", text: "Waiting on your word for light mode icons.", at: ago(15), asks: true },
     ],
     media: [],
     server: servers,
@@ -262,6 +252,8 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     habit: [
       { id: "hb-1", project: "forge", text: "Check pending webhook retries", by: "u-owner", on: true, tz: "UTC", when: { days: [1, 2, 3, 4, 5], at: "09:00" }, at: ago(5000), last: ago(140) },
     ],
+    todo: [],
+    schedule: [],
     settings: [
       {
         id: "main",
@@ -301,23 +293,17 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const idxSettings = menuHtml.indexOf(">Settings<")
   need(idxServers > 0 && idxQuota > idxServers && idxSettings > idxQuota, "Quota entry must sit strictly between Servers and Settings")
 
-  // 2b. Menu guest isolation: no Gods section, no Servers, no Quota, only Rooms + Settings
-  const guestLive: State = {
-    ...live,
-    me: { id: "u-guest", name: "Elena", email: "elena@example.com", role: "guest", at: NOW },
-  }
-  const guestMenuHtml = renderToStaticMarkup(createElement(Menu, {
-    route: parseRoute("menu"),
-    live: guestLive,
-    tasks,
-    now: NOW,
-  }))
-  need(!guestMenuHtml.includes(">Gods<"), "Guest menu must not show Gods section")
-  need(!guestMenuHtml.includes(">Quota<"), "Guest menu must not show Quota")
-  need(!guestMenuHtml.includes(">Servers<"), "Guest menu must not show Servers")
-  need(guestMenuHtml.includes("Design &amp; Ship"), "Guest menu must show shared room")
+  // 2b. The menu of a member: the Gods that they share, and what is left of the quota, but nothing to add
+  const memberLive: State = { ...live, me: { id: "u-guest", name: "Elena", email: "elena@example.com", role: "member", at: NOW }, project: live.project.filter(p => p.id === "lantern") }
+  const memberMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: memberLive, tasks, now: NOW }))
+  need(memberMenuHtml.includes("Lantern") && memberMenuHtml.includes(">Servers<"), "The menu of a member must show their God and the servers")
+  need(!memberMenuHtml.includes("Add a workspace") && !/[Rr]oom/.test(memberMenuHtml.replace(/<[^>]+>/g, " ")), "The menu of a member must not offer to add a workspace, and nobody's speaks of rooms")
+  // Somebody who belongs to nothing sees no God, no server and no quota.
+  const guestLive: State = { ...live, me: { ...memberLive.me!, role: "guest" }, project: [], quest: [] }
+  const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
+  need(!guestMenuHtml.includes(">Quota<") && !guestMenuHtml.includes(">Servers<"), "Who belongs to nothing must see neither quota nor servers")
 
-  // 2c. PhoneBar: owner gets 4 tabs in a workspace (Gods, Map, God, Quests; no duplicate Servers/Search) and one more when Inbox is wired; guest gets 3 tabs
+  // 2c. PhoneBar: owner gets 4 tabs in a workspace (Gods, Map, God, Quests; no duplicate Servers/Search) and one more when Inbox is wired; a member gets the same
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: parseRoute("w/lantern/chat"),
     view: "chat",
@@ -337,16 +323,10 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   }))
   need(ownerBarWithInbox.includes('data-cols="5"') && ownerBarWithInbox.includes("Inbox"), "Phone bar supports the Inbox tab when wired")
 
-  const guestBar = renderToStaticMarkup(createElement(PhoneBar, {
-    route: parseRoute("r/r-design/chat"),
-    view: "chat",
-    room: live.room[0],
-    live: guestLive,
-  }))
-  need(guestBar.includes('data-cols="3"'), "Guest phone bar must have 3 tabs")
-  need(!guestBar.includes("Servers"), "Guest phone bar must not include Servers")
+  const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
+  need(memberBar.includes('data-cols="4"') && memberBar.includes(">God<") && memberBar.includes(">Map<"), "A member must have the same tabs as the owner")
 
-  // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, relics for live today
+  // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()
   const worldHtml = renderToStaticMarkup(createElement(World, {
     live,
@@ -357,11 +337,26 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const idxYou = worldHtml.indexOf("Needs you")
   const idxMap = worldHtml.indexOf("wd-citadels")
   const idxAgents = worldHtml.indexOf("Agents at work")
-  const idxLiveToday = worldHtml.indexOf("Live today")
   need(idxYou > 0 && idxMap > idxYou, "World must show Needs You above the Citadels world map")
-  need(idxAgents > 0 && idxLiveToday > 0, "World must show Agents at work and Live today")
+  need(idxAgents > 0, "World must show Agents at work")
+  need(!worldHtml.includes("Live today"), "World must not show Live today")
+  need(!worldHtml.includes("Since you left"), "World must not show Since you left without a news mark")
   need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
-  need(worldHtml.includes("Faster offline draft recovery"), "World must show quest that went live today as relic")
+  // With a news mark, Since you left sits above Needs you
+  const liveWithNews: State = {
+    ...live,
+    me: { ...live.me!, looked: { news: NOW - 100 * 60_000 } },
+    user: live.user.map(u => (u.id === live.me!.id ? { ...u, looked: { news: NOW - 100 * 60_000 } } : u)),
+  }
+  const worldWithNews = renderToStaticMarkup(createElement(World, {
+    live: liveWithNews,
+    tasks,
+    now: NOW,
+    autoRedirectSingle: false,
+  }))
+  const idxNews = worldWithNews.indexOf("Since you left")
+  const idxYouAfterNews = worldWithNews.indexOf("Needs you")
+  need(idxNews > 0 && idxYouAfterNews > idxNews, "Since you left must appear above Needs you")
   // All allowed models at their limit: nothing to choose, so it does not ask the owner. One free model: it does.
   const noneFree = live.quest.find(q => q.id === "q-working-wants-none")!
   const oneFree = live.quest.find(q => q.id === "q-working-wants")!
@@ -382,7 +377,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(serversHtml.includes("Angel") && !/\bJudge\b|\bJudging\b/.test(serversHtml), "Servers must say Angel, never Judge/Judging")
   need(serversHtml.includes("Orders of today"), "Servers must show Orders of today")
   need(serversHtml.includes("Stop and sleep all"), "Servers must keep Stop and sleep all")
-  need(serversHtml.includes("Limits of renting"), "Servers must keep Limits of renting")
+  need(serversHtml.includes("#settings/rent"), "Servers must lead to the limits of renting")
 
   // 2f. Search local engine: moves ("pause quest 44", "open servers"), heroes ("Sable"), settings ("effects"), guest rules
   const navigated: string[] = []
@@ -438,7 +433,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onNavigate: () => {},
     onOrder: () => true,
   })
-  need(settingEntries.some(e => e.kind === "setting" && e.title.includes("Effects")), "Search must find settings")
+  need(settingEntries.some(e => e.kind === "setting" && e.title === "Look and sound"), "Search must find settings")
 
   const angelEntries = buildLocalEntries({
     query: "angel",
@@ -454,7 +449,6 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const guestSearchEntries = buildLocalEntries({
     query: "open servers",
     live: guestLive,
-    room: live.room[0],
     searchAll: false,
     onNavigate: () => {},
     onOrder: () => true,
@@ -463,14 +457,13 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const guestHeroEntries = buildLocalEntries({
     query: "Sable",
     live: guestLive,
-    room: live.room[0],
     searchAll: false,
     onNavigate: () => {},
     onOrder: () => true,
   })
   need(guestHeroEntries.length === 0, "Guest search must never expose Leaders")
 
-  // 2g. Gate, Welcome, NoRooms, NotFound, NewVersion, Notices
+  // 2g. Gate, Welcome, NoGod, NotFound, NewVersion, Notices
   const gateLocked = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "locked" } }))
   need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the night citadel title screen with one sentence and one button")
   need(!gateLocked.includes("gt-pillars") && !gateLocked.includes("One-tap steer"), "Gate must not show advertising boxes")
@@ -486,8 +479,8 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(notFound.includes("That quest is not here") && notFound.includes("Back to All Gods"), "NotFound must state what is missing and offer recovery")
   const newVer = renderToStaticMarkup(createElement(NewVersion))
   need(newVer.includes("new version") && newVer.includes("Reload"), "NewVersion must offer Reload")
-  const noRooms = renderToStaticMarkup(createElement(NoRooms))
-  need(noRooms.includes("No room yet") && noRooms.includes("Sign out"), "NoRooms must keep Sign out")
+  const noGod = renderToStaticMarkup(createElement(NoGod))
+  need(noGod.includes("No God yet") && noGod.includes("Sign out"), "NoGod must keep Sign out")
   const notices = renderToStaticMarkup(createElement(Notices, {
     live: { ...live, state: "closed", update: true, note: "Saved draft", wrong: "Something failed" },
   }))
@@ -530,7 +523,7 @@ try {
 import { createRoot } from "react-dom/client"
 import "${join(REPO, "src/web/style.css")}"
 import "${join(REPO, "src/web/game/kit.css")}"
-import { Gate, NewVersion, NoRooms, NotFound, Notices, Welcome } from "${join(REPO, "src/web/game/gate.tsx")}"
+import { Gate, NewVersion, NoGod, NotFound, Notices, Welcome } from "${join(REPO, "src/web/game/gate.tsx")}"
 import { Menu, PhoneBar } from "${join(REPO, "src/web/game/menu.tsx")}"
 import { openSearch, SearchPanel } from "${join(REPO, "src/web/game/search.tsx")}"
 import { Servers } from "${join(REPO, "src/web/game/servers.tsx")}"
@@ -575,11 +568,10 @@ function Harness() {
   if (scene === "welcome") return <div style={{ height: "100dvh", overflow: "auto" }}><Welcome archived={[]} /></div>
   if (scene === "not-found") return <div style={{ height: "100dvh", overflow: "auto" }}><NotFound kind="quest" name="#999" onHome={() => nav("")} onSearch={openSearch} /></div>
   if (scene === "new-version") return <div style={{ padding: 20 }}><NewVersion /></div>
-  if (scene === "no-rooms") return <div style={{ height: "100dvh", overflow: "auto" }}><NoRooms /></div>
+  if (scene === "no-god") return <div style={{ height: "100dvh", overflow: "auto" }}><NoGod /></div>
 
   const view = scene === "menu" ? "menu" : scene === "servers" ? "page" : "chat"
   const activeProject = live.project.find((p: any) => p.id === "lantern")
-  const activeRoom = live.room[0]
 
   return (
     <div className="app" data-page={scene === "servers" ? "servers" : "world"} data-view={view} style={{ gridTemplateColumns: undefined }}>
@@ -595,12 +587,11 @@ function Harness() {
         route={route}
         view={view}
         project={scene === "guest" ? undefined : activeProject}
-        room={scene === "guest" ? activeRoom : undefined}
         live={live}
         onGo={nav}
       />
       <Notices live={live} />
-      <SearchPanel project={scene === "guest" ? undefined : activeProject} room={scene === "guest" ? activeRoom : undefined} live={live} />
+      <SearchPanel project={scene === "guest" ? undefined : activeProject} live={live} />
       <ToastStack />
       <span data-route-hash={routeHash} style={{ display: "none" }} />
     </div>
