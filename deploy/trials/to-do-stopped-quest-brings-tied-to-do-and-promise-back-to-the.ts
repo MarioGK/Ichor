@@ -67,7 +67,7 @@ await scenario("to-do: stopped quest brings tied to-do and promise back to the G
   // Pump extra ticks to ensure neither wakes a second time.
   for (let i = 0; i < 6; i++) { quests.tick(); await Bun.sleep(25) }
 
-  need(wakePrompts.length === 2, `Expected 2 wake turns (once each for tied and promise), got ${wakePrompts.length}`)
+  need((wakePrompts.length as number) === 2, `Expected 2 wake turns (once each for tied and promise), got ${wakePrompts.length}`)
   need(c.store.get("todo", tWith.id)?.state === "dropped" && c.store.get("todo", tAfter.id)?.state === "dropped",
     `Both stopped to-dos must be dropped: with=${c.store.get("todo", tWith.id)?.state} after=${c.store.get("todo", tAfter.id)?.state}`)
   const wakeNotes = c.store.all("message").filter(m => m.project === p.id && m.todo)
