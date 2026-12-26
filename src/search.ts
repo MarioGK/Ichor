@@ -1,5 +1,6 @@
 /** Fast in-memory search over a workspace's messages, quests, tasks, results, tavern and memory. */
 import type { Me } from "./auth.ts"
+import { overAt } from "./clock.ts"
 import { seen } from "./member.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import { partOf } from "./shared.ts"
@@ -342,7 +343,7 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
           title: q.title,
           raw: nq.resultRaw,
           rank: 1,
-          at: q.ended ?? q.at,
+          at: overAt(q) ?? q.at,
         })
       }
     }
@@ -377,7 +378,7 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
           title: t.title,
           raw: t.summary!,
           rank: 1,
-          at: t.run?.ended ?? q.ended ?? at,
+          at: t.run?.ended ?? overAt(q) ?? at,
         })
       }
     }

@@ -116,8 +116,12 @@ need(questNumberFromThread("Owner thread", "main") === undefined, "Non-quest ret
 // 3. checkQuiet: every status, flag, null/non-zero background tasks, age, snoozed, keep, activeRunIds, unknown fields
 {
   const opts = { now: NOW, minAgeMs: MIN_AGE_MS, minUpdatedMs: MIN_AGE_MS, checkSnoozed: false }
-  for (const status of ["completed", "idle", "failed", "stopped"]) {
-    need(checkQuiet(mkThread({ status }), opts).ok, `Status ${status} should be quiet`)
+  for (const status of ["completed", "idle", "failed", "stopped", "interrupted", "cancelled"]) {
+    const t = mkThread({ status })
+    need(checkQuiet(t, opts).ok, `Status ${status} should be quiet`)
+    need(!checkQuiet(t, { ...opts, activeRunIds: new Set([t.threadId]) }).ok, `${status} with an active run`)
+    need(!checkQuiet({ ...t, pendingBackgroundTasks: 1 }, opts).ok, `${status} with work left`)
+    need(!checkQuiet({ ...t, updatedAt: YOUNG_ISO }, opts).ok, `${status} changed recently`)
   }
   for (const status of ["running", "starting", "queued", "preparing", "waiting", "weird"]) {
     need(!checkQuiet(mkThread({ status }), opts).ok, `Status ${status} must NOT be quiet`)
@@ -294,8 +298,19 @@ need(questNumberFromThread("Owner thread", "main") === undefined, "Non-quest ret
 {
   const ok = parseSqliteProjects('In /some/.pth: skipping\n@projects [{"id":"p1","dir":"/a"},{"id":"p1","dir":"/a"},{"id":"p2","dir":""}]\n')
   need(ok.ok && ok.projects.length === 2 && ok.projects[0]!.id === "p1" && ok.projects[1]!.id === "p2", `Bad parse: ${JSON.stringify(ok)}`)
-  const err = parseSqliteProjects("@err T3 Code database was not found.\n")
-  need(!err.ok && /not found/i.test(err.why), `Bad err parse: ${JSON.stringify(err)}`)
+  for (const reason of ["T3 Code database was not found.", "The list of projects was not found."]) {
+    const err = parseSqliteProjects(`@err ${reason}\n`)
+    need(!err.ok && err.why === "The list of projects was not found.", "Missing project list")
+  }
+  for (const out of [
+    "@projects {}", "@projects [", "", "@err T3 Code database cannot be read.",
+    "@err Neither python3, sqlite3 nor node could read the T3 Code database.",
+    "@err sqlite3.OperationalError: no such table: projection_projects",
+    "SQLITE_BUSY: database is locked at /private/statev2.sqlite",
+  ]) {
+    const err = parseSqliteProjects(out)
+    need(!err.ok && err.why === "Could not read the list of projects.", `Unsafe project error: ${JSON.stringify(err)}`)
+  }
 }
 
 // 9. poolLimit: enforces max concurrency of 4 and preserves order

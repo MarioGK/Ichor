@@ -262,19 +262,24 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     save("project", p)
 
     // 7. Failed once: retried once more in the same slot, stops after 2 failures.
+    const long = "workspace".repeat(28)
+    const shortened = long.slice(0, 199) + "…"
+    const failed = "Failed: " + long.slice(0, 191) + "…"
     let failAttempts = 0
     schedules.scheduleHooks.begin = (proj, kind, opts) => {
       failAttempts++
       const at = opts?.at ?? Date.now()
       const r = save("routine", { id: newId(), project: proj.id, kind, state: "running", at })
-      const done = Promise.resolve(save("routine", { ...r, state: "failed", ended: at + 5, why: `boom #${failAttempts}` }))
+      const done = Promise.resolve(save("routine", { ...r, state: "failed", ended: at + 5, why: failAttempts === 1 ? long : "boom #2" }))
       return { routine: r, done }
     }
     const slotApr10 = Date.parse("2026-11-10T02:30:00Z")
     await schedules.look(slotApr10)
     eq(failAttempts, 1, "Expected 1st attempt")
+    eq(get("schedule", "memory")!.said, failed, "Long care failure includes its label within 200 characters")
     await schedules.look(slotApr10 + 5 * 60_000)
     eq(failAttempts, 2, "Expected 2nd (retry) attempt")
+    eq(get("schedule", "memory")!.said, "Failed: boom #2", "Short care failure")
     await schedules.look(slotApr10 + 10 * 60_000)
     eq(failAttempts, 2, "Must not retry a 3rd time in the same slot")
 
@@ -304,7 +309,7 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
           await careGate
         }
         activeInProj--
-        return save("routine", { ...r, state: "done", ended: at + 10, changes: [`Ran ${kind}`] })
+        return save("routine", { ...r, state: "done", ended: at + 10, changes: [kind === "tidy" ? long : `Ran ${kind}`] })
       })()
       return { routine: r, done }
     }
@@ -317,6 +322,7 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
 
     await schedules.look(slotApr11)
     need(maxConcurrentInProj === 1, `Expected at most 1 care run at a time per workspace, saw ${maxConcurrentInProj}`)
+    eq(get("schedule", "memory")!.said, shortened, "Long care change")
     need(threadsRanWhileCareBlocked, "Threads job waited for care instead of running independently.")
     need(get("schedule", "threads")!.said === "Settled 0 threads", `Bad threads said: ${get("schedule", "threads")!.said}`)
 
@@ -332,6 +338,48 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
     eq(offRuns().length, 1, "Run now must still work with care off")
     await Bun.sleep(5)
     remove("project", pOff.id)
+
+    // A timed or manual failure must retain every thread saved before the error.
+    const savedThreads = [{ server: "alpha", thread: "settled", title: "Quest 12" }]
+    let failedId = ""
+    schedules.scheduleHooks.clearThreads = async r => {
+      failedId = r.id
+      save("routine", { ...r, threads: savedThreads })
+      throw new Error(long)
+    }
+    function checkFailure(id: string) {
+      const run = get("routine", id)!
+      eq(run.state, "failed", "Thread cleanup failed")
+      eq(run.why, long, "History keeps the full reason")
+      eq(JSON.stringify(run.threads), JSON.stringify(savedThreads), "Failure keeps saved threads")
+      eq(get("schedule", "threads")!.said, failed, "Long thread failure includes its label within 200 characters")
+    }
+    await schedules.look(Date.parse("2026-11-12T04:00:00Z"))
+    checkFailure(failedId)
+    const manual = schedules.runNow("threads") as Routine
+    await Promise.resolve() // Let runNow handle the already rejected hook.
+    checkFailure(manual.id)
+
+    const exact = "x".repeat(200)
+    const cases: [Partial<Routine>, string][] = [
+      [{ changes: ["Settled two", "Left one"] }, "Settled two; Left one"],
+      [{ changes: [exact] }, exact],
+      [{ changes: [long] }, shortened],
+      [{ changes: ["First", "Second", long, "Last"] }, "First; Second"],
+      [{ changes: ["First", "x".repeat(193), "Last"] }, "First; " + "x".repeat(193)],
+      [{ changes: [], why: long }, shortened],
+      [{ why: "Nothing left." }, "Nothing left."],
+    ]
+    for (const [result, expected] of cases) {
+      schedules.scheduleHooks.clearThreads = async () => result
+      const run = schedules.runNow("threads") as Routine
+      await Promise.resolve()
+      const detail = get("routine", run.id)!
+      eq(detail.state, "done", "Thread cleanup finished")
+      eq(JSON.stringify(detail.changes), JSON.stringify(result.changes), "History keeps every change")
+      eq(detail.why, result.why, "History keeps the full note")
+      eq(get("schedule", "threads")!.said, expected, "Thread summary")
+    }
 
     // 9. Prune routines to at most 40 newest per kind and workspace.
     for (let i = 0; i < 45; i++) {

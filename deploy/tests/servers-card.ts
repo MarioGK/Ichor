@@ -49,6 +49,7 @@ function makeServersFixture(servers: Server[], now = NOW): State {
     room: [],
     quest: [],
     task: [],
+    schedule: [],
     leader: [],
     tavern: [],
     user: [owner],
