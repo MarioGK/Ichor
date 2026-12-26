@@ -376,8 +376,8 @@ export function Journeys({
   const prevCheckpoints = workspaceRef.current.projectId === projectId
     ? workspaceRef.current.checkpoints
     : new Map<string, number>()
-  const prevSlots = workspaceRef.current.projectId === projectId
-    ? workspaceRef.current.slots
+  const reservedSlots = workspaceRef.current.projectId === projectId
+    ? new Map(workspaceRef.current.slots)
     : new Map<string, number>()
 
   const roads = new Map(layout.roads.map(road => [road.id, road.d]))
@@ -409,13 +409,15 @@ export function Journeys({
         ? item.party.progress
         : prev
     nextCheckpoints.set(item.party.id, checkpoint)
+    // At a new checkpoint the old offset could displace a stationary party.
+    if (checkpoint !== prev) reservedSlots.delete(item.party.id)
     return { ...item, checkpoint }
   })
 
   const roadEntries = entries
     .filter((item): item is PartyEntry & { road: string } => typeof item.road === "string" && item.road.length > 0)
     .map(item => ({ id: item.party.id, cityId: item.city.id, checkpoint: item.checkpoint }))
-  const placement = partyLayout(layout, roadEntries, prevSlots)
+  const placement = partyLayout(layout, roadEntries, reservedSlots)
   const nextSlots = new Map<string, number>()
   const visible: (PartyEntry & { road: string; dx: number; dy: number; slot: number })[] = []
   const overflow: PartyEntry[] = []

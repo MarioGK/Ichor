@@ -193,10 +193,10 @@ try {
       `document.querySelector('.atlas-journey[data-party="${target.id}"] .atlas-party-tag')?.textContent?.trim() !== ${JSON.stringify(target.tag)}`,
       { label: "updated progress on target party" },
     )
-    const afterUpdate = await readVisibleParties(page)
-    for (const p of afterUpdate) {
-      const before = othersBefore.get(p.id)
-      if (!before) continue
+    const afterUpdate = new Map((await readVisibleParties(page)).map(p => [p.id, p]))
+    for (const [id, before] of othersBefore) {
+      const p = afterUpdate.get(id)
+      assert.ok(p, `unaffected party ${id} disappeared from the map`)
       assert.equal(p.dx, before.dx, `unaffected party ${p.id} dx shifted`)
       assert.equal(p.dy, before.dy, `unaffected party ${p.id} dy shifted`)
       assert.equal(p.distance, before.distance, `unaffected party ${p.id} offsetDistance shifted`)
