@@ -135,7 +135,10 @@ function reqValue<T>(req: IDBRequest<T>): Promise<T> {
 function cloneTake(take: StoredTake): StoredTake {
   return {
     ...take,
-    target: { ...(take.target.project ? { project: take.target.project } : {}) },
+    target: {
+      ...(take.target.project ? { project: take.target.project } : {}),
+      ...(take.target.questChat ? { questChat: take.target.questChat } : {}),
+    },
     pieces: take.pieces.map(p => ({ ...p })),
   }
 }

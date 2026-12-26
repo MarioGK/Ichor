@@ -62,7 +62,7 @@ export function useChatStreamData(opts: {
   } = opts
 
   const data = useMemo(() => {
-    const msgs = shownMessages.filter(m => m.project === projectId)
+    const msgs = shownMessages.filter(m => m.project === projectId && !m.questChat)
     const qs = allQuests.filter(q => q.project === projectId)
     const fullIds = !projectFirst && msgs.length >= 300 ? [projectId] : []
     const historyBefore = projectHistoryStart ?? (msgs.length ? Math.min(...msgs.map(m => m.at)) : Date.now() + 1)
