@@ -241,6 +241,8 @@ try {
         await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
         await page.goto(city.url + "/lantern/city/pages")
         await page.waitFor(`document.querySelectorAll('.atlas-city-card[data-group="run"]').length === 25`)
+        // Atlas focuses World in a React effect after the cards mount.
+        await page.waitFor(`document.activeElement.matches(".atlas-city-back")`)
         const id = await page.eval<string>(`(() => {
           const list = document.querySelector(".atlas-city-scroll")
           list.scrollTop = 1400
