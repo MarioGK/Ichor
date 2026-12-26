@@ -250,6 +250,17 @@ const badHomeCmds = [
   "ionice -c 3 env - bun x",
   "stdbuf -oL env -u HOME bun test",
   "taskset -c 0 env - bun x",
+  "nice env HOME=/tmp printenv HOME",
+  "nice -n 10 env -i printenv HOME",
+  "nice -n10 env - bun x",
+  "nice --adjustment=5 env -u HOME printenv HOME",
+  'nice -n 5 bash -c "unset HOME && printenv HOME"',
+  "echo hi | xargs env -u HOME printenv HOME",
+  "echo hi | xargs -0 -n 1 -P 4 env -i printenv HOME",
+  "echo hi | xargs -I {} env HOME=/tmp printenv {}",
+  "echo hi | xargs -i env - bun x",
+  "stdbuf -oL env - bun x",
+  "ionice -c 3 env -u HOME printenv HOME",
 ]
 for (const cmd of badHomeCmds) {
   need(changesHome(cmd), `changesHome must reject: ${cmd}`)
@@ -296,6 +307,13 @@ const okHomeCmds = [
   "ionice -c 3 grep -n 'HOME=' src/a.ts",
   "stdbuf -oL grep -n 'HOME=' src/a.ts",
   "taskset -c 0 grep -n 'HOME=' src/a.ts",
+  'nice grep -n "HOME=" src/a.ts',
+  'nice -n 10 grep -n "HOME=" src/a.ts',
+  'echo src/a.ts | xargs grep -n "HOME="',
+  'echo src/a.ts | xargs -0 -n 1 grep -n "HOME="',
+  'echo src/a.ts | xargs -I {} grep -n "HOME=" {}',
+  'stdbuf -oL grep -n "HOME=" src/a.ts',
+  'ionice -c 3 grep -n "HOME=" src/a.ts',
 ]
 for (const cmd of okHomeCmds) {
   need(!changesHome(cmd), `changesHome must allow: ${cmd}`)
@@ -342,6 +360,37 @@ need(
     ["bun run check", "grep -n 'HOME=' src/a.ts"],
   ).length === 0,
   "grep -n 'HOME=' src/a.ts must be allowed in plan proof and tests",
+)
+const homeWrapperTaskErr = planProofProblems([
+  { n: 1, title: "B1", brief: "Edit", role: "builder", proof: [{ run: "nice -n 10 env -i printenv HOME", before: true }] },
+  { n: 2, title: "B2", brief: "Edit", role: "builder", proof: [{ run: "echo hi | xargs env -u HOME printenv HOME", before: true }] },
+  { n: 3, title: "B3", brief: "Edit", role: "builder", proof: [{ run: 'nice -n 5 bash -c "unset HOME && printenv HOME"', before: true }] },
+])
+need(
+  homeWrapperTaskErr.length === 3
+    && homeWrapperTaskErr[0]!.includes("task 1, proof 1") && homeWrapperTaskErr[0]!.includes("HOME")
+    && homeWrapperTaskErr[1]!.includes("task 2, proof 1") && homeWrapperTaskErr[1]!.includes("HOME")
+    && homeWrapperTaskErr[2]!.includes("task 3, proof 1") && homeWrapperTaskErr[2]!.includes("HOME"),
+  `wrapped HOME-changing task proofs must be rejected: ${JSON.stringify(homeWrapperTaskErr)}`,
+)
+const homeWrapperTestsErr = planProofProblems(
+  [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: 'nice grep -n "HOME=" src/a.ts', before: true }] }],
+  20,
+  ["bun run check", "nice env HOME=/tmp printenv HOME", "echo hi | xargs env -u HOME printenv HOME"],
+)
+need(
+  homeWrapperTestsErr.length === 2
+    && homeWrapperTestsErr[0]!.includes("tests[2]") && homeWrapperTestsErr[0]!.includes("HOME")
+    && homeWrapperTestsErr[1]!.includes("tests[3]") && homeWrapperTestsErr[1]!.includes("HOME"),
+  `wrapped HOME-changing plan tests must be rejected while nice grep proof is allowed: ${JSON.stringify(homeWrapperTestsErr)}`,
+)
+need(
+  planProofProblems(
+    [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: 'nice grep -n "HOME=" src/a.ts', before: true }] }],
+    20,
+    ["bun run check", 'nice grep -n "HOME=" src/a.ts', 'echo src/a.ts | xargs grep -n "HOME="'],
+  ).length === 0,
+  "nice and xargs literal grep searches must be allowed in plan proof and tests",
 )
 
 console.log("All proof-prompts checks passed.")

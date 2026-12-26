@@ -399,7 +399,7 @@ function checkShell(args: string[], stdinInputs: string[], depth: number, budget
   return k >= args.length && stdinInputs.some(input => inspectCommand(input, depth + 1, budget))
 }
 
-function skipOpts(args: string[], shortVal = "", longVal?: Set<string>): number {
+function skipOpts(args: string[], shortVal = "", longVal?: Set<string>, shortOptVal = ""): number {
   let k = 0
   while (k < args.length) {
     const a = args[k]
@@ -409,10 +409,9 @@ function skipOpts(args: string[], shortVal = "", longVal?: Set<string>): number 
     if (a.startsWith("-") && a.length > 1) {
       let takesNext = false
       for (let j = 1; j < a.length; j++) {
-        if (shortVal.includes(a.charAt(j))) {
-          if (j + 1 >= a.length) takesNext = true
-          break
-        }
+        const ch = a.charAt(j)
+        if (shortVal.includes(ch)) { if (j + 1 >= a.length) takesNext = true; break }
+        if (shortOptVal.includes(ch)) break
       }
       k += takesNext ? 2 : 1
       continue
@@ -423,7 +422,7 @@ function skipOpts(args: string[], shortVal = "", longVal?: Set<string>): number 
 }
 
 function checkXargs(args: string[], depth: number, budget: Budget): boolean {
-  const k = skipOpts(args, "adEIJLnPRs", XARGS_VAL_OPTS)
+  const k = skipOpts(args, "adEIJLnPRs", XARGS_VAL_OPTS, "eil")
   for (let i = 0; i < k; i++) {
     const a = args[i]
     if (a === "--") break
@@ -436,7 +435,7 @@ function checkCommandStrings(words: string[], stdinInputs: string[], depth: numb
   const cmd = words[0]
   if (cmd === undefined) return false
   const args = words.slice(1)
-  const runTail = (k: number) => k < args.length && checkCommandStrings(args.slice(k), stdinInputs, depth, budget)
+  const runTail = (k: number, stdin = stdinInputs) => k < args.length && checkCommandStrings(args.slice(k), stdin, depth, budget)
 
   if (cmd === "export") return checkAssignBuiltin(args, false, "-", "n")
   if (cmd === "declare" || cmd === "typeset" || cmd === "local" || cmd === "readonly") return checkAssignBuiltin(args, true, "+", "x")
