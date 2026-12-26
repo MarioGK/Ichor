@@ -188,7 +188,7 @@ async function outage() {
   await skills.bring(store.get("server", "peer")!)
   assert(verified("sample", initial))
 
-  const samples = []
+  const samples: { round: number; dispatchMs: number; installedMs: number; records: ReturnType<typeof installs> }[] = []
   const tick = 3000
   for (const round of [1, 2, 3]) {
     await disconnect()
