@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { label as modelLabel, splitModel, type Pickable } from "../model-words.ts"
 import { containsWords } from "../transcript.ts"
 import type { Media, Run, Went } from "../types.ts"
+import type { VoiceMedia } from "../voice-intent.ts"
 import { FileName } from "./filename.tsx"
 import { useModels } from "./models-store.ts"
 import { Icon, size } from "./ui.tsx"
@@ -175,7 +176,10 @@ export type WordsViewState =
   | { kind: "words"; text: string; fold: boolean }
   | { kind: "empty"; text: string }
 
-export function wordsState(media: Pick<Media, "voice" | "words" | "hearing"> | undefined, messageText?: string): WordsViewState {
+export function wordsState(
+  media: Pick<VoiceMedia, "voice" | "words" | "hearing" | "skipVoiceSTT"> | undefined,
+  messageText?: string,
+): WordsViewState {
   if (!media) return { kind: "none" }
 
   const late = isLateVoiceDoc(media.voice) ? media.voice : undefined
@@ -186,19 +190,53 @@ export function wordsState(media: Pick<Media, "voice" | "words" | "hearing"> | u
     return { kind: "words", text: words, fold }
   }
 
+  if (media.skipVoiceSTT) {
+    return { kind: "none" }
+  }
+
   if (typeof media.hearing === "number" || late) {
     return { kind: "hearing", text: "Writing down the words…" }
   }
   return { kind: "empty", text: "No words are available for this recording." }
 }
 
+/** True when a delivery failure reason means the outcome is uncertain and must be checked before retrying. */
+export function isUncertainDelivery(why?: string): boolean {
+  const w = (why ?? "").trim().toLowerCase()
+  return w.includes("uncertain") || w.includes("unconfirmed") || w.includes("ambiguous") || w.includes("may already have")
+}
+
 /** Plain, user-safe reason phrase for a `Went` entry (never exposes raw errors). */
-function plainWentWhy(way: Went["way"], why?: string): string {
+export function plainWentWhy(way: Went["way"], why?: string): string {
   const w = (why ?? "").trim().toLowerCase()
   if (way === "sound") return ""
+  if (isUncertainDelivery(w)) {
+    return "delivery outcome is uncertain; check before retrying"
+  }
   if (way === "none") {
-    if (w.includes("missing") || w.includes("word")) return "words are missing"
+    if (w.includes("does not hear") || w.includes("does not take") || w.includes("not support") || w.includes("unsupported")) {
+      return "this model does not take direct sound"
+    }
+    if (w.includes("stale") || w.includes("not been tested") || w.includes("not tested") || w.includes("unverified") || w.includes("evidence")) {
+      return "hearing support is unverified or stale for this model and server"
+    }
+    if (w.includes("format") || w.includes("only wav and m4a")) {
+      return "this model does not take this sound format"
+    }
+    if (w.includes("too many sound") || w.includes("count")) {
+      return "too many sound files in one message"
+    }
+    if (w.includes("aggregate") || w.includes("total size")) {
+      return "the total sound size exceeds the transport limit"
+    }
+    if (w.includes("over ") || w.includes("too large") || w.includes("limit") || w.includes("mb") || w.includes("byte")) {
+      return "the recording exceeds the transport limit for direct sound"
+    }
     if (w.includes("empty")) return "the recording was empty"
+    if (w.includes("rejected") || w.includes("refused") || w.includes("transfer") || w.includes("could not send") || w.includes("failed")) {
+      return "sending the sound failed or was rejected by the transport"
+    }
+    if (w.includes("missing") || w.includes("word")) return "words are missing"
     return "neither sound nor words were ready"
   }
   if (!w) return ""
@@ -245,6 +283,11 @@ function formatOneWent(w: Went, models: readonly Pickable[] = []): string {
     const base = name ? `${name} got the words` : "Got the words"
     if (w.why === "Transcribed by the speech proxy") return `${base} via the speech proxy`
     return reason ? `${base}: ${reason}` : base
+  }
+  if (w.way === "none" && isUncertainDelivery(w.why)) {
+    return name
+      ? `Delivery to ${name} is uncertain: ${reason}. Recording kept for playback.`
+      : `Delivery is uncertain: ${reason}. Recording kept for playback.`
   }
   const base = name ? `${name} got no sound or words` : "Got no sound or words"
   return reason ? `${base}: ${reason}` : base
@@ -830,22 +873,47 @@ export function SoundAttachment({
   messageText,
   wentLine,
   questRuns,
+  failure,
+  uncertain,
+  onRetry,
+  recoveryLabel,
+  onRecover,
 }: {
   id: string
-  media: Media
+  media: VoiceMedia
   messageText?: string
   wentLine?: string
   questRuns?: readonly QuestRunEntry[]
+  /** Optional safe failure or uncertain-delivery reason shown alongside the retained recording. */
+  failure?: string
+  /** True when delivery outcome is uncertain and should be checked before retrying. */
+  uncertain?: boolean
+  /** Optional retry action for a retained failed recording. */
+  onRetry?: () => void
+  /** Optional label for a secondary recovery action (for example changing the model or preference). */
+  recoveryLabel?: string
+  /** Optional secondary recovery action callback. */
+  onRecover?: () => void
 }) {
   const url = `/media/${encodeURIComponent(id)}`
   const downloadUrl = `${url}?download=1`
   const [expanded, setExpanded] = useState(false)
 
-  const words = useMemo(() => wordsState(media, messageText), [media.voice, media.words, media.hearing, messageText])
+  const words = useMemo(
+    () => wordsState(media, messageText),
+    [media.voice, media.words, media.hearing, media.skipVoiceSTT, messageText],
+  )
   const isVoiceNote = media.voice === true || (typeof media.voice === "object" && media.voice !== null) || /^voice-\d{4}-\d{2}-\d{2}T/.test(media.name)
+  const isUncertain = Boolean(uncertain || (failure && isUncertainDelivery(failure)))
 
   return (
-    <div className="fc-media fc-media-sound" data-kind="sound" data-media-id={id}>
+    <div
+      className="fc-media fc-media-sound"
+      data-kind="sound"
+      data-media-id={id}
+      data-uncertain={isUncertain ? "true" : undefined}
+      data-failed={failure && !isUncertain ? "true" : undefined}
+    >
       <div className="vm-card">
         {!isVoiceNote ? (
           <div className="vm-file-head">
@@ -862,6 +930,51 @@ export function SoundAttachment({
           seconds={media.seconds}
           peaks={media.peaks}
         />
+
+        {failure ? (
+          <div
+            className="vm-recovery"
+            data-uncertain={isUncertain ? "true" : undefined}
+            role={isUncertain ? "status" : "alert"}
+          >
+            <strong className="vm-recovery-head">
+              {isUncertain ? "Delivery uncertain" : "Recording not sent"}
+            </strong>
+            <p className="vm-recovery-why">{failure}</p>
+            <p className="vm-recovery-hint">
+              {isUncertain
+                ? "The recording is kept for playback. Check whether the message arrived before retrying."
+                : "The recording is kept for playback. Try again, or change the model or voice delivery preference."}
+            </p>
+            {onRetry || (onRecover && recoveryLabel) ? (
+              <div className="vm-recovery-actions">
+                {onRetry ? (
+                  <Button
+                    size="sm"
+                    icon={<Icon name="fresh" size={15} />}
+                    type="button"
+                    className="vm-recovery-btn"
+                    onClick={onRetry}
+                  >
+                    Try again
+                  </Button>
+                ) : null}
+                {onRecover && recoveryLabel ? (
+                  <Button
+                    size="sm"
+                    kind="quiet"
+                    feelKind={false}
+                    type="button"
+                    className="vm-recovery-btn"
+                    onClick={onRecover}
+                  >
+                    {recoveryLabel}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {words.kind === "hearing" ? (
           <p className="vm-words-status" role="status">{words.text}</p>

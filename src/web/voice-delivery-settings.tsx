@@ -1,9 +1,9 @@
-/** Per-model voice delivery settings: Automatic or Transcript only, keyed by splitModel(model).key. */
+/** Per-model voice delivery settings: Automatic, Transcript only, or Audio without transcription, keyed by splitModel(model).key. */
 import { useId, useMemo, useState } from "react"
 import type { ModelReport, ModelStats } from "../model-history.ts"
 import { label, splitModel } from "../model-words.ts"
 import type { Project, Tier } from "../types.ts"
-import { voiceDeliveryFor } from "../voice-delivery.ts"
+import { voiceDeliveryFor, type VoiceDeliveryMode } from "../voice-delivery.ts"
 import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { change, type Answer } from "./live.ts"
@@ -15,7 +15,7 @@ import voiceDeliveryCss from "./voice-delivery-settings.css" with { type: "text"
 
 injectStyleOnce("voice-delivery-settings", voiceDeliveryCss)
 
-export type VoiceDeliveryMode = "automatic" | "transcript"
+export type { VoiceDeliveryMode }
 export type VoiceDeliveryOrder = { id: string; voiceDelivery: { model: string; mode: VoiceDeliveryMode } }
 
 const TIER_LABELS: readonly [Tier, string][] = [
@@ -30,7 +30,7 @@ export type VoiceRouteOption = {
   key: string
   label: string
   provider: string
-  mode: "automatic" | "transcript" | "audio"
+  mode: VoiceDeliveryMode
   inCatalog: boolean
   usedIn: string[]
   stored: boolean
@@ -96,9 +96,9 @@ function defaultRoute(p: Pick<Project, "models" | "allowed" | "voiceDelivery">, 
   return routes[0]?.key ?? ""
 }
 
-function modeText(mode: "automatic" | "transcript" | "audio"): string {
+function modeText(mode: VoiceDeliveryMode): string {
   if (mode === "transcript") return "Transcript only"
-  if (mode === "audio") return "Direct audio (reserved)"
+  if (mode === "audio") return "Audio without transcription"
   return "Automatic"
 }
 
@@ -209,7 +209,11 @@ export function VoiceDeliverySettings({
     if (answer.ok) {
       setSavedByKey(prev => ({
         ...prev,
-        [key]: mode === "transcript" ? "Saved Transcript only." : "Saved Automatic.",
+        [key]: mode === "transcript"
+          ? "Saved Transcript only."
+          : mode === "audio"
+            ? "Saved Audio without transcription."
+            : "Saved Automatic.",
       }))
     } else {
       setErrorByKey(prev => ({
@@ -311,12 +315,6 @@ export function VoiceDeliverySettings({
                   </div>
                 </div>
 
-                {storedValue === "audio" && (
-                  <p className="st-note" role="status">
-                    Direct audio is already saved for this route by an upcoming release. You can reset it to Automatic or switch it to Transcript only.
-                  </p>
-                )}
-
                 <div
                   className="st-choice"
                   role="radiogroup"
@@ -356,6 +354,23 @@ export function VoiceDeliverySettings({
                     />
                     <b>Transcript only</b>
                     <small>Keeps the recording in Ichor while sending words.</small>
+                  </label>
+                  <label
+                    data-on={effectiveMode === "audio" || undefined}
+                    data-busy={pendingMode ? "" : undefined}
+                  >
+                    <input
+                      type="radio"
+                      name={radioName}
+                      value="audio"
+                      checked={effectiveMode === "audio"}
+                      disabled={Boolean(pendingMode)}
+                      onChange={() => {
+                        if (effectiveMode !== "audio") void submit(activeRoute.key, "audio")
+                      }}
+                    />
+                    <b>Audio without transcription</b>
+                    <small>Skips automatic transcription and sends the original recording when hearing and limits allow. If delivery fails, the recording stays saved for playback, retry, or a model or preference change.</small>
                   </label>
                 </div>
 
