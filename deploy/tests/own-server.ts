@@ -140,11 +140,11 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
   const now = 2_000_000
   const baseLive: State = {
     state: "open", seen: true, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "test", hellos: 1,
-    project: [], room: [], quest: [], task: [], leader: [], tavern: [], user: [], message: [], media: [], server: [], routine: [], habit: [], settings: [],
+    project: [], room: [], quest: [], task: [], leader: [], tavern: [], user: [], message: [], media: [], server: [], routine: [], habit: [], schedule: [], settings: [],
   }
   const ownNormal: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.2, usedBytes: 491184128, maxBytes: TWO_GB, fixedBytes: 380000000, short: false }
   const htmlEmpty = renderToStaticMarkup(createElement(Servers, { live: baseLive, tasks: [], own: ownNormal, now }))
-  ok("beta card shows even when there are no working servers", htmlEmpty.includes("Runs Ichor itself") && htmlEmpty.includes("Your machines (0)") && htmlEmpty.includes("468 MB of 2 GB"))
+  ok("beta card shows even when there are no working servers", htmlEmpty.includes("Runs Ichor itself") && htmlEmpty.includes("Machines (0)") && htmlEmpty.includes("468 MB of 2 GB"))
 
   const ownStale: OwnUse = { ...ownNormal, at: now - 20_000 }
   const htmlStale = renderToStaticMarkup(createElement(OwnServerCard, { own: ownStale, now }))
@@ -388,8 +388,8 @@ try {
       }>(`(() => {
         const card = document.querySelector('[data-own="true"]');
         const line = document.querySelector('.sv-line')?.textContent?.replace(/\\s+/g, ' ').trim() || '';
-        const heading = document.querySelector('[aria-label="Own servers"] .sv-sec-title')?.textContent?.replace(/\\s+/g, ' ').trim() || '';
-        const machines = document.querySelectorAll('[aria-label="Own servers"] .sv-machines > .sv-machine').length;
+        const heading = document.querySelector('[aria-label="All servers"] .sv-sec-title')?.textContent?.replace(/\\s+/g, ' ').trim() || '';
+        const machines = document.querySelectorAll('[aria-label="All servers"] .sv-machines > .sv-machine').length;
         return {
           text: card?.textContent?.replace(/\\s+/g, ' ').trim() || '',
           buttons: card ? card.querySelectorAll('button').length : -1,
@@ -405,8 +405,8 @@ try {
         init.text.includes("beta") && init.text.includes("Runs Ichor itself") && init.text.includes("/ 4") && init.text.includes("468 MB of 2 GB"),
         init.text)
       ok("beta card has no button", init.buttons === 0, `buttons=${init.buttons}`)
-      ok("sums and Your machines count leave beta out",
-        init.line.includes("2 of 2 awake") && init.line.includes("62 GB free") && init.heading.includes("Your machines (2)"),
+      ok("sums and the count of machines leave beta out",
+        init.line.includes("2 of 2 awake") && init.line.includes("62 GB free") && init.heading.includes("Machines (2)"),
         `${init.line} | ${init.heading}`)
       ok("normal state has no short-memory warning", init.shortAttr === null && !init.text.includes("memory is short"))
 
@@ -498,7 +498,7 @@ try {
       // Missing cgroup files on running Ichor => no beta card shown on page
       await page.cdp("Network.clearBrowserCookies")
       await ichorEmpty.signIn(page, "servers")
-      await page.waitFor(`document.querySelectorAll('[aria-label="Own servers"] .sv-machine').length === 2`, { timeout: 8_000, label: "servers rendered on empty cgroup" })
+      await page.waitFor(`document.querySelectorAll('[aria-label="All servers"] .sv-machine').length === 2`, { timeout: 8_000, label: "servers rendered on empty cgroup" })
       await Bun.sleep(2_200)
       const emptyOwnCards = await page.eval<number>(`document.querySelectorAll('[data-own="true"]').length`)
       ok("missing cgroup files show no beta card on page", emptyOwnCards === 0, `cards=${emptyOwnCards}`)

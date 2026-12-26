@@ -147,9 +147,9 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(openNeeds({ quests: [qWants, qOwner], messages: [], projects, users }).length, 0, `openNeeds ${st} must be empty`)
   }
 
-  // 2c. Happened["what"] (all 23)
+  // 2c. Happened["what"] (all 24)
   const evKinds = Object.keys(RULE.event) as Happened["what"][]
-  eq(evKinds.length, 23, "RULE.event must list all 23 Happened['what'] values")
+  eq(evKinds.length, 24, "RULE.event must list all 24 Happened['what'] values")
   for (const what of evKinds) {
     const entry = RULE.event[what]
     need(entry.why.trim().length > 0, `RULE.event.${what} missing why`)
@@ -163,16 +163,16 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(say(q).needs, entry.yes, `say().needs event ${what}`)
   }
 
-  // 2d. Kind (all 13)
+  // 2d. Kind (all 14)
   const docKinds = Object.keys(RULE.doc) as Kind[]
-  eq(docKinds.length, 13, "RULE.doc must list all 13 Kind values")
+  eq(docKinds.length, 14, "RULE.doc must list all 14 Kind values")
   for (const k of docKinds) {
     need(RULE.doc[k].why.trim().length > 0, `RULE.doc.${k} missing why`)
   }
   eq(RULE.doc.quest.yes, true, "RULE.doc.quest.yes")
   eq(RULE.doc.message.yes, true, "RULE.doc.message.yes")
   eq(RULE.doc.settings.yes, true, "RULE.doc.settings.yes")
-  for (const k of ["server", "project", "task", "leader", "tavern", "user", "room", "media", "routine", "habit"] as const) {
+  for (const k of ["server", "project", "task", "leader", "tavern", "user", "room", "media", "routine", "habit", "schedule"] as const) {
     eq(RULE.doc[k].yes, false, `RULE.doc.${k}.yes must be false`)
   }
 

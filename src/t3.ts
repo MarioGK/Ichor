@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { onRented } from "./rent-models.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
@@ -56,7 +57,7 @@ export const titles = {
 }
 
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
-async function ready(s: Server, p: Project) {
+export async function ready(s: Server, p: Project) {
   const key = `${s.id} ${p.id}`
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
@@ -91,17 +92,32 @@ export async function refresh(s: Server, p: Project, branch: string | undefined)
 
 export type Listed = {
   threadId: string
+  projectId?: string
   title: string
   status: string
   link: string
+  createdAt?: string
   updatedAt: string
   settled?: boolean
-  pendingBackgroundTasks?: number
+  snoozed?: boolean
+  pinned?: boolean
+  blockedOnThreadWait?: boolean
+  pendingBackgroundTasks?: readonly unknown[] | number | null
+  waitingForInput?: boolean
+  parentThreadId?: string | null
 }
 
 /** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
 export async function listThreads(s: Server, p: Project): Promise<Listed[] | undefined> {
   const r = await cli(s, `${FOLDER}; [ -d "$d/.git" ] || { echo '[]'; exit 0; }; "$T3" thread list --project "$d" --json`, { ID: p.id }, "", 30_000)
+  const list = r.ok ? read(r.out, "[") : undefined
+  if (!Array.isArray(list)) return
+  return list as Listed[]
+}
+
+/** Every thread of a T3 Code project (by project id or folder) on this server. `undefined` means the server did not say. */
+export async function listProjectThreads(s: Server, project: string): Promise<Listed[] | undefined> {
+  const r = await cli(s, `"$T3" thread list --project "$PROJ" --json`, { PROJ: project }, "", 30_000)
   const list = r.ok ? read(r.out, "[") : undefined
   if (!Array.isArray(list)) return
   return list as Listed[]
@@ -126,17 +142,26 @@ export type ThreadMessage = {
   senderThreadId?: string
 }
 
+type ShownThread = {
+  status: string
+  link: string
+  branch?: string | null
+  worktreePath?: string | null
+  createdAt?: string
+  updatedAt: string
+  settled?: boolean
+  snoozed?: boolean
+  pinned?: boolean
+  waitingForInput?: boolean
+  blockedOnThreadWait?: boolean
+  pendingBackgroundTasks?: readonly unknown[] | number | null
+  runCount?: number
+  pendingRequestCount?: number
+  pendingRequests?: unknown[]
+}
+
 export type ThreadShown = {
-  thread: {
-    status: string
-    link: string
-    branch?: string | null
-    worktreePath?: string | null
-    updatedAt: string
-    runCount?: number
-    pendingRequestCount?: number
-    pendingRequests?: unknown[]
-  }
+  thread: ShownThread
   messages?: ThreadMessage[]
   error?: unknown
 }
@@ -145,6 +170,15 @@ async function show(s: Server, thread: string, messages = 0): Promise<ThreadShow
   const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", 25_000)
   const d = read(r.out) as ThreadShown | undefined
   return d?.thread ? d : r
+}
+
+export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
+
+/** Fresh details of one thread via `t3 thread show`. */
+export async function threadInfo(s: Server, thread: string): Promise<ThreadInfo> {
+  const d = await show(s, thread, 0)
+  if ("thread" in d) return { ok: true, thread: d.thread }
+  return { ok: false, gone: GONE.test(said(d)), why: short(d) }
 }
 
 export type FetchMessagesResult =
@@ -204,8 +238,10 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
   const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
     await ready(s, p)
-    const m = model(x.model)
-    const opt = optionFor(s.id, x.model)
+    // A rented machine has the same model under another name. The run keeps the name that everybody knows.
+    const there = s.rented ? onRented(x.model) ?? x.model : x.model
+    const m = model(there)
+    const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
     const optEnv = { OPT_ID: opt.id, OPT_VAL: level ?? "" }
     const made = (thread: string, link: string, branch = x.branch): Run => ({ server: s.id, thread, link, model: x.model, branch, started: Date.now() })
@@ -361,6 +397,21 @@ export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s
   }
 }
 
+/** Brings a settled thread back in T3 Code. */
+export async function unsettle(r: Pick<Run, "server" | "thread">): Promise<Settled> {
+  try {
+    const x = await cli(at(r), `"$T3" thread unsettle "$ID"`, { ID: r.thread }, "", 30_000)
+    if (x.ok) return { ok: true }
+    const why = short(x)
+    console.warn(`The thread ${r.thread} on ${r.server} was not unsettled:`, why)
+    return { ok: false, why }
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e)
+    console.warn("Not unsettled:", why)
+    return { ok: false, why }
+  }
+}
+
 const STOP = "Stop now. The work was stopped by its owner. Do not go on with it, start nothing new, push nothing, and answer with one short sentence."
 /** Timings for waiting on a stopped thread to settle; replaceable in trials. */
 export const stopTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
@@ -439,7 +490,7 @@ park() {
   t=$(mktemp -d)
   cp "$(git rev-parse --git-path index)" "$t/index" 2>/dev/null
   tree=$(GIT_INDEX_FILE="$t/index" git add -A && GIT_INDEX_FILE="$t/index" git write-tree)
-  rm -rf "$t"
+  rm -f "$t/index" "$t/index.lock"; rmdir "$t" 2>/dev/null || true
   [ -n "$tree" ] || { no "Git could not put its files together"; return; }
   c=$(git rev-parse HEAD)
   [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }

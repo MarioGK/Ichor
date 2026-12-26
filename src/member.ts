@@ -2,6 +2,7 @@
  *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
+import { formerly } from "./address.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -71,7 +72,8 @@ function projectOf(p: Project): Project {
   const { logo } = p
   return {
     ...deep(pick(p, "id", "name", "branch", "rule", "servers", "push", "live", "models", "allowed", "fallback", "archived")),
-    ...pick(p, "members", "reading", "was"),
+    ...pick(p, "members", "reading", "was", "places", "named"),
+    ...(p.names && { names: formerly(p.names) }),
     ...(p.memory && { memory: p.memory.map(m => deep(pick(m, "id", "text", "from", "at"))) }),
     ...(p.god && { god: agent(p.god) }), ...(p.memberGod && { memberGod: agent(p.memberGod) }),
     ...(p.fresh && { fresh: p.fresh.map(f => pick(f, "id", "at")) }),
@@ -83,15 +85,19 @@ function projectOf(p: Project): Project {
 }
 
 const helpOf = (h: Quest["help"]): Quest["help"] => h && {
-  ...deep(pick(h, "state", "n", "reasons", "total", "after", "afterId", "forIchor", "until", "then", "mustAsk", "question", "tried")),
+  ...deep(pick(h, "state", "n", "after", "afterId", "forIchor", "until")),
+  reasons: [],
+  total: 0,
   ...(h.case && { case: { ...pick(h.case, "what", "step", "n", "since", "fromHistory"), key: "", line: "" } }),
 }
 
 const questOf = (q: Quest): Quest => ({
-  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
+  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
     "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
     "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
   ...pick(q, "commit"),
+  // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
+  ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
   ...(q.help && { help: helpOf(q.help) }),
   ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
   ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),
@@ -111,14 +117,13 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
   for (const p of all("project")) if (gods.has(p.id)) { add(p.god); add(p.memberGod) }
   for (const q of all("quest")) if (gods.has(q.project)) { add(q.leader); add(q.judge) }
   for (const t of all("task")) if (gods.has(get("quest", t.quest)?.project ?? "")) { add(t.run); add(t.check) }
-  for (const r of all("routine")) if (gods.has(r.project)) add(r.run)
   return running(server).filter(r => !own.has(r)).length
 }
 
 /** A machine rented for another God never works for theirs, so it is not there for them. */
 export const seesServer = (s: Server, gods: ReadonlySet<string>) => !s.rented?.project || gods.has(s.rented.project)
 const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
-  id: s.id, ssh: null, on: s.on, other: otherWork(s.id, gods),
+  id: s.id, ssh: null, on: s.on, ...(s.only && { only: s.only }), other: otherWork(s.id, gods),
   ...(s.load && { load: { ...pick(s.load, "at", "online", "cores", "load1", "freeGb", "totalGb", "diskGb"), ...(s.load.error && { error: OTHER_AWAY }) } }),
   ...(s.rented && { rented: { instance: "", state: s.rented.state, made: s.rented.made } }),
 })
@@ -169,6 +174,23 @@ const citeOf = (c: Cite): Cite => ({
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 
+const isPrivateSuggest = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill"
+
+/** True for owner-only care cards (rule, skill) and any reply chain that quotes one. */
+export function ownerOnlyMessage(m: Message): boolean {
+  if (isPrivateSuggest(m)) return true
+  const visited = new Set<string>([m.id])
+  let ref = m.re?.message
+  while (ref && !visited.has(ref)) {
+    visited.add(ref)
+    const target = get("message", ref)
+    if (!target) break
+    if (isPrivateSuggest(target)) return true
+    ref = target.re?.message
+  }
+  return false
+}
+
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 const messageOf = (m: Message): Message => ({
   ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
@@ -208,15 +230,6 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const t = doc as Docs["tavern"]
       return s.gods.has(t.project) ? once(s, t, () => deep(pick(t, "id", "project", "quest", "from", "kind", "text", "at")) as Docs["tavern"]) : undefined
     }
-    case "routine": {
-      const r = doc as Docs["routine"]
-      if (!s.gods.has(r.project)) return
-      return once(s, r, () => ({ ...deep(pick(r, "id", "project", "kind", "state", "at", "ended", "changes", "why")), ...(r.run && { run: agent(r.run) }) }) as Docs["routine"])
-    }
-    case "habit": {
-      const h = doc as Docs["habit"]
-      return s.gods.has(h.project) ? once(s, h, () => deep(pick(h, "id", "project", "text", "by", "on", "tz", "when", "at", "last", "next", "skipped")) as Docs["habit"]) : undefined
-    }
     case "media": {
       const m = doc as Media
       return !!m.project && s.gods.has(m.project) ? once(s, m, () => pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros") as Media) : undefined
@@ -228,12 +241,13 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
     case "message": {
       const m = doc as Message
       // What two Gods say to each other is only for who belongs to both. What Ichor tells the God about a stuck quest never leaves the server.
-      if (!s.gods.has(m.project) || m.wake || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
+      // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
+      if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
       return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
     }
-    // Money, the God's folder and the models at their limit are the owner's.
-    case "settings": case "room": return
+    // Money, schedules, care runs, routines, the God's folder and the models at their limit are the owner's.
+    case "settings": case "room": case "schedule": case "routine": case "habit": return
     default: return undecided(kind)
   }
 }

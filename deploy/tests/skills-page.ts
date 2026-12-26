@@ -241,6 +241,7 @@ function makeServersFixture(now = NOW): State {
     server: servers,
     routine: [],
     habit: [],
+    schedule: [],
     settings: [{ id: "main", rent: { ...rentDefaults }, home: "git@example.invalid:owner/ichor-home.git" }],
   }
 }
@@ -618,6 +619,7 @@ try {
       media: [],
       routine: [],
       habit: [],
+      schedule: [],
     })};
     let SKILLS_VIEW = ${JSON.stringify(richSkills)};
     const JOINS = ${JSON.stringify(mockJoins)};
@@ -646,7 +648,7 @@ try {
             ? { id: "u-guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: Date.now() }
             : { id: "u-owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: Date.now() };
           const docs = isGuest
-            ? { project: [], server: [], user: [me], settings: [], quest: [], task: [], leader: [], tavern: [], room: [], message: [], media: [], routine: [], habit: [] }
+            ? { project: [], server: [], user: [me], settings: [], quest: [], task: [], leader: [], tavern: [], room: [], message: [], media: [], routine: [], habit: [], schedule: [] }
             : BASE_DOCS;
           const hello = {
             hello: "mock-v1",
@@ -935,7 +937,7 @@ try {
   await evalPage(`document.activeElement && document.activeElement.blur && document.activeElement.blur()`)
   await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
-  await waitFor(`location.hash === "" || location.hash === "#"`, "Escape leaves #skills")
+  await waitFor(`location.pathname === "/"`, "Escape leaves #skills")
 
   // 4c. Servers page: 6 combinations + interactive add-server one-line flow + clipboard fallback + auto-joined + revoke + Who joined.
   await evalPage(`location.hash = "#servers"`)

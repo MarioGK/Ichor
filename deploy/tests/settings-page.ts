@@ -36,7 +36,7 @@ const everything = () => withPage({}, async page => {
   await size(page, 1440)
   await enter(page, ichor.url, "owner", "settings/rent")
   await open(page, "settings/rent")
-  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, most: 3, disk_gb: 16, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
+  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, disk_gb: 16, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
   await click(page, "size", "4 processors, 16 GB"); await until("the size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
   await click(page, "type", "Fast"); await until("the kind", () => main().rent.type === "performance"); await click(page, "size", "8 processors, 64 GB"); await until("the biggest", () => main().rent.memory_gb === 64)
   // Two quick choices about one machine: the second builds on the first, although Ichor has not answered yet.
@@ -44,7 +44,6 @@ const everything = () => withPage({}, async page => {
   await until("both quick choices", () => { const r = main().rent; seenRent = JSON.stringify(r); return r.type === "vm" && r.cpu === 8 && r.memory_gb === 32 })
   await click(page, "type", "Shared"); await until("a size that the other kind has", () => { const r = main().rent; if (r.type === "default" && r.cpu === 2) return true; seenRent = JSON.stringify(r); return false })
   await write(page, "all_day_usd", "5"); await until("all together", () => main().rent.all_day_usd === 5)
-  await click(page, "most", "more"); await until("one more", () => main().rent.most === 4)
   await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$5.00 a day and $40.00 a month")`, { label: "what renting may cost" })
   need(main().rent.on === false, "Renting is on before one has said yes.")
   await click(page, "on", "Yes"); await until("renting", () => main().rent.on === true)
@@ -61,7 +60,8 @@ const everything = () => withPage({}, async page => {
   await page.eval(`document.querySelector(".write textarea").focus()`); await page.keys("Two"); await page.press("Enter"); await page.keys("lines")
   need(await page.eval(`document.querySelector(".write textarea").value`) === "Two\nlines", "Enter still sends.")
   await page.press("Enter", { ctrl: true }); await page.waitFor(`document.querySelector(".write textarea").value === ""`, { label: "Ctrl and Enter sends" }); passed++
-  await page.goto(ichor.url + "/?again"); await page.waitFor(`location.hash === "#w/harbor/chat"`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
+  // Harbor gets another name meanwhile, and so another address.
+  await page.goto(ichor.url + "/?again"); await page.waitFor(`/^\\/[a-z-]+\\/chat$/.test(location.pathname)`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
   await open(page, "settings/you"); await click(page, "enter", "Sends"); await saved(page, "enter")
   await open(page, "settings/about"); await page.waitFor(`${row("keys")}?.innerText.includes("Missing")`, { label: "which keys are there" })
   need(await page.eval(`${row("version")}.innerText.includes("Ichor learned to fly")`), "What is new does not show.")
@@ -72,9 +72,9 @@ const everything = () => withPage({}, async page => {
   // The search leads to one setting, marks it, and Escape in a "?" closes only that.
   await page.eval(`(() => { const e = document.querySelector(".st-search input"); e.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, "loud"); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   await page.waitFor(`document.querySelector(".st-hits")?.innerText.includes("Loudness")`, { label: "a hit" }); await page.press("Enter")
-  await page.waitFor(`location.hash === "#settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
+  await page.waitFor(`location.pathname === "/settings/look/volume" && ${row("volume")}?.dataset.marked === "" && ${row("volume")}.contains(document.activeElement)`, { label: "the setting that was looked for" }); passed++
   await page.eval(`${row("strength")}.querySelector(".gk-tip-btn").focus()`); await page.waitFor(`document.querySelector(".gk-tip-pop")?.innerText.includes("Usual: Strong")`, { label: "the ?" }); await page.press("Escape")
-  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.hash.startsWith("#settings/look")`), "Escape in a ? leaves the page.")
+  await page.waitFor(`!document.querySelector(".gk-tip-pop")`, { label: "the ? closed" }); need(await page.eval(`location.pathname.startsWith("/settings/look")`), "Escape in a ? leaves the page.")
   await page.reload(); await page.waitFor(`${row("strength")}?.querySelector("input[value=calm]").checked`, { label: "the same after loading again", timeout: 30_000 }); passed++
 })
 
@@ -116,7 +116,10 @@ const together = () => withPage({}, one => withPage({}, async two => {
   // Both at the same moment: both end with the same value, and it is the one that Ichor has.
   await Promise.all([write(one, "name", "From the owner"), write(two, "name", "From Mika")])
   await until("one of the two", () => /^From/.test(P("harbor").name)); await Bun.sleep(600)
-  const [a, b, c] = [await value(one), await value(two), P("harbor").name]
+  // A busy server tells it later: what counts is that all three end the same, and stay so.
+  const names = async () => [await value(one), await value(two), P("harbor").name]
+  let [a, b, c] = await names()
+  for (const end = Date.now() + 15_000; (a !== c || b !== c) && Date.now() < end; [a, b, c] = await names()) await Bun.sleep(200)
   need(a === c && b === c, `They see different names: ${a}, ${b}, and Ichor has ${c}.`)
   // Two different ones of one list at the same moment: both stay.
   await Promise.all([open(one, "w/harbor/setup/models"), open(two, "w/harbor/setup/models")])

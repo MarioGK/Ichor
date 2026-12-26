@@ -24,6 +24,7 @@ import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } 
 import { oldLink, resolveNoteRoute, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
 import { device, godAt } from "./device.ts"
+import { where } from "./where.ts"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace.
@@ -39,8 +40,10 @@ const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage
 const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "div")
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
+const QuotaPage = later(async () => (await import("./game/quota.tsx")).Quota, "div")
 const SkillsPage = later(async () => (await import("./skills.tsx")).SkillsPage, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
+const SchedulesPage = later(async () => (await import("./schedules.tsx")).SchedulesPage, "div")
 const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
 
@@ -150,9 +153,11 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
     />,
   "workspace-setup": ({ route, project }) => <main><SettingsPage place="god" p={project!} tab={route.quest} target={route.target} /></main>,
   servers: () => <main><Servers /></main>,
+  quota: () => <main><QuotaPage /></main>,
   skills: () => <main><SkillsPage /></main>,
   folder: ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
   "folder-file": ({ route }) => <main><FolderPage key={route.id} path={route.id} /></main>,
+  schedules: () => <main><SchedulesPage /></main>,
   settings: ({ route }) => <main><SettingsPage place="ichor" tab={route.id} target={route.target} /></main>,
   "settings-effects": () => <main><EffectsPage /></main>,
 }
@@ -217,18 +222,17 @@ function App() {
   useNotify({ live, route, page, view, project, asks })
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {
-    const to = live.seen ? oldLink(location.hash, live.project) : undefined
-    if (to) location.replace(`#${to}`)
+    const to = live.seen ? oldLink(where(), live.project) : undefined
+    if (to) go(to, true)
   }, [live.seen, live.project, route])
   useEffect(() => {
     if (!historyNoteDest) return
-    const want = `#${historyNoteDest}`
-    if (location.hash !== want) location.replace(want)
+    go(historyNoteDest, true)
   }, [historyNoteDest])
   useEffect(() => {
     if (!live.seen || !isOwner(live.me)) return
     if (route.at === "settings" && route.id === "add") {
-      location.replace("#settings")
+      go("settings", true)
       openAdd()
     }
   }, [live.seen, guest, route.at, route.id])
@@ -265,7 +269,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage, QuotaPage]) }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
 
@@ -451,10 +455,10 @@ function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: 
 }
 
 // Who wants to begin in the chat comes to the one they were in last.
-if (!location.hash && device().start === "chat") {
+if (!where() && device().start === "chat") {
   let last = ""
   try { last = localStorage.getItem("last") ?? "" } catch {}
-  if (/^w\/[\w.-]+$/.test(last)) location.replace(`#${last}/chat`)
+  if (/^w\/[\w.-]+$/.test(last)) go(`${last}/chat`, true)
 }
 
 function WaitingVoice({ speech, ...props }: { route: Route; project?: Project; view: string; speech: boolean }) {

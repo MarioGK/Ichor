@@ -569,7 +569,8 @@ function DiffFileInner({
       for (let i = 0; i < nums.length; i++) {
         const el = nums[i]!
         const want = el === preferred ? 0 : -1
-        if (el.tabIndex !== want) el.tabIndex = want
+        // Without the attribute it cannot take the focus at all, although the property says -1 already.
+        if (el.getAttribute("tabindex") !== String(want)) el.tabIndex = want
       }
     }
 

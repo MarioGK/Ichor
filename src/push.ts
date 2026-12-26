@@ -1,4 +1,5 @@
 /** Web Push devices, v2 preferences, quiet hours, visibility, need scheduling, settled-elsewhere close and quick answers. Everything stays in auth.db. */
+import { formerly, spoken } from "./address.ts"
 import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
 import { plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
@@ -6,7 +7,7 @@ import { wish } from "./god.ts"
 import { openNeeds, type Need, type NeedKind } from "./needs.ts"
 import { act } from "./quests.ts"
 import { belongs, godsOf } from "./access.ts"
-import { seen } from "./member.ts"
+import { inside, seen } from "./member.ts"
 import { can } from "./rights.ts"
 import { names, partOf, view } from "./shared.ts"
 import { say } from "./status.ts"
@@ -799,6 +800,15 @@ export function setPrefs(me: Me, endpoint: string, patch: Record<string, unknown
   return prefs
 }
 
+/** The address of a notification in words, with the names that this person sees. */
+function inWords<T extends object>(me: Me, x: T): T {
+  if (!("url" in x) || typeof x.url !== "string") return x
+  const url = x.url, quests = all("quest").filter(q => url.includes(q.id))
+  if (me.owner) return { ...x, url: spoken(url, all("project"), quests) }
+  // A title may name what this person does not see.
+  return { ...x, url: spoken(url, godsOf(me).filter(p => !p.archived).map(p => ({ ...p, names: formerly(p.names) })), quests.map(q => ({ ...q, title: inside(me, q.title) }))) }
+}
+
 export async function sendTest(me: Me, endpoint: string, sender: typeof send = send): Promise<{ ok: true } | { ok: false; status: number; wrong: string; gone?: true }> {
   if (!endpoint || endpoint.length > 2_000) throw new Error("Notifications are not turned on for this device.")
   const id = sha(endpoint), d = qDevice.get(id)
@@ -819,7 +829,7 @@ export async function sendTest(me: Me, endpoint: string, sender: typeof send = s
   const subject = https ? origin : "mailto:ichor@example.com"
   const status = await sender(
     { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
-    JSON.stringify(payload),
+    JSON.stringify(inWords(me, payload)),
     { keys, subject, tag: payload.tag, urgency: "high" },
   )
   if (status >= 200 && status < 300) return { ok: true }
@@ -1126,7 +1136,7 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
           const { payload, urgency, toldKeys, remindedKeys, liveIds } = decision.send
           const status = await sender(
             { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
-            JSON.stringify(payload),
+            JSON.stringify(inWords(me, payload)),
             { keys, subject, tag: payload.tag, urgency },
           )
           if (status >= 200 && status < 300) {
@@ -1203,7 +1213,7 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
       if (!built) { dropExact(row); continue }
       const status = await sender(
         { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
-        JSON.stringify(built.payload),
+        JSON.stringify(inWords(me, built.payload)),
         { keys, subject, tag: built.payload.tag, urgency: built.urgency },
       )
       if (status >= 200 && status < 300) {
@@ -1377,7 +1387,7 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
     if (!endpoint || !key || !actStr) return wrong(400, "Missing endpoint, key or action.")
     const d = qDevice.get(sha(endpoint))
     if (!d || d.user !== me.id) return wrong(403, "Notifications are not turned on for this device.")
-    return Response.json(answer(me, { endpoint, key, action: actStr }))
+    return Response.json(inWords(me, answer(me, { endpoint, key, action: actStr })))
   }
   return wrong(404, "Nothing here.")
 }

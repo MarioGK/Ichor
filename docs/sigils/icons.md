@@ -144,7 +144,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `keyboard`, `ha
 | `rent-cloud` | Cloud rent pool | Rented machines section (`servers.tsx`) | Local server (`server`) |
 | `sleep` | Sleep servers | `Stop and sleep all` rented machines | Dark theme (`theme-dark`), pause (`pause`) |
 | `cost` | Spend readout | Dollar spend or daily limit | Trophy (`trophy`) |
-| `gauge` | Quota / usage dial | Open Quota dialog & account limit meter | Clock / ETA (`clock`), speed relic |
+| `gauge` | Quota / usage dial | Quota | Clock / ETA (`clock`), speed relic |
 | `branch` | Git branch | Folded technical branch detail | Map veins (`map`) |
 | `commit` | Git commit | Individual commit proof link | Quest step (`next`) |
 | `diff` | Code changes | Changed lines/files stat | Add (`plus`) |
@@ -153,7 +153,7 @@ Dropped unneeded icons (`camera`, `markdown`, `drag`, `zoom-in`, `keyboard`, `ha
 | `repo` | Git repository | Add repository URL field | Generic file (`file`) |
 | `store` | Data store | Store health/connection notice | Server rack (`server`) |
 | `offline` | Disconnected | No network / offline outbox | Locked auth (`lock`), stopped (`stop`) |
-| `refresh` | Reload / refresh | Reload when new Ichor build is ready, or refresh Quota readings (`quota.tsx`) | Retry quest (`retry`) |
+| `refresh` | Reload / refresh | Reload when new Ichor build is ready | Retry quest (`retry`) |
 | `theme-dark` | Obsidian theme | Switch to dark mode | Sleep machines (`sleep`) |
 | `theme-light` | Paper theme | Switch to light mode | Live quest (`live`) |
 | `effects` | FX strength | `None / Calm / Strong / Wild` selector | Improve (`improve`), live (`live`) |

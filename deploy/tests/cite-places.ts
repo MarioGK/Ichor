@@ -33,8 +33,7 @@ import {
   need,
   parseShotsDir,
   replaceSeedDoc,
-  selectSubstring,
-} from "../cite-helpers.ts"
+  selectSubstring, still, seen } from "../cite-helpers.ts"
 import { leaders, NOW, project as sampleProject } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type BrowserPage, type SeedDoc } from "../page.ts"
 
@@ -270,6 +269,8 @@ async function clickVisible(page: BrowserPage, selector: string, label: string) 
     const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.getClientRects().length > 0);
     if (!el) return false;
     el.scrollIntoView({ block: "center" });
+    // A real tap also puts the cursor into a field, el.click() alone does not.
+    if (el.matches("input, textarea")) el.focus();
     el.click();
     return true;
   })()`)
@@ -297,9 +298,12 @@ async function runPool(tasks: readonly (() => Promise<void>)[], concurrency: num
 }
 
 async function fetchStoredMessage(url: string, key: string, msgId: string): Promise<Message> {
-  const res = await fetch(`${url}/api/message/${encodeURIComponent(msgId)}`, {
+  // The page shows a message at once, a moment before the server has it.
+  const ask = () => fetch(`${url}/api/message/${encodeURIComponent(msgId)}`, {
     headers: { authorization: `Bearer ${key}` },
   })
+  let res = await ask()
+  for (let n = 0; res.status === 404 && n < 50; n++) { await Bun.sleep(100); res = await ask() }
   need(res.ok, `GET /api/message/${msgId} failed: ${res.status}`)
   return (await res.json()) as Message
 }
@@ -389,7 +393,7 @@ try {
           id: "pf-1",
           what: { run: "bun deploy/tests/cite-places.ts" },
           state: "ok",
-          now: { key: "k1", commit: "1234567890ab", tree: "t1", code: 0, ms: 1200, at: ago(4), server: "north", last: "ok", out: "proof-out-1" },
+          now: { key: "k1", commit: "1234567890ab", tree: "t1", code: 0, ms: 1200, at: ago(4), server: "north", last: "ok", out: "proofout1" },
         }],
         events: [
           { at: ago(45), what: "posted" },
@@ -415,8 +419,9 @@ try {
           ...baseDocs(),
           { kind: "quest", doc: qMain },
           { kind: "quest", doc: qDone },
+          { kind: "media", doc: { id: "proofout1", name: "proof.txt", type: "text/plain", size: 53, by: "ichor", at: Date.now() } },
         ],
-        media: [{ id: "proof-out-1", bytes: new TextEncoder().encode("PASS cite-places-proof-output-7741\nAll assertions ok.\n") }],
+        media: [{ id: "proofout1", bytes: new TextEncoder().encode("PASS cite-places-proof-output-7741\nAll assertions ok.\n") }],
       })
       const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
       try {
@@ -472,7 +477,13 @@ try {
         await page.key("Escape")
 
         // 1c. Keyboard Q on Proof output in src/web/proof.tsx -> count becomes 3!
-        await clickVisible(page, '[data-target="proof"] .proof-summary', "open proof row")
+        // A row can open by itself while the page settles, and a click would close it again. So it is only clicked while it is closed.
+        await page.waitFor(`(() => {
+          const row = [...document.querySelectorAll('[data-target="proof"] .proof-summary')].find(e => e.getClientRects().length > 0)?.closest("details");
+          if (!row) return false;
+          if (!row.open) { row.scrollIntoView({ block: "center" }); row.querySelector(".proof-summary").click(); return false; }
+          return true;
+        })()`, "s1 proof row open")
         await page.waitFor(`[...document.querySelectorAll('[data-target="proof"] pre.proof-out')].some(e => e.getClientRects().length > 0 && e.textContent.includes("cite-places-proof-output-7741"))`, "s1 proof output loaded")
         await selectSubstring(page, '[data-target="proof"] pre.proof-out', "cite-places-proof-output-7741")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s1 float on proof output")
@@ -481,7 +492,7 @@ try {
 
         // 1d. Click Write to the God -> goes to chat with focus straight in .say textarea!
         await clickVisible(page, ".cite-away-go", "Write to the God")
-        await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 3 && document.activeElement === document.querySelector(".say textarea")`, "s1 navigated to chat with 3 chips and focus in textarea")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 3 && document.activeElement === document.querySelector(".say textarea")`, "s1 navigated to chat with 3 chips and focus in textarea")
         need(await page.eval<boolean>(`Boolean(document.querySelector(".cite-chip .cite-cut-tag"))`), "s1 long goal chip shows cut tag in composer")
         if (shotsDir) {
           await page.screenshot(join(shotsDir, "cite-places-chips-desktop-dark.png"))
@@ -510,8 +521,8 @@ try {
           const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
           msg.querySelectorAll(".cite-card-main")[0].click();
         })()`)
-        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-1") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 plan risk jumped and lit up")
-        const litPlan = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
+        await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 plan risk jumped and lit up")
+        const litPlan = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litPlan.includes("wrap long command lines"), `s1 lit plan text mismatch: ${litPlan}`)
 
         if (shotsDir) {
@@ -524,27 +535,27 @@ try {
         }
 
         await page.eval(`history.back()`)
-        await page.waitFor(`location.hash === "#w/lantern/chat"`, "s1 Back returned to chat")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s1 Back returned to chat")
 
-        // Way back to Proof output -> opens Proof row, loads /media/proof-out-1, lights up exact output!
+        // Way back to Proof output -> opens Proof row, loads /media/proofout1, lights up exact output!
         await page.eval(`(() => {
           const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
           msg.querySelectorAll(".cite-card-main")[2].click();
         })()`)
-        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-1") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 proof output jumped and lit up")
-        const litProof = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
+        await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 proof output jumped and lit up")
+        const litProof = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litProof.includes("cite-places-proof-output-7741"), `s1 lit proof mismatch: ${litProof}`)
         await page.eval(`history.back()`)
-        await page.waitFor(`location.hash === "#w/lantern/chat"`, "s1 Back returned from proof")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s1 Back returned from proof")
 
         // Way back to Goal (long, cut, behind Show all) -> expands Show all and lights up!
         await page.eval(`(() => {
           const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Fix these three quest page items."));
           msg.querySelectorAll(".cite-card-main")[1].click();
         })()`)
-        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-1") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 long goal expanded Show all and lit up")
+        await page.waitFor(`location.pathname.startsWith("/lantern/7-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 long goal expanded Show all and lit up")
         await page.eval(`history.back()`)
-        await page.waitFor(`location.hash === "#w/lantern/chat"`, "s1 Back returned from goal")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s1 Back returned from goal")
 
         // 1f. Place changed/taken away: overwrite qMain.goal on server, restart, tap goal cite -> goes to quest page & shows gone/changed banner!
         await ichor.stop()
@@ -592,7 +603,7 @@ try {
         await clickVisible(page, ".cite-away-note", "tap comment input on phone")
         await page.type("Check iPhone safe area.")
         await clickVisible(page, ".cite-away-go", "tap Write to the God on phone")
-        await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 1`, "s1 phone Write to the God reached chat")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 1`, "s1 phone Write to the God reached chat")
         if (shotsDir) {
           await page.screenshot(join(shotsDir, "cite-places-chips-phone-dark.png"))
         }
@@ -605,7 +616,7 @@ try {
           const c = cards.find(el => el.textContent.includes("bottom bar on phone."));
           c.querySelector(".cite-card-main").click();
         })()`)
-        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-page-done") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 phone lit where to look")
+        await page.waitFor(`location.pathname.startsWith("/lantern/8-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s1 phone lit where to look")
         if (shotsDir) {
           await page.screenshot(join(shotsDir, "cite-places-lit-phone-dark.png"))
           await page.setViewport({ width: 390, height: 844, mobile: true, theme: "light" })
@@ -693,7 +704,7 @@ try {
 
         // Send all 4 and verify server stored exact parts & round labels
         await clickVisible(page, ".cite-away-go", "s2 Write to the God")
-        await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 4`, "s2 4 chips in chat")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 4`, "s2 4 chips in chat")
         await page.type("Review all four Angel findings.")
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review all four Angel findings."))`, "s2 sent")
@@ -716,11 +727,11 @@ try {
           const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Review all four Angel findings."));
           msg.querySelectorAll(".cite-card-main")[2].click();
         })()`)
-        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-fight-1") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s2 healed finding lit up")
-        const litHealed = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
+        await page.waitFor(`location.pathname.startsWith("/lantern/12-") && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s2 healed finding lit up")
+        const litHealed = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litHealed.includes("obsidian-healed-101"), `s2 lit healed mismatch: ${litHealed}`)
         await page.eval(`history.back()`)
-        await page.waitFor(`location.hash === "#w/lantern/chat"`, "s2 Back from healed finding")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s2 Back from healed finding")
 
         // Way back: Round 1 opens Round 1 face panel & lights up!
         await page.eval(`(() => {
@@ -729,7 +740,7 @@ try {
         })()`)
         await page.waitFor(`Boolean(document.querySelector(".jf-round-detail")) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s2 round 1 opened and lit up")
         await page.eval(`history.back()`)
-        await page.waitFor(`location.hash === "#w/lantern/chat"`, "s2 Back from round 1")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s2 Back from round 1")
 
         // 2e. Finding removed -> goes to quest page & shows gone/changed banner with kept passage!
         await ichor.stop()
@@ -851,7 +862,7 @@ try {
 
         // Send and verify stored cites have exact task id & passages
         await clickVisible(page, ".cite-away-go", "s3 Write to the God")
-        await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 3`, "s3 3 task chips in chat")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 3`, "s3 3 task chips in chat")
         await page.type("Check task 3 details.")
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Check task 3 details."))`, "s3 sent")
@@ -870,10 +881,10 @@ try {
         await page.waitFor(`document.querySelector(${JSON.stringify(taskCard)})`, "s3 task cite ready")
         await clickVisible(page, taskCard, "s3 open task brief")
         await page.waitFor(`Boolean(document.querySelector('[data-task-detail="q-task-3"]')) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "s3 task 3 opened and lit up")
-        const litTask = await page.eval<string>(`[...CSS.highlights.get("ichor-cite")].map(r => r.toString()).join(" ")`)
+        const litTask = await seen(page, `[...(CSS.highlights?.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
         need(litTask.includes("copper-brief-701"), `s3 lit task mismatch: ${litTask}`)
         await page.eval(`history.back()`)
-        await page.waitFor(`location.hash === "#w/lantern/chat"`, "s3 Back returned to chat")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".gchat-item-msg .cite-card-main").length > 0`, "s3 Back returned to chat")
 
         // 3d. Delete task 3 from server -> tapping task cite lands on quest page (nearest surviving place) & shows gone banner!
         await ichor.stop()
@@ -882,7 +893,7 @@ try {
         await page.reload()
         await page.waitFor(`document.querySelector(${JSON.stringify(taskCard)})`, "s3 reloaded after deleting task 3", 20_000)
         await clickVisible(page, taskCard, "s3 open deleted task brief")
-        await page.waitFor(`location.hash.startsWith("#w/lantern/quest/q-tasks-1") && document.querySelector(".cite-gone-banner-line")?.textContent?.trim() === ${JSON.stringify(GONE_OR_CHANGED_LINE)}`, "s3 deleted task showed gone banner on quest page")
+        await page.waitFor(`location.pathname.startsWith("/lantern/19-") && document.querySelector(".cite-gone-banner-line")?.textContent?.trim() === ${JSON.stringify(GONE_OR_CHANGED_LINE)}`, "s3 deleted task showed gone banner on quest page")
         need((await page.eval<string>(`document.querySelector(".cite-gone-banner-text")?.textContent || ""`)).includes("copper-brief-701"), "s3 gone banner kept task passage")
 
         // 3e. Phone 390px touch on task summary/reasons (re-seed task 3 first)
@@ -1009,7 +1020,7 @@ try {
         await ownerPage.key("Enter")
 
         await clickVisible(ownerPage, ".cite-away-go", "s4 Write to the God")
-        await ownerPage.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 2`, "s4 both cross-page chips in chat")
+        await ownerPage.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 2`, "s4 both cross-page chips in chat")
         await ownerPage.type("Combine both quest pages.")
         await ownerPage.key("Enter")
         await ownerPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Combine both quest pages."))`, "s4 cross-page message sent")
@@ -1052,7 +1063,7 @@ try {
         await guestPage.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "3"`, "s4 hall away bar count 3")
 
         await clickVisible(guestPage, ".cite-away-go", "s4 Write to the God")
-        await guestPage.waitFor(`location.hash === "#w/hall/chat" && document.querySelectorAll(".cite-chip").length === 3 && document.activeElement === document.querySelector(".say textarea")`, "s4 Write to the God reached hall chat with focus")
+        await guestPage.waitFor(`location.pathname === "/design-hall/chat" && document.querySelectorAll(".cite-chip").length === 3 && document.activeElement === document.querySelector(".say textarea")`, "s4 Write to the God reached hall chat with focus")
         await guestPage.type("Sharing hall quest cites.")
         await guestPage.key("Enter")
         await ownerPage.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Sharing hall quest cites.") && m.querySelectorAll(".cite-card").length === 3)`, "s4 owner saw member hall quest cites live")
@@ -1210,7 +1221,7 @@ try {
 
         // Send all 4 cites to the God
         await clickVisible(page, ".cite-away-go", "s5 Write to the God")
-        await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 4`, "s5 4 chips in chat")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 4`, "s5 4 chips in chat")
         await page.type("Review these agent and God turn passages.")
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review these agent and God turn passages."))`, "s5 sent message")
@@ -1236,7 +1247,7 @@ try {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
           item.querySelectorAll(".cite-card-main")[2].click();
         })()`)
-        await page.waitFor(`location.hash === "#w/lantern/quest/q-ag-1/agent/thr-ag-1"`, "s5 jumped to agent page")
+        await page.waitFor(`location.pathname.startsWith("/lantern/31-") && location.pathname.endsWith("/agent/thr-ag-1")`, "s5 jumped to agent page")
         await page.waitFor(`document.body.innerText.includes("TAIL_PART_MARKER_912_IN_PART_TWO") && (Boolean(document.querySelector('[data-cite-lit], [data-flash]')) || Boolean(window.CSS?.highlights?.get("ichor-cite")?.size))`, "s5 auto-loaded part 2 and lit passage", 10_000)
 
         // 5d. Way back to God's turn: lights up passage
@@ -1246,7 +1257,7 @@ try {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
           item.querySelectorAll(".cite-card-main")[3].click();
         })()`)
-        await page.waitFor(`location.hash === ${JSON.stringify(`#w/lantern/god/${godTurnAt}`)}`, "s5 jumped to god turn")
+        await page.waitFor(`location.pathname === ${JSON.stringify(`/lantern/god/${godTurnAt}`)}`, "s5 jumped to god turn")
         await page.waitFor(`Boolean(document.querySelector('[data-cite-lit], [data-flash]')) || Boolean(window.CSS?.highlights?.get("ichor-cite")?.size)`, "s5 god turn passage lit")
 
         // 5e. Phone (390px touch) on agent page & God's turn
@@ -1386,7 +1397,7 @@ try {
       })()`, "s6 diff shadow lines rendered", 25_000)
 
       const dragInShadow = async (startSub: string, endSub: string, startCol?: string, endCol?: string) => {
-        const pts = await page.eval<{ sx: number; sy: number; ex: number; ey: number } | null>(`(() => {
+        const measure = () => page.eval<{ sx: number; sy: number; ex: number; ey: number } | null>(`(() => {
           const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
           const sr = part?.querySelector("diffs-container")?.shadowRoot;
           if (!sr) return null;
@@ -1428,6 +1439,7 @@ try {
             ey: Math.round(b.top + b.height / 2),
           };
         })()`)
+        const pts = await still(measure)
         need(pts, `Could not locate shadow text "${startSub}".."${endSub}"`)
         await Bun.sleep(40)
         await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.sx, y: pts.sy })
@@ -1445,7 +1457,7 @@ try {
         // 6a. Single-line mouse selection inside shadow root (split mode additions column)
         await dragInShadow("BETA_NEW_4", "BETA_NEW_4", "[data-additions]", "[data-additions]")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "s6 float on single shadow line")
-        const draggedShadow0 = await page.eval<string>(`(() => {
+        const draggedShadow0 = await seen(page, `(() => {
           const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
           const sr = part?.querySelector("diffs-container")?.shadowRoot;
           if (!sr) return "";
@@ -1460,7 +1472,7 @@ try {
             }
           }
           return sr.getSelection?.()?.toString().trim() || "";
-        })()`)
+        })()`, "s6 words of the drag")
         need(draggedShadow0.includes("NEW_4") && !draggedShadow0.includes("\n"), `s6 dragged shadow single-line text unexpected: ${JSON.stringify(draggedShadow0)}`)
         await clickVisible(page, ".cite-float", "s6 cite single shadow line")
         await page.waitFor(`document.querySelector(".cite-away-count")?.textContent?.trim() === "1"`, "s6 away bar count 1")
@@ -1536,7 +1548,7 @@ try {
         // Go to chat and send all cited diff passages
         await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
         await clickVisible(page, ".cite-away-go", "s6 Write to the God")
-        await page.waitFor(`location.hash === "#w/lantern/chat" && document.querySelectorAll(".cite-chip").length === 5`, "s6 5 diff chips in chat")
+        await page.waitFor(`location.pathname === "/lantern/chat" && document.querySelectorAll(".cite-chip").length === 5`, "s6 5 diff chips in chat")
         await page.type("Review these changed lines.")
         await page.key("Enter")
         await page.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Review these changed lines."))`, "s6 diff message sent")
@@ -1586,7 +1598,7 @@ try {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]');
           item.querySelectorAll(".cite-card-main")[2].click();
         })()`)
-        await page.waitFor(`location.hash.includes("/quest/q-chg-1/changes/quest/src/calc.ts")`, "s6 jumped to changes file")
+        await page.waitFor(`location.pathname.startsWith("/lantern/37-") && location.pathname.includes("/changes/quest/src/calc.ts")`, "s6 jumped to changes file")
         await page.waitFor(`(() => {
           const litPart = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-lit="true"]');
           const sr = litPart?.querySelector("diffs-container")?.shadowRoot;

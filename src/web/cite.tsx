@@ -1,5 +1,6 @@
 /** Cited passages: sources (`data-cite`), page-wide selection listener, chips with comments, sent cite cards, and `openCite`.
  *  Kept free of chat internals so other pages (quest pages, findings, tasks, changes) reuse the same parts directly. */
+import { where } from "./where.ts"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { cut, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
 import { snippet } from "../reply.ts"
@@ -1274,7 +1275,7 @@ export function CiteLayer() {
       clearShadowSelections()
       // Clear the away bar if navigation enters a different workspace.
       if (awayBarState) {
-        const raw = (location.hash || "").replace(/^#/, "")
+        const raw = where()
         const [at, id] = raw.split("/")
         const routeChat = at === "w" && id ? id : undefined
         if (!routeChat || routeChat !== awayBarState.chat) {

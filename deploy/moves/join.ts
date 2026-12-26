@@ -4,7 +4,7 @@
  * It ends like `git merge`: 0 joined and committed, 1 clashes stand in the files (git merge --abort takes it back), 2 nothing was done.
  * With --look A B it changes nothing and says what would clash.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { settleHead } from "./heads.ts"
@@ -46,18 +46,28 @@ const WHO = { GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT
 
 const doneIn = (commit: string) => git(["ls-tree", "--name-only", commit, "deploy/moves/"]).out.split("\n").map(f => /^deploy\/moves\/([\w-]+)\.done$/.exec(f)?.[1]).filter(n => n !== undefined).sort()
 
+let keep: string | undefined
+function keepAt(): string | undefined {
+  const root = join(process.env.HOME ?? "", "ichor", "bin")
+  if (keep || !process.env.HOME || !existsSync(root)) return keep
+  const sum = new Bun.CryptoHasher("sha256")
+  for (const f of readdirSync(import.meta.dir).filter(f => f.endsWith(".ts")).sort()) sum.update(`${f}\0`).update(readFileSync(join(import.meta.dir, f)))
+  mkdirSync(keep = join(root, "shaped", sum.digest("hex").slice(0, 16)), { recursive: true })
+  return keep
+}
+
 /** The same version in the new shape, as a commit that only this join sees. */
 export async function reshape(commit: string, moves: { name: string; move: Move }[]): Promise<string> {
-  // Beside the script lies what it gave before, when somebody keeps it (src/shapes.ts). Another script lies in another folder.
-  const kept = join(import.meta.dir, "../../seen"), at = join(kept, `${commit}-${moves.map(m => m.name).join("+")}`)
-  if (existsSync(at)) { const was = readFileSync(at, "utf8").trim(); if (was && !git(["cat-file", "-e", was], { ok: [0, 1, 128] }).code) return was }
+  // What it gave before is kept for all who join on this server: the same version is asked for again and again. Other scripts, another folder.
+  const kept = keepAt(), at = kept && join(kept, `${commit}-${moves.map(m => m.name).join("+")}`)
+  if (at && existsSync(at)) { const was = readFileSync(at, "utf8").trim(); if (was && !git(["cat-file", "-e", was], { ok: [0, 1, 128] }).code) return was }
   const ts = await typescript(), now = new Map<string, string>()
   for (const { name, move } of moves) {
     for (const [path, text] of apply(ts, move, p => now.get(p) ?? texts([`${commit}:${p}`]).get(`${commit}:${p}`), false)) now.set(path, text)
     now.set(doneFile(name), "")
   }
   const made = line(["commit-tree", withFiles(commit, now), "-m", "The same in the new shape"], { env: WHO })
-  if (existsSync(kept)) writeFileSync(at, made)
+  if (at) { writeFileSync(`${at}.${process.pid}`, made); renameSync(`${at}.${process.pid}`, at) }
   return made
 }
 
@@ -87,10 +97,11 @@ export async function look(ours: string, theirs: string, load: (name: string) =>
       if (!known.has(c)) known.set(c, open.length ? await reshape(c, await Promise.all(open.map(async name => ({ name, move: await load(name) })))) : c)
       return known.get(c)!
     }
-    split = (await Promise.all(names.map(load))).flatMap(m => [m.from, ...Object.keys(m.to)])
     from = await origin(ours, theirs, shaped)
     if (!from) throw new Error("These two have nothing in common.")
     sides = [await shaped(ours), await shaped(theirs)]
+    // Where main puts things now, and where the old side's things went.
+    for (const [c, now] of known) if (c !== now) split.push(...git(["diff", "--name-only", c, now]).out.split("\n").filter(Boolean))
   }
   const r = git(["merge-tree", "--write-tree", "--no-messages", ...(from ? [`--merge-base=${from}`] : []), sides[0]!, sides[1]!], { ok: [0, 1] })
   const [tree, ...rest] = r.out.trim().split("\n"), stages = rest.filter(Boolean)

@@ -1,7 +1,8 @@
 /**
  * Pure quest history: turns quests, tasks and their events into times, retry causes, runs,
- * comparisons and plain-text summaries. Imports only types and hide(), so it runs on the server and in the browser.
+ * comparisons and plain-text summaries. Imports only types, overAt() and hide(), so it runs on the server and in the browser.
  */
+import { overAt } from "./clock.ts"
 import { hide } from "./secret.ts"
 import type { FailCause, Happened, MergeFrom, Quest, QuestState, Run, Task, WaitCause } from "./types.ts"
 
@@ -79,7 +80,14 @@ export type Past = {
   n: number
   title: string
   state: QuestState
+  /** It was live and the owner took it back. */
+  takenBack?: true
+  /** True when the quest ran in the fast lane for small changes. */
+  small?: boolean
+  /** Minutes from the owner's wish (`wished`, else `at`) to delivery (`ended`), only for delivered small quests. */
+  wishToLive?: number
   at: number
+  /** The day it was over (taken back: when it was taken back). For the date only, never for a length. */
   ended?: number
   minutes: number
   parts: Record<Part, number>
@@ -254,6 +262,7 @@ function buildRuns(q: Quest, tasks: Task[], events: Happened[], docRuns: DocRun[
       case "delivered":
       case "stopped":
       case "stuck":
+      case "large":
         closeAll(e.at)
         break
       default:
@@ -598,6 +607,18 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
           preparing = false
           waitCause = null
           break
+        case "large":
+          asking = false
+          pushWait = false
+          stuck = false
+          leaderRunning = false
+          judgeRunning = false
+          runningTasks.clear()
+          seenAgain.clear()
+          live = false
+          preparing = true
+          waitCause = null
+          break
         case "delivered":
         case "stopped":
           paused = false
@@ -625,18 +646,28 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
   for (const p of PARTS) parts[p] = partsMs[p] / 60_000
   const minutes = totalMs / 60_000
   const runs = buildRuns(q, qTasks, rawEvents, docRuns, end)
+  const takenBack = q.state === "stopped" && !!q.undo
+  // Taken back days later: no run reaches past the moment it went live.
+  if (takenBack) for (const r of runs) if (r.ended !== undefined && r.ended > end) r.ended = Math.max(r.started, end)
+  const over = overAt(q)
   const sawJudge = !!q.judge || !!q.evidence?.length || !!q.found?.length || q.state === "delivered"
     || rawEvents.some(e => e.what === "judge" || e.what === "passed" || e.what === "back")
   const rounds = sawJudge ? Math.max(1, q.round || 1) : 0
   const merges = Math.max(q.merges ?? 0, again.filter(a => a.cause === "merge").length)
+  const wishToLive = q.small && q.state === "delivered" && q.ended !== undefined
+    ? Math.max(0, q.ended - (q.wished ?? q.at)) / 60_000
+    : undefined
 
   return {
     id: q.id,
     n: q.n,
     title: q.title,
     state: q.state,
+    ...(takenBack && { takenBack: true as const }),
+    ...(q.small && { small: true }),
+    ...(wishToLive !== undefined && { wishToLive }),
     at: q.at,
-    ...(q.ended !== undefined && { ended: q.ended }),
+    ...(over !== undefined && { ended: over }),
     minutes,
     parts,
     again,
@@ -669,7 +700,7 @@ function summarize(slice: Past[]): Summary | null {
   return {
     count: slice.length,
     delivered: slice.filter(q => q.state === "delivered").length,
-    stopped: slice.filter(q => q.state === "stopped").length,
+    stopped: slice.filter(q => q.state === "stopped" && !q.takenBack).length,
     medianMinutes: median(slice.map(q => q.minutes)),
     parts,
     again,
@@ -740,7 +771,7 @@ function describeChanges(last: Summary | null, before: Summary | null): string[]
 export function history(quests: Quest[], tasks: Task[], project?: string, now = Date.now()): History {
   const filtered = quests
     .filter(q => (!project || q.project === project) && (q.state === "delivered" || q.state === "stopped") && q.joined === undefined)
-    .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+    .sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   const byQuest = new Map<string, Task[]>()
   for (const t of tasks) {
@@ -793,6 +824,19 @@ export function bar(parts: Record<Part, number>, width = 20): string {
   return PARTS.map(p => partMarks[p].repeat(counts.get(p) ?? 0)).join("")
 }
 
+function fmtWish(m: number): string {
+  if (m < 0.05) return "0 min"
+  if (m < 1) return `${Math.round(m * 60)} s`
+  const roundedMin = Math.round(m)
+  if (roundedMin < 60) {
+    const r = m >= 10 ? roundedMin : Math.round(m * 10) / 10
+    return `${r} min`
+  }
+  const h = Math.floor(roundedMin / 60)
+  const rem = roundedMin % 60
+  return rem ? `${h} h ${rem} min` : `${h} h`
+}
+
 /** Plain-text report of history, for terminals and for the nightly improve agent. */
 export function tell(h: History): string {
   const lines: string[] = []
@@ -810,6 +854,10 @@ export function tell(h: History): string {
     const dur = fmtShort(q.minutes).padStart(7)
     const b = bar(q.parts, 20)
     const extra: string[] = []
+    if (q.small) {
+      extra.push("small")
+      if (q.wishToLive !== undefined) extra.push(`wish to live ${fmtWish(q.wishToLive)}`)
+    }
     if (q.rounds > 1) extra.push(`${q.rounds} rounds`)
     if (q.merges > 0) extra.push(`${q.merges} ${q.merges === 1 ? "merge" : "merges"}`)
     if (q.again.length > 0) extra.push(`${q.again.length} ${q.again.length === 1 ? "retry" : "retries"}`)
@@ -846,7 +894,8 @@ export function scoutFiles(quests: Quest[], tasks: Task[], now = Date.now()): Re
     const p = past(q, mine, now)
     return {
       number: q.n, title: q.title, goal: q.goal, state: q.state,
-      times: { posted: new Date(q.at).toISOString(), ...(q.ended && { ended: new Date(q.ended).toISOString() }), minutes: p.minutes },
+      ...(p.small && { small: true }),
+      times: { posted: new Date(q.at).toISOString(), ...(q.ended && { ended: new Date(q.ended).toISOString() }), minutes: p.minutes, ...(p.wishToLive !== undefined && { wishToLive: p.wishToLive }) },
       parts: p.parts,
       findings: q.findings ?? [],
       tasks: mine.map(t => ({ n: t.n, title: t.title, role: t.role, model: t.run?.model, result: t.result, summary: t.summary, tries: t.tries, reasons: t.tried })),

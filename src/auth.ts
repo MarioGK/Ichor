@@ -141,7 +141,7 @@ function client(): { client_id: string; client_secret: string } | undefined {
 }
 
 /** A sign-in that has started is kept by the browser itself, signed, and worth nothing after ten minutes. */
-type Pending = { state: string; nonce: string; verifier: string; until: number }
+type Pending = { state: string; nonce: string; verifier: string; until: number; /** The page that one wanted, checked by `wayBack`. */ to: string }
 const signing = randomBytes(32)
 const sign = (text: string) => createHmac("sha256", signing).update(text).digest("base64url")
 function pending(r: Request): Pending | undefined {
@@ -165,11 +165,11 @@ function redirect(location: string, cookies: string[]) {
   return r
 }
 
-/** Sends the browser to TerraScale. */
-export function login() {
+/** Sends the browser to TerraScale, and from there back to the page `to`. */
+export function login(to = "/") {
   const c = client()
   if (!c) return sorry(503, "Signing in with TerraScale is not set up here. It needs TS_OAUTH and ICHOR_ORIGIN.")
-  const p: Pending = { state: token(), nonce: token(), verifier: token(), until: Date.now() + 600_000 }
+  const p: Pending = { state: token(), nonce: token(), verifier: token(), until: Date.now() + 600_000, to }
   const body = Buffer.from(JSON.stringify(p)).toString("base64url")
   const url = new URL(`${base}/oauth/authorize`)
   url.search = new URLSearchParams({
@@ -185,8 +185,8 @@ export type Door = { admits(user: string, email?: string): boolean; arrive(user:
 /** TerraScale sends the browser back here. Nothing of its answers is ever logged: all of them can carry credentials. */
 export async function callback(r: Request, door: Door) {
   const forget = cookie("ichor-login", "", 0)
-  const no = (text: string, status = 400) => sorry(status, text, [forget])
   const c = client(), p = pending(r), q = new URL(r.url).searchParams
+  const no = (text: string, status = 400) => sorry(status, text, [forget], [p && p.to !== "/" ? `/auth/login?to=${encodeURIComponent(p.to)}` : "/auth/login", "Sign in again"])
   if (!c) return no("Signing in with TerraScale is not set up here.", 503)
   if (!p) return no("The sign-in took too long, or it did not start in this browser. Try again.")
   if (!equal(q.get("state") ?? "", p.state) || (q.has("iss") && q.get("iss") !== base)) return no("This answer does not belong to your sign-in. Try again.")
@@ -225,5 +225,5 @@ export async function callback(r: Request, door: Door) {
   // An address opens a door only when TerraScale says that it belongs to this person.
   if (verified) door.arrive(id, email)
   logout(r)
-  return redirect("/", [forget, openSession(id, verified ? email : "", "ts")])
+  return redirect(p.to, [forget, openSession(id, verified ? email : "", "ts")])
 }

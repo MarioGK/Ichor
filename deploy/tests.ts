@@ -1,4 +1,4 @@
-/** Runs every deploy/tests/*.ts side by side in its own process with throwaway HOME, ICHOR_HOME, T3CODE_HOME and no TS_KEY. */
+/** Runs every deploy/tests/*.ts (skipping _* helpers) side by side in its own process with throwaway HOME, ICHOR_HOME, T3CODE_HOME and no TS_KEY. */
 import { existsSync, mkdtempSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
@@ -10,7 +10,7 @@ const dir = join(import.meta.dir, "tests")
 
 export function testParts(): RunPart[] {
   const files = existsSync(dir)
-    ? readdirSync(dir).filter(f => f.endsWith(".ts")).sort()
+    ? readdirSync(dir).filter(f => f.endsWith(".ts") && !f.startsWith("_")).sort()
     : []
   return files.map(file => ({
     name: `deploy/tests/${file}`,

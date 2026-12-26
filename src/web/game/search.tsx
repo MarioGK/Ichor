@@ -6,6 +6,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import type { Hit, HitKind } from "../../search.ts"
 import type { Project, Quest } from "../../types.ts"
+import { overAt } from "../../clock.ts"
 import { can, isOwner } from "../../rights.ts"
 import type { ActionWhat } from "../../status.ts"
 import { addIsOpen, openAdd, parseRepoInput } from "../add.tsx"
@@ -197,7 +198,7 @@ function plainState(q: Quest): string {
     case "delivered": return "Live"
     case "paused": return "Paused"
     case "stuck": return "Stuck"
-    case "stopped": return "Stopped"
+    case "stopped": return q.undo ? "Taken back" : "Stopped"
     case "pushing":
     case "going": return "Going live"
     default: return "Waiting"
@@ -211,10 +212,9 @@ export function buildLocalEntries(opts: {
   searchAll: boolean
   onNavigate: (dest: string) => void
   onOrder: (name: string, body: object) => boolean
-  onQuota?: () => void
   onAdd?: (prefill?: string) => void
 }): SearchEntry[] {
-  const { query, live, project, searchAll, onNavigate, onOrder, onQuota, onAdd } = opts
+  const { query, live, project, searchAll, onNavigate, onOrder, onAdd } = opts
   const runAdd = (prefill?: string) => (onAdd ? onAdd(prefill) : openAdd(prefill))
   const guest = live.me?.role === "guest", owner = isOwner(live.me)
   const raw = query.trim()
@@ -321,7 +321,7 @@ export function buildLocalEntries(opts: {
     const navMoves: { id: string; title: string; snippet: string; keywords: string; run: () => void }[] = [
       { id: "move:nav:world", title: "Open All Gods (World)", snippet: "See all Gods, what is new since you left, what needs you and agents at work.", keywords: "open world all gods overview home dashboard", run: () => onNavigate("") },
       { id: "move:nav:servers", title: "Open Servers", snippet: "Base machines, load, active agents, rented machines and today's orders.", keywords: "open servers machines pool base load rented cpu", run: () => onNavigate("servers") },
-      { id: "move:nav:quota", title: "Open Quota", snippet: "Check model limits and active fallbacks.", keywords: "open quota limits budget usage models", run: () => { if (onQuota) onQuota(); else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota")) } },
+      { id: "move:nav:quota", title: "Open Quota", snippet: "How much of the models is left, and when there is more.", keywords: "open quota limits budget usage models", run: () => onNavigate("quota") },
       { id: "move:nav:settings", title: "Open Settings", snippet: "Device appearance, effects, sound, notifications and archived spaces.", keywords: "open settings preferences theme sound notifications", run: () => onNavigate("settings") },
       { id: "move:nav:add-ws", title: "Add a workspace", snippet: "Connect a repository and start its God.", keywords: "add workspace new god repo repository clone", run: () => runAdd() },
     ]
@@ -398,7 +398,7 @@ export function buildLocalEntries(opts: {
       badge: stateText,
       place: pName,
       projectId: q.project,
-      at: q.ended ?? q.at,
+      at: overAt(q) ?? q.at,
       run: () => onNavigate(dest),
     })
   }
@@ -439,13 +439,14 @@ export function buildLocalEntries(opts: {
     { id: "set:archived", title: "Archive", snippet: "Bring Gods back.", keywords: "archived restore bring back hidden workspaces", ownerOnly: true, dest: "settings/archive" },
     ...(owner ? [{ id: "set:rent", title: "Rented machines", snippet: "When Ichor rents, how big, and what it may cost.", keywords: "settings servers machines rented agent37 budget limits money cpu memory disk", ownerOnly: true, dest: "settings/rent" }] : []),
     { id: "set:servers", title: "Servers", snippet: owner ? "Switch a machine off, or add one." : "How full they are, and what works there.", keywords: "settings servers machines ssh pause add", ownerOnly: true, dest: owner ? "settings/servers" : "servers" },
+    ...(owner ? [{ id: "set:schedules", title: "Schedules", snippet: "Tighten memory, learn, clear away threads, and your own recurring routines.", keywords: "schedules routines care tidy improve memory learn threads habits", ownerOnly: true, dest: "schedules" }] : []),
   ]
   if (!guest && project) {
     const of = (tab: string, title: string, snippet: string, keywords: string) => settingsItems.push({ id: `set:ws:${project.id}:${tab}`, title: `${project.name}: ${title}`, snippet, keywords: `${project.name} settings ${keywords}`, ownerOnly: true, dest: `w/${project.id}/setup/${tab}` })
     of("models", "Models", "Which model does which work.", "models routing fallback tier god leader angel judge")
     of("general", "Name and picture", "What this God is called, and how it looks.", "logo icon picture avatar rename repository branch")
     of("memory", "Memory", "What this God knows about you and the project.", "memory notes remember forget fresh")
-    of("routines", "Routines and care", "What happens again and again by itself.", "habits schedule care tidy improve nightly")
+    of("routines", "Routines and care", "Open Schedules or view quest history.", "habits schedule care tidy improve nightly")
     if (owner) of("live", "Going live", "What happens when a quest is finished.", "deploy push approve release")
   }
   for (const s of settingsItems) {
@@ -506,10 +507,9 @@ export function buildLocalEntries(opts: {
 export type SearchPanelProps = {
   project?: Project
   live?: State
-  onOpenQuota?: () => void
 }
 
-export function SearchPanel({ project, live: propLive, onOpenQuota }: SearchPanelProps) {
+export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
   const open = useSyncExternalStore(subscribeOpen, () => isOpen, () => isOpen)
   const liveStore = useLive()
   const live = propLive ?? liveStore
@@ -683,11 +683,6 @@ export function SearchPanel({ project, live: propLive, onOpenQuota }: SearchPane
       searchAll,
       onNavigate: navigate,
       onOrder: order,
-      onQuota: () => {
-        closeSearch(false)
-        if (onOpenQuota) onOpenQuota()
-        else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota"))
-      },
       onAdd: prefill => {
         closeSearch(false)
         openAdd(prefill)

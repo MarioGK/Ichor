@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { AVATARS } from "../src/level.ts"
 import { hide, looksSecret } from "../src/secret.ts"
 import { say } from "../src/status.ts"
-import type { Quest } from "../src/types.ts"
+import type { Message, Quest } from "../src/types.ts"
 import { started, within } from "./pace.ts"
 import { freePort } from "./side.ts"
 
@@ -180,7 +180,7 @@ try {
   need(!("home" in sees), `A member is told of the God's folder: ${JSON.stringify(sees.home)}`)
   need(sees.me.role === "member" && sees.docs.project.length === 1 && sees.docs.project[0].id === hall.id, "The member is not in their God.")
   need(sees.docs.message.length === 1 && sees.docs.message[0].text === "Written before anybody came.", "A member does not see the chat from the first message.")
-  need(["quest", "task", "leader", "tavern", "routine", "habit", "settings", "room"].every(k => !sees.docs[k].length), "A member sees more than their God.")
+  need(["quest", "task", "leader", "tavern", "routine", "habit", "schedule", "settings", "room"].every(k => !sees.docs[k].length), "A member sees more than their God.")
   need(!JSON.stringify(sees).includes("owners-own") && !JSON.stringify(sees).includes("Only for the owner"), "A member sees another God.")
 
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64")
@@ -372,9 +372,10 @@ try {
   await owner2.until("Owner could not turn home off.", m => m.kind === "settings" && m.doc?.home === "")
 
   const questSecret = "sk_live_SmokeQuestSecret1234567"
-  const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[]; say?: ReturnType<typeof say> }
+  const qRes = await (await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Add note with ${questSecret} here` }) })).json() as { words?: string[]; say?: ReturnType<typeof say>; note?: string }
   need(qRes.words?.includes("Add note with (hidden) here") && !JSON.stringify(qRes).includes(questSecret), "Quest add() did not hide key.")
   need(qRes.say?.now === say(smokeQuest1, [], { ask: true, live: false }).now, `POST /api/quest missing say: ${JSON.stringify(qRes.say)}`)
+  need(!qRes.note, "POST /api/quest say during planning must not create a note.")
   need(!storedBytes().includes(questSecret), "Quest secret leaked into ichor.db.")
 
   // A file that a member sends belongs to that God, and to no other.
@@ -404,7 +405,7 @@ try {
   need(apiArchQuest.status === 400 && /archived/i.test((await apiArchQuest.json() as { wrong?: string }).wrong ?? ""), "POST /api/quest on archived workspace was not refused.")
   owner2.order("tavern", { project: project.id, text: "Refused tavern." })
   await owner2.until("Tavern on archived workspace was not refused.", m => m.wrong && !m.id && /archived/i.test(m.wrong))
-  owner2.order("care", { project: project.id, kind: "tidy" })
+  owner2.order("schedule.run", { id: "memory", project: project.id })
   await owner2.until("Care on archived workspace was not refused.", (_, all) => all.filter(m => m.wrong && !m.id && /archived/i.test(m.wrong)).length >= 2)
   owner2.order("memory.add", { project: project.id, text: "Memory while archived." })
   await owner2.until("Memory could not be added on archived workspace.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.memory?.some((x: any) => x.text === "Memory while archived."))
@@ -450,6 +451,18 @@ try {
   for (const [kind, id] of [["project", hall.id], ["message", hadMsg], ["quest", "q-hall-1"], ["media", hallFile.id]] as const)
     await guest2.until(`The member did not get the ${kind} back.`, m => m.kind === kind && m.doc?.id === id)
   need((await stay(`/media/${hallFile.id}`, { headers: { cookie: guestCookie } })).status === 200, "A member cannot read the file of a God that came back.")
+
+  // POST /api/quest say on a working quest creates a note with about=quest.id and returns its id as `note`.
+  const hallQuestGo = await fetch(`${url}/api/quest/q-hall-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "go" }) })
+  need(hallQuestGo.ok && (await hallQuestGo.json() as { state: string }).state === "working", "Hall quest did not move to working when approved.")
+  const workSecret = "sk_live_WorkQuestSecret7654321"
+  const workRes = await (await fetch(`${url}/api/quest/q-hall-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "say", text: `Also add audit log with ${workSecret}` }) })).json() as { id?: string; note?: string; say?: ReturnType<typeof say> }
+  need(workRes.id === "q-hall-1" && typeof workRes.note === "string" && workRes.note.length > 0 && !!workRes.say,
+    `POST /api/quest say on working quest must return quest plus note id: ${JSON.stringify(workRes)}`)
+  const workNote = await (await fetch(`${url}/api/message/${workRes.note}`, { headers: bearer })).json() as Message
+  need(workNote.about === "q-hall-1" && workNote.note === "open" && workNote.project === hall.id && workNote.text === "Also add audit log with (hidden)",
+    `Working quest addition note mismatch: ${JSON.stringify(workNote)}`)
+  need(!storedBytes().includes(workSecret), "Working quest addition secret leaked into ichor.db.")
 
   // Engine tick: a quest goes on when its workspace is active, while the one of an archived workspace stays held.
   const tickHome = mkdtempSync("/tmp/ichor-tick-")

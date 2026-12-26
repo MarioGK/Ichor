@@ -81,6 +81,7 @@ import {
   type Visit,
 } from "../seen.ts"
 import { questPath } from "../ui.tsx"
+import { where } from "../where.ts"
 import { useJumpSeq } from "./search.tsx"
 import { ChatModels, LimitModels } from "../model-places.tsx"
 import { SuggestionCard } from "../suggestion.tsx"
@@ -102,6 +103,7 @@ import {
   WorkspaceLogo,
 } from "../ui.tsx"
 import { questGlance, type EtaModel } from "./glance.ts"
+import { GoLiveCard } from "./golive.tsx"
 import {
   Button,
   formatEtaParts,
@@ -116,8 +118,10 @@ import {
   TipAnnouncer,
   useClock,
   useKeys,
+  useSlowClock,
   type Eta,
   type GodGlance,
+  type Move,
   type QuestGlance,
   type Stat,
   type Tone,
@@ -636,7 +640,7 @@ export function buildChatStream(opts: {
       prevBubble = undefined
     } else {
       const m = b.message
-      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!opts.mine?.has(m.to) : !guest))
+      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
       const follows =
         !needsAnswer &&
         !m.asks &&
@@ -856,6 +860,7 @@ export const GodHead = memo(function GodHead({
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
+  const etaNow = useSlowClock(overrideNow)
   const title = project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
   const shared = members.length > 1
@@ -895,11 +900,11 @@ export const GodHead = memo(function GodHead({
         u = usual(quests, tasks, q.project, { live: !!p?.live })
         byProj.set(q.project, u)
       }
-      const est = eta(q, tasks, u, { now: overrideNow, live: !!p?.live, guest, archived })
+      const est = eta(q, tasks, u, { now: etaNow, live: !!p?.live, guest, archived })
       if (est?.known && est.short && (!best || est.middle < best.middle)) best = est
     }
     return best
-  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, overrideNow])
+  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, etaNow])
 
   const runningCount = scope.running
   const waitingCount = scope.waiting
@@ -1318,7 +1323,7 @@ function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone
     case "going": return { text: "Going live", tone: "run", pulse: true }
     case "delivered": return { text: "Live", tone: "run", live: true }
     case "paused": return { text: "Paused", tone: "wait" }
-    case "stopped": return { text: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
+    case "stopped": return { text: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck": return { text: "Stuck", tone: "bad" }
     default: return { text: badge(q, { guest }), tone: "calm" }
   }
@@ -1846,7 +1851,7 @@ export const QuestLineView = memo(function QuestLineView({
   now: overrideNow,
   linkOf,
 }: QuestLineProps) {
-  const now = overrideNow ?? (over(q) ? (q.ended ?? q.at) : Date.now())
+  const now = useSlowClock(overrideNow ?? (over(q) ? (q.ended ?? q.at) : undefined))
   const foldId = useId()
   const canAct = owner && !locked
 
@@ -1982,7 +1987,7 @@ export const QuestLineView = memo(function QuestLineView({
       {q.built && !q.report && <p className="gchat-qfold-built" {...builtCite}>{q.built}</p>}
       {!q.report && (twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
 
-      {owner && !!q.evidence?.length && (
+      {owner && q.state !== "push?" && !!q.evidence?.length && (
         <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
           {q.evidence.slice(0, 4).map((ev, i) => (
             <div key={i} className="gchat-proof-item">
@@ -2068,7 +2073,7 @@ export const QuestLineView = memo(function QuestLineView({
       title: q.title,
       sigil: q.plan?.sigil,
       tone: (isGoldCard ? "you" : isLiveRow ? (q.state === "stopped" ? "wait" : "done") : isWaitRow ? "wait" : "run") as Tone,
-      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
+      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
     }),
     [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, resolvedGlance?.state, owner],
   )
@@ -2093,7 +2098,7 @@ export const QuestLineView = memo(function QuestLineView({
         </span>
         <span className="gchat-qrow-end">
           {isStopped ? (
-            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : "Stopped"}</span>
+            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : q.undo ? "Taken back" : "Stopped"}</span>
           ) : (
             <span className="gchat-live-mark">
               <span className="gchat-live-dot" aria-hidden="true" />
@@ -2203,6 +2208,96 @@ export const QuestLineView = memo(function QuestLineView({
   const showStartAnyway = isBehind(q) && status?.act?.what !== "anyway"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
+  if (q.state === "push?" && !q.wants) {
+    const mainSay = project?.live ? "Go live" : (status?.act?.label ?? "Add it to the project")
+    const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+    const goLiveMoves: Move[] = [
+      { id: "push", say: mainSay, tip: mainTip, main: true },
+      { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+      { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+    ]
+    return (
+      <GoLiveCard
+        as="article"
+        className="gchat-qcard"
+        data-tier="you"
+        data-quest={q.id}
+        data-state={q.state}
+        data-needs="true"
+        quest={q}
+        moves={goLiveMoves}
+        expandedMoveId={writeMode === "change" ? "change" : undefined}
+        onMove={m => {
+          if (m.id === "change") {
+            setWriteMode(w => (w === "change" ? undefined : "change"))
+            return
+          }
+          if (m.id === "push") handleAction("push")
+          else if (m.id === "stop") handleAction("stop")
+        }}
+        header={(
+          <header className="gchat-qcard-top">
+            <a className="gchat-qcard-hit" href={href} onClick={handleRowOpen}>
+              <SigilFrame
+                kind="quest"
+                quest={questSigilProp}
+                tone="you"
+                size={34}
+              />
+              <span className="gchat-qrow-main">
+                <span className="gchat-qcard-title">
+                  {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
+                  {q.title}
+                </span>
+              </span>
+            </a>
+            {chevronBtn}
+          </header>
+        )}
+        composer={writeMode ? (
+          <form
+            className="gchat-qcard-form"
+            onSubmit={e => {
+              e.preventDefault()
+              const text = draft.trim()
+              if (text && tell("say", text)) {
+                feel("send")
+                setDraft("")
+                setWriteMode(undefined)
+              }
+            }}
+          >
+            <textarea
+              name="text"
+              rows={3}
+              autoFocus
+              maxLength={8000}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              aria-label="What to change"
+              placeholder="What should be different?"
+              onKeyDown={e => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  e.currentTarget.form!.requestSubmit()
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation()
+                  setWriteMode(undefined)
+                }
+              }}
+            />
+            <div className="gchat-qcard-actions">
+              <Button type="submit" kind="main" disabled={!draft.trim()}>Send</Button>
+              <Button kind="quiet" onClick={() => setWriteMode(undefined)}>Cancel</Button>
+            </div>
+          </form>
+        ) : undefined}
+        footer={foldDrawer}
+      />
+    )
+  }
+
   return (
     <Plate
       as="article"
@@ -2238,17 +2333,6 @@ export const QuestLineView = memo(function QuestLineView({
         {q.state === "asking" && q.plan?.summary && (
           <div className="gchat-qcard-context" {...planCite}>
             <p>{firstSentenceOf(q.plan.summary, 180)}</p>
-          </div>
-        )}
-
-        {q.state === "push?" && !!q.evidence?.length && (
-          <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
-            {q.evidence.slice(0, 2).map((ev, i) => (
-              <div key={i} className="gchat-proof-item">
-                <Glyph name={proven ? "check" : "next"} size={13} />
-                <span>{firstSentenceOf(ev, 140)}</span>
-              </div>
-            ))}
           </div>
         )}
 
@@ -3317,7 +3401,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     clearTimeout(lookTimerRef.current)
     cancelInFlightUnread()
     if (activeVisit?.visit.chatKey === chatKey) {
-      const nextRoute = parseRoute(location.hash)
+      const nextRoute = parseRoute(where())
       const toQuest = !guest && nextRoute.view === "quest" && nextRoute.at === "w" && nextRoute.id === projectId
       if (toQuest) {
         const suspended = leaveVisit(activeVisit.visit, "quest", Date.now())
@@ -3818,8 +3902,8 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   // Register local `openCite` handler so tapping a cite chip jumps locally (preserving Back history).
   useEffect(() => registerCiteHandler(req => {
     const c = req.cite
-    // Quest-page-only places (tasks, findings, changes, agent work) belong to QuestPage, not Chat.
-    if (c.task || c.agent || c.change || (c.part && c.part !== "plan" && c.part !== "built")) return false
+    // Quest-page-only places (tasks, findings, changes, agent work) belong to QuestPage, a turn of the God to its own page, not Chat.
+    if (c.turn !== undefined || c.task || c.agent || c.change || (c.part && c.part !== "plan" && c.part !== "built")) return false
     if (c.project && c.project !== projectId) return false
     clearHold()
     cancelInFlight()

@@ -97,9 +97,31 @@ export async function selectSubstring(page: BrowserPage, selector: string, needl
   need(ok, `Could not select ${JSON.stringify(needle)} inside ${selector}`)
 }
 
+/** Reads a text as soon as it is there. What is lit or selected can be gone again a moment later, so waiting first and reading then may miss it. */
+export async function seen(page: BrowserPage, expression: string, label: string): Promise<string> {
+  for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(40)) {
+    const text = await page.eval<string>(expression)
+    if (text) return text
+  }
+  throw new Error(`Never seen: ${label}`)
+}
+
+/** What is measured, once it stays the same: while a page still settles its text moves, and a drag would take the letters beside it. */
+export async function still<T>(measure: () => Promise<T>): Promise<T> {
+  let was = await measure()
+  for (let same = 0, n = 0; same < 3 && n < 60; n++) {
+    await Bun.sleep(60)
+    const now = await measure()
+    same = now && JSON.stringify(now) === JSON.stringify(was) ? same + 1 : 0
+    was = now
+  }
+  return was
+}
+
 /** Performs a real mouse drag over the first visible element matching `selector` containing `needle`. */
 export async function mouseDragSubstring(page: BrowserPage, selector: string, needle: string) {
-  const pts = await page.eval<{ x1: number; y1: number; x2: number; y2: number } | null>(`(() => {
+  type Points = { x1: number; y1: number; x2: number; y2: number } | null
+  const measure = () => page.eval<Points>(`(() => {
     const els = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(e => e.getClientRects().length > 0);
     for (const el of els) {
       if (!el.textContent || !el.textContent.includes(${JSON.stringify(needle)})) continue;
@@ -122,7 +144,8 @@ export async function mouseDragSubstring(page: BrowserPage, selector: string, ne
           return {
             x1: Math.round(first.left + 1),
             y1: Math.round(first.top + first.height / 2),
-            x2: Math.round(last.right - 1),
+            // A little past the end, else the last letter is left out where letters are narrow.
+            x2: Math.ceil(last.right + 2),
             y2: Math.round(last.top + last.height / 2),
           };
         }
@@ -130,8 +153,8 @@ export async function mouseDragSubstring(page: BrowserPage, selector: string, ne
     }
     return null;
   })()`)
+  const pts = await still(measure)
   need(pts, `Could not measure drag points for ${JSON.stringify(needle)} inside ${selector}`)
-  await Bun.sleep(40)
   await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: pts.x1, y: pts.y1 })
   await page.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: pts.x1, y: pts.y1, button: "left", buttons: 1, clickCount: 1 })
   await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round((pts.x1 + pts.x2) / 2), y: Math.round((pts.y1 + pts.y2) / 2), button: "left", buttons: 1 })
