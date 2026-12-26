@@ -92,6 +92,8 @@ await scenario("DeepSeek routing switches Astra only on a provider error, never 
     ["HTTP 429 Too Many Requests from registry.npmjs.org", false],
     [{ provider: "github", code: 429, message: "Rate limit exceeded" }, false],
     [{ provider: "codex", code: 429, message: "Rate limit exceeded" }, true],
+    [{ provider: "codex", code: "usage_limit_reached", message: "Try again later. ".repeat(20) }, true],
+    ["You've hit your usage limit.", true],
   ] as const) {
     const p = c.project({ ...options, models: { ...defaultModels, party: astra, judge: astra },
       allowed: { party: [strong], judge: [strong] } })

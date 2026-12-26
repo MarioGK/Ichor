@@ -73,6 +73,8 @@ try {
     "src/web/settings/tabs/live.tsx", "src/web/settings/tabs/memory.tsx", "src/web/settings/tabs/hire.tsx",
     "src/web/game/servers.tsx", "src/web/outbox.ts", "src/web/composer.tsx", "src/web/live.ts",
     "src/web/kept-text.ts", "src/web/share-pending.ts", "src/web/sw.js",
+    "src/web/cite.tsx", "src/web/game/notes.tsx", "src/web/voice/keep.ts", "src/web/game/question.tsx",
+    "src/schedule-recovery.ts", "src/thread-pending.ts", "src/parts.ts",
   ]) {
     const byQuest = dispatchTask(selected, task, { ...small, files: [path] })
     const byTask = dispatchTask(selected, { ...task, files: [path] }, small)
