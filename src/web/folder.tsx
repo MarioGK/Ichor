@@ -814,6 +814,26 @@ export function FolderPage({ path }: { path: string }) {
   const [skillWhy, setSkillWhy] = useState("")
   const [createError, setCreateError] = useState("")
 
+  // Phone keyboards can shrink only the visual viewport, leaving the page behind them.
+  const editorPage = useRef<HTMLDivElement>(null)
+  const focusOnOpen = typeof window !== "undefined" && window.matchMedia("(min-width: 760px)").matches
+  const writing = mode === "edit" || creating === "skill"
+  useEffect(() => {
+    const page = editorPage.current
+    const viewport = window.visualViewport
+    if (!writing || !page || !viewport) return
+    const resize = () => {
+      const inset = viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height) : 0
+      page.style.setProperty("--folder-keyboard", `${inset}px`)
+    }
+    resize()
+    viewport.addEventListener("resize", resize)
+    return () => {
+      viewport.removeEventListener("resize", resize)
+      page.style.removeProperty("--folder-keyboard")
+    }
+  }, [writing])
+
   // New workspace instructions form state
   const [wsTarget, setWsTarget] = useState("")
   const [wsText, setWsText] = useState("")
@@ -1331,9 +1351,9 @@ export function FolderPage({ path }: { path: string }) {
         </button>
         <h1>God's folder</h1>
       </header>
-      <div className="page">
+      <div className="page" ref={editorPage}>
         <div className="folder-column">
-          {creating === "skill" ? <form className="folder-editor boxed" onSubmit={submitNewSkill}>
+          {creating === "skill" ? <form className="folder-editor folder-writing boxed" onSubmit={submitNewSkill}>
             <div className="folder-editor-head">
               <h2>New skill</h2>
               <p className="dim">Give a name, a short description and the instructions for this skill.</p>
@@ -1345,7 +1365,7 @@ export function FolderPage({ path }: { path: string }) {
                 value={skillName}
                 maxLength={64}
                 required
-                autoFocus
+                autoFocus={focusOnOpen}
                 placeholder="deploy-checks"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -1484,9 +1504,9 @@ export function FolderPage({ path }: { path: string }) {
       </div>
       {mode === "history" && <button type="button" className="quiet" onClick={() => setMode("read")}>File</button>}
     </header>
-    <div className="page">
+    <div className="page" ref={editorPage}>
       <div className="folder-column">
-        {mode === "edit" ? <form className="folder-editor" onSubmit={e => submitEdit(e)}>
+        {mode === "edit" ? <form className="folder-editor folder-writing" onSubmit={e => submitEdit(e)}>
           <FolderStatusBanner status={home} onRetry={retrySync} />
 
           {restoredDraft && <div className="folder-banner" role="status">
@@ -1543,7 +1563,7 @@ export function FolderPage({ path }: { path: string }) {
             <textarea
               className="folder-textarea"
               rows={16}
-              autoFocus
+              autoFocus={focusOnOpen}
               value={draftText}
               onChange={e => setDraftText(e.target.value)}
             />
