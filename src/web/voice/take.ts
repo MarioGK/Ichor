@@ -868,7 +868,6 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
       quotaUsed(retrySec)
       piece.nextTryAt = usedUntil
       rec.why = undefined
-      reconcileState(rec)
       return
     }
     const delay = retrySec > 0 ? Math.max(500, retrySec * 1000) : backoffMs(piece.tries)
@@ -884,19 +883,19 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
     } else {
       rec.why = wrong || WHY_NETWORK
     }
-    reconcileState(rec)
   } catch {
     if (!takes.has(rec.id)) return
     piece.tries++
     const offline = typeof navigator !== "undefined" && navigator.onLine === false
     piece.nextTryAt = Date.now() + backoffMs(piece.tries)
     rec.why = offline ? WHY_OFFLINE : WHY_NETWORK
-    reconcileState(rec)
   } finally {
     clearTimeout(timer)
     piece.abort = undefined
     piece.inFlight = false
     inFlightCount = Math.max(0, inFlightCount - 1)
+    // A retry only counts as waiting once its request is no longer in flight.
+    if (!piece.done) reconcileState(rec)
     pump()
   }
 }

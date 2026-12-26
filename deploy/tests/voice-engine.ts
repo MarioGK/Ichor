@@ -801,10 +801,15 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
     takeMod.taken(doneVoice.id)
 
     // 6d. 429 retry -> waits -> recovers on retry
+    // A response after the recording is ready must update the state on its own.
+    // Otherwise Stop's final reconciliation can hide a missed retry transition.
+    let release429!: () => void
+    const delayed429 = new Promise<void>(resolve => { release429 = resolve })
     let tries429 = 0
     globalThis.fetch = (async () => {
       tries429++
       if (tries429 === 1) {
+        await delayed429
         return Response.json({ wrong: "Too busy right now.", retry: 0.2 }, { status: 429 })
       }
       return Response.json({ text: "Recovered after 429.", lang: "en" })
@@ -818,6 +823,10 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
     }
     takeMod.stop()
 
+    const recordingReady = () => takeMod.waiting("u1").some(v => v.field === "f-429" && v.recording)
+    for (let i = 0; i < 100 && !recordingReady(); i++) await Bun.sleep(25)
+    release429()
+    need(recordingReady(), "Recording should be available while the speech request is pending")
     let sawWaits = false
     for (let i = 0; i < 80; i++) {
       const v = takeMod.waiting("u1").find(x => x.field === "f-429")

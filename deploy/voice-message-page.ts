@@ -64,8 +64,9 @@ function findChrome(): string | undefined {
     const p = Bun.which(name)
     if (p) candidates.push(p)
   }
-  for (const h of homes) {
-    const base = join(h, ".cache", "ms-playwright")
+  const bases = new Set([...homes].map(h => join(h, ".cache", "ms-playwright")))
+  bases.add(process.env.PLAYWRIGHT_BROWSERS_PATH?.trim() || "/opt/browsers")
+  for (const base of bases) {
     if (!existsSync(base)) continue
     let entries: string[]
     try { entries = readdirSync(base) } catch { continue }
