@@ -171,8 +171,8 @@ function printHelp() {
   --only <nums>         Comma-separated quest numbers to run (e.g. --only 4,9)
   --src <folder>        Source tree to load (repo root or src/ folder; default: this repo)
   --concurrency <n>     Max concurrent model calls across cuts and estimates (default: 8)
-  --model <spec>        Override God model (default: Ichor API or ${DEFAULT_MODEL})
-  --leader-model <spec> Override Leader estimate model (default: Ichor API or ${DEFAULT_LEADER_MODEL})
+  --model <spec>        Explicit Claude God model (otherwise read from Ichor)
+  --leader-model <spec> Explicit Claude Leader model (otherwise read from Ichor)
   --raw <folder>        Directory outside the repo for raw answers
   --json <file>         Write full JSON summary to <file> (outside the repo)
   --self-test           No model: verify parsing, evaluation, fault detection, table, and pool
@@ -188,6 +188,13 @@ function ensureDeps() {
     stderr: "inherit",
   })
   if (inst.exitCode !== 0) throw new Error(`bun install --frozen-lockfile failed with exit ${inst.exitCode}`)
+}
+
+// This benchmark invokes the Claude CLI directly. Passing only the model name
+// would silently drop a different provider selected in the workspace.
+function requireClaude(spec: string) {
+  const { provider, name } = parseModelSpec(spec)
+  if (provider !== "claudeAgent" || !name) throw new Error(`Cannot measure ${spec} with the Claude-only runner. No substitute was used.`)
 }
 
 // --- Priority semaphore so estimates launch immediately without exceeding concurrency ---
@@ -360,6 +367,7 @@ async function runCutWorker(srcDir: string, godModel: string, leaderModel: strin
       // Return "running" immediately so t3 CLI's 60s timeout never kills a long multi-quest Claude turn.
       const job = (async () => {
         try {
+          requireClaude(body.model)
           const res = await callClaude(body.message, body.model, cwd!, realHome, prevSession, { timeoutMs: 240_000 })
           if (res.sessionId) sessions.set(body.thread, res.sessionId)
           callLogs.push({
@@ -817,6 +825,11 @@ async function runSelfTest(): Promise<number> {
     }
   }
 
+  requireClaude(DEFAULT_MODEL)
+  let refused = false
+  try { requireClaude("codex/example:medium") } catch { refused = true }
+  check("An unsupported Leader is refused before any model call", refused)
+
   // 1. parseJsonAnswer
   {
     const fenced = parseJsonAnswer<{ a: number }>('Notes before.\n```json\n{"a": 42}\n```\n')
@@ -1076,6 +1089,17 @@ async function main() {
     resolveModel(opts.model, realHome, "god", DEFAULT_MODEL),
     resolveModel(opts.leaderModel, realHome, "leader", DEFAULT_LEADER_MODEL),
   ])
+  for (const [role, info] of [["God", godInfo], ["Leader", leaderInfo]] as const) {
+    console.log(`${role}: ${info.model} (${info.source})`)
+    if (info.source.startsWith("default")) {
+      console.error(`Cannot confirm the configured ${role}. Supply the model explicitly or restore API access.`)
+      process.exit(2)
+    }
+    try { requireClaude(info.model) } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e))
+      process.exit(2)
+    }
+  }
   const rev = gitRev(dirname(srcDir))
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)
   const rawDir = resolve(opts.rawDir ?? join(realHome, ".cache", "ichor-notes", `cut-${stamp}-${rev}`))
@@ -1085,8 +1109,6 @@ async function main() {
   mkdirSync(rawDir, { recursive: true })
 
   console.log(`Source:       ${srcDir} (commit ${rev})`)
-  console.log(`God model:    ${godInfo.model} (${godInfo.source})`)
-  console.log(`Leader model: ${leaderInfo.model} (${leaderInfo.source})`)
   console.log(`Raw answers:  ${rawDir}`)
   console.log(`Running ${selected.length} wishes x ${opts.runs} run(s) (concurrency ${opts.concurrency})...\n`)
 
