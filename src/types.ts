@@ -144,6 +144,8 @@ export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "r
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
+  /** Internal quest ID for a private Chat with the God. */
+  questChat?: string
   /** A thread that started with a diagnostic has not received the ordinary workspace context yet. */
   recoveryOnly?: true
   /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
@@ -407,6 +409,8 @@ export type Message = {
   answers?: string[]
   /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
+  /** Quest id when this message belongs to that quest's God chat. */
+  questChat?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
   /** The owner explicitly started this routine with Run now. */

@@ -1,8 +1,8 @@
 /** What the Gods are saying right now. Apart from the documents, so that a new piece draws only its own line again. */
 import { useSyncExternalStore } from "react"
 
-export type Piece = { key: string; end?: true; project?: string; at?: number; from?: number; text?: string }
-export type Said = { key: string; project: string; at: number; text: string }
+export type Piece = { key: string; end?: true; project?: string; questChat?: string; at?: number; from?: number; text?: string }
+export type Said = { key: string; project: string; questChat?: string; at: number; text: string }
 
 const NONE: Said[] = []
 let now = NONE
@@ -29,7 +29,7 @@ export function setMessageExpanded(reader: string | undefined, project: string, 
 }
 
 // End and save can arrive in either order. Keep recent identities without retaining private text.
-type Stream = Pick<Said, "project" | "key" | "at">
+type Stream = Pick<Said, "project" | "questChat" | "key" | "at">
 const ended = new Map<string, Stream>()
 const watched = new Map<string, string>()
 const finished = new Map<string, string>()
@@ -61,7 +61,14 @@ export function takePiece(p: Piece): boolean {
   const old = now.find(s => s.key === p.key), from = p.from ?? 0
   // Something was missed. The next hello brings all of it.
   if (from > (old?.text.length ?? 0)) return true
-  const next: Said = { key: p.key, project: p.project ?? old?.project ?? "", at: p.at ?? old?.at ?? 0, text: (old?.text ?? "").slice(0, from) + (p.text ?? "") }
+  const questChat = p.questChat ?? old?.questChat
+  const next: Said = {
+    key: p.key,
+    project: p.project ?? old?.project ?? "",
+    ...(questChat ? { questChat } : {}),
+    at: p.at ?? old?.at ?? 0,
+    text: (old?.text ?? "").slice(0, from) + (p.text ?? ""),
+  }
   const temp = identity(next.project, next.key)
   if (finished.has(temp)) return true
   const turn = identity(next.project, String(next.at))
@@ -76,13 +83,14 @@ export function takePiece(p: Piece): boolean {
   return true
 }
 /** Match the run that wrote the reply. Member projections can omit turn. */
-export function replaces(m: { id: string; project: string; text: string; turn?: number; at?: number }): string | undefined {
+export function replaces(m: { id: string; project: string; questChat?: string; text: string; turn?: number; at?: number }): string | undefined {
   const previous = watched.get(m.id)
   if (previous && finished.get(identity(m.project, previous)) === m.id) return previous
-  const active = now.filter(s => s.project === m.project && !finished.has(identity(s.project, s.key)))
+  const scopeMatch = (s: { project: string; questChat?: string }) => s.project === m.project && (s.questChat ?? undefined) === (m.questChat ?? undefined)
+  const active = now.filter(s => scopeMatch(s) && !finished.has(identity(s.project, s.key)))
   const turn = m.turn ?? Number(/^reply-.*-(\d+)$/.exec(m.id)?.[1])
   if (turn) {
-    const matches = [...active, ...ended.values()].filter(s => s.project === m.project && s.at === turn)
+    const matches = [...active, ...ended.values()].filter(s => scopeMatch(s) && s.at === turn)
     if (matches.length === 1) return handoff(matches[0]!, m.id)
     if (!matches.length) {
       remember(savedTurns, identity(m.project, String(turn)), m.id)
@@ -97,10 +105,10 @@ export function replaces(m: { id: string; project: string; text: string; turn?: 
 }
 
 export function endSaying(keys: readonly string[]) {
-  const remaining = now.filter(({ key, project, at }) => {
+  const remaining = now.filter(({ key, project, questChat, at }) => {
     if (!keys.includes(key)) return true
     const temp = identity(project, key)
-    if (!finished.has(temp)) remember(ended, temp, { key, project, at })
+    if (!finished.has(temp)) remember(ended, temp, { key, project, ...(questChat ? { questChat } : {}), at })
     return false
   })
   if (remaining.length !== now.length) change(remaining)

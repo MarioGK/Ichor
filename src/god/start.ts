@@ -15,6 +15,7 @@ import * as t3 from "../t3.ts"
 import type { Project, Run, RunTold, RunTurn, TurnDone, Went } from "../types.ts"
 import { blockWake, wakeReason, wakeStarted } from "../wake-block.ts"
 import { addLeaving, saveNotesWent, settleNotes } from "./notes.ts"
+import { chatQuest } from "./quest-chat.ts"
 import { buildTurn, formatNote } from "./prompt.ts"
 import { formatTurnDone, mergeTurnDone, readHasCutSkill } from "./saves.ts"
 import {
@@ -111,6 +112,7 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
   for (const [lane, turn] of entries) {
     const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
     if (!allNotes.length || allNotes.some(heldWake)) continue
+    if (allNotes.some(m => m.questChat && (allNotes.length !== 1 || !chatQuest(p.id, m.questChat, m.by)))) continue
     if ((turn.missed ?? 0) >= MISSES) continue
     const open = allNotes.filter(m => m.note === "open")
     if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
@@ -210,6 +212,7 @@ export async function starting(p: Kept, snapshot: Project) {
   // Leave the next choice to the normal engine tick if this slot changed.
   function stillDue(cur: Project) {
     if (cur.archived || cur.reading?.length) return false
+    if (first.questChat && !chatQuest(cur.id, first.questChat, first.by)) return false
     if (carriedTurn || !first.todo) return true
     if (cur.models.god !== p.models.god || get("todo", first.todo.id)?.pickup !== dueAtStart?.pickup) return false
     settleNotes(cur)
@@ -248,7 +251,7 @@ export async function starting(p: Kept, snapshot: Project) {
   const can = (sv: { id: string }) => canRun(sv, chosen.model)
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
-  if (canStay && old.model === chosen.model) {
+  if (canStay && old.model === chosen.model && old.told?.questChat === first.questChat) {
     const retryKey = sendRetryKey(p.id, theirs, old)
     const priorRetry = godSendRetry.get(retryKey)
     if (priorRetry && Date.now() < priorRetry.retryAt && Date.now() - priorRetry.first <= retryTiming.timeoutMs) return
@@ -407,7 +410,7 @@ export async function starting(p: Kept, snapshot: Project) {
     const turnWent = brought?.went ?? []
     saveNotesWent(now, notes, turnWent)
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
-    if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
+    if (old && (old.server !== run.server || old.told?.questChat !== first.questChat)) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (e instanceof t3.SoundDeliveryUnknown) return holdDelivery(e)
     if (changed() || project(p.id)?.archived) return

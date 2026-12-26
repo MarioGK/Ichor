@@ -1,6 +1,7 @@
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
 import { PRIORITY_RULE } from "./quest-priority.ts"
+import { CHAT_RULE, questContext } from "./quest-chat.ts"
 import { DELETE_RULE } from "./delete-quest.ts"
 import { decidePromptData, isOwnerTurn } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
@@ -64,7 +65,7 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     const quoted = exact(o.rawText)
     if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
     if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
-    if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
+    if (!m.questChat && m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
   }
   if (m.cites?.length) {
     lines.push(formatCites(guest(m) ? m.cites.map(memberCite) : m.cites, { indent: "    " }))
@@ -148,9 +149,9 @@ function answeredMembers(m: Message): boolean {
 function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
   const from = freshAt(p), shared = isShared(p)
   const list = all("message")
-    .filter(m => !m.wake && !m.todos && m.project === p.id && m.at >= from && !notes.some(n => n.id === m.id)
+    .filter(m => m.questChat === notes[0]?.questChat && !m.wake && !m.todos && m.project === p.id && m.at >= from && !notes.some(n => n.id === m.id)
       && !m.id.startsWith("status-") && !(m.from === "you" && get("message", "status-" + m.id)?.from === "god")
-      && (m.note !== "open" || (shared && guest(m) !== theirs))
+      && (m.note !== "open" || (!m.questChat && shared && guest(m) !== theirs))
       && (!theirs || (!m.other && !m.suggest && !ownerOnlyMessage(m)))
       && (after === undefined || (m.at > after && !m.quest && (m.from === "god" ? answeredMembers(m) !== theirs : guest(m) !== theirs))))
     .sort(inOrder).slice(-30)
@@ -213,6 +214,30 @@ export function buildTurn(
   wakeDir?: string,
   now = todoClock.now(),
 ): BuiltTurn {
+  const first = notes[0]
+  if (prevTold?.questChat !== first?.questChat) prevTold = undefined
+  if (notes.some(m => m.questChat)) {
+    if (!first?.questChat || notes.length !== 1 || !isOwnerTurn(notes) || first.project !== p.id) throw new Error("Invalid quest chat turn.")
+    const context = questContext(p, first)
+    const full = !prevTold || !!prevTold.recoveryOnly
+    const chat = full ? chatOf(p, false, notes) : undefined
+    const instructions = folder.on || folder.local !== undefined ? prompts.formatFolder(folder) : ""
+    const rules = shortHash(prompts.GOD_RULES)
+    const folderHash = shortHash(instructions)
+    const state = { notes: formatNotes(p, notes), quests: [context], files: files || undefined }
+    const body = full ? prompts.god({
+      ...state, name: p.name, url: p.url, branch: p.branch, instructions,
+      memory: [], leaders: [], gods: [],
+    }, chat!.lines) : prompts.godOn({
+      ...state, rules: prevTold?.rules !== rules ? prompts.GOD_RULES : undefined,
+      instructions: prevTold?.folder !== folderHash ? instructions || "(instructions cleared)" : undefined,
+    })
+    return {
+      full, message: body + formatTurnCarry(carry) + "\n" + CHAT_RULE,
+      told: { questChat: first.questChat, rules, folder: folderHash, chat: chat?.last ?? first.at,
+        abilities: [], quests: {}, memory: {}, routines: {}, leaders: {}, gods: {}, routing: "" },
+    }
+  }
   // A recovery has its own files, rules and reply format. Nothing on the ordinary
   // board has been sent, so the next owner turn still needs every pending change.
   if (notes.length === 1 && notes[0]!.wake) {
