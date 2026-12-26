@@ -25,14 +25,14 @@ export async function elsewhere<T>(server: string, f: () => Promise<T>): Promise
 export const BUSY = 0.85
 export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) * BUSY
 /** What has just begun is not in the numbers yet. */
-const NEW_MS = 30_000, NEW_CORES = 2
+const NEW_MS = 30_000, NEW_CORES = 1
 /** An own server does one job at a time. A rented one is paid by the hour, so it takes jobs until its cores are busy. */
 const open = (s: Server) => {
   const here = at(s.id)
   if (!s.rented) return !here.length
   if (s.rented.drain) return false
   const cores = s.load?.cores ?? 1, fresh = here.filter(j => Date.now() - j.since < NEW_MS).length
-  return here.length - (away.get(s.id) ?? 0) < Math.max(1, Math.floor(cores / 2)) && (s.load?.load1 ?? 0) + fresh * NEW_CORES < cores * BUSY
+  return here.length - (away.get(s.id) ?? 0) < Math.max(1, cores) && (s.load?.load1 ?? 0) + fresh * NEW_CORES < cores * BUSY
 }
 /** What waits in each workspace, by its name: since when, and when it asked last. */
 const asked = new Map<string, Map<string, { since: number; last: number }>>()
@@ -60,8 +60,11 @@ const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s
 const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
 /** Rented ones that are awake come first, because they are paid anyway, then own ones, the busy ones last. */
 const order = (s: Server) => s.rented ? 0 : hot(s) ? 2 : 1
-/** The servers that could take a job, best first, whether they have one or not. */
-export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => order(a) - order(b) || idle(b) - idle(a))
+/**
+ * The servers that could take a job, best first, whether they have one or not. Of the rented ones the fullest that still has room: a test of a
+ * page mostly waits for its browser and fills a fifth of a core, so spread thinly over five machines none would be used and none would sleep.
+ */
+export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => order(a) - order(b) || (a.rented && b.rented ? at(b.id).length - at(a.id).length || idle(a) - idle(b) : idle(b) - idle(a)))
 /** Whether a rented machine could take one more job now. */
 export const shopOpen = (s: Server) => open(s) && shopFits(s)
 /** Whether a rented machine is awake with cores left: then it gets what is useful anyway. */
