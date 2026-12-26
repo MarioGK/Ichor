@@ -16,7 +16,7 @@ import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
 import * as net from "./rent-net.ts"
-import { imageTick, npmTools, readTools, template, testScript } from "./rent-image.ts"
+import { imageTick, npmTools, PLAIN, readTools, template, testScript } from "./rent-image.ts"
 import { reach } from "./rent-reach.ts"
 import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
@@ -97,8 +97,8 @@ const nextSize = (project: string | undefined, k: a37.KeyId): Size => { const w 
 /** What Agent 37 says it has. A type that Ichor does not know is kept as it is: it counts as the dearest. */
 const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.type ?? "default") as Size["type"], cpu: i.resources.cpu, memory_gb: i.resources.memory, disk_gb: i.resources.disk }
 
-/** The owner chose another size since it was made. It is used up to its next sleep, and then a new one takes its place. */
-const otherSize = (s: Machine) => { const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
+/** The owner chose another size since it was made, or there is a newer image with all tools. It is used up to its next sleep, and then a new one takes its place. */
+const otherSize = (s: Machine) => { if (template(s.rented.key) !== PLAIN && s.rented.from !== template(s.rented.key)) return true; const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
 
 type Count = { day: number; month: number }
 const ledger = { at: 0, of: new Map<string, Count>() }
@@ -476,7 +476,7 @@ async function make(l: Lane, p: Project, opts: Timing) {
   const want = nextSize(p.id, k), more = want === MORE
   const id = `a37-${crypto.randomUUID().slice(0, 6)}`
   // Before it is ordered, so that whatever happens somebody knows whose it is and with which key.
-  save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: p.id, size: want, ...(more && { more }), ...(k && { key: k }) } })
+  save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: p.id, size: want, from: template(k), ...(more && { more }), ...(k && { key: k }) } })
   let instance = ""
   try {
     const made = await a37.create(k, { template: template(k), name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: p.id, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)
