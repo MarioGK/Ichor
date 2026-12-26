@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
-import { shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
+import { shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
@@ -300,7 +300,15 @@ shop="$root/shop"; mkdir -p "$shop" "$root/done"
 find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
-  flock -w "$LIMIT" 8 || true
+  if ! flock -w "$LIMIT" 8 && [ ! -s "$root/done/$KEY" ]; then
+    # The same command began before Ichor was started again and has not ended in all this time either.
+    for i in 1 2 3; do
+      for o in $(grep -z -l -F -x -- "KEY=$KEY" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do [ "$o" = "$$" ] || kill -KILL "$o" 2>/dev/null || true; done
+      sleep 0.1
+    done
+    rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
+    printf '@code \\n@late 1\\n@ms %s\\n@size 0\\n@all \\n@proof-done\\n' "$((LIMIT * 1000))"; exit 0
+  fi
   if [ -s "$root/done/$KEY" ]; then cat "$root/done/$KEY"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
 fi
 waited=0
@@ -315,6 +323,14 @@ while [ "$JOB" != light ]; do
   if [ "$other" -eq 0 ]; then printf '%s' "$JOB" > "$shop/run-$$"; exec 7>&-; break; fi
   exec 7>&-
   waited=$((waited + 1))
+  # Ichor gives each server one job at a time. So another one is left over from before Ichor was started again, and nobody waits for it.
+  if [ "$waited" -eq 10 ]; then
+    for f in "$shop"/run-*; do
+      j=$(cat "$f" 2>/dev/null) || continue
+      [ -n "$j" ] && [ "$j" != "$JOB" ] && [ "$j" != light ] || continue
+      for o in $(grep -z -l -F -x -- "JOB=$j" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do kill -KILL "$o" 2>/dev/null || true; done
+    done
+  fi
   if [ "$waited" -gt 120 ]; then rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; echo "@busy"; exit 0; fi
   sleep 1
 done
@@ -475,6 +491,8 @@ else
 fi
 printf '@proof-done\\n'
 }
+# What was cut off says nothing for the next time, which may give it longer.
+if [ "$late" -eq 1 ]; then answer; exit 0; fi
 answer > "$root/done/$KEY.new"
 mv "$root/done/$KEY.new" "$root/done/$KEY"
 cat "$root/done/$KEY"`
@@ -548,6 +566,7 @@ async function executeRun(
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
       JOB: job,
+      PROOF_OF: job,
       ...(alone ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
@@ -678,10 +697,18 @@ const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause } => {
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
-/** Waits for a free workshop. */
+/** Ends everything that runs on a server for one version of a repository. */
+export const endProof = (server: Server, p: Project, commit: string) => run(server, `for i in 1 2 3 4 5; do
+  pids=$(grep -z -l -F -x -- "PROOF_OF=$END" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
+  [ -n "$pids" ] || break
+  kill -KILL $pids 2>/dev/null || true
+  sleep 0.2
+done`, { END: `${repoId(p.id)}:${commit}` }, "", 30_000).catch(() => undefined)
+
+/** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
-    const shop = takeShop(p, what, own)
+    const shop = own ? takeAgain(p) : takeShop(p, what)
     if (shop) return shop
     const w = own ? { wait: WAIT_SHOP, cause: "room" as const } : shopWait(p)
     if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
@@ -696,7 +723,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -776,6 +803,12 @@ export async function prove(
       }
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
+    const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
+    const long = (i: number, what: Prove, now: ProofRun, before?: ProofRun): EntryResult => {
+      const mins = Math.max(1, Math.round(x.most! / 60)), proof: Proof = { id: idOf(i), ...taskN, what, state: "none", now, ...(before && { before }), why: `Not proven: it takes longer than ${mins} ${mins === 1 ? "minute" : "minutes"}, and that holds up no quest.` }
+      publish(i, proof)
+      return { proof }
+    }
     const one = async (w: Prove, i: number): Promise<EntryResult> => {
         const id = idOf(i)
         const what = storedWhat(w)
@@ -791,8 +824,8 @@ export async function prove(
         }
 
         const cmd = w.run
-        const lim = limitSeconds(w)
-        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, lim]))
+        const lim = Math.min(x.most ?? Infinity, limitSeconds(w))
+        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w)]))
         const nowSpec = { key: nowKey, checkout: x.commit, tree: prep.commitTree, newCommit: x.commit, files: [] as string[], cmd, limitSec: lim }
 
         if (w.before) {
@@ -829,6 +862,7 @@ export async function prove(
             return { proof }
           }
 
+          if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run, beforeRes.run)
           const v = verdict(what, nowRes.run, beforeRes.run)
           const proof: Proof = {
             id,
@@ -854,6 +888,7 @@ export async function prove(
           return { proof }
         }
 
+        if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run)
         const v = verdict(what, nowRes.run)
         const proof: Proof = {
           id,
@@ -886,7 +921,7 @@ export async function prove(
 
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
     // A rented machine is not quite like our servers (its fonts, its speed), so what fails there counts only when an own server says the same.
-    const again = retries.length && server.rented && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
+    const again = retries.length && server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
     if (again && "wait" in again) return again
     const second = again?.server ?? server
     try {
@@ -1275,18 +1310,18 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
  * Before going live only one thing counts for the whole: that it starts. With such a test in the repository, the whole check of the
  * parts runs afterwards. `only` leaves out the tests of the parts too, when the Angel has seen them pass already.
  */
-export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false): QuestProofPlan {
-  if (!starts) return plan
+export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false, older = false): QuestProofPlan {
+  if (!starts && !older) return plan
   const keep = plan.runIndexes.map((_, i) => i).filter(i => !only && !checksAll(plan.runWants[i]!.run ?? ""))
-  const what: Prove = { run: starts, minutes: 3, why: "It starts." }
-  const entries = [{ id: "P0", what }, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
+  const what: Prove = { run: starts ?? "", minutes: 3, why: "It starts." }, first = starts ? [{ id: "P0", what }] : []
+  const entries = [...first, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
   const at = (i: number) => entries.findIndex(e => e.id === plan.runIds[i])
   return {
     entries,
-    runIndexes: [0, ...keep.map(at)],
-    runWants: [what, ...keep.map(i => plan.runWants[i]!)],
-    runBases: [undefined, ...keep.map(i => plan.runBases[i])],
-    runIds: ["P0", ...keep.map(i => plan.runIds[i]!)],
+    runIndexes: [...first.map(() => 0), ...keep.map(at)],
+    runWants: [...first.map(() => what), ...keep.map(i => plan.runWants[i]!)],
+    runBases: [...first.map(() => undefined), ...keep.map(i => plan.runBases[i])],
+    runIds: [...first.map(() => "P0"), ...keep.map(i => plan.runIds[i]!)],
   }
 }
 

@@ -612,7 +612,7 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .timeline-item[data-kind=stuck] .timeline-why { border-left-color: var(--ask) }
 .timeline-note { font-size: 13px; color: var(--text); margin-top: 2px; border-left: 2px solid var(--blood); padding-left: 8px; white-space: pre-wrap; overflow-wrap: anywhere }
 
-/* --- Leaders and the tavern --- */
+/* --- Leaders --- */
 
 .leader > header { display: flex; gap: 12px; align-items: center } .leader > header > div { flex: 1; min-width: 0; display: grid }
 .leader header input { background: none; border-color: transparent; padding: 1px 6px; min-height: 0; margin-left: -6px; text-overflow: ellipsis } .leader header input:hover, .leader header input:focus { border-color: var(--seam-2) }
@@ -621,10 +621,6 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .xp { height: 6px; border-radius: 6px; background: var(--seam); overflow: hidden } .xp i { display: block; height: 100%; background: linear-gradient(90deg, #7a0715, var(--blood), #ff5565); transition: width .6s }
 .known summary, .rent summary, .tier summary { cursor: pointer; font-size: 13px; color: var(--dim); min-height: 28px; padding-top: 4px } .known summary span { margin-left: 4px }
 .known li { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; border-top: 1px solid var(--seam); padding: 8px 0 } .known li > div { display: grid; gap: 2px; min-width: 0; font-size: 13.5px } .known li button { font-size: 12.5px; min-height: 30px; padding: 2px 8px }
-.tavern { display: grid; gap: 4px } .tavern ol { display: grid; gap: 14px }
-.said { display: flex; gap: 10px; align-items: flex-start; font-size: 14px } .said > div { min-width: 0; flex: 1 } .said .author a { font-size: 12.5px; color: var(--dim) }
-.tavern [data-kind=ichor] .said { color: var(--dim) }
-.tavern > .stack { position: sticky; bottom: -14px; background: var(--ground); padding: 8px 0 14px; margin: 6px 0 -14px } .tavern textarea { resize: none } .tavern .go { justify-self: end }
 
 /* --- Servers and settings --- */
 
@@ -862,3 +858,9 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
   .known summary, .rent summary, .tier summary, .archived-fold > summary { min-height: 44px; padding-block: 12px }
   .leader header input { min-height: 44px; padding-top: 6px; padding-bottom: 6px }
 }
+
+.quest-additions { display: grid; gap: 4px; min-width: 0 }
+.quest-addition { margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere; min-width: 0 }
+.quest-addition-words { color: var(--text) }
+.quest-addition a { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; max-width: 100% }
+.quest-addition a:hover { color: var(--bright) }

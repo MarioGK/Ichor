@@ -26,7 +26,7 @@ export const ORDERS = {
   tavern: member("project", "project", "text"),
   // Servers and money.
   "agent.say": owner,
-  "server.gone": owner, "server.quiet": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
+  "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, "server.quiet": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
   // Models: quest overrides and favourite stars stay owner-only.
   words: owner, "word.add": owner, word: owner, "word.gone": owner,
   "quest.model": owner, "model.star": owner,
@@ -34,6 +34,8 @@ export const ORDERS = {
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, schedule: owner, "schedule.run": owner, "routine.undo": owner, suggestion: owner, habit: owner, "habit.gone": owner,
   // The God's own folder holds things of all Gods.
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
+  // Skills: the library and server sync stay owner-only.
+  "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
   // People and access.
   "people.add": owner, "people.unadd": owner, "people.remove": owner,
 } as const satisfies Record<string, Right>

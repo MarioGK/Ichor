@@ -315,6 +315,26 @@ export function Menu({
           <button
             type="button"
             className="mn-foot-btn"
+            aria-current={route.at === "skills" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("skills")
+            }}
+          >
+            <ArtIcon name="repo" size={17} tone={tone} />
+            <span>Skills</span>
+            {(live.skillsWaiting ?? 0) > 0 && (
+              <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={`${live.skillsWaiting} waiting`}>
+                {live.skillsWaiting}
+              </span>
+            )}
+          </button>
+        )}
+
+        {owner && (
+          <button
+            type="button"
+            className="mn-foot-btn"
             aria-current={route.at === "folder" ? "page" : undefined}
             onClick={() => {
               feel("switch")

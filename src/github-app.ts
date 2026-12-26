@@ -32,7 +32,7 @@ export type Row = { id: string; name: string; repo?: string; works: boolean; /**
 export type Account = { account: string; works: boolean; fix?: Fix; hint?: string; rows: Row[] }
 export type State =
   | { role: "member"; rows: { id: string; name: string; works: boolean }[] }
-  | { role: "owner"; app?: { name: string; owner: string; page: string }; gone?: boolean; quiet?: boolean; key: boolean; blocked?: string; accounts: Account[]; others: Row[] }
+  | { role: "owner"; app?: { name: string; owner: string; page: string }; gone?: boolean; quiet?: boolean; blocked?: string; accounts: Account[]; others: Row[] }
 
 type Found = { p: Project; repo?: string; lack?: Lack; why?: string; at?: Installation }
 
@@ -110,7 +110,7 @@ async function state(me: Me): Promise<State> {
     return { role: "member", rows: gods.map((p, i) => ({ id: p.id, name: p.name, works: !!app && !found[i]!.lack })) }
   }
   const out: Extract<State, { role: "owner" }> = {
-    role: "owner", key: !!secret("GITHUB_TOKEN"), accounts: [], others: [],
+    role: "owner", accounts: [], others: [],
     ...(blocked && { blocked }),
     ...(app && { app: { name: app.name, owner: app.owner, page: `${web()}/settings/apps/${app.slug}` } }),
   }
@@ -212,7 +212,7 @@ async function made(q: URLSearchParams, self: string) {
 
 // --- What GitHub tells ---
 
-export type Moved = { project: Project; commit: string }
+export type Moved = { project: Project; commit: string; /** The first line of what the newest commit says. */ subject: string }
 const listeners = new Set<(m: Moved) => void>()
 /** Tells as soon as the main branch of a workspace has moved at GitHub. When nothing is told, looking goes on as before. */
 export function onMoved(f: (m: Moved) => void) { listeners.add(f); return () => { listeners.delete(f) } }
@@ -238,7 +238,7 @@ async function hook(r: Request, ip: string) {
   if (what.startsWith("installation")) forgetAll()
   if (what === "push" && !x?.deleted && typeof x?.repository?.full_name === "string" && typeof x.ref === "string" && /^[0-9a-f]{40,64}$/.test(x.after)) {
     for (const project of workspacesOf(x.repository.full_name)) if (x.ref === `refs/heads/${project.branch}`)
-      for (const f of listeners) try { f({ project, commit: x.after }) } catch (e) { console.error("GitHub:", e instanceof Error ? e.message : e) }
+      for (const f of listeners) try { f({ project, commit: x.after, subject: String(x.head_commit?.message ?? "").split("\n")[0]!.slice(0, 200) }) } catch (e) { console.error("GitHub:", e instanceof Error ? e.message : e) }
   }
   return took()
 }

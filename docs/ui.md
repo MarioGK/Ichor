@@ -30,6 +30,14 @@ True black, forged silver, arterial red for what lives, one gold that means only
 - Strength None, Calm, Strong, Wild from the settings counts for all of it. With reduced motion nothing moves and nothing is lost.
 - 60 frames on a normal phone with 60 quests; only `transform` and `opacity` move; no big blur; nothing runs while the page is hidden.
 
+### Effects, for whoever changes a page
+
+- A moment starts in one place, `src/web/effects/happened.ts`, from what changed. A page never starts one by itself. It plays where the quest is seen: give a card `data-quest`, a line of news `data-news-quest`, a sign on the map `data-place`, a city `data-city`.
+- Everything that moves is in `src/web/effects/catalogue.ts` and can be played under Settings, Effects.
+- A rule for less motion stands inside `:root:not([data-motion="anyway"])`, and code asks `reducedMotion()`, never the device.
+- One sign of life for each quest. A tap is answered by `feel()`, a number that changes stands in `<CountUp>`.
+- Tests: `moments.ts`, `effects-page.ts`, `effects-fast.ts`.
+
 ## Where the pages are
 
 Since 25 December 2026 every page is in `src/web/game/`. The old files are gone. A branch that still changes one of them moves its change to the new file, in the new look, with the same feature and its test. Never bring an old file back, and never drop the feature because of the conflict.
@@ -37,7 +45,7 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 | Old | New |
 |---|---|
 | `src/web/chat.tsx` | `game/chat.tsx` (rows: `buildChatStream`; a message: `Message`; the head: `GodHead`) |
-| `src/web/board.tsx` | `game/board.tsx`, `game/heroes.tsx` (Leaders, Tavern), `game/trophies.tsx` |
+| `src/web/board.tsx` | `game/board.tsx`, `game/heroes.tsx` (Heroes), `game/trophies.tsx`, `game/notes.tsx` (quest & history notes) |
 | `src/web/questpage.tsx` | `game/quest.tsx`, `game/fight.tsx` (the Angel and the proof) |
 | `src/web/rail.tsx` | `game/menu.tsx` (menu and the bar of the phone) |
 | `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx` (`game/own-server.tsx`), `game/history.tsx` |
@@ -71,3 +79,7 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 - `kit.tsx` and `kit.css` hold every shared part. A page takes them and brings only its own layout. No second button, card, tooltip or meter.
 - No library. No build step. Load what is large only when it is shown.
 - AGENTS.md counts, above all "Great on the phone" and "Proof, not words".
+
+## Pre-"Go live" card (for Quest page, Conversation, Board, and Inbox)
+
+`GoLiveCard` in `src/web/game/golive.tsx` (`golive.css`) is the one gold card shown for a quest in state `push?` (never for guests or archived workspaces). It uses only parts from `kit.tsx`, takes all wording from `src/notice.ts`, and reads no global state so the inbox (Quest 17) can drop it in unchanged. Pass `quest` (fields used by `noticeOf`), `moves` (ordered `Move[]` such as Go live / Add it to the project, Change something, and Stop with `asksFirst: true`), and `onMove(move)`; optional `header`, `composer`, `footer`, `expandedMoveId`, `busyId`, `disabled`, `mediaUrl`, `title`, and `as` adapt the outer forged `Plate` to each surface without duplicating buttons or sentences.
