@@ -254,7 +254,7 @@ function isRawOwnerNoteRecord(m: Message): boolean {
  * Records a receipt for an owner chat note ONLY when executing inside an authenticated `say` action
  * whose workspace, submitted text hash, and reply target match.
  */
-export function bindOwnerNote(noteId: string, projectId: string, text: string, replyTo?: string): string | undefined {
+export function bindOwnerNote(noteId: string, projectId: string, text: string, replyTo?: string, replyQuest?: string, about?: string): string | undefined {
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "say" || ctx.consumed) return undefined
   if (ctx.project && ctx.project !== projectId) return undefined
@@ -265,7 +265,7 @@ export function bindOwnerNote(noteId: string, projectId: string, text: string, r
   if (ctxReply && !noteReply) return undefined
   ctx.consumed = true
   ctx.issuedId = ctx.id
-  const meta = JSON.stringify({ via: ctx.via, ...(noteReply && { replyTo: noteReply }) })
+  const meta = JSON.stringify({ via: ctx.via, ...(noteReply && { replyTo: noteReply }), ...(replyQuest && { replyQuest }), ...(about && { about }) })
   const h = contentHash(text)
   insertReceipt({ id: ctx.id, action: "say", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: noteId, path: "", revision: h, value_hash: h, meta, at: Date.now() })
   return ctx.id
@@ -285,6 +285,21 @@ export function verifiedOwnerNote(noteId: string, projectId: string): boolean {
   const linked = (m as Message & { ownerAction?: string }).ownerAction
   if (linked !== undefined && linked !== r.id) return false
   return true
+}
+
+/** A destructive reply must still point to the original server-resolved target. */
+export function deletionAuthor(m: Message): string | undefined {
+  if (!verifiedOwnerNote(m.id, m.project) || answerByNote(m.id) || m.other) return
+  const r = noteReceipt(m.id, m.project)
+  if (!r || r.actor !== m.by || r.id !== m.ownerAction) return
+  const meta = JSON.parse(r.meta)
+  if (meta.replyTo !== m.re?.message || meta.replyQuest !== m.re?.quest || meta.about !== m.about) return
+  return r.actor
+}
+
+export function directAnswerActor(actionId: string) {
+  const r = receiptById(actionId)
+  return r?.action === "answer" && !r.target_id ? r.actor : undefined
 }
 
 /** Checks whether the note's exact stored text matches `answerText` (or retry-only canonical choice on unread/approval questions). */

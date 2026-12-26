@@ -1,6 +1,7 @@
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
-import { decidePromptData } from "../decide.ts"
+import { DELETE_RULE } from "./delete-quest.ts"
+import { decidePromptData, isOwnerTurn } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
 import * as home from "../home.ts"
 import { memberCite, onlyOf, ownerOnlyMessage, publicQuest, replyTitle, safeQuestTitle } from "../member.ts"
@@ -292,6 +293,7 @@ export function buildTurn(
 
   const dec = decidePromptData(p, notes, qInfo.hasOpen)
   const noteLines = formatNotes(p, notes, wakeDir)
+  if (isOwnerTurn(notes) && notes.some(m => /\bdelete\b/i.test(m.text))) noteLines.unshift(DELETE_RULE)
   const examples = theirs ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
   const near = safe(nearLines(p, notes))
   const rules = shortHash(prompts.GOD_RULES), lines = shortHash(prompts.abilitiesText(prompts.ABILITIES_ORDER))

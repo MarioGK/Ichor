@@ -3,7 +3,7 @@ import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
 import { all, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import type { Cleanup, LeftOver, Quest, Server } from "./types.ts"
+import type { Cleanup, LeftOver, Project, Quest, Server } from "./types.ts"
 
 /** Waits between cleanup retries when a thread refuses to settle or a server does not answer; replaceable in trials. */
 export const cleanupTiming = {
@@ -344,28 +344,15 @@ function parseLine(line: string, prefix: string): { head: string; path: string }
   return { head: rest.slice(0, tab), path: rest.slice(tab + 1) }
 }
 
-/**
- * Settles all unsettled [Q<n>] threads and removes safe worktrees across own servers that are on.
- * With `once: true`, runs the first pass for an older already-cleaned quest and hands retryable left-overs to finish().
- */
-export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () => Promise<void> } = {}): Promise<void> {
-  const start = stillOver(q.id, q.state, q.ended)
-  if (!start) return
-  const p = get("project", start.project)
-  if (!p || p.archived) return
-  if (opts.once) {
-    if (!start.cleaned || start.cleanup) return
-  } else {
-    if (start.cleaned || !due(start)) return
-  }
-
+/** A deleted quest has no public record on which to save cleanup progress. */
+export async function sweepQuestServers(p: Project, n: number, valid: () => boolean) {
   const own = all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))
   const left: LeftOver[] = []
   const visitedHosts = new Set<string>()
   let hasRetryable = false
 
   for (const s of own) {
-    if (!stillOver(start.id, start.state, start.ended)) return
+    if (!valid()) return
     if (s.load && !s.load.online) {
       left.push({ kind: "server", server: s.id, why: sanitize(s.load.error || "server does not answer") })
       hasRetryable = true
@@ -375,7 +362,7 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
     if (visitedHosts.has(hostKey)) continue
 
     const threads = await t3.listThreads(s, p)
-    if (!stillOver(start.id, start.state, start.ended)) return
+    if (!valid()) return
     if (!threads) {
       left.push({ kind: "server", server: s.id, why: "server did not list its threads" })
       hasRetryable = true
@@ -383,13 +370,13 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
     }
     visitedHosts.add(hostKey)
 
-    const prefix = `[Q${start.n}]`
+    const prefix = `[Q${n}]`
     const unsettled = threads.filter(t => t.title.startsWith(prefix) && !t.settled)
     const unsettledBranches: string[] = []
     let unknownBranch = false
 
     for (const t of unsettled) {
-      if (!stillOver(start.id, start.state, start.ended)) return
+      if (!valid()) return
       const res = await t3.settle({ server: s.id, thread: t.threadId })
       if (!res.ok) {
         hasRetryable = true
@@ -407,17 +394,17 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
       }
     }
 
-    if (!stillOver(start.id, start.state, start.ended)) return
+    if (!valid()) return
     if (unknownBranch) continue
 
     const r = await run(
       s,
       WORKTREE_SCRIPT,
-      { ID: p.id, QN: String(start.n), UNSETTLED: unsettledBranches.join("\n"), EXACT_BRANCH: "" },
+      { ID: p.id, QN: String(n), UNSETTLED: unsettledBranches.join("\n"), EXACT_BRANCH: "" },
       "",
       180_000,
     ).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
-    if (!stillOver(start.id, start.state, start.ended)) return
+    if (!valid()) return
 
     if (!r.ok || !/^@done$/m.test(r.out)) {
       hasRetryable = true
@@ -428,24 +415,45 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
     for (const line of r.out.split("\n")) {
       const rem = parseLine(line, "@removed ")
       if (rem) {
-        console.log(`Quest ${start.n} cleanup (${s.id}): removed ${rem.path} (${rem.head})`)
+        console.log(`Quest ${n} cleanup (${s.id}): removed ${rem.path} (${rem.head})`)
         continue
       }
       const kept = parseLine(line, "@kept ")
       if (kept) {
-        console.log(`Quest ${start.n} cleanup (${s.id}): kept ${kept.path}: ${kept.head}`)
+        console.log(`Quest ${n} cleanup (${s.id}): kept ${kept.path}: ${kept.head}`)
         left.push({ kind: "worktree", server: s.id, path: safePath(kept.path), why: sanitize(kept.head), final: true })
         continue
       }
       const retry = parseLine(line, "@retry ")
       if (retry) {
-        console.log(`Quest ${start.n} cleanup (${s.id}): kept ${retry.path}: ${retry.head}`)
+        console.log(`Quest ${n} cleanup (${s.id}): kept ${retry.path}: ${retry.head}`)
         hasRetryable = true
         left.push({ kind: "worktree", server: s.id, path: safePath(retry.path), why: sanitize(retry.head), final: false })
       }
     }
   }
 
+  return { hasRetryable, left }
+}
+
+/**
+ * Settles all unsettled [Q<n>] threads and removes safe worktrees across own servers that are on.
+ * With `once: true`, runs the first pass for an older already-cleaned quest and hands retryable left-overs to finish().
+ */
+export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () => Promise<void> } = {}): Promise<void> {
+  const start = stillOver(q.id, q.state, q.ended)
+  if (!start) return
+  const p = get("project", start.project)
+  if (!p || p.archived) return
+  if (opts.once) {
+    if (!start.cleaned || start.cleanup) return
+  } else {
+    if (start.cleaned || !due(start)) return
+  }
+
+  const result = await sweepQuestServers(p, start.n, () => !!stillOver(start.id, start.state, start.ended))
+  if (!result) return
+  const { hasRetryable, left } = result
   const latest = stillOver(start.id, start.state, start.ended)
   if (!latest) return
   const keptLeft = left.slice(0, 100)
