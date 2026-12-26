@@ -1,10 +1,17 @@
 /** Orders of the page: server. */
+import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import * as agents from "../agents.ts"
 import { forgetMachine } from "../elastic.ts"
 import { ownName } from "../own.ts"
 import { get, remove, save } from "../store.ts"
-import { no, match, id, flag, num, opt, SERVER, SSH } from "../asked.ts"
+import { parse, vMatch, vNum, no, match, id, flag, opt, SERVER, SSH } from "../asked.ts"
+
+const vServerSsh = v.pipe(
+  v.union([v.null(), v.literal(""), vMatch(SSH, "That is no SSH name.")], "That is no SSH name."),
+  v.transform(s => s || null),
+)
+const vQuietDays = v.optional(v.pipe(vNum(1, 365), v.integer("Days must be a whole number from 1 to 365.")))
 
 export const orders = {
   server(x) {
@@ -12,7 +19,7 @@ export const orders = {
     const old = get("server", name)
     if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
     if (old?.rented && x.ssh !== undefined) no("Ichor looks after a rented server itself.")
-    const ssh = x.ssh === undefined ? (old ? old.ssh : name) : x.ssh === null || x.ssh === "" ? null : match(x.ssh, SSH, "That is no SSH name.")
+    const ssh = x.ssh === undefined ? (old ? old.ssh : name) : parse(vServerSsh, x.ssh)
     const on = opt(x.on, flag) ?? old?.on ?? true
     const only = opt(x.gods, flag) ?? old?.only === "gods"
     if (only && old?.rented) no("A rented server costs money while it is awake, so it is not kept for the Gods.")
@@ -36,8 +43,7 @@ export const orders = {
     const old = get("server", id(x.id)) ?? no("There is no such server.")
     if (old.rented) no("Only your own servers can settle your own threads.")
     const on = opt(x.on, flag) ?? false
-    const days = x.days === undefined ? (old.quietThreads?.days ?? 7) : num(x.days, 1, 365)
-    if (!Number.isInteger(days)) no("Days must be a whole number from 1 to 365.")
+    const days = parse(vQuietDays, x.days) ?? old.quietThreads?.days ?? 7
     save("server", { ...old, quietThreads: { on, days } })
   },
 } satisfies Orders

@@ -1,6 +1,6 @@
 /**
  * Tests for members getting their own "Since you left" card on All Gods (Quest 67, Task 1):
- * 1. Server checks (no browser, real startIchor + WebSocket + SQLite):
+ * 1. Server checks (no browser, real startIchor + WebSocket + FakeTs):
  *    - `feast` from a member seeds their news mark from their earlier feast, independent of the owner's newer mark
  *    - `feast` with `at: 0` from a fresh member without feast seeds about now
  *    - `news` from a member moves their mark even when older than the owner's mark, ignores lower values,
@@ -12,13 +12,11 @@
  *    - "Got it" is at least 44 px high; tapping it clears the card, reload keeps it gone, and the owner's mark did not move
  *    - Fresh member without prior feast sees All Gods without a card
  */
-import { Database } from "bun:sqlite"
-import { join } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { NEWS_KEY } from "../../src/reply.ts"
 import type { Project, User } from "../../src/types.ts"
 import { project as baseProject } from "../made-up.ts"
-import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
+import { findChromium, startBrowser, startIchor, type IchorApp, type SeedDoc } from "../page.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -79,24 +77,12 @@ async function openWs(baseUrl: string, cookieVal: string): Promise<{
   }
 }
 
-function readUserDoc(homeDir: string, id: string): User | undefined {
-  const db = new Database(join(homeDir, "ichor.db"), { readonly: true })
-  try {
-    const row = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'user' AND id = ?").get(id)
-    return row ? (JSON.parse(row.json) as User) : undefined
-  } finally {
-    db.close()
-  }
+function readUserDoc(app: IchorApp, id: string): User | undefined {
+  return app.ts.get<User>("user", id)
 }
 
-function readProjectDoc(homeDir: string, id: string): Project | undefined {
-  const db = new Database(join(homeDir, "ichor.db"), { readonly: true })
-  try {
-    const row = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(id)
-    return row ? (JSON.parse(row.json) as Project) : undefined
-  } finally {
-    db.close()
-  }
+function readProjectDoc(app: IchorApp, id: string): Project | undefined {
+  return app.ts.get<Project>("project", id)
 }
 
 async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
@@ -221,7 +207,7 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
   })
 
   try {
-    const ownerBefore = JSON.stringify(readUserDoc(ichor.homeDir, "owner"))
+    const ownerBefore = JSON.stringify(readUserDoc(ichor, "owner"))
 
     // `nobody` in no God cannot even open /live
     const nobodyLive = await fetch(`${ichor.url}/live`, {
@@ -236,60 +222,60 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
     // `feast` from mem seeds mem's mark to their earlier feast (before early return), despite owner's newer mark
     memWs.send({ order: "feast", at: T_MEM_FEAST })
     await waitDb(
-      () => readUserDoc(ichor.homeDir, "mem")?.looked?.[NEWS_KEY] === T_MEM_FEAST,
+      () => readUserDoc(ichor, "mem")?.looked?.[NEWS_KEY] === T_MEM_FEAST,
       "feast from mem seeds mem's mark to their earlier feast",
     )
-    eq(readUserDoc(ichor.homeDir, "mem")?.looked?.["w:lantern"], T_CHAT, "feast keeps mem's other marks")
-    eq(readUserDoc(ichor.homeDir, "mem")?.role, "guest", "feast keeps mem's stored role as guest")
+    eq(readUserDoc(ichor, "mem")?.looked?.["w:lantern"], T_CHAT, "feast keeps mem's other marks")
+    eq(readUserDoc(ichor, "mem")?.role, "guest", "feast keeps mem's stored role as guest")
 
     // `feast` with at 0 from fresh (no prior feast) seeds about now
     const beforeFresh = Date.now()
     freshWs.send({ order: "feast", at: 0 })
     await waitDb(
-      () => typeof readUserDoc(ichor.homeDir, "fresh")?.looked?.[NEWS_KEY] === "number",
+      () => typeof readUserDoc(ichor, "fresh")?.looked?.[NEWS_KEY] === "number",
       "feast with at 0 from fresh seeds mark",
     )
     const afterFresh = Date.now()
-    const freshMark = readUserDoc(ichor.homeDir, "fresh")?.looked?.[NEWS_KEY] ?? 0
+    const freshMark = readUserDoc(ichor, "fresh")?.looked?.[NEWS_KEY] ?? 0
     need(
       freshMark >= beforeFresh - 1_000 && freshMark <= afterFresh + 1_000,
       `fresh mark must seed about now (${beforeFresh}..${afterFresh}), got ${freshMark}`,
     )
-    eq(readUserDoc(ichor.homeDir, "fresh")?.role, "guest", "fresh stored role stays guest")
+    eq(readUserDoc(ichor, "fresh")?.role, "guest", "fresh stored role stays guest")
 
     // `news` from mem with a time older than owner's mark but newer than mem's own moves mem's mark
     memWs.send({ order: "news", at: T_MEM_MOVE })
     await waitDb(
-      () => readUserDoc(ichor.homeDir, "mem")?.looked?.[NEWS_KEY] === T_MEM_MOVE,
+      () => readUserDoc(ichor, "mem")?.looked?.[NEWS_KEY] === T_MEM_MOVE,
       "news from mem moves mem's mark even when older than owner's mark",
     )
-    eq(readUserDoc(ichor.homeDir, "mem")?.looked?.["w:lantern"], T_CHAT, "news keeps mem's other marks")
+    eq(readUserDoc(ichor, "mem")?.looked?.["w:lantern"], T_CHAT, "news keeps mem's other marks")
 
     // Lower `news` from mem is ignored
     memWs.send({ order: "news", at: T_MEM_LOWER })
     await Bun.sleep(150)
-    eq(readUserDoc(ichor.homeDir, "mem")?.looked?.[NEWS_KEY], T_MEM_MOVE, "lower news mark from mem is ignored")
+    eq(readUserDoc(ichor, "mem")?.looked?.[NEWS_KEY], T_MEM_MOVE, "lower news mark from mem is ignored")
 
     // Future `news` from mem is clamped to now and keeps other marks
     const farFuture = Date.now() + 86_400_000
     const beforeClamp = Date.now()
     memWs.send({ order: "news", at: farFuture })
     await waitDb(
-      () => (readUserDoc(ichor.homeDir, "mem")?.looked?.[NEWS_KEY] ?? 0) >= beforeClamp,
+      () => (readUserDoc(ichor, "mem")?.looked?.[NEWS_KEY] ?? 0) >= beforeClamp,
       "future news mark from mem is clamped to now",
     )
-    const clamped = readUserDoc(ichor.homeDir, "mem")?.looked?.[NEWS_KEY] ?? 0
+    const clamped = readUserDoc(ichor, "mem")?.looked?.[NEWS_KEY] ?? 0
     need(clamped <= Date.now() + 5_000 && clamped < farFuture, `mem news mark must be clamped to now, got ${clamped}`)
-    eq(readUserDoc(ichor.homeDir, "mem")?.looked?.["w:lantern"], T_CHAT, "clamped news keeps mem's other marks")
+    eq(readUserDoc(ichor, "mem")?.looked?.["w:lantern"], T_CHAT, "clamped news keeps mem's other marks")
 
     // Owner's document is completely unchanged, and mem's stored role stays guest
-    eq(JSON.stringify(readUserDoc(ichor.homeDir, "owner")), ownerBefore, "owner document is unchanged by member feast/news")
-    eq(readUserDoc(ichor.homeDir, "mem")?.role, "guest", "mem stored role stays guest")
+    eq(JSON.stringify(readUserDoc(ichor, "owner")), ownerBefore, "owner document is unchanged by member feast/news")
+    eq(readUserDoc(ichor, "mem")?.role, "guest", "mem stored role stays guest")
 
     // `news` from `nobody` in no God (taken out while socket is open) is refused with "Only the owner can do that."
     ownerWs.send({ order: "people.add", project: "lantern", email: "nobody@example.com" })
     await waitDb(
-      () => !!readProjectDoc(ichor.homeDir, "lantern")?.members?.includes("nobody"),
+      () => !!readProjectDoc(ichor, "lantern")?.members?.includes("nobody"),
       "nobody temporarily added to lantern",
     )
     const nobodyWs = await openWs(ichor.url, NOBODY_TOK)
@@ -299,8 +285,8 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
     nobodyWs.send({ order: "news", at: Date.now() })
     const refused = await nobodyWs.nextMsg(m => "wrong" in m)
     eq(refused.wrong, "Only the owner can do that.", "news from nobody in no God is refused")
-    eq(readUserDoc(ichor.homeDir, "nobody")?.looked?.[NEWS_KEY], undefined, "nobody gets no news mark")
-    eq(JSON.stringify(readUserDoc(ichor.homeDir, "owner")), ownerBefore, "owner document still unchanged")
+    eq(readUserDoc(ichor, "nobody")?.looked?.[NEWS_KEY], undefined, "nobody gets no news mark")
+    eq(JSON.stringify(readUserDoc(ichor, "owner")), ownerBefore, "owner document still unchanged")
 
     nobodyWs.close()
     freshWs.close()
@@ -538,7 +524,7 @@ if (!chromeBin) {
     await memPage.touchTap(gotRect.x + gotRect.width / 2, gotRect.y + gotRect.height / 2)
     await memPage.waitFor(`!document.querySelector("[data-news]")`, "tapping Got it clears card for mem")
     await waitDb(
-      () => readUserDoc(ichor.homeDir, "mem")?.looked?.[NEWS_KEY] === T_FORGE_NEW,
+      () => readUserDoc(ichor, "mem")?.looked?.[NEWS_KEY] === T_FORGE_NEW,
       "mem news mark saved after Got it",
     )
 
@@ -546,8 +532,8 @@ if (!chromeBin) {
     await memPage.waitFor(`document.querySelector("[data-world]")`, "mem All Gods reloaded")
     await Bun.sleep(150)
     eq(await memPage.eval<boolean>(`Boolean(document.querySelector("[data-news]"))`), false, "card stays gone for mem after reload")
-    eq(readUserDoc(ichor.homeDir, "owner")?.looked?.[NEWS_KEY], OWNER_MARK, "owner mark did not move after mem tapped Got it")
-    eq(readUserDoc(ichor.homeDir, "mem")?.role, "guest", "mem stored role stays guest")
+    eq(readUserDoc(ichor, "owner")?.looked?.[NEWS_KEY], OWNER_MARK, "owner mark did not move after mem tapped Got it")
+    eq(readUserDoc(ichor, "mem")?.role, "guest", "mem stored role stays guest")
     await memPage.close()
 
     // 2B. Fresh member `fresh` sees All Gods without a card
@@ -556,12 +542,12 @@ if (!chromeBin) {
     await freshPage.goto(ichor.url)
     await freshPage.waitFor(`document.querySelector("[data-world]")`, "fresh All Gods rendered")
     await waitDb(
-      () => typeof readUserDoc(ichor.homeDir, "fresh")?.looked?.[NEWS_KEY] === "number",
+      () => typeof readUserDoc(ichor, "fresh")?.looked?.[NEWS_KEY] === "number",
       "fresh news mark seeded on first visit",
     )
     await Bun.sleep(150)
     eq(await freshPage.eval<boolean>(`Boolean(document.querySelector("[data-news]"))`), false, "fresh sees All Gods without a card")
-    eq(readUserDoc(ichor.homeDir, "owner")?.looked?.[NEWS_KEY], OWNER_MARK, "owner mark unchanged after fresh visit")
+    eq(readUserDoc(ichor, "owner")?.looked?.[NEWS_KEY], OWNER_MARK, "owner mark unchanged after fresh visit")
     await freshPage.close()
   } finally {
     await browser.close()

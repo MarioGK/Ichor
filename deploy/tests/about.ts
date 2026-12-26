@@ -1,9 +1,6 @@
 /** The keys, the versions and the download: never the value of a key, and a member gets nothing of others. */
 import { startIchor } from "../page-kit.ts"
-import { made, stored } from "../settings-kit.ts"
-import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
-import { join } from "node:path"
+import { made } from "../settings-kit.ts"
 
 import { news } from "../../src/about.ts"
 
@@ -13,11 +10,10 @@ const docs = { ...made, message: [{ id: "m1", project: "harbor", from: "you", by
 const ichor = await startIchor({
   docs: Object.entries(docs).flatMap(([kind, l]) => (l as { id: string }[]).map(doc => ({ kind, id: doc.id, doc: doc as never }))),
   env: { ICHOR_TEST: "1", ICHOR_OWNER: "o@example.invalid", ICHOR_VERSION: "f00dcafe", AGENT37_KEY: "made-up-value-7431", SPEECH: "" },
-  beforeStart(home) {
-    const db = new Database(join(home, "auth.db"), { create: true })
-    db.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-    for (const [u, e] of [["owner", "o@example.invalid"], ["mem", "mika@example.invalid"], ["out", "out@example.invalid"]]) db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [createHash("sha256").update(u!).digest("hex"), u!, e!, Date.now() + 9e6])
-    db.close()
+  beforeStart(_home, ts) {
+    for (const [u, e] of [["owner", "o@example.invalid"], ["mem", "mika@example.invalid"], ["out", "out@example.invalid"]]) {
+      ts.seedSession({ token: u!, user: u!, email: e!, via: "ts", until: Date.now() + 9e6 })
+    }
   },
 })
 const get = (what: string, user?: string, headers: Record<string, string> = {}) => fetch(`${ichor.url}/about/${what}`, { headers: { ...(user && { cookie: `ichor=${user}` }), ...headers } })
@@ -36,7 +32,7 @@ try {
   need(!/Only the owner|Cinder|Olive|git@/.test(text), "A member gets what is not theirs.")
   need(!(await (await get("data", "out")).text()).includes("pier"), "Somebody outside gets words of a God.")
 
-  const versions = stored(ichor.home, "settings", "main").versions as { version: string; at: number }[]
+  const versions = ichor.ts.get<{ versions: { version: string; at: number }[] }>("settings", "main")!.versions
   need(versions[0]!.version === "f00dcafe" && versions.length === 3 && versions[0]!.at > versions[1]!.at, `The version is not remembered: ${JSON.stringify(versions)}`)
   need(JSON.stringify(news(["Merge branch x", "Fly\n\nLong words", "wip: y", "Join main: z", "Fly", "Land"])) === '["Fly","Land"]', "Joining branches is told as news.")
   let last = 200

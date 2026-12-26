@@ -1,11 +1,11 @@
 /** Two independent owner sessions and a member of both Gods, before and after a real restart. */
-import { Database } from "bun:sqlite"
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { fakeTs } from "../fake-ts.ts"
 import type { Message, Project, Question, Quest } from "../../src/types.ts"
 import type { State } from "../../src/web/live.ts"
 
@@ -48,27 +48,20 @@ for (const [hash, name, id] of [["#inbox", "inbox", ""], ["#inbox/a%2Fb%20c", "i
   check(!canSee(name, true) && !canSee(name, false, true) && view(true).activeRoute === "home", hash + " is private and sends a member home")
 }
 
-const home = process.env.ICHOR_HOME!
 const ownerEmail = "owner@example.invalid"
 const memberEmail = "ines@example.invalid"
-const auth = new Database(join(home, "auth.db"), { create: true })
-auth.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
+const ts = fakeTs()
 function session(user: string, email: string) {
   const token = randomUUID()
-  auth.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [
-    createHash("sha256").update(token).digest("hex"), user, email, Date.now() + 600_000,
-  ])
+  ts.seedSession({ token, user, email, via: "ts", until: Date.now() + 600_000 })
   return token
 }
 const firstToken = session("owner", ownerEmail)
 const secondToken = session("owner", ownerEmail)
 const memberToken = session("member-ines", memberEmail)
-auth.close()
 
-const db = new Database(join(home, "ichor.db"), { create: true })
-db.run("CREATE TABLE docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
 function put(kind: string, doc: { id: string } & Record<string, unknown>) {
-  db.run("INSERT INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  ts.seed(kind, doc)
 }
 const now = Date.now()
 put("user", { id: "owner", name: "Owner", email: ownerEmail, role: "owner", at: now })
@@ -96,8 +89,8 @@ for (const [n, id, name, questions] of [
 }
 const note: Message = { id: "where", project: "hearth", from: "god", asks: true, text: "Where should I put it?", answers: ["By the door", "By the window"], at: now }
 put("message", note)
-db.close()
 
+const home = process.env.ICHOR_HOME!
 const port = freePort()
 const origin = "http://127.0.0.1:" + port
 const start = () => Bun.spawn([process.execPath, "src/main.ts"], {
@@ -105,6 +98,7 @@ const start = () => Bun.spawn([process.execPath, "src/main.ts"], {
   env: {
     PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_EMPTY: "1", ICHOR_OWNER: ownerEmail,
     ICHOR_PORT: String(port), ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: origin,
+    ...ts.env,
   },
 })
 
@@ -197,6 +191,9 @@ async function run(restarted: boolean) {
       second.send({ order: "say", project: note.project, re: { message: note.id }, text: "By the door" })
       await until("God reply on both devices", () => both("ask-2,ask-3"))
       check([first, second].every(d => d.state().message.some(m => m.re?.message === note.id && m.text === "By the door")), "Both see the targeted reply and only two entries remain")
+      await until("persisted answer and reply", () =>
+        ts.get<Quest>("quest", answer.quest)?.questions?.[0]?.answer === "Brass" &&
+        ts.docs<Message>("message").some(m => m.re?.message === note.id && m.text === "By the door"))
     } else {
       check(both("ask-2,ask-3"), "The same two entries remain on both devices after restart")
     }
@@ -211,6 +208,10 @@ async function run(restarted: boolean) {
   }
 }
 
-await run(false)
-await run(true)
+try {
+  await run(false)
+  await run(true)
+} finally {
+  await ts.close()
+}
 if (checks < 23) throw new Error("Incomplete Inbox trial: " + checks)

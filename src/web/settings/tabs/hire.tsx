@@ -1,4 +1,4 @@
-import { change, useLive } from "../../live.ts"
+import { change, useLiveStore, useShallow } from "../../live.ts"
 import { money } from "../../ui.tsx"
 import { MachineRows, Machines, OwnKey, reaches, type Rent } from "../rent-parts.tsx"
 import { Num, Own, Section, Switch } from "../row.tsx"
@@ -15,10 +15,12 @@ const S = items({
   disk_gb: { name: "Disk of each", what: "Room for the repository and what is built from it.", help: "It costs a little also while a machine sleeps. Counts for new machines.", words: "size storage gb space" },
   key: { name: "Key of Agent 37", what: "With its own key this God pays from its own wallet.", help: "It is tried once when you enter it, and never shown again. Machines keep the key they were made with until they are ended.", words: "api key token account wallet" },
 })
-const of = ({ live, p }: Pick<Seen, "live" | "p">) => { const m = live.settings.find(s => s.id === "main"), all = m?.rent ?? usual, mine = p && m?.rents?.[p.id]; return { all, own: mine?.own ?? {}, now: mine?.state, own_key: !!mine?.key?.own, most_gb: m?.rent_state?.memory_gb } }
+const of = ({ live, p }: { live: Pick<Seen["live"], "settings">; p?: Seen["p"] }) => { const m = live.settings.find(s => s.id === "main"), all = m?.rent ?? usual, mine = p && m?.rents?.[p.id]; return { all, own: mine?.own ?? {}, now: mine?.state, own_key: !!mine?.key?.own, most_gb: m?.rent_state?.memory_gb } }
 
 function View({ p }: ViewProps) {
-  const live = useLive(), { all, own, now, own_key, most_gb } = of({ live, p })
+  const settings = useLiveStore(s => s.settings)
+  const list = useLiveStore(useShallow(s => p ? s.server.filter(x => x.rented?.project === p.id) : []))
+  const { all, own, now, own_key, most_gb } = of({ live: { settings }, p })
   if (!p) return null
   // The value for all is the usual one. Going back to it takes the own one away, so that it follows again.
   const keep = (k: "day_usd" | "month_usd") => ({ s: S[k], value: own[k] ?? all[k], usual: all[k], save: (v: number) => change("rent.of", { project: p.id, [k]: v === all[k] ? null : v }) })
@@ -29,7 +31,7 @@ function View({ p }: ViewProps) {
       {now?.why && <p className="st-note">{now.why}</p>}
       <Switch s={S.on} value={own.on !== false} usual={true} save={on => change("rent.of", { project: p.id, on: on ? null : false })} />
       <div className="st-facts"><div><small>Today</small><b>{money(now?.day_usd ?? 0)}</b></div><div><small>This month</small><b>{money(now?.month_usd ?? 0)}</b></div>{now?.balance_usd !== undefined && <div><small>Left with its key</small><b>{money(now.balance_usd)}</b></div>}</div>
-      <Own s={S.machines}><Machines list={live.server.filter(s => s.rented?.project === p.id)} /></Own>
+      <Own s={S.machines}><Machines list={list} /></Own>
     </Section>
     <Section title="Its own limits">
       <Num {...keep("day_usd")} least={0} most={1000} before="$" />

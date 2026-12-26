@@ -1,8 +1,8 @@
 /** Who somebody is: signing in with TerraScale, sessions, the owner's key and rate limits.
  *  Whoever gets in as owner can run agents with full rights on the owner's machines, so everything here says no in doubt. */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { Database } from "bun:sqlite"
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { privateTable } from "./private-store.ts"
 import { all, get, home, save, secret } from "./store.ts"
 import { recoveryStyle } from "./recovery-style.ts"
 import type { User } from "./types.ts"
@@ -34,18 +34,21 @@ const byTry = `try:${sha(key).slice(0, 16)}`
 export const isKey = (a: string) => equal(a, key)
 export const bearer = (r: Request) => { const h = r.headers.get("authorization") ?? ""; return h.startsWith("Bearer ") && isKey(h.slice(7)) }
 
-// --- Sessions: a file of their own, never in the shared documents, and only the hash of each token ---
+// --- Sessions: server-only private store, never in the shared documents, and only the hash of each token ---
 
-export const db = new Database(`${home}/auth.db`, { create: true })
-chmodSync(`${home}/auth.db`, 0o600)
-db.run("PRAGMA journal_mode = WAL")
-db.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-type Row = { user: string; email: string; via: string; until: number }
-const find = db.query<Row, [string]>("SELECT user, email, via, until FROM sessions WHERE hash = ?")
+type SessionRow = { hash: string; user: string; email: string; via: string; until: number }
+const sessions = privateTable<SessionRow>("sessions")
 
 /** Who is signed in with this address. Only a checked address is kept with a session, so nobody gets in by claiming one. */
-const byEmail = db.query<{ user: string }, [string, number]>("SELECT user FROM sessions WHERE email = ? AND via = 'ts' AND until > ? ORDER BY until DESC LIMIT 1")
-export const signedInAs = (email: string) => (email ? byEmail.get(email, Date.now())?.user : undefined)
+export function signedInAs(email: string): string | undefined {
+  if (!email) return
+  const now = Date.now()
+  let best: SessionRow | undefined
+  for (const s of sessions.all()) {
+    if (s.email === email && s.via === "ts" && s.until > now && (!best || s.until > best.until)) best = s
+  }
+  return best?.user
+}
 
 const DAYS = 30, TRY_MS = 2 * 60_000
 const cookieName = (name: string) => https ? `__Host-${name}` : name
@@ -54,7 +57,7 @@ const read = (r: Request, name: string) => new Bun.CookieMap(r.headers.get("cook
 
 /** The session with this hash, if it still holds. Ownership is decided anew each time, by what `ICHOR_OWNER` says now. */
 export function live(hash: string): Me | undefined {
-  const s = find.get(hash)
+  const s = sessions.get(hash)
   if (!s || s.until < Date.now() || (s.via !== "ts" && s.via !== byKey && s.via !== byTry)) return
   if (s.via === byTry) return { id: s.user, owner: true, session: hash, trying: true }
   return { id: s.user, owner: s.via === byKey || isOwnerEmail(s.email), session: hash }
@@ -63,12 +66,12 @@ export const session = (r: Request) => { const t = read(r, "ichor"); return t ? 
 
 /** Returns the cookie of a new session. `email` is only what TerraScale has verified. */
 function openSession(user: string, email: string, via: string) {
-  const t = token()
-  db.run("DELETE FROM sessions WHERE until < ?", [Date.now()])
-  db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(t), user, email, via, Date.now() + DAYS * 86_400_000])
+  const t = token(), now = Date.now(), hash = sha(t)
+  sessions.delWhere(s => s.until < now)
+  sessions.set(hash, { hash, user, email, via, until: now + DAYS * 86_400_000 })
   return cookie("ichor", t, DAYS * 86_400)
 }
-const endSession = (hash: string) => db.run("DELETE FROM sessions WHERE hash = ?", [hash])
+const endSession = (hash: string) => sessions.del(hash)
 
 /** Ends the session of this browser. Returns who it was, and the cookie that forgets it. */
 export function logout(r: Request) {
@@ -101,16 +104,18 @@ export function openKey(given: string) {
 
 /** A short-lived read-only owner session for trying a running Ichor. Writes no user document and ends with the key. */
 export function openTry(): { cookie: string; until: number } {
-  const t = token(), until = Date.now() + TRY_MS
-  db.run("DELETE FROM sessions WHERE until < ?", [Date.now()])
-  db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(t), "ichor-try", "", byTry, until])
+  const t = token(), now = Date.now(), until = now + TRY_MS, hash = sha(t)
+  sessions.delWhere(s => s.until < now)
+  sessions.set(hash, { hash, user: "ichor-try", email: "", via: byTry, until })
   return { cookie: `${cookieName("ichor")}=${t}`, until }
 }
 
 /** Ends a try session by its plain `name=value` cookie pair. */
 export function endTry(pair: string): void {
   const t = new Bun.CookieMap(pair).get(cookieName("ichor")) ?? ""
-  if (t) db.run("DELETE FROM sessions WHERE hash = ? AND via = ?", [sha(t), byTry])
+  if (!t) return
+  const hash = sha(t), s = sessions.get(hash)
+  if (s && s.via === byTry) sessions.del(hash)
 }
 
 // --- Rate limits ---

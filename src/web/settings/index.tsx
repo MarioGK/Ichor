@@ -1,8 +1,9 @@
 /** The settings: at the side whose they are and their tabs, beside it one tab. On the phone first the list, then the tab. */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { Project } from "../../types.ts"
+import { Button } from "../game/kit.tsx"
 import { ArtIcon } from "../game/world.tsx"
-import { useLive } from "../live.ts"
+import { useLiveSlice, type State } from "../live.ts"
 import { usePush } from "../notify.tsx"
 import { go, Icon, Tile } from "../ui.tsx"
 import { find } from "./find.ts"
@@ -83,10 +84,10 @@ function useTarget(box: { current: HTMLElement | null }, key: string, target?: s
 }
 
 export function Settings({ place, p, tab, target }: Whose & { tab?: string; target?: string }) {
-  const live = useLive(), wide = useWide(), role = roleOf(live)
+  const live = useLiveSlice(s => ({ me: s.me, project: s.project, settings: s.settings, server: s.server, store: s.store, home: s.home, habit: s.habit, speech: s.speech })), wide = useWide(), role = roleOf(live)
   useKept(); usePush()
   const [query, setQuery] = useState(""), list = useRef<HTMLElement>(null), box = useRef<HTMLDivElement>(null)
-  const seen: Seen = { live, role, p }, here: Whose = { place, p }
+  const seen: Seen = { live: live as State, role, p }, here: Whose = { place, p }
   const own = tabs.filter(t => t.place === place && seesTab(t, seen))
   const chosen = own.find(t => t.id === tab) ?? (wide ? own[0] : undefined)
   const all: Whose[] = [{ place: "ichor" },
@@ -97,7 +98,13 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
 
   const listed = !wide && !chosen
   const back = !wide && chosen ? addressOf(place, space) : place === "ichor" ? "menu" : `w/${space}`
-  const backSays = !wide && chosen ? "Back to the list" : place === "ichor" ? "Back to the menu" : "Back to the God"
+  const backSays = !wide && chosen ? "Back to settings list" : place === "ichor" ? "Back to the menu" : `Back to ${nameOf(here)}`
+  const goBack = () => {
+    // A tap on Safari may leave the field focused. Save its edit before leaving.
+    const active = document.activeElement
+    if (active instanceof HTMLElement && box.current?.contains(active)) active.blur()
+    go(back, true)
+  }
   const first = () => list.current?.querySelector<HTMLAnchorElement>(".st-hits a")
   const side = (wide || listed) && <nav className="st-side" ref={list} aria-label="Settings">
     <div className="st-search"><ArtIcon name="search" size={16} /><input type="search" value={query} placeholder="Find a setting" aria-label="Find a setting" enterKeyHint="search" autoComplete="off"
@@ -114,7 +121,7 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
   const View = chosen?.View
   return <div className="st-page">
     <header className="bar-top">
-      <button className={`icon-button back${place === "ichor" ? "" : " always"}`} aria-label={backSays} title={backSays} onClick={() => go(back)}><Icon name="back" /></button>
+      <Button className="st-back" aria-label={backSays} title={backSays} icon={<Icon name="back" size={16} />} onClick={goBack}>Back</Button>
       <Picture w={here} size={32} />
       <div className="who"><h1>{chosen && !listed ? chosen.name : place === "ichor" ? "Settings" : nameOf(here)}</h1><small>{chosen && !listed ? place === "ichor" ? chosen.scope ?? "For all Gods" : `${nameOf(here)} · ${saysWhose(here)}` : saysWhose(here)}</small></div>
     </header>

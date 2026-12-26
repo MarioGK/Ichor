@@ -7,7 +7,6 @@
  * - A member of a God sees ONLY the line (no button, no menu, no kept count, no Undo)
  * - Touch targets >= 44px on phone, zero horizontal overflow, WCAG AA contrast >= 4.5:1 in dark & light
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
@@ -18,6 +17,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Fresh, Routine } from "../../src/types.ts"
 import { FreshLine } from "../../src/web/fresh.tsx"
+import { fakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 import { started } from "../pace.ts"
 
@@ -56,6 +56,7 @@ need(chromeBin, "Start fresh requires Chromium. Set ICHOR_CHROME to its executab
 const REPO = resolve(import.meta.dir, "../..")
 const tmp = mkdtempSync("/tmp/ichor-fresh-ui-")
 const procs: Bun.Subprocess[] = []
+const ts = fakeTs()
 let oauthAsked = new URLSearchParams()
 
 function freePort(): Promise<number> {
@@ -73,8 +74,13 @@ function freePort(): Promise<number> {
 const fakeAuth = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
+  idleTimeout: 0,
   async fetch(r): Promise<Response> {
-    const path = new URL(r.url).pathname
+    const u = new URL(r.url)
+    const path = u.pathname
+    if (path.startsWith("/databases/") || path === "/buckets" || path.startsWith("/buckets/")) {
+      return fetch(new URL(path + u.search, ts.url), r)
+    }
     if (path === "/oauth/userinfo") return Response.json({ sub: "guest-fresh", email: "guest@example.com", email_verified: true, name: "Guest" })
     const form = new URLSearchParams(await r.text())
     if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== oauthAsked.get("code_challenge")) {
@@ -89,6 +95,7 @@ async function cleanup() {
   for (const p of procs) { try { p.kill("SIGTERM") } catch {} }
   await Bun.sleep(200)
   for (const p of procs) { try { if (p.exitCode === null) p.kill("SIGKILL") } catch {} }
+  ts.close()
   fakeAuth.stop(true)
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
@@ -96,11 +103,7 @@ async function cleanup() {
 try {
   const homeDir = join(tmp, "ichor")
   mkdirSync(homeDir, { recursive: true, mode: 0o700 })
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  const put = (kind: string, doc: { id: string } & Record<string, unknown>) => ts.seed(kind, doc)
 
   const now = Date.now()
   const models = { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "claudeAgent/claude-opus-5-6:medium", judge: "claudeAgent/claude-opus-5-6:high", helper: "claudeAgent/claude-haiku-5-5:low" }
@@ -151,7 +154,6 @@ try {
   put("message", { id: "m-open-1", project: "p-main", from: "you", by: "owner", text: "An open message still waiting.", at: now - 700_000, note: "open", missed: 0 })
   put("message", { id: "m-room-1", project: "p-hall", from: "you", by: "owner", text: "Shared discussion before fresh start.", at: now - 90_000, note: "done", became: { kind: "answer" } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
-  db.close()
 
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
@@ -170,6 +172,8 @@ try {
       ICHOR_EMPTY: "1",
       TS_URL: `http://127.0.0.1:${fakeAuth.port}`,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
+      TS_KEY: ts.apiKey,
+      TS_DATABASE: ts.database,
     },
   })
   procs.push(app)
@@ -439,25 +443,28 @@ try {
   await ownerPage.evalPage('location.hash = "#w/p-main/chat"')
   await ownerPage.waitFor(`document.querySelector(".fresh-line") && !document.querySelector(".fresh-line").textContent.includes("kept")`, "nothing kept after dropping the old message")
   await decisions(true)
-  const stored = new Database(join(homeDir, "ichor.db"), { readonly: true })
-  const doc = (kind: string, id: string) => JSON.parse(stored.query<{ json: string }, [string, string]>(
-    "SELECT json FROM docs WHERE kind = ? AND id = ?",
-  ).get(kind, id)!.json)
-  const lines = doc("project", "p-main").fresh
+  const doc = (kind: string, id: string) => ts.get<any>(kind, id)!
+  const waitDoc = async (kind: string, id: string, pred: (d: any) => boolean) => {
+    for (const end = Date.now() + 3_000; Date.now() < end; await Bun.sleep(20)) {
+      const d = ts.get<any>(kind, id)
+      if (d && pred(d)) return d
+    }
+    return ts.get<any>(kind, id)!
+  }
+  const lines = (await waitDoc("project", "p-main", p => p.fresh?.length === 2)).fresh
   need(lines.length === 2 && lines[0].kept === 1 && !lines[1].kept, "Expected one kept, then zero")
-  need(doc("message", "m-open-1").became?.kind === "dropped", "Settings did not drop the old note")
+  need((await waitDoc("message", "m-open-1", m => m.became?.kind === "dropped")).became?.kind === "dropped", "Settings did not drop the old note")
 
   await ownerPage.evalPage('location.hash = "#w/p-main/chat/suggest-light"')
   await ownerPage.waitFor(`document.querySelector('[data-msg="suggest-light"][data-flash="true"]')`, "jump to carried suggestion")
   await decisions(true)
   await ownerPage.evalPage(`document.querySelector('.gchat-stream [data-quest="q-plan"] [data-main-button]').click()`)
   await ownerPage.waitFor(`!document.querySelector('.gchat-stream [data-quest="q-plan"]')`, "approved plan leaves fresh view")
-  need(doc("quest", "q-plan").state === "working", "Go did not approve the plan")
+  need((await waitDoc("quest", "q-plan", q => q.state === "working")).state === "working", "Go did not approve the plan")
   await ownerPage.evalPage('document.querySelector(".gchat-stream .suggest-actions button.quiet").click()')
   await ownerPage.waitFor('!document.querySelector(".gchat-stream .suggest-card")', "declined suggestion leaves fresh view")
-  need(doc("message", "suggest-light").suggest.state === "no", "No did not decline the suggestion")
+  need((await waitDoc("message", "suggest-light", m => m.suggest?.state === "no")).suggest.state === "no", "No did not decline the suggestion")
   need(!await ownerPage.evalPage(`!!document.querySelector('[data-msg="m-old-1"]')`), "Resolving a focused decision restored unrelated history")
-  stored.close()
   await ownerPage.evalPage('document.querySelector(".older").click()')
   await ownerPage.waitFor(`document.querySelector('[data-msg="m-old-1"]')`, "show local history")
   await ownerPage.evalPage('document.querySelector(".older").click()')

@@ -7,6 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Project } from "../../src/types.ts"
+import { fakeTs } from "../fake-ts.ts"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 const again = process.argv[2]
@@ -64,11 +65,13 @@ const ac = new AbortController()
 let code = 0
 const output: string[] = []
 for (const k of ["log", "error", "warn"] as const) { const f = console[k]; console[k] = (...x: unknown[]) => { output.push(x.map(String).join(" ")); if (process.env.LOUD || k === "log") f(...x) } }
+const ts = again ? undefined : fakeTs()
 try {
   if (!again) {
     const at = `http://127.0.0.1:${away!.port}`
-    Object.assign(process.env, { ICHOR_HOME: tmp, ICHOR_ORIGIN: "https://ichor.example.test", AGENT37_URL: `${at}/v1`, AGENT37_EXEC_URL: `${at}/x`, AGENT37_KEY: K.shared, MODEL_URL: at, MODEL_KEY: "m", GITHUB_TOKEN: "g", ICHOR_GITHUB_URL: at })
+    Object.assign(process.env, { ICHOR_HOME: tmp, ICHOR_ORIGIN: "https://ichor.example.test", AGENT37_URL: `${at}/v1`, AGENT37_EXEC_URL: `${at}/x`, AGENT37_KEY: K.shared, MODEL_URL: at, MODEL_KEY: "m", GITHUB_TOKEN: "g", ICHOR_GITHUB_URL: at, ...ts!.env })
   }
+  const { privateTable, settledPrivate } = await import("../../src/private-store.ts")
   const store = await import("../../src/store.ts")
   const servers = await import("../../src/servers.ts")
   const keys = await import("../../src/rent-keys.ts")
@@ -181,8 +184,8 @@ try {
   need(later.some(x => x.what === "sleep") && later.some(x => x.what === "delete") && later.every(x => x.key === K.a), `Not every call for it used its own key: ${JSON.stringify(later)}`)
   await until("The settings still speak of an old key.", () => !rents("a")?.key?.old)
   need(keys.keyOf(old.rented!.key) === undefined, "The old key is kept although nothing needs it.")
-  const bytes = ["rent.db", "rent.db-wal"].map(f => { try { return readFileSync(join(tmp, f), "latin1") } catch { return "" } }).join("")
-  need(!bytes.includes(K.a) && bytes.includes(K.a2), "The old key can still be read in the file.")
+  const bytes = JSON.stringify(privateTable("rent_keys").all())
+  need(!bytes.includes(K.a) && bytes.includes(K.a2), "The old key can still be read in the private store.")
 
   // --- A key that Agent 37 refuses ---
   wants = [b, c]
@@ -234,6 +237,7 @@ try {
   clearInterval(keep); ac.abort()
   const spent = rents("a")!.state!.month_usd
   await store.settled(2_000)
+  await settledPrivate(2_000)
   const p = Bun.spawn([process.execPath, import.meta.path, "again"], { stdout: "pipe", stderr: "pipe", env: { ...process.env, SPENT: `${spent}` } })
   const [so, se] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
   need(await p.exited === 0 && so.includes("restarted well"), `After a restart: ${so}\n${se.slice(-1500)}`)
@@ -243,12 +247,13 @@ try {
 
   // --- The keys are nowhere else ---
   const files: string[] = []
-  const walk = (dir: string) => { for (const f of readdirSync(dir)) { const path = join(dir, f); if (statSync(path).isDirectory()) walk(path); else if (!f.startsWith("rent.db")) files.push(path) } }
+  const walk = (dir: string) => { for (const f of readdirSync(dir)) { const path = join(dir, f); if (statSync(path).isDirectory()) walk(path); else files.push(path) } }
   walk(tmp)
-  need(files.length > 2, "Nothing was searched.")
+  need(files.length > 0, "Nothing was searched.")
+  const dbFiles = files.filter(f => /\.db(-wal|-shm)?$/.test(f))
+  need(dbFiles.length === 0, `Unexpected SQLite files on disk: ${dbFiles.join(", ")}`)
   const places = [...files.map(f => [f, readFileSync(f, "latin1")] as const), ["the output", output.join("\n")] as const, ["what was sent to machines", sent.join("\n")] as const, ["the documents", JSON.stringify([store.all("settings"), store.all("server")])] as const]
   for (const key of Object.values(K)) for (const [where, text] of places) need(!text.includes(key) && !text.includes(btoa(key)), `The key ${key.slice(0, 8)}… stands in ${where}.`)
-  need((statSync(join(tmp, "rent.db")).mode & 0o077) === 0, "Others can read the file of the keys.")
   need((await a37.exec("i-unknown", "true")).err === "Ichor does not know this machine.", "A command goes to a machine that nobody knows.")
   await Promise.race([loop, Bun.sleep(500)])
   console.log(`Each workspace rents for itself: ${calls.length} calls, each with the right key; searched ${files.length} files.`)
@@ -258,6 +263,7 @@ try {
   code = 1
 } finally {
   away?.stop(true)
+  ts?.close()
   if (!again) rmSync(tmp, { recursive: true, force: true })
   process.exit(code)
 }

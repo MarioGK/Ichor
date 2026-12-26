@@ -6,7 +6,7 @@
  * 2. Non-secret multipart free-text drafts (e.g. "Markdown" + "夜の読書") survive Page.reload in Chromium
  *    with Send still enabled, and are cleared from sessionStorage once the question is answered.
  */
-import { Database } from "bun:sqlite"
+import { fakeTs } from "../fake-ts.ts"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -157,13 +157,12 @@ mkdirSync(ichorHome, { recursive: true })
 
 let serverProc: ReturnType<typeof Bun.spawn> | undefined
 let chromeProc: ReturnType<typeof Bun.spawn> | undefined
+const ts = fakeTs()
 
 try {
   const now = Date.now()
   const shift = now - byKey.question_choices.at - 20 * 60_000
-  const db = new Database(join(ichorHome, "ichor.db"), { create: true })
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const putDoc = db.query("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)")
+  const putDoc = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
 
   putDoc.run("user", "owner", JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: now - 86_400_000 }))
   putDoc.run("project", project.id, JSON.stringify(project))
@@ -216,7 +215,6 @@ try {
   }
   const pickedIds = new Set([qChoices.id, qMulti.id])
   for (const t of tasks.filter(x => pickedIds.has(x.quest))) putDoc.run("task", t.id, JSON.stringify(t))
-  db.close()
 
   const qChoicesAsk = qChoices.questions[0]!
   const qMultiAsk = qMulti.questions[0]!
@@ -233,6 +231,7 @@ try {
       ICHOR_EMPTY: "1",
       ICHOR_PORT: String(port),
       ICHOR_HOST: "127.0.0.1",
+      ...ts.env,
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -473,6 +472,7 @@ try {
 } finally {
   chromeProc?.kill()
   serverProc?.kill()
+  ts.close()
   await Bun.sleep(100)
   rmSync(tmp, { recursive: true, force: true })
 }

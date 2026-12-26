@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
+import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { leaders, NOW, project, quests, tasks } from "./made-up.ts"
 
 const DEFAULT_BEFORE = "37a54c2fd0881ed5fda619e7036f2a7bd4f0bafa"
@@ -175,7 +176,14 @@ function seedDb(homeDir: string, shift: number) {
   db.close()
 }
 
-// --- Process & temporary directory lifecycle ---
+function seedTs(ts: FakeTs, shift: number) {
+  ts.seed("project", shiftTimes(project, shift))
+  for (const l of leaders) ts.seed("leader", shiftTimes(l, shift))
+  for (const q of quests) ts.seed("quest", shiftTimes(q, shift))
+  for (const t of tasks) ts.seed("task", shiftTimes(t, shift))
+}
+
+let afterTs: FakeTs | undefined
 
 const tmpRoot = mkdtempSync(join(tmpdir(), "ichor-shots-"))
 const procs: Bun.Subprocess[] = []
@@ -195,6 +203,7 @@ async function cleanup() {
       if (p.exitCode === null) p.kill("SIGKILL")
     } catch {}
   }
+  try { afterTs?.close() } catch {}
   try { rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
 }
 
@@ -228,7 +237,7 @@ type RunningServer = {
   proc: Bun.Subprocess
 }
 
-async function startIchor(name: string, cwd: string, homeDir: string, port: number): Promise<RunningServer> {
+async function startIchor(name: string, cwd: string, homeDir: string, port: number, extraEnv: Record<string, string> = {}): Promise<RunningServer> {
   const url = `http://127.0.0.1:${port}`
   const proc = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd,
@@ -243,6 +252,7 @@ async function startIchor(name: string, cwd: string, homeDir: string, port: numb
       ICHOR_ORIGIN: url,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
+      ...extraEnv,
     },
   })
   procs.push(proc)
@@ -810,12 +820,14 @@ async function run(): Promise<number> {
   const shift = Date.now() - NOW
   const [beforePort, afterPort] = await Promise.all([freePort(), freePort()])
   seedDb(beforeHome, shift)
-  seedDb(afterHome, shift)
+  mkdirSync(afterHome, { recursive: true, mode: 0o700 })
+  afterTs = fakeTs()
+  seedTs(afterTs, shift)
 
   // Unpack 'before', start 'after', and launch Chromium at the same time.
   const [, afterSrv, cdp] = await Promise.all([
     unpackBefore(beforeCommit, beforeSrc),
-    startIchor("after", REPO, afterHome, afterPort),
+    startIchor("after", REPO, afterHome, afterPort, afterTs.env),
     CDP.launch(chromeBin!, chromeProfile),
   ])
   const beforeSrv = await startIchor("before", beforeSrc, beforeHome, beforePort)

@@ -638,12 +638,13 @@ window.__run48Mp = async () => {
 )
 
 const heifRequests: string[] = []
+const heifExtra = Object.fromEntries(heifFiles.map(([p, f]) => [p, { body: f.body, type: f.body.type }]))
 const csp = ichorCsp()
 const modServer = await serveModule({
   entry: harnessTs,
   title: "Photo Test",
   extraFiles: {
-    ...heifPaths,
+    ...heifExtra,
     "/samples/": SAMPLES_DIR,
   },
   fetch(_req, url) {
@@ -1203,7 +1204,7 @@ import { preparePhoto } from "${resolve(import.meta.dir, "../../src/web/photo.ts
   const ffSrv = await serveModule({
     entry: ffEntry,
     title: "Photo Firefox Test",
-    extraFiles: { ...heifPaths, "/samples/": SAMPLES_DIR },
+    extraFiles: { ...heifExtra, "/samples/": SAMPLES_DIR },
     async fetch(req, url) {
       if (url.pathname.startsWith("/heif-1.23.7/")) ffHeifTotal++
       if (url.pathname === "/mark-before-heic" && req.method === "POST") {

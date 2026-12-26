@@ -79,7 +79,7 @@ async function worker(id: string, run: number, src: string, model: string, realH
   const store = await import(join(tree, "src", "store.ts")) as typeof import("../src/store.ts")
   const god = await import(join(tree, "src", "god.ts")) as typeof import("../src/god.ts")
   const prompts = await import(join(tree, "src", "prompts.ts")) as typeof import("../src/prompts.ts")
-  if (!store.home.startsWith(root) || store.state.kind !== "file") throw new Error("The store is not in its own folder.")
+  if (!store.home.startsWith(root) || store.state.kind !== "memory") throw new Error("The store is not in its own folder.")
 
   // The board, moved to now, with ids that one can read.
   const now = Date.now()

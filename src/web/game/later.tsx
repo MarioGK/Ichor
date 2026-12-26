@@ -1,37 +1,76 @@
 /** Pages that are not needed at once. Each is a file of its own, so that the first page stays light. */
-import { useEffect, useState, type ComponentType } from "react"
+import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from "react"
 import { Button, Skeleton } from "./kit.tsx"
 
 export type Later<P> = ComponentType<P> & { load: () => Promise<unknown> }
 
-/** A page that loads when it is first shown, or before by `loadRest`. Once it is there it shows without any wait. */
-export function later<P extends object>(get: () => Promise<ComponentType<P>>, as: "main" | "div" = "main"): Later<P> {
-  let ready: ComponentType<P> | undefined, pending: Promise<unknown> | undefined
-  // A failed try is forgotten, so that the next one asks again.
-  const load = () => pending ??= get().then(c => { ready = c }, e => { pending = undefined; throw e })
-  const Page = (props: P) => {
-    const [state, setState] = useState<"wait" | "slow" | "failed">("wait")
-    const [round, setRound] = useState(0)
-    const missing = !ready
-    useEffect(() => {
-      if (!missing) return
-      let here = true
-      const slow = setTimeout(() => { if (here) setState("slow") }, 400)
-      load().then(() => { if (here) setRound(n => n + 1) }, () => { if (here) setState("failed") }).finally(() => clearTimeout(slow))
-      return () => { here = false; clearTimeout(slow) }
-    }, [missing, round])
-    if (ready) { const C = ready; return <C {...props} /> }
-    const Box = as
-    return <Box className="gk-later" role={state === "failed" ? "alert" : "status"}>
-      {state === "slow" && <><p>Opening…</p><Skeleton lines={6} /></>}
-      {state === "failed" && <>
+type BoxTag = "main" | "div"
+
+function LaterFallback({ as: Box }: { as: BoxTag }) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 400)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <Box className="gk-later" role="status">
+      {slow && <><p>Opening…</p><Skeleton lines={6} /></>}
+    </Box>
+  )
+}
+
+class LaterErrorBoundary extends Component<
+  { as: BoxTag; onRetry: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children
+    const Box = this.props.as
+    return (
+      <Box className="gk-later" role="alert">
         <p>This page did not load. It can happen after a new version, or with a weak connection.</p>
         <div>
-          <Button kind="main" onClick={() => { setState("wait"); setRound(n => n + 1) }}>Try again</Button>
+          <Button kind="main" onClick={this.props.onRetry}>Try again</Button>
           <Button kind="quiet" onClick={() => location.reload()}>Reload</Button>
         </div>
-      </>}
-    </Box>
+      </Box>
+    )
+  }
+}
+
+/** A page that loads when it is first shown, or before by `loadRest`. Once it is there it shows without any wait. */
+export function later<P extends object>(get: () => Promise<ComponentType<P>>, as: BoxTag = "main"): Later<P> {
+  let ready: ComponentType<P> | undefined, pending: Promise<ComponentType<P>> | undefined
+  let Lazy: LazyExoticComponent<ComponentType<P>> | undefined
+  // A failed try is forgotten, so that the next one asks again.
+  const load = () => pending ??= get().then(c => (ready = c), e => { pending = undefined; Lazy = undefined; throw e })
+  const getLazy = () => Lazy ??= lazy(() => load().then(c => ({ default: c })))
+
+  const Page = (props: P) => {
+    const [round, setRound] = useState(0)
+    if (ready) {
+      const C = ready
+      return <C {...props} />
+    }
+    const LazyPage = getLazy()
+    const retry = () => {
+      pending = undefined
+      Lazy = undefined
+      setRound(n => n + 1)
+    }
+    return (
+      <LaterErrorBoundary key={round} as={as} onRetry={retry}>
+        <Suspense fallback={<LaterFallback as={as} />}>
+          <LazyPage {...props} />
+        </Suspense>
+      </LaterErrorBoundary>
+    )
   }
   return Object.assign(Page, { load })
 }

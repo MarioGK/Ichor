@@ -9,7 +9,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../home.ts"
 import type { Project } from "../types.ts"
 import folderCss from "./folder.css" with { type: "text" }
-import { holds, onFolder, order, useLive } from "./live.ts"
+import { holds, onFolder, order, useLiveSlice } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { where } from "./where.ts"
 import { clock, day, folderHref, go, Icon, parseRoute, short, Sure } from "./ui.tsx"
@@ -775,9 +775,11 @@ export function FileHistoryView({
 // --- Live stateful FolderPage ---
 
 export function FolderPage({ path }: { path: string }) {
-  const live = useLive()
-  const projects = live.project
-  const home = live.home
+  const { project: projects, home, hellos } = useLiveSlice(s => ({
+    project: s.project,
+    home: s.home,
+    hellos: s.hellos,
+  }))
   const isList = !path
 
   const askRef = useRef(1)
@@ -971,7 +973,7 @@ export function FolderPage({ path }: { path: string }) {
       if (WS_INST_PATH.test(path)) fetchGeneralForBudget()
       else setGeneralLength(undefined)
     }
-  }, [path, live.hellos, home?.state === "off"])
+  }, [path, hellos, home?.state === "off"])
 
   // Restore draft for new skill or new workspace instructions when opening those forms.
   useEffect(() => {

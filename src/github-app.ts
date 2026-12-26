@@ -3,12 +3,11 @@
  * itself. Everything here is under /github/. The keys stay in `github.ts`.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { Database } from "bun:sqlite"
-import { chmodSync } from "node:fs"
 import { godsOf } from "./access.ts"
 import { https, origin, session, sha, sorry, token, tooMany, type Me } from "./auth.ts"
 import { appToken, ask, forgetAll, hookSecret, keepApp, known, nameOf, NoToken, web, workspacesOf, type Installation, type Lack } from "./github.ts"
-import { all, home, secret } from "./store.ts"
+import { privateTable } from "./private-store.ts"
+import { all, secret } from "./store.ts"
 import type { Project } from "./types.ts"
 
 const PAGE = "/#settings/github"
@@ -18,12 +17,9 @@ const blocked = https || (origin && process.env.ICHOR_TEST) ? undefined : "GitHu
 /** GitHub sends no event larger than this. */
 const HOOK_MOST = 25 * 1024 * 1024
 
-// A file of its own: which way back is awaited, and which events were taken. Both have to survive a restart.
-const db = new Database(`${home}/github.db`, { create: true })
-chmodSync(`${home}/github.db`, 0o600)
-db.run("PRAGMA journal_mode = WAL")
-db.run("CREATE TABLE IF NOT EXISTS states (hash TEXT PRIMARY KEY, until INTEGER)")
-db.run("CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, at INTEGER)")
+// Private store: which way back is awaited, and which events were taken. Both survive a restart.
+const statesTable = privateTable<{ hash: string; until: number }>("github_states")
+const eventsTable = privateTable<{ id: string; at: number }>("github_events")
 
 // --- What the page shows ---
 
@@ -165,9 +161,9 @@ async function start() {
     const there = await alive()
     if (there !== false) return back(409, there ? "Ichor has its app already." : "GitHub does not answer right now. Try again in a minute.")
   }
-  const t = token(), now = Date.now(), nonce = randomBytes(16).toString("base64")
-  db.run("DELETE FROM states WHERE until < ?", [now])
-  db.run("INSERT INTO states VALUES (?, ?)", [sha(t), now + HOUR])
+  const t = token(), now = Date.now(), nonce = randomBytes(16).toString("base64"), hash = sha(t)
+  statesTable.delWhere(s => s.until < now)
+  statesTable.set(hash, { hash, until: now + HOUR })
   const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="dark"><title>Ichor</title>
 <style>:root{color-scheme:dark;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}body{margin:0;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;box-sizing:border-box;text-align:center;background:#000;color:#eceef3}p{margin:0}button{min-height:48px;padding:10px 24px;border:0;border-radius:10px;background:#d41328;color:#fff;font:inherit;font-weight:550}</style></head>
 <body><p>To GitHub…</p><form method="post" action="${escape(web())}/settings/apps/new?state=${t}"><input type="hidden" name="manifest" value="${escape(JSON.stringify(manifest(await freeName())))}"><button>Go on to GitHub</button></form>
@@ -187,12 +183,12 @@ const busy = new Set<string>()
 async function made(q: URLSearchParams, self: string) {
   const given = q.get("state") ?? "", code = q.get("code") ?? "", hash = sha(given), now = Date.now()
   // It belongs to the owner and not to one sign-in: a phone may come back in another window, where one signs in again.
-  const wait = db.query("SELECT 1 FROM states WHERE hash = ? AND until > ?").get(hash, now)
-  if (!wait) return known() ? toPage() : back(400, "This way back from GitHub is not valid any more. Begin again in Ichor.")
+  const wait = statesTable.get(hash)
+  if (!wait || wait.until <= now) return known() ? toPage() : back(400, "This way back from GitHub is not valid any more. Begin again in Ichor.")
   if (!/^[\w-]{10,200}$/.test(code)) return back(400, "GitHub did not make the app. Begin again in Ichor.")
   if (busy.has(hash)) return back(409, "Ichor is taking the app over. Wait a moment.")
   busy.add(hash)
-  const end = () => db.run("DELETE FROM states WHERE hash = ?", [hash])
+  const end = () => statesTable.del(hash)
   const again = () => back(502, "The app is made, but GitHub did not give Ichor its key yet. Try again, it works for an hour.", [self, "Try again"])
   try {
     if (known() && (await alive()) !== false) { end(); return back(409, "Ichor has its app already. Delete the second one at GitHub.") }
@@ -227,8 +223,9 @@ async function hook(r: Request, ip: string) {
   if (body.length > HOOK_MOST) return new Response("Too much.", { status: 413 })
   if (!timingSafeEqual(createHmac("sha256", key).update(body).digest(), Buffer.from(sign, "hex"))) return no()
   const now = Date.now()
-  db.run("DELETE FROM events WHERE at < ?", [now - 90 * 24 * HOUR])
-  if (!db.run("INSERT OR IGNORE INTO events VALUES (?, ?)", [id, now]).changes) return took(200)
+  eventsTable.delWhere(e => e.at < now - 90 * 24 * HOUR)
+  if (eventsTable.has(id)) return took(200)
+  eventsTable.set(id, { id, at: now })
   let x: any
   try {
     const text = body.toString()

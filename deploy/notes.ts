@@ -1937,7 +1937,7 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
   const prompts = await import(join(treeSrc, "prompts.ts")) as typeof import("../src/prompts.ts")
 
   if (!store.home.startsWith(root)) throw new Error(`Store home escaped isolation: ${store.home}`)
-  if (store.state.kind !== "file") throw new Error(`Expected local file store, got ${store.state.kind}`)
+  if (store.state.kind !== "memory") throw new Error(`Expected in-memory store, got ${store.state.kind}`)
 
   // Optional src/home.ts support (never touch git@github.com:MarioGK/ichor-home.git).
   const hasHomeTs = existsSync(join(treeSrc, "home.ts"))

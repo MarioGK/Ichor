@@ -1,5 +1,5 @@
 import { Button } from "../../game/kit.tsx"
-import { useLive } from "../../live.ts"
+import { useMe } from "../../live.ts"
 import { Person } from "../../ui.tsx"
 import { saveDevice, useDevice, usualDevice, type Device } from "../../device.ts"
 import { Choice, Own, Section } from "../row.tsx"
@@ -15,7 +15,7 @@ const S = items({
 })
 const keep = (change: Partial<Device>) => { let there = false; return onDevice(() => { there = saveDevice(change) }, () => there) }
 function View() {
-  const d = useDevice(), { me } = useLive(), role = me?.role === "guest" ? "Guest" : me?.role === "member" ? "Member" : "Owner"
+  const d = useDevice(), me = useMe(), role = me?.role === "guest" ? "Guest" : me?.role === "member" ? "Member" : "Owner"
   return <>
   <Section title="How you work" note="Only this device">
     <Choice s={S.enter} value={d.enter} usual={usualDevice.enter} options={[["send", "Sends"], ["line", "New line"]]} save={enter => keep({ enter })} />

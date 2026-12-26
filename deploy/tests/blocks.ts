@@ -433,9 +433,11 @@ function need(ok: unknown, what: string): asserts ok {
 
   let clock = Date.UTC(2026, 5, 1, 12, 0, 0)
   await push.start(false, () => clock)
+  const { privateTable } = await import("../../src/private-store.ts")
+  const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
   const makeSession = (user: string, email: string, via: string) => {
     const hash = auth.sha(`tok-${user}-${Math.random()}`)
-    auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, user, email, via, Date.now() + 86_400_000])
+    sessions.set(hash, { hash, user, email, via, until: Date.now() + 86_400_000 })
     return auth.live(hash)!
   }
   const key = readFileSync(`${process.env.ICHOR_HOME}/key`, "utf8").trim()

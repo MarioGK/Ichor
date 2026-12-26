@@ -15,8 +15,10 @@ delete process.env.ICHOR_PUSH_WAIT_MS
 
 try {
   const auth = await import("../../src/auth.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
   const store = await import("../../src/store.ts")
   const push = await import("../../src/push.ts")
+  const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
   const { recordQuestion } = await import("../../src/ask.ts")
   const { ownerAnswer } = await import("../owner-fixture.ts")
   const { inInbox, openNeeds } = await import("../../src/needs.ts")
@@ -36,7 +38,7 @@ try {
   store.save("user", { id: "ann", email: "ann@example.com", name: "Ann", role: "guest", at: now })
   const member = { id: "ann", session: "ann", owner: false }
   const hash = auth.sha("owner-session")
-  auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, owner.id, owner.email, "ts", Date.now() + 86_400_000])
+  sessions.set(hash, { hash, user: owner.id, email: owner.email, via: "ts", until: Date.now() + 86_400_000 })
   const me = auth.live(hash)!
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
   const p256dh = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url")

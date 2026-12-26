@@ -9,7 +9,7 @@
  *    passes question into noteMatchesAnswer for canonicalized retry on unread/approval questions.
  */
 import assert from "node:assert/strict"
-import { Database } from "bun:sqlite"
+import { fakeTs } from "../fake-ts.ts"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -222,6 +222,7 @@ store.save("user", { id: ownerMe.id, name: "Owner", email: "o@test.invalid", rol
 // =========================================================================
 // Part 2: Live local HTTP API + WebSocket server regression checks
 // =========================================================================
+const remote = fakeTs()
 const liveTmp = mkdtempSync(join(tmpdir(), "ichor-op-live-"))
 const pickPort = () => {
   const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
@@ -236,6 +237,7 @@ const wsUrl = `ws://127.0.0.1:${port}`
 const startServer = () => Bun.spawn([process.execPath, "src/main.ts"], {
   env: {
     PATH: process.env.PATH ?? "",
+    ...remote.env,
     HOME: liveTmp,
     ICHOR_HOME: liveTmp,
     T3CODE_HOME: join(liveTmp, "t3"),
@@ -316,7 +318,7 @@ try {
   await app.exited
 
   // Seed DB docs: image media, two deferred voice media, and a quest with internal provenance fields.
-  const ichorDb = new Database(join(liveTmp, "ichor.db"))
+
   const now = Date.now()
   const imgMedia: Media = { id: "m-img-live", name: "pic.png", type: "image/png", size: 10, by: "owner", at: now, project: proj.id }
   const voiceAppend: Media = {
@@ -332,7 +334,7 @@ try {
     voice: { by: "owner", owner: true, project: proj.id, since: now, text: "injected -----END PRIVATE KEY-----" },
   }
   for (const m of [imgMedia, voiceAppend, voiceEmpty, voicePk]) {
-    ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('media', ?, ?)", [m.id, JSON.stringify(m)])
+    remote.seed("media", m)
   }
   const seededQuest: Quest = {
     id: "q-live-1", n: 1, project: proj.id, title: "Live Q", goal: "Check stripping", state: "planning", round: 1, at: now,
@@ -352,8 +354,8 @@ try {
       repeatEligible: true,
     }],
   }
-  ichorDb.run("INSERT OR REPLACE INTO docs VALUES ('quest', ?, ?)", [seededQuest.id, JSON.stringify(seededQuest)])
-  ichorDb.close()
+  remote.seed("quest", seededQuest)
+
 
   // Restart server with seeded docs.
   app = startServer()
@@ -475,17 +477,13 @@ try {
   ac.abort()
   assert.equal(sawSseMsg, true, `expected to observe ${sseMsgId} on GET /api/events`)
 
-  // Directly inspect owner-actions.db receipts for all WS + API say calls.
-  const oaDb = new Database(join(liveTmp, "owner-actions.db"), { readonly: true })
+  // Inspect the persisted private rows after the server has flushed both queues.
+  app.kill()
+  await app.exited
   const receiptFor = (targetId: string) =>
-    oaDb.query<{ id: string; value_hash: string; revoked: number }, [string]>(
-      "SELECT id, value_hash, revoked FROM receipts WHERE action = 'say' AND target_id = ?",
-    ).get(targetId)
-  const liveDb = new Database(join(liveTmp, "ichor.db"), { readonly: true })
-  const storedOwnerAction = (msgId: string) => {
-    const row = liveDb.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'message' AND id = ?").get(msgId)
-    return row ? (JSON.parse(row.json) as { ownerAction?: string }).ownerAction : undefined
-  }
+    remote.privateRows<{ id: string; action: string; target_id: string; revoked: number }>("owner_receipts")
+      .find(row => row.action === "say" && row.target_id === targetId) ?? null
+  const storedOwnerAction = (id: string) => remote.get<{ ownerAction?: string }>("message", id)?.ownerAction
 
   for (const tc of [...cases, { id: apiSayId, expectReceipt: true, expectStored: "List" }, { id: sseMsgId, expectReceipt: true, expectStored: "Check SSE" }]) {
     const r = receiptFor(tc.id)
@@ -498,11 +496,10 @@ try {
       assert.equal(oaField, undefined, `expected NO stored message.ownerAction for ${tc.id}`)
     }
   }
-  oaDb.close()
-  liveDb.close()
 } finally {
   app.kill()
   await app.exited
+  await remote.close()
   rmSync(liveTmp, { recursive: true, force: true })
 }
 

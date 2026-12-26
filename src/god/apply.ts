@@ -1,0 +1,574 @@
+import { parseAnswers } from "../decide.ts"
+import { defaultZone, MAX_HABITS, setHabit } from "../habits.ts"
+import * as home from "../home.ts"
+import { alike } from "../leaders.ts"
+import { onlyOf, ownerOnlyMessage } from "../member.ts"
+import { questFormatter } from "../quest-text.ts"
+import { clean, list, tellChat } from "../quests.ts"
+import { quickAnswers } from "../quick-answer.ts"
+import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
+import { hide, looksSecret } from "../secret.ts"
+import { all, get, newId, save } from "../store.ts"
+import { applyGodTodos, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, todoClock } from "../todos.ts"
+import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
+import { checkWhen, readWhen, sayWhen } from "../when.ts"
+import { applyQuestsAndSteers } from "./apply-quests.ts"
+import { wish } from "./notes.ts"
+import {
+  applyFolderSaves,
+  cloneTurn,
+  formatRefusedLine,
+  hasSaveAttempt,
+  mergeTurnDone,
+  parseReadTargets,
+} from "./saves.ts"
+import {
+  aboutQuestOf,
+  canChangeSchedules,
+  close,
+  freshAt,
+  guest,
+  HOPS,
+  isShared,
+  MAX_READ_TURNS,
+  MAX_SAVE_RETRIES,
+  mayTell,
+  ofMembers,
+  otherGodNote,
+  privateTurn,
+  project,
+  readForbiddenWhy,
+  replyOrigin,
+  saveForbiddenWhy,
+  SCHEDULE_NAMES,
+  shortHash,
+  tag,
+  todoOrigin,
+  type Answer,
+  type Note,
+} from "./shared.ts"
+
+function applySchedules(p: Project, first: Note, raw: unknown, turn: RunTurn): boolean {
+  let idx = 0
+  let noticed = false
+  let addedDone = false
+  for (const x of list(raw, 10)) {
+    idx++
+    if (!x || typeof x !== "object" || Array.isArray(x)) {
+      tellChat(`schedule-bad-${first.id}-${idx}`, p.id, "I could not read that schedule change. Use memory, learn or threads.")
+      noticed = true
+      continue
+    }
+    const rawName = clean(x.name, 60)
+    const id = rawName.toLowerCase() as ScheduleId
+    if (!rawName || !(SCHEDULE_IDS as readonly string[]).includes(id)) {
+      const label = rawName ? `"${rawName}"` : "(missing)"
+      tellChat(`schedule-bad-${first.id}-${idx}`, p.id, `There is no schedule named ${label}. Use memory, learn or threads.`)
+      noticed = true
+      continue
+    }
+    const hasWhen = x.when !== undefined && x.when !== null && !(typeof x.when === "string" && !x.when.trim())
+    let when: When | undefined
+    if (hasWhen) {
+      const rawWhen = typeof x.when === "string" ? clean(x.when, 200) : String(x.when).slice(0, 200)
+      const parsed = typeof x.when === "string" ? readWhen(rawWhen) : undefined
+      if (!parsed) {
+        tellChat(`schedule-when-${first.id}-${idx}`, p.id, `I could not read when to run ${SCHEDULE_NAMES[id]} ("${rawWhen}"). Change it on the Schedules page.`)
+        noticed = true
+        continue
+      }
+      const err = checkWhen(parsed.when)
+      if (err) {
+        tellChat(`schedule-when-${first.id}-${idx}`, p.id, `I did not change ${SCHEDULE_NAMES[id]}: ${err}`)
+        noticed = true
+        continue
+      }
+      when = parsed.when
+    }
+    const on = typeof x.on === "boolean" ? x.on : undefined
+    const run = x.run === true
+    if (when !== undefined || on !== undefined) {
+      const parts = [...(when ? [sayWhen(when)] : []), ...(on !== undefined ? [on ? "on" : "off"] : [])]
+      const setKey = `${id}: ${parts.join(", ")}`
+      if (!(turn.done.schedules ?? []).includes(setKey)) {
+        try {
+          setSchedule({ id, ...(on !== undefined && { on }), ...(when && { when }) })
+          turn.done.schedules = [...(turn.done.schedules ?? []), setKey]
+          addedDone = true
+        } catch (e) {
+          const why = clean(e instanceof Error ? e.message : String(e), 240) || "could not update schedule"
+          tellChat(`schedule-err-${first.id}-${idx}`, p.id, `I did not change ${SCHEDULE_NAMES[id]}: ${why}`)
+          noticed = true
+          continue
+        }
+      }
+    }
+    if (run) {
+      const runKey = `${id}: run now`
+      if (!(turn.done.schedules ?? []).includes(runKey)) {
+        try {
+          runNow(id)
+          turn.done.schedules = [...(turn.done.schedules ?? []), runKey]
+          addedDone = true
+        } catch (e) {
+          const why = clean(e instanceof Error ? e.message : String(e), 240) || "could not start right now"
+          tellChat(`schedule-run-${first.id}-${idx}`, p.id, `Could not run ${SCHEDULE_NAMES[id]} now: ${why}`)
+          noticed = true
+        }
+      }
+    }
+  }
+  if (addedDone) {
+    const cur = get("message", first.id) as Note | undefined
+    if (cur) save("message", { ...cur, done: mergeTurnDone(cur.done, { schedules: turn.done.schedules }) } as Note)
+  }
+  return noticed || addedDone
+}
+
+function applyRemember(p: Project, rawList: unknown, savedTexts: string[], turn: RunTurn): boolean {
+  const now = project(p.id)!
+  const memory = [...(now.memory ?? [])]
+  let changed = false
+  for (const raw of list(rawList, 5)) {
+    const text = clean(raw, 300)
+    if (!text || looksSecret(text)) continue
+    // One truth for each kind: do not store the same thing in both the folder and database memory.
+    const low = text.toLowerCase()
+    if (savedTexts.some(st => alike(st, text) || st.toLowerCase().includes(low) || st.split("\n").some(l => l.trim().length > 12 && alike(l.trim(), text)))) continue
+    const i = memory.findIndex(m => alike(m.text, text))
+    if (i < 0) {
+      memory.push({ id: newId(), text, from: "the owner", at: Date.now() })
+      changed = true
+      if (!(turn.done.remember ?? []).some(r => alike(r, text))) turn.done.remember = [...(turn.done.remember ?? []), text]
+    } else if (text.length > memory[i]!.text.length) {
+      memory[i] = { ...memory[i]!, text }
+      changed = true
+    }
+  }
+  if (changed) save("project", { ...now, memory: memory.slice(-60) })
+  return changed
+}
+
+function applyRoutines(p: Project, first: Note, notePool: Note[], rawRoutines: unknown, turn: RunTurn): boolean {
+  let accepted = false
+  const ownerId = notePool.find(m => m.by && !project(m.by))?.by ?? all("user").find(u => u.role === "owner")?.id ?? "owner"
+  const tz = defaultZone(ownerId)
+  let idx = 0
+  for (const x of list(rawRoutines, 5)) {
+    idx++
+    const rawWhen = clean(x?.when, 200), rawText = clean(x?.text, 2_000)
+    if (!rawWhen && !rawText) continue
+    const parsed = (rawWhen ? readWhen(rawWhen) : undefined) ?? (rawText ? readWhen(rawText) : undefined)
+    const wishText = (rawText || parsed?.rest || "").trim()
+    if (!parsed) {
+      tellChat(`habit-bad-${first.id}-${idx}`, p.id, `I could not read when to run that routine ("${rawWhen || rawText}"). Set it in workspace settings.`)
+      continue
+    }
+    const err = checkWhen(parsed.when)
+    if (err) {
+      tellChat(`habit-often-${first.id}-${idx}`, p.id, `I did not set that routine: ${err}`)
+      continue
+    }
+    if (!wishText || looksSecret(wishText)) continue
+    const whenLabel = sayWhen(parsed.when)
+    const routineLabel = `${whenLabel}: ${wishText}`
+    if ((turn.done.routines ?? []).some(r => r === routineLabel)) continue
+    const existing = all("habit").filter(h => h.project === p.id)
+    if (existing.some(h => sayWhen(h.when) === whenLabel && (h.text.toLowerCase() === wishText.toLowerCase() || alike(h.text, wishText)))) continue
+    if (existing.length >= MAX_HABITS) {
+      tellChat(`habit-limit-${first.id}-${idx}`, p.id, `This workspace already has ${MAX_HABITS} routines. Remove one in settings before adding another.`)
+      continue
+    }
+    setHabit({ project: p.id, text: wishText, tz, when: parsed.when, on: true }, ownerId)
+    turn.done.routines = [...(turn.done.routines ?? []), routineLabel]
+    accepted = true
+  }
+  return accepted
+}
+
+function applyTell(p: Project, first: Note, notePool: Note[], rawTell: unknown, hops: number, turn: RunTurn): boolean {
+  let accepted = false
+  for (const x of list(rawTell, 4)) {
+    const other = all("project").find(o => o.id !== p.id && !o.archived && o.name.toLowerCase() === clean(x?.god, 100).toLowerCase())
+    const text = clean(x?.text, 4_000)
+    if (!other || !text || !mayTell(p, notePool, other)) continue
+    if ((turn.done.tell ?? []).some(dt => dt.god.toLowerCase() === other.name.toLowerCase() && (dt.text === text || alike(dt.text, text)))) continue
+    if (hops > HOPS) { tellChat(`hops-${first.id}-${other.id}`, p.id, `I did not send this to ${other.name} again, so that we do not talk in circles: ${text}`, { other: other.id }); continue }
+    tellChat(`tell-${first.id}-${other.id}`, p.id, `To ${other.name}: ${text}`, { other: other.id })
+    const tellNoteId = `tell-${Bun.hash(`${first.id}:${other.id}:${text}`).toString(16).padStart(16, "0")}`
+    wish(other, { id: tellNoteId, text, by: p.id, hops })
+    turn.done.tell = [...(turn.done.tell ?? []), { god: other.name, text }]
+    accepted = true
+  }
+  return accepted
+}
+
+/** Does what the God answered, and gives back the notes that it left out. Its answer is untrusted text. */
+export function apply(p: Project, notes: Note[], a: Answer, run: Run, now?: number): Note[] {
+  return applyStep(p, notes, a, run, false, now).left
+}
+
+export function applyStep(
+  p: Project,
+  notes: Note[],
+  a: Answer,
+  run: Run,
+  followCapable: boolean,
+  now = todoClock.now(),
+): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
+  const turn = cloneTurn(run, notes)
+  const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  const notePool = allTurnNotes.length ? allTurnNotes : notes
+  // Match the whole reference. A foreign ID can end in a valid turn tag.
+  // Only a unique tag printed beside a note can substitute for its full ID.
+  const uniqueNote = (id: string, answer = false) => {
+    const matches = notePool.filter(m => id === m.id || id === tag(m.id) || (answer && id === `[${tag(m.id)}]`))
+    return matches.length === 1 ? matches[0] : undefined
+  }
+  const noteOf = (raw: unknown) => {
+    if (typeof raw !== "string") return undefined
+    const id = raw.trim().replace(/^\[([^\[\]]+)\]$/, "$1")
+    if (!id) return undefined
+    return uniqueNote(id)
+  }
+  const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
+  const reQuestOf = (m: Note) => {
+    if (m.re?.quest) {
+      const q = get("quest", m.re.quest)
+      if (q && q.project === p.id) return q
+    }
+    return aboutQuestOf(p, m)
+  }
+  const citeQuestOf = (m: Note) => {
+    if (!m.cites?.length) return undefined
+    const ids = [...new Set(m.cites.map(c => c.quest).filter((id): id is string => !!id))]
+    if (ids.length !== 1) return undefined
+    const q = get("quest", ids[0]!)
+    return q && q.project === p.id ? q : undefined
+  }
+  const { questWords, joinQuestWords } = questFormatter(
+    m => replyOrigin(p, m.re!, guest(m) || (isShared(p) && !ownerOnlyMessage(m))),
+    (m, maxTotal): string => {
+      const { todo, orig } = todoOrigin(p, m)
+      const origText = orig ? questWords(orig, maxTotal) : ""
+      const todoText = todo?.text ?? ""
+      if (origText && todoText) return `${origText}\n${todoText}`
+      return origText || todoText
+    },
+  )
+  const authorOf = (m: Note) => m.todo ? todoOrigin(p, m).orig?.by : m.by
+
+  const fallbackQuests = new Set<number>()
+  const said = list(a.notes, 100).flatMap(x => {
+    if (typeof x?.id !== "string") return []
+    const kind = typeof x.became === "string" ? x.became.split(":")[0]!.trim()
+      : !Object.hasOwn(x, "became") && x.as === "answer" ? "answer" : ""
+    const m = kind === "answer" ? uniqueNote(x.id, true) : noteOf(x.id)
+    if (!m) return []
+    let qn = Number(x.quest)
+    if (kind === "steer" && !byNumber(qn)) {
+      const rq = reQuestOf(m) ?? citeQuestOf(m)
+      if (rq) { qn = rq.n; fallbackQuests.add(rq.n) }
+    }
+    return [{ m, kind, quest: qn, why: clean(x.why, 300) }]
+  })
+  const wanted = list(a.quests, 25)
+  const answerEntries = parseAnswers(a.answer)
+  const readTargets = parseReadTargets(a.read)
+  const hasSave = hasSaveAttempt(a.save)
+  const todoTurn = notePool.some(m => !!m.todo)
+  const theirs = ofMembers(notePool)
+  const trusted = !theirs
+  const hasTodo = trusted && list(a.todo, 25).length > 0
+  const reply = hide(clean(a.reply, 8_000))
+  const hasOpenNow = notes.some(m => (get("message", m.id) ?? m).note === "open")
+  const namesNote = said.length > 0
+    || wanted.some(q => list(q?.notes, 100).some(noteOf))
+    || answerEntries.some(x => !!noteOf(x.note))
+    || list(a.steer, 20).some(s => !!noteOf(s?.note))
+  // An answer with a save, read, or to-do (or a final reply for already-closed notes) is still applied.
+  if (!namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
+    return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
+  }
+
+  const first = notePool[0] ?? notes[0]!
+  const preClosed = new Map<string, Message["became"]>(
+    notePool
+      .map(m => get("message", m.id) ?? m)
+      .filter(m => m.note === "done")
+      .map(m => [m.id, m.became]),
+  )
+  const closed = new Set<string>(preClosed.keys())
+  const doneNote = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => {
+    closed.add(m.id)
+    const cur = get("message", m.id) as Note | undefined
+    if (cur?.note === "done") {
+      // One message with several wishes: each one shows what became of it.
+      const b = cur.became
+      if (q && b && b.quest !== q.id && !b.also?.some(a => a.quest === q.id)) save("message", { ...cur, became: b.quest ? { ...b, also: [...(b.also ?? []), { kind, quest: q.id }] } : { ...b, kind, quest: q.id }, quest: cur.quest ?? q.id })
+      return
+    }
+    close(m, kind, q, why, linkQuest)
+  }
+
+  const qs = applyQuestsAndSteers({
+    p, first, notes, notePool, run, turn, said, wanted,
+    rawAnswer: a.answer, rawSteer: a.steer, fallbackQuests, readTargets, hasSave,
+    trusted, followCapable, preClosed, closed,
+    noteOf, byNumber, reQuestOf, questWords, joinQuestWords, authorOf, doneNote,
+  })
+  const { newQuests, unstarted, decideNotices, decideRefused, firstResults, ask, held, instead } = qs
+  let otherAccepted = qs.otherAccepted
+
+  // 3b. Apply God's own to-dos after quests and steers (never for members).
+  const stepTodoLines: TodoLine[] = []
+  const explicitTodoIds = new Set<string>()
+  let todoApplied = 0
+  if (trusted && hasTodo) {
+    const wakeTodoId = notePool.find(m => m.todo)?.todo?.id
+    const res = applyGodTodos(p, a.todo, {
+      notes: notePool,
+      firstNote: first,
+      turnStarted: turn.started,
+      inWakeTurn: todoTurn,
+      wakeTodoId,
+      newQuests,
+      doneTodos: turn.done.todos ?? [],
+      now,
+      noteOf,
+    })
+    stepTodoLines.push(...res.lines)
+    for (const id of res.explicitIds) explicitTodoIds.add(id)
+    if (res.doneTodos.length) turn.done.todos = res.doneTodos
+    todoApplied = res.applied
+  }
+  const folderReady = home.status().state !== "off"
+  const forbiddenWhy = saveForbiddenWhy(notePool)
+
+  // 4. Apply good folder saves at once (one refused file never holds back the good files).
+  const startReply = instead ?? reply
+  const savedRes = applyFolderSaves({
+    p, first, turn, rawSave: a.save, hasSave, folderReady, forbiddenWhy,
+    replyText: unstarted.size ? `${startReply}\nNot started. Optional suggestions: ${[...unstarted].join(", ")}` : startReply,
+  })
+  const { replyText, newlySaved, newlyRefused, savedTexts } = savedRes
+
+  // 5. Apply remember at once (deduplicated via alike()).
+  if (trusted && applyRemember(p, a.remember, savedTexts, turn)) otherAccepted = true
+
+  // 6. Apply routines at once (only for the owner, never from a routine or to-do wake, deduplicated).
+  if (trusted && !notePool.some(m => m.habit || m.todo) && applyRoutines(p, first, notePool, a.routines, turn)) otherAccepted = true
+
+  const scheduleActivity = canChangeSchedules(notePool) && applySchedules(p, first, a.schedule, turn)
+
+  // 7. Apply tell to other Gods at once (deduplicated across steps).
+  const hops = 1 + Math.max(0, ...notePool.map(m => m.hops ?? 0))
+  if (trusted && applyTell(p, first, notePool, a.tell, hops, turn)) otherAccepted = true
+
+  // 8. Decide whether a follow-up turn in the same thread must follow.
+  const noReadNow = readForbiddenWhy(notePool, folderReady)
+  let follow: FollowUp | undefined
+  let readFailedWhy: string | undefined
+
+  if (followCapable) {
+    if (readTargets.length > 0) {
+      if (!noReadNow && turn.reads < MAX_READ_TURNS) {
+        turn.reads += 1
+        if (newlyRefused.length > 0) turn.saveRetries += 1
+        follow = { kind: "read", targets: readTargets, last: turn.reads >= MAX_READ_TURNS }
+      } else if (!turn.readStopped) {
+        const why = noReadNow ?? `limit of ${MAX_READ_TURNS} reads reached`
+        turn.readStopped = why
+        if (newlyRefused.length > 0) turn.saveRetries += 1
+        follow = {
+          kind: "read-refused",
+          why,
+          usedUp: !noReadNow,
+        }
+      } else {
+        readFailedWhy = turn.readStopped
+      }
+    } else if (newlyRefused.length > 0 && turn.saveRetries < MAX_SAVE_RETRIES) {
+      turn.saveRetries += 1
+      const allForbidden = newlyRefused.every(r => r.forbidden)
+      if (allForbidden) turn.saveStopped = true
+      const hasSecret = newlyRefused.some(r => r.secret)
+      const hasFixable = !allForbidden && newlyRefused.some(r => !r.secret && !r.forbidden)
+      follow = { kind: "save-refused", forbidden: allForbidden, secret: hasSecret, fixable: hasFixable }
+    } else if (newlyRefused.length > 0 && !turn.saveStopped) {
+      turn.saveStopped = true
+      follow = { kind: "answer-only" }
+    }
+  }
+
+  if (!follow && ask.length) {
+    turn.asked = true
+    turn.held = held.length ? held : undefined
+    follow = { kind: "near", what: ofMembers(notes) ? onlyOf(p, ask) : ask }
+  }
+
+  if (follow) {
+    const priv = privateTurn(notePool)
+    for (const line of decideNotices) {
+      tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, (todoTurn || priv) ? { ...(todoTurn && { todoOnly: true }), ...(priv && { ownerOnly: true }) } : undefined)
+    }
+    if (stepTodoLines.length) emitTodoLine(p.id, stepTodoLines, now)
+    // Hold back "answer" closure, in-between replies, and Not saved lines until the last turn.
+    const openAfter = notes.filter(m => !closed.has(m.id))
+    const nextNotes = openAfter.length ? openAfter : notes
+    return { left: openAfter, turn, follow, nextNotes, newlySaved: newlySaved.length > 0 }
+  }
+
+  // Folder actions can be finished while the question still needs an answer.
+  const incoming = turn.follow?.kind
+  const afterRead = incoming === "read" || incoming === "read-refused"
+  const afterRefusal = incoming === "save-refused" || incoming === "answer-only"
+  if (followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
+    const openAfter = notes.filter(m => !closed.has(m.id))
+    return {
+      left: openAfter,
+      turn,
+      nextNotes: openAfter.length ? openAfter : notes,
+      newlySaved: newlySaved.length > 0,
+      unhandled: true,
+      missWhy: afterRefusal
+        ? "I did not reply after the save was refused"
+        : incoming === "read-refused"
+          ? "I did not reply after the folder read was refused"
+          : "I did not reply after reading the folder",
+    }
+  }
+
+  // 9. Final turn: close "answer" notes (never close as answered when a refused save stripped the reply), emit final reply, Not saved lines, decision notices, read failure notice, and answer back.
+  const saveStrippedReply = followCapable && newlyRefused.length > 0
+  if (!saveStrippedReply) {
+    for (const s of said) {
+      if (closed.has(s.m.id)) continue
+      if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || todoApplied > 0 || (turn.done.todos?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || decideNotices.length > 0 || scheduleActivity || firstResults.length > 0)) {
+        doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
+      }
+    }
+    // A supplied note with a bad or missing id never authorizes answering the whole turn.
+    if (todoApplied > 0 && (a.notes === undefined || (Array.isArray(a.notes) && !a.notes.length))) {
+      for (const m of notes) {
+        if (!closed.has(m.id)) doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+      }
+    }
+  }
+
+  const allSaved = turn.done.saved ?? []
+  const newlySavedIds = new Set(newlySaved.map(s => s.id))
+  const savedWithState = allSaved.map(s => newlySavedIds.has(s.id) ? s : { ...s, ...home.saveState(s.id) })
+  const decideStrippedReply = decideRefused && !otherAccepted && newlySaved.length === 0
+
+  const firstRefusal = firstResults.find(r => !r.ok)
+  const firstOk = [...firstResults].reverse().find(r => r.ok)
+  const onlyFirstSteer = !turn.done.quests?.length
+    && !allSaved.length
+    && !turn.done.remember?.length
+    && !turn.done.routines?.length
+    && !turn.done.todos?.length && !scheduleActivity
+    && !turn.done.tell?.length
+    && !(turn.done.steers ?? []).some(s => s.do !== "first")
+    && !said.some(s => s.kind === "answer" || s.kind === "dropped" || s.kind === "same")
+  const replacedByFirst = !!firstRefusal || (!!firstOk && onlyFirstSteer)
+
+  const fromPerson = notePool.some(m => !otherGodNote(m))
+  const asks = fromPerson && !replacedByFirst && a.asks === true
+  const withFirstReply = firstRefusal
+    ? firstRefusal.text
+    : firstOk
+      ? (onlyFirstSteer || !replyText
+          ? firstOk.text
+          : replyText.includes(firstOk.text) ? replyText : `${replyText}\n${firstOk.text}`)
+      : replyText
+
+  // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
+  const finalReply = readFailedWhy
+    ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
+    : decideStrippedReply || newlyRefused.length > 0
+      ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
+      : withFirstReply
+
+  const answers = asks && finalReply && finalReply === reply ? quickAnswers(a.answers) : []
+
+  // What is said to another God, or because of it, is not for members who do not belong to that one.
+  // What answers a to-do wake is only for the owner, never for members of a shared God.
+  const otherGod = notePool.find(m => m.other)?.other
+  const isPrivate = privateTurn(notePool)
+  const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
+  const replyId = `reply-${first.id}-${turn.started}`
+  if ((finalReply || savedWithState.length) && !get("message", replyId)) {
+    save("message", {
+      id: replyId,
+      project: p.id,
+      from: "god",
+      text: finalReply,
+      turn: run.started,
+      asks: decideStrippedReply ? false : asks,
+      ...(!decideStrippedReply && asks && theirs && { to: first.by }),
+      ...(otherGod && { other: otherGod }),
+      ...(todoTurn && { todoOnly: true }),
+      ...(isPrivate && { ownerOnly: true }),
+      ...(!decideStrippedReply && answers.length > 0 && { answers }),
+      ...(savedWithState.length && { saved: savedWithState }),
+      at: Math.max(Date.now(), freshAt(p)),
+    })
+  }
+  const refusalLines = turn.refused.map(r => formatRefusedLine(r))
+  for (let i = 0; i < refusalLines.length; i++) {
+    const r = turn.refused[i]!
+    const prefix = r.malformed ? "save-bad" : "save-refused"
+    tellChat(`${prefix}-${first.id}-${turn.started}-${i + 1}`, p.id, refusalLines[i]!, privOpt)
+  }
+  for (const line of decideNotices) {
+    tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, privOpt)
+  }
+  const readFailedLine = readFailedWhy ? `Could not read from the folder (${readFailedWhy}).` : undefined
+  if (readFailedLine) {
+    tellChat(`read-failed-${first.id}-${turn.started}`, p.id, readFailedLine, privOpt)
+  }
+  // Kick off background push AFTER saving the reply message so Message.saved can be marked pushed cleanly.
+  if (newlySaved.length) home.homeTick()
+
+  // Settle any to-do wake notes that closed in this turn, emit at most one to-do chat line, and clear heard owner news.
+  if (trusted) {
+    for (const m of notePool) {
+      if (!m.todo || !closed.has(m.id)) continue
+      const curM = get("message", m.id)
+      const td = get("todo", m.todo.id)
+      if (!curM || !td) continue
+      const line = settleClosedTodoWake(p, td, curM, {
+        now,
+        asks,
+        explicit: explicitTodoIds.has(td.id),
+        turnStarted: turn.started,
+      })
+      if (line) stepTodoLines.push(line)
+    }
+    if (stepTodoLines.length) emitTodoLine(p.id, stepTodoLines, now)
+    clearHeardTodoNews(p.id, run.heardNews, run.heardMissed)
+  }
+
+  // What another God asked gets one answer back at the end of the turn.
+  const extraLines = [...refusalLines, ...decideNotices, ...(readFailedLine ? [readFailedLine] : [])]
+  const answerBack = extraLines.length > 0
+    ? [finalReply, ...extraLines].filter(Boolean).join("\n")
+    : finalReply
+  for (const id of new Set(notePool.filter(m => closed.has(m.id) && !m.back && m.by).map(m => m.by!))) {
+    const asker = project(id)
+    if (asker && !asker.archived && answerBack && hops <= HOPS && !(turn.done.tell ?? []).some(t => t.god.toLowerCase() === asker.name.toLowerCase())) {
+      wish(asker, { text: answerBack, by: p.id, hops, back: true })
+    }
+  }
+
+  const left = notes.filter(m => !closed.has(m.id))
+  return {
+    left,
+    turn,
+    nextNotes: left,
+    newlySaved: newlySaved.length > 0,
+    ...(readFailedWhy && { missWhy: noReadNow ? "I asked to read the folder when this turn may not read it" : "I asked to read too many times without dealing with it" }),
+    ...(saveStrippedReply && !readFailedWhy && { missWhy: "I tried to save again after saves were stopped" }),
+  }
+}

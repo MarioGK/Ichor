@@ -10,8 +10,6 @@
  *    - A member sees only their Gods, ordered like the owner's
  *    - Captures 4 screenshots (phone & desktop, dark & light)
  */
-import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
@@ -19,6 +17,7 @@ import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { isStateLine, spaceLine } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
 import { orderProjects, reconcileOrder, type OrderState } from "../../src/web/order.ts"
+import { fakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 import { project as sampleProject } from "../made-up.ts"
 
@@ -255,6 +254,7 @@ if (!chromeBin) {
 const REPO = resolve(import.meta.dir, "../..")
 const tmp = mkdtempSync("/tmp/ichor-gods-list-")
 const procs: Bun.Subprocess[] = []
+const ts = fakeTs()
 
 function freePort(): Promise<number> {
   return new Promise((res, rej) => {
@@ -272,17 +272,14 @@ async function cleanup() {
   for (const p of procs) { try { p.kill("SIGTERM") } catch {} }
   await Bun.sleep(200)
   for (const p of procs) { try { if (p.exitCode === null) p.kill("SIGKILL") } catch {} }
+  ts.close()
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
 
 try {
   const homeDir = join(tmp, "ichor")
   mkdirSync(homeDir, { recursive: true, mode: 0o700 })
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  const put = (kind: string, doc: { id: string } & Record<string, unknown>) => ts.seed(kind, doc)
 
   const now = Date.now()
   const ago = (min: number) => now - min * 60_000
@@ -409,16 +406,10 @@ try {
 
   put("server", { id: "local", ssh: null, on: true, load: { at: ago(0), online: true, cores: 4, load1: 0.4, freeGb: 8, totalGb: 16, diskGb: 50 } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
-  db.close()
 
-  // Seed a real guest session in auth.db so we can verify guest UI live in Chromium too.
+  // Seed a real guest session in fake TerraScale so we can verify guest UI live in Chromium too.
   const guestToken = "guest-session-token-for-gods-list-test-1234567890"
-  const guestHash = createHash("sha256").update(guestToken).digest("hex")
-  const authDb = new Database(join(homeDir, "auth.db"), { create: true })
-  authDb.run("PRAGMA journal_mode = WAL")
-  authDb.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-  authDb.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [guestHash, "guest-1", "maya@example.com", "ts", now + 3_600_000])
-  authDb.close()
+  ts.seedSession({ token: guestToken, user: "guest-1", email: "maya@example.com", via: "ts", until: now + 3_600_000 })
 
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
@@ -435,6 +426,7 @@ try {
       ICHOR_ORIGIN: url,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
+      ...ts.env,
     },
   })
   procs.push(app)

@@ -533,14 +533,10 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
 
 {
   const tmp = mkdtempSync(join(tmpdir(), "ichor-first-page-"))
+  const seeded = seedPhoneDb(tmp, "much")
   try {
-    seedPhoneDb(tmp, "much")
-    const db = new Database(join(tmp, "ichor.db"), { readonly: true })
-    const rows = db.query("SELECT json FROM docs WHERE kind = 'quest'").all() as { json: string }[]
-    const taskRows = db.query("SELECT json FROM docs WHERE kind = 'task'").all() as { json: string }[]
-    db.close()
-    const seededQuests = rows.map(r => JSON.parse(r.json) as Quest).filter(q => q.project === "lantern")
-    const seededTasks = taskRows.map(r => JSON.parse(r.json) as Task)
+    const seededQuests = seeded.ts.docs<Quest>("quest").filter(q => q.project === "lantern")
+    const seededTasks = seeded.ts.docs<Task>("task")
     const waitingLine = seededQuests.filter(q => q.id.startsWith("q-line-"))
     need(waitingLine.length === 14, `phone-data.ts (much): expected 14 waiting line quests, got ${waitingLine.length}`)
     const marked = waitingLine.filter(q => !!q.first)
@@ -555,6 +551,7 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
       }
     }
   } finally {
+    seeded.ts.close()
     rmSync(tmp, { recursive: true, force: true })
   }
 

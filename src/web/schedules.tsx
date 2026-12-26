@@ -20,7 +20,7 @@ import {
   WhenFields,
   type WhenDraft,
 } from "./habits.tsx"
-import { order, useLive } from "./live.ts"
+import { order, useLiveSlice } from "./live.ts"
 import { interruptedReason, scheduleKinds, scheduleStatus } from "./schedule-status.ts"
 import { SuggestionCard } from "./suggestion.tsx"
 import { go, Icon, span, Sure, Tile } from "./ui.tsx"
@@ -81,7 +81,16 @@ function ownCountLine(own?: ScheduleOwn): string {
 }
 
 export function SchedulesPage() {
-  const live = useLive()
+  const live = useLiveSlice(s => ({
+    state: s.state,
+    project: s.project,
+    server: s.server,
+    message: s.message,
+    schedule: s.schedule,
+    habit: s.habit,
+    routine: s.routine,
+    quest: s.quest,
+  }))
   const connected = live.state === "open"
   const zones = useMemo(allZones, [])
 

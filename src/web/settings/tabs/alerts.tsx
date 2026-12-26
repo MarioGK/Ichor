@@ -1,6 +1,5 @@
-import { isOwner } from "../../../rights.ts"
 import { Button } from "../../game/kit.tsx"
-import { useLive, type Answer } from "../../live.ts"
+import { useOwner, type Answer } from "../../live.ts"
 import { getPushState, isIOS, isStandalone, sendTest, timeZone, toggle, updatePrefs, usePush, type PushPrefs, type PushState } from "../../notify.tsx"
 import { Own, Section, Switch, Time } from "../row.tsx"
 import { items, type Tab } from "../tab.ts"
@@ -44,7 +43,7 @@ export function NotificationsView({ owner, state: s, tz, iosNeedsInstall, onTogg
   </>
 }
 function View() {
-  const owner = isOwner(useLive().me), s = usePush()
+  const owner = useOwner(), s = usePush()
   return <NotificationsView owner={owner} state={s} tz={timeZone()} iosNeedsInstall={isIOS() && !isStandalone()}
     onToggle={async want => { await toggle(want, owner); const now = getPushState(); return now.on === want ? fine : { ok: false, why: now.error || "It was not allowed." } }}
     onPrefs={patch => updatePrefs(patch, owner)} onTest={() => void sendTest()} />

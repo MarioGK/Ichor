@@ -4,8 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { fakeTs } from "../fake-ts.ts"
+
 if (!process.env.ICHOR_WAKE_PHASE) {
   const dir = mkdtempSync(join(tmpdir(), "ichor-wake-"))
+  const ts = fakeTs()
   try {
     for (const phase of ["seed", "resume"]) {
       const child = Bun.spawn([process.execPath, import.meta.path], {
@@ -14,11 +17,13 @@ if (!process.env.ICHOR_WAKE_PHASE) {
           HOME: dir, PATH: `${dir}/bin:${process.env.PATH}`, ICHOR_HOME: join(dir, "data"),
           T3CODE_HOME: join(dir, "none"), GIT_CONFIG_NOSYSTEM: "1",
           ICHOR_TEST: "1", ICHOR_EMPTY: "1", ICHOR_WAKE_PHASE: phase,
+          ...ts.env,
         },
       })
       assert.equal(await child.exited, 0, phase)
     }
   } finally {
+    await ts.close()
     rmSync(dir, { recursive: true, force: true })
   }
   process.exit(0)
@@ -28,7 +33,7 @@ const dir = process.env.HOME!
 const epoch = Date.UTC(2026, 11, 26)
 let now = epoch
 Date.now = () => now
-const { all, get, save, openStore } = await import("../../src/store.ts")
+const { all, get, save, openStore, settled } = await import("../../src/store.ts")
 const { godStep, godFailed } = await import("../../src/god.ts")
 const { stuckTick, fixChatId, wakeNoteId } = await import("../../src/stuck.ts")
 const { say, needsYou } = await import("../../src/status.ts")
@@ -91,6 +96,7 @@ if (process.env.ICHOR_WAKE_PHASE === "seed") {
   fixture("restart")
   await ticks("restart", 2)
   waiting("restart", /server.*room/i, 2, epoch)
+  await settled()
   process.exit(0)
 }
 

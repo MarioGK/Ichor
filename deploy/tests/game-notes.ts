@@ -12,7 +12,6 @@
  *   document.body.scrollTop at 0, keep .app and the phone tab bar aligned to innerHeight,
  *   and still scroll the notes fold or linked note into view inside .hist-page.
  */
-import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
@@ -25,6 +24,7 @@ import { HistoryPage } from "../../src/web/game/history.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import * as searchMod from "../../src/web/game/search.tsx"
 import { canSee, parseRoute, resolveRouteName, routes } from "../../src/web/routes.ts"
+import { fakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 import { started } from "../pace.ts"
 
@@ -481,6 +481,7 @@ if (!chromeBin) {
 
 const tmp = mkdtempSync("/tmp/ichor-game-notes-")
 const procs: Bun.Subprocess[] = []
+const ts = fakeTs()
 
 function freePort(): Promise<number> {
   return new Promise((res, rej) => {
@@ -498,17 +499,14 @@ async function cleanup() {
   for (const p of procs) { try { p.kill("SIGTERM") } catch {} }
   await Bun.sleep(150)
   for (const p of procs) { try { if (p.exitCode === null) p.kill("SIGKILL") } catch {} }
+  ts.close()
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
 
 try {
   const homeDir = join(tmp, "ichor")
   mkdirSync(homeDir, { recursive: true, mode: 0o700 })
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  const put = (kind: string, doc: { id: string } & Record<string, unknown>) => ts.seed(kind, doc)
 
   put("project", project)
   put("project", { ...otherProject, archived: ago(100) })
@@ -520,7 +518,6 @@ try {
   for (const n of storedNotes) put("tavern", n)
   put("tavern", { id: "tv-arch-1", project: otherProject.id, from: "u-owner", kind: "you", text: "Archived workspace note.", at: ago(300) })
   put("server", { id: "north", ssh: null, on: true, load: { at: NOW, online: true, cores: 4, load1: 0.4, freeGb: 8, totalGb: 16, diskGb: 40 } })
-  db.close()
 
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
@@ -537,6 +534,7 @@ try {
       ICHOR_ORIGIN: url,
       ICHOR_OWNER: owner.email,
       ICHOR_EMPTY: "1",
+      ...ts.env,
     },
   })
   procs.push(app)

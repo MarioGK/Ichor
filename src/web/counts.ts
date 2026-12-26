@@ -502,8 +502,8 @@ export function counts(input: CountsInput): Counts {
           does: q.short
             ? "Quick check after other work went live"
             : q.round > 1
-              ? `The Angel tries everything, round ${q.round}`
-              : "The Angel tries everything",
+              ? `The Angel verifies the change, round ${q.round}`
+              : "The Angel verifies the change",
           since: q.judge!.started,
           model: shortModel(q.judge!.model),
           server: q.judge!.server,

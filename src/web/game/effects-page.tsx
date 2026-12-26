@@ -6,7 +6,7 @@ import { MOMENT_FACTS, MOTION_FACTS, MOVE_FACTS, type MotionFact } from "../effe
 import { firstDay, met, subscribeMet, type Met, type Missed } from "../effects/met.ts"
 import { reducedMotion } from "../effects/prefs.ts"
 import { sampleMoment } from "../effects/stage.ts"
-import { useLive } from "../live.ts"
+import { useQuests } from "../live.ts"
 import { go, Icon } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { device, Loudness, MotionNotice, SoundSwitch, StrengthChoice, usePrefs } from "./effects-controls.tsx"
@@ -91,10 +91,10 @@ function Grown() {
 }
 
 export function EffectsPage() {
-  const live = useLive(), p = usePrefs(), today = useSyncExternalStore(subscribeMet, met)
+  const quests = useQuests(), p = usePrefs(), today = useSyncExternalStore(subscribeMet, met)
   const plate = useRef<HTMLDivElement>(null), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [on, setOn] = useState(""), [turn, setTurn] = useState(0), [note, setNote] = useState(""), [all, setAll] = useState(false), [grown, setGrown] = useState(false)
-  const happened = useMemo(() => happenedToday(live.quest), [live.quest])
+  const happened = useMemo(() => happenedToday(quests), [quests])
   const seen = MOMENTS.filter(m => today.moments[m.name]?.seen).length
   const plays = Object.values(today.moments).reduce((a, r) => a + r.seen, 0)
   // Two moments can tell the same event, so events are counted by themselves.

@@ -2,13 +2,13 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { Button, Plate, Tip } from "../game/kit.tsx"
 import { ArtIcon } from "../game/world.tsx"
-import { useLive } from "../live.ts"
+import { useMe } from "../live.ts"
 import { same, useKeeper, type Keeper, type Kept } from "./save.ts"
 import { may, roleOf, type Named, type Who } from "./tab.ts"
 
 /** Whose settings these are, so that the same setting of two Gods is not mixed up. */
 export const Space = createContext("ichor")
-export const useRole = () => roleOf(useLive())
+export const useRole = () => roleOf({ me: useMe() })
 
 /** Things that belong together. It needs a title only when the names in it do not say it. `note` stands beside the title. */
 export function Section({ title, note, who, wide, children }: { title?: string; note?: string; who?: Who; wide?: boolean; children: ReactNode }) {

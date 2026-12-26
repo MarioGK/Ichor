@@ -5,9 +5,8 @@ import { recentModelHistory, type ModelStats } from "../model-history.ts"
 import { changes, FLASH_ANGEL, sets, type SetId } from "../model-sets.ts"
 import { isThere, label, splitModel } from "../model-words.ts"
 import type { Project, Tier } from "../types.ts"
-import { isOwner } from "../rights.ts"
 import { ModelHistory } from "./game/model-report.tsx"
-import { change, useAllTasks, useLive } from "./live.ts"
+import { change, useAllTasks, useOwner, useQuests } from "./live.ts"
 import { limitFor, limitNotice, ModelPick, useModels, type CatalogModel, type ModelsHook } from "./models.tsx"
 import { Any, Choice, Own, Section } from "./settings/row.tsx"
 import { items } from "./settings/tab.ts"
@@ -64,8 +63,8 @@ export function ModelSettings({
 }) {
   const fetched = useModels()
   // The words about models speak for the owner, so only the owner writes them.
-  const { me, quest } = useLive()
-  const owner = isOwner(me)
+  const owner = useOwner()
+  const quest = useQuests()
   const tasks = useAllTasks()
   const report = useMemo(() => recentModelHistory(quest, tasks, p.id), [quest, tasks, p.id])
   const cat = catalog ?? fetched

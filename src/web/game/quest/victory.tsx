@@ -1,0 +1,312 @@
+/** Live Victory Mode layout for a delivered quest. */
+import type { ReactNode, RefObject } from "react"
+import type { QuestEta, QuestStep } from "../../../status.ts"
+import type { Project, Quest, Task } from "../../../types.ts"
+import { CiteGoneBanner, questCiteAttr, type CiteOpenRequest, type CiteTarget } from "../../cite.tsx"
+import { feel } from "../../effects/feel.ts"
+import { order } from "../../live.ts"
+import type { PlaceFn, PlaceScope } from "../../places.ts"
+import type { QuestAddition } from "../../quest.tsx"
+import type { ReportFolds } from "../../report-body.tsx"
+import { ReportView } from "../../report.tsx"
+import type { TaskChangeCount } from "../../tasks.tsx"
+import { folderHref, questPath, WorkspaceLogo } from "../../ui.tsx"
+import { VictoryHero, type FightCiteOpen, type TryTarget } from "../fight.tsx"
+import { Button, Glyph, KeysHelp, Plate, Tag, TipAnnouncer, ToastStack } from "../kit.tsx"
+import { QuestionCard } from "../question.tsx"
+import { TakeBack } from "../takeback.tsx"
+import type { QuestTab } from "./helpers.ts"
+import { PartsMap } from "./parts-map.tsx"
+import { QuietDevLine, type DevChip } from "./pulse.tsx"
+import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
+
+export function QuestVictoryView({
+  mainRef,
+  headingRef,
+  panelId,
+  activeTabId,
+  activeTab,
+  tabsBar,
+  q,
+  qBase,
+  tasks,
+  allQuests,
+  project,
+  laterQuest,
+  scopeName,
+  backLabel,
+  backShort,
+  summary,
+  locked,
+  guest,
+  canAct,
+  citeDisabled,
+  fightCiteOpen,
+  flashed,
+  clockNow,
+  place,
+  scope,
+  questSelfHref,
+  connected,
+  wrong,
+  goneCite,
+  onClearGoneCite,
+  activeCiteJump,
+  reportLookup,
+  reportFolds,
+  onRetryReport,
+  additions,
+  victoryMoreOpen,
+  onToggleVictoryMore,
+  selectedTaskId,
+  onSelectTask,
+  planSection,
+  askedSection,
+  proofSection,
+  pastQuestions,
+  devChips,
+  stepList,
+  questEta,
+  devDetailsSection,
+  taskCounts,
+  markProof,
+  tell,
+  onAnswer,
+  onBack,
+  onRestore,
+  onOpenDetails,
+  onTry,
+}: {
+  mainRef: RefObject<HTMLElement | null>
+  headingRef: RefObject<HTMLHeadingElement | null>
+  panelId: string
+  activeTabId: string
+  activeTab: QuestTab
+  tabsBar: ReactNode
+  q: Quest
+  qBase: string
+  tasks: Task[]
+  allQuests?: Quest[]
+  project?: Project
+  laterQuest?: Quest
+  scopeName: string
+  backLabel: string
+  backShort: string
+  summary: string
+  locked?: boolean
+  guest?: boolean
+  canAct: boolean
+  citeDisabled: boolean
+  fightCiteOpen?: FightCiteOpen
+  flashed?: string
+  clockNow: number
+  place?: PlaceFn
+  scope?: PlaceScope
+  questSelfHref?: string
+  connected: boolean
+  wrong?: string
+  goneCite?: CiteTarget
+  onClearGoneCite: () => void
+  activeCiteJump?: { seq: number; req: CiteOpenRequest }
+  reportLookup?: "loading" | "retry"
+  reportFolds: RefObject<ReportFolds>
+  onRetryReport: () => void
+  additions: readonly QuestAddition[]
+  victoryMoreOpen: boolean
+  onToggleVictoryMore: (open: boolean) => void
+  selectedTaskId: string | null
+  onSelectTask: (id: string | null) => void
+  planSection: ReactNode
+  askedSection: ReactNode
+  proofSection: ReactNode
+  pastQuestions: NonNullable<Quest["questions"]>
+  devChips: readonly DevChip[]
+  stepList: QuestStep[]
+  questEta?: QuestEta
+  devDetailsSection: ReactNode
+  taskCounts?: Readonly<Record<number, TaskChangeCount>>
+  markProof?: (file: File) => true | string | Promise<true | string>
+  tell: (what: string, text?: string) => boolean
+  onAnswer: (questionId: string, text: string) => boolean
+  onBack: () => void
+  onRestore?: () => void
+  onOpenDetails: () => void
+  onTry: (t: TryTarget) => void
+}) {
+  return (
+    <main
+      ref={mainRef}
+      className="gq-page gq-page-live"
+      data-quest={q.id}
+      data-state={q.state}
+      data-tab={activeTab}
+      data-guest={guest || undefined}
+    >
+      {tabsBar}
+      <div className="gq-scroll">
+        <div id={panelId} role={guest ? undefined : "tabpanel"} aria-labelledby={guest ? undefined : activeTabId} className="gq-shell gq-victory-shell">
+          {locked && !guest && (
+            <Plate tone="wait" cut="sm" className="gq-archived" role="status">
+              <p>This workspace is archived. Nothing runs.</p>
+              <Button kind="main" size="sm" onClick={onRestore ?? (() => order("project", { id: q.project, archived: false }))}>
+                Bring it back
+              </Button>
+            </Plate>
+          )}
+
+          {/* Single compact nav strip integrated above the lit Victory Hero */}
+          <header className="gq-live-nav">
+            <Button kind="quiet" size="sm" icon={<Glyph name="back" size={15} />} aria-label={backLabel} onClick={onBack}>
+              {backShort}
+            </Button>
+            <span className="gq-crumb">
+              {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={18} />}
+              <span className="gq-crumb-text">
+                {scopeName}{scopeName ? " · " : ""}#{q.n}
+              </span>
+            </span>
+            <Tag tone="run" size="md" shape="bolt">
+              {q.report ? "Answered" : project?.live ? "Live" : "Delivered"}
+            </Tag>
+          </header>
+
+          {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Angel */}
+          {goneCite && <CiteGoneBanner cite={goneCite} onClose={onClearGoneCite} />}
+          {q.report ? (
+            <Plate as="section" tone="calm" cut="lg" className="gq-report">
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                className="gq-title"
+                {...questCiteAttr(q, { disabled: citeDisabled })}
+              >
+                {q.title}
+              </h1>
+              {activeCiteJump && activeCiteJump.req.cite.quest === q.id && reportLookup === "loading" &&
+                <p role="status">Finding the passage…</p>}
+              {activeCiteJump && activeCiteJump.req.cite.quest === q.id && reportLookup === "retry" &&
+                <div role="alert" className="report-body">Could not load the passage. <Button onClick={onRetryReport}>Retry</Button></div>}
+              <ReportView
+                quest={q.id}
+                folds={reportFolds.current}
+                report={q.report}
+                canAct={canAct}
+                tell={tell}
+                cite={questCiteAttr(q, { part: "report", where: `${qBase}, report`, disabled: citeDisabled })}
+                linkOf={n => {
+                  const made = allQuests?.find(x => x.project === q.project && x.n === n)
+                  return made && `#${questPath(made)}`
+                }}
+              />
+            </Plate>
+          ) : (
+            <VictoryHero
+              onMark={markProof}
+              q={q}
+              tasks={tasks}
+              project={project}
+              laterQuest={laterQuest}
+              laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
+              summary={summary}
+              guest={guest}
+              canAct={canAct}
+              citeDisabled={citeDisabled}
+              citeOpen={fightCiteOpen}
+              flashed={flashed}
+              now={clockNow}
+              headingRef={headingRef}
+              place={place}
+              scope={scope}
+              tell={tell}
+              onTry={onTry}
+            />
+          )}
+
+          <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
+
+          {/* Victory mode returns early without QuestOrders, so additions render once here. */}
+          {!guest && <QuestAdditionsList additions={additions} />}
+
+          {!guest && q.planFile && (
+            <a className="gk-btn gq-plan-file" data-kind="quiet" data-size="md" href={folderHref(q.planFile)}>
+              <Glyph name="file" size={14} />
+              <span className="gk-btn-label">Plan in the folder</span>
+            </a>
+          )}
+
+          {/* Everything else cleanly folded */}
+          <details
+            className="gq-fold"
+            open={victoryMoreOpen || undefined}
+            onToggle={e => {
+              const next = e.currentTarget.open
+              if (next !== victoryMoreOpen) {
+                onToggleVictoryMore(next)
+                feel(next ? "open" : "close")
+              }
+            }}
+          >
+            <summary className="gq-fold-head">
+              <span className="gq-fold-left">
+                <Glyph name="down" size={14} className="gq-fold-chev" />
+                <span className="gq-fold-title">{q.small ? "Parts & history" : "Parts, plan & history"}</span>
+              </span>
+              {tasks.length > 0 && <span className="gq-sec-sub gk-num">{tasks.length} {tasks.length === 1 ? "part" : "parts"}</span>}
+            </summary>
+            {victoryMoreOpen && (
+              <div className="gq-fold-body gq-victory-more">
+                {tasks.length > 0 && (
+                  <PartsMap
+                    onMark={markProof}
+                    q={q}
+                    project={project}
+                    tasks={tasks}
+                    citeDisabled={citeDisabled}
+                    guest={guest}
+                    now={clockNow}
+                    scope={scope}
+                    place={place}
+                    taskCounts={taskCounts}
+                    selectedId={selectedTaskId}
+                    onSelect={onSelectTask}
+                    showDoneMap={true}
+                    onToggleDoneMap={() => {}}
+                    flashedTaskId={flashed?.startsWith("task:") ? flashed.slice(5) : undefined}
+                  />
+                )}
+                {planSection}
+                {askedSection}
+                {!q.report && proofSection}
+                {pastQuestions.length > 0 && (
+                  <div style={{ display: "grid", gap: "var(--space-2)" }}>
+                    {pastQuestions.map(item => (
+                      <QuestionCard
+                        key={item.id}
+                        question={item}
+                        quest={q}
+                        projectName={undefined}
+                        questHref={questSelfHref}
+                        owner={!guest}
+                        connected={connected}
+                        archived={!!locked}
+                        error={wrong}
+                        onAnswer={onAnswer}
+                      />
+                    ))}
+                  </div>
+                )}
+                {!guest && <QuietDevLine chips={devChips} onOpen={onOpenDetails} />}
+                <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
+                {devDetailsSection}
+              </div>
+            )}
+          </details>
+        </div>
+      </div>
+
+      <TipAnnouncer />
+      <ToastStack />
+      <KeysHelp />
+    </main>
+  )
+}

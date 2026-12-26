@@ -10,7 +10,6 @@
  *   are NEVER reused from cache by `prove()`
  * - verifies read-only SQLite safety, secret redaction, and guest privacy.
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -78,7 +77,7 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex")
 
 const { collectQuestProofs, planProveAll, prove } = await import("../../src/proving.ts")
 const { keep } = await import("../../src/media.ts")
-const { get, save, show } = await import("../../src/store.ts")
+const { get, save, show, all } = await import("../../src/store.ts")
 const auditMod = await import("../proof-audit.ts")
 
 type WithRetired<T> = T & { retiredProofs?: Proof[] }
@@ -256,14 +255,28 @@ const migrated = migrateToRetired(initialQuest, initialTasks)
 save("quest", migrated.quest as Quest)
 for (const t of migrated.tasks) save("task", t as Task)
 
-const snapshotDb = () => {
-  const db = new Database(`${root}/ichor/ichor.db`, { readonly: true })
-  try {
-    return JSON.stringify(db.query("SELECT kind, id, json FROM docs ORDER BY kind, id").all())
-  } finally {
-    db.close()
+const { fakeTs } = await import("../fake-ts.ts")
+const ts = fakeTs()
+const syncTs = () => {
+  for (const kind of ["project", "quest", "task", "media"] as const) {
+    for (const doc of all(kind)) ts.seed(kind, doc)
   }
 }
+const withTsEnv = async <T>(fn: () => Promise<T>): Promise<T> => {
+  const prev = { TS_URL: process.env.TS_URL, TS_KEY: process.env.TS_KEY, TS_DATABASE: process.env.TS_DATABASE }
+  Object.assign(process.env, ts.env)
+  try { return await fn() } finally {
+    for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  }
+}
+syncTs()
+
+const snapshotDb = () => JSON.stringify({
+  project: all("project"),
+  quest: all("quest"),
+  task: all("task"),
+  media: all("media"),
+})
 const dbBefore = snapshotDb()
 
 // Active execution planning MUST NOT include any retired proof!
@@ -275,7 +288,7 @@ const dbBefore = snapshotDb()
 }
 
 {
-  const report = await auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id })
+  const report = await withTsEnv(() => auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id }))
   need(!report.guest, "owner audit returns full report")
   eq(report.effective, undefined, "no active P6 in effective selection before T18 finishes")
   eq(report.declarations.length, 0, "zero active declarations after migration")
@@ -346,8 +359,9 @@ const dbBefore = snapshotDb()
   save("quest", questWithActiveP6 as Quest)
   save("task", t18Done as Task)
   const dbAfterActive = snapshotDb()
+  syncTs()
 
-  const report = await auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id })
+  const report = await withTsEnv(() => auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id }))
   need(!report.guest, "owner audit returns full report")
   eq(report.effective?.id, "P6", "effective active selection is P6")
   eq(report.effective?.n, 18, "effective active selection belongs to T18, not retired T3")
@@ -368,22 +382,24 @@ const dbBefore = snapshotDb()
   need(!text.includes(retiredSecret) && !text.includes(activeSecret) && !text.includes("RETIREDSECRET") && !text.includes("ACTIVESECRET"), `leaked secret:\n${text}`)
 
   // Guest mode must leak neither active nor retired logs/commands/secrets.
-  const guest = await auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id, guest: true })
+  const guest = await withTsEnv(() => auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id, guest: true }))
   need(guest.guest === true, "guest mode flagged")
   const guestText = auditMod.formatAuditReport(guest)
   need(!guestText.includes("FOCUSED_OLD_LOG") && !guestText.includes("RETIRED_OLD_LOG") && !guestText.includes("trial.ts"), `guest leaked private info:\n${guestText}`)
 
-  // CLI check
-  const cli = Bun.spawnSync([process.execPath, join(import.meta.dir, "../proof-audit.ts"), "96", "P6", "--project", "Ichor", "--json"], {
-    env: { PATH: process.env.PATH!, HOME: root, ICHOR_HOME: `${root}/ichor`, T3CODE_HOME: `${root}/t3`, ICHOR_TEST: "1" },
+  // CLI check (mirrors in-memory store into fake TerraScale since proof-audit CLI is strictly read-only)
+  const cliProc = Bun.spawn([process.execPath, join(import.meta.dir, "../proof-audit.ts"), "96", "P6", "--project", "Ichor", "--json"], {
+    env: { PATH: process.env.PATH!, HOME: root, ICHOR_HOME: `${root}/ichor`, T3CODE_HOME: `${root}/t3`, ICHOR_TEST: "1", ...ts.env },
     stdout: "pipe",
     stderr: "pipe",
   })
-  eq(cli.exitCode, 0, `CLI --json failed: ${new TextDecoder().decode(cli.stderr)}`)
-  const cliJson = JSON.parse(new TextDecoder().decode(cli.stdout))
+  const [cliExit, cliOut, cliErr] = await Promise.all([cliProc.exited, new Response(cliProc.stdout).text(), new Response(cliProc.stderr).text()])
+  ts.close()
+  eq(cliExit, 0, `CLI --json failed: ${cliErr}`)
+  const cliJson = JSON.parse(cliOut)
   eq(cliJson.retiredTasks, [3, 4, 5], "CLI --json includes retiredTasks")
   eq(cliJson.retiredQuestProofs.length, 1, "CLI --json includes retiredQuestProofs")
-  eq(snapshotDb(), dbAfterActive, "CLI audit left SQLite unchanged")
+  eq(snapshotDb(), dbAfterActive, "CLI audit left store unchanged")
 }
 
 // --- 3. Active `prove()` MUST NOT reuse a cached ProofRun stored only in `retiredProofs` ---

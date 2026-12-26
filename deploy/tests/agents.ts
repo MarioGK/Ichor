@@ -7,13 +7,13 @@
  * - /agents/* HTTP routes (401 unauth, 404 guest/wrong/cross-quest, cache-control: no-store, pagination, parts, have/same, gone)
  * - agent.say guest refusal & non-running refusal
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { assignTurns, buildTranscript, splitParts, splitResult, type StoredTranscript } from "../../src/agents.ts"
 import { forOwner, scrubEngineText } from "../../src/owner-view.ts"
 import { hide, hideAsync, looksSecret } from "../../src/secret.ts"
 import type { Project, Quest, Routine, Server, Task } from "../../src/types.ts"
+import { fakeTs } from "../fake-ts.ts"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 
@@ -180,11 +180,16 @@ for (const sec of boundarySecrets) {
 const tmp = mkdtempSync("/tmp/ichor-agents-test-")
 const port = 25_000 + Math.floor(Math.random() * 15_000)
 const url = `http://127.0.0.1:${port}`
+const ts = fakeTs()
 let asked = new URLSearchParams()
 const fakeOAuth = Bun.serve({
-  hostname: "127.0.0.1", port: 0,
+  hostname: "127.0.0.1", port: 0, idleTimeout: 0,
   async fetch(r): Promise<Response> {
-    const path = new URL(r.url).pathname
+    const u = new URL(r.url)
+    const path = u.pathname
+    if (path.startsWith("/databases/") || path === "/buckets" || path.startsWith("/buckets/")) {
+      return fetch(new URL(path + u.search, ts.url), r)
+    }
     if (path === "/oauth/userinfo") return Response.json({ sub: "guest-a1", email: "guest@example.com", email_verified: true, name: "Guest" })
     const form = new URLSearchParams(await r.text())
     if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
@@ -200,6 +205,7 @@ const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
     PATH: process.env.PATH!, HOME: tmp, ICHOR_HOME: tmp, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1",
     ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1",
     TS_URL: oauthUrl, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
+    TS_KEY: ts.apiKey, TS_DATABASE: ts.database,
   },
 })
 
@@ -281,23 +287,25 @@ try {
   }
   writeFileSync(`${tmp}/transcripts/tr-god-1`, Bun.gzipSync(Buffer.from(JSON.stringify(godTranscript), "utf8")))
 
-  const db = new Database(`${tmp}/ichor.db`)
   const now = Date.now()
   // Server with T3 Code error (must be kept in server settings!)
   const srvDoc: Server = {
     id: "gamma", ssh: null, on: true,
     load: { at: now, online: false, cores: 8, load1: 0, freeGb: 16, totalGb: 32, error: "T3 Code does not run there." },
   }
-  db.run("INSERT OR REPLACE INTO docs VALUES ('server', 'gamma', ?)", [JSON.stringify(srvDoc)])
+  ts.seed("server", srvDoc)
 
   // Project with god.link, memberGod.link, and turns
-  const pRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(proj.id)!
-  const pDoc = JSON.parse(pRow.json) as Project
+  let pDoc = ts.get<Project>("project", proj.id)
+  for (const end = Date.now() + 2_000; !pDoc && Date.now() < end; await Bun.sleep(20)) {
+    pDoc = ts.get<Project>("project", proj.id)
+  }
+  need(pDoc, `Project ${proj.id} did not flush to fake TerraScale.`)
   pDoc.god = { server: "gamma", thread: "thr-god", link: "https://t3.codes/t/god", model: "claude/opus", started: 1000, ended: 2000 }
   pDoc.memberGod = { server: "gamma", thread: "thr-hall", link: "https://t3.codes/t/hall", model: "claude/opus", started: 3000, ended: 4000 }
   pDoc.leaving = [{ server: "gamma", thread: "thr-leaving", link: "https://t3.codes/t/leaving", model: "claude/opus", started: 500, ended: 900 }]
   pDoc.godTurns = [{ started: 1000, ended: 2000, thread: "thr-god", server: "gamma", model: "claude/opus", state: "done", transcript: "tr-god-1", size: 200 }]
-  db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), proj.id])
+  ts.seed("project", pDoc)
 
   // Quest 1 with all run links, agents, legacy engine T3 Code text, and user-written T3 Code text
   const q1: Quest = {
@@ -339,17 +347,16 @@ try {
     why: "T3 Code on gamma started nothing: offline",
     run: { server: "gamma", thread: "thr-care-1", link: "https://t3.codes/t/care1", model: "claude/haiku", started: 700, ended: 750 },
   }
-  db.run("INSERT INTO docs VALUES ('quest', 'q-agents-1', ?)", [JSON.stringify(q1)])
-  db.run("INSERT INTO docs VALUES ('quest', 'q-agents-2', ?)", [JSON.stringify(q2)])
-  db.run("INSERT INTO docs VALUES ('task', 'q-agents-1-1', ?)", [JSON.stringify(t1)])
-  db.run("INSERT INTO docs VALUES ('routine', 'r-agents-1', ?)", [JSON.stringify(routine1)])
-  db.run("INSERT INTO docs VALUES ('message', 'aaaaaaaaaaaaaaaaaaaa1001', ?)", [JSON.stringify({
+  ts.seed("quest", q1)
+  ts.seed("quest", q2)
+  ts.seed("task", t1)
+  ts.seed("routine", routine1)
+  ts.seed("message", {
     id: "aaaaaaaaaaaaaaaaaaaa1001", project: proj.id, from: "god", text: "Open the thread in T3 Code https://t3.codes/t/msg1", turn: 1000, at: now - 8000,
-  })])
-  db.run("INSERT INTO docs VALUES ('message', 'aaaaaaaaaaaaaaaaaaaa1002', ?)", [JSON.stringify({
+  })
+  ts.seed("message", {
     id: "aaaaaaaaaaaaaaaaaaaa1002", project: proj.id, from: "you", by: "owner", text: "User asked about T3 Code and t3.codes", at: now - 7000,
-  })])
-  db.close()
+  })
 
   app = spawnApp()
   await waitReady()
@@ -551,5 +558,6 @@ printf '{"thread":{"status":"running","link":"t3://x","updatedAt":"2026-01-01T00
   app.kill()
   await app.exited.catch(() => {})
   fakeOAuth.stop(true)
+  ts.close()
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }

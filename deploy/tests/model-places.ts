@@ -26,7 +26,6 @@
  *      reaches OpenAI models and .mp-use-btn sends quest.model and ends the wait
  *    - Optional --shots flag saves 3 PNGs under $HOME/ichor/shots/
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
@@ -41,6 +40,7 @@ import { ChatModels, LimitModels, QuestModels } from "../../src/web/model-places
 import { mergeModels, type ModelsHook } from "../../src/web/models.tsx"
 import { MainButton } from "../../src/web/now.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
+import { fakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
@@ -439,12 +439,18 @@ async function startLiveServer() {
   const ichorHome = join(tmp, "ichor")
   mkdirSync(ichorHome, { recursive: true })
 
+  const ts = fakeTs()
   let asked = new URLSearchParams()
   const fakeOAuth = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     async fetch(r): Promise<Response> {
-      const p = new URL(r.url).pathname
+      const u = new URL(r.url)
+      const p = u.pathname
+      if (p.startsWith("/databases/") || p === "/buckets" || p.startsWith("/buckets/")) {
+        return fetch(new URL(p + u.search, ts.url), r)
+      }
       if (p === "/oauth/userinfo") {
         return Response.json({ sub: "guest-1", email: "guest@example.com", email_verified: true, name: "Mina" })
       }
@@ -461,10 +467,7 @@ async function startLiveServer() {
   const baseUrl = `http://127.0.0.1:${port}`
   const now = Date.now()
 
-  const db = new Database(join(ichorHome, "ichor.db"), { create: true })
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  db.run("CREATE TABLE IF NOT EXISTS outbox (kind TEXT, id TEXT, json TEXT, rev INTEGER, PRIMARY KEY (kind, id))")
-  const putDoc = db.query("INSERT INTO docs VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json")
+  const putDoc = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
 
   putDoc.run("server", "gamma", JSON.stringify({ id: "gamma", ssh: null, on: true }))
   putDoc.run("server", "delta", JSON.stringify({ id: "delta", ssh: "delta", on: true }))
@@ -614,8 +617,6 @@ async function startLiveServer() {
     at: now - 500_000,
   }))
 
-  db.close()
-
   // Seed models.json catalog cache
   const cache = {
     v: 1,
@@ -685,6 +686,8 @@ async function startLiveServer() {
       ICHOR_OWNER: "owner@example.com",
       TS_URL: oauthUrl,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
+      TS_KEY: ts.apiKey,
+      TS_DATABASE: ts.database,
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -739,6 +742,7 @@ async function startLiveServer() {
     memberCookie,
     cleanup() {
       try { proc.kill() } catch {}
+      ts.close()
       try { fakeOAuth.stop(true) } catch {}
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     },

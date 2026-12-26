@@ -2,7 +2,6 @@
  * Checks for unread-mark rules (`src/web/seen.ts`), live store mark/older handling (`src/web/live.ts`),
  * and headless Chromium two-device browser checks for "New since your last visit".
  */
-import { Database } from "bun:sqlite"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createElement } from "react"
@@ -884,32 +883,17 @@ if (!chromeBin) {
   const browser = await startBrowser({ chromeBin })
 
   const readOwnerMark = (chatKey: string): number | undefined => {
-    const db = new Database(join(ichor.homeDir, "ichor.db"), { readonly: true })
-    try {
-      const rows = db.query<{ json: string }, []>(`SELECT json FROM docs WHERE kind = 'user'`).all()
-      let best: number | undefined
-      for (const r of rows) {
-        const u = JSON.parse(r.json) as User
-        if (u.role !== "owner") continue
-        const v = u.looked?.[chatKey]
-        if (typeof v === "number" && (best === undefined || v > best)) best = v
-      }
-      return best
-    } finally {
-      db.close()
+    let best: number | undefined
+    for (const u of ichor.ts.docs<User>("user")) {
+      if (u.role !== "owner") continue
+      const v = u.looked?.[chatKey]
+      if (typeof v === "number" && (best === undefined || v > best)) best = v
     }
+    return best
   }
 
   const readUserMark = (userId: string, chatKey: string): number | undefined => {
-    const db = new Database(join(ichor.homeDir, "ichor.db"), { readonly: true })
-    try {
-      const row = db.query<{ json: string }, [string]>(`SELECT json FROM docs WHERE kind = 'user' AND id = ?`).get(userId)
-      if (!row) return undefined
-      const u = JSON.parse(row.json) as User
-      return u.looked?.[chatKey]
-    } finally {
-      db.close()
-    }
+    return ichor.ts.get<User>("user", userId)?.looked?.[chatKey]
   }
 
   const waitServerMark = async (fn: () => number | undefined, pred: (v: number | undefined) => boolean, label: string, timeoutMs = 8_000) => {

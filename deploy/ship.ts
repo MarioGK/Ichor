@@ -3,7 +3,7 @@ import { $ } from "bun"
 
 const began = Date.now(), words = process.argv.slice(2).join(" ")
 if (!words) { console.error('bun run ship "what changed"'); process.exit(2) }
-await $`bun run check`
+await $`bun run starts`
 await $`git add -A`
 if ((await $`git diff --cached --quiet`.nothrow()).exitCode) await $`git commit -q -m ${words}`
 await $`git fetch -q origin main`

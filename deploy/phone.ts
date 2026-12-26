@@ -129,6 +129,7 @@ export async function startIchor(opts: {
       ICHOR_PORT: String(port),
       ICHOR_OWNER: opts.seeded.ownerEmail,
       ICHOR_EMPTY: "1",
+      ...opts.seeded.ts.env,
       ...(opts.seeded.kind === "much" && { ICHOR_CGROUP: betaCgroup(opts.ichorHome) }),
       // No test asks the real quota page.
       QUOTA_URL: "http://127.0.0.1:9",
@@ -136,7 +137,12 @@ export async function startIchor(opts: {
     },
   })
 
-  const stop = life.child(proc.pid, proc.exited)
+  const stopProc = life.child(proc.pid, proc.exited)
+  const closeTs = life.own(() => opts.seeded.ts.close())
+  const stop = async () => {
+    await stopProc()
+    closeTs()
+  }
   try {
     const url = await listening(proc)
     const parsed = new URL(url)

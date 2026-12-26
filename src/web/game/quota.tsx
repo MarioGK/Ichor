@@ -1,9 +1,8 @@
 /** The quota. The owner sees quota.mariogk.com itself in a frame; a member sees only how much of each kind of model is left. */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { QuotaFrame, quotaOrigin, type QuotaOrigin } from "../../quota-frame.tsx"
-import { isOwner } from "../../rights.ts"
 import type { LeftOf, MemberQuota, OwnerLine, OwnerQuota } from "../../quota-member.ts"
-import { holds, onQuota, useLive } from "../live.ts"
+import { holds, onQuota, useOwner } from "../live.ts"
 import { clock, go, short, useNow } from "../ui.tsx"
 import { Button, Meter, Skeleton } from "./kit.tsx"
 import quotaCss from "./quota.css" with { type: "text" }
@@ -227,5 +226,5 @@ function Left() {
 }
 
 export function Quota() {
-  return <><style>{quotaCss}</style>{isOwner(useLive().me) ? <Framed /> : <Left />}</>
+  return <><style>{quotaCss}</style>{useOwner() ? <Framed /> : <Left />}</>
 }

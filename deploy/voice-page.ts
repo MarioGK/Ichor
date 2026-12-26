@@ -7,12 +7,12 @@
  *
  * Usage: bun deploy/voice-page.ts [--shots <dir>]
  */
-import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { encodeWav } from "../src/web/voice/wav.ts"
+import { fakeTs, type FakeTs } from "./fake-ts.ts"
 
 const REPO = resolve(import.meta.dir, "..")
 
@@ -268,12 +268,9 @@ async function launchChrome(chromeBin: string, wavPath: string, userDataDir: str
   return { proc, cdp }
 }
 
-function seedDb(homeDir: string) {
+function seedDb(homeDir: string, ts: FakeTs) {
   mkdirSync(homeDir, { recursive: true, mode: 0o700 })
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = db.query("INSERT INTO docs VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json")
+  const put = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
   const now = Date.now()
   const project = {
     id: "proj-atlas",
@@ -312,12 +309,9 @@ function seedDb(homeDir: string) {
     round: 1,
     at: now - 30_000,
   }
-  db.transaction(() => {
-    put.run("project", project.id, JSON.stringify(project))
-    put.run("project", hallProject.id, JSON.stringify(hallProject))
-    put.run("quest", quest.id, JSON.stringify(quest))
-  })()
-  db.close()
+  put.run("project", project.id, JSON.stringify(project))
+  put.run("project", hallProject.id, JSON.stringify(hallProject))
+  put.run("quest", quest.id, JSON.stringify(quest))
 }
 
 async function main() {
@@ -326,7 +320,8 @@ async function main() {
 
   const tmp = mkdtempSync(join(tmpdir(), "ichor-voice-e2e-"))
   const homeDir = join(tmp, "home")
-  seedDb(homeDir)
+  const ts = fakeTs()
+  seedDb(homeDir, ts)
   if (shotsDir) mkdirSync(shotsDir, { recursive: true })
 
   // Controllable fake STT proxy
@@ -456,6 +451,7 @@ async function main() {
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
       ICHOR_TEST: "1",
+      ...ts.env,
       SPEECH: JSON.stringify({ url: `http://127.0.0.1:${sttPort}/v1`, token: "fake-stt-token" }),
       MODEL_URL: `http://127.0.0.1:${modelPort}`,
       MODEL_KEY: "fake-model-key",
@@ -952,12 +948,9 @@ async function main() {
     // TEST 6D (last with a proxy: the server remembers a used-up quota): Used-up quota, Send at once: the recording goes up once and is in the message once
     // =========================================================================
     const withFiles = () => {
-      const db = new Database(join(homeDir, "ichor.db"), { readonly: true })
-      const rows = (kind: string) => (db.query("SELECT json FROM docs WHERE kind = ?").all(kind) as { json: string }[]).map(r => JSON.parse(r.json))
       // Completed recordings have voice: true. Only a LateVoice object represents a job.
-      const jobs = rows("media").filter(m => m.voice && typeof m.voice === "object").map(m => m.id)
-      const files = rows("message").flatMap(m => m.text ? [] : m.media ?? [])
-      db.close()
+      const jobs = ts.docs<{ id: string; voice?: unknown }>("media").filter(m => m.voice && typeof m.voice === "object").map(m => m.id)
+      const files = ts.docs<{ text?: string; media?: string[] }>("message").flatMap(m => m.text ? [] : m.media ?? [])
       return { jobs, files }
     }
     await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
@@ -1029,6 +1022,7 @@ async function main() {
     }
     sttServer.stop(true)
     modelServer.stop(true)
+    ts.close()
     rmSync(tmp, { recursive: true, force: true })
   }
 }

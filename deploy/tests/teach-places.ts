@@ -7,9 +7,6 @@
  *   closes the sheet, arrives at Teach, and lets Back return cleanly.
  * - A part with a chosen-by rule shows it on the quest page (above the result) and in TaskList (above facts).
  */
-import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
-import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BALANCED } from "../../src/model-sets.ts"
@@ -302,13 +299,10 @@ const ichor = await startIchor({
     },
   ],
   env: { ICHOR_TEST: "1", ICHOR_OWNER: "o@example.invalid" },
-  beforeStart(home) {
-    const db = new Database(join(home, "auth.db"), { create: true })
-    db.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
+  beforeStart(_home, ts) {
     for (const u of users) {
-      db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [createHash("sha256").update(u.id).digest("hex"), u.id, u.email, now + 10 * H])
+      ts.seedSession({ token: u.id, user: u.id, email: u.email, via: "ts", until: now + 10 * H })
     }
-    db.close()
   },
 })
 

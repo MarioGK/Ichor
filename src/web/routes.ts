@@ -1,4 +1,5 @@
 /** Single table of all routed pages in Ichor, free of React and of the DOM. */
+import { parse } from "regexparam"
 import type { Quest, Tavern } from "../types.ts"
 
 export type Who = "owner" | "guest" | "both"
@@ -92,18 +93,27 @@ export function routePlaceholders(pattern: string): string[] {
   return out
 }
 
-function matchPattern(pattern: string, segs: string[]): Record<string, string> | undefined {
-  if (!pattern) return segs.length === 0 ? {} : undefined
-  const parts = pattern.split("/")
-  if (segs.length !== parts.length) return undefined
+/** Converts a table route pattern (without leading slash) to a wouter-compatible path pattern. */
+export function routePattern(pattern: string): string {
+  return pattern ? `/${pattern}` : "/"
+}
+
+const compiledRoutes = routes.map(def => ({
+  def,
+  compiled: parse(routePattern(def.pattern)),
+}))
+
+function matchCompiled(
+  { pattern, keys }: { pattern: RegExp; keys: string[] | false },
+  path: string,
+): Record<string, string> | undefined {
+  const result = pattern.exec(path)
+  if (!result) return undefined
   const params: Record<string, string> = {}
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i]!, s = segs[i]!
-    if (p.startsWith(":")) {
-      if (!s) return undefined
-      params[p.slice(1)] = s
-    } else if (p !== s) {
-      return undefined
+  if (keys) {
+    for (let i = 0; i < keys.length; i++) {
+      const val = result[i + 1]
+      if (val !== undefined) params[keys[i]!] = val
     }
   }
   return params
@@ -120,7 +130,7 @@ export function oldLink(hash: string, projects: readonly { id: string; was?: str
   return p && ["w", p.id, view || "chat", ...rest].filter(Boolean).join("/")
 }
 
-/** Parses a URL hash strictly against the `routes` table. Unknown addresses fall back to `home` (`matched: false`). */
+/** Parses a URL hash strictly against the `routes` table using wouter's `regexparam` matcher. Unknown addresses fall back to `home` (`matched: false`). */
 export function parseRoute(hash: string): Route {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash
   if (raw === "folder" || raw.startsWith("folder/")) {
@@ -138,15 +148,16 @@ export function parseRoute(hash: string): Route {
     return { name: "home", at: "home", id: "", view: "", quest: "", raw, matched: true }
   }
   const segs = trimmed.split("/")
+  const matchPath = `/${trimmed}`
 
-  // 1. Exact match against the route table patterns.
-  for (const def of routes) {
-    const params = matchPattern(def.pattern, segs)
+  // 1. Exact match against the route table patterns via regexparam (wouter's matcher).
+  for (const { def, compiled } of compiledRoutes) {
+    const params = matchCompiled(compiled, matchPath)
     if (!params) continue
-    const head = segs[0]
+    const head = segs[0]?.toLowerCase()
     if (head === "w") {
       const id = decodeSeg(params.workspace ?? "")
-      const view = segs[2] || "atlas"
+      const view = segs[2]?.toLowerCase() || "atlas"
       const quest = decodeSeg(params.quest ?? params.turn ?? "")
       const target = params.thread !== undefined ? `agent/${params.thread}${queryPart}` : undefined
       return { name: def.name, at: head, id, view, quest, ...(target ? { target } : {}), raw, matched: true }

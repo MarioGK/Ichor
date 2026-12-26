@@ -63,7 +63,7 @@ const { lookUndo } = await import("../../src/undo.ts")
 const { takeBack } = await import("../../src/takeback.ts")
 
 need(store.home.startsWith(root), `Store home escaped temp folder: ${store.home}`)
-need(store.state.kind === "file", `Expected file store, got ${store.state.kind}`)
+need(store.state.kind === "memory", `Expected in-memory store, got ${store.state.kind}`)
 
 store.save("server", { id: "local", ssh: null, on: true })
 store.show("server", { id: "local", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 } })

@@ -312,7 +312,8 @@ try {
   const sessHash = auth.sha(sessToken)
   const key = readFileSync(`${store.home}/key`, "utf8").trim()
   const byKey = `key:${auth.sha(key).slice(0, 16)}`
-  auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [sessHash, owner.id, owner.email, byKey, Date.now() + 86_400_000])
+  const { privateTable } = await import("../../src/private-store.ts")
+  privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions").set(sessHash, { hash: sessHash, user: owner.id, email: owner.email, via: byKey, until: Date.now() + 86_400_000 })
   const liveOwner = auth.live(sessHash)!
   need(!!liveOwner && liveOwner.owner, "Owner session must be live.")
   const keyPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])

@@ -8,7 +8,7 @@ import { badge } from "../../status.ts"
 import type { Leader, Project, Quest, Task } from "../../types.ts"
 import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLive, useOwner } from "../live.ts"
+import { order, useAllTasks, useLiveSlice, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
 import { useJumpSeq } from "./search.tsx"
@@ -1000,18 +1000,18 @@ function HeroStage({
 // ==========================================================================
 
 export function Leaders({ project, chosen }: { project: Project; chosen?: string }) {
-  const live = useLive()
+  const { leader, quest, guest } = useLiveSlice(s => ({ leader: s.leader, quest: s.quest, guest: s.me?.role === "guest" }))
   const tasks = useAllTasks()
   const jumpSeq = useJumpSeq()
   return (
     <LeadersView
       project={project}
-      leaders={live.leader}
-      quests={live.quest}
+      leaders={leader}
+      quests={quest}
       tasks={tasks}
       chosen={chosen}
       jumpSeq={jumpSeq}
-      guest={live.me?.role === "guest"}
+      guest={guest}
     />
   )
 }

@@ -5,7 +5,7 @@ import { isOwner } from "../rights.ts"
 import { doneTodos, dueCount, isDue, openTodos, sayTodoClosed, sayTodoDue } from "../todowords.ts"
 import type { Message, Project, Quest, Todo, TodoDue, TodoLine, TodoWhen } from "../types.ts"
 import { feel } from "./effects/feel.ts"
-import { order, useLive } from "./live.ts"
+import { order, useLiveSlice } from "./live.ts"
 import { Icon, questPath, Sure, useNow } from "./ui.tsx"
 
 export const MAX_OPEN_TODOS = 20
@@ -701,15 +701,15 @@ export function TodoListView({
 
 /** Live To-do tab inside a workspace's board. */
 export function TodoTab({ project }: { project: Project }) {
-  const live = useLive()
-  if (!isOwner(live.me)) return null
+  const { owner, todo, quest, connected } = useLiveSlice(s => ({ owner: isOwner(s.me), todo: s.todo, quest: s.quest, connected: s.state === "open" }))
+  if (!owner) return null
   return (
     <TodoListView
       project={project}
-      todos={live.todo}
-      quests={live.quest}
+      todos={todo}
+      quests={quest}
       guest={false}
-      connected={live.state === "open"}
+      connected={connected}
     />
   )
 }

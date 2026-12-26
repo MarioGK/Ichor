@@ -7,7 +7,6 @@
  * - History: date, who, why, added/removed line diff, "File then" view, Take back confirmation, server error display
  * - Offline line with waiting count, turned-off state, loading state, and plain non-Git visible wording
  */
-import { Database } from "bun:sqlite"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { dirname, join, resolve } from "node:path"
@@ -27,6 +26,7 @@ import {
   parseSkillDoc,
 } from "../../src/web/folder.tsx"
 import { folderHref, parseRoute } from "../../src/web/ui.tsx"
+import { fakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 import { started } from "../pace.ts"
 
@@ -327,19 +327,16 @@ fi
 `)
   chmodSync(hookPath, 0o755)
 
-  // Seed isolated ichor.db with an own local server, Settings.home -> bareDir, and one workspace.
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (kind, id))")
-  const putDoc = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs (kind, id, json) VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
-  putDoc("server", {
+  // Seed fake TerraScale with an own local server, Settings.home -> bareDir, and one workspace.
+  const ts = fakeTs()
+  ts.seed("server", {
     id: "local",
     ssh: null,
     on: true,
     load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 8, totalGb: 16, diskGb: 50 },
   })
-  putDoc("settings", { id: "main", rent: { ...rentDefaults }, home: bareDir })
-  putDoc("project", {
+  ts.seed("settings", { id: "main", rent: { ...rentDefaults }, home: bareDir })
+  ts.seed("project", {
     id: "p-folder-test",
     name: "Lantern",
     folder: "lantern",
@@ -350,7 +347,7 @@ fi
     push: "ask",
     models,
   })
-  putDoc("quest", {
+  ts.seed("quest", {
     id: "q-folder-ref",
     n: 1,
     project: "p-folder-test",
@@ -362,7 +359,7 @@ fi
     closed: true,
     cleaned: true,
   })
-  putDoc("message", {
+  ts.seed("message", {
     id: "m-folder-saved-ref",
     project: "p-folder-test",
     from: "god",
@@ -370,7 +367,6 @@ fi
     saved: [{ path: "god/INSTRUCTIONS.md", id: "save-ref-1", pushed: true }],
     at: Date.now() - 30_000,
   })
-  db.close()
 
   const appPort = await freePort()
   const cdpPort = await freePort()
@@ -389,6 +385,7 @@ fi
       ICHOR_ORIGIN: baseUrl,
       ICHOR_OWNER: "owner@test.invalid",
       ICHOR_EMPTY: "1",
+      ...ts.env,
     },
   })
 
@@ -737,6 +734,7 @@ fi
     try { chrome?.kill() } catch {}
     try { app.kill() } catch {}
     try { await Promise.allSettled([chrome?.exited, app.exited]) } catch {}
+    ts.close()
     rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 }

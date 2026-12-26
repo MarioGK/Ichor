@@ -1,4 +1,4 @@
-import { change, useLive } from "../../live.ts"
+import { change, useLiveSlice } from "../../live.ts"
 import { Section, Text } from "../row.tsx"
 import { items, type Tab } from "../tab.ts"
 
@@ -6,10 +6,10 @@ const S = items({
   home: { name: "Repository of the folder", what: "Where the Gods keep their instructions, skills and the plans of delivered quests.", help: "A Git repository of your own that Ichor may write to. Empty turns the folder off, and nothing in the repository is deleted.", words: "git home skills plans instructions address" },
 })
 function View() {
-  const live = useLive(), home = live.settings.find(s => s.id === "main")?.home ?? "", away = live.home?.state === "offline"
+  const { home, status } = useLiveSlice(s => ({ home: s.settings.find(x => x.id === "main")?.home ?? "", status: s.home })), away = status?.state === "offline"
   return <Section>
     <Text s={S.home} value={home} type="url" placeholder="git@github.com:you/ichor-home.git" save={url => change("home", { url })} ask={v => home && !v ? "This turns the folder off for all Gods." : undefined}>
-      {away && <p className="st-note">GitHub does not answer. It goes there as soon as it does{live.home!.pending ? `: ${live.home!.pending} waiting` : ""}.</p>}
+      {away && <p className="st-note">GitHub does not answer. It goes there as soon as it does{status!.pending ? `: ${status!.pending} waiting` : ""}.</p>}
     </Text>
     {home && <p><a className="button" href="#folder">Open the folder</a></p>}
   </Section>

@@ -4,7 +4,7 @@ import { taskSay } from "../status.ts"
 import type { Project, Quest, Role, Run, Task } from "../types.ts"
 import { questCiteAttr } from "./cite.tsx"
 import { ChangeCount } from "./diff-lazy.tsx"
-import { useLive } from "./live.ts"
+import { useProject } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
 import { taskModel } from "./promises.tsx"
@@ -363,9 +363,9 @@ export const TaskList = memo(function TaskList({
   taskCounts,
   loadTaskCount,
 }: TaskListProps) {
-  const live = useLive()
+  const liveProject = useProject(project ? undefined : q.project)
   if (!tasks.length) return null
-  const current = project ?? live.project.find(p => p.id === q.project)
+  const current = project ?? liveProject
 
   return <ol className="task-list" aria-label="Tasks">
     {tasks.map(t => (

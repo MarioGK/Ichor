@@ -3,13 +3,12 @@
  * which is worth something here and nowhere else. The key of the model proxy and the token of GitHub are put in on the
  * way, and nothing of the caller's own headers that could speak for somebody goes on. Nothing of it is ever logged.
  */
-import { Database } from "bun:sqlite"
 import { timingSafeEqual } from "node:crypto"
-import { chmodSync } from "node:fs"
 import { sha, token, tooMany } from "./auth.ts"
 import { forget, NoToken, repoOf, tokenFor, type Given } from "./github.ts"
+import { privateTable } from "./private-store.ts"
 import { allowed, forGods } from "./servers.ts"
-import { all, get, home, secret } from "./store.ts"
+import { all, get, secret } from "./store.ts"
 import type { Server } from "./types.ts"
 
 const GITHUB = (process.env.ICHOR_GITHUB_URL ?? "https://github.com").replace(/\/+$/, "")
@@ -22,40 +21,39 @@ const QUIET_MS = 15 * 60_000
 /** A token ends by itself after this, when nobody says that its machine is still awake. */
 const LIFE_MS = 60 * 60_000
 
-// --- Tokens: a file of their own, and only the hash of each ---
+// --- Tokens: private store, and only the hash of each ---
 
 /** "machine" lives as long as the machine is awake. "park" only saves the work before a sleep, also when all else is refused. "git" is for the home of the Gods, which is an own server without a login at GitHub: it reaches repositories and no models. */
 type Use = "machine" | "park" | "git"
-type Token = { hash: string; instance: string; use: Use; until: number }
+type Token = { hash: string; instance: string; use: Use; made: number; until: number }
 
-const db = new Database(`${home}/relay.db`, { create: true })
-chmodSync(`${home}/relay.db`, 0o600)
-db.run("PRAGMA journal_mode = WAL")
-db.run("CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, instance TEXT, use TEXT, made INTEGER, until INTEGER)")
-const every = db.query<Token, []>("SELECT hash, instance, use, until FROM tokens")
-const one = db.query<Token, [string]>("SELECT hash, instance, use, until FROM tokens WHERE hash = ?")
+const tokensTable = privateTable<Token>("relay_tokens")
 
 /** A new token for a machine. The one before of the same use ends. */
 export function issue(instance: string, use: Use = "machine", ms = LIFE_MS) {
-  const t = token(), now = Date.now()
-  db.run("DELETE FROM tokens WHERE until < ? OR (instance = ? AND use = ?)", [now, instance, use])
-  db.run("INSERT INTO tokens VALUES (?, ?, ?, ?, ?)", [sha(t), instance, use, now, now + ms])
+  const t = token(), now = Date.now(), hash = sha(t)
+  tokensTable.delWhere(x => x.until < now || (x.instance === instance && x.use === use))
+  tokensTable.set(hash, { hash, instance, use, made: now, until: now + ms })
   sweep()
   return t
 }
 export function revoke(instance: string, use?: Use) {
-  db.run("DELETE FROM tokens WHERE instance = ? AND (? IS NULL OR use = ?)", [instance, use ?? null, use ?? null])
+  tokensTable.delWhere(x => x.instance === instance && (use === undefined || x.use === use))
   sweep()
 }
 /** For "Stop and sleep all": no machine has a token from this moment on. */
 export function revokeAll() {
-  db.run("DELETE FROM tokens WHERE use = 'machine'")
+  tokensTable.delWhere(x => x.use === "machine")
   sweep()
 }
 /** The machine is still awake. A token that has ended stays ended. */
 export function keep(instance: string) {
   const now = Date.now()
-  db.run("UPDATE tokens SET until = ? WHERE instance = ? AND use = 'machine' AND until > ? AND until < ?", [now + LIFE_MS, instance, now, now + LIFE_MS / 2])
+  for (const [id, x] of tokensTable.entries()) {
+    if (x.instance === instance && x.use === "machine" && x.until > now && x.until < now + LIFE_MS / 2) {
+      tokensTable.set(id, { ...x, until: now + LIFE_MS })
+    }
+  }
 }
 
 /** An own server has no instance, and a name that no instance can have. */
@@ -63,7 +61,10 @@ export const homeKey = (s: Server) => `own:${s.id}`
 /** Whether this is still the token of the server. Then it lives on for as long again. */
 export function same(instance: string, use: Use, hash: string, ms: number) {
   const now = Date.now()
-  return db.run("UPDATE tokens SET until = ? WHERE hash = ? AND instance = ? AND use = ? AND until > ?", [now + ms, hash, instance, use, now]).changes > 0
+  const x = tokensTable.get(hash)
+  if (!x || x.instance !== instance || x.use !== use || x.until <= now) return false
+  tokensTable.set(hash, { ...x, until: now + ms })
+  return true
 }
 
 /** The machine of this token, if the token is worth something at this moment. */
@@ -82,7 +83,10 @@ function machine(t: Token): Server | undefined {
 function find(given: string) {
   const hash = Buffer.from(sha(given))
   let found: Token | undefined
-  for (const t of every.all()) if (timingSafeEqual(Buffer.from(t.hash), hash)) found = t
+  for (const t of tokensTable.all()) {
+    const th = Buffer.from(t.hash)
+    if (th.length === hash.length && timingSafeEqual(th, hash)) found = t
+  }
   return found
 }
 
@@ -108,7 +112,7 @@ function touch(c: Call) {
 /** Cuts what runs with a token that is worth nothing any more. */
 export function sweep() {
   for (const c of calls) {
-    const t = one.get(c.token.hash)
+    const t = tokensTable.get(c.token.hash)
     if (!t || !machine(t)) cut(c)
   }
 }
@@ -373,7 +377,7 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
     return no("git", 503, e instanceof NoToken ? e.message : "GitHub is not set up.")
   }
   // While GitHub was asked, the machine may have been stopped.
-  if (!one.get(t.hash) || !machine(t)) return no("git", 403, "This token is not good here now.")
+  if (!tokensTable.get(t.hash) || !machine(t)) return no("git", 403, "This token is not good here now.")
   const c = begin(r, t, "git")
   if (!c) return no("git", 429, `This machine has ${AT_ONCE} requests at work already.`, { "retry-after": "2" })
 

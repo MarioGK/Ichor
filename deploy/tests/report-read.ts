@@ -13,12 +13,15 @@ Object.assign(process.env, { ICHOR_HOME: home, ICHOR_TEST: "1", ICHOR_ORIGIN: or
 
 try {
   const { get, save, listen } = await import("../../src/store.ts")
-  const { db, sha } = await import("../../src/auth.ts")
+  const { sha } = await import("../../src/auth.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
   const { removePerson } = await import("../../src/access.ts")
   const { bodyRef } = await import("../../src/report-preview.ts")
   const { readReport } = await import("../../src/report-read.ts")
+  const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
   for (const id of ["owner", "member", "outsider"]) {
-    db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha(id), id, id + "@example.test", Date.now() + 600_000])
+    const hash = sha(id)
+    sessions.set(hash, { hash, user: id, email: id + "@example.test", via: "ts", until: Date.now() + 600_000 })
   }
 
   async function ask(input: unknown, who = "owner", status = 200, from = origin) {

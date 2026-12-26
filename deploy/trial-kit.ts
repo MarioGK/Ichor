@@ -118,7 +118,7 @@ export function assertPartsAddUp(q: Quest, tasks: Task[]) {
 }
 
 need(store.home.startsWith(root), `Store home escaped the temporary folder: ${store.home}`)
-need(store.state.kind === "file", `Expected local file store, got ${store.state.kind}`)
+need(store.state.kind === "memory", `Expected in-memory store, got ${store.state.kind}`)
 
 // Two local servers with ssh null and fresh load renewed every few seconds.
 export const SERVERS = ["alpha", "beta"] as const

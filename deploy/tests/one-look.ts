@@ -1,7 +1,30 @@
 /** Every web stylesheet and page is covered, including lazy routes. */
 import { Glob } from "bun"
 import ts from "typescript"
-import { ratio } from "../../src/looks/measure.ts"
+
+function channel(byte: number): number {
+  const s = byte / 255
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+}
+
+function luminance(hex: string): number {
+  let s = hex.trim().replace(/^#/, "")
+  if (s.length === 3) s = s.replace(/./g, c => c + c)
+  if (!/^[0-9a-fA-F]{6}$/.test(s)) throw new Error(`Invalid hex color: ${hex}`)
+  const r = parseInt(s.slice(0, 2), 16)
+  const g = parseInt(s.slice(2, 4), 16)
+  const b = parseInt(s.slice(4, 6), 16)
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+/** WCAG 2.x contrast ratio between two #rrggbb (or #rgb) colors. */
+function ratio(ink: string, ground: string): number {
+  const l1 = luminance(ink)
+  const l2 = luminance(ground)
+  const hi = Math.max(l1, l2)
+  const lo = Math.min(l1, l2)
+  return (hi + 0.05) / (lo + 0.05)
+}
 
 const TOKENS = "src/web/design/tokens.css"
 const MOVED = [...new Glob("src/web/**/*.css").scanSync(".")].filter(file => file !== TOKENS)

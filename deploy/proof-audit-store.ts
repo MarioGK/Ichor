@@ -3,7 +3,6 @@
  * Never calls `openStore()`, `createCollection()`, `createBucket()`, `subscribe()`,
  * `transaction()`, `upsert()`, `delete()`, `mkdirSync()`, or writable SQLite opens.
  */
-import { Database } from "bun:sqlite"
 import { existsSync, readFileSync } from "node:fs"
 import { createClient, type SdkError } from "@terrascale/sdk"
 import { collections } from "../src/schema.ts"
@@ -38,39 +37,6 @@ function readLocalMediaBytes(home: string, id: string): Uint8Array | undefined {
   const path = `${home}/media/${id}`
   if (!existsSync(path)) return undefined
   return new Uint8Array(readFileSync(path))
-}
-
-function loadFromLocalSqlite(home: string): AuditSnapshot {
-  const projects = new Map<string, Project>()
-  const quests = new Map<string, Quest>()
-  const tasks = new Map<string, Task>()
-  const dbPath = `${home}/ichor.db`
-  if (existsSync(dbPath)) {
-    const db = new Database(dbPath, { readonly: true })
-    try {
-      const hasDocs = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs'").get()
-      if (hasDocs) {
-        type Row = { kind: string; id: string; json: string }
-        const rows = db.query<Row, []>(
-          "SELECT kind, id, json FROM docs WHERE kind IN ('project', 'quest', 'task')",
-        ).all()
-        for (const r of rows) {
-          const doc = JSON.parse(r.json)
-          if (r.kind === "project") projects.set(r.id, doc as Project)
-          else if (r.kind === "quest") quests.set(r.id, doc as Quest)
-          else if (r.kind === "task") tasks.set(r.id, doc as Task)
-        }
-      }
-    } finally {
-      db.close()
-    }
-  }
-  return {
-    projects,
-    quests,
-    tasks,
-    readMediaBytes: async id => readLocalMediaBytes(home, id),
-  }
 }
 
 async function loadFromTerraScale(home: string, apiKey: string): Promise<AuditSnapshot> {
@@ -112,13 +78,12 @@ async function loadFromTerraScale(home: string, apiKey: string): Promise<AuditSn
 }
 
 /**
- * Loads a genuinely read-only in-memory snapshot of projects, quests, tasks, and media reader.
- * Uses read-only TerraScale queries when `TS_KEY` / `TS_KEY_FILE` is configured (never touching
- * local SQLite, outbox, collections, buckets, or subscriptions), and read-only SQLite otherwise.
+ * Loads a genuinely read-only in-memory snapshot of projects, quests, tasks, and media reader
+ * using read-only TerraScale queries (requires `TS_KEY` / `TS_KEY_FILE`).
  */
 export async function loadReadOnlySnapshot(): Promise<AuditSnapshot> {
   const home = process.env.ICHOR_HOME ?? `${process.env.HOME}/.local/share/ichor`
   const apiKey = readSecret("TS_KEY")
-  if (apiKey) return await loadFromTerraScale(home, apiKey)
-  return loadFromLocalSqlite(home)
+  if (!apiKey) throw new Error("TS_KEY (or TS_KEY_FILE) is required for read-only TerraScale snapshot.")
+  return await loadFromTerraScale(home, apiKey)
 }

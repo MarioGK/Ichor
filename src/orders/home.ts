@@ -1,11 +1,12 @@
 /** Orders about the God's own folder. */
+import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import { defaults } from "../elastic.ts"
 import * as homeFolder from "../home.ts"
 import { bindOwnerFolderWrite, revokeOwnerFolderTakeBack } from "../owner-action.ts"
 import * as skills from "../skills.ts"
 import { all, get, save } from "../store.ts"
-import { no, text, match, id, one, list, flag, num, opt } from "../asked.ts"
+import { parse, vText, vMatch, vId, vOne, vList, vFlag, vNum, text, match, id, flag, opt } from "../asked.ts"
 
 export const GIT_URL = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
 export const HOME_SHA = /^[0-9a-f]{7,64}$/i
@@ -46,45 +47,55 @@ export function fitSkillText(t: NonNullable<ReturnType<typeof skills.text>>) {
   return { name: t.name, hash: t.hash, files: t.files.map(f => ({ path: f.path, text: omitted, ...(f.binary && { binary: true }) })) }
 }
 
+const vAsk = v.optional(v.pipe(vNum(0, Number.MAX_SAFE_INTEGER), v.transform(Math.floor)))
+const vGitUrl = v.pipe(vText(500), v.trim(), v.union([v.literal(""), vMatch(GIT_URL, "Give the address of a Git repository.")]))
+const vHomeVer = vMatch(HOME_SHA, "That is no version.")
+const vHomeBase = v.optional(v.union([v.literal(""), vHomeVer], "That is no version."))
+const vHomeOpKind = vOne(["write", "append", "replace", "remove"])
+const vHomePath = vText(200)
+const vHomeBody = vText(102_400)
+const vHomeWhy = v.pipe(vText(300), v.trim(), v.minLength(1, "Say why you are making this change."))
+const vHomeOp: v.BaseSchema<unknown, homeFolder.ChangeOp, v.BaseIssue<unknown>> = v.pipe(
+  v.custom<Record<string, unknown>>(x => !!x && typeof x === "object" && !Array.isArray(x), "That is no change."),
+  v.transform((x): homeFolder.ChangeOp => {
+    const op = parse(vHomeOpKind, x.op)
+    const path = parse(vHomePath, x.path)
+    const base = parse(vHomeBase, x.base)
+    if (op === "write" || op === "append") return { op, path, text: parse(vHomeBody, x.text), ...(base !== undefined && { base }) }
+    if (op === "replace") return { op, path, old: parse(vHomeBody, x.old), text: parse(vHomeBody, x.text), ...(base !== undefined && { base }) }
+    return { op, path, ...(base !== undefined && { base }) }
+  }),
+)
+const vHomeOps = vList(20, vHomeOp)
+
 export function setHome(x: Record<string, unknown>) {
-  const raw = text(x.url, 500).trim()
-  const url = raw ? match(raw, GIT_URL, "Give the address of a Git repository.") : ""
+  const url = parse(vGitUrl, x.url)
   const old = get("settings", "main")
   save("settings", { rent: { ...defaults }, ...old, id: "main", home: url })
   homeFolder.onAddressChange()
 }
 
-export function parseHomeOp(v: unknown): homeFolder.ChangeOp {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return no("That is no change.")
-  const x = v as Record<string, unknown>
-  const op = one(x.op, ["write", "append", "replace", "remove"])
-  const path = text(x.path, 200)
-  const base = opt(x.base, b => b === "" ? "" : match(b, HOME_SHA, "That is no version."))
-  if (op === "write") return { op, path, text: text(x.text, 102_400), ...(base !== undefined && { base }) }
-  if (op === "append") return { op, path, text: text(x.text, 102_400), ...(base !== undefined && { base }) }
-  if (op === "replace") return { op, path, old: text(x.old, 102_400), text: text(x.text, 102_400), ...(base !== undefined && { base }) }
-  return { op, path, ...(base !== undefined && { base }) }
-}
+export const parseHomeOp = (input: unknown): homeFolder.ChangeOp => parse(vHomeOp, input)
 
 export const orders = {
   home: setHome,
   "home.list": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    const ask = parse(vAsk, x.ask)
     return { homeFiles: await homeFolder.list(), ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
   "home.read": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    const ask = parse(vAsk, x.ask)
     const path = text(x.path, 240)
-    const ver = opt(x.version, v => match(v, HOME_SHA, "That is no version."))
+    const ver = parse(v.optional(vHomeVer), x.version)
     const withPrev = opt(x.withPrev, flag)
     const file = await homeFolder.read(path, ver, withPrev ? { withPrev: true } : undefined)
     return { homeFile: file ?? null, homePath: path, ...(ver && { homeVersion: ver }), ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
   "home.save": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
-    const ops = list(x.ops, 20, parseHomeOp)
-    const why = text(x.why, 300).trim() || no("Say why you are making this change.")
-    const strict = opt(x.strict, flag)
+    const ask = parse(vAsk, x.ask)
+    const ops = parse(vHomeOps, x.ops)
+    const why = parse(vHomeWhy, x.why)
+    const strict = parse(v.optional(vFlag), x.strict)
     const res = await homeFolder.save(ops, why, "the owner", opt(x.id, id), strict ? { strict: true } : undefined)
     if (res.ok && res.pushed && res.commit) {
       const wsMap = new Map(all("project").map(p => [homeFolder.workspaceFolder(p), p]))
@@ -114,12 +125,12 @@ export const orders = {
     return { homeSaved: res, ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
   "home.history": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    const ask = parse(vAsk, x.ask)
     const path = opt(x.path, v => text(v, 240))
     return { homeHistory: await homeFolder.history(path), ...(path !== undefined && { homePath: path }), ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
   "home.takeBack": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    const ask = parse(vAsk, x.ask)
     const ver = match(x.version, HOME_SHA, "That is no version.")
     const res = await homeFolder.takeBack(ver, "the owner")
     if (res.ok) {
@@ -129,7 +140,7 @@ export const orders = {
     return { homeTakeBack: res, ...(ask !== undefined && { ask }), home: homeFolder.status() }
   },
   "home.refresh": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
+    const ask = parse(vAsk, x.ask)
     return { ...(ask !== undefined && { ask }), home: await homeFolder.refresh() }
   },
 } satisfies Orders

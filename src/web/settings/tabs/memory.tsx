@@ -1,6 +1,6 @@
 import { Button } from "../../game/kit.tsx"
 import { useState } from "react"
-import { change, order, useLive } from "../../live.ts"
+import { change, order, useLiveStore, useShallow } from "../../live.ts"
 import { freshNote } from "../../../fresh-notes.ts"
 import { FreshDialog } from "../../fresh.tsx"
 import { Known, short } from "../../ui.tsx"
@@ -13,7 +13,8 @@ const S = items({
   fresh: { name: "Start fresh", what: "A new conversation, when the God is stuck in an old thought.", help: "Older messages stay and can be shown. Quests, routines and settings go on.", words: "reset new conversation clear restart", who: "owner" },
 })
 function View({ p }: ViewProps) {
-  const live = useLive(), owner = useRole() === "owner", [note, write] = useState(""), [why, say] = useState(""), [all, setAll] = useState(false), [open, setOpen] = useState(false)
+  const openNotes = useLiveStore(useShallow(s => p ? s.message.filter(m => m.project === p.id && freshNote(m)) : []))
+  const owner = useRole() === "owner", [note, write] = useState(""), [why, say] = useState(""), [all, setAll] = useState(false), [open, setOpen] = useState(false)
   if (!p) return null
   const known = [...(p.memory ?? [])].sort((a, b) => b.at - a.at), list = all ? known : known.slice(0, 8)
   const shown = list.map(m => ({ id: m.id, text: m.text, note: [m.from, m.at ? short(m.at) : ""].filter(Boolean).join(", ") }))
@@ -31,7 +32,7 @@ function View({ p }: ViewProps) {
       </Own>
     </Section>
     {!p.archived && <Section who="owner"><Own s={S.fresh}><div className="fresh-section"><Button feelKind={false} onClick={() => setOpen(true)}>Start fresh</Button></div>
-      <FreshDialog open={open} onClose={() => setOpen(false)} project={p} openNotes={live.message.filter(m => m.project === p.id && freshNote(m))} factCount={known.length} currentFreshId={p.fresh?.at(-1)?.id ?? ""} /></Own></Section>}
+      <FreshDialog open={open} onClose={() => setOpen(false)} project={p} openNotes={openNotes} factCount={known.length} currentFreshId={p.fresh?.at(-1)?.id ?? ""} /></Own></Section>}
   </>
 }
 export const memory: Tab = { id: "memory", place: "god", name: "Memory", what: "What this God knows about you and the project.", icon: "note", who: "member", items: S, now: ({ p }) => `${p?.memory?.length ?? 0} notes`, View }

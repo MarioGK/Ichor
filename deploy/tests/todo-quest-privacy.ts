@@ -707,8 +707,10 @@ try {
   // Capture the authenticated socket feed before the first save, including patches superseded by later saves.
   const target = quests.post(pShared, { title: "Toolbar layout", goal: "Group the toolbar actions.", by: guest.id })
   const auth = await import("../../src/auth.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
+  const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
   const hash = auth.sha(auth.token())
-  auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [hash, guest.id, guest.email, Date.now() + 60_000])
+  sessions.set(hash, { hash, user: guest.id, email: guest.email, via: "ts", until: Date.now() + 60_000 })
   const signedIn = auth.live(hash)
   need(signedIn && !signedIn.owner && signedIn.id === guest.id, "join feed requires a signed-in member")
   const frames: string[] = []

@@ -1,7 +1,13 @@
 /** Orders of the page: schedule. */
+import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
-import { no, text, one, flag, opt, workspace } from "../asked.ts"
+import { parse, vMatch, vOne, text, one, flag, opt, workspace } from "../asked.ts"
+
+const vRunScheduleId = v.union([
+  vOne(SCHEDULE_IDS, "There is no such schedule."),
+  vMatch(/^habit:[\w.-]{1,80}$/, "There is no such schedule."),
+], "There is no such schedule.")
 
 export const orders = {
   schedule(x) {
@@ -11,9 +17,7 @@ export const orders = {
     setSchedule({ id: sid, ...(on !== undefined && { on }), ...(tz !== undefined && { tz }), ...(x.when !== undefined && { when: x.when }) })
   },
   "schedule.run": async x => {
-    const sid = typeof x.id === "string" && ((SCHEDULE_IDS as readonly string[]).includes(x.id) || /^habit:[\w.-]{1,80}$/.test(x.id))
-      ? x.id
-      : no("There is no such schedule.")
+    const sid = parse(vRunScheduleId, x.id)
     const project = opt(x.project, v => workspace(v).id)
     await runNow(sid, project)
   },

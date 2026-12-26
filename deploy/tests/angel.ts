@@ -63,7 +63,7 @@ const ALLOWED: readonly Allowed[] = [
     reason: "FIX wire schema keeps the JSON tier value judge",
   },
   {
-    file: "src/stuck.ts",
+    file: "src/stuck/files.ts",
     match: t => t.startsWith('- Angel (tier "judge"):'),
     reason: "wake start file explains that the Angel uses JSON tier value judge",
   },
@@ -98,8 +98,18 @@ const ALLOWED: readonly Allowed[] = [
     reason: "internal React key suffix for the active Angel run",
   },
   {
-    file: "src/web/game/glance.ts",
-    match: t => t === "prep-judge-" || t === "judge-" || t === "step-judge" || t === "did-judge-",
+    file: "src/web/game/glance/entities.ts",
+    match: t => t === "did-judge-",
+    reason: "internal Doing and Line keys keep code name judge",
+  },
+  {
+    file: "src/web/game/glance/quest-doing.ts",
+    match: t => t === "prep-judge-" || t === "judge-",
+    reason: "internal Doing and Line keys keep code name judge",
+  },
+  {
+    file: "src/web/game/glance/quest-lines.ts",
+    match: t => t === "step-judge",
     reason: "internal Doing and Line keys keep code name judge",
   },
   {

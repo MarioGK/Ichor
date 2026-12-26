@@ -1,0 +1,251 @@
+import { applySettledCorrection, hideSecretReply } from "../decide.ts"
+import { directStatus } from "../direct-status.ts"
+import { freshNote } from "../fresh-notes.ts"
+import { ownerOnlyMessage } from "../member.ts"
+import { bindOwnerNote } from "../owner-action.ts"
+import { scrubEngineText } from "../owner-view.ts"
+import { tellChat } from "../quests.ts"
+import { improve, postHeld } from "../same.ts"
+import { hide } from "../secret.ts"
+import { all, get, newId, save } from "../store.ts"
+import { dropQuestCase, fallbackAsk, isWakeActive } from "../stuck.ts"
+import * as t3 from "../t3.ts"
+import type { Cite, Fresh, Message, Project, Quest, ReplyRef, Run, Went } from "../types.ts"
+import {
+  aboutQuestOf,
+  aboutTiming,
+  close,
+  freshAt,
+  freshTiming,
+  guest,
+  missedId,
+  missedLine,
+  MISSES,
+  openNotes,
+  privateNote,
+  project,
+  replyOrigin,
+  runKey,
+  slimRun,
+  type Kept,
+  type Note,
+} from "./shared.ts"
+
+export function saveNotesWent(p: Project, notes: readonly Note[], went: readonly Went[]) {
+  if (!went.length) return
+  for (const m of notes) {
+    const cur = get("message", m.id) as Note | undefined
+    if (!cur) continue
+    const ids = new Set([...(cur.media ?? []), ...(cur.re ? replyOrigin(p, cur.re).mediaIds : [])])
+    const mine = went.filter(w => ids.has(w.media))
+    if (mine.length) save("message", { ...cur, went: mine } as Note)
+  }
+}
+
+export function markSoundFailed(notes: readonly Note[]) {
+  for (const m of notes) {
+    const cur = get("message", m.id) as Note | undefined
+    if (cur && cur.note === "open" && !cur.soundFailed) save("message", { ...cur, soundFailed: true } as Note)
+  }
+}
+
+const leavingBusy = new Set<string>()
+const leavingRetry = new Map<string, number>()
+
+export function addLeaving(projectId: string, run: Run) {
+  const cur = project(projectId)
+  if (!cur) return
+  const key = runKey(run)
+  if ((cur.leaving ?? []).some(r => runKey(r) === key)) return
+  save("project", { ...cur, leaving: [...(cur.leaving ?? []), slimRun(run)] })
+}
+
+export function removeLeaving(projectId: string, run: Pick<Run, "server" | "thread">) {
+  const cur = project(projectId)
+  if (!cur?.leaving?.length) return
+  const key = runKey(run)
+  const next = cur.leaving.filter(r => runKey(r) !== key)
+  if (next.length === cur.leaving.length) return
+  save("project", { ...cur, leaving: next.length ? next : undefined })
+}
+
+export function drainLeaving(p: Kept) {
+  let cur = project(p.id)
+  if (!cur?.leaving?.length || cur.archived) return
+  const now = Date.now()
+  const expired = cur.leaving.filter(r => now - (r.ended ?? r.started) >= freshTiming.giveUpMs)
+  if (expired.length) {
+    for (const r of expired) leavingRetry.delete(runKey(r))
+    const keep = cur.leaving.filter(r => now - (r.ended ?? r.started) < freshTiming.giveUpMs)
+    cur = save("project", { ...cur, leaving: keep.length ? keep : undefined }) as Kept
+    if (!cur.leaving?.length) return
+  }
+  for (const r of cur.leaving) {
+    const key = runKey(r)
+    if (leavingBusy.has(key) || (leavingRetry.get(key) ?? 0) > now) continue
+    leavingBusy.add(key)
+    let done = false
+    const finish = (ok: boolean) => {
+      if (done) return
+      done = true
+      leavingBusy.delete(key)
+      if (ok) {
+        leavingRetry.delete(key)
+        removeLeaving(cur!.id, r)
+      } else {
+        leavingRetry.set(key, Date.now() + freshTiming.retryMs)
+      }
+    }
+    void t3.stop(r, res => finish(res.ok)).catch(() => finish(false))
+  }
+}
+
+/** Starts a fresh conversation with the God, for everybody in this chat. All synchronous. */
+export function startFresh(x: { project: string; after: string; drop?: string[]; forget?: boolean }): Fresh | undefined {
+  const dropSet = new Set(x.drop ?? [])
+  const p = project(x.project)
+  if (!p) throw new Error("There is no such workspace.")
+  if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
+  const current = p.fresh?.at(-1)?.id ?? ""
+  if (x.after !== current) return undefined
+
+  const placeMsgs = all("message").filter(m => m.project === p.id)
+  const newestAt = placeMsgs.reduce((max, m) => Math.max(max, m.at), 0)
+  const prevAt = p.fresh?.at(-1)?.at ?? 0
+  const at = Math.max(Date.now(), newestAt + 1, prevAt + 1)
+
+  let kept = 0
+  for (const m of placeMsgs) {
+    if (!freshNote(m)) continue
+    if (dropSet.has(m.id)) close(m as Note, "dropped", undefined, "Fresh start")
+    else {
+      kept++
+      save("message", { ...(get("message", m.id) ?? m), missed: 0, state: undefined } as Note)
+    }
+  }
+
+  for (const t of [p.god?.turn, ...Object.entries(p.turns ?? {}).map(([, t]) => t)]) postHeld(p, t)
+
+  let routineId: string | undefined
+  let nextMemory = p.memory
+  if (x.forget && p.memory?.length) {
+    const before = [...p.memory]
+    const nowTs = Date.now()
+    const routine = save("routine", {
+      id: newId(),
+      project: p.id,
+      kind: "fresh",
+      state: "done",
+      at: nowTs,
+      ended: nowTs,
+      changes: [`Forgot ${before.length} ${before.length === 1 ? "fact" : "facts"}`],
+      undo: [{ kind: "project", doc: { id: p.id, memory: { before, after: [] } } }],
+    })
+    routineId = routine.id
+    nextMemory = []
+  }
+
+  const leaving = [...(p.leaving ?? [])]
+  for (const run of [p.god, p.memberGod]) if (run && !leaving.some(lr => runKey(lr) === runKey(run))) leaving.push(slimRun(run))
+
+  const line: Fresh = { id: newId(), at, ...(kept > 0 && { kept }), ...(routineId && { routine: routineId }) }
+  save("project", {
+    ...p,
+    fresh: [...(p.fresh ?? []), line],
+    god: undefined,
+    memberGod: undefined,
+    reading: undefined,
+    turns: undefined,
+    leaving: leaving.length ? leaving : undefined,
+    memory: nextMemory,
+  } as Kept)
+  return line
+}
+
+export function wish(p: Project, m: { id?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; about?: string; hops?: number; back?: boolean; habit?: string; todo?: Message["todo"]; at?: number }): Message {
+  const old = m.id ? get("message", m.id) : undefined
+  if (old) return old
+  if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
+  const hidden = hideSecretReply(p.id, m.text, m.re?.message)
+    || m.cites?.some(c => c.message && hideSecretReply(p.id, m.text, c.message))
+  const cites = m.cites?.map(c => c.note && hideSecretReply(p.id, c.note, c.message)
+    ? { ...c, note: "(hidden)" } : c)
+  const text = hidden
+    ? "(hidden)"
+    : hide(m.text).trim().slice(0, 20_000)
+  const id = m.id ?? newId()
+  const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message)
+  const note = { id, from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  const saved = directStatus(p, note) ?? save("message", note)
+  if (saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
+    applySettledCorrection(p, [saved], close)
+    return get("message", saved.id) ?? saved
+  }
+  return saved
+}
+
+/** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
+export function fallbackAbout(p: Project, m: Note): boolean {
+  const cur = get("message", m.id) as Note | undefined
+  if (!cur || cur.note !== "open" || !cur.about || cur.wake) return false
+  if (project(p.id)?.archived) return false
+  const existing = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(cur.id))
+  if (existing) {
+    close(cur, "quest", existing)
+    return true
+  }
+  const q = aboutQuestOf(p, cur)
+  if (!q) return false
+  // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
+  const privateSource = !cur.wake && ownerOnlyMessage(cur)
+  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
+  close(cur, "steer", target)
+  return true
+}
+
+/** A note that already made a quest or already travels with one is closed, also when a crash came in between. Timed-out or given-up addition notes fall back to add(). */
+export function settleNotes(p: Project) {
+  const now = Date.now()
+  const currentOpen = openNotes(p)
+  // Unrelated pending guest messages are not part of an authenticated correction.
+  for (const m of currentOpen) if (m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
+  for (const m of openNotes(p)) {
+    if (m.wake) {
+      if (!isWakeActive(m)) {
+        const q = get("quest", m.wake.quest)
+        const why = q && q.state !== "stuck" && q.help?.case ? "The step already moved on" : "Quest is no longer stuck"
+        close(m, "dropped", q, why)
+        if (q && q.state !== "stuck" && q.help?.case && q.help.n === m.wake.n) dropQuestCase(q, why)
+      }
+      continue
+    }
+    if (m.todo) {
+      const td = get("todo", m.todo.id)
+      if (!td || td.state !== "open" || td.due?.note !== m.id) {
+        close(m, "dropped", undefined, "To-do is no longer due")
+        continue
+      }
+    }
+    const q = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(m.id))
+    if (q) { close(m, "quest", q); continue }
+    if (m.about && ((m.missed ?? 0) >= MISSES || now - m.at >= aboutTiming.waitMs)) {
+      fallbackAbout(p, m)
+    }
+  }
+}
+
+export function miss(p: Project, notes: Note[], why: string) {
+  const cleanWhy = scrubEngineText(why)
+  for (const m of notes) {
+    const now = get("message", m.id) as Note | undefined
+    if (now?.note !== "open") continue
+    const missed = (now.missed ?? 0) + 1
+    if (!now.wake && missed >= MISSES && now.about && fallbackAbout(p, now)) continue
+    save("message", { ...now, missed, state: missed >= MISSES ? "failed" : undefined })
+    if (now.wake) {
+      if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
+      continue
+    }
+    if (missed === MISSES) tellChat(missedId(now), p.id, missedLine(now, cleanWhy, MISSES), (now.todo || privateNote(now)) ? { ...(now.todo && { todoOnly: true }), ...(privateNote(now) && { ownerOnly: true }) } : undefined)
+  }
+}

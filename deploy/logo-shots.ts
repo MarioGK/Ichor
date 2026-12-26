@@ -7,13 +7,13 @@
  *
  * Usage: bun deploy/logo-shots.ts [--out <folder>] [--no-shots]
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { fakeTs } from "./fake-ts.ts"
 
 const REPO = resolve(import.meta.dir, "..")
 
@@ -256,6 +256,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
 
   let serverProc: ReturnType<typeof Bun.spawn> | undefined
   let chromeProc: ReturnType<typeof Bun.spawn> | undefined
+  const ts = fakeTs()
 
   try {
     // Store logo bytes via Task 1's inspect() + keepLogoBytes() under the temporary ICHOR_HOME.
@@ -291,11 +292,8 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
       { id: string; type: string; size: number; w?: number; h?: number }
     >
 
-    // Seed ichor.db docs table while Ichor is stopped.
-    const db = new Database(join(ichorHome, "ichor.db"), { create: true })
-    db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-    db.run("CREATE TABLE IF NOT EXISTS outbox (kind TEXT, id TEXT, json TEXT, rev INTEGER, PRIMARY KEY (kind, id))")
-    const putDoc = db.query("INSERT INTO docs VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json")
+    // Seed fake TerraScale store while Ichor is stopped.
+    const putDoc = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
 
     const NOW = Date.now()
     const models = {
@@ -463,9 +461,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
       at: NOW - 1400_000,
     }))
 
-    db.close()
-
-    // Start Ichor with ICHOR_EMPTY=1 and no TS_KEY.
+    // Start Ichor with ICHOR_EMPTY=1 backed by fake TerraScale.
     const port = await freePort()
     const baseUrl = `http://127.0.0.1:${port}`
     serverProc = Bun.spawn([process.execPath, "src/main.ts"], {
@@ -477,6 +473,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
         ICHOR_EMPTY: "1",
         ICHOR_PORT: String(port),
         ICHOR_HOST: "127.0.0.1",
+        ...ts.env,
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -836,6 +833,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
   } finally {
     chromeProc?.kill()
     serverProc?.kill()
+    ts.close()
     await Bun.sleep(100)
     rmSync(tmp, { recursive: true, force: true })
   }

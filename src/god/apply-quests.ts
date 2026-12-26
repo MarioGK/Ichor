@@ -1,0 +1,525 @@
+import { overAt } from "../clock.ts"
+import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerTurn, OWNER_ONLY } from "../decide.ts"
+import { canMarkFirst, directDeps, isOpenDep } from "../first.ts"
+import { alike } from "../leaders.ts"
+import { canCopyQuest, ownerOnlyMessage, publicQuest } from "../member.ts"
+import { act, buildsOnNumbers, clean, list, post, tellChat } from "../quests.ts"
+import { moves } from "../rights.ts"
+import { alsoFor, improve, joinCampaign, naming, pendingHeld, postNear, stage, twin } from "../same.ts"
+import { hide } from "../secret.ts"
+import { openWait, say } from "../status.ts"
+import { all, get, newId } from "../store.ts"
+import type { Held, Message, Project, Quest, Run, RunTurn } from "../types.ts"
+import {
+  aboutQuestOf,
+  guest,
+  noteMedia,
+  ofMembers,
+  OWNER_ONLY_FIRST,
+  type Note,
+} from "./shared.ts"
+
+export type SaidEntry = { m: Note; kind: string; quest: number; why: string }
+export type FirstResult = { ok: boolean; text: string; quest?: number }
+
+function cannotFirstReason(p: Project, q: Quest): string {
+  if (q.state === "pushing" || q.state === "going") return `Quest ${q.n} cannot be put first because it is already going live.`
+  if (q.state === "delivered") return `Quest ${q.n} cannot be put first because it is already ${p.live ? "live" : "delivered"}.`
+  if (q.state === "stopped") return `Quest ${q.n} cannot be put first because it was stopped.`
+  return `Quest ${q.n} cannot be put first right now.`
+}
+
+function firstStatusSentence(p: Project, q: Quest): string {
+  const cur = get("quest", q.id) ?? q
+  const qTasks = all("task").filter(t => t.quest === cur.id)
+  const peers = all("quest").filter(o => o.project === p.id)
+  const byN = new Map(peers.map(o => [o.n, o.title]))
+  let view: Quest = cur
+  const unbegun = !cur.replanned
+    && cur.round <= 1
+    && !qTasks.some(t => t.state !== "waiting" || t.tries > 0 || !!t.run)
+    && !(cur.events ?? []).some(e => e.what === "begun" || e.what === "done")
+  if (cur.first && unbegun && (cur.state === "posted" || (cur.state === "planning" && !cur.leader) || cur.state === "working")) {
+    if (!cur.anyway && !cur.behind?.length) {
+      const openByN = new Map<number, Quest>()
+      for (const o of peers) if (isOpenDep(o)) openByN.set(o.n, o)
+      const deps = directDeps(cur, openByN)
+      if (deps.length) {
+        const behind = deps.map(o => o.n)
+        const behindStuck = deps.filter(o => o.state === "stuck").map(o => o.n)
+        view = { ...cur, behind, ...(behindStuck.length && { behindStuck }) }
+      } else if (!openWait(cur).open) {
+        view = { ...cur, events: [...(cur.events ?? []), { at: Date.now(), what: "waits" as const, cause: "room" as const }] }
+      }
+    }
+  }
+  const s = say(view, qTasks, {
+    guest: false,
+    ask: p.push === "ask",
+    live: !!p.live,
+    archived: !!p.archived,
+    title: n => byN.get(n),
+  })
+  return s.now
+}
+
+export type QuestsAndSteersResult = {
+  newQuests: Quest[]
+  unstarted: Set<string>
+  decideNotices: string[]
+  decideRefused: boolean
+  otherAccepted: boolean
+  firstResults: FirstResult[]
+  ask: string[]
+  held: Held[]
+  instead?: string
+}
+
+export function applyQuestsAndSteers(x: {
+  p: Project
+  first: Note
+  notes: Note[]
+  notePool: Note[]
+  run: Run
+  turn: RunTurn
+  said: SaidEntry[]
+  wanted: Record<string, unknown>[]
+  rawAnswer: unknown
+  rawSteer: unknown
+  fallbackQuests: Set<number>
+  readTargets: string[]
+  hasSave: boolean
+  trusted: boolean
+  followCapable: boolean
+  preClosed: Map<string, Message["became"]>
+  closed: Set<string>
+  noteOf: (raw: unknown) => Note | undefined
+  byNumber: (n: number) => Quest | undefined
+  reQuestOf: (m: Note) => Quest | undefined
+  questWords: (m: Note, maxTotal?: number) => string
+  joinQuestWords: (notesList: Note[], maxTotal?: number) => string
+  authorOf: (m: Note) => string | undefined
+  doneNote: (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => void
+}): QuestsAndSteersResult {
+  const {
+    p, first, notes, notePool, run, turn, said, wanted, rawAnswer, rawSteer,
+    fallbackQuests, readTargets, hasSave, trusted, followCapable, preClosed, closed,
+    noteOf, byNumber, reQuestOf, questWords, joinQuestWords, authorOf, doneNote,
+  } = x
+
+  const decideNotices: string[] = []
+  const addDecideNotice = (line?: string) => { if (line && !decideNotices.includes(line)) decideNotices.push(line) }
+  let decideRefused = false
+  let otherAccepted = false
+  // Members do not put quests first, teach the God about the owner, touch the folder, or send it to other Gods.
+  const firstResults: FirstResult[] = []
+
+  // What the God is asked about once: a quest near to an open one, words for one that takes no more, and a promise that nobody keeps.
+  const theirs = ofMembers(notePool)
+  const ask: string[] = [], held: Held[] = []
+  const askable = followCapable && !turn.asked && !readTargets.length && !hasSave
+  const several = (m: Note) => new Set(said.filter(s => s.m === m && s.kind !== "dropped" && s.kind !== "answer").map(s => `${s.kind} ${s.quest}`)).size > 1 || wanted.filter(x => list(x?.notes, 100).some(id => noteOf(id) === m)).length + new Set(list(rawSteer, 20).map(x => Number(x?.quest))).size > 1
+  // A continued read can finish a second explicit wish. Replayed answers from
+  // other turns and already handled targets have no further authority.
+  const continuing = (m: Note) => !!run.turn && (turn.reads > 0 || turn.asked || turn.saveRetries > 0)
+    && (turn.done.quests?.some(d => d.notes.includes(m.id)) || turn.done.steers?.some(d => d.notes.includes(m.id)))
+  const anotherWish = (m: Note, title: string) => continuing(m) && title.length >= 4
+    && m.text.toLowerCase().includes(title.toLowerCase())
+    && !turn.done.quests?.some(d => d.notes.includes(m.id) && d.title.toLowerCase() === title.toLowerCase())
+  const since = run.started
+  const over = (q: Quest) => (q.state === "delivered" || q.state === "stopped") && (overAt(q) ?? 0) >= since
+  const replyQuestOf = (m: Note) => {
+    if (!m.re?.quest) return undefined
+    const q = get("quest", m.re.quest)
+    return q && q.project === p.id ? q : undefined
+  }
+  const singleMentionedQuest = (text: string): Quest | undefined => {
+    const nums = new Set<number>()
+    for (const m of text.matchAll(/\bquests?\s*#?(\d+)\b/gi)) {
+      const n = Number(m[1])
+      if (Number.isInteger(n) && n > 0) nums.add(n)
+    }
+    return nums.size === 1 ? byNumber([...nums][0]!) : undefined
+  }
+
+  // 1. Apply quests at once and guard against duplicates across steps.
+  let questFirstUsed = (turn.done.steers ?? []).some(ds => ds.do === "first")
+  const newQuests: Quest[] = []
+  const claimed = new Set(wanted.flatMap(x => list(x?.notes, 100).flatMap(id => noteOf(id)?.id ?? [])))
+  type ParsedQuestEntry = {
+    place: number
+    title: string
+    goal: string
+    from: Note[]
+    noteKey: string
+    campaignName: string
+    afterPlaces: number[]
+    leader?: string
+  }
+  const parsedQuests: ParsedQuestEntry[] = []
+  const unstarted = new Set<string>()
+  for (let i = 0; i < wanted.length; i++) {
+    const x = wanted[i]
+    const place = i + 1
+    const title = clean(x?.title, 120), goal = clean(x?.goal, 6_000)
+    let from = [...new Set(list(x?.notes, 100).flatMap(id => noteOf(id) ?? []))]
+    // It did not say which notes: then those that it calls a quest and that no other quest has.
+    if (!from.length && list(x?.notes, 100).length) continue
+    if (!from.length) from = notes.length === 1 ? notes : said.filter(s => s.kind === "quest" && !claimed.has(s.m.id)).map(s => s.m)
+    const campaignName = clean(x?.campaign, 60).replace(/\s+/g, " ").trim()
+    // An answer, decision or suggestion must not silently turn into background work.
+    // Independent campaign parts share a source. Ordinary quests need their own wish.
+    from = from.filter(m => {
+      // A delayed answer cannot turn a settled note into a new campaign.
+      // Only a still-pending clarification from this turn may use it again.
+      if (preClosed.has(m.id) && !anotherWish(m, title)) return false
+      const dispositions = said.filter(s => s.m === m)
+      const wishes = dispositions.filter(s => s.kind === "quest").length
+      if (dispositions.length && !wishes) return false
+      const previous = parsedQuests.filter(entry => entry.from.includes(m))
+      if (previous.length < Math.max(1, wishes)) return true
+      if (campaignName && previous.some(entry => entry.campaignName === campaignName)) return true
+      // A separate, explicitly named request can share the same message.
+      if (title.length >= 4 && m.text.toLowerCase().includes(title.toLowerCase())) return true
+      if (title && goal) unstarted.add(hide(title))
+      return false
+    })
+    if (!title || !goal || !from.length) continue
+    for (const m of from) claimed.add(m.id)
+    const afterPlaces = [...new Set(
+      list(x?.after, 25)
+        .map(v => typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN)
+        .filter(k => Number.isInteger(k) && k >= 1 && k < place),
+    )].sort((a, b) => a - b)
+    const leader = clean(x?.leader, 60).replace(/\s*\(.*$/, "") || undefined
+    parsedQuests.push({
+      place,
+      title,
+      goal,
+      from,
+      noteKey: from.map(m => m.id).sort().join(","),
+      campaignName,
+      afterPlaces,
+      leader,
+    })
+  }
+
+  // Match against already-existing quests 1-to-1: exact title first, then alike, so similar titles in one answer stay distinct.
+  const doneNotesByN = new Map<number, string[]>()
+  for (const dq of turn.done.quests ?? []) {
+    const prev = doneNotesByN.get(dq.n) ?? []
+    doneNotesByN.set(dq.n, [...new Set([...prev, ...dq.notes])])
+  }
+  const existingPool = all("quest")
+    .filter(q => q.project === p.id)
+    .map(q => ({
+      quest: q,
+      notes: new Set<string>([...((q as Quest & { notes?: string[] }).notes ?? []), ...(doneNotesByN.get(q.n) ?? [])]),
+    }))
+  const matchedExisting: (Quest | undefined)[] = new Array(parsedQuests.length)
+  const usedExisting = new Set<number>()
+  const sharesNote = (poolNotes: Set<string>, from: Note[]) => from.some(m => poolNotes.has(m.id))
+
+  for (let i = 0; i < parsedQuests.length; i++) {
+    const entry = parsedQuests[i]!
+    const hit = existingPool.find(e =>
+      !usedExisting.has(e.quest.n)
+      && sharesNote(e.notes, entry.from)
+      && e.quest.title.toLowerCase() === entry.title.toLowerCase(),
+    )
+    if (hit) {
+      matchedExisting[i] = hit.quest
+      usedExisting.add(hit.quest.n)
+    }
+  }
+  for (let i = 0; i < parsedQuests.length; i++) {
+    if (matchedExisting[i]) continue
+    const entry = parsedQuests[i]!
+    const hit = existingPool.find(e =>
+      !usedExisting.has(e.quest.n)
+      && sharesNote(e.notes, entry.from)
+      && alike(e.quest.title, entry.title),
+    )
+    if (hit) {
+      matchedExisting[i] = hit.quest
+      usedExisting.add(hit.quest.n)
+    }
+  }
+
+  // Group entries with the same campaign name from the same note(s); a campaign of one is a normal quest.
+  const campGroups = new Map<string, number[]>()
+  for (let i = 0; i < parsedQuests.length; i++) {
+    const entry = parsedQuests[i]!
+    if (!entry.campaignName) continue
+    const key = `${entry.campaignName.toLowerCase()}\0${entry.noteKey}`
+    const arr = campGroups.get(key)
+    if (arr) arr.push(i)
+    else campGroups.set(key, [i])
+  }
+  const campaignForIdx = new Map<number, { id: string; name: string; order: number }>()
+  for (const idxs of campGroups.values()) {
+    if (idxs.length < 2) continue
+    const existingCampId = idxs.map(i => matchedExisting[i]?.campaign?.id).find((id): id is string => !!id)
+    const id = existingCampId ?? newId()
+    const name = parsedQuests[idxs[0]!]!.campaignName
+    for (let order = 0; order < idxs.length; order++) {
+      campaignForIdx.set(idxs[order]!, { id, name, order: order + 1 })
+    }
+  }
+
+  const placeToQuestN = new Map<number, number>()
+  for (let i = 0; i < parsedQuests.length; i++) {
+    const entry = parsedQuests[i]!
+    let existing = matchedExisting[i]
+    const { title, goal, from } = entry
+    const x = wanted[entry.place - 1]
+    if (!existing && wanted.length === 1 && !from.some(m => anotherWish(m, title))) {
+      const prevQuestId = from.map(m => preClosed.get(m.id)).find(b => b?.kind === "quest" && b.quest)?.quest
+      if (prevQuestId) existing = get("quest", prevQuestId)
+    }
+    const campaign = campaignForIdx.get(i)
+    const after = [...new Set(
+      entry.afterPlaces
+        .map(k => placeToQuestN.get(k))
+        .filter((n): n is number => n !== undefined && n !== existing?.n),
+    )].sort((a, b) => a - b)
+    const aboutTarget = from.map(m => aboutQuestOf(p, m)).find((q): q is Quest => !!q)
+    const replyTarget = from.map(m => replyQuestOf(m)).find((q): q is Quest => !!q)
+    const saidQuestNum = said.find(s => s.kind === "quest" && from.includes(s.m) && s.quest > 0)?.quest
+    const saidTarget = saidQuestNum ? byNumber(saidQuestNum) : undefined
+    const builtNums = buildsOnNumbers({ n: Number.MAX_SAFE_INTEGER, title, goal })
+    const builtTarget = builtNums.length === 1 ? byNumber(builtNums[0]!) : undefined
+    const singleNote = from.length === 1 && !several(from[0]!) ? from[0]! : undefined
+    const mentionedTarget = singleNote ? (singleMentionedQuest(goal) ?? singleMentionedQuest(singleNote.text)) : undefined
+    const chainQuest = aboutTarget ?? replyTarget ?? saidTarget ?? builtTarget ?? mentionedTarget
+    const by = from.map(authorOf).find(Boolean)
+    const hero = entry.leader
+    const small = x?.small === true && !hero && !campaign && !after.length
+    const wished = Math.min(...from.map(m => m.at))
+    const made: Held = {
+      title, goal, words: from.map(m => questWords(m)).filter(Boolean),
+      media: noteMedia(p, from), by,
+      hero, ...(small && { small }), ...(Number.isFinite(wished) && { wished }),
+      notes: from.map(m => m.id), near: 0,
+      ...(chainQuest && { chain: chainQuest.id }),
+    }
+    const near = existing || campaign || after.length || turn.asked ? undefined : twin(p, made)
+    if (near && askable) {
+      const visible = theirs ? publicQuest(near) : near
+      held.push({ ...made, near: near.n })
+      ask.push(`Your quest "${title}" looks the same as quest ${near.n} "${visible.title}" (${visible.goal.replace(/\s+/g, " ").slice(0, 300)}). ${stage(near) === "late" ? `Quest ${near.n} is nearly live and takes no more: when it is about the same, send this quest again and say in its goal that it builds on quest ${near.n}.` : `When it is: "steer" quest ${near.n}, or "same" when it has all of it.`} When it is something else, send this quest again and say in "why" in one sentence what is different.`)
+      continue
+    }
+    const before = turn.held?.find(h => h.notes.some(n => made.notes.includes(n)) && (wanted.length === 1 || alike(h.title, title)))
+    if (before) turn.held = turn.held!.filter(h => h !== before)
+    let q: Quest
+    if (existing) {
+      q = existing
+    } else if (campaign || after.length) {
+      q = post(p, { ...made, campaign, after, whole: campaign ? made.words.length : undefined })
+    } else if (before) {
+      q = postNear(p, { ...made, near: before.near, chain: made.chain ?? before.chain }, said.find(s => made.notes.includes(s.m.id))?.why)
+    } else {
+      const campaign = chainQuest ? joinCampaign(p, chainQuest) : undefined
+      q = post(p, { ...made, goal: naming(p, made, saidQuestNum), ...(campaign && { campaign }) })
+    }
+    newQuests.push(q)
+    placeToQuestN.set(entry.place, q.n)
+    if (!(turn.done.quests ?? []).some(dq => dq.n === q.n)) {
+      turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: entry.from.map(m => m.id) }]
+      otherAccepted = true
+    }
+    if (x?.first === true && !questFirstUsed) {
+      questFirstUsed = true
+      if (!existing) {
+        if (!trusted) {
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: false, text: OWNER_ONLY_FIRST, quest: q.n })
+        } else if (canMarkFirst(q)) {
+          act(q, "first")
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: true, text: firstStatusSentence(p, q), quest: q.n })
+        } else {
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: false, text: cannotFirstReason(p, q), quest: q.n })
+        }
+      }
+    }
+    for (const m of entry.from) doneNote(m, "quest", q)
+  }
+
+  // 1.4. Deterministically apply authenticated owner replies to `settled-*` repeat messages before model redirection.
+  const corrRes = applySettledCorrection(p, notePool, doneNote)
+  for (const line of corrRes.notices) addDecideNotice(line)
+
+  // 1.5. Apply answers to open agent questions (owner-only, exact words, secret/unread guards, TurnDone dedup).
+  const ansRes = applyAnswers({ p, notePool, noteOf, raw: rawAnswer, turnDone: turn.done, doneNote })
+  for (const id of corrRes.handled) ansRes.touchedNotes.add(id)
+  if (ansRes.accepted > 0) otherAccepted = true
+  if (ansRes.refused) decideRefused = true
+  for (const line of ansRes.notices) addDecideNotice(line)
+
+  // 2. Apply steers at once and guard against duplicates across steps.
+  const ownerTurn = isOwnerTurn(notePool)
+  const replyQuests = new Set(notePool.flatMap(m => { const rq = reQuestOf(m); return rq ? [rq.n] : [] }))
+  const singleFallback = fallbackQuests.size === 1
+    ? [...fallbackQuests][0]
+    : replyQuests.size === 1 ? [...replyQuests][0] : undefined
+  const steers = list(rawSteer, 20).map(x => {
+    let n = Number(x?.quest)
+    if (!byNumber(n) && singleFallback !== undefined) n = singleFallback
+    const hasNote = typeof x?.note === "string" && x.note.trim().length > 0
+    return { n, do: String(x?.do), text: clean(x?.text, 4_000), hasNote, note: hasNote ? String(x.note) : undefined }
+  })
+  for (const n of new Set([...steers.map(s => s.n), ...said.filter(s => s.kind === "steer").map(s => s.quest)])) {
+    const q = byNumber(n)
+    const todo = steers.filter(s => s.n === n)
+    if (!q) {
+      for (const s of todo) {
+        if (!isOwnerDecision(s.do)) continue
+        decideRefused = true
+        addDecideNotice(!ownerTurn ? OWNER_ONLY : "There is no such quest.")
+        const targetNotes = s.hasNote ? (noteOf(s.note) ? [noteOf(s.note)!] : []) : said.filter(x => x.kind === "steer" && x.quest === n).map(x => x.m)
+        if (!ownerTurn) for (const m of targetNotes) doneNote(m, "answer")
+      }
+      continue
+    }
+    const saidForN = said.filter(s => s.kind === "steer" && s.quest === n && !ansRes.touchedNotes.has(s.m.id))
+    const from = [...new Set(saidForN.filter(s => {
+      if (preClosed.has(s.m.id)) {
+        const prev = preClosed.get(s.m.id)
+        if (!continuing(s.m) || prev?.quest === q.id || prev?.also?.some(a => a.quest === q.id)) return false
+        if (!new RegExp(`\\b(?:quest\\s*#?|q)${q.n}\\b`, "i").test(s.m.text)) return false
+      }
+      return !closed.has(s.m.id) || get("message", s.m.id)?.became?.quest !== q.id
+    }).map(s => s.m))]
+    const steerNotesAll = [...new Set(saidForN.map(s => s.m))]
+    if (saidForN.length > 0 && !from.length) continue
+    if (!from.length && notePool.every(m => preClosed.has(m.id))) continue
+    if (!todo.length) {
+      if (!from.length) continue
+      todo.push({ n, do: "add", text: "", hasNote: false, note: undefined })
+    }
+    let now: Quest = q
+    let ranBasicSteer = false
+    for (const s of todo) {
+      if (isOwnerDecision(s.do)) {
+        const explicitNote = s.hasNote ? noteOf(s.note) : undefined
+        const mediaFrom = s.hasNote ? (explicitNote ? [explicitNote] : []) : steerNotesAll
+        const res = applyOwnerDecision({
+          q: now,
+          action: s.do,
+          ownerTurn,
+          hasExplicitNote: s.hasNote,
+          explicitNote,
+          steerNotes: steerNotesAll,
+          turnDone: turn.done,
+          media: noteMedia(p, mediaFrom),
+          doneNote,
+        })
+        if (res.ok && !res.skipped) {
+          otherAccepted = true
+          now = get("quest", now.id) ?? now
+        } else if (res.refused) {
+          decideRefused = true
+          addDecideNotice(res.notice)
+        }
+        continue
+      }
+      // An addition to a closed quest creates a new one. Require the note that
+      // actually requested this change, even when the model supplied its own text.
+      if (s.do === "add" && !from.length) continue
+      // Of a message with several wishes only the part that is meant goes in.
+      const joined = joinQuestWords(from)
+      const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? joined || s.text : s.text || joined) : undefined
+      if (s.do === "add" && steerText && askable && (over(q) || stage(q) !== "open")) {
+        ask.push(over(q) ? `Quest ${n} went ${q.state === "delivered" ? "live" : "off"} while you were deciding: say so when it has this, else make a new quest that names quest ${n}.` : `Quest ${n} takes no more (${stage(q) === "late" ? "nearly live" : q.state}): make a new quest that says it builds on quest ${n}, and tell why.`)
+        from.length = 0
+        continue
+      }
+      const already = (turn.done.steers ?? []).some(ds =>
+        ds.quest === n && ds.do === s.do && (
+          s.do !== "add"
+          || ds.text === steerText
+          || (!!ds.text && !!steerText && alike(ds.text, steerText))
+          || (from.length === 0 && ds.notes.some(id => notePool.some(m => m.id === id)))
+        )
+      )
+      if (already) { ranBasicSteer = true; continue }
+      if (s.do === "pause" || s.do === "resume") {
+        // Whoever may not do it with a button may not have the God do it either.
+        const what = s.do
+        if ((from.length ? from : notePool).some(m => guest(m) && !moves(now, m.by!).includes(what))) {
+          tellChat(`may-not-${first.id}-${n}-${what}`, p.id, `Quest ${n} goes on: only the owner, or whoever wished for it, can ${what} it.`)
+          continue
+        }
+        act(now, s.do)
+        turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: s.do, notes: from.map(m => m.id) }]
+        ranBasicSteer = true
+        otherAccepted = true
+      } else if (s.do === "first") {
+        if (!trusted) {
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: false, text: OWNER_ONLY_FIRST, quest: n })
+        } else if (!canMarkFirst(now)) {
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: false, text: cannotFirstReason(p, now), quest: n })
+        } else {
+          ranBasicSteer = true
+          act(now, "first")
+          now = get("quest", now.id) ?? now
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: true, text: firstStatusSentence(p, now), quest: n })
+        }
+      } else if (s.do === "add" && steerText) {
+        // The person's exact words travel with the quest, and the God's only when there are none.
+        const privateSource = (from.length ? from : notePool).some(m => !m.wake && ownerOnlyMessage(m))
+        now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }), ...(privateSource && { privateSource: true }) })
+        turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "add", text: steerText, notes: from.map(m => m.id) }]
+        ranBasicSteer = true
+        otherAccepted = true
+      }
+    }
+    if (ranBasicSteer) for (const m of from) doneNote(m, "steer", now)
+    else if (firstResults.some(r => !r.ok && r.quest === n)) for (const m of from) doneNote(m, "answer")
+  }
+
+  // The same as a quest that is there. A quest that nobody does is no answer: then it is asked once more, and after that made.
+  // Its reply says that somebody does it, and that is untrue: then Ichor says what is.
+  let instead: string | undefined
+  for (const s of said) if (s.kind === "same") {
+    const q = byNumber(s.quest)
+    if (q && q.state !== "stopped" && !(over(q) && askable)) {
+      doneNote(s.m, "same", q)
+      alsoFor(q, s.m.by, s.m.id)
+    } else if (askable) {
+      ask.push(!q ? `There is no quest ${s.quest}. Say which one has it, or make a new quest.` : q.state === "stopped" ? `Quest ${q.n} was stopped, so nobody does it. Make a new quest that names quest ${q.n}.` : `Quest ${q.n} went live while you were deciding. Say that it is live, or make a new quest when it lacks something.`)
+    } else if (!closed.has(s.m.id)) {
+      const reference = q && (canCopyQuest(q) ? `Quest ${q.n} ("${q.title}")` : `Quest ${q.n}`)
+      const title = s.m.text.replace(/\s+/g, " ").slice(0, 80)
+      const goal = `${s.m.text}${reference ? `\n\n${reference} wanted this and was stopped.` : ""}`
+      const made = post(p, { title, goal, words: [questWords(s.m)], media: noteMedia(p, [s.m]), by: s.m.by, notes: [s.m.id] })
+      doneNote(s.m, "quest", made)
+      instead = `Nobody was doing this yet, so it is quest ${made.n} now.`
+    }
+  }
+  if (turn.asked && turn.held?.length) {
+    for (const h of turn.held) {
+      if (!pendingHeld(p, turn, h) || h.notes.some(id => closed.has(id) || ansRes.touchedNotes.has(id))) continue
+      if (said.some(s => h.notes.includes(s.m.id) && s.kind !== "quest") || steers.some(s => s.do === "add" && s.n === h.near)) continue
+      const q = postNear(p, h)
+      newQuests.push(q)
+      turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: h.notes }]
+      for (const m of notePool) if (h.notes.includes(m.id)) doneNote(m, "quest", q)
+    }
+    turn.held = undefined
+  }
+
+  // 3. Apply dropped notes at once.
+  for (const s of said) {
+    if (closed.has(s.m.id)) continue
+    if (s.kind === "dropped" && s.why) doneNote(s.m, "dropped", undefined, s.why)
+  }
+
+  return { newQuests, unstarted, decideNotices, decideRefused, otherAccepted, firstResults, ask, held, instead }
+}

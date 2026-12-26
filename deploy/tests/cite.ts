@@ -18,7 +18,6 @@
  *     when > 20,000 chars; single cited quest steers when quest number is invalid; dedup guards keep working
  *   - push & needs show `Cited: ...` instead of an empty line for cites-only messages
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createElement } from "react"
@@ -40,6 +39,7 @@ import {
 } from "../../src/cite.ts"
 import type { Cite, Leader, Media, Message, Project, Quest, Task, User } from "../../src/types.ts"
 import { Markdown } from "../../src/web/markdown.tsx"
+import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -218,12 +218,14 @@ need(MAX_CITES === 10 && MAX_CITE_CHARS === 2_000 && MAX_CITES_TOTAL === 12_000 
 
 const home = mkdtempSync("/tmp/ichor-cite-"), port = freePort(), url = `http://127.0.0.1:${port}`
 
+const ts = fakeTs()
 let oauthUser = { sub: "guest-1", email: "guest1@example.com", name: "Guest One" }
 let asked = new URLSearchParams()
 const fakeOAuth = Bun.serve({
-  hostname: "127.0.0.1", port: 0,
+  hostname: "127.0.0.1", port: 0, idleTimeout: 0,
   async fetch(r): Promise<Response> {
     const path = new URL(r.url).pathname
+    if (path.startsWith("/databases/") || path === "/buckets" || path.startsWith("/buckets/")) return fetch(new URL(path + new URL(r.url).search, ts.url), r)
     if (path === "/oauth/userinfo") return Response.json({ ...oauthUser, email_verified: true })
     const form = new URLSearchParams(await r.text())
     if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
@@ -238,7 +240,8 @@ const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
   env: {
     PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1",
     ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1",
-    TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
+    TS_URL: terrascale, TS_KEY: ts.apiKey, TS_DATABASE: ts.database,
+    TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
   },
 })
 let app = spawnApp()
@@ -261,7 +264,7 @@ function live(cookie: string) {
       for (const end = Date.now() + 10_000; Date.now() < end; await Bun.sleep(5)) {
         for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
       }
-      throw new Error(what)
+      throw new Error(`${what}: ${JSON.stringify(told.slice(-3)).slice(0, 400)}`)
     },
     order: (order: string, x: object) => ws.send(JSON.stringify({ order, ...x })),
     close: () => ws.close(),
@@ -309,23 +312,18 @@ try {
   app.kill()
   await app.exited
 
-  const db = new Database(`${home}/ichor.db`)
   const now = Date.UTC(2026, 4, 10, 14, 5, 17, 321)
-  const putDoc = (kind: string, doc: { id: string }) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  const putDoc = (kind: string, doc: Record<string, unknown>) => ts.seed(kind, doc)
 
-  const ownerRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'user' AND id = ?").get("owner")!
-  putDoc("user", { ...JSON.parse(ownerRow.json), name: "Mario" })
+  putDoc("user", { ...ts.get("user", "owner")!, name: "Mario" })
 
   const godTurnAt = now - 120_000
-  const alphaRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(alpha.id)!
   putDoc("project", {
-    ...JSON.parse(alphaRow.json),
+    ...ts.get("project", alpha.id)!,
     godTurns: [{ started: godTurnAt, ended: godTurnAt + 5_000, thread: "thr-god-alpha-1", server: "local", model: "claude/opus", state: "done" }],
   })
-  const hallRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(hall.id)!
   putDoc("project", {
-    ...JSON.parse(hallRow.json),
+    ...ts.get("project", hall.id)!,
     godTurns: [{ started: now, ended: now + 5_000, thread: "thr-god-hall-1", server: "local", model: "claude/opus", state: "done" }],
   })
 
@@ -380,8 +378,7 @@ try {
   }
 
   // Seed member-visibility proof, media, timeline (current & legacy) and filtered-title fixtures.
-  const userRows = db.query<{ id: string; json: string }, []>("SELECT id, json FROM docs WHERE kind = 'user'").all()
-  const guest1Id = userRows.find(r => JSON.parse(r.json).email === "g1@example.com")?.id
+  const guest1Id = ts.docs<User>("user").find(u => u.email === "g1@example.com")?.id
   need(guest1Id, "Guest One user record not found.")
 
   const userOutsider: User = {
@@ -559,7 +556,6 @@ try {
     ["task", tProof2],
     ["task", tLegacy1],
   ] as const) putDoc(k, d)
-  db.close()
 
   app = spawnApp()
   await waitReady()
@@ -1053,52 +1049,45 @@ try {
   app.kill()
   await app.exited
 
-  // Inspect SQLite directly so member-side cleaning cannot mask stored label leaks or saved refused messages.
-  const checkDb = new Database(`${home}/ichor.db`, { readonly: true })
-  try {
-    for (const [label, mid, expectedWhere] of [
-      ["db quest proof", proofQuestCiteId, Array<string>(5).fill(`Quest 16: ${expectedQuestTitle}, proof`)],
-      ["db task proof", proofTaskCiteId, [
-        `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
-        `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
-        `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
-        `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
-        `Quest 16: ${expectedQuestTitle}, task 2: Task two updates footer`,
-      ]],
-      ["db timeline", timelineCiteId, [
-        ...Array<string>(5).fill(`Quest 16: ${expectedQuestTitle}, timeline`),
-        ...Array<string>(4).fill("Quest 17: Legacy Hall cleanup, timeline"),
-      ]],
-      ["db safe labels", safeLabelCiteId, [
-        `Quest 16: ${expectedQuestTitle}`,
-        `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
-        `The God (Quest 16: ${expectedQuestTitle}), 14:06 UTC`,
-        `Quest 16: ${expectedQuestTitle}, status`,
-        `Quest 16: ${expectedQuestTitle}, Angel round 1`,
-        `Quest 16: ${expectedQuestTitle}, Angel round 1`,
-      ]],
-    ] as const) {
-      const row = checkDb.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'message' AND id = ?").get(mid)
-      need(row, `${label}: message ${mid} missing from DB`)
-      const saved = JSON.parse(row.json) as Message
-      checkCleanLabels(label, saved.cites, [...expectedWhere])
-    }
-    for (const pid of refusedIds) {
-      const leaked = checkDb.query<{ id: string }, [string]>("SELECT id FROM docs WHERE kind = 'message' AND id = ?").get(pid)
-      need(!leaked, `Refused message ${pid} was saved in DB!`)
-    }
-
-    const row = checkDb.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'message' AND id = ?")
-    const citesOf = (id: string) => (JSON.parse(row.get(id)!.json) as Message).cites!
-    const ownerCites = citesOf(multiId)
-    need(ownerCites[0]!.sourceAt === alphaGodMsg.at && ownerCites[1]!.sourceAt === stateLineAlpha.at,
-      "Saved owner citations lost the message or state line time.")
-    need(citesOf(sharedMemberCiteId)[0]!.sourceAt === hallGodMdMsg.at, "Saved member citation lost the message time.")
-    const turn = citesOf(q15OkId)[1]!
-    need(turn.turn === godTurnAt && turn.sourceAt === undefined, "Saved God turn must use its exact start time alone.")
-  } finally {
-    checkDb.close()
+  // Inspect stored TerraScale docs directly so member-side cleaning cannot mask stored label leaks or saved refused messages.
+  for (const [label, mid, expectedWhere] of [
+    ["db quest proof", proofQuestCiteId, Array<string>(5).fill(`Quest 16: ${expectedQuestTitle}, proof`)],
+    ["db task proof", proofTaskCiteId, [
+      `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
+      `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
+      `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
+      `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
+      `Quest 16: ${expectedQuestTitle}, task 2: Task two updates footer`,
+    ]],
+    ["db timeline", timelineCiteId, [
+      ...Array<string>(5).fill(`Quest 16: ${expectedQuestTitle}, timeline`),
+      ...Array<string>(4).fill("Quest 17: Legacy Hall cleanup, timeline"),
+    ]],
+    ["db safe labels", safeLabelCiteId, [
+      `Quest 16: ${expectedQuestTitle}`,
+      `Quest 16: ${expectedQuestTitle}, task 1: ${expectedTask1Title}`,
+      `The God (Quest 16: ${expectedQuestTitle}), 14:06 UTC`,
+      `Quest 16: ${expectedQuestTitle}, status`,
+      `Quest 16: ${expectedQuestTitle}, Angel round 1`,
+      `Quest 16: ${expectedQuestTitle}, Angel round 1`,
+    ]],
+  ] as const) {
+    const saved = ts.get<Message>("message", mid)
+    need(saved, `${label}: message ${mid} missing from DB`)
+    checkCleanLabels(label, saved.cites, [...expectedWhere])
   }
+  for (const pid of refusedIds) {
+    const leaked = ts.get("message", pid)
+    need(!leaked, `Refused message ${pid} was saved in DB!`)
+  }
+
+  const citesOf = (id: string) => ts.get<Message>("message", id)!.cites!
+  const ownerCites = citesOf(multiId)
+  need(ownerCites[0]!.sourceAt === alphaGodMsg.at && ownerCites[1]!.sourceAt === stateLineAlpha.at,
+    "Saved owner citations lost the message or state line time.")
+  need(citesOf(sharedMemberCiteId)[0]!.sourceAt === hallGodMdMsg.at, "Saved member citation lost the message time.")
+  const turn = citesOf(q15OkId)[1]!
+  need(turn.turn === godTurnAt && turn.sourceAt === undefined, "Saved God turn must use its exact start time alone.")
 
   // --- 3. In-process checks for god.ts, quests.ts, push.ts, needs.ts, prompts.GOD ---
 
@@ -1287,6 +1276,7 @@ try {
 } finally {
   try { app.kill() } catch {}
   fakeOAuth.stop(true)
+  ts.close()
   rmSync(home, { recursive: true, force: true })
 }
 process.exit(code)

@@ -13,7 +13,6 @@
  *   selection, cache provenance, and sanitized old/new logs without modifying stored records,
  *   leaking secrets, or exposing private logs to guests.
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -611,19 +610,30 @@ try {
     tasks: all("task"),
     media: all("media"),
   })
-  const snapshotDb = () => {
-    const db = new Database(`${root}/ichor/ichor.db`, { readonly: true })
-    try {
-      return JSON.stringify(db.query("SELECT kind, id, json FROM docs ORDER BY kind, id").all())
-    } finally {
-      db.close()
-    }
+  const { fakeTs } = await import("../fake-ts.ts")
+  const ts = fakeTs()
+  const snapshotDb = () => JSON.stringify({
+    projects: ts.docs("project"),
+    quests: ts.docs("quest"),
+    tasks: ts.docs("task"),
+    media: ts.docs("media"),
+  })
+  // Mirror in-memory docs into fake TerraScale for the CLI subprocess check.
+  for (const kind of ["project", "quest", "task", "media"] as const) {
+    for (const doc of all(kind)) ts.seed(kind, doc)
   }
   const beforeMem = snapshotMemory()
   const beforeDb = snapshotDb()
 
+  const withTsEnv = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const prev = { TS_URL: process.env.TS_URL, TS_KEY: process.env.TS_KEY, TS_DATABASE: process.env.TS_DATABASE }
+    Object.assign(process.env, ts.env)
+    try { return await fn() } finally {
+      for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    }
+  }
   const auditMod = await import("../proof-audit.ts")
-  const report = await auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id })
+  const report = await withTsEnv(() => auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id }))
   need(!report.guest, "owner audit returns full report")
   eq(report.quest.n, 96, "audit selected quest 96")
   eq(report.proofId, "P6", "audit selected P6")
@@ -648,7 +658,7 @@ try {
   need(!formattedAudit.includes(auditSecret) && !formattedAudit.includes("AUDITSECRET") && formattedAudit.includes("(hidden)"), `audit text must hide secrets:\n${formattedAudit}`)
 
   // Guest audit mode must never expose private logs, commands, or secrets.
-  const guestReport = await auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id, guest: true })
+  const guestReport = await withTsEnv(() => auditMod.auditQuestProof({ quest: "96", proofId: "P6", project: project.id, guest: true }))
   need(guestReport.guest === true, "guest report flagged guest")
   const guestOut = auditMod.formatAuditReport(guestReport)
   need(!guestOut.includes("AUDIT_OLD_LOG") && !guestOut.includes("AUDIT_NEW_LOG") && !guestOut.includes("trial.ts") && !guestOut.includes("AUDITSECRET"), `guest audit leaked private info:\n${guestOut}`)
@@ -660,33 +670,34 @@ try {
     ICHOR_HOME: `${root}/ichor`,
     T3CODE_HOME: `${root}/t3`,
     ICHOR_TEST: "1",
+    ...ts.env,
   }
-  const cliRes = Bun.spawnSync([bunExe, join(import.meta.dir, "../proof-audit.ts"), "96", "P6", "--project", project.name], {
+  const cliProc = Bun.spawn([bunExe, join(import.meta.dir, "../proof-audit.ts"), "96", "P6", "--project", project.name], {
     env: cliEnv,
     stdout: "pipe",
     stderr: "pipe",
   })
-  const cliOut = new TextDecoder().decode(cliRes.stdout)
-  const cliErr = new TextDecoder().decode(cliRes.stderr)
-  eq(cliRes.exitCode, 0, `proof-audit CLI failed: ${cliErr}`)
+  const [cliExit, cliOut, cliErr] = await Promise.all([cliProc.exited, new Response(cliProc.stdout).text(), new Response(cliProc.stderr).text()])
+  eq(cliExit, 0, `proof-audit CLI failed: ${cliErr}`)
   need(cliOut.includes("T3 [builder") && cliOut.includes("T4 [repair") && cliOut.includes("T5 [repair"), `CLI missing duplicate tasks:\n${cliOut}`)
   need(cliOut.includes("AUDIT_OLD_LOG") && cliOut.includes("AUDIT_NEW_LOG"), `CLI missing dual logs:\n${cliOut}`)
   need(!cliOut.includes(auditSecret) && !cliOut.includes("AUDITSECRET"), `CLI leaked secret:\n${cliOut}`)
 
-  const cliJsonRes = Bun.spawnSync([bunExe, join(import.meta.dir, "../proof-audit.ts"), "96", "P6", "--project", project.name, "--json"], {
+  const cliJsonProc = Bun.spawn([bunExe, join(import.meta.dir, "../proof-audit.ts"), "96", "P6", "--project", project.name, "--json"], {
     env: cliEnv,
     stdout: "pipe",
     stderr: "pipe",
   })
-  const cliJsonOut = new TextDecoder().decode(cliJsonRes.stdout)
-  eq(cliJsonRes.exitCode, 0, `proof-audit --json failed: ${new TextDecoder().decode(cliJsonRes.stderr)}`)
+  const [cliJsonExit, cliJsonOut, cliJsonErr] = await Promise.all([cliJsonProc.exited, new Response(cliJsonProc.stdout).text(), new Response(cliJsonProc.stderr).text()])
+  eq(cliJsonExit, 0, `proof-audit --json failed: ${cliJsonErr}`)
   need(!cliJsonOut.includes(auditSecret) && !cliJsonOut.includes("AUDITSECRET"), "CLI --json leaked secret")
   const parsedJson = JSON.parse(cliJsonOut)
   eq(parsedJson.duplicateTasks, [3, 4, 5], "CLI --json duplicateTasks")
 
   // Stored records must be completely unchanged after all diagnostic calls.
   eq(snapshotMemory(), beforeMem, "read-only audit must not mutate in-memory store records")
-  eq(snapshotDb(), beforeDb, "read-only audit must not modify SQLite store records")
+  eq(snapshotDb(), beforeDb, "read-only audit must not modify TerraScale store records")
+  ts.close()
 } finally {
   clearInterval(renewLoad)
 }

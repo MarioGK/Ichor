@@ -5,7 +5,7 @@
  *    - newestNewsAt, newsTryUrl (empty look, safe URL in look, project.live /health stripping, unsafe link rejected), angelWords
  *    - Static checks: no Live today in world.tsx, no delivery pushToast in effects.tsx, no AwaySummary/While you were away in chat.tsx,
  *      news.tsx does not import fight.tsx, fight.tsx re-exports liveTryTarget
- * 2. Server checks (no browser, real startIchor + WebSocket + SQLite):
+ * 2. Server checks (no browser, real startIchor + WebSocket + FakeTs):
  *    - First-time baseline on `feast` (prior feast before early return, highest prior feast across owner docs, brand-new owner fallback to `at`,
  *      second owner id signing in later never moves an existing news mark)
  *    - `news` order: clamps to Date.now(), monotonic (never goes back), keeps other marks
@@ -23,7 +23,6 @@
  *      5 rows at 390x844 still show what follows, long unbroken names/words don't overflow
  *    - Optional `--shots FOLDER`: saves 3 proof sheets (news-phone-sheet.png, news-desktop-1440.png, news-two-devices.png)
  */
-import { Database } from "bun:sqlite"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
@@ -32,7 +31,7 @@ import type { Project, Quest, User } from "../../src/types.ts"
 import { liveTryTarget as fightLiveTryTarget } from "../../src/web/game/fight.tsx"
 import { angelWords, newestNewsAt, newsTryUrl, pickNewsQuests } from "../../src/web/game/news.tsx"
 import { project as baseProject } from "../made-up.ts"
-import { findChromium, startBrowser, startIchor, type BrowserPage, type HeadlessBrowser, type SeedDoc } from "../page.ts"
+import { findChromium, startBrowser, startIchor, type BrowserPage, type HeadlessBrowser, type IchorApp, type SeedDoc } from "../page.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -194,14 +193,8 @@ async function openWs(baseUrl: string, cookieVal: string): Promise<{
   }
 }
 
-function readUserDoc(homeDir: string, id: string): User | undefined {
-  const db = new Database(join(homeDir, "ichor.db"), { readonly: true })
-  try {
-    const row = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'user' AND id = ?").get(id)
-    return row ? (JSON.parse(row.json) as User) : undefined
-  } finally {
-    db.close()
-  }
+function readUserDoc(app: IchorApp, id: string): User | undefined {
+  return app.ts.get<User>("user", id)
 }
 
 async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
@@ -243,30 +236,30 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
     // Send feast with at === T_OLD (would early-return without first-time seeding!).
     // Highest prior feast across owner docs is T_MID (on ts-owner), so news must seed to T_MID.
     ownerWs.send({ order: "feast", at: T_OLD })
-    await waitDb(() => readUserDoc(ichor1.homeDir, "owner")?.looked?.[NEWS_KEY] === T_MID, "first-time feast seeds news to highest prior owner feast before early return")
+    await waitDb(() => readUserDoc(ichor1, "owner")?.looked?.[NEWS_KEY] === T_MID, "first-time feast seeds news to highest prior owner feast before early return")
 
     // Second owner id sends feast with a higher `at`: must NOT move the existing news mark!
     owner2Ws.send({ order: "feast", at: T_NEW })
-    await waitDb(() => readUserDoc(ichor1.homeDir, "ts-owner")?.feast === T_NEW, "owner2 feast updated")
-    eq(readUserDoc(ichor1.homeDir, "ts-owner")?.looked?.[NEWS_KEY], undefined, "second owner feast never writes a new news mark when one already exists")
-    eq(readUserDoc(ichor1.homeDir, "owner")?.looked?.[NEWS_KEY], T_MID, "existing news mark unchanged by second owner feast")
+    await waitDb(() => readUserDoc(ichor1, "ts-owner")?.feast === T_NEW, "owner2 feast updated")
+    eq(readUserDoc(ichor1, "ts-owner")?.looked?.[NEWS_KEY], undefined, "second owner feast never writes a new news mark when one already exists")
+    eq(readUserDoc(ichor1, "owner")?.looked?.[NEWS_KEY], T_MID, "existing news mark unchanged by second owner feast")
 
     // `news` order: goes up, keeps other marks, never goes back, clamped to Date.now()
     ownerWs.send({ order: "news", at: T_NEW })
-    await waitDb(() => readUserDoc(ichor1.homeDir, "owner")?.looked?.[NEWS_KEY] === T_NEW, "news moves mark up to T_NEW")
-    eq(readUserDoc(ichor1.homeDir, "owner")?.looked?.["w:p1"], T_OLD, "news keeps other marks")
+    await waitDb(() => readUserDoc(ichor1, "owner")?.looked?.[NEWS_KEY] === T_NEW, "news moves mark up to T_NEW")
+    eq(readUserDoc(ichor1, "owner")?.looked?.["w:p1"], T_OLD, "news keeps other marks")
 
     // Attempting to lower the mark must be ignored (same owner and second owner)
     ownerWs.send({ order: "news", at: T_OLD })
     owner2Ws.send({ order: "news", at: T_OLD })
     await Bun.sleep(150)
-    eq(readUserDoc(ichor1.homeDir, "owner")?.looked?.[NEWS_KEY], T_NEW, "news mark never goes back on same owner")
-    eq(readUserDoc(ichor1.homeDir, "ts-owner")?.looked?.[NEWS_KEY], undefined, "news mark never regresses on second owner")
+    eq(readUserDoc(ichor1, "owner")?.looked?.[NEWS_KEY], T_NEW, "news mark never goes back on same owner")
+    eq(readUserDoc(ichor1, "ts-owner")?.looked?.[NEWS_KEY], undefined, "news mark never regresses on second owner")
 
     // `look` order keeps `news` key and drops stale keys
     ownerWs.send({ order: "look", project: "p1", at: T_NEW })
-    await waitDb(() => readUserDoc(ichor1.homeDir, "owner")?.looked?.["w:p1"] === T_NEW, "look updated w:p1")
-    const afterLook = readUserDoc(ichor1.homeDir, "owner")?.looked ?? {}
+    await waitDb(() => readUserDoc(ichor1, "owner")?.looked?.["w:p1"] === T_NEW, "look updated w:p1")
+    const afterLook = readUserDoc(ichor1, "owner")?.looked ?? {}
     eq(afterLook[NEWS_KEY], T_NEW, "look keeps news key")
     eq(afterLook["w:stale-proj"], undefined, "look drops stale workspace key")
     eq(afterLook["r:stale-room"], undefined, "look drops stale room key")
@@ -276,14 +269,14 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
     const farFuture = Date.now() + 86_400_000
     const beforeClamp = Date.now()
     ownerWs.send({ order: "news", at: farFuture })
-    await waitDb(() => (readUserDoc(ichor1.homeDir, "owner")?.looked?.[NEWS_KEY] ?? 0) >= beforeClamp, "news clamped to now")
-    const clamped = readUserDoc(ichor1.homeDir, "owner")?.looked?.[NEWS_KEY] ?? 0
+    await waitDb(() => (readUserDoc(ichor1, "owner")?.looked?.[NEWS_KEY] ?? 0) >= beforeClamp, "news clamped to now")
+    const clamped = readUserDoc(ichor1, "owner")?.looked?.[NEWS_KEY] ?? 0
     need(clamped <= Date.now() + 5_000 && clamped < farFuture, `news mark must be clamped to now, got ${clamped}`)
 
     // Sign-in via key link (`keep()`) preserves `looked.news`
     const openResp = await fetch(`${ichor1.url}/open/${encodeURIComponent(ichor1.key)}`, { redirect: "manual" })
     eq(openResp.status, 303, "/open/<key> succeeds")
-    eq(readUserDoc(ichor1.homeDir, "owner")?.looked?.[NEWS_KEY], clamped, "sign-in keeps news mark")
+    eq(readUserDoc(ichor1, "owner")?.looked?.[NEWS_KEY], clamped, "sign-in keeps news mark")
 
     ownerWs.close()
     owner2Ws.close()
@@ -303,7 +296,7 @@ async function waitDb(pred: () => boolean, label: string, ms = 5_000) {
   try {
     const ws = await openWs(ichor2.url, OWNER_TOK)
     ws.send({ order: "feast", at: T_MID })
-    await waitDb(() => readUserDoc(ichor2.homeDir, "owner")?.looked?.[NEWS_KEY] === T_MID, "brand-new owner feast seeds news to at")
+    await waitDb(() => readUserDoc(ichor2, "owner")?.looked?.[NEWS_KEY] === T_MID, "brand-new owner feast seeds news to at")
     ws.close()
   } finally {
     await ichor2.close()

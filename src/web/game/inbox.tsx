@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { plain } from "../../blocks.ts"
 import { questionParts } from "../../needs-words.ts"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
 import type { Message } from "../../types.ts"
 import { MessageBlocks } from "../blocks.tsx"
-import { order, useLive, type State } from "../live.ts"
-import { useOpenNeeds } from "../notify.tsx"
+import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
+import { liveNeeds } from "../notify.tsx"
 import { enqueue, useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, Icon, questPath, span } from "../ui.tsx"
 import { InboxDecision } from "./inbox-decision.tsx"
@@ -38,8 +38,21 @@ type Props = {
 }
 
 export function Inbox({ focus }: { focus?: string }) {
-  const live = useLive()
-  const needs = useOpenNeeds(live)
+  const live = useLiveSlice(s => ({
+    state: s.state,
+    wrong: s.wrong,
+    me: s.me,
+    quest: s.quest,
+    message: s.message,
+    project: s.project,
+    user: s.user,
+    settings: s.settings,
+  }))
+  const tasks = useAllTasks()
+  const needs = useMemo(
+    () => liveNeeds({ ...live, task: tasks }),
+    [live.me?.id, live.me?.role, live.quest, tasks, live.message, live.project, live.user, live.settings],
+  )
   const outbox = useOutbox()
   const now = useSlowClock()
   return <InboxView live={live} needs={needs} focus={focus} now={now} outbox={outbox}
@@ -172,7 +185,8 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
         text="When an agent or a God asks something, it stands here." /> :
         <div className="ib-list">
           {ordered.slice(0, limit).map(n => <div key={entry(n)} className="ib-item"
-            data-entry={entry(n)} data-focused={entry(n) === focus || n.key === focus || undefined}>{card(n)}</div>)}
+            data-entry={entry(n)} data-focused={entry(n) === focus || n.key === focus || undefined}
+            data-decision={n.kind !== "question" || undefined}>{card(n)}</div>)}
         </div>}
       {needs.length > limit && <Button kind="quiet" onClick={() => setLimit(needs.length)}>
         Show {needs.length - limit} more

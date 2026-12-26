@@ -1,5 +1,6 @@
 /** Who belongs to a God: letting in, taking out, what an older copy may not bring back, and the people of the rooms of before (`shared.ts` tests the whole move). */
-import { db, sha, type Me } from "../../src/auth.ts"
+import { sha, type Me } from "../../src/auth.ts"
+import { privateTable } from "../../src/private-store.ts"
 import { admits, arrive, belongs, godsOf, invitePerson, movePeople, myGod, NOT_HERE, removePerson, uninvitePerson } from "../../src/access.ts"
 import { docsFor } from "../../src/shared.ts"
 import { get, save } from "../../src/store.ts"
@@ -12,7 +13,8 @@ const says = (f: () => unknown) => { try { f() } catch (e) { return (e as Error)
 const models = { god: "p/m", leader: "p/m", party: "p/m", judge: "p/m", helper: "p/m" }
 const god = (id: string, name: string) => save("project", { id, name, url: `https://example.invalid/${id}.git`, branch: "main", rule: "any", servers: [], push: "ask", models } as Project)
 const user = (id: string, email: string, role: User["role"] = "guest") => save("user", { id, name: id, email, role, at: 1 })
-const signedIn = (id: string, email: string) => db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha(id + email), id, email, Date.now() + 60_000])
+const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
+const signedIn = (id: string, email: string) => { const hash = sha(id + email); sessions.set(hash, { hash, user: id, email, via: "ts", until: Date.now() + 60_000 }) }
 const me = (id: string): Me => ({ id, owner: false, session: "" }), owner: Me = { id: "owner", owner: true, session: "" }
 const people = (id: string) => [get("project", id)?.members ?? [], get("project", id)?.expected ?? []]
 

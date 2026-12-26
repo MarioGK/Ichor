@@ -1,16 +1,15 @@
 /**
  * Synchronizes accepted skills from the God's home repository (`skills/<name>/`) to own servers and rented machines.
- * Keeps owner acceptance state and accepted file blobs in a private SQLite file `${home}/skills.db` (mode 0600),
+ * Keeps owner acceptance state and accepted file blobs (base64-encoded) in private-store (`skills_accepted`),
  * never in store.ts. Never overwrites, links over, or removes any foreign skill or modified Ichor skill.
  * Far-side scripts use only bash, coreutils, and tar, with all content passed through `run()` stdin (`input`).
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { chmodSync } from "node:fs"
 import * as homeFolder from "./home.ts"
+import { privateTable } from "./private-store.ts"
 import { looksSecret } from "./secret.ts"
 import { run } from "./servers.ts"
-import { all, get, home as ichorHome, listen } from "./store.ts"
+import { all, get, listen } from "./store.ts"
 import type { Server } from "./types.ts"
 
 /*
@@ -113,7 +112,7 @@ export type SkillsView = {
 
 export type SkillTarget = "own" | "rented"
 
-// --- Private SQLite store: ${home}/skills.db (mode 0600) ---
+// --- Private store: `skills_accepted` ---
 
 type AcceptedRow = {
   name: string
@@ -137,29 +136,7 @@ type AcceptedSkill = {
   at: number
 }
 
-const dbPath = `${ichorHome}/skills.db`
-const db = new Database(dbPath, { create: true })
-chmodSync(dbPath, 0o600)
-db.run("PRAGMA journal_mode = WAL")
-if (process.env.ICHOR_TEST) db.run("PRAGMA synchronous = OFF")
-db.run(`CREATE TABLE IF NOT EXISTS accepted (
-  name TEXT PRIMARY KEY,
-  hash TEXT NOT NULL,
-  commit_sha TEXT NOT NULL,
-  target TEXT NOT NULL CHECK(target IN ('own', 'rented')),
-  files_json TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  at INTEGER NOT NULL
-)`)
-
-const qAllAccepted = db.query<AcceptedRow, []>("SELECT * FROM accepted ORDER BY name ASC")
-const qGetAccepted = db.query<AcceptedRow, [string]>("SELECT * FROM accepted WHERE name = ?")
-const qPutAccepted = db.query(
-  "INSERT INTO accepted (name, hash, commit_sha, target, files_json, description, at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-  "ON CONFLICT(name) DO UPDATE SET hash = excluded.hash, commit_sha = excluded.commit_sha, target = excluded.target, files_json = excluded.files_json, description = excluded.description, at = excluded.at",
-)
-const qSetTarget = db.query("UPDATE accepted SET target = ? WHERE name = ?")
-const qDelAccepted = db.query("DELETE FROM accepted WHERE name = ?")
+const acceptedTable = privateTable<AcceptedRow>("skills_accepted")
 
 function decodeAccepted(row: AcceptedRow): AcceptedSkill {
   let raw: StoredFile[] = []
@@ -190,18 +167,27 @@ function encodeFiles(files: readonly homeFolder.LibraryFile[]): string {
 }
 
 function getAccepted(name: string): AcceptedSkill | undefined {
-  const row = qGetAccepted.get(name)
+  const row = acceptedTable.get(name)
   return row ? decodeAccepted(row) : undefined
 }
 
 function allAccepted(): Map<string, AcceptedSkill> {
   const map = new Map<string, AcceptedSkill>()
-  for (const row of qAllAccepted.all()) map.set(row.name, decodeAccepted(row))
+  const rows = acceptedTable.all().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  for (const row of rows) map.set(row.name, decodeAccepted(row))
   return map
 }
 
 function saveAccepted(name: string, hash: string, commit: string, to: SkillTarget, files: readonly homeFolder.LibraryFile[], description: string) {
-  qPutAccepted.run(name, hash, commit, to, encodeFiles(files), description, Date.now())
+  acceptedTable.set(name, {
+    name,
+    hash,
+    commit_sha: commit,
+    target: to,
+    files_json: encodeFiles(files),
+    description,
+    at: Date.now(),
+  })
 }
 
 // --- Hashing, binary detection, and USTAR tar builder ---
@@ -883,7 +869,7 @@ function reconcileRemovedFromLibrary() {
   let removedAny = false
   for (const acc of allAccepted().values()) {
     if (!lib.skills.has(acc.name)) {
-      qDelAccepted.run(acc.name)
+      acceptedTable.del(acc.name)
       removedAny = true
     }
   }
@@ -1208,7 +1194,8 @@ export function where(name: string, to: SkillTarget): { ok: true } | { ok: false
   const prev = getAccepted(name)
   if (!prev) return { ok: false, error: "Accept this skill before choosing where it goes." }
   if (prev.to === to) return { ok: true }
-  qSetTarget.run(to, name)
+  const row = acceptedTable.get(name)
+  if (row) acceptedTable.set(name, { ...row, target: to })
   markAllServersForBring()
   notifySkills()
   return { ok: true }

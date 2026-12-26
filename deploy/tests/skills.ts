@@ -275,6 +275,7 @@ process.env.AGENT37_EXEC_URL = `http://127.0.0.1:${a37Server.port}/v1`
 process.env.AGENT37_KEY = "test-a37-key-local"
 
 // Dynamic imports AFTER mock server is listening so agent37.ts binds to AGENT37_EXEC_URL.
+const { privateTable } = await import("../../src/private-store.ts")
 const store = await import("../../src/store.ts")
 const homeMod = await import("../../src/home.ts")
 const skillsMod = await import("../../src/skills.ts")
@@ -376,8 +377,9 @@ try {
   need(!/\bnpx\b/.test(skillsSrc), "src/skills.ts must never invoke npx.")
   need(!/systemd/.test(skillsSrc), "src/skills.ts must never touch systemd.")
   need(!/>[>\s"]*[^"]*\.skill-lock\.json/.test(skillsSrc), "src/skills.ts must never write .skill-lock.json.")
-  const dbMode = statSync(join(ichorHomeDir, "skills.db")).mode & 0o777
-  need(dbMode === 0o600, `Expected skills.db mode 0600, got ${dbMode.toString(8)}.`)
+  const homeEntries = readdirSync(ichorHomeDir)
+  need(!homeEntries.some(f => /\.db(-wal|-shm)?$/.test(f)), `Expected zero .db files in ICHOR_HOME, got: ${homeEntries.join(", ")}`)
+  need(Array.isArray(privateTable("skills_accepted").all()), "skills_accepted private table must be readable.")
 
   // Initialize bare repo with one initial God-written skill (like show-finished-work) + one bad skill (symlink).
   gitCmd(["init", "-q", "--bare", "-b", "main", bareRepo])
@@ -854,10 +856,11 @@ try {
   }
   need(!rSecret.ok && /key|secret/i.test(rSecret.error) && !rSecret.error.includes(fakeKey), `Secret take must refuse without repeating secret: ${JSON.stringify(rSecret)}`)
   need(!capturedLogs.join("\n").includes(fakeKey), "Refused secret must never appear in logs.")
-  for (const f of ["skills.db", "skills.db-wal", "home.db", "home.db-wal", "ichor.db", "ichor.db-wal"]) {
-    const p = join(ichorHomeDir, f)
-    if (existsSync(p)) need(!readFileSync(p, "utf8").includes(fakeKey), `Refused secret leaked into ${f}.`)
+  for (const ns of ["skills_accepted", "home_pending"]) {
+    need(!JSON.stringify(privateTable(ns).all()).includes(fakeKey), `Refused secret leaked into private table ${ns}.`)
   }
+  const diskDbs = readdirSync(ichorHomeDir).filter(f => /\.db(-wal|-shm)?$/.test(f))
+  need(diskDbs.length === 0, `Unexpected SQLite files in ICHOR_HOME: ${diskDbs.join(", ")}`)
 
   const rHuge = await skillsMod.take("huge-skill", "own-a", hugeHash)
   need(!rHuge.ok && /100 KB/i.test(rHuge.error), `Too-large skill must be refused: ${JSON.stringify(rHuge)}`)

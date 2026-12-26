@@ -6,9 +6,9 @@ import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
-import { answerQuestion } from "./ask.ts"
 import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
 import { forOwnerApi } from "./owner-view.ts"
+import { answerQuestion } from "./ask.ts"
 import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
@@ -68,8 +68,7 @@ const liveNow = () => {
   try { const [from, to] = readFileSync(`${process.env.ICHOR_RELEASES}/same`, "utf8").trim().split(" "); return from === version && to ? to : version } catch { return version }
 }
 const dev = !!process.env.ICHOR_DEV
-const devHtmlPath = "./web/index.html"
-const devHtml = dev ? (await import(devHtmlPath)).default : undefined
+const devHtml = dev ? (await import("./web/index.html")).default : undefined
 const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
 let ready = false, stopping = false
 
@@ -80,6 +79,7 @@ const lazyChunks = new Map<string, string>()
 const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/realm-v1.webp", { body: Bun.file(new URL("./web/atlas/realm.webp", import.meta.url)), cache: "public, max-age=31536000, immutable" })
+files.set("/weather-v1.webp", { body: Bun.file(new URL("./web/atlas/weather.webp", import.meta.url)), cache: "public, max-age=31536000, immutable" })
 files.set("/voice-worklet.js", { body: Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), cache: "no-cache" })
 files.set("/sw.js", { body: new Blob([serviceWorkerSource()], { type: "text/javascript;charset=utf-8" }), cache: "no-cache" })
 for (const [p, f] of heifFiles) files.set(p, f)
@@ -104,11 +104,10 @@ const safety = {
 }
 /** Only the page of the owner may show another page in a frame, and only the one of the quota. */
 const ownerRules = `${safety["content-security-policy"]}; frame-src ${quota.quotaPage}`
-function guard(r: Response) {
+const guard = (r: Response) => {
   for (const [name, value] of Object.entries(safety)) if (!r.headers.has(name)) r.headers.set(name, value)
   return r
 }
-
 /** A browser says where a page came from. Ours is the only one that may change anything or listen. */
 function ours(r: Request) {
   const from = r.headers.get("origin")
@@ -126,25 +125,14 @@ const OWNER: Me = { id: "owner", owner: true, session: "" }
 const byName = (ref: unknown) => typeof ref === "string"
   ? get("project", ref) ?? all("project").find(p => p.name === ref && !p.archived) ?? all("project").find(p => p.name === ref)
   : undefined
-function find(ref: string, p?: Project): Quest | undefined {
-  return get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
-}
+const find = (ref: string, p?: Project): Quest | undefined =>
+  get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 const withTasks = (q: Quest) => {
-  const allTasks = all("task")
-  const tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
-  const proj = get("project", q.project)
-  const peers = all("quest").filter(o => o.project === q.project)
-  const title = (n: number) => peers.find(o => o.n === n)?.title
-  const u = usual(peers, allTasks, q.project, { live: !!proj?.live })
-  const est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
-  return {
-    ...forOwnerApi("quest", q),
-    tasks,
-    say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title }),
-    ...(est && { eta: est }),
-  }
+  const allTasks = all("task"), tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+  const proj = get("project", q.project), peers = all("quest").filter(o => o.project === q.project)
+  const u = usual(peers, allTasks, q.project, { live: !!proj?.live }), est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
+  return { ...forOwnerApi("quest", q), tasks, say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => peers.find(o => o.n === n)?.title }), ...(est && { eta: est }) }
 }
-
 /** Whether a document belongs to a workspace. */
 function about(c: Extract<Change, { doc: unknown }>, project: string) {
   if (c.kind === "project") return c.doc.id === project
@@ -153,54 +141,22 @@ function about(c: Extract<Change, { doc: unknown }>, project: string) {
 }
 /** What the CLI and agents look at: the workspaces, their quests and the servers. */
 const stateOf = (p?: Project) => {
-  const projects = p ? [p] : all("project")
-  const projById = new Map(projects.map(x => [x.id, x]))
-  const rawQuests = all("quest").filter(q => !p || q.project === p.id)
-  const allTasks = all("task")
-  const tasksByQuest = new Map<string, Task[]>()
-  for (const t of allTasks) {
-    const list = tasksByQuest.get(t.quest)
-    if (list) list.push(t)
-    else tasksByQuest.set(t.quest, [t])
-  }
-  const titlesByProj = new Map<string, Map<number, string>>()
-  const questsByProj = new Map<string, Quest[]>()
+  const projects = p ? [p] : all("project"), projById = new Map(projects.map(x => [x.id, x]))
+  const rawQuests = all("quest").filter(q => !p || q.project === p.id), allTasks = all("task")
+  const tasksByQuest = new Map<string, Task[]>(), titlesByProj = new Map<string, Map<number, string>>(), questsByProj = new Map<string, Quest[]>()
+  for (const t of allTasks) { const l = tasksByQuest.get(t.quest); if (l) l.push(t); else tasksByQuest.set(t.quest, [t]) }
   for (const q of rawQuests) {
-    let m = titlesByProj.get(q.project)
-    if (!m) { m = new Map(); titlesByProj.set(q.project, m) }
-    m.set(q.n, q.title)
-    let pq = questsByProj.get(q.project)
-    if (!pq) { pq = []; questsByProj.set(q.project, pq) }
-    pq.push(q)
+    let m = titlesByProj.get(q.project); if (!m) titlesByProj.set(q.project, m = new Map()); m.set(q.n, q.title)
+    let pq = questsByProj.get(q.project); if (!pq) questsByProj.set(q.project, pq = []); pq.push(q)
   }
   const usualByProj = new Map<string, Usual>()
-  for (const [pid, pq] of questsByProj) {
-    const proj = projById.get(pid) ?? get("project", pid)
-    usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!proj?.live }))
-  }
+  for (const [pid, pq] of questsByProj) usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!(projById.get(pid) ?? get("project", pid))?.live }))
   const quests = rawQuests.map(q => {
-    const proj = projById.get(q.project) ?? get("project", q.project)
-    const titles = titlesByProj.get(q.project)
-    const qTasks = tasksByQuest.get(q.id) ?? []
+    const proj = projById.get(q.project) ?? get("project", q.project), titles = titlesByProj.get(q.project), qTasks = tasksByQuest.get(q.id) ?? []
     const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })
-    return {
-      ...forOwnerApi("quest", q),
-      say: say(q, qTasks, {
-        ask: proj?.push === "ask",
-        live: !!proj?.live,
-        archived: !!proj?.archived,
-        title: n => titles?.get(n),
-      }),
-      ...(est && { eta: est }),
-    }
+    return { ...forOwnerApi("quest", q), say: say(q, qTasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => titles?.get(n) }), ...(est && { eta: est }) }
   })
-  return {
-    version: liveNow(),
-    projects,
-    quests,
-    servers: all("server").map(s => ({ ...s, working: running(s.id).length })),
-    shops: shopList(),
-  }
+  return { version: liveNow(), projects, quests, servers: all("server").map(s => ({ ...s, working: running(s.id).length })), shops: shopList() }
 }
 /** What of a workspace is there now, as the events name it. */
 const present = (p: Project) => Object.entries(shared.docsFor(OWNER)).flatMap(([kind, docs]) =>
@@ -213,11 +169,7 @@ function events(p?: Project) {
     start(c) {
       // What is gone no longer says where it belonged, so what belongs here is remembered.
       const known = new Set(p ? present(p) : [])
-      const put = (s: string) => {
-        c.enqueue(s)
-        // Somebody who does not read would fill the memory.
-        if ((c.desiredSize ?? 0) < -1_000) { end(); c.close() }
-      }
+      const put = (s: string) => { c.enqueue(s); if ((c.desiredSize ?? 0) < -1_000) { end(); c.close() } }
       const off = listen(change => {
         if (change.kind === "message" && (("doc" in change && change.doc.wake) || ("gone" in change && change.gone.startsWith("wake-")))) return
         if (p && "gone" in change && !known.delete(`${change.kind} ${change.gone}`)) return
@@ -241,6 +193,11 @@ async function body(r: Request): Promise<Record<string, unknown>> {
 }
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 const missing = () => wrong(404, "Nothing here.")
+const notFound = () => new Response("Nothing here.", { status: 404 })
+const slow = () => new Response("Too many tries. Wait a minute.", { status: 429, headers: { "retry-after": "60" } })
+const toPage = (cookie?: string) => new Response(null, { status: 303, headers: { location: "/", ...(cookie && { "set-cookie": cookie }) } })
+const starting = () => new Response("Ichor is starting.", { status: 503 })
+const restarting = () => wrong(503, "Ichor is restarting.")
 
 function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>): OwnerTarget {
   if (order === "answer") {
@@ -282,32 +239,204 @@ function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>
   return { ...(typeof rest.version === "string" && { version: rest.version }) }
 }
 
-async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response> {
-  if (!bearer(r)) return wrong(401, "Send the key of this Ichor as bearer.")
-  if (r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
-  const [, , what = "", ref = ""] = url.pathname.split("/")
-  const asked = url.searchParams.get("project")
-  const p = byName(asked)
-  if (asked && !p) return wrong(404, "There is no such workspace.")
-  if (r.method === "GET") {
-    if (what === "state" && !ref) return Response.json(stateOf(p))
-    if (what === "history" && !ref) {
-      const qs = all("quest"), ts = all("task")
-      if (p) return Response.json({ project: p, history: history(qs, ts, p.id) })
-      return Response.json(all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
-    }
-    if (what === "events" && !ref) { s.timeout(r, 0); return events(p) }
-    if (what === "message") { const m = get("message", ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() }
-    if (what === "quest") { const q = find(ref, p); return q ? Response.json(withTasks(q)) : missing() }
-    if (what === "media") { const m = get("media", ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() }
+// --- HTTP middleware and routes ---
+
+type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
+type Socket = PageSocket | agents.AgentSocketData
+type ParamReq<K extends string = never> = Request & { params?: Record<K, string> }
+type Ctx<K extends string = never> = { r: ParamReq<K>; url: URL; s: Listener<Socket>; peer: string; ip: string; reads: boolean; params: Record<K, string> }
+type Handler<K extends string = never> = (ctx: Ctx<K>) => Response | undefined | Promise<Response | undefined>
+
+function fail(e: unknown): Response {
+  if (e instanceof TooBig || e instanceof LogoTooBig) return wrong(413, e.message)
+  const spoken = voice.failed(e)
+  if (spoken) return spoken
+  // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
+  const isOurs = e instanceof Error && e.constructor === Error
+  if (!isOurs) console.error(e)
+  return wrong(isOurs ? 400 : 500, isOurs ? e.message : "That did not work.")
+}
+const route = <K extends string = never>(fn: Handler<K>) => async (r: ParamReq<K>, s: Listener<Socket>): Promise<Response | undefined> => {
+  try {
+    const reads = r.method === "GET" || r.method === "HEAD"
+    // The session with which Ichor tries its own page can only look, whatever is asked for.
+    if (!reads && session(r)?.trying) return guard(wrong(403, "This session can only look."))
+    const peer = s.requestIP(r)?.address ?? ""
+    const answer = await fn({ r, url: new URL(r.url), s, peer, ip: caller(r, peer), reads, params: (r.params ?? {}) as Record<K, string> })
+    return answer && guard(answer)
+  } catch (e) { return guard(fail(e)) }
+}
+const readRoute = <K extends string = never>(fn: Handler<K>) => ({ GET: route(fn), HEAD: route(fn) })
+const readyOnly = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx => ready ? fn(ctx) : starting()
+const withOrigin = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx => ours(ctx.r) ? fn(ctx) : wrong(403, "Wrong origin.")
+const withOptOrigin = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx => ctx.r.headers.has("origin") && !ours(ctx.r) ? wrong(403, "Wrong origin.") : fn(ctx)
+const withSession = <K extends string = never>(fn: (ctx: Ctx<K>, me: Me) => Response | undefined | Promise<Response | undefined>): Handler<K> => ctx => {
+  const me = session(ctx.r)
+  return me ? fn(ctx, me) : wrong(401, "Sign in first.")
+}
+const withOwner = <K extends string = never>(fn: (ctx: Ctx<K>, me: Me) => Response | undefined | Promise<Response | undefined>): Handler<K> =>
+  withSession((ctx, me) => me.owner ? fn(ctx, me) : wrong(403, "Only the owner can do that."))
+const notStopping = <K extends string = never>(fn: (ctx: Ctx<K>, me: Me) => Response | undefined | Promise<Response | undefined>) =>
+  (ctx: Ctx<K>, me: Me) => stopping ? restarting() : fn(ctx, me)
+const hurried = (what: string, ip: string) => tooMany(`${what} ${ip}`, 20)
+const apiRoute = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>): Handler<K> =>
+  ctx => {
+    if (!ready) return starting()
+    if (!bearer(ctx.r)) return wrong(401, "Send the key of this Ichor as bearer.")
+    if (ctx.r.headers.has("origin") && !ours(ctx.r)) return wrong(403, "Wrong origin.")
+    const asked = ctx.url.searchParams.get("project"), p = byName(asked)
+    return asked && !p ? wrong(404, "There is no such workspace.") : fn(ctx, p)
   }
-  if (r.method === "POST") {
-    if (stopping) return wrong(503, "Ichor is restarting.")
-    if (what === "say" && !ref) {
-      const x = await body(r)
-      const to = byName(x.project) ?? no("There is no such workspace.")
-      const mid = opt(x.id, msgId)
-      const existing = mid ? get("message", mid) : undefined
+const apiPost = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>) =>
+  ({ POST: route(apiRoute<K>((ctx, p) => stopping ? restarting() : fn(ctx, p))) })
+
+/** The app, the same at every address of a page. In development Bun makes it. */
+function page(r: Request): Response | Promise<Response> {
+  const app = files.get("/")
+  if (!app) return fetch(new URL("/", server.url))
+  return new Response(app.body, { headers: { "content-type": app.body.type, "cache-control": app.cache, vary: "accept", ...(session(r)?.owner && { "content-security-policy": ownerRules }) } })
+}
+function staticOrPage(ctx: Ctx): Response | Promise<Response> {
+  const path = ctx.url.pathname
+  // Every place in Ichor has an address of its own, and the app itself finds what is there.
+  if (ctx.reads && (path === "/" || (isPage(path) && ctx.r.headers.get("accept")?.includes("text/html")))) return page(ctx.r)
+  const file = ctx.reads ? files.get(path) : undefined
+  if (file) {
+    const retry = ctx.url.searchParams.get("retry")
+    const lazyJs = retry && /^\d{1,6}$/.test(retry) ? lazyChunks.get(path) : undefined
+    if (lazyJs !== undefined) {
+      // Propagate ?retry=N to lazy sub-chunks only (never the entry chunk) so browsers bypass stuck or poisoned module-map entries.
+      const patched = lazyJs.replace(/((?:from|import)\s*["'])(\/chunk-[\w-]+\.js)(["'])/g, (m, pre, target, post) =>
+        lazyChunks.has(target) ? `${pre}${target}?retry=${retry}${post}` : m)
+      return new Response(patched, { headers: { "content-type": file.type ?? "text/javascript;charset=utf-8", "cache-control": "no-store" } })
+    }
+    return new Response(file.body, { headers: { "content-type": file.type ?? file.body.type, "cache-control": file.cache } })
+  }
+  return (ctx.reads && servePdfjs(path)) || (ready ? notFound() : starting())
+}
+
+const server = Bun.serve<Socket>({
+  hostname: process.env.ICHOR_HOST ?? "127.0.0.1",
+  port: Number(process.env.ICHOR_PORT ?? 4100),
+  development: dev ? { hmr: true, console: true } : false,
+  // The largest is a push of a rented machine. Uploads and orders have their own, smaller limits.
+  maxRequestBodySize: Math.max(MOST + 1024 * 1024, RELAY_MOST),
+  routes: {
+    // In development Bun serves the page itself, with hot reload.
+    ...(devHtml && { "/": devHtml }),
+    "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
+    "/share": { POST: route(() => new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })) },
+    "/live": route(readyOnly(({ r, url, s }) => {
+      const me = session(r)
+      if (!me) return new Response("Sign in first.", { status: 401 })
+      if (!me.owner && !access.godsOf(me).length) return new Response("You belong to no God of this Ichor.", { status: 403 })
+      if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
+      if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
+      return s.upgrade(r, { data: { kind: "page", me, since: url.searchParams.get("since")?.slice(0, 80) } }) ? undefined : new Response("This is for the page.", { status: 400 })
+    })),
+    "/auth/login": readRoute(readyOnly(({ url, ip }) => hurried("login", ip) ? slow() : login(wayBack(url.searchParams.get("to"))))),
+    "/auth/callback": readRoute(readyOnly(({ r, s, ip }) => hurried("callback", ip) ? slow() : (s.timeout(r, 30), callback(r, access)))),
+    "/auth/logout": { POST: route(readyOnly(withOrigin(({ r }) => {
+      const out = logout(r)
+      if (out.me) { push.forgetSession(out.me.session); for (const socket of shared.sockets()) if (socket.me.id === out.me.id) socket.close() }
+      return toPage(out.cookie)
+    }))) },
+    "/open/:key": readRoute(readyOnly<"key">(({ params, ip }) => {
+      if (hurried("open", ip)) return slow()
+      const cookie = openKey(params.key)
+      return cookie ? toPage(cookie) : new Response("This link is not valid.", { status: 403 })
+    })),
+    // Links that let in whoever had them are gone. People come in by their address.
+    "/join/:code": readRoute(readyOnly(({ ip }) => hurried("join", ip) ? slow() : sorry(404, "Invitation links are not used any more. Ask the owner to add your email address."))),
+    "/push/:rest": route(readyOnly<"rest">(({ r, params }) => push.route(r, params.rest, ours(r), stopping))),
+    "/add/:rest": route(readyOnly<"rest">(({ r, s, params }) => (s.timeout(r, 90), add.route(r, params.rest, ours(r), stopping, setProject)))),
+    "/github/:rest": route(readyOnly<"rest">(({ r, url, s, ip, params }) => (s.timeout(r, 60), githubApp.route(r, url, params.rest, ours(r), stopping, ip)))),
+    "/about": route(readyOnly(({ r }) => aboutIchor(r, "") ?? notFound())),
+    "/about/:rest": route(readyOnly<"rest">(({ r, params }) => aboutIchor(r, params.rest) ?? notFound())),
+    "/quota": route(ctx => ctx.reads && ctx.r.headers.get("accept")?.includes("text/html") ? page(ctx.r) : ready ? quota.route(ctx.r, "", ours(ctx.r), stopping, origin || ctx.url.origin) : starting()),
+    "/quota/:rest": route(readyOnly<"rest">(({ r, url, params }) => quota.route(r, params.rest, ours(r), stopping, origin || url.origin))),
+    "/voice": route(readyOnly(async ({ r, url, s }) => await voice.route(r, url, ours(r), sec => s.timeout(r, sec)) ?? missing())),
+    "/voice/:rest": route(readyOnly(async ({ r, url, s }) => await voice.route(r, url, ours(r), sec => s.timeout(r, sec)) ?? missing())),
+    "/media": { POST: route(readyOnly(withOrigin(withSession(notStopping(async ({ r, url, s }, me) => {
+      if (tooMany(`media ${me.id}`, me.owner ? 120 : 10)) return wrong(429, "That was too much at once. Wait a moment.")
+      const q = url.searchParams, project = q.get("project") ?? undefined
+      if (project !== undefined ? !access.belongs(me, project) : !me.owner) return wrong(403, access.NOT_HERE)
+      // A large file over a phone connection takes a while.
+      s.timeout(r, 255)
+      const voiceMode = q.get("voice")
+      const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
+      return Response.json(!speech() || !file.type.startsWith("audio/") ? file : await voice.recorded(file, me, project, voiceMode))
+    }))))) },
+    "/media/up": route(readyOnly(ctx => {
+      if (!ctx.reads ? !ours(ctx.r) : ctx.r.headers.has("origin") && !ours(ctx.r)) return wrong(403, "Wrong origin.")
+      const me = session(ctx.r)
+      return me ? parts(ctx.r, me, { stopping, timeout: sec => ctx.s.timeout(ctx.r, sec) }) : wrong(401, "Sign in first.")
+    })),
+    "/media/:id": readRoute(readyOnly(withSession<"id">(async ({ r, url, params }, me) => {
+      const m = shared.mayRead(me, params.id)
+      // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.
+      if (m && !me.owner && !get("user", m.by) && !m.type.startsWith("image/")) {
+        const file = m.type === "text/plain" ? await read(m.id) : undefined
+        if (!file) return missing()
+        return new Response(inside(me, new TextDecoder().decode(file.bytes)), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", ...(url.searchParams.get("download") === "1" && { "content-disposition": "attachment" }) } })
+      }
+      return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing()
+    }))),
+    "/media/:id/words": { POST: route(readyOnly<"id">(({ r, url, s, params }) => voice.mediaWordsPiece(r, url, params.id, ours(r), sec => s.timeout(r, sec)))) },
+    "/media/:id/film": { POST: route(readyOnly(withOrigin(withSession(notStopping<"id">(({ r, s, params }, me) => {
+      if (tooMany(`film ${me.id}`, me.owner ? 600 : 60)) return wrong(429, "That was too much at once. Wait a moment.")
+      s.timeout(r, 255)
+      const rawTimeout = Number(process.env.ICHOR_SPEECH_TIMEOUT_MS)
+      return handleFilm(r, me, params.id, { transcribeTimeoutMs: Number.isFinite(rawTimeout) && rawTimeout >= 500 ? rawTimeout : 25_000 })
+    }))))) },
+    "/media/:id/view": readRoute(readyOnly(withSession<"id">(async ({ r, s, params }, me) => {
+      if (tooMany(`view ${me.id}`, me.owner ? 120 : 30)) return wrong(429, "That was too much at once. Wait a moment.")
+      const m = shared.mayRead(me, params.id)
+      if (!m) return missing()
+      s.timeout(r, 30)
+      const seenFile = await viewMedia(m)
+      return Response.json(me.owner || get("user", m.by) ? seenFile : inside(me, seenFile), { headers: { "cache-control": "no-store" } })
+    }))),
+    "/logo/:project": { POST: route(readyOnly(withOrigin(withSession<"project">(async ({ r, params }, me) => {
+      if (!me.owner && !seen(me).gods.has(params.project)) return isMember(me) ? wrong(404, "There is no such workspace.") : wrong(403, "Only the owner can do that.")
+      if (stopping) return restarting()
+      if (tooMany(`logo ${me.id}`, me.owner ? 60 : 10)) return wrong(429, "That was too much at once. Wait a moment.")
+      if (!get("project", params.project)) return wrong(404, "There is no such workspace.")
+      return Response.json(await uploadOwn(r, params.project))
+    })))) },
+    "/logo/:project/:id": readRoute(readyOnly(withSession<"project" | "id">(({ params, r }, me) => {
+      const f = shared.maySeeLogo(me, params.project, params.id)
+      return f ? serveLogo(f, r.method === "HEAD") : missing()
+    }))),
+    "/models": readRoute(readyOnly(withOptOrigin(withSession((_, me) => {
+      const models = modelsFor(me)
+      return models ? Response.json(models) : wrong(403, "Only the owner can do that.")
+    })))),
+    "/models/refresh": { POST: route(readyOnly(withOrigin(withOwner(notStopping(async ({ r, s }, me) => {
+      if (tooMany(`models ${me.id}`, 30)) return wrong(429, "That was too much at once. Wait a moment.")
+      // Reading models from all servers can take longer than Bun's 10 s default idle limit.
+      s.timeout(r, 120)
+      await refreshModels()
+      return Response.json(modelsFor(me))
+    }))))) },
+    "/report": { POST: route(readyOnly(({ r }) => readReport(r, ours(r)))) },
+    // Rented machines, with tokens of their own and no session.
+    "/relay": route(readyOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
+    "/relay/*": route(readyOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
+    "/agent/*": route(readyOnly(({ r, url, peer, ip, s }) => agents.route(r, url, peer, ip, data => s.upgrade(r, { data }), stopping))),
+    "/agents": { GET: route(readyOnly(withSession(({ r, url }, me) => agentsRoute(r, url, me)))) },
+    "/agents/*": { GET: route(readyOnly(withSession(({ r, url }, me) => agentsRoute(r, url, me)))) },
+    "/changes": route(readyOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
+    "/changes/*": route(readyOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
+    "/api/state": { GET: route(apiRoute((_, p) => Response.json(stateOf(p)))) },
+    "/api/history": { GET: route(apiRoute((_, p) => {
+      const qs = all("quest"), ts = all("task")
+      return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
+    })) },
+    "/api/events": { GET: route(apiRoute(({ r, s }, p) => (s.timeout(r, 0), events(p)))) },
+    "/api/say": apiPost(async ({ r }) => {
+      const x = await body(r), to = byName(x.project) ?? no("There is no such workspace.")
+      const mid = opt(x.id, msgId), existing = mid ? get("message", mid) : undefined
       if (existing) return Response.json(forOwnerApi("message", existing))
       const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
       const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
@@ -319,256 +448,39 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
         { project: to.id, text: words, ...(re?.message && { replyTo: re.message }) },
         () => wish(to, { id: mid, text: words, by: "owner", re, cites }),
       )))
-    }
-    if (what === "quest") {
-      const q = find(ref, p)
-      if (!q) return missing()
-      const x = await body(r)
-      if (x.what === "answer") {
-        const qId = id(x.question)
-        const ansText = text(x.text, 20_000)
-        const res = runWithOwnerApi(
-          r,
-          "answer",
-          { project: q.project, quest: q.id, question: qId, text: ansText },
-          () => answerQuestion(q.id, qId, ansText, "owner"),
-        )
-        if (!res.ok) no(res.why ?? "That could not be answered.")
-        return Response.json(withTasks(get("quest", q.id)!))
-      }
-      // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
-      if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
-      const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
-      const out = withTasks(get("quest", q.id)!)
-      return Response.json(res?.note ? { ...out, note: res.note } : out)
-    }
-  }
-  return missing()
-}
-
-// --- HTTP ---
-
-type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
-type Socket = PageSocket | agents.AgentSocketData
-
-/** The app, the same at every address of a page. In development Bun makes it. */
-function page(r: Request): Response | Promise<Response> {
-  const app = files.get("/")
-  if (!app) return fetch(new URL("/", server.url))
-  return new Response(app.body, { headers: { "content-type": app.body.type, "cache-control": app.cache, vary: "accept", ...(session(r)?.owner && { "content-security-policy": ownerRules }) } })
-}
-
-async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
-  const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
-  // The session with which Ichor tries its own page can only look, whatever is asked for.
-  if (!reads && session(r)?.trying) return wrong(403, "This session can only look.")
-  const [, first = "", rest = "", more, extra] = path.split("/")
-  if (path === "/health") return ready && !stopping ? Response.json({ version: liveNow(), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
-  const file = reads ? files.get(path) : undefined
-  // Every place in Ichor has an address of its own, and the app itself finds what is there.
-  if (reads && (path === "/" || isPage(path) && r.headers.get("accept")?.includes("text/html"))) return page(r)
-  if (file) {
-    const retry = url.searchParams.get("retry")
-    const lazyJs = retry && /^\d{1,6}$/.test(retry) ? lazyChunks.get(path) : undefined
-    if (lazyJs !== undefined) {
-      // Propagate ?retry=N to lazy sub-chunks only (never the entry chunk) so browsers bypass stuck or poisoned module-map entries.
-      const patched = lazyJs.replace(/((?:from|import)\s*["'])(\/chunk-[\w-]+\.js)(["'])/g, (m, pre, target, post) =>
-        lazyChunks.has(target) ? `${pre}${target}?retry=${retry}${post}` : m)
-      return new Response(patched, { headers: { "content-type": file.type ?? "text/javascript;charset=utf-8", "cache-control": "no-store" } })
-    }
-    return new Response(file.body, { headers: { "content-type": file.type ?? file.body.type, "cache-control": file.cache } })
-  }
-  const pdf = reads ? servePdfjs(path) : undefined
-  if (pdf) return pdf
-  if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })
-  if (!ready) return new Response("Ichor is starting.", { status: 503 })
-  const peer = s.requestIP(r)?.address ?? ""
-  const ip = caller(r, peer)
-  // Rented machines, with tokens of their own and no session.
-  if (first === "relay") {
-    if (stopping) return new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } })
-    return relay(r, url, ip, () => s.timeout(r, 0))
-  }
-  if (first === "agent") return agents.route(r, url, peer, ip, data => s.upgrade(r, { data }), stopping)
-  if (first === "api") return api(r, url, s)
-
-  const hurried = (what: string) => tooMany(`${what} ${ip}`, 20)
-  const slow = () => new Response("Too many tries. Wait a minute.", { status: 429, headers: { "retry-after": "60" } })
-  const toPage = (cookie?: string) => new Response(null, { status: 303, headers: { location: "/", ...(cookie && { "set-cookie": cookie }) } })
-
-  if (path === "/live") {
-    const me = session(r)
-    if (!me) return new Response("Sign in first.", { status: 401 })
-    if (!me.owner && !access.godsOf(me).length) return new Response("You belong to no God of this Ichor.", { status: 403 })
-    if (r.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("This is for the page.", { status: 400 })
-    if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
-    return s.upgrade(r, { data: { kind: "page", me, since: url.searchParams.get("since")?.slice(0, 80) } }) ? undefined : new Response("This is for the page.", { status: 400 })
-  }
-  if (path === "/auth/logout" && r.method === "POST") {
-    if (!ours(r)) return new Response("Wrong origin.", { status: 403 })
-    const out = logout(r)
-    if (out.me) {
-      push.forgetSession(out.me.session)
-      for (const socket of shared.sockets()) if (socket.me.id === out.me.id) socket.close()
-    }
-    return toPage(out.cookie)
-  }
-  if (path === "/auth/login" && reads) return hurried("login") ? slow() : login(wayBack(url.searchParams.get("to")))
-  if (path === "/auth/callback" && reads) {
-    if (hurried("callback")) return slow()
-    s.timeout(r, 30)
-    return callback(r, access)
-  }
-  if (first === "open" && rest && more === undefined && reads) {
-    if (hurried("open")) return slow()
-    const cookie = openKey(rest)
-    return cookie ? toPage(cookie) : new Response("This link is not valid.", { status: 403 })
-  }
-  // Links that let in whoever had them are gone. People come in by their address.
-  if (first === "join" && rest && more === undefined && reads) return hurried("join") ? slow() : sorry(404, "Invitation links are not used any more. Ask the owner to add your email address.")
-  if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
-  if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
-  if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
-  if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
-  if (first === "quota" && more === undefined) return await quota.route(r, rest, ours(r), stopping, origin || url.origin)
-  if (first === "voice" && more === undefined) return await voice.route(r, url, ours(r), seconds => s.timeout(r, seconds)) ?? missing()
-  if (path === "/media" && r.method === "POST") {
-    if (!ours(r)) return wrong(403, "Wrong origin.")
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    if (stopping) return wrong(503, "Ichor is restarting.")
-    if (tooMany(`media ${me.id}`, me.owner ? 120 : 10)) return wrong(429, "That was too much at once. Wait a moment.")
-    const q = url.searchParams, project = q.get("project") ?? undefined
-    if (project !== undefined ? !access.belongs(me, project) : !me.owner) return wrong(403, access.NOT_HERE)
-    // A large file over a phone connection takes a while.
-    s.timeout(r, 255)
-    const audioMeta = parseAudioQuery(q)
-    const voiceMode = q.get("voice")
-    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...audioMeta, voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
-    if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
-    return Response.json(await voice.recorded(file, me, project, voiceMode))
-  }
-  if (first === "media" && rest && more === "words" && extra === undefined && r.method === "POST") {
-    return voice.mediaWordsPiece(r, url, rest, ours(r), seconds => s.timeout(r, seconds))
-  }
-  if (first === "media" && rest === "up" && extra === undefined) {
-    if (r.method !== "GET" && r.method !== "HEAD" ? !ours(r) : r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    return parts(r, me, { stopping, timeout: sec => s.timeout(r, sec) })
-  }
-  if (first === "media" && rest && more === "film" && extra === undefined && r.method === "POST") {
-    if (!ours(r)) return wrong(403, "Wrong origin.")
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    if (stopping) return wrong(503, "Ichor is restarting.")
-    if (tooMany(`film ${me.id}`, me.owner ? 600 : 60)) return wrong(429, "That was too much at once. Wait a moment.")
-    s.timeout(r, 255)
-    const rawTimeout = Number(process.env.ICHOR_SPEECH_TIMEOUT_MS)
-    const transcribeTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 500 ? rawTimeout : 25_000
-    return handleFilm(r, me, rest, { transcribeTimeoutMs })
-  }
-  if (first === "media" && rest && more === undefined && reads) {
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    const m = shared.mayRead(me, rest)
-    // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.
-    if (m && !me.owner && !get("user", m.by) && !m.type.startsWith("image/")) {
-      const file = m.type === "text/plain" ? await read(m.id) : undefined
-      if (!file) return missing()
-      return new Response(inside(me, new TextDecoder().decode(file.bytes)), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", ...(url.searchParams.get("download") === "1" && { "content-disposition": "attachment" }) } })
-    }
-    return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing()
-  }
-  if (first === "media" && rest && more === "view" && extra === undefined && reads) {
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    if (tooMany(`view ${me.id}`, me.owner ? 120 : 30)) return wrong(429, "That was too much at once. Wait a moment.")
-    const m = shared.mayRead(me, rest)
-    if (!m) return missing()
-    s.timeout(r, 30)
-    const seenFile = await viewMedia(m)
-    return Response.json(me.owner || get("user", m.by) ? seenFile : inside(me, seenFile), { headers: { "cache-control": "no-store" } })
-  }
-  if (first === "logo" && rest && more === undefined && r.method === "POST") {
-    if (!ours(r)) return wrong(403, "Wrong origin.")
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    if (!me.owner && !seen(me).gods.has(rest)) return isMember(me) ? wrong(404, "There is no such workspace.") : wrong(403, "Only the owner can do that.")
-    if (stopping) return wrong(503, "Ichor is restarting.")
-    if (tooMany(`logo ${me.id}`, me.owner ? 60 : 10)) return wrong(429, "That was too much at once. Wait a moment.")
-    if (!get("project", rest)) return wrong(404, "There is no such workspace.")
-    return Response.json(await uploadOwn(r, rest))
-  }
-  if (first === "logo" && rest && more && extra === undefined && reads) {
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    const f = shared.maySeeLogo(me, rest, more)
-    return f ? serveLogo(f, r.method === "HEAD") : missing()
-  }
-  if (path === "/models" && reads) {
-    if (r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    const models = modelsFor(me)
-    return models ? Response.json(models) : wrong(403, "Only the owner can do that.")
-  }
-  if (path === "/models/refresh" && r.method === "POST") {
-    if (!ours(r)) return wrong(403, "Wrong origin.")
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    if (!me.owner) return wrong(403, "Only the owner can do that.")
-    if (stopping) return wrong(503, "Ichor is restarting.")
-    if (tooMany(`models ${me.id}`, 30)) return wrong(429, "That was too much at once. Wait a moment.")
-    // Reading models from all servers can take longer than Bun's 10 s default idle limit.
-    s.timeout(r, 120)
-    await refreshModels()
-    return Response.json(modelsFor(me))
-  }
-  if (first === "agents") {
-    if (r.method !== "GET") return missing()
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    return agentsRoute(r, url, me)
-  }
-  if (path === "/report" && r.method === "POST") return readReport(r, ours(r))
-  if (first === "changes") {
-    const me = session(r)
-    if (!me) return wrong(401, "Sign in first.")
-    return changesRoute(r, url, me)
-  }
-  if (first === "looks" && extra === undefined && reads) {
-    const me = session(r)
-    if (!me) return toPage()
-    if (!me.owner) return wrong(403, "Only the owner can do that.")
-    const { looksRoute } = await import("./looks/serve.ts")
-    return await looksRoute(path) ?? missing()
-  }
-  return new Response("Nothing here.", { status: 404 })
-}
-
-const server = Bun.serve<Socket>({
-  hostname: process.env.ICHOR_HOST ?? "127.0.0.1",
-  port: Number(process.env.ICHOR_PORT ?? 4100),
-  development: dev ? { hmr: true, console: true } : false,
-  // The largest is a push of a rented machine. Uploads and orders have their own, smaller limits.
-  maxRequestBodySize: Math.max(MOST + 1024 * 1024, RELAY_MOST),
-  // In development Bun serves the page itself, with hot reload.
-  routes: devHtml ? { "/": devHtml } : {},
-  async fetch(r, s) {
-    try {
-      const answer = await handle(r, s)
-      return answer && guard(answer)
-    } catch (e) {
-      if (e instanceof TooBig || e instanceof LogoTooBig) return guard(wrong(413, e.message))
-      const spoken = voice.failed(e)
-      if (spoken) return guard(spoken)
-      // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
-      const ours = e instanceof Error && e.constructor === Error
-      if (!ours) console.error(e)
-      return guard(wrong(ours ? 400 : 500, ours ? e.message : "That did not work."))
-    }
+    }),
+    "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
+    "/api/media/:ref": { GET: route(apiRoute<"ref">(({ r, url, params }) => { const m = get("media", params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
+    "/api/quest/:ref": {
+      GET: route(apiRoute<"ref">(({ params }, p) => { const q = find(params.ref, p); return q ? Response.json(withTasks(q)) : missing() })),
+      POST: route(apiRoute<"ref">(async ({ r, params }, p) => {
+        if (stopping) return restarting()
+        const q = find(params.ref, p)
+        if (!q) return missing()
+        const x = await body(r)
+        if (x.what === "answer") {
+          const qId = id(x.question)
+          const ansText = text(x.text, 20_000)
+          const res = runWithOwnerApi(
+            r,
+            "answer",
+            { project: q.project, quest: q.id, question: qId, text: ansText },
+            () => answerQuestion(q.id, qId, ansText, "owner"),
+          )
+          if (!res.ok) no(res.why ?? "That could not be answered.")
+          return Response.json(withTasks(get("quest", q.id)!))
+        }
+        // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
+        if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
+        const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+        const out = withTasks(get("quest", q.id)!)
+        return Response.json(res?.note ? { ...out, note: res.note } : out)
+      })),
+    },
+    "/api": route(apiRoute(() => missing())),
+    "/api/*": route(apiRoute(() => missing())),
   },
+  fetch: route(staticOrPage),
   websocket: {
     maxPayloadLength: 256 * 1024,
     // A page that takes nothing any more is closed, and gets what it missed when it comes back.
@@ -589,9 +501,7 @@ const server = Bun.serve<Socket>({
       const skillsWaiting = me.owner ? skills.waiting() : undefined
       ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), ...(skillsWaiting !== undefined && { skillsWaiting }), speech: speech() }), true)
       joined.greet()
-      const deaf = hearGods(me, send)
-      const blind = hearQuota(me, send)
-      const own = hearOwn(me, send)
+      const deaf = hearGods(me, send), blind = hearQuota(me, send), own = hearOwn(me, send)
       ws.data.off = () => { deaf(); blind(); own(); joined.off() }
     },
     async message(ws, data) {
@@ -620,10 +530,7 @@ const server = Bun.serve<Socket>({
         const answer = me.owner && !me.trying && ownerActions.has(order as OwnerActionKind)
           ? await runWithOwnerSocket(me, order as OwnerActionKind, ownerSocketTarget(order as OwnerActionKind, rest), runOrder)
           : await runOrder()
-        if (answer) {
-          const payload = JSON.stringify(answer)
-          ws.send(payload, payload.length > 300)
-        }
+        if (answer) { const payload = JSON.stringify(answer); ws.send(payload, payload.length > 300) }
         if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
         const retry = e instanceof Retry
@@ -649,8 +556,7 @@ setInterval(() => { for (const socket of shared.sockets()) if (!live(socket.me.s
 let told = JSON.stringify(state)
 let toldHome = JSON.stringify(homeFolder.status())
 function broadcastHome() {
-  const status = homeFolder.status()
-  const nowHome = JSON.stringify(status)
+  const status = homeFolder.status(), nowHome = JSON.stringify(status)
   if (nowHome !== toldHome) {
     toldHome = nowHome
     const msg = JSON.stringify({ home: status })
@@ -659,9 +565,7 @@ function broadcastHome() {
 }
 homeFolder.listenHome(broadcastHome)
 
-let skillsRev = 0
-let skillsLastSent = 0
-let skillsTimer: ReturnType<typeof setTimeout> | undefined
+let skillsRev = 0, skillsLastSent = 0, skillsTimer: ReturnType<typeof setTimeout> | undefined
 function sendSkillsRev() {
   skillsTimer = undefined
   if (stopping) return
@@ -674,10 +578,7 @@ function broadcastSkills() {
   if (stopping || skillsTimer) return
   const wait = 1_000 - (Date.now() - skillsLastSent)
   if (wait <= 0) sendSkillsRev()
-  else {
-    skillsTimer = setTimeout(sendSkillsRev, wait)
-    skillsTimer.unref?.()
-  }
+  else { skillsTimer = setTimeout(sendSkillsRev, wait); skillsTimer.unref?.() }
 }
 skills.listenSkills(broadcastSkills)
 setInterval(() => {

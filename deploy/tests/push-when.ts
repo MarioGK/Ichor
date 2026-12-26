@@ -22,9 +22,14 @@ try {
   process.env.ICHOR_ORIGIN = "https://ichor.example.test"
 
   const auth = await import("../../src/auth.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
   const store = await import("../../src/store.ts")
   const push = await import("../../src/push.ts")
   const webpush = await import("../../src/webpush.ts")
+  const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
+  const pushDevices = privateTable<{ id: string; user: string; session: string; endpoint: string; p256dh: string; auth: string; tz: string; prefs: string; at: number; v: number }>("push_devices")
+  const pushQueue = privateTable<{ device: string; tag: string; payload: string; kind: string; due: number; tries: number }>("push_queue")
+  const pushSeen = privateTable<{ key: string; at: number }>("push_seen")
 
   async function makeKeys() {
     const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
@@ -43,7 +48,7 @@ try {
   const mkSession = (user: string, email: string, via: string) => {
     const token = `tok-${user}-${Math.random()}`
     const hash = auth.sha(token)
-    auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, user, email, via, Date.now() + 86_400_000])
+    sessions.set(hash, { hash, user, email, via, until: Date.now() + 86_400_000 })
     return { me: auth.live(hash)!, cookie: `__Host-ichor=${token}` }
   }
 
@@ -217,22 +222,26 @@ try {
   const epOldV1 = "https://fcm.googleapis.com/fcm/send/old-v1-owner"
   const epOldGuest = "https://fcm.googleapis.com/fcm/send/old-v1-guest"
   const qPreExisting = store.save("quest", { id: "q-pre", n: 1, project: p1.id, title: "Pre-existing plan", goal: "g", state: "asking", round: 1, at: clock - 10_000 })
-  auth.db.run(
-    "INSERT INTO push_devices (id, user, session, endpoint, p256dh, auth, tz, prefs, at, v) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-    [auth.sha(epOldV1), sOwner1.me.id, sOwner1.me.session, epOldV1, keys.p256dh, keys.auth, "UTC", JSON.stringify({ waits: true, stuck: true, delivered: true, asks: true, called: true, quiet: false, from: "23:15", to: "06:45" }), clock - 100_000],
-  )
-  auth.db.run(
-    "INSERT INTO push_devices (id, user, session, endpoint, p256dh, auth, tz, prefs, at, v) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-    [auth.sha(epOldGuest), sGuest.me.id, sGuest.me.session, epOldGuest, keys.p256dh, keys.auth, "UTC", JSON.stringify({ waits: false, stuck: true, delivered: true, asks: true, called: true, quiet: true, from: "21:00", to: "08:00" }), clock - 100_000],
-  )
-  auth.db.run("INSERT INTO push_queue VALUES (?, 'quest-q-pre', '{}', 'waits', ?, 0)", [auth.sha(epOldV1), clock])
+  pushDevices.set(auth.sha(epOldV1), {
+    id: auth.sha(epOldV1), user: sOwner1.me.id, session: sOwner1.me.session, endpoint: epOldV1,
+    p256dh: keys.p256dh, auth: keys.auth, tz: "UTC",
+    prefs: JSON.stringify({ waits: true, stuck: true, delivered: true, asks: true, called: true, quiet: false, from: "23:15", to: "06:45" }),
+    at: clock - 100_000, v: 1,
+  })
+  pushDevices.set(auth.sha(epOldGuest), {
+    id: auth.sha(epOldGuest), user: sGuest.me.id, session: sGuest.me.session, endpoint: epOldGuest,
+    p256dh: keys.p256dh, auth: keys.auth, tz: "UTC",
+    prefs: JSON.stringify({ waits: false, stuck: true, delivered: true, asks: true, called: true, quiet: true, from: "21:00", to: "08:00" }),
+    at: clock - 100_000, v: 1,
+  })
+  pushQueue.set(`${auth.sha(epOldV1)}\0quest-q-pre`, { device: auth.sha(epOldV1), tag: "quest-q-pre", payload: "{}", kind: "waits", due: clock, tries: 0 })
 
   // Start push -> migrates old v1 devices!
   await push.start(false, () => clock)
 
   // Verify Scenario 11: the change of old devices
   {
-    const migratedOwner = JSON.parse(auth.db.query<{ prefs: string }, [string]>("SELECT prefs FROM push_devices WHERE id = ?").get(auth.sha(epOldV1))!.prefs)
+    const migratedOwner = JSON.parse(pushDevices.get(auth.sha(epOldV1))!.prefs)
     eq(migratedOwner.v, 3, "Old owner row migrated to v:3")
     eq(migratedOwner.needs, true, "Migrated owner needs=true")
     eq(migratedOwner.live, false, "Migrated owner live=false (delivered turned off)")
@@ -240,9 +249,9 @@ try {
     eq(migratedOwner.quiet, true, "Migrated owner quiet=true")
     eq(migratedOwner.from, "23:15", "Migrated owner preserved from")
     eq(migratedOwner.to, "06:45", "Migrated owner preserved to")
-    need(!auth.db.query("SELECT 1 FROM push_queue WHERE device = ?").get(auth.sha(epOldV1)), "Legacy v1 queue row cleared on migration")
+    need(!pushQueue.all().some(r => r.device === auth.sha(epOldV1)), "Legacy v1 queue row cleared on migration")
 
-    const migratedGuest = JSON.parse(auth.db.query<{ prefs: string }, [string]>("SELECT prefs FROM push_devices WHERE id = ?").get(auth.sha(epOldGuest))!.prefs)
+    const migratedGuest = JSON.parse(pushDevices.get(auth.sha(epOldGuest))!.prefs)
     eq(migratedGuest.v, 3, "Old member row migrated to v:3")
     eq(migratedGuest.needs, true, "A member hears what waits for them")
     eq(migratedGuest.live, true, "A member hears when their own wish is live")
@@ -672,8 +681,8 @@ try {
     need(!!openNeed, "Expected at least one open need (q-no-go)")
     const now30 = clock + 31 * 86_400_000
     await push.flushOnce(now30, recordSend)
-    need(!auth.db.query("SELECT 1 FROM push_seen WHERE key = ?").get(`q-fast:plan::${Date.UTC(2026, 5, 10, 12, 0, 0)}`), "Old settled push_seen row was not cleared after 30 days")
-    need(!!auth.db.query("SELECT 1 FROM push_seen WHERE key = ?").get(openNeed.key), "Still-open need must NOT be cleared from push_seen after 30 days")
+    need(!pushSeen.get(`q-fast:plan::${Date.UTC(2026, 5, 10, 12, 0, 0)}`), "Old settled push_seen row was not cleared after 30 days")
+    need(!!pushSeen.get(openNeed.key), "Still-open need must NOT be cleared from push_seen after 30 days")
   }
 
   // Scenario 15: ICHOR_PUSH_WAIT_MS only works with ICHOR_EMPTY and never changes normal WAIT_MS

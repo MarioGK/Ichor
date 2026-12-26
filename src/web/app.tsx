@@ -1,5 +1,5 @@
 /** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
@@ -17,16 +17,16 @@ import { Menu, PhoneBar } from "./game/menu.tsx"
 import { usePageGlide } from "./game/pages.ts"
 import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
-import { useAllTasks, useLeader, useLive, useTasks, type State } from "./live.ts"
+import { liveSnapshot, useAllTasks, useLeader, useLiveSlice, useLiveStore, useProject, useTasks, type State } from "./live.ts"
 import { scheduleMediaPrefetch } from "./media-chunks.ts"
-import { useNotify, useOpenNeeds } from "./notify.tsx"
+import { liveNeeds, useNotify } from "./notify.tsx"
 import { shownProject } from "./order.ts"
 import { Pictures } from "./picture-host.tsx"
 import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } from "./places.ts"
 import { oldLink, resolveNoteRoute, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
 import { device, godAt } from "./device.ts"
-import { where } from "./where.ts"
+import { IchorRouter, where } from "./where.ts"
 import "./worker.ts"
 
 // Remember where the person came from before opening a quest page, per workspace.
@@ -50,7 +50,7 @@ const SchedulesPage = later(async () => (await import("./schedules.tsx")).Schedu
 const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
 
-function labelForBack(to: string, live: State): string {
+function labelForBack(to: string, quests: readonly Quest[]): string {
   const clean = to.startsWith("#") ? to.slice(1) : to
   if (!clean) return "Back"
   const p = parsePlace(clean)
@@ -61,7 +61,7 @@ function labelForBack(to: string, live: State): string {
   if (p?.kind === "god") return "Back to the God's turn"
   const segs = clean.split("/")
   if (segs[0] === "w" && segs[2] === "quest" && segs[3]) {
-    const q = live.quest.find(x => x.id === segs[3])
+    const q = quests.find(x => x.id === segs[3])
     return q?.n !== undefined ? `Back to Quest ${q.n}` : "Back to the quest"
   }
   if (segs[2] === "board") return "Back to the quest board"
@@ -77,8 +77,7 @@ function labelForBack(to: string, live: State): string {
 const WaitingVoice = quiet(async () => (await import("./dictation.tsx")).WaitingVoiceBanner)
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
-function chosen(live: State, route: Route) {
-  const guest = live.me?.role === "guest"
+function chosen(projects: readonly Project[], guest: boolean, route: Route) {
   const explicit = route.at === "w"
   let at = route.at, id = route.id
   if (!explicit) {
@@ -86,14 +85,14 @@ function chosen(live: State, route: Route) {
     try { last = localStorage.getItem("last") ?? "" } catch {}
     ;[at = "home", id = ""] = last.split("/") as [Route["at"]?, string?]
   }
-  const project = !guest && at === "w" ? live.project.find(p => p.id === id && (explicit || !p.archived)) : undefined
+  const project = !guest && at === "w" ? projects.find(p => p.id === id && (explicit || !p.archived)) : undefined
   if (project || (explicit && id)) return { project }
-  const first = guest ? undefined : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))[0]
+  const first = guest ? undefined : projects.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))[0]
   return { project: first }
 }
 
 type PageContext = {
-  live: State
+  projects: readonly Project[]
   route: Route
   guest: boolean
   project?: Project
@@ -111,10 +110,10 @@ type PageContext = {
   godBackLabel: string
 }
 
-const renderChatOrEmpty = ({ live, route, guest, project }: PageContext): ReactNode =>
+const renderChatOrEmpty = ({ projects, route, guest, project }: PageContext): ReactNode =>
   project
     ? <Chat key={project.id} project={project} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
-    : <main className="center">{guest ? <NoGod /> : <Welcome archived={live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
+    : <main className="center">{guest ? <NoGod /> : <Welcome archived={projects.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
 
 const renderHomeOrAtlas = (ctx: PageContext): ReactNode =>
   ctx.page === "world" ? <main><World /></main>
@@ -171,26 +170,79 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   "settings-effects": () => <main><EffectsPage /></main>,
 }
 
+function useAskCount(): number {
+  const slice = useLiveSlice(s => ({
+    me: s.me, quest: s.quest, task: s.task, message: s.message,
+    project: s.project, user: s.user, settings: s.settings,
+  }))
+  return useMemo(() => liveNeeds(slice).length, [slice.me?.id, slice.me?.role, slice.quest, slice.task, slice.message, slice.project, slice.user, slice.settings])
+}
+
+function GateHost() {
+  return <Gate live={useLiveStore(s => s.snap)} />
+}
+
+function NoticesHost() {
+  const slice = useLiveSlice(s => ({ state: s.state, store: s.store, update: s.update, note: s.note, wrong: s.wrong }))
+  return <Notices live={slice as State} />
+}
+
+function ShareHost() {
+  const slice = useLiveSlice(s => ({ seen: s.seen, me: s.me, state: s.state, project: s.project }))
+  return <Share live={slice as State} />
+}
+
+function ChatSeenTracker({ projectId, active }: { projectId?: string; active: boolean }) {
+  const lastGodAt = useLiveStore(s =>
+    active && projectId
+      ? s.message.reduce((max, m) => (m.project === projectId && m.from === "god" && !m.quest && !m.todos?.length && m.at > max ? m.at : max), 0)
+      : 0,
+  )
+  useEffect(() => { if (active && projectId) markChatSeen(projectId, lastGodAt) }, [active, projectId, lastGodAt])
+  return null
+}
+
+function NotifyHost({ route, page, view, project }: { route: Route; page: string; view: string; project?: Project }) {
+  const slice = useLiveSlice(s => ({
+    seen: s.seen, state: s.state, hellos: s.hellos, me: s.me,
+    quest: s.quest, task: s.task, message: s.message, project: s.project, user: s.user, settings: s.settings,
+  }))
+  const asks = useMemo(() => liveNeeds(slice).length, [slice.me?.id, slice.me?.role, slice.quest, slice.task, slice.message, slice.project, slice.user, slice.settings])
+  useNotify({ live: slice as State, route, page, view, project, asks })
+  useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
+  return null
+}
+
+function PhoneBarHost({ route, view, project, inboxActive, onOpenInbox }: {
+  route: Route; view: string; project?: Project; inboxActive: boolean; onOpenInbox?: () => void
+}) {
+  const asks = useAskCount()
+  return <PhoneBar route={route} view={view} project={project} onOpenInbox={onOpenInbox} inboxCount={asks} inboxActive={inboxActive} />
+}
+
 function App() {
-  const live = useLive(), route = useRoute()
-  const guest = live.me?.role === "guest", member = live.me?.role === "member"
+  const { seen, me, projects, speech } = useLiveSlice(s => ({
+    seen: s.seen, me: s.me, projects: s.project, speech: s.speech,
+  }))
+  const route = useRoute()
+  const viewRoute = useDeferredValue(route)
+  const [switching, startSwitch] = useTransition()
+  const guest = me?.role === "guest", member = me?.role === "member", owner = isOwner(me)
   const waitingNew = !guest && route.at === "w" && !!route.id
-    && !live.project.some(p => p.id === route.id)
+    && !projects.some(p => p.id === route.id)
     && isWaitingProject(route.id)
-  const { project } = chosen(live, route)
+  const { project } = chosen(projects, guest, route)
   const rawHash = route.raw ?? ""
   const place = !guest ? parsePlace(rawHash) : undefined
-  const needs = useOpenNeeds(live)
-  const asks = needs.length
   // An address that names a God that is not there says so, instead of showing another one.
-  const missing = live.seen && route.at === "w" && !!route.id && !project && !guest
+  const missing = seen && route.at === "w" && !!route.id && !project && !guest
   const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
-    route, seen: live.seen, guest, member, project, lastViews,
-    world: live.project.filter(p => !p.archived).length > 1,
+    route: viewRoute, seen, guest, member, project, lastViews,
+    world: projects.filter(p => !p.archived).length > 1,
   })
   // Track previous route for Back navigation on agent and God-turn pages.
   const prevRawRef = useRef<string>("")
-  if (live.seen && rawHash !== prevRawRef.current) {
+  if (seen && rawHash !== prevRawRef.current) {
     const fromRaw = prevRawRef.current
     prevRawRef.current = rawHash
     if ((agentOpen || godRouteOpen) && fromRaw && fromRaw !== rawHash) {
@@ -205,54 +257,50 @@ function App() {
     ? agentsHref(place.scope, place.questId).slice(1)
     : backTo
   const agentBackTo = agentOpen ? (backOrigin.get(rawHash) ?? agentDefaultBack) : backTo
-  const agentBackLabel = labelForBack(agentBackTo, live)
+  const agentBackLabel = useLiveStore(s => agentOpen ? labelForBack(agentBackTo, s.quest) : "Back")
 
-  const godProject = godRouteOpen ? live.project.find(p => p.id === route.id) : undefined
+  const godProject = godRouteOpen ? projects.find(p => p.id === route.id) : undefined
   const godDefaultBack = godProject ? `w/${godProject.id}/chat` : ""
   const godBackTo = godRouteOpen ? (backOrigin.get(rawHash) ?? godDefaultBack) : backTo
-  const godBackLabel = labelForBack(godBackTo, live)
+  const godBackLabel = useLiveStore(s => godRouteOpen ? labelForBack(godBackTo, s.quest) : "Back")
 
   const workspaceTabs = !guest && !!project && !waitingNew
-  const chatShown = live.seen && workspaceTabs && !godRouteOpen && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
-  const lastGodAt = chatShown && project
-    ? live.message.reduce((max, m) => (m.project === project.id && m.from === "god" && !m.quest && !m.todos?.length && m.at > max ? m.at : max), 0)
-    : 0
+  const chatShown = seen && workspaceTabs && !godRouteOpen && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
 
-  const historyNoteDest = live.seen && !guest && activeRoute === "workspace-history" && project && route.quest
-    ? resolveNoteRoute({
-        projectId: project.id,
-        noteId: route.quest,
-        entries: live.tavern,
-        quests: live.quest,
-      })
-    : undefined
+  const historyNoteDest = useLiveStore(s =>
+    seen && !guest && activeRoute === "workspace-history" && project && viewRoute.quest
+      ? resolveNoteRoute({
+          projectId: project.id,
+          noteId: viewRoute.quest,
+          entries: s.tavern,
+          quests: s.quest,
+        })
+      : undefined,
+  )
   const redirectingNoteToQuest = !!historyNoteDest && !!project && !historyNoteDest.startsWith(`w/${project.id}/history`)
 
-  usePageGlide({ page: live.seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
-  useNotify({ live, route, page, view, project, asks: needs.length })
+  usePageGlide({ page: seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {
-    const to = live.seen ? oldLink(where(), live.project) : undefined
+    const to = seen ? oldLink(where(), projects) : undefined
     if (to) go(to, true)
-  }, [live.seen, live.project, route])
+  }, [seen, projects, route])
   useEffect(() => {
     if (!historyNoteDest) return
     go(historyNoteDest, true)
   }, [historyNoteDest])
   useEffect(() => {
-    if (!live.seen || !isOwner(live.me)) return
+    if (!seen || !owner) return
     if (route.at === "settings" && route.id === "add") {
       go("settings", true)
       openAdd()
     }
-  }, [live.seen, guest, route.at, route.id])
+  }, [seen, owner, route.at, route.id])
   useEffect(() => {
-    if (route.at === "w" && route.id && live.project.some(p => p.id === route.id)) {
+    if (route.at === "w" && route.id && projects.some(p => p.id === route.id)) {
       clearWaitingProject(route.id)
     }
-  }, [route.at, route.id, live.project])
-  useEffect(() => { if (chatShown && project) markChatSeen(project.id, lastGodAt) }, [chatShown, project?.id, lastGodAt])
-  useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
+  }, [route.at, route.id, projects])
   useEffect(() => {
     if (route.at === "w" && project && !project.archived && route.id === id) {
       try { localStorage.setItem("last", `${route.at}/${id}`) } catch {}
@@ -262,7 +310,7 @@ function App() {
     const keys = (e: KeyboardEvent) => {
       // Alt and a number opens the God that shows this number, Escape goes one step back.
       if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
-        const p = shownProject(Number(e.code.slice(5)) - 1, live)
+        const p = shownProject(Number(e.code.slice(5)) - 1, liveSnapshot())
         if (p) { e.preventDefault(); go(godAt(p.id)) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         if (agentOpen) go(agentBackTo)
@@ -277,28 +325,30 @@ function App() {
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
+  }, [route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [live.seen])
-  useEffect(() => { if (live.seen) scheduleMediaPrefetch() }, [live.seen])
+  useEffect(() => { if (seen) return loadRest([Chat, Board, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
+  useEffect(() => { if (seen) scheduleMediaPrefetch() }, [seen])
 
-  if (!live.seen) return <Gate live={live} />
+  if (!seen) return <GateHost />
 
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
-    : pageRenderers[activeRoute]({ live, route, guest, project, id, page, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
+    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, project, id, page, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
-  return <div className="app" data-page={page} data-view={view}>
+  return <div className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
-    {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={route.view} quest={route.quest} /></aside>}
-    <PhoneBar route={route} view={view} project={project}
-      {...(isOwner(live.me) && { onOpenInbox: () => go("inbox"), inboxCount: needs.length, inboxActive: page === "inbox" })} />
-    <Notices live={live} />
+    {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={viewRoute.view} quest={viewRoute.quest} /></aside>}
+    <PhoneBarHost route={route} view={view} project={project}
+      onOpenInbox={owner ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
+    <ChatSeenTracker projectId={project?.id} active={chatShown} />
+    <NotifyHost route={route} page={page} view={view} project={project} />
+    <NoticesHost />
     <Pictures />
-    {live.speech && <WaitingVoice route={route} project={project} view={view} />}
-    <Share live={live} />
+    {speech && <WaitingVoice route={route} project={project} view={view} />}
+    <ShareHost />
     <Files />
     <SearchPanel project={project} />
     <AddWorkspace />
@@ -373,11 +423,10 @@ function QuestAgentRoute({ scope, questId, thread, backTo, backLabel }: {
   backTo: string
   backLabel: string
 }) {
-  const live = useLive()
   const tasks = useTasks(questId)
-  const q = live.quest.find(x => x.id === questId && x.project === scope.id)
+  const q = useLiveStore(s => s.quest.find(x => x.id === questId && x.project === scope.id))
   const hero = useLeader(q?.hero)
-  const project = q ? live.project.find(p => p.id === q.project) : live.project.find(p => p.id === scope.id)
+  const project = useProject(q ? q.project : scope.id)
   const questThreads = useMemo(() => q ? buildThreadMap(q, tasks, hero?.name) : undefined, [q, tasks, hero?.name])
 
   if (!q) {
@@ -416,8 +465,7 @@ function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
   backTo: string
   backLabel: string
 }) {
-  const live = useLive()
-  const project = live.project.find(p => p.id === projectId)
+  const project = useProject(projectId)
   const validStarted = /^\d+$/.test(startedRaw) ? Number(startedRaw) : Number.NaN
   if (!project || !Number.isSafeInteger(validStarted)) {
     return <MissingPlace
@@ -443,20 +491,25 @@ function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
 }
 
 function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: string }) {
-  const live = useLive()
+  const { quests, notes, leaders, me } = useLiveSlice(s => ({
+    quests: s.quest,
+    notes: s.tavern,
+    leaders: s.leader,
+    me: s.me,
+  }))
   const tasks = useAllTasks()
   const jumpSeq = useJumpSeq()
   const tick = useNow()
-  const guest = live.me?.role === "guest"
-  const hasRunning = live.quest.some(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
+  const guest = me?.role === "guest"
+  const hasRunning = quests.some(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
   const now = hasRunning ? Math.floor(tick / 5_000) * 5_000 : undefined
   return <HistoryPage
     project={project}
-    quests={live.quest}
+    quests={quests}
     tasks={tasks}
-    notes={guest ? undefined : live.tavern}
-    leaders={guest ? [] : live.leader}
-    me={guest ? undefined : live.me}
+    notes={guest ? undefined : notes}
+    leaders={guest ? [] : leaders}
+    me={guest ? undefined : me}
     noteTarget={guest ? undefined : noteTarget}
     jumpSeq={jumpSeq}
     now={now}
@@ -474,4 +527,8 @@ if (!where() && device().start === "chat") {
   if (/^w\/[\w.-]+$/.test(last)) go(`${last}/chat`, true)
 }
 
-createRoot(document.getElementById("app")!).render(<App />)
+createRoot(document.getElementById("app")!).render(
+  <IchorRouter>
+    <App />
+  </IchorRouter>,
+)

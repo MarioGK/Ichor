@@ -1,13 +1,14 @@
 /** Starts Ichor with an empty home and looks at what must never break: the page, who gets in, what a guest sees, files,
  *  the API, confirmed messages, hidden keys, memory and the shared chat. It needs no network: a make-believe TerraScale on
  *  this machine signs the guest in. */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { AVATARS } from "../src/level.ts"
+import { collections } from "../src/schema.ts"
 import { hide, looksSecret } from "../src/secret.ts"
 import { say } from "../src/status.ts"
 import type { Message, Quest } from "../src/types.ts"
+import { fakeTs } from "./fake-ts.ts"
 import { ownTmp } from "./own-tmp.ts"
 import { startupWork, childEnv } from "./startup-work.ts"
 import { waitForEvent, within } from "./pace.ts"
@@ -90,9 +91,10 @@ for (const [label, sample] of [
 let asked = new URLSearchParams()
 let person = { sub: "guest-1", email: "guest@example.com", email_verified: true as boolean | undefined, name: "Guest" }
 const fake = Bun.serve({
-  hostname: "127.0.0.1", port: 0,
+  hostname: "127.0.0.1", port: 0, idleTimeout: 0,
   async fetch(r): Promise<Response> {
     const path = new URL(r.url).pathname
+    if (path.startsWith("/databases/") || path === "/buckets" || path.startsWith("/buckets/")) return fetch(new URL(path + new URL(r.url).search, ts.url), r)
     if (path === "/oauth/userinfo") return Response.json(person)
     const form = new URLSearchParams(await r.text())
     if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
@@ -102,8 +104,10 @@ const fake = Bun.serve({
 })
 const terrascale = `http://127.0.0.1:${fake.port}`
 
+const ts = fakeTs()
 work.fakes.add(fake)
-const spawnApp = () => work.start(port, terrascale)
+work.fakes.add({ stop: () => ts.close() })
+const spawnApp = () => work.start(port, terrascale, undefined, undefined, undefined, { TS_KEY: ts.apiKey, TS_DATABASE: ts.database, TS_URL: terrascale })
 
 /** A page's live connection. `until` waits for something that it was told. */
 function live(cookie: string) {
@@ -123,7 +127,10 @@ function live(cookie: string) {
 }
 const cookieOf = (r: Response, name: string) => r.headers.getSetCookie().find(c => c.startsWith(`${name}=`))?.split(";")[0] ?? ""
 const stay = (path: string, init: RequestInit = {}) => fetch(url + path, { redirect: "manual", ...init })
-const storedBytes = () => [readFileSync(`${home}/ichor.db`, "utf8"), ...["-wal", "-shm"].map(s => existsSync(`${home}/ichor.db${s}`) ? readFileSync(`${home}/ichor.db${s}`, "utf8") : "")].join("\n")
+const storedBytes = () => [
+  ...Object.values(collections).map(c => (c as { name: string }).name),
+  "private_kv",
+].map(n => JSON.stringify([...ts.rawCollection(n).entries()])).join("\n")
 
 let code = 0
 try {
@@ -290,16 +297,14 @@ try {
   owner.close(); guest.close()
   await work.stop()
 
-  const db = new Database(`${home}/ichor.db`)
-  const pRow = db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(hall.id)!
-  const pDoc = JSON.parse(pRow.json)
+  const pDoc = ts.get("project", hall.id)!
   pDoc.god = { server: "gamma", thread: "t-owner", link: "https://t3.invalid/owner", model: "claude/opus", started: 100 }
   pDoc.folder = "secret-folder-slug"
   pDoc.memberGod = { server: "gamma", thread: "t-member", link: "https://t3.invalid/member", model: "claude/opus", started: 200, ended: 250 }
-  db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), hall.id])
-  const own = JSON.parse(db.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'project' AND id = ?").get(project.id)!.json)
+  ts.seed("project", pDoc)
+  const own = ts.get("project", project.id)!
   own.god = { server: "gamma", thread: "t-owner", link: "https://t3.invalid/owner", model: "claude/opus", started: 100 }
-  db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(own), project.id])
+  ts.seed("project", own)
   const smokeQuest1: Quest = { id: "q-smoke-1", n: 1, project: project.id, title: "Smoke", goal: "Test", state: "planning", round: 1, at: Date.now() }
   const hallQuest: Quest = { id: "q-hall-1", n: 2, project: hall.id, title: "Hall quest", goal: "Shared by both", state: "asking", round: 1, at: Date.now(), planFile: "plans/secret-folder-slug/2-hall-quest.md" }
   const smokeStuck: Quest = {
@@ -320,11 +325,10 @@ try {
     at: Date.now(),
     events: [{ at: Date.now(), what: "stuck", cause: "plans", server: "gamma", why: "SECRET_STUCK_REASON" }],
   }
-  db.run("INSERT INTO docs VALUES ('quest', 'q-smoke-1', ?)", [JSON.stringify(smokeQuest1)])
-  db.run("INSERT INTO docs VALUES ('quest', 'q-hall-1', ?)", [JSON.stringify(hallQuest)])
-  db.run("INSERT INTO docs VALUES ('quest', 'q-stuck', ?)", [JSON.stringify(smokeStuck)])
-  db.run("INSERT INTO docs VALUES ('leader', 'l-smoke-1', ?)", [JSON.stringify({ id: "l-smoke-1", project: project.id, name: "Ada", field: "Testing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: Date.now() })])
-  db.close()
+  ts.seed("quest", smokeQuest1)
+  ts.seed("quest", hallQuest)
+  ts.seed("quest", smokeStuck)
+  ts.seed("leader", { id: "l-smoke-1", project: project.id, name: "Ada", field: "Testing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: Date.now() })
 
   await spawnApp()
   const owner2 = live(cookie)

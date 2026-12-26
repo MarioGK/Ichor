@@ -14,7 +14,7 @@
  *   9. Phone layout at 360px and 390px in dark & light: zero sideways scroll, every button/switch/field >= 44px, fields >= 16px,
  *      first card with switch & Run now visible without scrolling, long names, 20 routines, no workspace, offline, and 1440px desktop
  */
-import { Database } from "bun:sqlite"
+import { fakeTs } from "../fake-ts.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
@@ -315,23 +315,12 @@ async function startTestServer(
   const guestToken = tok()
   const ownerEmail = "owner@example.invalid"
 
-  const authPath = join(homeDir, "auth.db")
-  const auth = new Database(authPath, { create: true })
-  chmodSync(authPath, 0o600)
-  auth.run("PRAGMA journal_mode = WAL")
-  auth.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
+  const ts = fakeTs()
   const until = Date.now() + 7 * 86_400_000
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(ownerToken), "owner", ownerEmail, "ts", until])
-  auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(guestToken), "guest-1", "guest@example.invalid", "ts", until])
-  auth.close()
-
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  ts.seedSession({ token: ownerToken, user: "owner", email: ownerEmail, via: "ts", until })
+  ts.seedSession({ token: guestToken, user: "guest-1", email: "guest@example.invalid", via: "ts", until })
+  const put = (kind: string, doc: { id: string } & Record<string, unknown>) => ts.seed(kind, doc)
   seed(put)
-  db.close()
 
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
@@ -348,11 +337,12 @@ async function startTestServer(
       ICHOR_ORIGIN: url,
       ICHOR_OWNER: ownerEmail,
       ICHOR_EMPTY: "1",
+      ...ts.env,
     },
   })
   procs.push(app)
   await started(`${url}/health`, app.exited)
-  return { url, ownerToken, guestToken, app }
+  return { url, ownerToken, guestToken, app, ts }
 }
 
 const tmp = mkdtempSync("/tmp/ichor-schedules-page-")

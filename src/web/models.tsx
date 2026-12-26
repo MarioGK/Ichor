@@ -6,7 +6,7 @@ import { MODEL_SPEC_RE, type Model, type ModelServer, type ModelSound } from "..
 import { historyLine, MIN_TASKS, modelHistory, recentModelHistory, type ModelReport, type ModelStats } from "../model-history.ts"
 import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts"
 import type { Tier } from "../types.ts"
-import { holds, order, useAllTasks, useLive } from "./live.ts"
+import { holds, order, useAllTasks, useLiveSlice } from "./live.ts"
 import { LevelColumn } from "./model-levels.tsx"
 import { findModels, HOME, listFor, markOf, providerLabels, railOf, startRail } from "./model-rail.ts"
 import { limitFor, mergeModels, reloadModelsIfStale, resetModelsStore, useModelNames, useModels, type CatalogModel, type ModelLimit, type ModelsHook } from "./models-store.ts"
@@ -290,9 +290,8 @@ export function ModelPick({
 }: ModelPickProps) {
   const fetched = useModels()
   const cat = catalog ?? fetched
-  const live = useLive()
+  const { settings, quest } = useLiveSlice(s => ({ settings: s.settings.find(x => x.id === "main"), quest: s.quest }))
   const allTasks = useAllTasks()
-  const settings = live.settings.find(s => s.id === "main")
 
   const valueParts = useMemo(() => splitModel(value), [value])
   const inUseValues = useMemo(() => {
@@ -352,11 +351,11 @@ export function ModelPick({
 
   // Only an open list shows it, and reading all quests for each closed field makes a page with ten of them slow.
   const recent = useMemo(() => historyOverride ? undefined : report ??
-    (open && project ? recentModelHistory(live.quest, allTasks, project) : undefined),
-    [historyOverride, report, open, live.quest, allTasks, project])
+    (open && project ? recentModelHistory(quest, allTasks, project) : undefined),
+    [historyOverride, report, open, quest, allTasks, project])
   const stats = useMemo(
-    () => historyOverride ?? (open && !recent ? modelHistory(live.quest, allTasks, project) : {}),
-    [historyOverride, recent, open, live.quest, allTasks, project],
+    () => historyOverride ?? (open && !recent ? modelHistory(quest, allTasks, project) : {}),
+    [historyOverride, recent, open, quest, allTasks, project],
   )
 
   const trimmedQuery = query.trim()

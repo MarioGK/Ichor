@@ -3,7 +3,7 @@ import { Button } from "./game/kit.tsx"
 import { useEffect, useState } from "react"
 import type { Message, Project, Suggest, Tier } from "../types.ts"
 import { Icon } from "./icons.tsx"
-import { order, useLive } from "./live.ts"
+import { order, useConnectionState, useLiveStore, useProject } from "./live.ts"
 
 const tierLabel = (t: Tier): string =>
   t === "god" ? "God" : t === "leader" ? "Leader" : t === "party" ? "Party" : t === "judge" ? "Angel" : "Helpers"
@@ -32,14 +32,15 @@ function stateLabel(state: Suggest["state"]): string {
 
 export function SuggestionCard({ m }: { m: Message }) {
   const s = m.suggest
-  const live = useLive()
+  const connState = useConnectionState()
+  const wrong = useLiveStore(st => st.wrong)
+  const project = useProject(m.project)
   const [busy, setBusy] = useState<"do" | "no" | null>(null)
-  const connected = live.state === "open"
-  const project = live.project.find(p => p.id === m.project)
+  const connected = connState === "open"
 
   useEffect(() => {
     setBusy(null)
-  }, [s?.state, live.wrong, live.state])
+  }, [s?.state, wrong, connState])
 
   if (!s) return null
 

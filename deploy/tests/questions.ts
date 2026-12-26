@@ -10,7 +10,7 @@
  *    POST /api/quest/<ref> { what: "answer" }, guest refusal, double-answer refusal, second owner
  *    session live update, and deploy/ichor.ts (quest, watch exit 3, answer single & multi).
  */
-import { Database } from "bun:sqlite"
+import { fakeTs as createFakeTs } from "../fake-ts.ts"
 import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -575,9 +575,8 @@ need(gaskQuestPx >= 44, `The full quest anchor must be at least 44px high (got $
 //    double-answer refusal, second owner session broadcast, and deploy/ichor.ts CLI
 // =========================================================================
 
-const db = new Database(join(home, "ichor.db"), { create: true })
-db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-const putDoc = db.query("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)")
+const ts = createFakeTs()
+const putDoc = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
 
 const now = Date.now()
 const models = {
@@ -790,19 +789,22 @@ for (const question of protectedQuestions) {
   }))
 }
 for (const q of [qWs, qApi, qCliOne, qCliTwo, protectedQuest, pinQuest, primaryQuest, policyQuest]) putDoc.run("quest", q.id, JSON.stringify(q))
-db.close()
 
 let oauthAsked = new URLSearchParams()
 const fakeTs = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(r): Promise<Response> {
-    const path = new URL(r.url).pathname
+    const u = new URL(r.url)
+    const path = u.pathname
     if (path === "/oauth/userinfo") {
       return Response.json({ sub: "u-guest-q", email: "guest@example.com", email_verified: true, name: "Guest" })
     }
+    if (path !== "/oauth/token") {
+      return fetch(`${ts.url}${path}${u.search}`, { method: r.method, headers: r.headers, body: r.method === "GET" || r.method === "HEAD" ? undefined : await r.arrayBuffer() })
+    }
     const form = new URLSearchParams(await r.text())
-    if (path !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== oauthAsked.get("code_challenge")) {
+    if (createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== oauthAsked.get("code_challenge")) {
       return new Response(null, { status: 400 })
     }
     const claims = { iss: `http://127.0.0.1:${fakeTs.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "u-guest-q", nonce: oauthAsked.get("nonce") }
@@ -826,6 +828,8 @@ const startApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
     ICHOR_OWNER: "owner@example.com",
     ICHOR_EMPTY: "1",
     TS_URL: `http://127.0.0.1:${fakeTs.port}`,
+    TS_KEY: ts.apiKey,
+    TS_DATABASE: ts.database,
     TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
   },
 })
@@ -1097,4 +1101,5 @@ try {
   app.kill()
   await app.exited
   fakeTs.stop(true)
+  ts.close()
 }

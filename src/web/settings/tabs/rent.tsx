@@ -1,6 +1,6 @@
 import type { Settings } from "../../../types.ts"
 import { defaults, hourly } from "../../../rent-sizes.ts"
-import { change, order, useLive } from "../../live.ts"
+import { change, order, useLiveSlice } from "../../live.ts"
 import { go, money } from "../../ui.tsx"
 import { Button } from "../../game/kit.tsx"
 import { MachineRows, Machines, price, reaches, Tools } from "../rent-parts.tsx"
@@ -33,10 +33,10 @@ function fix(why: string) {
 }
 
 function View() {
-  const live = useLive(), main = live.settings.find(s => s.id === "main"), rent: Rent = { ...usual, ...(main?.rent ?? {}), type: main?.rent ? main.rent.type ?? "default" : usual.type }, now = main?.rent_state
-  const list = live.server.filter(s => s.rented).sort((a, b) => a.rented!.made - b.rented!.made)
+  const { main, server, project } = useLiveSlice(s => ({ main: s.settings.find(x => x.id === "main"), server: s.server, project: s.project })), rent: Rent = { ...usual, ...(main?.rent ?? {}), type: main?.rent ? main.rent.type ?? "default" : usual.type }, now = main?.rent_state
+  const list = server.filter(s => s.rented).sort((a, b) => a.rented!.made - b.rented!.made)
   const costs = list.reduce((n, s) => n + (s.rented!.size ? hourly(s.rented!.size, s.rented!.state === "asleep") : 0), 0)
-  const troubles = live.project.filter(p => !p.archived).flatMap(p => { const why = main?.rents?.[p.id]?.state?.why; return why ? [{ p, why }] : [] })
+  const troubles = project.filter(p => !p.archived).flatMap(p => { const why = main?.rents?.[p.id]?.state?.why; return why ? [{ p, why }] : [] })
   const keep = <K extends keyof Rent>(k: K) => ({ s: S[k as keyof typeof S], value: rent[k] as number, usual: usual[k] as number, save: (v: number) => change("rent", { [k]: v }) })
   return <>
     <Section title="Renting">

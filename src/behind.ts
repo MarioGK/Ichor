@@ -2,31 +2,28 @@
  * Threads that a lost server may still run when it comes back, although their work went on elsewhere. They are ended then,
  * so that nothing is done twice. Written down, because Ichor may start again meanwhile.
  */
-import { Database } from "bun:sqlite"
-import { chmodSync } from "node:fs"
+import { privateTable } from "./private-store.ts"
 import { running } from "./servers.ts"
-import { get, home } from "./store.ts"
+import { get } from "./store.ts"
 import { settle, stop } from "./t3.ts"
 import type { Run } from "./types.ts"
 
 const SWEEP_MS = 15_000
-const db = new Database(`${home}/spread.db`, { create: true })
-chmodSync(`${home}/spread.db`, 0o600)
-db.run("PRAGMA journal_mode = WAL")
-db.run("CREATE TABLE IF NOT EXISTS behind (thread TEXT PRIMARY KEY, server TEXT, run TEXT, at INTEGER)")
+type BehindRow = { thread: string; server: string; run: string; at: number }
+const behindTable = privateTable<BehindRow>("behind")
 const KEEP_MS = 7 * 86_400_000
 
 /** The work of this run goes on elsewhere, but its server could not be told to end it. */
 export function leftBehind(r: Run) {
-  db.run("INSERT OR REPLACE INTO behind VALUES (?, ?, ?, ?)", [r.thread, r.server, JSON.stringify(r), Date.now()])
+  behindTable.set(r.thread, { thread: r.thread, server: r.server, run: JSON.stringify(r), at: Date.now() })
 }
-const forget = (thread: string) => db.run("DELETE FROM behind WHERE thread = ?", [thread])
+const forget = (thread: string) => behindTable.del(thread)
 
 const ending = new Set<string>()
 /** Ends what a server still does for parts that went on elsewhere, so that nothing is done twice. */
 export function sweep(now = Date.now()) {
-  db.run("DELETE FROM behind WHERE at < ?", [now - KEEP_MS])
-  for (const { thread, server, run } of db.query<{ thread: string; server: string; run: string }, []>("SELECT thread, server, run FROM behind LIMIT 50").all()) {
+  behindTable.delWhere(x => x.at < now - KEEP_MS)
+  for (const { thread, server, run } of behindTable.all().slice(0, 50)) {
     const s = get("server", server)
     if (!s?.load?.online || now - s.load.at > 60_000 || (s.rented && s.rented.state !== "awake") || ending.has(thread)) continue
     // Somebody wrote into it again meanwhile, so it is at work for good reason.

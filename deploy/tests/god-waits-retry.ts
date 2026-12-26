@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import React from "react"
 
 const dir = mkdtempSync(join(tmpdir(), "ichor-god-waits-"))
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
 process.env.ICHOR_HOME = dir
 process.env.ICHOR_EMPTY = "1"
 process.env.ICHOR_TEST = "1"

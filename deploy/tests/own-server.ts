@@ -9,7 +9,7 @@
  *   bun deploy/tests/own-server.ts
  *   bun deploy/tests/own-server.ts --out /path/to/dir
  */
-import { Database } from "bun:sqlite"
+import type { FakeTs } from "../fake-ts.ts"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -273,13 +273,10 @@ writeCgroup(cgroupDir, {
   cpuStat: "usage_usec 20000000\n",
 })
 
-function seedSessions(home: string) {
-  const auth = new Database(join(home, "auth.db"), { create: true })
-  auth.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
+function seedSessions(_home: string, ts: FakeTs) {
   for (const [id, email] of [["owner", "owner@example.invalid"], ["mem", "mem@example.invalid"], ["guest", "guest@example.invalid"]]) {
-    auth.run("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha(id!), id!, email!, Date.now() + 3_600_000])
+    ts.seedSession({ token: id!, user: id!, email: email!, via: "ts", until: Date.now() + 3_600_000 })
   }
-  auth.close()
 }
 
 function connectWs(port: number, url: string, user: string) {

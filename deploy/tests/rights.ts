@@ -1,8 +1,7 @@
 /** What a member of a God sees and may do, tried on a running Ichor with two Gods: Harbor is theirs, Quarry is not.
  *  Nothing of Quarry may reach them by any way in, not even its name, and no key, address or account of anything. */
-import { Database } from "bun:sqlite"
+import { fakeTs } from "../fake-ts.ts"
 import { deepStrictEqual } from "node:assert"
-import { createHash } from "node:crypto"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { moves, MOVES, ORDERS } from "../../src/rights.ts"
 import { memberQuota } from "../../src/quota-member.ts"
@@ -11,7 +10,6 @@ import { freePort } from "../side.ts"
 
 const home = mkdtempSync("/tmp/ichor-rights-"), port = freePort(), url = `http://127.0.0.1:${port}`
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
-const sha = (s: string) => createHash("sha256").update(s).digest("hex")
 const now = Date.now()
 
 // --- The world: everything that must not come out has a word that is easy to find ---
@@ -48,15 +46,10 @@ const docs: Record<string, any[]> = {
     { id: "rented-2", ssh: null, on: true, rented: { instance: "box-instance-78", state: "asleep", made: 1, project: "quarry" } }],
   settings: [{ id: "main", rent: { on: false, most: 1, day_usd: 1, month_usd: 1, cpu: 1, memory_gb: 1, disk_gb: 1, idle_min: 1, delete_days: 1 }, rent_state: { at: 1, balance_usd: 5, day_usd: 1, month_usd: 1 }, home: "git@github.com:x/ichor-home.git" }],
 }
+const ts = fakeTs()
 {
-  const auth = new Database(`${home}/auth.db`, { create: true })
-  auth.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-  for (const u of docs.user!) auth.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [sha(u.id), u.id, u.email, now + 3_600_000])
-  auth.close()
-  const db = new Database(`${home}/ichor.db`, { create: true })
-  db.run("CREATE TABLE docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  for (const [k, l] of Object.entries(docs)) for (const d of l) db.run("INSERT INTO docs VALUES (?, ?, ?)", [k, d.id, JSON.stringify(d)])
-  db.close()
+  for (const u of docs.user!) ts.seedSession({ token: u.id, user: u.id, email: u.email, via: "ts", until: now + 3_600_000 })
+  for (const [k, l] of Object.entries(docs)) for (const d of l) ts.seed(k, d)
   mkdirSync(`${home}/media`, { recursive: true }); mkdirSync(`${home}/logos`, { recursive: true })
   for (const m of docs.media!) writeFileSync(`${home}/media/${m.id}`, "pier, seen from deploy@10.9.8.7 beside the QUARRY in /home/keeper/app/secrets/key")
   // The models as they were last read: one that also another God's machine has, and one that only that machine has.
@@ -66,7 +59,7 @@ const docs: Record<string, any[]> = {
 }
 const app = Bun.spawn([process.execPath, "src/main.ts"], {
   cwd: `${import.meta.dir}/../..`, stdout: "ignore", stderr: "inherit",
-  env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.invalid", ICHOR_EMPTY: "1", ICHOR_DEV: "1" },
+  env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.invalid", ICHOR_EMPTY: "1", ICHOR_DEV: "1", ...ts.env },
 })
 const as = (user: string, path: string, init: RequestInit = {}) => fetch(url + path, { redirect: "manual", ...init, headers: { cookie: `ichor=${user}`, origin: url, ...init.headers } })
 function live(user: string) {
@@ -237,5 +230,6 @@ try {
   console.log("A member sees their God and nothing else, and may do what the table says.")
 } catch (e) { console.error(e); code = 1 }
 app.kill(9); await app.exited
+ts.close()
 rmSync(home, { recursive: true, force: true })
 process.exit(code)

@@ -12,6 +12,8 @@ import * as prompts from "../../src/prompts.ts"
 import { changesHome, formatProofs, planProofProblems, readProve } from "../../src/proving.ts"
 import { deliveryMessage } from "../../src/quests.ts"
 import type { Project, Proof, Quest, Task } from "../../src/types.ts"
+import { FLASH_ANGEL } from "../../src/model-sets.ts"
+import { formatProofsList } from "../../src/proof-evidence.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -96,6 +98,39 @@ const formatted = await formatProofs(sampleProofs, 600)
 need(formatted.length <= 600, `Each formatted proof must be <= 600 chars, got ${formatted.length}`)
 need(formatted.includes("[P1]") && formatted.includes("bun test auth.test.ts") && formatted.includes("exit 0") && formatted.includes("exit 1") && formatted.includes("1 pass, 0 fail"),
   `Formatted proof missing command/exit codes/output:\n${formatted}`)
+
+const flash = { ...project, models: { ...project.models, judge: FLASH_ANGEL } }
+const longCode = "Representative test output with file names and assertions from a completed browser check. ".repeat(8)
+const representative = Array.from({ length: 8 }, (_, i): Proof => {
+  const proof = sampleProofs[0]!
+  return {
+    ...proof, id: `P${i + 1}`, what: { ...proof.what, run: `bun deploy/tests/affected-path-${i + 1}.ts` },
+    now: { ...proof.now!, last: longCode, out: "new-proof-log" },
+    before: { ...proof.before!, last: longCode, out: "old-proof-log" },
+  }
+})
+let mediaReads = 0
+const compact = await formatProofsList(representative, 360, async () => { mediaReads++; return undefined }, true)
+need(mediaReads === 0, "Flash summaries should not read successful proof logs.")
+need(representative.every(pr => compact.includes(`[${pr.id}] $ ${pr.what.run}`)), "Flash summaries must retain every proof ID and command.")
+need(compact.includes("now: exit 0") && compact.includes("before: exit 1"), "Flash summaries must retain both exit codes.")
+const longProof = { ...representative[0]!, what: { run: "bun " + "argument ".repeat(100) } }
+const trimmed = await formatProofsList([longProof], 180, undefined, true)
+need(trimmed.length <= 180 && trimmed.includes("before: exit 1"), "Trimming a long command must retain its old and new exit codes.")
+const reviewInput = {
+  tasks: [builder, tester], files: "Button mockup", known: "Unrelated repository memory. ".repeat(75),
+  knows: "Unrelated leader memory. ".repeat(50), righted: ["Preserve the comparison in the repaired test."],
+}
+const originalPrompt = prompts.judge(project, quest, { ...reviewInput, proofs: await formatProofs(representative, 600) })
+const flashPrompt = prompts.judge(flash, quest, { ...reviewInput, proofs: compact })
+need(flashPrompt.length < originalPrompt.length / 2, "Flash review should take less than half the representative prompt text.")
+need(flashPrompt.includes(quest.goal) && flashPrompt.includes(quest.words![0]!) && flashPrompt.includes("Preserve the comparison"),
+  "Shorter review must keep requested work and the check against weakened repair tests.")
+need(flashPrompt.includes("material regression") && flashPrompt.includes("hypothetical failures") && !flashPrompt.includes("Unrelated leader memory"),
+  "Flash should focus on material evidence.")
+const recheck = prompts.judge(flash, quest, { tasks: [], files: "", passed: "abcdef1" })
+need(recheck.includes("git diff abcdef1..HEAD") && recheck.includes("Reuse earlier wish evidence"), "A passing Angel's recheck must focus on the join.")
+console.log(`Flash review input on the eight-proof fixture: ${originalPrompt.length} → ${flashPrompt.length} characters, ${Math.round((1 - flashPrompt.length / originalPrompt.length) * 100)}% smaller.`)
 
 const allPrompts = {
   leader: prompts.leader(project, quest, { brief: "Leader", tavern: "", files: "" }),

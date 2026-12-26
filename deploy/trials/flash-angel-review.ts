@@ -1,0 +1,61 @@
+import { FLASH_ANGEL } from "../../src/model-sets.ts"
+import { need } from "../trial-root.ts"
+import { byRole, json } from "../trial-t3.ts"
+import { catalogMod, defaultModels, freshLoad, scenario, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+
+await scenario("Flash Angel skips unsupported rejection and repairs a verified blocker", async c => {
+  const server = c.store.get("server", "alpha")!
+  c.store.save("server", { ...server, ssh: "alpha" })
+  c.store.show("server", { ...server, ssh: "alpha", load: freshLoad() })
+  world.serverCapabilities = {
+    alpha: {
+      providers: TRIAL_CAPABILITIES.providers.map(p => p.providerInstanceId !== "opencode" ? p : {
+        ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }],
+      }),
+    },
+  }
+  await catalogMod.refreshModels()
+  const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL }, rule: "only", servers: ["alpha"] })
+  let reviews = 0, repairs = 0
+  c.agent(byRole({
+    leader: json({
+      summary: "Set the greeting.",
+      tasks: [{ n: 1, title: "Write greeting", role: "builder", brief: "Write hello.txt", files: ["hello.txt"], after: [] }],
+    }),
+    builder: t => {
+      t.write("hello.txt", "Hello\n")
+      t.ship("Add greeting")
+      return json({ done: true, summary: "Greeting written." })
+    },
+    repair: t => {
+      repairs++
+      need(t.message.includes("The closing period is missing") && !t.message.includes("Unverified concern"),
+        "Only the observed blocker should reach the repairer.")
+      t.write("hello.txt", "Hello.\n")
+      t.ship("Complete the requested greeting")
+      return json({ done: true, summary: "Added the period." })
+    },
+    judge: t => {
+      need(t.model === FLASH_ANGEL && t.message.includes("material regression"), "Expected the bounded Flash review.")
+      reviews++
+      if (reviews === 1) return json({ passed: false, notes: ["Unverified concern"] })
+      if (reviews === 2) {
+        need(repairs === 0, "An unsupported rejection should not start a repair.")
+        return json({
+          passed: false, evidence: ["Read hello.txt."],
+          asked: [{ of: 1, what: "Write Hello.", there: false, saw: "The closing period is missing." }],
+        })
+      }
+      need(t.message.includes("Recheck the prior blockers"), "The follow-up should focus on the verified failure.")
+      return json({
+        passed: true, evidence: ["hello.txt reads Hello."],
+        asked: [{ of: 1, there: true, saw: "Hello. is written." }],
+        findings: [{ text: "An optional follow-up could offer a translated greeting.", stops: "later" }],
+      })
+    },
+  }))
+  const q = c.post(p, { title: "Write greeting", goal: "Write Hello. in hello.txt." })
+  const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+  need(reviews === 3 && repairs === 1 && done.round === 2, "Expected three reviews, one material repair, and delivery despite optional feedback.")
+  need(c.mainFile(p, "hello.txt") === "Hello.\n", "The requested greeting should be on main.")
+})

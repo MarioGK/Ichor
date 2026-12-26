@@ -1,7 +1,6 @@
 // Opt-in via ICHOR_PAGE=1 bun deploy/tests/share-files.ts. The server fallback
 // is reproducible. We don't know which handler answered the historical miss.
 import assert from "node:assert/strict"
-import { Database } from "bun:sqlite"
 import { join } from "node:path"
 import type { IchorServer, Page } from "./page-kit.ts"
 
@@ -198,8 +197,7 @@ async function clearDraft(page: Page) {
 }
 
 export async function exerciseReloads(page: Page, server: IchorServer, bytes: string, shots: string) {
-  const db = new Database(join(server.home, "ichor.db"), { readonly: true })
-  const messages = () => db.query("SELECT id FROM docs WHERE kind = 'message' ORDER BY id").all()
+  const messages = () => server.ts.docs<{ id: string }>("message").map(m => ({ id: m.id })).sort((a, b) => a.id.localeCompare(b.id))
   const before = messages()
   const destinations = new Set<string>()
   const failures: unknown[] = []
@@ -243,7 +241,6 @@ export async function exerciseReloads(page: Page, server: IchorServer, bytes: st
     if (failures.length) throw new AggregateError(failures, "Share navigation checks failed")
     await page.eval('localStorage.removeItem("device")')
   } finally {
-    db.close()
     console.log(`390px viewer → reload → native share: ${successes}/${attempts} succeeded (30 planned). Server bypass counted separately. Historical cause unconfirmed.`)
   }
 }

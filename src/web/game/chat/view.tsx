@@ -1,0 +1,369 @@
+/**
+ * Drop-in Chat coordinator component using granular Zustand selectors,
+ * React 19 `useTransition`, and modular hooks under `./use-chat-*.ts`.
+ */
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type ComponentType,
+} from "react"
+import { snippet as replySnippet } from "../../../reply.ts"
+import type { Project } from "../../../types.ts"
+import { citeCurrentSelection, clearActiveHighlight, pinCiteSelection, useRegisterChatScope } from "../../cite.tsx"
+import { attachMarked, Composer, Outbox } from "../../composer.tsx"
+import { FreshHeadActions } from "../../fresh.tsx"
+import {
+  order,
+  useAllTasks,
+  useConnectionState,
+  useHere,
+  useLiveSlice,
+  useMe,
+  useMessages,
+  useProjects,
+  useQuests,
+  useUsers,
+  type State,
+} from "../../live.ts"
+import { useWithMine } from "../../mine.ts"
+import type { Target } from "../../outbox.ts"
+import { CopyNotice, HoldBar, JumpNotice } from "../../reply.tsx"
+import { firstNew } from "../../seen.ts"
+import { go, mark, useRoute } from "../../ui.tsx"
+import { Button, SigilFrame, TipAnnouncer, useKeys } from "../kit.tsx"
+import { useJumpSeq } from "../search.tsx"
+import { renderChatEntry, Speaking } from "./entry.tsx"
+import { GodHead, type GodHeadMember } from "./head.tsx"
+import { OffscreenNeedsBar } from "./needs-bar.tsx"
+import { Scroll } from "./scroll.tsx"
+import { Working } from "./status-lines.tsx"
+import { ownerIds, StreamRows, type ChatStreamEntry } from "./stream.tsx"
+import { turnOf, type InFlightUnread, type JumpTarget, type MessageComponentProps } from "./types.ts"
+import { useChatActions } from "./use-chat-actions.ts"
+import { useChatJump } from "./use-chat-jump.ts"
+import { useChatStreamData } from "./use-chat-stream.ts"
+import { useChatVisit } from "./use-chat-visit.ts"
+
+export function ChatView({
+  project,
+  focus,
+  MessageComponent,
+}: {
+  project?: Project
+  focus?: string
+  MessageComponent: ComponentType<MessageComponentProps>
+}) {
+  const projectId = project!.id
+  const me = useMe()
+  const liveState = useConnectionState()
+  const allUsers = useUsers()
+  const allProjects = useProjects()
+  const allQuests = useQuests()
+  const rawMessages = useMessages()
+  const allTasks = useAllTasks()
+  const here = useHere(projectId)
+  const slice = useLiveSlice(s => ({
+    hellos: s.hellos,
+    wrong: s.wrong,
+    speech: s.speech,
+    media: s.media,
+    todo: s.todo,
+    routine: s.routine,
+    leader: s.leader,
+    settings: s.settings,
+    first: s.first[projectId],
+    historyStart: s.historyStart?.[projectId],
+  }))
+  const route = useRoute()
+  const jumpSeq = useJumpSeq()
+  const [, startTransition] = useTransition()
+  const guest = me?.role === "guest"
+
+  const [showBefore, setShowBefore] = useState(false)
+  const [revealedQuests, setRevealedQuests] = useState<ReadonlySet<string>>(() => new Set())
+  const nextJumpSeq = useRef(focus ? 1 : 0)
+  const [prevUrl, setPrevUrl] = useState({ focus, jumpSeq })
+  const [activeJump, setActiveJump] = useState<JumpTarget | undefined>(() =>
+    focus ? { key: focus, seq: 1, source: "url", messageId: focus } : undefined,
+  )
+  const [answeredSeq, setAnsweredSeq] = useState(0)
+  const [placingUnread, setPlacingUnread] = useState(false)
+  const [unreadOlderTick, setUnreadOlderTick] = useState(0)
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const streamInnerRef = useRef<HTMLDivElement>(null)
+  const itemRefs = useRef(new Map<string, HTMLDivElement>())
+  const inFlightUnread = useRef<InFlightUnread | undefined>(undefined)
+  const unreadTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const offUnreadFlush = useRef<(() => void) | undefined>(undefined)
+  const unreadOlderDoneRef = useRef(false)
+  const activeJumpRef = useRef(activeJump)
+  const jumpHoldRef = useRef(Boolean(focus))
+  const lastJumpSeqForHold = useRef(focus ? 1 : 0)
+  const typed = useRef(0)
+
+  const archived = !!project?.archived
+  const gods = project ? [project] : []
+  const owners = ownerIds(me, allUsers)
+  const memberIds = project?.members?.length
+    ? [[...allUsers].find(u => u.role === "owner" && (u.id === me?.id || here?.users.includes(u.id)))?.id ?? "owner", ...project.members]
+    : []
+  const freshLines = useMemo(
+    () => [...(project?.fresh ?? [])].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)),
+    [project?.fresh],
+  )
+  const latestFresh = freshLines.at(-1)
+  const latestFreshId = latestFresh?.id ?? ""
+
+  const [divider, setDivider] = useState(latestFreshId)
+  const previousJump = useRef<JumpTarget | undefined>(undefined)
+  const resetDividerRef = useRef(false)
+  if (divider !== latestFreshId) {
+    setDivider(latestFreshId)
+    setPrevUrl({ focus, jumpSeq })
+    setShowBefore(false)
+    setActiveJump(undefined)
+    setRevealedQuests(new Set())
+    setAnsweredSeq(0)
+    jumpHoldRef.current = false
+    resetDividerRef.current = true
+  } else if (focus !== prevUrl.focus || jumpSeq !== prevUrl.jumpSeq) {
+    setPrevUrl({ focus, jumpSeq })
+    if (focus) {
+      const seq = ++nextJumpSeq.current
+      setActiveJump({ key: focus, seq, source: "url", messageId: focus })
+    } else {
+      setActiveJump(prev => (prev?.source === "url" ? undefined : prev))
+    }
+  }
+  activeJumpRef.current = activeJump
+  if (activeJump && activeJump.seq !== lastJumpSeqForHold.current) {
+    lastJumpSeqForHold.current = activeJump.seq
+    jumpHoldRef.current = true
+  }
+
+  const mineInput = useMemo(() => ({ me, state: liveState, message: rawMessages }) as State, [me, liveState, rawMessages])
+  const shownMessages = useWithMine(mineInput)
+
+  const cancelInFlightUnread = useCallback(() => {
+    inFlightUnread.current = undefined
+    clearTimeout(unreadTimeout.current)
+    unreadTimeout.current = undefined
+    offUnreadFlush.current?.()
+    offUnreadFlush.current = undefined
+  }, [])
+
+  const chat = project!.id
+  const chatKey = `w:${project!.id}`
+  const scopeKey = projectId
+  const title = project!.name
+
+  const data = useChatStreamData({
+    shownMessages,
+    allQuests,
+    allProjects,
+    allTasks,
+    allUsers,
+    allLeaders: slice.leader,
+    allRoutines: slice.routine,
+    allSettings: slice.settings,
+    me,
+    project: project!,
+    projectId,
+    projectFirst: slice.first,
+    projectHistoryStart: slice.historyStart,
+    freshLines,
+    archived,
+    showBefore,
+    activeJump,
+    answeredSeq,
+    guest,
+    owners,
+    revealedQuests,
+  })
+
+  const [decisionSeq, setDecisionSeq] = useState<number>()
+  if (data.decisionJump && activeJump && decisionSeq !== activeJump.seq) setDecisionSeq(activeJump.seq)
+  if (!data.decisionJump && !showBefore && activeJump && activeJump.seq === decisionSeq) setActiveJump(undefined)
+
+  const nameOf = (id?: string) => allUsers.find(u => u.id === id)?.name
+  const named = useMemo(() => memberIds.flatMap(id => allUsers.find(u => u.id === id)?.name ?? []), [project?.members, allUsers, here])
+  const names = named.filter(n => n !== me?.name)
+  const thinking = gods.flatMap(p => { const run = turnOf(p); return run ? [{ project: p, run }] : [] })
+  const typing = (here?.typing ?? []).filter(id => id !== me?.id).map(id => nameOf(id) ?? "Somebody")
+  const target = useCallback((): Target => ({ project: project!.id }), [project?.id])
+  const markOnDraft = useCallback((file: File) => attachMarked(chat, { project: project!.id }, file), [chat, project?.id])
+  const sentWishes = useMemo(() => {
+    if (guest || archived) return undefined
+    const s = new Set<string>()
+    for (const m of data.messages) if (m.from === "you" && !m.todo && !m.todos?.length && m.text) s.add(m.text.trim())
+    return s
+  }, [guest, archived, data.messages])
+  const people: GodHeadMember[] = useMemo(
+    () => memberIds.map(id => ({ id, name: nameOf(id) ?? "Somebody", here: here?.users.includes(id), isMe: id === me?.id || !!owners?.has(id) })),
+    [memberIds, here?.users, me?.id, allUsers],
+  )
+
+  useRegisterChatScope(chat, archived)
+
+  const actions = useChatActions({
+    chat, chatKey, archived, guest, scrollRef, streamInnerRef, itemRefs,
+    itemEntries: data.itemEntries, users: allUsers, projects: allProjects,
+    media: slice.media, todos: slice.todo, meId: me?.id,
+    projectById: data.projectById, tasksByQuest: data.tasksByQuest, titleOfByProject: data.titleOfByProject,
+  })
+
+  const streamHasTarget = !!activeJump && data.stream.some(it =>
+    it.key === activeJump.key
+    || (it.kind === "quest" && !!activeJump.messageId && it.history.some(h => h.id === activeJump.messageId)),
+  )
+
+  const jump = useChatJump({
+    projectId, scopeKey, liveState, projectFirst: slice.first, historyBefore: data.historyBefore,
+    messages: data.messages, quests: data.quests, streamHasTarget, activeJump, setActiveJump,
+    nextJumpSeq, activeJumpRef, answeredSeq, setAnsweredSeq, setRevealedQuests,
+    streamInnerRef, itemRefs, setRovingKey: actions.setRovingKey, clearHold: actions.clearHold,
+    inFlightUnread, unreadOlderDoneRef, setPlacingUnread, setUnreadOlderTick, offUnreadFlush, cancelInFlightUnread,
+  })
+
+  const visit = useChatVisit({
+    scrollRef, itemRefs, chatKey, scopeKey, projectId, guest, archived, route, liveState,
+    liveHellos: slice.hellos, me, users: allUsers, activeJump, seenEntries: data.seenEntries,
+    messages: data.messages, full: data.full, historyBefore: data.historyBefore, latestFresh,
+    showBefore, newestAt: data.newestAt, newestNonOwnAt: data.newestNonOwnAt, jumpHoldRef,
+    inFlightUnread, unreadTimeout, offUnreadFlush, unreadOlderDoneRef, unreadOlderTick,
+    setUnreadOlderTick, placingUnread, setPlacingUnread, cancelInFlightUnread,
+  })
+
+  const activeRovingKey = actions.rovingKey && data.itemEntries.some(it => it.key === actions.rovingKey)
+    ? actions.rovingKey
+    : data.itemEntries.at(-1)?.key
+
+  const committedDivider = useRef(latestFreshId)
+  useLayoutEffect(() => {
+    if (committedDivider.current !== latestFreshId || resetDividerRef.current) {
+      committedDivider.current = latestFreshId
+      resetDividerRef.current = false
+      actions.setFocusedKey(undefined)
+      actions.setHoveredKey(undefined)
+      actions.setRovingKey(undefined)
+      jump.setFlashed(undefined)
+      jump.setJumpFeedback(undefined)
+      previousJump.current?.citeReq?.resolve("gone")
+      jump.cancelInFlight()
+      cancelInFlightUnread()
+      visit.placedSeqRef.current = visit.pendingPlaceSeqRef.current
+      actions.clearHold()
+      clearActiveHighlight()
+      jump.clearJumpTimers()
+    }
+    previousJump.current = activeJump
+  }, [latestFreshId, activeJump, jump, actions, cancelInFlightUnread, visit])
+
+  useKeys([
+    { key: "g", label: "Jump to next item needing you", group: "Chat", run: () => { if (!data.gold.length) return false; jump.jumpGold(data.gold[0]!) } },
+    { key: "b", label: "Open quest board", group: "Chat", run: () => go(`w/${project!.id}/board`) },
+  ], true)
+
+  const askOlder = () => {
+    for (const id of data.full) order("older", { project: id, before: data.historyBefore })
+  }
+
+  const renderEntry = useCallback((it: ChatStreamEntry) => renderChatEntry({
+    it, MessageComponent, itemRefs, activeRovingKey,
+    hoveredKey: actions.hoveredKey, focusedKey: actions.focusedKey, heldKey: actions.heldKey,
+    setHoveredKey: actions.setHoveredKey, setFocusedKey: actions.setFocusedKey, setRovingKey: actions.setRovingKey,
+    entryInfo: actions.entryInfo, onItemKeyDown: actions.onItemKeyDown, startReply: actions.startReply, doCopy: actions.doCopy,
+    archived, visitLineKey: visit.visitLineKey, flashed: jump.flashed, activeJump, guest, owners,
+    routines: slice.routine, todos: slice.todo, media: slice.media, wrong: slice.wrong,
+    liveOpen: liveState === "open", allProjects, allQuests, allUsers, messages: data.messages,
+    meId: me?.id, named, chat, target, sentWishes, onOpenReply: jump.onOpenReply, markOnDraft,
+    projectById: data.projectById, titleByProject: data.titleByProject, usualByProject: data.usualByProject, tasksByQuest: data.tasksByQuest,
+  }), [MessageComponent, actions, activeRovingKey, archived, visit.visitLineKey, data, jump, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
+
+  const visitNew = useMemo(
+    () => (visit.visitMark !== undefined && visit.visitLineKey ? firstNew(data.seenEntries, visit.visitMark, me, allUsers) : undefined),
+    [data.seenEntries, visit.visitMark, visit.visitLineKey, me, allUsers],
+  )
+  const unreadCount = visit.reachedEndInVisit ? 0 : (visitNew?.count ?? 0)
+
+  return (
+    <main className="chatpane gchat">
+      <GodHead
+        project={project} gods={gods} members={people} quests={data.quests} tasks={allTasks}
+        countsScope={data.chatScope} usualMap={project ? data.usualByProject.get(project.id) : undefined}
+        thinking={thinking} guest={guest} archived={archived}
+        onBack={() => go("menu")} onBoard={() => go(`w/${project!.id}/board`)}
+        onMap={project && !guest ? () => go(`w/${project.id}`) : undefined}
+        onSettings={!guest ? () => go(`w/${project!.id}/setup`) : undefined}
+        actions={<FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />}
+      />
+      <OffscreenNeedsBar scrollRef={scrollRef} items={data.gold} total={guest || archived ? 0 : data.chatScope.needsYou} onJump={jump.jumpGold} />
+      <Scroll
+        key={project!.id} scrollRef={scrollRef} innerRef={streamInnerRef} chatKey={chatKey}
+        divider={latestFreshId} count={data.stream.length} first={data.stream[0]?.key} last={data.stream.at(-1)?.key}
+        focus={activeJump && (activeJump.source !== "cite" || jump.citeVerified) ? activeJump.key : undefined}
+        focusSeq={activeJump?.seq ?? 0} onReached={jump.onReached}
+        placeUnreadSeq={visit.placeUnreadSeq} placingUnread={placingUnread} onPlacedUnread={visit.onPlacedUnread}
+        unreadCount={unreadCount} onUserScroll={visit.onUserScroll} onToEnd={visit.onToEnd}
+        hasItems={data.itemEntries.length > 0} hasNewLine={Boolean(visit.visitLineKey)} touchCite={Boolean(actions.touchCiteSel)}
+        overlay={
+          <>
+            {actions.showHoldBar && (
+              <HoldBar
+                who={(actions.touchCiteSel?.source.message ? actions.touchLabel : actions.heldInfo?.who) ?? actions.touchLabel ?? "Selected passage"}
+                preview={actions.touchCiteSel ? replySnippet(actions.touchCiteSel.text, 80) : actions.heldInfo?.preview}
+                canCite={Boolean(actions.touchCiteSel)}
+                citeLabel={actions.touchLabel ? `Cite selected passage from ${actions.touchLabel}` : "Cite selected passage"}
+                onCitePointerDown={() => pinCiteSelection()}
+                onCite={() => { citeCurrentSelection({ targetChat: chat, openComment: false, mode: "touch" }); actions.clearHold() }}
+                canReply={!archived && Boolean(actions.barEntry)} canCopy={Boolean(actions.barEntry)}
+                replyLabel={actions.heldInfo?.replyLabel ?? "Reply"} copyLabel={actions.heldInfo?.copyLabel ?? "Copy"}
+                onReply={() => { if (actions.barEntry) actions.startReply(actions.barEntry) }}
+                onCopy={() => { if (actions.barEntry) void actions.doCopy(actions.barEntry) }}
+              />
+            )}
+            <JumpNotice feedback={jump.jumpFeedback} />
+            <CopyNotice feedback={actions.copyFeedback} />
+          </>
+        }
+        older={
+          data.hiddenBefore
+            ? () => { startTransition(() => setShowBefore(true)); if (!data.localBefore) askOlder() }
+            : data.full.length ? askOlder : undefined
+        }
+      >
+        {!data.stream.length && (
+          <div className="gchat-hello">
+            <SigilFrame src={mark} kind="workspace" tone="run" size={56} />
+            <h2>{title}</h2>
+            <p>{memberIds.length ? "Everybody who shares this God writes here. Say what you need, and I make quests of it." : "I am the God of this workspace. Tell me what you need, and I make quests of it."}</p>
+          </div>
+        )}
+        <StreamRows entries={data.stream} renderEntry={renderEntry} />
+        <Speaking project={project?.id} users={allUsers} projects={allProjects} meId={me?.id} MessageComponent={MessageComponent} />
+        <Working thinking={thinking} typing={typing} guest={guest} />
+      </Scroll>
+      {archived ? (
+        <>
+          <Outbox chat={chat} open={liveState === "open"} />
+          <div className="archived-bar" role="status">
+            <p>This workspace is archived. Nothing runs.</p>
+            {owners && <Button kind="main" onClick={() => order("project", { id: project!.id, archived: false })}>Bring it back</Button>}
+          </div>
+        </>
+      ) : (
+        <Composer
+          chat={chat} target={target} names={names} speech={slice.speech} open={liveState === "open"}
+          placeholder={`Write to ${title}`}
+          onTyping={memberIds.length ? () => { if (Date.now() - typed.current > 2000 && liveState === "open") { typed.current = Date.now(); order("typing", { project: project!.id }) } } : undefined}
+        />
+      )}
+      <TipAnnouncer />
+    </main>
+  )
+}

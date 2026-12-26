@@ -90,7 +90,12 @@ need(oldLink("#r/room-1/board", gods) === `w/${L}/board` && within("/#r/room-1/b
 
 // --- What the server answers itself ---
 const main = readFileSync(`${import.meta.dir}/../../src/main.ts`, "utf8"), sw = readFileSync(`${import.meta.dir}/../../src/web/sw.js`, "utf8")
-const firsts = new Set([...main.matchAll(/first === "([\w-]+)"/g), ...main.matchAll(/path === "\/([\w-]+)/g)].map(m => m[1]!))
+const routesBlock = /routes:\s*\{([\s\S]*?)\n\s*\},\n\s*fetch:/.exec(main)?.[1] ?? ""
+const firsts = new Set([
+  ...routesBlock.matchAll(/^\s*"\/([\w-]+)(?:\/|")/gm),
+  ...main.matchAll(/first === "([\w-]+)"/g),
+  ...main.matchAll(/path === "\/([\w-]+)/g),
+].map(m => m[1]!))
 need(firsts.size > 10, "The paths in src/main.ts were not found")
 for (const f of firsts) need(ANSWERED.includes(f), `src/main.ts answers /${f}, so it belongs into ANSWERED in src/address.ts and in src/web/sw.js`)
 need(sw.includes(`const ANSWERED = [${ANSWERED.map(a => `"${a}"`).join(", ")}]`), "src/web/sw.js has another list than src/address.ts")

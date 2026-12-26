@@ -8,10 +8,10 @@
  *   deferred hello replacement (and preserving after user writes), guest & signed-out & wrong-origin refusals,
  *   double /add/new idempotence, WebSocket orders.project silence, and zero secret leakage in responses/DB/logs.
  */
-import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { collections } from "../../src/schema.ts"
+import { fakeTs } from "../fake-ts.ts"
 import {
   cleanRepoText,
   factsFrom,
@@ -130,12 +130,7 @@ mkdirSync(homeDir, { recursive: true, mode: 0o700 })
 seedMakeBelieveRepos(tmp, reposDir, otherDir)
 
 // Seed an existing active workspace, an archived workspace, an owner user, a guest user, and an own online server.
-const db = new Database(join(homeDir, "ichor.db"), { create: true })
-db.run("PRAGMA journal_mode = WAL")
-db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-const putDoc = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-  db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
-
+const ts = fakeTs()
 const defaultModels = {
   god: "claudeAgent/claude-opus-5-6:medium",
   leader: "claudeAgent/claude-opus-5-6:high",
@@ -143,9 +138,9 @@ const defaultModels = {
   judge: "claudeAgent/claude-opus-5-6:high",
   helper: "claudeAgent/claude-haiku-5-5:low",
 }
-putDoc("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() - 10_000 })
-putDoc("user", { id: "guest1", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() - 10_000 })
-putDoc("project", {
+ts.seed("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() - 10_000 })
+ts.seed("user", { id: "guest1", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() - 10_000 })
+ts.seed("project", {
   id: "proj-active",
   name: "Existing Active",
   url: "https://github.com/owner/existing-active",
@@ -155,7 +150,7 @@ putDoc("project", {
   push: "ask",
   models: defaultModels,
 })
-putDoc("project", {
+ts.seed("project", {
   id: "proj-arch",
   name: "Existing Archived",
   url: "https://github.com/owner/existing-arch",
@@ -166,14 +161,13 @@ putDoc("project", {
   models: defaultModels,
   archived: Date.now() - 5_000,
 })
-putDoc("server", {
+ts.seed("server", {
   id: "local",
   ssh: null,
   on: true,
   load: { at: Date.now(), online: true, cores: 4, load1: 0.2, freeGb: 8, totalGb: 16, diskGb: 50 },
 })
-putDoc("settings", { id: "main", rent: { ...rentDefaults } })
-db.close()
+ts.seed("settings", { id: "main", rent: { ...rentDefaults } })
 
 // Pre-seed a stale folder in $HOME/ichor/look/ older than 1 hour to prove cleanup removes it.
 const lookRoot = join(tmp, "ichor", "look")
@@ -205,6 +199,7 @@ const app = Bun.spawn([process.execPath, "src/main.ts"], {
     ICHOR_GITHUB_API: apiUrl,
     ICHOR_GITHUB_RAW: rawUrl,
     GITHUB_TOKEN_FILE: tokenFile,
+    ...ts.env,
   },
 })
 
@@ -256,12 +251,10 @@ try {
   const ownerCookie = setCookie.split(";")[0]!
   need(ownerCookie.startsWith("ichor="), `Failed to get owner session cookie: ${setCookie}`)
 
-  // Create a guest session directly in auth.db.
+  // Create a guest session directly in the fake TerraScale private store.
   const guestRawTok = "guest-session-token-for-add-test"
-  const guestHash = createHash("sha256").update(guestRawTok).digest("hex")
-  const authDb = new Database(join(homeDir, "auth.db"))
-  authDb.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [guestHash, "guest1", "guest@example.com", "ts", Date.now() + 86_400_000])
-  authDb.close()
+  ts.seedSession({ token: guestRawTok, user: "guest1", email: "guest@example.com", via: "ts", until: Date.now() + 86_400_000 })
+  await Bun.sleep(50)
   const guestCookie = `ichor=${guestRawTok}`
 
   // --- Auth, guest & origin checks ---
@@ -397,14 +390,17 @@ try {
     const newCli = await req("/add/new", { method: "POST", cookie: ownerCookie, body: { url: lookCli.json.url, branch: lookCli.json.branch } })
     need(newCli.status === 200 && newCli.json.id, `tiny-cli new failed: ${newCli.text}`)
 
-    // Verify both hellos in ichor.db.
-    const checkDb = new Database(join(homeDir, "ichor.db"), { readonly: true })
-    const getDoc = (kind: string, id: string) => {
-      const row = checkDb.query<{ json: string }, [string, string]>("SELECT json FROM docs WHERE kind = ? AND id = ?").get(kind, id)
-      return row ? JSON.parse(row.json) : undefined
+    // Verify both hellos in fake TerraScale.
+    const getDoc = (kind: string, id: string) => ts.get<any>(kind, id)
+    const waitDoc = async (kind: string, id: string, pred?: (d: any) => boolean) => {
+      for (const end = Date.now() + 3_000; Date.now() < end; await Bun.sleep(20)) {
+        const d = getDoc(kind, id)
+        if (d && (!pred || pred(d))) return d
+      }
+      return getDoc(kind, id)
     }
-    const hWeb = getDoc("message", `hello-${r1.id}`)
-    const hCli = getDoc("message", `hello-${newCli.json.id}`)
+    const hWeb = await waitDoc("message", `hello-${r1.id}`)
+    const hCli = await waitDoc("message", `hello-${newCli.json.id}`)
     need(hWeb && hWeb.from === "god" && hWeb.asks === false && Array.isArray(hWeb.wishes) && hWeb.wishes.length === 3,
       `Lantern hello invalid: ${JSON.stringify(hWeb)}`)
     need(hCli?.text.includes("There are no tests, README or automatic checks yet.") && hCli.from === "god" && hCli.asks === false && Array.isArray(hCli.wishes) && hCli.wishes.length === 3,
@@ -417,12 +413,12 @@ try {
     await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "https://git.example.test/team/box", branch: "other" } })
     const newBox = await req("/add/new", { method: "POST", cookie: ownerCookie, body: { url: "https://git.example.test/team/box", name: "Team Box", branch: "main" } })
     need(newBox.status === 200 && newBox.json.id, `newBox failed: ${newBox.text}`)
-    const helloBefore = getDoc("message", `hello-${newBox.json.id}`)
+    const helloBefore = await waitDoc("message", `hello-${newBox.json.id}`)
     need(helloBefore.text.includes("still looking"), `Expected placeholder hello before see: ${helloBefore.text}`)
     await Bun.sleep(20)
     const seeBox = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "https://git.example.test/team/box", branch: "main" } })
     need(seeBox.status === 200 && seeBox.json.files === 3, `seeBox failed: ${seeBox.text}`)
-    const helloAfter = getDoc("message", `hello-${newBox.json.id}`)
+    const helloAfter = await waitDoc("message", `hello-${newBox.json.id}`, d => d.text.includes("Rust"))
     need(helloAfter.id === helloBefore.id && helloAfter.at === helloBefore.at, "Replaced hello must keep same id and same at")
     need(helloAfter.text.includes("Rust") && !helloAfter.text.includes("still looking"), `Expected updated hello with Rust: ${helloAfter.text}`)
 
@@ -447,9 +443,10 @@ try {
     wsWrite.close()
     const failed = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "OWNER/RATE-LIMITED-2", branch: "develop" } })
     need(failed.status === 200 && failed.text === "{}", failed.text)
-    need(getDoc("message", `hello-${newRate.json.id}`).text.includes("still looking"), "Failure replaced a conversation")
+    need((await waitDoc("message", `hello-${newRate.json.id}`)).text.includes("still looking"), "Failure replaced a conversation")
     const retry = await req("/add/see", { method: "POST", cookie: ownerCookie, body: { url: "owner/rate-limited-2", branch: "develop" } })
     need(retry.status === 200 && retry.json.files === 2, retry.text)
+    await Bun.sleep(100)
     const helloKept = getDoc("message", `hello-${newRate.json.id}`)
     need(helloKept.text.includes("still looking"), `Hello must not be replaced after the user wrote: ${helloKept.text}`)
 
@@ -486,19 +483,17 @@ try {
       if (early) await inspect()
       const made = await req("/add/new", { method: "POST", cookie: ownerCookie, body: { url: url + ".git", name: "Private", branch: "main" } })
       need(made.status === 200 && made.json.id, made.text)
-      const readHello = () => getDoc("message", `hello-${made.json.id}`)
-      const before = readHello()
+      const before = await waitDoc("message", `hello-${made.json.id}`)
       if (!early) {
         need(before.text.includes("still looking"), before.text)
         await inspect()
       }
-      const after = readHello()
+      const after = await waitDoc("message", `hello-${made.json.id}`, d => !d.text.includes("still looking"))
       need(after.id === before.id && after.at === before.at, "Failure changed the greeting identity or time")
       need(after.text.startsWith("I am the God of Private.") && !after.text.includes("still looking")
         && after.text.endsWith("I could not read the repository files. Pick a wish below or write your own."), after.text)
       need(JSON.stringify(after.wishes) === JSON.stringify(helloWishes()), "Failure must keep general wishes")
     }
-    checkDb.close()
 
     // Private without access (with key) -> hidden with different text from without key,
     // then owner gives access -> looking again immediately sees it (404 not cached for 10 min).
@@ -571,9 +566,10 @@ try {
   await app.exited
   const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise])
 
-  const finalDb = new Database(join(homeDir, "ichor.db"), { readonly: true })
-  const allDocs = finalDb.query<{ json: string }, []>("SELECT json FROM docs").all().map(r => r.json).join("\n")
-  finalDb.close()
+  const allDocs = [
+    ...Object.keys(collections).flatMap(k => ts.docs(k).map(d => JSON.stringify(d))),
+    ...["private_kv"].flatMap(n => [...ts.rawCollection(n).values()].map(d => JSON.stringify(d))),
+  ].join("\n")
 
   const combined = `${allResponses.join("\n")}\n${allDocs}\n${stdout}\n${stderr}`
   for (const secretStr of [GOOD_TOKEN, BAD_TOKEN, URL_SECRET_1, URL_SECRET_2]) {
@@ -583,6 +579,7 @@ try {
   console.log("All add workspace checks passed (with/without key, public, private, hidden, wrong, empty, already added/archived, secret-in-URL, refused key, rate-limit fallback + clone cleanup, slow GitHub, redirects, guest/signed-out/origin refusals, double add, 3 differing wishes, deferred hello, silent orders.project, zero secret leaks).")
 } finally {
   try { app.kill("SIGKILL") } catch {}
+  ts.close()
   gh.stop()
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }

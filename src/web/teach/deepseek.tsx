@@ -6,7 +6,7 @@ import { defaultValue } from "../../model-sets.ts"
 import { rentedCan } from "../../rent-models.ts"
 import type { Project, Server, TeachRule } from "../../types.ts"
 import { Button } from "../game/kit.tsx"
-import { useLive } from "../live.ts"
+import { useLiveSlice } from "../live.ts"
 import { limitFor, type ModelsHook } from "../models.tsx"
 import { useNow } from "../ui.tsx"
 import { injectStyleOnce } from "../style-once.ts"
@@ -105,8 +105,7 @@ export function DeepSeek(props: Props) {
 }
 
 function Servers({ cat, p, gods, rules, choose }: Props) {
-  const live = useLive()
-  const settings = live.settings.find(s => s.id === "main")
+  const { settings, server: serverList } = useLiveSlice(s => ({ settings: s.settings.find(x => x.id === "main"), server: s.server }))
   const list = cat.list as OwnerModelList | undefined
   const work = (list?.deepseekWork ?? []).filter(w => w.result === "done" && deep(w.model)).sort((a, b) => b.ended - a.ended)
   const models = cat.models.filter(m => deep(m.key))
@@ -116,8 +115,8 @@ function Servers({ cat, p, gods, rules, choose }: Props) {
   const rule = rules.findIndex(r => r.id === id) + 1
   const selected = rule ? id : ""
   const busy = cat.loading || cat.refreshing
-  const servers = [...live.server].sort((a, b) => Number(work.some(w => w.server === b.id)) - Number(work.some(w => w.server === a.id)))
-  const missing = work.filter(w => !live.server.some(s => s.id === w.server))
+  const servers = [...serverList].sort((a, b) => Number(work.some(w => w.server === b.id)) - Number(work.some(w => w.server === a.id)))
+  const missing = work.filter(w => !serverList.some(s => s.id === w.server))
 
   return <>
     <div className="ds-tools">
@@ -133,7 +132,7 @@ function Servers({ cat, p, gods, rules, choose }: Props) {
       </label> : <p>To edit here, choose “Let this God differ” above.</p>}
       <p>Choosing saves the model only. “Allow it” grants Party permission {p ? "in this workspace only" : "in all active workspaces"}. Ichor picks the server.</p>
     </div>
-    {!live.server.length && <p>No servers configured.</p>}
+    {!serverList.length && <p>No servers configured.</p>}
     <div className="ds-grid">{servers.map(s => {
       const read = cat.servers.find(r => r.id === s.id)
       const issue = catalogIssue(read, now)

@@ -1,7 +1,5 @@
 /** A throwaway Ichor with everything that the settings can show, an owner and a member of one God. */
-import { Database } from "bun:sqlite"
-import { createHash } from "node:crypto"
-import { join } from "node:path"
+import type { FakeTs } from "./fake-ts.ts"
 import { startIchor, type Page } from "./page-kit.ts"
 
 const now = Date.now(), H = 3_600_000
@@ -21,15 +19,17 @@ export const made: Record<string, { id: string }[]> = {
   routine: [{ id: "r1", project: "harbor", kind: "tidy", state: "done", at: now - 9 * H, ended: now - 9 * H + 60_000, changes: ["Two notes said the same and are one now."], undo: [{ kind: "project", doc: {} }] }] as never,
   settings: [{ id: "main", versions: [{ version: "a1b2c3", at: now - H, news: ["Ichor learned to fly", "And to land"] }, { version: "a1b2c2", at: now - 9 * H }], home: "git@github.com:made-up/home.git", rent: { on: false, most: 2, day_usd: 1, month_usd: 10, cpu: 4, memory_gb: 8, disk_gb: 20, idle_min: 10, delete_days: 3 }, rent_state: { at: now, balance_usd: 29.68, day_usd: 0.03, month_usd: 0.03 } }] as never,
 }
+const stores = new Map<string, FakeTs>()
+
 /** A session for the member and one for the owner, without a sign-in. */
 export const start = (env: Record<string, string> = {}) => startIchor({
   docs: Object.entries(made).flatMap(([kind, l]) => l.map(doc => ({ kind, id: doc.id, doc: doc as never }))),
   env: { ICHOR_TEST: "1", ICHOR_OWNER: "o@example.invalid", SPEECH: JSON.stringify({ url: "http://127.0.0.1:1" }), ...env },
-  beforeStart(home) {
-    const db = new Database(join(home, "auth.db"), { create: true })
-    db.run("CREATE TABLE sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-    for (const u of made.user as { id: string; email: string }[]) db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [createHash("sha256").update(u.id).digest("hex"), u.id, u.email, now + 10 * H])
-    db.close()
+  beforeStart(home, ts) {
+    for (const u of made.user as { id: string; email: string }[]) {
+      ts.seedSession({ token: u.id, user: u.id, email: u.email, until: now + 10 * H })
+    }
+    stores.set(home, ts)
   },
 })
 /** Opens a page as this user at an address. */
@@ -40,6 +40,7 @@ export async function enter(page: Page, url: string, user: "owner" | "mem", hash
 }
 /** What Ichor has stored now. */
 export function stored(home: string, kind: string, id: string): any {
-  const db = new Database(join(home, "ichor.db"), { readonly: true })
-  try { const r = db.query("SELECT json FROM docs WHERE kind = ? AND id = ?").get(kind, id) as { json: string } | null; return r && JSON.parse(r.json) } finally { db.close() }
+  const ts = stores.get(home)
+  if (!ts) throw new Error(`No fake TerraScale store registered for ${home}`)
+  return ts.get(kind, id)
 }

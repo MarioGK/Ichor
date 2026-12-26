@@ -1,11 +1,13 @@
 /** Making and installing the Ichor app against a made-up GitHub: every way it can go wrong, what each person sees, and events. */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { fakeGithub } from "../github-fake.ts"
+import { fakeTs } from "../fake-ts.ts"
 import { freePort } from "../side.ts"
 
 const root = mkdtempSync("/tmp/ichor-github-app-"), port = freePort(), origin = `http://127.0.0.1:${port}`
 const g = fakeGithub()
-Object.assign(process.env, { ICHOR_HOME: `${root}/home`, ICHOR_PORT: `${port}`, ICHOR_ORIGIN: origin, ICHOR_OWNER: "boss@example.com", ICHOR_EMPTY: "1", ICHOR_GITHUB_API: g.url, ICHOR_GITHUB_URL: g.url, ICHOR_TEST: "1" })
+const ts = fakeTs()
+Object.assign(process.env, { ICHOR_HOME: `${root}/home`, ICHOR_PORT: `${port}`, ICHOR_ORIGIN: origin, ICHOR_OWNER: "boss@example.com", ICHOR_EMPTY: "1", ICHOR_GITHUB_API: g.url, ICHOR_GITHUB_URL: g.url, ICHOR_TEST: "1", ...ts.env })
 delete process.env.GITHUB_TOKEN
 
 const logged: string[] = []
@@ -13,10 +15,12 @@ for (const how of ["log", "error"] as const) { const old = console[how]; console
 
 const { save } = await import("../../src/store.ts")
 const auth = await import("../../src/auth.ts")
+const { privateTable } = await import("../../src/private-store.ts")
 const gh = await import("../../src/github.ts")
 const app = await import("../../src/github-app.ts")
 await import("../../src/main.ts")
 type State = import("../../src/github-app.ts").State
+const sessionsTable = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
 
 let passed = 0
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
@@ -27,7 +31,8 @@ g.repos = [["Owner/Ichor", true], ["Bryta-Tech/bryta", true], ["TerraScale/terra
 const session = (id: string, email: string, role: "owner" | "guest") => {
   save("user", { id, name: id, email, role, at: 1 })
   const t = auth.token()
-  auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, 'ts', ?)", [auth.sha(t), id, email, Date.now() + 1e7])
+  const hash = auth.sha(t)
+  sessionsTable.set(hash, { hash, user: id, email, via: "ts", until: Date.now() + 1e7 })
   return `ichor=${t}`
 }
 const boss = session("boss", "boss@example.com", "owner"), other = session("boss2", "boss@example.com", "owner"), raf = session("raf", "raf@example.com", "guest")
@@ -150,9 +155,12 @@ need((await get("/github/installed?installation_id=99", "")).status === 200 && (
 const all = [g.hook, g.pem.split("\n")[1]!, "client-secret-never-kept", ...g.minted.map(x => x.token)]
 const shown = JSON.stringify([await owner(), await state(raf)])
 need(!all.some(x => shown.includes(x) || logged.join("\n").includes(x)), "A key is on the page or in the log.")
-for (const f of ["ichor.db", "ichor.db-wal", "github.db", "github.db-wal"]) { const text = readFileSync(`${root}/home/${f}`).toString("latin1"); need(!all.some(x => text.includes(x)), `A key is in ${f}.`) }
+need(!readdirSync(`${root}/home`).some(f => /\.db(-wal|-shm)?$/.test(f)), "Unexpected legacy .db file on disk.")
+const storeDump = JSON.stringify([ts.docs("project"), ts.privateRows("github_states"), ts.privateRows("github_events"), ts.privateRows("sessions")])
+need(!all.some(x => storeDump.includes(x)), "A key is in TerraScale storage.")
 
 console.log(`Making and installing the Ichor app: ${passed} checks.`)
+ts.close()
 g.stop()
 rmSync(root, { recursive: true, force: true })
 process.exit(0)

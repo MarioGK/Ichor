@@ -18,7 +18,6 @@
  *   - At 360px and 390px (touch) and 1440px, in dark and light themes: no horizontal scroll,
  *     tappable targets are at least 44px, and a 200-letter filename truncates cleanly in the middle.
  */
-import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -282,14 +281,8 @@ try {
     env: {
       ICHOR_OWNER: "owner@example.com",
     },
-    beforeStart(ichorHome) {
-      const adb = new Database(join(ichorHome, "auth.db"), { create: true })
-      adb.run("CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT, email TEXT, via TEXT, until INTEGER)")
-      adb.run(
-        "INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?)",
-        [createHash("sha256").update(GUEST_TOKEN).digest("hex"), "guest-1", "guest@example.com", "ts", Date.now() + 86_400_000],
-      )
-      adb.close()
+    beforeStart(_ichorHome, ts) {
+      ts.seedSession({ token: GUEST_TOKEN, user: "guest-1", email: "guest@example.com", via: "ts", until: Date.now() + 86_400_000 })
     },
     docs: [
       {

@@ -1,30 +1,25 @@
-import { Database } from "bun:sqlite"
+import { privateTable } from "../private-store.ts"
 import { ownerWaitKind, questNeedKind } from "../needs.ts"
 import { oneLine } from "../needs-words.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "../status.ts"
-import { get, home, newId } from "../store.ts"
+import { get, newId } from "../store.ts"
 import type { Quest } from "../types.ts"
 import { reportRequesters } from "./requesters.ts"
 
 // Keep only the active occurrence. A quest can leave and re-enter the same
 // state in one millisecond, and older events eventually fall off its history.
 // Reserve the id BEFORE sending so reconciliation retries the same message id.
-const db = new Database(`${home}/owner-reports.db`, { create: true })
-db.run("PRAGMA journal_mode = WAL")
-db.run("CREATE TABLE IF NOT EXISTS active (quest TEXT PRIMARY KEY, reason TEXT, episode TEXT)")
-const read = db.query<{ reason: string; episode: string }, [string]>("SELECT reason, episode FROM active WHERE quest = ?")
-const reserve = db.query("INSERT OR REPLACE INTO active VALUES (?, ?, ?)")
-const clear = db.query("DELETE FROM active WHERE quest = ?")
+const active = privateTable<{ reason: string; episode: string }>("owner_reports")
 
 function occurrence(id: string, reason?: string) {
-  const current = read.get(id)
+  const current = active.get(id)
   if (!reason) {
-    if (current) clear.run(id)
+    if (current) active.del(id)
     return
   }
   if (current?.reason === reason) return current.episode
   const episode = newId()
-  reserve.run(id, reason, episode)
+  active.set(id, { reason, episode })
   return episode
 }
 

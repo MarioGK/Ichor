@@ -30,7 +30,7 @@
  *    - Offline/empty list: typing still works everywhere
  *    - Optional --shots flag saves up to 3 PNGs under $HOME/ichor/shots/
  */
-import { Database } from "bun:sqlite"
+import { fakeTs } from "../fake-ts.ts"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
@@ -479,10 +479,8 @@ async function startIchor(opts: { seedCatalog: boolean }) {
   const ichorHome = join(tmp, "ichor")
   mkdirSync(ichorHome, { recursive: true })
 
-  const db = new Database(join(ichorHome, "ichor.db"), { create: true })
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  db.run("CREATE TABLE IF NOT EXISTS outbox (kind TEXT, id TEXT, json TEXT, rev INTEGER, PRIMARY KEY (kind, id))")
-  const putDoc = db.query("INSERT INTO docs VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json")
+  const ts = fakeTs()
+  const putDoc = { run: (kind: string, id: string, json: string) => ts.seed(kind, { ...JSON.parse(json), id }) }
 
   const now = Date.now()
   putDoc.run("server", "gamma", JSON.stringify({ id: "gamma", ssh: null, on: true }))
@@ -541,7 +539,6 @@ async function startIchor(opts: { seedCatalog: boolean }) {
     }))
     putDoc.run("task", `t-o-${i}`, JSON.stringify({ id: `t-o-${i}`, quest: qid, n: 1, title: "Build", brief: "b", role: "builder", after: [], state: "done", tries: 1 }))
   }
-  db.close()
 
   if (opts.seedCatalog) {
     const cache = {
@@ -658,6 +655,7 @@ async function startIchor(opts: { seedCatalog: boolean }) {
       ICHOR_EMPTY: "1",
       ICHOR_PORT: String(port),
       ICHOR_HOST: "127.0.0.1",
+      ...ts.env,
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -678,6 +676,7 @@ async function startIchor(opts: { seedCatalog: boolean }) {
     key,
     cleanup() {
       try { proc.kill() } catch {}
+      ts.close()
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     },
   }

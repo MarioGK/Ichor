@@ -3,7 +3,7 @@
  * Finds quests, messages, heroes (Leaders), settings, and executable moves ("pause quest 14", "open servers")
  * instantly at 0ms locally (even offline), merged with debounced server deep search for tasks/results/tavern/memory.
  */
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react"
 import type { Hit, HitKind } from "../../search.ts"
 import type { Project, Quest } from "../../types.ts"
 import { overAt } from "../../clock.ts"
@@ -11,7 +11,7 @@ import { can, isOwner } from "../../rights.ts"
 import type { ActionWhat } from "../../status.ts"
 import { addIsOpen, openAdd, parseRepoInput } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
-import { onFound, order, useLive, type State } from "../live.ts"
+import { onFound, order, useLiveSlice, type State } from "../live.ts"
 import { resolveNoteRoute } from "../routes.ts"
 import { questPath } from "../ui.tsx"
 import { busy, go, over, short, Tile } from "../ui.tsx"
@@ -205,9 +205,11 @@ function plainState(q: Quest): string {
   }
 }
 
+type SearchLiveState = Pick<State, "state" | "me" | "project" | "quest" | "leader" | "server" | "message" | "user" | "tavern">
+
 export function buildLocalEntries(opts: {
   query: string
-  live: State
+  live: SearchLiveState
   project?: Project
   searchAll: boolean
   onNavigate: (dest: string) => void
@@ -309,7 +311,7 @@ export function buildLocalEntries(opts: {
           id: `move:angel:${q.id}`,
           kind: "move",
           title: `Watch the Angel on #${q.n}: ${q.title}`,
-          snippet: q.round > 1 ? `The Angel tries everything, round ${q.round} (${pName}).` : `With the Angel in ${pName}.`,
+          snippet: q.round > 1 ? `The Angel verifies the change, round ${q.round} (${pName}).` : `With the Angel in ${pName}.`,
           badge: "Move",
           place: pName,
           projectId: q.project,
@@ -512,25 +514,7 @@ export type SearchPanelProps = {
 
 export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
   const open = useSyncExternalStore(subscribeOpen, () => isOpen, () => isOpen)
-  const liveStore = useLive()
-  const live = propLive ?? liveStore
-  const tone = useArtTone()
-  const guest = live.me?.role === "guest"
-
-  const [query, setQuery] = useState("")
-  const [searchAll, setSearchAll] = useState(false)
-  const [serverHits, setServerHits] = useState<Hit[]>([])
-  const [searching, setSearching] = useState(false)
-  const [active, setActive] = useState(0)
-  const [armedId, setArmedId] = useState<string | undefined>()
-  const [vvHeight, setVvHeight] = useState<number | undefined>()
-
   const inputRef = useRef<HTMLInputElement>(null)
-  const askRef = useRef(0)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  const listboxId = useId()
-  const baseOptId = useId()
 
   // Global Ctrl+K / Cmd+K (anywhere) and `/` (when not typing in a field), unless Add workspace is open.
   useEffect(() => {
@@ -561,9 +545,49 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
     return () => removeEventListener("keydown", onKey, true)
   }, [])
 
+  if (!open) return null
+  return propLive
+    ? <SearchPanelBody project={project} live={propLive} inputRef={inputRef} />
+    : <SearchPanelLive project={project} inputRef={inputRef} />
+}
+
+function SearchPanelLive({ project, inputRef }: { project?: Project; inputRef: RefObject<HTMLInputElement | null> }) {
+  const live = useLiveSlice(s => ({
+    state: s.state,
+    me: s.me,
+    project: s.project,
+    quest: s.quest,
+    leader: s.leader,
+    server: s.server,
+    message: s.message,
+    user: s.user,
+    tavern: s.tavern,
+  }))
+  return <SearchPanelBody project={project} live={live} inputRef={inputRef} />
+}
+
+function SearchPanelBody({ project, live, inputRef }: { project?: Project; live: SearchLiveState; inputRef: RefObject<HTMLInputElement | null> }) {
+  const tone = useArtTone()
+  const guest = live.me?.role === "guest"
+
+  const [query, setQuery] = useState("")
+  const deferredQuery = useDeferredValue(query)
+  const isDeferredStale = query !== deferredQuery
+  const [searchAll, setSearchAll] = useState(false)
+  const [serverHits, setServerHits] = useState<Hit[]>([])
+  const [searching, setSearching] = useState(false)
+  const [active, setActive] = useState(0)
+  const [armedId, setArmedId] = useState<string | undefined>()
+  const [vvHeight, setVvHeight] = useState<number | undefined>()
+
+  const askRef = useRef(0)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const listboxId = useId()
+  const baseOptId = useId()
+
   // Focus input and reset scope when opened.
   useEffect(() => {
-    if (!open) return
     setSearchAll(false)
     setArmedId(undefined)
     const raf = requestAnimationFrame(() => {
@@ -571,18 +595,17 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
       inputRef.current?.select()
     })
     return () => cancelAnimationFrame(raf)
-  }, [open])
+  }, [inputRef])
 
   // Track mobile virtual keyboard height via visualViewport while open.
   useEffect(() => {
-    if (!open) { setVvHeight(undefined); return }
     const vv = window.visualViewport
     if (!vv) return
     const sync = () => setVvHeight(Math.round(vv.height))
     sync()
     vv.addEventListener("resize", sync)
     return () => vv.removeEventListener("resize", sync)
-  }, [open])
+  }, [])
 
   // Subscribe to server deep search answers, dropping stale ones.
   useEffect(() => onFound(res => {
@@ -601,7 +624,6 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
   // Debounced server deep search (120ms) for full history, task briefs, results, tavern, memory.
   useEffect(() => {
     clearTimeout(timerRef.current)
-    if (!open) return
     const trimmed = query.trim()
     setActive(0)
     setArmedId(undefined)
@@ -622,7 +644,7 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
       setSearching(order("search", payload))
     }, 120)
     return () => clearTimeout(timerRef.current)
-  }, [open, query, live.state, scopeProject])
+  }, [query, live.state, scopeProject])
 
   const projectNames = useMemo(() => new Map(live.project.map(p => [p.id, p.name])), [live.project])
 
@@ -648,9 +670,9 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
       }
       if (
         q?.plan?.summary &&
-        query.trim() &&
-        q.plan.summary.toLowerCase().includes(query.trim().toLowerCase()) &&
-        ![q.title, q.goal, ...(q.words ?? [])].some(s => s.toLowerCase().includes(query.trim().toLowerCase()))
+        deferredQuery.trim() &&
+        q.plan.summary.toLowerCase().includes(deferredQuery.trim().toLowerCase()) &&
+        ![q.title, q.goal, ...(q.words ?? [])].some(s => s.toLowerCase().includes(deferredQuery.trim().toLowerCase()))
       ) {
         return `${base}/plan`
       }
@@ -678,7 +700,7 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
 
   const { groups, flat } = useMemo(() => {
     const local = buildLocalEntries({
-      query,
+      query: deferredQuery,
       live,
       project,
       searchAll,
@@ -744,17 +766,15 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
       grouped.push({ kind: k, items })
     }
     return { groups: grouped, flat: ordered }
-  }, [query, live, project, searchAll, serverHits, projectNames])
+  }, [deferredQuery, live, project, searchAll, serverHits, projectNames])
 
   const safeActive = flat.length ? Math.min(active, flat.length - 1) : -1
   const activeOptionId = safeActive >= 0 ? `${baseOptId}-${safeActive}` : undefined
 
   useEffect(() => {
-    if (!open || !activeOptionId) return
+    if (!activeOptionId) return
     document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" })
-  }, [open, activeOptionId])
-
-  if (!open) return null
+  }, [activeOptionId])
 
   const trimmed = query.trim()
   const disconnected = live.state !== "open"
@@ -923,7 +943,7 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
 
           {flat.length > 0 && (
             <>
-              {searching && !disconnected && <p className="sr-updating" role="status">Checking full history…</p>}
+              {(isDeferredStale || (searching && !disconnected)) && <p className="sr-updating" role="status">{isDeferredStale ? "Updating…" : "Checking full history…"}</p>}
               <div id={listboxId} className="sr-results" role="listbox" aria-label="Search results">
                 {groups.map(g => {
                   const labelId = `${baseOptId}-g-${g.kind}`

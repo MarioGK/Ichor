@@ -5,8 +5,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
-  padding: max(var(--space-2), env(safe-area-inset-top)) var(--space-3)
-    calc(var(--space-6) + env(safe-area-inset-bottom) + var(--ib-keyboard, 0px));
+  padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right))
+    calc(var(--space-6) + env(safe-area-inset-bottom) + var(--ib-keyboard, 0px)) max(var(--space-3), env(safe-area-inset-left));
   scroll-padding-block: var(--space-3) calc(var(--tap) + env(safe-area-inset-bottom));
 }
 
@@ -16,8 +16,17 @@
   gap: var(--space-3);
 }
 
-.ib-body { max-width: 720px; margin: auto; }
-.ib-head { display: grid; gap: var(--space-half); }
+.ib-body { max-width: 960px; margin: auto; }
+.ib-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.ib-item { min-width: 0; }
+.ib-item:not([data-decision]), .ib-item[data-focused] {
+  grid-column: 1 / -1;
+  max-width: 720px;
+  width: 100%;
+  justify-self: start;
+}
+.ib-item[data-decision]:not([data-focused]) { display: grid; }
+.ib-head { display: grid; gap: var(--space-half); max-width: 720px; }
 .ib-head h1 { font: 740 var(--size-5)/1.2 var(--font-head); margin: 0; }
 .ib-head span, .ib-page .gask-since { font-variant-numeric: tabular-nums; }
 .ib-page:has(.ib-item) .ib-head span { color: var(--gold); }
@@ -57,5 +66,7 @@
 .ib-dactions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 
 @media (max-width: 520px) {
+  .ib-item .gask-choices { flex-direction: row; flex-wrap: wrap; }
+  .ib-item .gask-choice.gk-btn { width: auto; flex: 1 0 auto; }
   .ib-item .gask-form .gk-btn, .ib-composer .ib-dactions .gk-btn { width: 100%; }
 }

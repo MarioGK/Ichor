@@ -16,6 +16,8 @@ import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 import { modelList } from "./catalog.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
+import { FLASH_REVIEW, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
+import { FLASH_ANGEL } from "./model-sets.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
 
@@ -497,6 +499,23 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
 
 export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
+  if (p.models?.judge === FLASH_ANGEL) {
+    const campaign = q.part
+      ? campaignContext(q, x.siblings ?? [], { showWholeGoal: false })
+      : campaignForJudge(q, peersOf(x))
+    const earlier = q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
+    const recheck = x.passed
+      ? `Already passed at ${x.passed}. Review git diff ${x.passed}..HEAD for join regressions only. Reuse earlier wish evidence where the join changed nothing.`
+      : earlier ? "Recheck the prior blockers and affected paths. Reuse proof for unchanged wishes." : undefined
+    return `You are the Angel for quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Aim for one concise verdict within ${x.passed ? 3 : FLASH_REVIEW_MINUTES} minutes.
+Quest: ${q.title}
+${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part(q.part ? PART_HEAD : "Campaign:", campaign)}${scope(q.rest)}${part("The God says:", x.godNote)}${part("Ichor proof (do not rerun):", x.proofs)}${part("Previous blockers:", earlier)}${part("Review scope:", recheck)}${part("Files:", x.files)}${part("Tests changed in repair (check that they still prove the feature):", bullets(x.righted))}${part("Joined quests:", x.cars?.length ? carsSay(x.cars) : undefined)}
+${x.passed ? "" : `Use git diff origin/${p.branch}...HEAD.`}${x.with?.length ? ` This copy also holds quests ${x.with.join(", ")}. To isolate the quest's own changes use git diff origin/${p.branch}...origin/ichor/q${q.n}.` : ""}${x.early ? ` This review is before joining newer ${p.branch}. Ignore missing upstream changes.` : ""}
+${FLASH_REVIEW}
+${ASK_RULE}
+
+${json(FLASH_REVIEW_SHAPE)}`
+  }
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : (q.rest as Rest | undefined)?.movedFindings?.includes(f.n) ? "deferred" : "repaired"}]: ${f.text}`).join("\n")
     : undefined
@@ -558,6 +577,14 @@ export const LOOK_NOW = `Your three minutes are over. Begin nothing new and answ
 
 export const look = (p: Project, q: Quest, x: { files: string; proofs?: string }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
+  if (p.models?.judge === FLASH_ANGEL) return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Take at most three minutes.
+Quest: ${q.title}
+${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}
+Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
+${FLASH_REVIEW}
+${ASK_RULE}
+
+${json(FLASH_REVIEW_SHAPE.replace('{"passed":true', '{"passed":true,"small":true'))}`
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
     : undefined

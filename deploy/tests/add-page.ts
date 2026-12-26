@@ -11,10 +11,10 @@
  * - 360, 390 and 1440 px, dark and light: zero horizontal overflow, >= 44px touch targets, >= 16px field
  * - Optional ICHOR_SHOTS=<dir> saves screenshots of dialog (list, found, fault) and hello at 390 and 1440, dark and light
  */
-import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
+import { fakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 import {
   GOOD_TOKEN,
@@ -58,11 +58,13 @@ const extraRepos: MockUserRepo[] = Array.from({ length: 55 }, (_, i) => ({
 const gh = startMakeBelieveGitHub({ extraRepos })
 
 const procs: Bun.Subprocess[] = []
+const ts = fakeTs()
 
 async function cleanup() {
   for (const p of procs) { try { p.kill("SIGTERM") } catch {} }
   await Bun.sleep(200)
   for (const p of procs) { try { if (p.exitCode === null) p.kill("SIGKILL") } catch {} }
+  ts.close()
   gh.stop()
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
@@ -74,21 +76,14 @@ const setToken = (tok?: string) => {
 
 try {
   // Seed an EMPTY Ichor (no workspaces yet!) with owner + own online server.
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
-
-  put("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() - 10_000 })
-  put("server", {
+  ts.seed("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() - 10_000 })
+  ts.seed("server", {
     id: "local",
     ssh: null,
     on: true,
     load: { at: Date.now(), online: true, cores: 4, load1: 0.2, freeGb: 8, totalGb: 16, diskGb: 50 },
   })
-  put("settings", { id: "main", rent: { ...rentDefaults } })
-  db.close()
+  ts.seed("settings", { id: "main", rent: { ...rentDefaults } })
 
   // Start WITHOUT GitHub key first.
   setToken(undefined)
@@ -112,6 +107,7 @@ try {
       ICHOR_GITHUB_API: gh.apiUrl,
       ICHOR_GITHUB_RAW: gh.rawUrl,
       GITHUB_TOKEN_FILE: tokenFile,
+      ...ts.env,
     },
   })
   procs.push(app)

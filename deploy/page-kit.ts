@@ -18,11 +18,11 @@
  *   `penDrag` / `penTap` (`pointerType: "pen"`), `keys`, `press`, `chooseFiles` (`DOM.setFileInputFiles`),
  *   `setNetwork("offline" | "slow" | "online" | custom)` (`Network.emulateNetworkConditions`), `shot`, `cdp`.
  */
-import { Database } from "bun:sqlite"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, extname, join, resolve } from "node:path"
+import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { findChromium } from "./logo-shots.ts"
 
 export { findChromium }
@@ -61,6 +61,7 @@ export interface IchorServer {
   port: number
   home: string
   key: string
+  ts: FakeTs
   signIn(page: Page, hash?: string): Promise<void>
   close(): Promise<void>
 }
@@ -286,27 +287,23 @@ export async function serveModule(opts: {
   }
 }
 
-/** Starts real Ichor (`src/main.ts`) with a throwaway `ICHOR_HOME` and seeded `ichor.db` documents. */
+/** Starts real Ichor (`src/main.ts`) with a throwaway `ICHOR_HOME` and seeded fake TerraScale server. */
 export async function startIchor(opts: {
   cwd?: string
   docs?: Array<{ kind: string; id: string; doc: Record<string, unknown> }>
   media?: Record<string, Uint8Array | string>
   env?: Record<string, string>
-  beforeStart?: (ichorHome: string) => void | Promise<void>
+  beforeStart?: (ichorHome: string, ts: FakeTs) => void | Promise<void>
 } = {}): Promise<IchorServer> {
   const tmp = mkdtempSync(join(tmpdir(), "ichor-server-"))
   const ichorHome = join(tmp, "ichor")
   mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
+  const ts = fakeTs()
 
   let proc: ReturnType<typeof Bun.spawn> | undefined
   try {
     if (opts.docs?.length) {
-      const db = new Database(join(ichorHome, "ichor.db"), { create: true })
-      db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-      db.run("CREATE TABLE IF NOT EXISTS outbox (kind TEXT, id TEXT, json TEXT, rev INTEGER, PRIMARY KEY (kind, id))")
-      const put = db.query("INSERT INTO docs VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET json = excluded.json")
-      for (const d of opts.docs) put.run(d.kind, d.id, JSON.stringify(d.doc))
-      db.close()
+      for (const d of opts.docs) ts.seed(d.kind, { ...d.doc, id: d.id })
     }
     if (opts.media && Object.keys(opts.media).length) {
       const mdir = join(ichorHome, "media")
@@ -317,7 +314,7 @@ export async function startIchor(opts: {
         else writeFileSync(dest, src)
       }
     }
-    if (opts.beforeStart) await opts.beforeStart(ichorHome)
+    if (opts.beforeStart) await opts.beforeStart(ichorHome, ts)
 
     const port = Number(opts.env?.ICHOR_PORT) || await freePort()
     const url = `http://127.0.0.1:${port}`
@@ -331,6 +328,7 @@ export async function startIchor(opts: {
         ICHOR_EMPTY: "1",
         ICHOR_PORT: String(port),
         ICHOR_HOST: "127.0.0.1",
+        ...ts.env,
         ...opts.env,
       },
       stdout: "pipe",
@@ -372,6 +370,7 @@ export async function startIchor(opts: {
       port,
       home: ichorHome,
       key,
+      ts,
       async signIn(page: Page, hash?: string) {
         await page.goto(`${url}/open/${key}`)
         await page.waitFor(`location.pathname === "/"`, { label: "signed in redirect" })
@@ -386,11 +385,13 @@ export async function startIchor(opts: {
           await Promise.race([running.exited, Bun.sleep(2000)])
           if (running.exitCode === null) { running.kill(9); await running.exited }
         } catch {}
+        ts.close()
         rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
       },
     }
   } catch (e) {
     try { proc?.kill(9) } catch {}
+    ts.close()
     rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     throw e
   }

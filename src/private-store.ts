@@ -1,0 +1,233 @@
+/**
+ * Server-only key-value tables kept in memory for synchronous reads and backed by one TerraScale collection
+ * (`private_kv`). Because `private_kv` is intentionally absent from `src/schema.ts` and `src/types.ts`, nothing
+ * stored here can ever enter `docsFor`, WebSockets, `/api/state`, or member views.
+ */
+import { defineCollection, field, type CollectionChangeEvent, type SdkError } from "@terrascale/sdk"
+import { db } from "./store.ts"
+
+export const PRIVATE_COLLECTION = "private_kv"
+export const privateCollection = defineCollection({
+  name: PRIVATE_COLLECTION,
+  mode: "hybrid",
+  fields: { ns: field.text(), rev: field.whole() },
+  indexes: [{ name: "by_ns", fields: ["ns"] }],
+})
+
+export type PrivateTable<T extends Record<string, unknown>> = {
+  get(id: string): T | undefined
+  all(): T[]
+  entries(): [string, T][]
+  has(id: string): boolean
+  set(id: string, value: T): T
+  del(id: string): boolean
+  delWhere(pred: (value: T, id: string) => boolean): number
+  clear(): void
+}
+
+type Pending = { docId: string; ns: string; k: string; json: string | null; rev: number }
+type KeyRef = { ns: string; id: string }
+
+const NS_NAME = /^[a-z0-9_]+$/
+const SAFE_KEY = /^[A-Za-z0-9._-]{1,64}$/
+
+const tables = new Map<string, Map<string, Record<string, unknown>>>()
+const keyOfDoc = new Map<string, KeyRef>()
+const pending = new Map<string, Pending>()
+const revs = new Map<string, number>()
+
+let last = 0
+const newRev = () => (last = Math.max(Date.now() * 1000, last + 1))
+let wake = () => {}
+let flushing = false
+let started = false
+
+const wrong = (e: SdkError) => `${e.code}: ${e.message}`
+
+function tableMap(ns: string): Map<string, Record<string, unknown>> {
+  let map = tables.get(ns)
+  if (!map) {
+    map = new Map()
+    tables.set(ns, map)
+  }
+  return map
+}
+
+/** Deterministic, URL-safe, collision-free TerraScale document ID for any `(ns, id)` pair. */
+function docIdOf(ns: string, id: string): string {
+  if (SAFE_KEY.test(id) && ns.length + id.length + 5 <= 120) return `${ns}__k_${id}`
+  const hash = new Bun.CryptoHasher("sha256").update(`${ns}\0${id}`).digest("hex").slice(0, 40)
+  return `${ns}__h_${hash}`
+}
+
+function enqueue(ns: string, id: string, json: string | null) {
+  const docId = docIdOf(ns, id)
+  const rev = newRev()
+  revs.set(docId, rev)
+  if (json === null) keyOfDoc.delete(docId)
+  else keyOfDoc.set(docId, { ns, id })
+  if (db) {
+    pending.set(docId, { docId, ns, k: id, json, rev })
+    wake()
+  }
+}
+
+/** Returns a synchronous handle backed by the `ns` namespace inside `private_kv`. */
+export function privateTable<T extends Record<string, unknown>>(ns: string): PrivateTable<T> {
+  if (!NS_NAME.test(ns)) throw new Error(`Invalid private table namespace: ${JSON.stringify(ns)}`)
+  const map = tableMap(ns)
+  return {
+    get: id => map.get(id) as T | undefined,
+    all: () => [...map.values()] as T[],
+    entries: () => [...map.entries()] as [string, T][],
+    has: id => map.has(id),
+    set(id, value) {
+      map.set(id, value)
+      enqueue(ns, id, JSON.stringify(value))
+      return value
+    },
+    del(id) {
+      if (!map.delete(id)) return false
+      enqueue(ns, id, null)
+      return true
+    },
+    delWhere(pred) {
+      const ids: string[] = []
+      for (const [id, value] of map) if (pred(value as T, id)) ids.push(id)
+      for (const id of ids) {
+        map.delete(id)
+        enqueue(ns, id, null)
+      }
+      return ids.length
+    },
+    clear() {
+      for (const id of [...map.keys()]) {
+        map.delete(id)
+        enqueue(ns, id, null)
+      }
+    },
+  }
+}
+
+function take(docId: string, data: Record<string, unknown>) {
+  const ns = data.ns, k = data.k, v = data.v
+  if (typeof ns !== "string" || typeof k !== "string" || typeof v !== "object" || v === null || Array.isArray(v)) return
+  const rev = Number(data.rev ?? 0)
+  if (rev <= (revs.get(docId) ?? 0) || pending.has(docId)) return
+  revs.set(docId, rev)
+  keyOfDoc.set(docId, { ns, id: k })
+  tableMap(ns).set(k, v as Record<string, unknown>)
+}
+
+function forget(docId: string) {
+  const ref = keyOfDoc.get(docId)
+  if (!ref) return
+  keyOfDoc.delete(docId)
+  revs.delete(docId)
+  tables.get(ref.ns)?.delete(ref.id)
+}
+
+export function takePrivateEvent(e: CollectionChangeEvent<Record<string, unknown>>) {
+  if (e.collection !== PRIVATE_COLLECTION || !e.documentId) return
+  const docId = e.documentId
+  if (e.eventType === "delete") {
+    if (!pending.has(docId)) forget(docId)
+    return
+  }
+  if (e.document) take(docId, e.document)
+  else if (db) void db.collection(PRIVATE_COLLECTION).get(docId).then(r => { if (r.ok) take(docId, r.data.data) })
+}
+
+export async function loadPrivate() {
+  if (!db) return
+  const seen = new Set<string>(), began = last
+  for await (const r of db.collection(PRIVATE_COLLECTION).query().limit(500).includeTotal(false).streamItems()) {
+    if (!r.ok) throw new Error(`TerraScale does not give ${PRIVATE_COLLECTION}: ${wrong(r.error)}`)
+    seen.add(r.data.id)
+    take(r.data.id, r.data.data)
+  }
+  for (const docId of [...keyOfDoc.keys()]) {
+    if (!seen.has(docId) && !pending.has(docId) && (revs.get(docId) ?? 0) <= began) forget(docId)
+  }
+}
+
+async function flushPrivate() {
+  const client = db
+  if (!client) return
+  for (;;) {
+    if (!pending.size) {
+      await new Promise<void>(done => { wake = done })
+      wake = () => {}
+      await Bun.sleep(15)
+      continue
+    }
+    const ordered = [...pending.values()].sort((a, b) => a.rev - b.rev).slice(0, 200)
+    // A request holds at most 2 MiB.
+    let size = 0
+    const batch = ordered.filter((r, i) => (size += r.json?.length ?? 100) < 1_000_000 || i === 0)
+    const sentIfSame = (x: Pending) => {
+      const cur = pending.get(x.docId)
+      if (cur && cur.rev === x.rev) pending.delete(x.docId)
+    }
+    const one = async (part: Pending[]): Promise<SdkError | undefined> => {
+      const puts = part.filter(r => r.json !== null)
+      if (puts.length) {
+        const r = await client.transaction(t => {
+          for (const x of puts) t.upsert(PRIVATE_COLLECTION, x.docId, { ns: x.ns, k: x.k, v: JSON.parse(x.json!), rev: x.rev })
+        })
+        if (!r.ok) return r.error
+        for (const x of puts) sentIfSame(x)
+      }
+      for (const x of part) if (x.json === null) {
+        const r = await client.collection(PRIVATE_COLLECTION).delete(x.docId)
+        if (!r.ok && r.error.status !== 404) return r.error
+        sentIfSame(x)
+      }
+    }
+    flushing = true
+    let error: SdkError | undefined
+    try {
+      error = await one(batch)
+      // One document that TerraScale refuses must not hold up the others.
+      if (error && error.kind === "http" && !error.retryable && batch.length > 1) {
+        let lastErr: SdkError | undefined
+        for (const r of batch) {
+          const e = await one([r])
+          if (e) lastErr = e
+        }
+        error = lastErr
+      }
+    } finally {
+      flushing = false
+    }
+    if (error) {
+      console.error("TerraScale private store took not everything:", wrong(error))
+      await Bun.sleep(error.retryable ? 1_000 : 10_000)
+    }
+  }
+}
+
+/** Creates `private_kv` (ignoring 409), streams all items into memory, and starts the background flush loop. */
+export async function openPrivateStore() {
+  if (!db) return
+  for (let n = 1; ; n++) {
+    const r = await db.createCollection(privateCollection)
+    if (r.ok || r.error.status === 409) break
+    if (n > 30 || (!r.error.retryable && r.error.kind === "http")) {
+      throw new Error(`TerraScale private store is not ready: ${wrong(r.error)}`)
+    }
+    await Bun.sleep(1_000)
+  }
+  await loadPrivate()
+  if (!started) {
+    started = true
+    void flushPrivate()
+  }
+}
+
+/** Waits until all pending private writes have been flushed to TerraScale. */
+export async function settledPrivate(ms = 5_000) {
+  for (const end = Date.now() + ms; db && (pending.size > 0 || flushing) && Date.now() < end;) {
+    await Bun.sleep(20)
+  }
+}

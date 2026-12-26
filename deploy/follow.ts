@@ -3,25 +3,43 @@
  * Nothing is built. The old version runs until the new one is checked, so the pause is only the restart.
  */
 import { $ } from "bun"
-import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { resolve } from "node:path"
 
 const repo = process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor", branch = process.env.ICHOR_BRANCH ?? "main"
-const root = process.env.ICHOR_RELEASES ?? `${process.env.HOME}/.local/share/ichor-releases`, port = process.env.ICHOR_PORT ?? "4100"
+const root = resolve(process.env.ICHOR_RELEASES ?? `${process.env.HOME}/.local/share/ichor-releases`), port = process.env.ICHOR_PORT ?? "4100"
+const mirror = `${root}/repo.git`, depsRoot = `${root}/deps`, cacheDir = `${root}/cache`
 const againMs = 600_000, soonMs = Number(process.env.ICHOR_FOLLOW_SOON_MS ?? 60_000)
-/** So long Ichor runs at least before the next version starts it again. What comes meanwhile goes live together: each start costs all tests that run. */
-const gapMs = Number(process.env.ICHOR_FOLLOW_GAP_MS ?? 90_000)
+/** Minimum run time before the next version restarts Ichor (0 = deploy immediately). */
+const gapMs = Number(process.env.ICHOR_FOLLOW_GAP_MS ?? 0)
 const commitLike = /^[0-9a-f]{40,64}$/, me = import.meta.path
 await $`mkdir -p ${root}`
 const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
 const current = () => { try { return readlinkSync(`${root}/current`) } catch { return "" } }
 function use(commit: string) { rmSync(`${root}/next`, { force: true }); symlinkSync(commit, `${root}/next`); renameSync(`${root}/next`, `${root}/current`) }
 const same = (a: string, b: string) => { try { return readFileSync(a, "utf8") === readFileSync(b, "utf8") } catch { return false } }
+const lockHash = (dir: string) => { try { return new Bun.CryptoHasher("sha256").update(readFileSync(`${dir}/bun.lock`)).digest("hex") } catch { return "" } }
+function pruneDeps(keep: Set<string>) {
+  if (!existsSync(depsRoot)) return
+  const entries = readdirSync(depsRoot)
+  for (const name of entries) {
+    if (name.startsWith(".tmp-")) rmSync(`${depsRoot}/${name}`, { recursive: true, force: true })
+  }
+  const hashes = entries.filter(d => /^[0-9a-f]{64}$/.test(d) && !keep.has(d)).sort((a, b) => statSync(`${depsRoot}/${b}`).mtimeMs - statSync(`${depsRoot}/${a}`).mtimeMs)
+  const room = Math.max(0, 4 - keep.size)
+  for (const old of hashes.slice(room)) rmSync(`${depsRoot}/${old}`, { recursive: true, force: true })
+}
 
 /** What runs reads these from no version: tests, texts and tools for people. All else needs a restart. */
 const QUIET = /^(?:docs\/|[^/]+\.md$|deploy\/(?!follow\.ts$|boot\.sh$|Containerfile$|rent\/))/
 /** True when the version that runs and this one differ only in what does not run. */
 async function quiet(from: string, to: string) {
-  const files = async (c: string) => new Map((await $`git -C ${root}/${c} ls-tree -r HEAD`.quiet().text()).split("\n").filter(Boolean).map(l => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t"))] as const))
+  const files = async (c: string) => {
+    const out = existsSync(`${root}/${c}/.git`)
+      ? await $`git -C ${root}/${c} ls-tree -r HEAD`.quiet().text()
+      : await $`git -C ${mirror} ls-tree -r ${c}`.quiet().text()
+    return new Map(out.split("\n").filter(Boolean).map(l => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t"))] as const))
+  }
   try {
     const [a, b] = [await files(from), await files(to)]
     return a.size > 0 && b.size > 0 && [...new Set([...a.keys(), ...b.keys()])].every(f => a.get(f) === b.get(f) || QUIET.test(f))
@@ -37,7 +55,7 @@ const lastGood = (not: string) => readdirSync(root).filter(d => commitLike.test(
 function start(commit: string) {
   runs = from = commit
   startedAt = Date.now()
-  app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${root}/${commit}`, env: { ...process.env, ICHOR_VERSION: commit }, stdout: "inherit", stderr: "inherit" })
+  app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${root}/${commit}`, env: { ...process.env, ICHOR_VERSION: commit, ICHOR_CACHE: cacheDir }, stdout: "inherit", stderr: "inherit" })
 }
 async function stop() {
   const old = app
@@ -49,24 +67,75 @@ async function stop() {
 async function live(commit: string) {
   await stop()
   start(commit)
-  for (const end = Date.now() + 45_000; Date.now() < end && app?.exitCode === null; await Bun.sleep(100))
+  for (const end = Date.now() + 45_000; Date.now() < end && app?.exitCode === null; await Bun.sleep(25))
     if ((await fetch(`http://127.0.0.1:${port}/health`).then(r => (r.ok ? r.json() : undefined) as Promise<{ version: string } | undefined>, () => undefined))?.version === commit) return true
   return false
 }
+async function checkout(commit: string, part: string) {
+  if (commit.length === 40) {
+    try {
+      const origin = existsSync(mirror) ? (await $`git -C ${mirror} remote get-url origin`.nothrow().quiet().text()).trim() : ""
+      if (origin && origin !== repo) rmSync(mirror, { recursive: true, force: true })
+      if (!existsSync(mirror)) await $`git clone --bare -q ${repo} ${mirror}`
+      if ((await $`git -C ${mirror} cat-file -e ${commit}^{commit}`.nothrow().quiet()).exitCode !== 0) {
+        if ((await $`git -C ${mirror} fetch -q origin ${commit}`.nothrow().quiet()).exitCode !== 0) {
+          await $`git -C ${mirror} fetch -q origin ${branch}`
+        }
+      }
+      mkdirSync(part, { recursive: true })
+      await $`git -C ${mirror} archive ${commit} | tar -x -C ${part}`
+      return
+    } catch {
+      rmSync(part, { recursive: true, force: true })
+    }
+  }
+  await $`git init -q --object-format=${commit.length === 64 ? "sha256" : "sha1"} ${part} && git -C ${part} fetch -q --depth 1 ${repo} ${commit} && git -C ${part} checkout -q FETCH_HEAD`
+}
+async function installDeps(part: string, env: Record<string, string>) {
+  const hash = lockHash(part)
+  if (!hash) {
+    await $`${process.execPath} install --frozen-lockfile --silent`.cwd(part).env(env)
+    return
+  }
+  const depDir = `${depsRoot}/${hash}`, depModules = `${depDir}/node_modules`
+  if (existsSync(depModules) && statSync(depModules).isDirectory()) {
+    try { const now = new Date(); utimesSync(depDir, now, now) } catch {}
+    rmSync(`${part}/node_modules`, { recursive: true, force: true })
+    symlinkSync(depModules, `${part}/node_modules`)
+    return
+  }
+  await $`${process.execPath} install --frozen-lockfile --silent`.cwd(part).env(env)
+  if (existsSync(`${part}/node_modules`)) {
+    mkdirSync(depDir, { recursive: true })
+    const tmpModules = `${depsRoot}/.tmp-${hash}-${process.pid}-${Date.now()}`
+    try {
+      renameSync(`${part}/node_modules`, tmpModules)
+      try {
+        renameSync(tmpModules, depModules)
+      } catch {
+        rmSync(tmpModules, { recursive: true, force: true })
+      }
+      try { const now = new Date(); utimesSync(depDir, now, now) } catch {}
+      symlinkSync(depModules, `${part}/node_modules`)
+    } catch {
+      rmSync(tmpModules, { recursive: true, force: true })
+    }
+  }
+}
 async function get(commit: string) {
-  const dir = `${root}/${commit}`
+  const dir = `${root}/${commit}`, part = `${dir}.part`
   if (existsSync(dir) && whole(commit)) return
   rmSync(dir, { recursive: true, force: true })
-  rmSync(`${dir}.part`, { recursive: true, force: true })
-  await $`git init -q --object-format=${commit.length === 64 ? "sha256" : "sha1"} ${dir}.part && git -C ${dir}.part fetch -q --depth 1 ${repo} ${commit} && git -C ${dir}.part checkout -q FETCH_HEAD`
+  rmSync(part, { recursive: true, force: true })
+  await checkout(commit, part)
   // It starts beside the live version, with an empty home, and must not see the secrets. All other tests run elsewhere and hold up nobody.
-  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp" }
-  await $`bun install --frozen-lockfile --silent`.cwd(`${dir}.part`).env(env)
-  if ((await $`bun deploy/starts.ts`.cwd(`${dir}.part`).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not start.")
-  // On the disk for sure, before anything points to it.
-  await $`sync`.nothrow().quiet()
-  renameSync(`${dir}.part`, dir)
-  await $`sync`.nothrow().quiet()
+  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp", ICHOR_CACHE: cacheDir, ICHOR_VERSION: commit }
+  await installDeps(part, env)
+  if (existsSync(`${part}/src/bundle.ts`)) {
+    if ((await $`${process.execPath} src/bundle.ts`.cwd(part).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not bundle.")
+  }
+  if ((await $`${process.execPath} deploy/starts.ts`.cwd(part).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not start.")
+  renameSync(part, dir)
 }
 
 for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, async () => { ending = true; await stop(); process.exit(0) })
@@ -81,7 +150,7 @@ if (first) {
  * only once a minute, to be sure. When main moved and nobody told, it is asked every two seconds again, until something is told.
  */
 const told = () => { try { return readFileSync(`${root}/moved`, "utf8").trim() } catch { return "" } }
-const OFTEN_MS = 2_000, SELDOM_MS = Number(process.env.ICHOR_SELDOM_MS ?? 60_000)
+const OFTEN_MS = 1_000, SELDOM_MS = Number(process.env.ICHOR_SELDOM_MS ?? 60_000)
 let heard = told(), hears = false, looked = 0, newest = "", soon = 0
 const bad = new Map<string, number>()
 /** A version that does not start is written down for the Ichor that runs on: after the second time it takes the change back. */
@@ -93,7 +162,7 @@ function failed(commit: string) {
   writeFileSync(file, JSON.stringify({ commit, times: times + 1, at: Date.now() }))
   return times + 1
 }
-for (;; await Bun.sleep(200)) {
+for (;; await Bun.sleep(50)) {
   if (app && app.exitCode !== null && !ending) {
     quick = Date.now() - startedAt < 30_000 ? quick + 1 : 0
     const back = quick >= 3 ? lastGood(runs) : undefined
@@ -124,7 +193,11 @@ for (;; await Bun.sleep(200)) {
       } else if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new NoStart(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
       use(commit)
       say(`${commit.slice(0, 9)} is live after ${((Date.now() - began) / 1000).toFixed(1)} s`)
-      for (const old of readdirSync(root).filter(d => commitLike.test(d) && d !== commit && d !== from).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs).slice(4)) rmSync(`${root}/${old}`, { recursive: true, force: true })
+      const kept = readdirSync(root).filter(d => commitLike.test(d))
+      for (const old of kept.filter(d => d !== commit && d !== from).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs).slice(4)) rmSync(`${root}/${old}`, { recursive: true, force: true })
+      const keepDeps = new Set<string>()
+      for (const c of [commit, from]) { const h = c ? lockHash(`${root}/${c}`) : ""; if (h) keepDeps.add(h) }
+      pruneDeps(keepDeps)
       // A new follower takes over. The one that calls it starts it from the live version.
       if (!same(me, `${root}/${commit}/deploy/follow.ts`) && process.env.ICHOR_RELEASES) { await stop(); process.exit(0) }
     } catch (e) {

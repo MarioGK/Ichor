@@ -6,11 +6,10 @@
  * 4. WCAG AA contrast (>= 4.5:1) on disabled primary buttons, turned-off routines, archived Leaders and disabled tabs (dark & light)
  * 5. Search on phone does not crush hit titles next to metadata, and supports toggling between this workspace and All workspaces
  * 6. "+ Add a workspace" opens the Add workspace dialog with its field focused and the hash unchanged
- * 7. Escape inside Servers "Add a server" does not kick out to another page; desktop Settings hides phone-only back button
+ * 7. Escape inside Servers "Add a server" does not kick out to another page; desktop Settings has a Back button
  * 8. A field says "Saved" only when Ichor gives the value back: not for a refused or an empty one
  * 9. A Leader's name and field look different, folds keep their triangle on touch, a long workspace name in search keeps its start
  */
-import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
@@ -19,6 +18,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { parseRoute } from "../../src/web/ui.tsx"
+import { fakeTs, type FakeTs } from "../fake-ts.ts"
 import { findChromium } from "../logo-shots.ts"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 import { started } from "../pace.ts"
@@ -79,6 +79,7 @@ if (!chromeBin) {
 const REPO = resolve(import.meta.dir, "../..")
 const tmp = mkdtempSync("/tmp/ichor-ui-fresh-")
 const procs: Bun.Subprocess[] = []
+let ts: FakeTs | undefined
 
 function freePort(): Promise<number> {
   return new Promise((res, rej) => {
@@ -95,20 +96,18 @@ function freePort(): Promise<number> {
 async function cleanup() {
   for (const p of procs) { try { p.kill("SIGTERM") } catch {} }
   await Bun.sleep(200)
-  for (const p of procs) { try { if (p.exitCode === null) p.kill("SIGKILL") } catch {} }
+  if (procs.length) for (const p of procs) { try { if (p.exitCode === null) p.kill("SIGKILL") } catch {} }
+  ts?.close()
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
 
 try {
-  // Seed ichor.db with Lantern (has needs-you quests), Cinder Notes (0 quests, unique message for search),
+  // Seed fake TerraScale with Lantern (has needs-you quests), Cinder Notes (0 quests, unique message for search),
   // Design Review (1 needs-you quest), servers, habits (one off), leaders (one archived), tavern.
   const homeDir = join(tmp, "ichor")
   mkdirSync(homeDir, { recursive: true, mode: 0o700 })
-  const db = new Database(join(homeDir, "ichor.db"), { create: true })
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))")
-  const put = (kind: string, doc: { id: string } & Record<string, unknown>) =>
-    db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
+  ts = fakeTs()
+  const put = (kind: string, doc: { id: string } & Record<string, unknown>) => ts!.seed(kind, doc)
 
   const t = (minAgo: number) => Date.now() - minAgo * 60_000
   put("project", { ...project, folder: "lantern" })
@@ -149,7 +148,6 @@ try {
   put("server", { id: "local", ssh: null, on: true, load: { at: t(0), online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 50 } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
   put("habit", { id: "h-off", project: "lantern", text: "Weekly backup check", when: { days: [1], at: "09:00" }, tz: "UTC", on: false, at: t(400) })
-  db.close()
 
   const port = await freePort()
   const url = `http://127.0.0.1:${port}`
@@ -166,6 +164,7 @@ try {
       ICHOR_ORIGIN: url,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
+      ...ts.env,
     },
   })
   procs.push(app)
@@ -444,7 +443,7 @@ try {
     await evalPage(`[...document.querySelectorAll(".sr-head button")].find(b => b.textContent?.trim() === "Close").click()`)
   }
 
-  // --- Test E: "+ Add a workspace" opens the dialog with field focused and hash unchanged; desktop Settings hides back button ---
+  // --- Test E: "+ Add a workspace" opens the dialog with field focused and hash unchanged; desktop Settings can return to the menu ---
   {
     await setViewport(1440, 900, false, "dark")
     await evalPage(`location.hash = "#w/lantern"`)
@@ -453,14 +452,13 @@ try {
     await waitFor(`Boolean(document.querySelector(".gk-sheet[role=dialog]")) && document.activeElement === document.querySelector(".gk-sheet[role=dialog] input[role=combobox]") && location.pathname === "/lantern"`, "Add workspace sheet open and focused with unchanged hash")
     await pressEscape()
     await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && location.pathname === "/lantern"`, "Add workspace sheet closed on Escape")
-    // Desktop Settings should NOT show a phone-only "< Back to the menu" button
     await evalPage(`location.hash = "#settings"`)
     await waitFor(`document.querySelector(".st-main")`, "desktop device settings")
     const deskBackVisible = await evalPage<boolean>(`(() => {
-      const b = document.querySelector("main .bar-top .back");
+      const b = document.querySelector("main .bar-top .st-back");
       return Boolean(b && getComputedStyle(b).display !== "none");
     })()`)
-    need(!deskBackVisible, "Desktop Device Settings should hide the phone-only Back-to-menu button (matching Servers & Folder)")
+    need(deskBackVisible, "Desktop Settings shows a Back button")
   }
 
   // --- Test F: Escape inside Servers "Add a server" does not kick out ---

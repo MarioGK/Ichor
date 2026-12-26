@@ -1365,7 +1365,7 @@ async function runCaseWorker(
   const t3 = await import(join(treeSrc, "t3.ts")) as typeof import("../src/t3.ts")
 
   if (!store.home.startsWith(root)) throw new Error(`Store home escaped isolation: ${store.home}`)
-  if (store.state.kind !== "file") throw new Error(`Expected local file store, got ${store.state.kind}`)
+  if (store.state.kind !== "memory") throw new Error(`Expected in-memory store, got ${store.state.kind}`)
   stuck.stuckHelp.on = true
 
   // Local bare repos (never touch real repos or github.com).

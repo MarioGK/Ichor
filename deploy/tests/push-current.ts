@@ -17,9 +17,13 @@ delete process.env.ICHOR_PUSH_WAIT_MS
 try {
   const { spoken } = await import("../../src/address.ts")
   const auth = await import("../../src/auth.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
   const store = await import("../../src/store.ts")
   const push = await import("../../src/push.ts")
   const { view } = await import("../../src/shared.ts")
+  const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
+  const pushSeen = privateTable<{ key: string; at: number }>("push_seen")
+  const pushDevices = privateTable<{ id: string; user: string; session: string; endpoint: string; p256dh: string; auth: string; tz: string; prefs: string; at: number; v: number }>("push_devices")
   const hour = 3_600_000
   const day = Date.UTC(2024, 5, 10)
   let now = day + 12 * hour
@@ -35,7 +39,7 @@ try {
     store.save("user", { id, name: id, email, role, at: now })
     const token = "session-" + id
     const hash = auth.sha(token)
-    auth.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [hash, id, email, "ts", Date.now() + 86_400_000])
+    sessions.set(hash, { hash, user: id, email, via: "ts", until: Date.now() + 86_400_000 })
     const endpoint = "https://fcm.googleapis.com/fcm/send/" + id
     const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url")
     await push.subscribe(auth.live(hash)!, { endpoint, p256dh, auth: secret, tz: "UTC", v: 2 }, now)
@@ -46,7 +50,7 @@ try {
   const owner = await device("owner", "owner")
   const member = await device("ann", "guest")
   type Device = typeof owner
-  const seen = auth.db.query<{ at: number }, [string]>("SELECT at FROM push_seen WHERE key = ?")
+  const seen = { get: (key: string) => pushSeen.get(key) ?? null }
   const hits: { endpoint: string; payload: PushPayload }[] = []
   const record: typeof send = async (sub, body) => {
     hits.push({ endpoint: sub.endpoint, payload: JSON.parse(String(body)) })
@@ -186,10 +190,10 @@ try {
   ask("member", "ann")
   await silent()
   const memberAt = now
-  auth.db.run("UPDATE push_devices SET session = 'expired' WHERE user = 'ann'")
+  for (const [id, d] of pushDevices.entries()) if (d.user === "ann") pushDevices.set(id, { ...d, session: "expired" })
   await silent(now + 120_000)
   assert.equal(seen.get("ask:member")?.at, memberAt)
-  auth.db.run("UPDATE push_devices SET session = ? WHERE user = 'ann'", [member.hash])
+  for (const [id, d] of pushDevices.entries()) if (d.user === "ann") pushDevices.set(id, { ...d, session: member.hash })
   await silent(day + 175 * hour - 1)
   const question = await alert(member, day + 175 * hour)
   assert.deepEqual(question.keys, ["ask:member"])

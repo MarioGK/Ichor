@@ -16,7 +16,9 @@ import type { Server, Settings, Task } from "../../types.ts"
 import { agentsLabel, liveCounts, type AgentEntry } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { Icon } from "../icons.tsx"
-import { onAgent, order, useAllTasks, useLive, type AgentCode, type State } from "../live.ts"
+import { onAgent, order, useAllTasks, useLiveSlice, type AgentCode, type State } from "../live.ts"
+
+type ServersLive = Pick<State, "me" | "wrong" | "project" | "quest" | "user" | "leader" | "routine" | "server" | "habit" | "message" | "settings">
 import { clock, day, go, money, questPath, span } from "../ui.tsx"
 import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
@@ -39,7 +41,7 @@ export type TodayOrderItem = {
 }
 
 /** Collects today's real orders and events in plain human words. */
-export function buildTodayOrders(live: State, tasks: readonly Task[], now: number): TodayOrderItem[] {
+export function buildTodayOrders(live: ServersLive, tasks: readonly Task[], now: number): TodayOrderItem[] {
   const out: TodayOrderItem[] = []
   const projectMap = new Map(live.project.map(p => [p.id, p]))
 
@@ -357,7 +359,19 @@ function AgentInstallBox({
 }
 
 export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: propNow, joins: propJoins, initialCode, onBack, onGo }: ServersProps) {
-  const liveStore = useLive()
+  const liveStore = useLiveSlice(s => ({
+    me: s.me,
+    wrong: s.wrong,
+    project: s.project,
+    quest: s.quest,
+    user: s.user,
+    leader: s.leader,
+    routine: s.routine,
+    server: s.server,
+    habit: s.habit,
+    message: s.message,
+    settings: s.settings,
+  }))
   const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
   const tasks = propTasks ?? tasksStore
@@ -453,7 +467,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   // A rented machine is a server like the others: it only comes after them, and the ones that sleep come last.
   const rented = useMemo(() => live.server.filter(s => s.rented).sort((a, b) => rentRank(a) - rentRank(b) || byName(a, b)), [live.server])
 
-  const allAgents = useMemo(() => liveCounts(live, tasks, now).all.agents, [live, tasks, now])
+  const allAgents = useMemo(() => liveCounts({ ...live, task: tasks }, tasks, now).all.agents, [live, tasks, now])
   const agentsByServer = useMemo(() => {
     const map = new Map<string, AgentEntry[]>()
     for (const a of allAgents) {
@@ -784,7 +798,7 @@ function ForgeCard({
   onOpenAgent,
 }: {
   s: Server
-  live: State
+  live: ServersLive
   tasks: readonly Task[]
   agents: AgentEntry[]
   tests?: MachineTest[]
@@ -1030,7 +1044,7 @@ function ForgeCard({
   )
 }
 
-function RentSection({ settings, live }: { settings?: Settings; live: State }) {
+function RentSection({ settings, live }: { settings?: Settings; live: ServersLive }) {
   const tone = useArtTone()
   const rent = settings?.rent
   const state = settings?.rent_state

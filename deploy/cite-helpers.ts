@@ -2,9 +2,9 @@
  * Shared helpers for cite browser tests (`deploy/tests/cite-page.ts` and `deploy/tests/cite-places.ts`).
  * Lives in deploy/ (outside deploy/tests/) so `bun run check` does not run it as a standalone test.
  */
-import { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
+import type { FakeTs } from "./fake-ts.ts"
 import type { BrowserPage } from "./page.ts"
 
 export function need(ok: unknown, what: string): asserts ok {
@@ -236,16 +236,18 @@ export async function assertNoOverflow(page: BrowserPage, label: string) {
   need(ov <= 0, `${label}: horizontal overflow of ${ov}px`)
 }
 
-/** Deletes a document directly in an Ichor test server's SQLite store (used before restart to test gone places). */
-export function deleteSeedDoc(homeDir: string, kind: string, id: string) {
-  const db = new Database(join(homeDir, "ichor.db"))
-  db.run("DELETE FROM docs WHERE kind = ? AND id = ?", [kind, id])
-  db.close()
+/** Deletes a document directly in an Ichor test server's fake TerraScale store (used before restart to test gone places). */
+export function deleteSeedDoc(target: FakeTs | string, kind: string, id: string) {
+  if (typeof target === "string") {
+    throw new Error(`deleteSeedDoc requires ichor.ts (fakeTs) instead of legacy homeDir ${target}`)
+  }
+  target.remove(kind, id)
 }
 
-/** Replaces a document directly in an Ichor test server's SQLite store (used before restart to test changed places). */
-export function replaceSeedDoc(homeDir: string, kind: string, doc: { id: string } & Record<string, unknown>) {
-  const db = new Database(join(homeDir, "ichor.db"))
-  db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
-  db.close()
+/** Replaces a document directly in an Ichor test server's fake TerraScale store (used before restart to test changed places). */
+export function replaceSeedDoc(target: FakeTs | string, kind: string, doc: { id: string } & Record<string, unknown>) {
+  if (typeof target === "string") {
+    throw new Error(`replaceSeedDoc requires ichor.ts (fakeTs) instead of legacy homeDir ${target}`)
+  }
+  target.seed(kind, doc)
 }
