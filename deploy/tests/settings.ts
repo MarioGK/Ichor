@@ -30,13 +30,15 @@ for (const t of tabs) {
 need(!notOffered(defaults), "The usual machine is none that Agent 37 offers.")
 
 // What a member may not change is not offered to them. The names here are the fields of the order `project`.
-const fields: Record<string, string> = { "general/name": "name", "general/url": "url", "general/branch": "branch", "live/push": "push", "live/site": "live", "models/fallback": "fallback", "models/routing": "routing", "servers/rule": "rule", "servers/servers": "servers" }
+const fields: Record<string, string> = { "general/name": "name", "general/url": "url", "general/branch": "branch", "live/push": "push", "live/site": "live", "models/fallback": "fallback", "teach/words": "routing", "servers/rule": "rule", "servers/servers": "servers" }
 for (const [k, field] of Object.entries(fields)) {
   const [tab, id] = k.split("/"), t = tabs.find(t => t.place === "god" && t.id === tab)!
   need((may(t.who, "member") && may(t.items[id!]!.who, "member")) === (SETTINGS as readonly string[]).includes(field), `A member is offered something else for ${field} than they may do.`)
 }
 need(ORDERS.rent.who === "owner" && !may(tabs.find(t => t.id === "rent")!.who, "member"), "A member sees what is spent.")
 need(["rent.of", "rent.key", "rent.key.gone", "rent.end"].every(o => ORDERS[o as keyof typeof ORDERS].who === "owner") && !may(tabs.find(t => t.place === "god" && t.id === "rent")!.who, "member"), "A member sees or changes what one God may rent.")
+need(addressOf("ichor", undefined, "teach") === "settings/teach" && parseRoute("#settings/teach").id === "teach", "The address of Teach for all Gods is wrong.")
+need(addressOf("god", "x1", "teach") === "w/x1/setup/teach" && parseRoute("#w/x1/setup/teach").quest === "teach", "The address of Teach for one God is wrong.")
 
 // --- The search ---
 const seen = (role: Seen["role"]) => ({ role, live: { project: [], room: [], settings: [], server: [], habit: [] } } as unknown as Seen)

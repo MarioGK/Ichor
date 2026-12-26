@@ -11,6 +11,7 @@ export const routes = [
   { name: "workspace-atlas", pattern: "w/:workspace", who: "owner", page: "chat", view: "atlas" },
   { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
+  { name: "workspace-todo", pattern: "w/:workspace/todo", who: "owner", page: "chat", view: "board" },
   { name: "workspace-leaders", pattern: "w/:workspace/leaders", who: "owner", page: "chat", view: "board" },
   { name: "workspace-trophies", pattern: "w/:workspace/trophies", who: "owner", page: "chat", view: "board" },
   { name: "workspace-history", pattern: "w/:workspace/history", who: "owner", page: "history", view: "page" },
@@ -45,9 +46,16 @@ export type Route = {
   id: string
   view: string
   quest: string
+  cityKey?: string
   target?: string
   raw?: string
   matched: boolean
+}
+
+/** Shared with the eager router so returning to a city does not load the Atlas model. */
+export function cityPath(projectId: string, key: string, questId?: string): string {
+  const path = `w/${encodeURIComponent(projectId)}/city/${encodeURIComponent(key)}`
+  return questId ? `${path}/${encodeURIComponent(questId)}` : path
 }
 
 /** Encodes a folder file path so its slashes survive the hash route reader. */
@@ -56,8 +64,8 @@ export function folderHref(path?: string): string {
 }
 
 export function canSee(name: RouteName, guest: boolean, member = false): boolean {
-  // The God's own folder and its skills library hold things of all Gods, and Schedules and what agents say and change are for the owner alone.
-  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || /-(agent|god)$/.test(name))) return false
+  // The God's own folder and its skills library hold things of all Gods, and Schedules, the to-do list and what agents say and change are for the owner alone.
+  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }
@@ -145,6 +153,12 @@ export function parseRoute(hash: string): Route {
 
   // 2. Recognized sub-paths of table routes (message focus, board/leader/trophies jump, history notes, old tavern links, quest target, settings section).
   const [at = "", rawId = "", view = "", rawQuest = "", ...rest] = segs
+  if (at === "w" && rawId && view === "city" && rawQuest && rest.length <= 1) {
+    return {
+      name: "workspace-atlas", at, view, id: decodeSeg(rawId), cityKey: decodeSeg(rawQuest),
+      quest: decodeSeg(rest[0] ?? ""), raw, matched: true,
+    }
+  }
   const id = at === "w" ? decodeSeg(rawId) : rawId
   const quest = at === "w" ? decodeSeg(rawQuest) : rawQuest
   if (at === "w" && id) {
@@ -152,7 +166,7 @@ export function parseRoute(hash: string): Route {
       const name = "workspace-chat" as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, raw, matched: true }
     }
-    if (["board", "leaders", "trophies"].includes(view) && segs.length === 4 && quest) {
+    if (["board", "todo", "leaders", "trophies"].includes(view) && segs.length === 4 && quest) {
       const name = `workspace-${view}` as RouteName
       if (name in routeByName) return { name, at, id, view, quest, raw, matched: true }
     }

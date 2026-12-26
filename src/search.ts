@@ -296,7 +296,7 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
 
     // 1. Messages
     for (const m of see("message")) {
-      if (m.wake) continue
+      if (m.wake || m.todos || (s && (m.todo || m.todoOnly))) continue
       if (scopeProject && m.project !== scopeProject) continue
       if (!hasAll(normMessage(m), terms)) continue
       push(buckets.message, {

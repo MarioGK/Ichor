@@ -5,6 +5,7 @@
  */
 import { git } from "./git.ts"
 import { hide } from "./secret.ts"
+import { CALL_CHANGE_RES, CALL_DELETE_RES, CALL_UNSURE_RES, isRubyPath, RUBY_CHANGE_RES, RUBY_DELETE_RES, RUBY_UNSURE_RES, withoutAriaRole } from "./touched-calls.ts"
 import type { Project, QuestNotice, TakeBackAnswer, TouchAnswer, TouchArea, TouchCheck } from "./types.ts"
 
 export const TOUCH_AREAS: readonly TouchArea[] = ["payments", "taxes", "signin", "data"]
@@ -368,6 +369,7 @@ const DATA_DELETE_MODEL_RE = /\b(?!Map\b|Set\b|WeakMap\b|WeakSet\b|Reflect\b|Obj
 const DATA_DELETE_BARE_DEL_RE = /(?<![.\w])del\s*\(\s*["'`]/
 
 const DATA_DELETE_RES: readonly RegExp[] = [
+  ...CALL_DELETE_RES,
   DATA_DELETE_SQL_RE,
   DATA_DELETE_SQL_UPPER_RE,
   DATA_DELETE_METHOD_RE,
@@ -382,11 +384,12 @@ const DATA_DELETE_RES: readonly RegExp[] = [
   /(?:^|[^.\w$])remove(?:<[^<>\r\n]*>)?\s*\(\s*["'`][a-z_][a-z0-9_-]*["'`]\s*,/,
 ]
 
-function matchesDataDelete(text: string): boolean {
-  return DATA_DELETE_RES.some(re => re.test(text))
+function matchesDataDelete(text: string, ruby = false): boolean {
+  return DATA_DELETE_RES.some(re => re.test(text)) || (ruby && RUBY_DELETE_RES.some(re => re.test(text)))
 }
 
 const DATA_CHANGE_RES: readonly RegExp[] = [
+  ...CALL_CHANGE_RES,
   DATA_CHANGE_LINE_RE,
   /\b(?:SaveChanges(?:Async)?|ExecuteUpdate(?:Async)?|AddRange(?:Async)?|UpdateRange|BulkInsert(?:Async)?|BulkUpdate(?:Async)?|BulkMerge(?:Async)?|SaveOrUpdate(?:Async)?|SaveAndFlush)\s*\(/i,
   /\bsession\s*\.\s*(?:add|add_all|merge|commit)\s*\(/i,
@@ -398,6 +401,7 @@ const DATA_CHANGE_RES: readonly RegExp[] = [
 ]
 
 const DATA_UNSURE_RES: readonly RegExp[] = [
+  ...CALL_UNSURE_RES,
   new RegExp(String.raw`${DATA_CHAIN}\.[A-Za-z_$]\w*(?:<[^<>\r\n]*>)?\s*\(`),
   /\.collection\s*\(/,
   /\.objects\s*\./,
@@ -427,7 +431,7 @@ function hasModelSaveCall(line: string): boolean {
 
 type LineMatch = { areas: TouchArea[]; unsureAreas: TouchArea[]; deletesData: boolean }
 
-function lineMatchesAreas(line: string, isDataPath = false): LineMatch {
+function lineMatchesAreas(line: string, isDataPath: boolean, ruby: boolean): LineMatch {
   const areas: TouchArea[] = []
   const unsureAreas: TouchArea[] = []
   const words = splitWords(line)
@@ -438,21 +442,22 @@ function lineMatchesAreas(line: string, isDataPath = false): LineMatch {
   if (TAX_LINE_RE.test(line) || words.some(w => TAX_PATH_WORDS.has(w))) {
     areas.push("taxes")
   }
-  if (SIGNIN_LINE_RE.test(line) || words.some(w => SIGNIN_PATH_WORDS.has(w)) || hasAuthTokenWord(words)) {
+  if (SIGNIN_LINE_RE.test(line) || splitWords(withoutAriaRole(line)).some(w => SIGNIN_PATH_WORDS.has(w)) || hasAuthTokenWord(words)) {
     areas.push("signin")
   }
   const deletesData =
-    matchesDataDelete(line)
+    matchesDataDelete(line, ruby)
     || (FS_DELETE_CALL_RE.test(line) && (isDataPath || hasDataPathHint(line)))
   const writesData =
     !deletesData && (
       DATA_CHANGE_RES.some(re => re.test(line))
+      || (ruby && RUBY_CHANGE_RES.some(re => re.test(line)))
       || hasModelSaveCall(line)
       || (FS_WRITE_CALL_RE.test(line) && (isDataPath || hasDataPathHint(line)))
     )
   if (deletesData || writesData) {
     areas.push("data")
-  } else if (DATA_UNSURE_RES.some(re => re.test(line))) {
+  } else if (DATA_UNSURE_RES.some(re => re.test(line)) || (ruby && RUBY_UNSURE_RES.some(re => re.test(line)))) {
     unsureAreas.push("data")
   }
   return { areas, unsureAreas, deletesData }
@@ -461,15 +466,16 @@ function lineMatchesAreas(line: string, isDataPath = false): LineMatch {
 function scanLines(
   lines: readonly string[],
   isDataPath: boolean,
+  ruby: boolean,
   onHit: (hit: LineMatch) => void,
 ) {
   let chain = ""
   for (const line of lines) {
-    onHit(lineMatchesAreas(line, isDataPath))
+    onHit(lineMatchesAreas(line, isDataPath, ruby))
     const trimmed = line.trim()
     if (trimmed.startsWith(".") && chain && !/[;{}]$/.test(chain) && chain.length < 400) {
       chain += trimmed
-      onHit(lineMatchesAreas(chain, isDataPath))
+      onHit(lineMatchesAreas(chain, isDataPath, ruby))
     } else {
       chain = trimmed.slice(0, 400)
     }
@@ -593,7 +599,7 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
 
     // Strong line signs (added and removed, plus multi-line SQL/ORM chains).
     if (!isDep) {
-      scanLines(added, isDataPath, hit => {
+      scanLines(added, isDataPath, isRubyPath(path), hit => {
         for (const area of hit.areas) markYes(area, path)
         for (const area of hit.unsureAreas) markUnsure(area, DATA_UNSURE_REASON, path)
         if (hit.deletesData) dataDeleted = true
@@ -607,7 +613,7 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
           markYes("data", path)
         }
       }
-      scanLines(removed, isDataPath, hit => {
+      scanLines(removed, isDataPath, isRubyPath(path), hit => {
         for (const area of hit.areas) markYes(area, path)
         for (const area of hit.unsureAreas) markUnsure(area, DATA_UNSURE_REASON, path)
       })

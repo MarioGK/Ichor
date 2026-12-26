@@ -62,19 +62,19 @@ await scenario("God prompts show built for delivered, push? and going quests, an
   need(!msg1.includes("PLAN_DELIVERED_MUST_NOT_APPEAR"), `prompts.god: delivered quest must not show plan.summary.\n${msg1}`)
   need(msg1.includes("\n2. Legacy: delivered (This quest is live.) — Not proven: no proof checks were planned.\n"), `prompts.god: delivered quest without built must show status sentence and proofLine.\n${msg1}`)
   need(!msg1.includes("PLAN_LEGACY_MUST_NOT_APPEAR"), `prompts.god: legacy delivered quest must not show plan.summary.\n${msg1}`)
-  need(msg1.includes("\n3. Ready: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Built the push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest must show status sentence, built and proofLine.\n${msg1}`)
+  need(msg1.includes("\n3. Ready: push? (The Angel passed this quest and it is ready. Check the proof and press Go live.) — Built the push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest must show status sentence, built and proofLine.\n${msg1}`)
   need(!msg1.includes("PLAN_PUSH_MUST_NOT_APPEAR"), `prompts.god: push? quest must not show plan.summary.\n${msg1}`)
   need(msg1.includes("\n4. Deploying: going (The work is added and the live site is updating. It will be marked delivered once the update is live.) — Built the live banner. — Not proven: no proof checks were planned.\n"), `prompts.god: going quest must show status sentence, built and proofLine.\n${msg1}`)
   need(!msg1.includes("live.example.invalid") && !msg1.includes("0000000"), `prompts.god: going quest must not leak raw why to God.\n${msg1}`)
   need(!msg1.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.god: going quest must not show plan.summary.\n${msg1}`)
   need(msg1.includes("\n5. Proposal: asking (The plan is ready for your review. Read the plan and press Go.) — Plan for the asking quest.\n"), `prompts.god: asking quest must show status sentence and keep plan.summary.\n${msg1}`)
-  need(msg1.includes("\n6. Ready old: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest without built must show status sentence and proofLine.\n${msg1}`)
+  need(msg1.includes("\n6. Ready old: push? (The Angel passed this quest and it is ready. Check the proof and press Go live.) — Not proven: no proof checks were planned.\n"), `prompts.god: push? quest without built must show status sentence and proofLine.\n${msg1}`)
   need(!msg1.includes("PLAN_PUSH_OLD_MUST_NOT_APPEAR"), `prompts.god: push? quest without built must not show plan.summary.\n${msg1}`)
 
   // Turn 2 sends ONLY the changed quests (Q3 and Q4) with status sentence, built and proofLine, and does NOT resend unchanged quests (Q1, Q2, Q5, Q6).
   const msg2 = second!.message
   need(msg2.includes(prompts.QUEST_PROOF_RULE), `prompts.godOn must include QUEST_PROOF_RULE beside changed quests.\n${msg2}`)
-  need(msg2.includes("\n3. Ready: push? (The Angel passed this quest and it is ready. Check the proof and press Put it live.) — Built the improved push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed push? quest must show status sentence, updated built and proofLine.\n${msg2}`)
+  need(msg2.includes("\n3. Ready: push? (The Angel passed this quest and it is ready. Check the proof and press Go live.) — Built the improved push-ready export. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed push? quest must show status sentence, updated built and proofLine.\n${msg2}`)
   need(msg2.includes("\n4. Deploying: delivered (This quest is live.) — Live banner is now delivered. — Not proven: no proof checks were planned.\n"), `prompts.godOn: changed delivered quest must show status sentence, built and proofLine.\n${msg2}`)
   need(!msg2.includes("live.example.invalid") && !msg2.includes("0000000"), `prompts.godOn: must not leak raw why to God.\n${msg2}`)
   need(!msg2.includes("PLAN_PUSH_MUST_NOT_APPEAR") && !msg2.includes("PLAN_GOING_MUST_NOT_APPEAR"), `prompts.godOn must not show plan.summary for push?/delivered.\n${msg2}`)

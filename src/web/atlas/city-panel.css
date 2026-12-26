@@ -1,0 +1,41 @@
+.atlas-sheet[data-kind="city"] .atlas-sheet-head:has(.atlas-sheet-meta:empty):not(:has(button)) {
+  display: none;
+}
+
+.atlas-sheet[data-kind="city"] .gk-tag,
+.atlas-city-panel .gk-section-head {
+  font-size: 12px;
+  white-space: normal;
+}
+
+.atlas-city-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.atlas-city-panel p {
+  margin: 0;
+  color: var(--dim);
+}
+
+.atlas-city-panel :is(.atlas-next-title, .atlas-today-title, .atlas-next-eta) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.atlas-city-panel .atlas-next-eta {
+  max-width: 42%;
+}
+
+.atlas-city-panel button {
+  min-height: 44px;
+  font-size: 13px;
+}
+
+.atlas-city-panel button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}

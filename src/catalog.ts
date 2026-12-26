@@ -598,7 +598,8 @@ export function optionFor(server: string | Pick<Server, "id">, modelStr: string)
  */
 export function canRun(server: string | Pick<Server, "id">, modelStr: string): boolean {
   const serverId = typeof server === "string" ? server : server.id
-  if (get("server", serverId)?.rented) return rentedCan(modelStr)
+  const at = get("server", serverId)
+  if (at?.rented || at?.proxied) return rentedCan(modelStr)
   const { key, provider } = splitModel(modelStr)
   const snap = snapshots.get(serverId)
   if (!snap || !snap.providers.length) return true
