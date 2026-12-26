@@ -2,13 +2,37 @@
  * Agent questions: parsing JSON asks, secret/risk rules, open-question queries,
  * crash-safe chat messages, storing answers, and closing questions.
  */
+import {
+  asksForSecret,
+  canAutoSettle,
+  canEstablishSafeForGod,
+  hasNonAsciiText,
+  inferRiskFromText,
+  isRisky,
+  isSafeGodReply,
+  questionRisk,
+  secretQuestion,
+} from "./ask-risk.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
 import { all, get, save } from "./store.ts"
 import type { Happened, Message, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, Run, Task } from "./types.ts"
 
-export { shownQuestions, waitsForOwner, whoLabel }
+export {
+  asksForSecret,
+  canAutoSettle,
+  canEstablishSafeForGod,
+  hasNonAsciiText,
+  inferRiskFromText,
+  isRisky,
+  isSafeGodReply,
+  questionRisk,
+  secretQuestion,
+  shownQuestions,
+  waitsForOwner,
+  whoLabel,
+}
 
 export const ABOUT_VALUES = ["delete", "money", "keys", "live", "other"] as const
 export const SECRET_CHOICES = ["It is in the settings now", "Go on without it"] as const
@@ -43,70 +67,6 @@ function fullCleanText(x: unknown, max: number): string | undefined {
   if (!cleaned || cleaned.length > max) return undefined
   return cleaned
 }
-
-const foldLatin = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-
-const NON_SECRET_KEY = /\b(?:primary|foreign|composite|sort|partition|cache|object|json|map|dict|shortcut|hot|arrow|enter|escape|tab|shift|ctrl|alt|meta|keyboard)\s+key\b|\b(?:max|context|input|output|prompt|completion)\s+tokens?\b|\btoken\s+(?:limit|count|budget)\b|\b(?:clave|chave)\s+(?:primaria|foranea|estrangeira|composta|de\s+ordenacao|de\s+cache)\b|\bcle\s+(?:primaire|etrangere|composite|de\s+tri|de\s+cache)\b|\b(?:primar|fremd)schl(?:u|ue)ssel[ns]?\b|\b(?:palabra\s+clave|palavras?[- ]?chave)\b/gi
-const SECRET_ASK_LATIN_RE = /\b(?:api[-_ ]?keys?|secret[-_ ]?keys?|private[-_ ]?keys?|access[-_ ]?keys?|signing[-_ ]?keys?|encryption[-_ ]?keys?|ssh[-_ ]?keys?|master[-_ ]?keys?|client[-_ ]?secrets?|webhook[-_ ]?secrets?|app[-_ ]?secrets?|auth[-_ ]?secrets?|jwt[-_ ]?secrets?|passwords?|passphrases?|passwd|credentials?|access[-_ ]?tokens?|auth[-_ ]?tokens?|bearer[-_ ]?tokens?|api[-_ ]?tokens?|bot[-_ ]?tokens?|github[-_ ]?tokens?|refresh[-_ ]?tokens?|session[-_ ]?tokens?|oauth[-_ ]?tokens?|personal[-_ ]?access[-_ ]?tokens?|secret[-_ ]?tokens?|private[-_ ]?tokens?|contrasenas?|claves?\s+(?:de\s+api|api|privadas?|secretas?|de\s+acceso|ssh|maestras?|de\s+firma|de\s+cifrado)|credenciales?|frases?\s+(?:de\s+contrasena|secretas?)|tokens?\s+de\s+(?:acceso|acesso|api|autenticacion|autenticacao|sesion|sessao|actualizacion|atualizacao|oauth)|secretos?\s+(?:de\s+(?:api|cliente|webhook|app|aplicacion)|del\s+(?:cliente|webhook))|senhas?|palavras?[- ]?passe|chaves?\s+(?:de\s+api|api|privadas?|secretas?|de\s+acesso|ssh|mestras?|de\s+assinatura|de\s+criptografia)|credencia(?:l|is)|segredos?\s+(?:de\s+(?:api|cliente|webhook|app)|do\s+(?:cliente|webhook|app))|mots?\s+de\s+passe|identifiants?\s+(?:de\s+connexion|d['’]?acces|api|du\s+compte)|cles?\s+(?:d['’]?api|api|privees?|secretes?|d['’]?acces|ssh|maitresses?|de\s+signature|de\s+chiffrement)|jetons?\s+(?:d['’]?acces|d['’]?api|api|d['’]?authentification|de\s+session|oauth)|secrets?\s+(?:client|webhook|d['’]?api|de\s+webhook|d['’]?application)|passw(?:o|oe)rt(?:er|es|s)?|kennw(?:o|oe)rt(?:er|es|s)?|zugangsdaten|anmeldedaten|geheimschl(?:u|ue)ssel[ns]?|api[-_ ]?schl(?:u|ue)ssel[ns]?|ssh[-_ ]?schl(?:u|ue)ssel[ns]?|zugriffsschl(?:u|ue)ssel[ns]?|(?:privaten?|geheimen?)\s+schl(?:u|ue)ssel[ns]?|zugriffstokens?|zugangstokens?|authentifizierungstokens?|(?:api|client|webhook)[- _]?geheimnis(?:se)?|parol[ae]\s+d['’]?ordine|credenziali|chiav[ei]\s+(?:api|privat[ae]|segret[ae]|di\s+accesso|ssh|master)|token\s+di\s+(?:accesso|autenticazione|sessione)|wachtwoord(?:en)?|inloggegevens|toegangssleutels?|geheime\s+sleutels?|privesleutels?|toegangstokens?|has[lł][oa]|dane\s+logowania|klucze?\s+(?:api|prywatn\w*|tajn\w*|dostepu|ssh)|sifre(?:si|yi|ni|ler|leri)?|parola(?:si|yi|ni|lar)?|kimlik\s+bilgileri|(?:api|gizli|ozel|erisim)\s+anahtar[a-z\u0131]*)\b|\b(?:give|provide|enter|paste|share|send|need|what(?:'s| is))\b[^.?!\n]{0,40}\b(?:key|token|secret|password)\b|\b(?:cual\s+es|dame|proporciona|ingresa|introduce|pega|comparte|envia|necesito|pasa(?:me)?)\b[^.?!\n]{0,40}\b(?:clave|contrasena|token|secreto|llave)\b|\b(?:qual\s+e|me\s+da|forneca|informe|digite|insira|cole|compartilhe|envie|preciso|passa)\b[^.?!\n]{0,40}\b(?:chave|senha|token|segredo)\b|\b(?:quel(?:le)?\s+est|donne(?:z)?|fournis(?:sez)?|saisis(?:sez)?|entre(?:z)?|colle(?:z)?|partage(?:z)?|envoie|envoyez|besoin)\b[^.?!\n]{0,40}\b(?:cle|jeton|secret|mot\s+de\s+passe)\b|\b(?:wie\s+lautet|was\s+ist|gib|geben|nenne|nennen|eingeben|einfugen|teilen|sende|senden|brauche)\b[^.?!\n]{0,40}\b(?:schlussel|token|geheimnis|passwort|kennwort)\b|\b(?:qual\s+e|fornisci|inserisci|incolla|condividi|invia|serve)\b[^.?!\n]{0,40}\b(?:chiave|token|segreto|password)\b/i
-const SECRET_ASK_UNICODE_RE = /(?:^|[^\p{L}\p{N}_])(?:парол[\p{L}]*|уч[её]тн[\p{L}]*\s+данн[\p{L}]*|секретн[\p{L}]*\s+ключ[\p{L}]*|приватн[\p{L}]*\s+ключ[\p{L}]*|api[-_ ]?ключ[\p{L}]*|токен[\p{L}]*\s+доступа|كلمة\s+(?:المرور|السر)|بيانات\s+الاعتماد|مفتاح\s+(?:خاص|سري|api))(?=$|[^\p{L}\p{N}_])|パスワード|暗証番号|認証情報|秘密鍵|シークレットキー|アクセストークン|APIキー|密码|密碼|口令|凭据|憑據|私钥|私鑰|密钥|密鑰|访问令牌|存取權杖|비밀번호|암호|자격\s*증명|비밀\s*키|개인\s*키|액세스\s*토큰|पासवर्ड/iu
-
-const DELETE_RISK_RE = /\b(?:delet(?:e|es|ed|ing|ion)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|truncat(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|shred(?:s|ded|ding)?|unlinks?|prun(?:e|es|ed|ing)|rm\s+-[a-z]*[rf]|apagar|excluir|deletar|eliminar|borrar|l[öo]schen|supprimer)\b|\b(?:drop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|clear(?:s|ed|ing)?|reset(?:s|ting)?|overwrit(?:e|es|ing)|overwritten|terminat(?:e|es|ed|ing)|tear\s+down|discard(?:s|ed|ing)?)\b[^.?!\n]{0,48}\b(?:all|saved|existing|old|permanently|forever|user|customer|prod(?:uction)?|data|database|db|tables?|rows?|records?|backups?|snapshots?|files?|folders?|dir(?:ector(?:y|ies))?|buckets?|volumes?|servers?|instances?|clusters?|accounts?|users?|history|logs?|cache|indexes?|indices|schemas?|collections?|repos?(?:itor(?:y|ies))?|branches?|secrets?|keys?|entries|messages?|quests?)\b/i
-
-const MONEY_RISK_RE = /\b(?:pay(?:s|ed|ing|ment|ments)?|paid|spend(?:s|ing)?|spent|cost(?:s|ing)?|bill(?:s|ed|ing)?|charg(?:e|es|ed|ing)|purchas(?:e|es|ed|ing)|buy(?:s|ing)?|bought|subscrib(?:e|es|ed|ing)|subscription|rent(?:s|ed|ing)?\b[^.?!\n]{0,32}\b(?:servers?|machines?|instances?|gpus?|vms?|hosts?|nodes?|clusters?)|credit\s+card|budget|usd|eur|gbp|brl|dollars?|euros?|reais|pagar|gastar|custo|cobrar|comprar|assinatura|bezahlen|kosten|payer|co[ûu]t)\b|(?:^|[\s(])(?:\$|€|£|R\$)\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|brl)\b|\bupgrade\b[^.?!\n]{0,40}\b(?:plan|tier|account|billing|paid|pro|enterprise|instance|server|machine)\b/i
-
-const KEYS_RISK_RE = /\b(?:credentials?|pass(?:word|phrase|wd)s?|api[-_ ]?keys?|secret[-_ ]?keys?|private[-_ ]?keys?|access[-_ ]?keys?|signing[-_ ]?keys?|encryption[-_ ]?keys?|ssh[-_ ]?keys?|master[-_ ]?keys?|api[-_ ]?secrets?|client[-_ ]?secrets?|webhook[-_ ]?secrets?|app[-_ ]?secrets?|signing[-_ ]?secrets?|auth[-_ ]?secrets?|encryption[-_ ]?secrets?|master[-_ ]?secrets?|jwt[-_ ]?secrets?|auth[-_ ]?tokens?|access[-_ ]?tokens?|bearer[-_ ]?tokens?|api[-_ ]?tokens?|bot[-_ ]?tokens?|github[-_ ]?tokens?|refresh[-_ ]?tokens?|session[-_ ]?tokens?|oauth[-_ ]?tokens?|personal[-_ ]?access[-_ ]?tokens?|secret[-_ ]?tokens?|private[-_ ]?tokens?|signing[-_ ]?cert(?:ificate)?s?|id_rsa|id_ed25519|credenciais|senhas?|chaves?\s+(?:de\s+api|privadas?|secretas?)|who\s+(?:may|can)\s+sign\s+in|allow\s+(?:anyone|everyone|guests?)\s+to\s+sign\s+in|change\s+(?:who\s+(?:may|can)\s+sign\s+in|sign[- ]?in|login\s+(?:access|rules?)|permissions?)|disable\s+auth(?:entication)?|bypass\s+auth(?:entication)?|grant\s+admin|revoke\b[^.?!\n]{0,32}\b(?:access|keys?|tokens?|sessions?|credentials?|certs?|certificates?)|rotate\b[^.?!\n]{0,32}\b(?:keys?|secrets?|tokens?|credentials?|certs?|certificates?))\b|(?:^|[\s/])\.env(?:\.[a-z0-9_-]+)?\b/i
-
-const LIVE_RISK_RE = /\b(?:go(?:es|ing)?\s+live|put\b[^.?!\n]{0,32}\blive|push\b[^.?!\n]{0,32}\b(?:to\s+)?(?:live|prod(?:uction)?|main|master)|force[- ]?push|deploy(?:s|ed|ing|ment)?|ship(?:s|ped|ping)?\b[^.?!\n]{0,32}\bto\s+(?:live|prod(?:uction)?|users?|customers?)|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)\s+(?:it|this|now|to\s+(?:live|prod(?:uction)?|users?|customers?|public)|a\s+new\s+version|v?\d)|roll\s*out|cut\s+over\s+to\s+(?:live|prod(?:uction)?)|(?:to|in|on)\s+prod(?:uction)?|prod(?:uction)?\s+(?:site|server|servers|deploy(?:ment)?|env(?:ironment)?|database|db|data|traffic|system|service|cluster|account|users?)|live\s+(?:site|server|servers|deploy(?:ment)?|env(?:ironment)?|database|db|traffic|system|service|url|page)|colocar\s+no\s+ar|ir\s+para\s+produ[çc][ãa]o|publicar\s+em\s+produ[çc][ãa]o|subir\s+para\s+produ[çc][ãa]o|fazer\s+deploy|live\s+schalten|mettre\s+en\s+production)\b/i
-
-/** True when a question asks the person for a key, password, token, or secret in any supported language. */
-export function asksForSecret(text: string): boolean {
-  if (!text) return false
-  const scrubbed = foldLatin(text).replace(NON_SECRET_KEY, " ")
-  return SECRET_ASK_LATIN_RE.test(scrubbed) || SECRET_ASK_UNICODE_RE.test(text)
-}
-
-export function secretQuestion(q: Pick<Question, "about" | "secret"> & Partial<Pick<Question, "parts">>): boolean {
-  return !!q.secret || q.about === "keys" || !!q.parts?.some(p => asksForSecret(p.text) || p.choices?.some(asksForSecret))
-}
-
-/** What an agent calls "other" and yet is the owner's alone, told from its words. */
-const RISKY_WORDS: [Exclude<QuestionAbout, "other" | "unknown">, RegExp][] = [
-  ["delete", /\b(?:delet(?:e|es|ed|ing|ion)|remov(?:e|es|ed|ing|al)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|drop(?:s|ped|ping)?|purg(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|truncat(?:e|es|ed|ing)|overwrit(?:e|es|ing|ten)|apag(?:ar|ue|o|amos|a)|exclu(?:ir|a|o|ímos|imos)|discard(?:s|ed|ing)?|rm|borr(?:ar|a|o|amos|e|en)|elimin(?:ar|a|o|amos|e|en)|suprim(?:ir|e|o|imos)|trash(?:es|ed|ing)?)\b|削除|消去/i],
-  ["money", /\b(?:money|buy(?:s|ing)?|purchas(?:e|es|ed|ing)|pay(?:s|ing|ment|ments)?|paid|billing|subscri(?:be|bes|bing|ption|ptions)|rent(?:s|ed|ing)?|spend(?:s|ing)?)\b/i],
-  ["live", /\b(?:deploy(?:s|ed|ing|ment)?|publish(?:es|ed|ing)?|production|go(?:es|ing)? live|push(?:es|ed|ing)? to main)\b/i],
-]
-
-/** Detects owner-only risk categories from text independently of any agent-provided `about` label. */
-export function inferRiskFromText(text: string): Exclude<QuestionAbout, "other" | "unknown"> | undefined {
-  if (!text) return undefined
-  const scrubbed = foldLatin(text).replace(NON_SECRET_KEY, " ")
-  if (SECRET_ASK_LATIN_RE.test(scrubbed) || SECRET_ASK_UNICODE_RE.test(text) || KEYS_RISK_RE.test(scrubbed)) return "keys"
-  if (DELETE_RISK_RE.test(scrubbed)) return "delete"
-  if (MONEY_RISK_RE.test(scrubbed)) return "money"
-  if (LIVE_RISK_RE.test(scrubbed)) return "live"
-  return RISKY_WORDS.find(([, re]) => re.test(scrubbed))?.[0]
-}
-
-/** Detects an owner-only risk category across all parts (texts and choices) of a question. */
-export function questionRisk(parts: readonly Pick<QuestionPart, "text" | "choices">[] | undefined): Exclude<QuestionAbout, "other" | "unknown"> | undefined {
-  if (!parts?.length) return undefined
-  for (const p of parts) {
-    const t = inferRiskFromText(p.text)
-    if (t) return t
-    for (const c of p.choices ?? []) {
-      const cr = inferRiskFromText(c)
-      if (cr) return cr
-    }
-  }
-  return undefined
-}
-
-/** Unknown or missing about counts as risky, as do delete, money, keys, live, secrets, unread/approval prompts, and risky text/choices regardless of label. */
-export function isRisky(q: Pick<Question, "about" | "secret" | "kind"> & Partial<Pick<Question, "parts">>): boolean {
-  if (q.about !== "other" || !!q.secret || q.kind !== "asked") return true
-  return questionRisk(q.parts) !== undefined
-}
-
 /** Replaceable hook: task 2 lets the God look first through `hold`, a time until which nothing is shown. */
 export const askHooks = {
   mayHold: (_q: Quest, _question: Question): boolean | number => false,
@@ -210,15 +170,17 @@ function finalizeParsedAsk(
   rawAbout: unknown,
 ): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } {
   const normAbout = typeof rawAbout === "string" ? rawAbout.trim().toLowerCase() : ""
-  let about: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
+  const said: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
     ? (normAbout as QuestionAbout)
     : "unknown"
+  let about: QuestionAbout = said
   const secret = secretQuestion({ about, parts })
   if (secret) {
     about = "keys"
   } else if (about === "other" || about === "unknown") {
     const inferred = questionRisk(parts)
     if (inferred) about = inferred
+    else if (said === "other" && parts.some(p => hasNonAsciiText(p.text) || p.choices.some(hasNonAsciiText))) about = "unknown"
   }
   const finalParts = secret
     ? parts.map((p, i) => ({ text: p.text, choices: i === parts.length - 1 ? [...SECRET_CHOICES] : [] }))
@@ -591,7 +553,9 @@ export function answerQuestion(
   const trimmed = text.trim().slice(0, 20_000)
   if (!trimmed) return { ok: false, why: "Write an answer first." }
   if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
-  if (by === "god" && (isRisky(question) || inferRiskFromText(trimmed) || inferRiskFromText(why ?? ""))) return { ok: false, why: "Only the owner can answer this question." }
+  if (by === "god" && (!canAutoSettle(question) || !isSafeGodReply(trimmed, why))) {
+    return { ok: false, why: "Only the owner can answer this question." }
+  }
   // Held here, so that no way in (page, command line, God) can store other words.
   const allowed = allowedAnswer(question, trimmed)
   if (!allowed.ok) return { ok: false, why: allowed.why }
