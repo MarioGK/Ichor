@@ -64,13 +64,24 @@ const MUTATION_VERB = /\b(?:fix|change|modify|update|edit|add|remove|delete|drop
 
 const WORDING_CUE = /\b(?:typo|typos|spelling|misspell\w*|wording|reword\w*|phrasing|copy(?:write|writing|[- ]?only|[- ]?edit|[- ]?tweak|[- ]?fix)|(?:ui|ux|help|button|link|page|error|empty[- ]?state|welcome|onboarding|marketing|modal|dialog|banner|tooltip|label)\s+copy|label|labels|heading|headings|title text|button text|link text|tooltip|tooltips|placeholder|placeholders|caption|captions|microcopy|faq|readme|docs|documentation|changelog|text only|wording only|strings? only|message text|error message|empty state text|translate|translation|glossary|clarify)\b/i
 const STRONG_BEHAVIOR_ACTION = /\b(?:bypass|skip|disable|enable|relax|loosen|enforce|migrate|drop|purge|wipe|truncate|delete|remove|rotate|encrypt|decrypt|charge|refund|deploy|rollout|grant|revoke|deny|block|redact\w*|allow (?:guests?|members?|users?|anyone))\b/i
-const BEHAVIOR_CUE = /\b(?:logic|behavior|behaviour|flow|validation|validate|verify|verification|enforce|enforcement|guard|bypass|skip|disable|enable|relax|loosen|timeout|ttl|expir(?:e|y|ation|ed)|hash|encrypt|decrypt|hmac|jwt|sign(?:ing)?|rotate|rotation|refresh|redirect|callback|endpoint|handler|middleware|webhook|query|queries|database|databases|production|staging|clone|dump|export|import|replicate|sync|seed|transfer|overwrite|schema|migration|migrate|table|column|index|drop|purge|wipe|truncate|delete|remove|cleanup|rollback|backup|restore|calculate|calculation|rounding|price|prices|pricing|subscription|subscriptions|double|halve|discount|fee|fees|charge|refund|cap|budget|spend|rate[- ]limit|dispatch|orchestrat\w*|schedul\w*|fallback|routing|state machine|merge|deploy|rollout|release|pipeline|workflow|permission|grant|revoke|deny|block|redact\w*|sandbox|firewall|lockfile|dependency|dependencies|upgrade|downgrade|bug|crash|race|deadlock|retry|retries|allow (?:guests?|members?|users?|anyone)|who may sign in|check(?:s|ing)?|rule(?:s)?|policy|policies|header(?:s)?|cookie(?:s)?|token(?:s)?)\b/i
+const BEHAVIOR_CUE = /\b(?:logic|behavior|behaviour|flow|validation|validate|verify|verification|enforce|enforcement|guard|bypass|skip|disable|enable|relax|loosen|timeout|ttl|expir(?:e|y|ation|ed)|hash|encrypt|decrypt|hmac|jwt|sign(?:ing)?(?![- ]in\b)|rotate|rotation|refresh|redirect|callback|endpoint|handler|middleware|webhook|query|queries|database|databases|production|staging|clone|dump|export|import|replicate|sync|seed|transfer|overwrite|schema|migration|migrate|table|column|index|drop|purge|wipe|truncate|delete|remove|cleanup|rollback|backup|restore|calculate|calculation|rounding|price|prices|pricing|subscription|subscriptions|double|halve|discount|fee|fees|charge|refund|cap|budget|spend|rate[- ]limit|dispatch|orchestrat\w*|schedul\w*|fallback|routing|state machine|merge|deploy|rollout|release|pipeline|workflow|permission|grant|revoke|deny|block|redact\w*|sandbox|firewall|lockfile|dependency|dependencies|upgrade|downgrade|bug|crash|race|deadlock|retry|retries|allow (?:guests?|members?|users?|anyone)|who may sign in|check(?:s|ing)?|rule(?:s)?|policy|policies|header(?:s)?|cookie(?:s)?|token(?:s)?)\b/i
 
 const OP_WORD = "(?!(?:to|for|from|about|how|why|where|when|explain\\w*|describ\\w*|document\\w*|mention\\w*)\\b)[a-z0-9'_-]+"
 const OP_GAP = `(?:[ \\t]+${OP_WORD}){0,3}[ \\t]+`
 const NOT_WORDING_MODIFIER = "(?![ \\t]+(?:text|wording|copy|label|labels|heading|headings|title|button|link|tooltip|tooltips|placeholder|placeholders|caption|captions|docs?|documentation|readme|faq|help|guide|message|messages|prompt)\\b)"
 
 const SENSITIVE_OPERATIONS: readonly { label: string; pattern: RegExp }[] = [
+  {
+    label: "account deletion",
+    pattern: new RegExp(
+      `\\b(?:delete|remove|erase|destroy|purge|wipe|drop|close|deactivate|disable)${OP_GAP}(?:accounts?|users?)\\b${NOT_WORDING_MODIFIER}`,
+      "i",
+    ),
+  },
+  {
+    label: "resource visibility",
+    pattern: /\b(?:private\b[^.\n]{0,60}\bpublic|(?:publish|expose|share)\b[^.\n]{0,40}\bprivate|(?:make|set|change|switch)\b[^.\n]{0,40}\b(?:visibility|public by default)|(?:let|allow|grant|enable|give)\b[^.\n]{0,40}\b(?:anonymous|unauthenticated|signed[- ]out|guests?|anyone|everyone|public))\b/i,
+  },
   {
     label: "persistence/storage",
     pattern: new RegExp(
@@ -108,7 +119,7 @@ const SENSITIVE_DOMAINS: readonly { label: string; pattern: RegExp }[] = [
   },
   {
     label: "security/access",
-    pattern: /\b(?:security|permissions?|access control|rbac|acl|rights|allowlist|(?:guest|member|owner) (?:access|permissions?|visibility|rights|only)|(?:allow|grant|deny|block) (?:guests?|members?|users?|anyone)|member (?:filter\w*|redact\w*)|secrets?|api[- ]?keys?|credentials?|access tokens?|auth tokens?|refresh tokens?|jwt|encrypt\w*|decrypt\w*|crypto\w*|hmac|signing key|csp|cors|csrf|sandbox|firewall|rate[- ]?limit\w*|private key|key rotation)\b/i,
+    pattern: /\b(?:security|permissions?|access control|project visibility|private (?:projects?|resources?|files?|documents?|repos?|repositories)|anonymous (?:access|visitors?|users?)|account deletion|rbac|acl|rights|allowlist|(?:guest|member|owner) (?:access|permissions?|visibility|rights|only)|(?:allow|grant|deny|block) (?:guests?|members?|users?|anyone)|member (?:filter\w*|redact\w*)|secrets?|api[- ]?keys?|credentials?|access tokens?|auth tokens?|refresh tokens?|jwt|encrypt\w*|decrypt\w*|crypto\w*|hmac|signing key|csp|cors|csrf|sandbox|firewall|rate[- ]?limit\w*|private key|key rotation)\b/i,
   },
   {
     label: "persistence/storage",

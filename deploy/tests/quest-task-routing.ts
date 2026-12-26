@@ -12,6 +12,7 @@ delete process.env.TS_KEY_FILE
 
 try {
   const cheap = "opencode/deepseek/deepseek-v4-flash"
+  const stalePro = "opencode/deepseek/deepseek-v4-pro"
   const strong = "claudeAgent/claude-opus-5-6:medium"
   const now = Date.now()
   const row = (key: string, maker: string) => {
@@ -22,14 +23,16 @@ try {
     ] }
   }
   writeFileSync(join(home, "models.json"), JSON.stringify({ v: 1, servers: [
+    { id: "stale", at: now - 3_600_000, ok: true, more: 0, providers: [row(stalePro, "DeepSeek")] },
     { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(strong, "Anthropic")] },
   ] }))
   const store = await import("../../src/store.ts")
-  const { dispatchTask, readTasks, resetTaskForRetry } = await import("../../src/quests.ts")
+  const { dispatchTask, post, readTasks, resetTaskForRetry, tasksOf } = await import("../../src/quests.ts")
   const { chosenFields, planTask, supportsTask } = await import("../../src/task-dispatch.ts")
+  const { readTryOutcome } = await import("../../src/teach-try.ts")
   const { routeAngel } = await import("../../src/task-routing.ts")
   const { spent, clearLimits } = await import("../../src/models.ts")
-  for (const id of ["listed", "unknown"]) {
+  for (const id of ["listed", "unknown", "stale"]) {
     const s = store.save("server", { id, on: true, ssh: null })
     store.show("server", { ...s, load: { online: true, at: now, cores: 8, freeGb: 12, totalGb: 16, diskGb: 100, load1: 0 } })
     assert.equal(supportsTask(s, cheap), id === "listed")
@@ -47,6 +50,37 @@ try {
   const changed = dispatchTask(p, a, { ...q, small: true, words: ["Change sign-in permissions"] })
   assert("model" in changed && changed.model === strong)
   const defaults = { ...p, teach: undefined }
+  store.save("project", defaults)
+  for (const [goal, risk] of [
+    ["Delete all customer accounts", "high"],
+    ["Make private projects public by default", "high"],
+    ["Let anonymous visitors read private projects", "high"],
+    ["Allow unauthenticated visitors to download files", "high"],
+    ["Fix typo in sign-in help text and disable verification", "high"],
+    ["Fix typo in sign-in help text", "low"],
+  ] as const) {
+    const posted = post(defaults, { title: goal, goal, small: true })
+    const [task] = tasksOf(posted)
+    assert(task && task.files === undefined, goal)
+    assert.equal(task.risk, risk, goal)
+    const routed = dispatchTask(defaults, task, posted)
+    assert("model" in routed && routed.model === (risk === "low" ? cheap : strong), goal)
+  }
+
+  for (const model of ["opencode/deepseek/deepseek-v4.1-pro", stalePro]) {
+    const project = { ...p, allowed: { party: [model, cheap] },
+      teach: [{ id: "spell", name: "Spelling", for: "spelling", model, examples: [] }] }
+    const preview = (selection: { rule: string } | { model: string }) =>
+      readTryOutcome(project, raw.brief, JSON.stringify({ parts: [{ ...raw, what: raw.title, ...selection }] }))
+    const predicted = preview({ rule: "R1" })
+    assert(predicted.kind === "done" && predicted.parts[0]?.model === cheap && predicted.parts[0].stands?.why === "server", model)
+    const routed = dispatchTask(project, a, q)
+    assert("model" in routed && routed.model === cheap && routed.stands?.why === "server", model)
+    assert.equal(preview({ model }).kind, "wait", model)
+    assert("wait" in dispatchTask(project, a, { ...q, own: { party: model } }), model)
+    assert("wait" in dispatchTask(project, a, { ...q, instead: { party: model } }), model)
+  }
+
   const typo = { title: "Fix the typo on the help page", brief: raw.brief }
   const lane = { ...typo, ...planTask(defaults, {}, typo, true) }
   assert(lane.rule?.id === "everyday" && lane.model === cheap)

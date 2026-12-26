@@ -1,8 +1,9 @@
 import { canRun, modelList } from "./catalog.ts"
-import { CATALOG_FRESH_MS, makerOf, splitModel } from "./model-list.ts"
+import { makerOf, splitModel } from "./model-list.ts"
 import { allow, allowedFor } from "./models.ts"
 import { assessTask } from "./task-assessment.ts"
 import { routeTask } from "./task-routing.ts"
+import { positiveCatalogServers } from "./task-routing-match.ts"
 import { rulesOf } from "./taught.ts"
 import { choose } from "./teach.ts"
 import type { Project, Quest, Server, Task } from "./types.ts"
@@ -67,12 +68,7 @@ export function currentTask(t: Work, q: Quest) {
 }
 
 export function supportsTask(s: Server, model: string) {
-  if (!canRun(s, model)) return false
-  const { provider, id, key } = splitModel(model)
-  if (makerOf(provider, id) !== "DeepSeek") return true
-  const list = modelList()
-  const read = list.servers.find(x => x.id === s.id)
-  const row = list.models.find(x => x.key === key)?.servers.find(x => x.id === s.id)
-  return !!(read?.ok && Date.now() - (read.goodAt ?? read.at) < CATALOG_FRESH_MS
-    && row?.listed && row.can && (!row.until || row.until <= Date.now()))
+  const { provider, id } = splitModel(model)
+  if (makerOf(provider, id) !== "DeepSeek") return canRun(s, model)
+  return positiveCatalogServers(model, [s], { list: modelList(), canRun }, Date.now()).length > 0
 }

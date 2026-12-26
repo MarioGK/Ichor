@@ -2,7 +2,7 @@
  * Pure model classification, server/catalog eligibility, and non-coincidental Teach rule matching
  * used by src/task-routing.ts. No store imports.
  */
-import { CATALOG_FRESH_MS, type ModelList, type ServerCatalog } from "./model-list.ts"
+import { CATALOG_FRESH_MS, makerOf, type ModelList, type ServerCatalog } from "./model-list.ts"
 import { familyOf, splitModel, type Family } from "./model-words.ts"
 import type { Project, Server, TeachRule } from "./types.ts"
 
@@ -55,7 +55,7 @@ function freshServerCatalog(read: ServerCatalog | undefined, now: number): boole
 }
 
 /**
- * Positive current catalog evidence on an approved server, required for automatic DeepSeek selection.
+ * Positive current catalog evidence on an approved server, required for every DeepSeek selection.
  * `canRun` alone permits unknown providers and unlisted models, so it is insufficient on its own.
  */
 export function positiveCatalogServers(spec: string, servers: readonly Server[], env: EligibilityEnv, now: number): Server[] {
@@ -67,14 +67,15 @@ export function positiveCatalogServers(spec: string, servers: readonly Server[],
     if (!env.canRun(s, spec)) return false
     if (!freshServerCatalog(env.list.servers.find(sc => sc.id === s.id), now)) return false
     const row = entry.servers.find(ms => ms.id === s.id)
-    if (!row || !row.can || row.listed === false) return false
+    if (!row?.listed || !row.can) return false
     return !(typeof row.until === "number" && row.until > now)
   })
 }
 
-/** General server availability check for explicit/strong models (supports unlisted models when `canRun` allows them). */
+/** Only non-DeepSeek models can rely on permissive provider evidence. */
 export function runnableServers(spec: string, servers: readonly Server[], env: EligibilityEnv, now: number): Server[] {
-  const { key } = splitModel(spec)
+  const { provider, id, key } = splitModel(spec)
+  if (makerOf(provider, id) === "DeepSeek") return positiveCatalogServers(spec, servers, env, now)
   if (!key) return []
   const entry = env.list.models.find(m => m.key === key)
   return servers.filter(s => {
