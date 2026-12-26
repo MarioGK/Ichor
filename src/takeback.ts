@@ -1,4 +1,5 @@
 /** Takes a quest back from main with a new commit (never force) and brings its work back onto the quest branch. */
+import { undoRange } from "./shapes.ts"
 import { git } from "./git.ts"
 import type { Project } from "./types.ts"
 
@@ -67,7 +68,8 @@ for attempt in 1 2 3 4 5; do
   git reset -q --hard "origin/$MAIN"
   git clean -fdq
   patch=$(mktemp)
-  git diff --binary "$from_sha" "$commit_sha" > "$patch"
+  ${undoRange("commit_sha")}
+  git diff --binary "$patch_from" "$patch_tip" > "$patch"
   if [ ! -s "$patch" ]; then
     rm -f "$patch"; patch=""
     echo "@empty"
@@ -264,7 +266,7 @@ have=$(git log -E --grep="^Ichor-Apart: $BACK$" --format=%H -n 1 "$BACK..refs/re
 if [ -n "$have" ]; then echo "@head $(git rev-parse "refs/remotes/origin/$BRANCH")"; exit 0; fi
 git checkout -q --detach "$BACK"; git reset -q --hard "$BACK"; git clean -fdq
 patch=$(mktemp); trap 'rm -f "$patch"' EXIT
-git diff --binary "$BASE...$TIP" > "$patch"
+  git diff --binary "$BASE...$TIP" > "$patch"
 [ -s "$patch" ] || { echo "@unknown"; exit 0; }
 git apply --index --3way "$patch" >/dev/null 2>&1 && [ -z "$(git ls-files -u)" ] || { git reset -q --hard "$BACK"; echo "@conflict"; exit 0; }
 git commit -q -m "Quest $N alone: $TITLE" -m "Ichor-Apart: $BACK"
