@@ -243,11 +243,14 @@ trap cleanup EXIT
 tmp=$(mktemp -d) || { echo "@err tmp"; exit 1; }
 cat > "$tmp/req.json"
 
-py=""
-if command -v python3 >/dev/null 2>&1; then py="python3"
-elif command -v python >/dev/null 2>&1; then py="python"
+rt=""
+rt_kind=""
+if command -v bun >/dev/null 2>&1; then rt="bun"; rt_kind="js"
+elif command -v node >/dev/null 2>&1; then rt="node"; rt_kind="js"
+elif command -v python3 >/dev/null 2>&1; then rt="python3"; rt_kind="py"
+elif command -v python >/dev/null 2>&1; then rt="python"; rt_kind="py"
 fi
-[ -n "$py" ] || { echo "@err nopy"; exit 1; }
+[ -n "$rt" ] || { echo "@err nort"; exit 1; }
 
 out=$("$T3" auth session issue --scope orchestration:read --scope orchestration:operate --subject mcp-client --ttl 5m --label ichor-sound --json 2>/dev/null) || { echo "@err auth"; exit 1; }
 re_sid='"sessionId"[[:space:]]*:[[:space:]]*"([^"]+)"'
@@ -264,7 +267,11 @@ url=""
 unset mcp_out
 [ -n "$url" ] || { echo "@err url"; exit 1; }
 
-origin=$("$py" -c 'import sys, urllib.parse as u; p = u.urlparse(sys.argv[1]); print(f"{p.scheme}://{p.netloc}")' "$url" 2>/dev/null) || { echo "@err url"; exit 1; }
+if [ "$rt_kind" = "js" ]; then
+  origin=$(ICHOR_URL="$url" "$rt" -e 'console.log(new URL(process.env.ICHOR_URL).origin)' 2>/dev/null) || { echo "@err url"; exit 1; }
+else
+  origin=$("$rt" -c 'import sys, urllib.parse as u; p = u.urlparse(sys.argv[1]); print("%s://%s" % (p.scheme, p.netloc))' "$url" 2>/dev/null) || { echo "@err url"; exit 1; }
+fi
 [ -n "$origin" ] || { echo "@err url"; exit 1; }
 
 bs='\\'
@@ -273,6 +280,164 @@ esc_tok=\${tok//"$bs"/"$bs$bs"}
 esc_tok=\${esc_tok//"$dq"/"$bs$dq"}
 unset tok
 
+if [ "$rt_kind" = "js" ]; then
+cat > "$tmp/helper.cjs" <<'JS'
+const fs = require("fs");
+const path = require("path");
+
+function parseMcp(raw) {
+  const t = String(raw || "").trim();
+  if (!t) return null;
+  try {
+    const o = JSON.parse(t);
+    if (o && typeof o === "object" && !Array.isArray(o)) return o;
+  } catch {}
+  let found = null;
+  for (const block of t.replace(/\\r\\n/g, "\\n").split("\\n\\n")) {
+    const lines = block.split("\\n").filter(l => l.startsWith("data:")).map(l => l.slice(5).replace(/^ /, ""));
+    if (!lines.length) continue;
+    try {
+      const o = JSON.parse(lines.join("\\n"));
+      if (o && typeof o === "object" && !Array.isArray(o)) {
+        if ("result" in o || !found) found = o;
+      }
+    } catch {}
+  }
+  return found;
+}
+
+function toolResult(raw) {
+  const rpc = parseMcp(raw);
+  if (!rpc || typeof rpc !== "object") return [null, "bad_rpc"];
+  if (rpc.error != null) {
+    const msg = typeof rpc.error === "object" ? rpc.error.message : String(rpc.error);
+    return [null, String(msg || "rpc_error").slice(0, 200)];
+  }
+  const res = rpc.result;
+  if (!res || typeof res !== "object") return [null, "no_result"];
+  if (res.isError === true) {
+    let txt = "";
+    for (const item of Array.isArray(res.content) ? res.content : []) {
+      if (item && typeof item === "object" && typeof item.text === "string") txt += item.text + " ";
+    }
+    return [null, (txt.trim() || "tool_error").slice(0, 200)];
+  }
+  if (Array.isArray(res.content)) {
+    for (const item of res.content) {
+      if (item && typeof item === "object" && typeof item.text === "string") {
+        try {
+          const parsed = JSON.parse(item.text);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return [parsed, null];
+        } catch {}
+      }
+    }
+  }
+  return [res, null];
+}
+
+const [cmd, tmp, a3, a4, a5] = process.argv.slice(2);
+const readJson = f => JSON.parse(fs.readFileSync(path.join(tmp, f), "utf8"));
+const writeJson = (f, v) => fs.writeFileSync(path.join(tmp, f), JSON.stringify(v));
+const real = p => { try { return fs.realpathSync(p); } catch { return p; } };
+
+if (cmd === "meta") {
+  const req = readJson("req.json");
+  console.log(req.mode || "");
+  console.log(req.scratch ? "1" : "0");
+  console.log((req.attachments || []).length);
+  process.exit(0);
+}
+if (cmd === "proj_req") {
+  const cursor = Number(a3) || 0;
+  writeJson("body.json", { jsonrpc: "2.0", id: 10 + cursor, method: "tools/call", params: { name: "t3_project_list", arguments: { limit: 50, ...(cursor > 0 ? { cursor } : {}) } } });
+  process.exit(0);
+}
+if (cmd === "proj_parse") {
+  const rawTarget = a3, target = real(a3);
+  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  if (err || !data) { console.log("ERR"); process.exit(0); }
+  for (const p of Array.isArray(data.projects) ? data.projects : []) {
+    if (!p || typeof p !== "object") continue;
+    const wr = p.workspaceRoot || p.path || p.cwd || "";
+    if (wr === rawTarget || (wr && real(wr) === target)) {
+      const pid = p.id || p.projectId || "";
+      if (pid) { console.log("FOUND " + pid); process.exit(0); }
+    }
+  }
+  const nc = data.nextCursor;
+  console.log(typeof nc === "number" && nc > 0 ? "NEXT " + nc : "NONE");
+  process.exit(0);
+}
+if (cmd === "prep_req") {
+  const idx = Number(a3);
+  const req = readJson("req.json");
+  const att = req.attachments[idx];
+  const fpath = att.path;
+  if (!fs.existsSync(fpath) || !fs.statSync(fpath).isFile()) { console.log("MISSING"); process.exit(2); }
+  const size = fs.statSync(fpath).size;
+  if (size <= 0) { console.log("EMPTY"); process.exit(2); }
+  writeJson("body.json", { jsonrpc: "2.0", id: 100 + idx, method: "tools/call", params: { name: "t3_attachment_prepare_upload", arguments: { upload: { type: "file", name: att.name, mimeType: att.mimeType, sizeBytes: size } } } });
+  console.log(fpath);
+  console.log(att.mimeType);
+  console.log(size);
+  process.exit(0);
+}
+if (cmd === "prep_parse") {
+  const idx = Number(a3), orig = a4, size = Number(a5);
+  const req = readJson("req.json");
+  const att = req.attachments[idx];
+  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  if (err || !data) process.exit(1);
+  const aid = data.attachmentId || data.id;
+  let up = data.uploadUrl || "";
+  if (!up && data.relativeUrl) up = orig.replace(/\\/+$/, "") + "/" + String(data.relativeUrl).replace(/^\\/+/, "");
+  if (!aid || !up) process.exit(1);
+  const pf = path.join(tmp, "prepared.json");
+  const cur = fs.existsSync(pf) ? JSON.parse(fs.readFileSync(pf, "utf8")) : [];
+  cur.push({ type: "file", id: String(aid), name: att.name, mimeType: att.mimeType, sizeBytes: size });
+  fs.writeFileSync(pf, JSON.stringify(cur));
+  console.log(up);
+  process.exit(0);
+}
+if (cmd === "final_req") {
+  const projectId = a3;
+  const req = readJson("req.json");
+  const prepared = readJson("prepared.json");
+  const mode = req.mode;
+  let tool, args;
+  if (mode === "send") {
+    tool = "t3_thread_send_attachments";
+    args = { threadId: req.threadId, message: req.message, attachments: prepared, clientRequestId: req.clientRequestId };
+  } else {
+    tool = "t3_thread_launch";
+    args = { title: req.title, message: req.message, attachments: prepared, modelSelection: req.modelSelection, clientRequestId: req.clientRequestId };
+    if (req.scratch) args.scratch = true;
+    else {
+      args.projectId = projectId;
+      if (req.workspaceStrategy) args.workspaceStrategy = req.workspaceStrategy;
+    }
+  }
+  writeJson("body.json", { jsonrpc: "2.0", id: 500, method: "tools/call", params: { name: tool, arguments: args } });
+  process.exit(0);
+}
+if (cmd === "final_parse") {
+  const req = readJson("req.json");
+  const [data, err] = toolResult(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
+  if (err || !data) { console.log("ERR " + (err || "failed")); process.exit(1); }
+  if (req.mode === "launch") {
+    const th = data.thread && typeof data.thread === "object" ? data.thread : {};
+    const tid = data.threadId || th.threadId || th.id || data.id || "";
+    const link = data.link || th.link || "";
+    if (!tid) { console.log("ERR no_thread_id"); process.exit(1); }
+    console.log(JSON.stringify({ ok: true, threadId: String(tid), link: String(link) }));
+  } else {
+    console.log(JSON.stringify({ ok: true }));
+  }
+  process.exit(0);
+}
+JS
+helper() { "$rt" "$tmp/helper.cjs" "$@"; }
+else
 cat > "$tmp/helper.py" <<'PY'
 import json, os, sys
 
@@ -450,6 +615,8 @@ if cmd == "final_parse":
         print(json.dumps({"ok": True}))
     sys.exit(0)
 PY
+helper() { "$rt" "$tmp/helper.py" "$@"; }
+fi
 
 mcp_sid=""
 mcp_post() {
@@ -478,7 +645,7 @@ mcp_sid=$(awk 'tolower($0) ~ /^mcp-session-id:/{sub(/^[^:]*:[ \\t]*/,""); sub(/\
 printf '%s' '{"jsonrpc":"2.0","method":"notifications/initialized"}' > "$tmp/body.json"
 mcp_post "$tmp/body.json" >/dev/null 2>&1 || true
 
-{ IFS= read -r mode; IFS= read -r scratch; IFS= read -r att_count; } < <("$py" "$tmp/helper.py" meta "$tmp")
+{ IFS= read -r mode; IFS= read -r scratch; IFS= read -r att_count; } < <(helper meta "$tmp")
 mode="\${mode:-}"
 scratch="\${scratch:-0}"
 att_count="\${att_count:-0}"
@@ -489,9 +656,9 @@ if [ "$mode" = "launch" ] && [ "$scratch" != "1" ]; then
   cursor=0
   page=0
   while [ "$page" -lt 20 ]; do
-    "$py" "$tmp/helper.py" proj_req "$tmp" "$cursor" || { echo "@err noproject"; exit 1; }
+    helper proj_req "$tmp" "$cursor" || { echo "@err noproject"; exit 1; }
     mcp_post "$tmp/body.json" || { echo "@err noproject"; exit 1; }
-    pr=$("$py" "$tmp/helper.py" proj_parse "$tmp" "$d")
+    pr=$(helper proj_parse "$tmp" "$d")
     case "$pr" in
       "FOUND "*) project_id="\${pr#FOUND }"; break ;;
       "NEXT "*) cursor="\${pr#NEXT }" ;;
@@ -504,14 +671,14 @@ fi
 
 i=0
 while [ "$i" -lt "$att_count" ]; do
-  "$py" "$tmp/helper.py" prep_req "$tmp" "$i" > "$tmp/ainfo" || { echo "@err missing"; exit 1; }
+  helper prep_req "$tmp" "$i" > "$tmp/ainfo" || { echo "@err missing"; exit 1; }
   { IFS= read -r up_path; IFS= read -r up_mime; IFS= read -r up_size; } < "$tmp/ainfo"
   up_path="\${up_path:-}"
   up_mime="\${up_mime:-}"
   up_size="\${up_size:-0}"
   [ -n "$up_path" ] && [ -f "$up_path" ] || { echo "@err missing"; exit 1; }
   mcp_post "$tmp/body.json" || { echo "@err prepare"; exit 1; }
-  up_url=$("$py" "$tmp/helper.py" prep_parse "$tmp" "$i" "$origin" "$up_size") || { echo "@err prepare"; exit 1; }
+  up_url=$(helper prep_parse "$tmp" "$i" "$origin" "$up_size") || { echo "@err prepare"; exit 1; }
   up_code=$(printf 'header = "Authorization: Bearer %s"\\nheader = "Content-Type: %s"\\nheader = "Expect:"\\n' "$esc_tok" "$up_mime" | curl -sS -m 120 -K - -o "$tmp/up.out" -w '%{http_code}' -X POST --data-binary "@$up_path" "$up_url") || { echo "@err upload"; exit 1; }
   case "$up_code" in
     2*) ;;
@@ -520,12 +687,12 @@ while [ "$i" -lt "$att_count" ]; do
   i=$((i + 1))
 done
 
-"$py" "$tmp/helper.py" final_req "$tmp" "$project_id" || { echo "@err $mode"; exit 1; }
+helper final_req "$tmp" "$project_id" || { echo "@err $mode"; exit 1; }
 if ! mcp_post "$tmp/body.json"; then
   echo "@err $mode"
   exit 1
 fi
-final_out=$("$py" "$tmp/helper.py" final_parse "$tmp") || { echo "@err $mode"; exit 1; }
+final_out=$(helper final_parse "$tmp") || { echo "@err $mode"; exit 1; }
 printf '@ichor-mcp-ok %s\\n' "$final_out"
 `
 
@@ -553,7 +720,7 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
   }
   const errLine = r.out.match(/^@err ([^\n]+)$/m)?.[1]?.trim()
   const errTag = errLine?.split(/\s+/)[0] ?? ""
-  const preSend = ["tmp", "nopy", "auth", "url", "init", "noproject", "missing", "prepare", "upload"].includes(errTag)
+  const preSend = ["tmp", "nort", "auth", "url", "init", "noproject", "missing", "prepare", "upload"].includes(errTag)
   return {
     ok: false,
     err: errLine ? `sound ${errLine}` : short(r),

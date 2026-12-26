@@ -44,6 +44,8 @@ if (!root) {
       ICHOR_EMPTY: "1",
       ICHOR_TEST: "1",
       ICHOR_SOUND_TEST_ROOT: tmp,
+      ...(process.env.__NIXOS_SET_ENVIRONMENT_DONE ? { __NIXOS_SET_ENVIRONMENT_DONE: process.env.__NIXOS_SET_ENVIRONMENT_DONE } : {}),
+      ...(process.env.USER ? { USER: process.env.USER } : {}),
     },
   })
   let code = 1
@@ -330,106 +332,72 @@ const controlServer = Bun.serve({
 
 const controlUrl = `http://127.0.0.1:${controlServer.port}`
 
-// Fake `t3` script using python3 + realCurl against controlServer.
-writeFileSync(`${binDir}/t3`, `#!/usr/bin/env python3
-import json, os, sys, urllib.request, urllib.error
+// Fake `t3` binary written in TypeScript (run via Bun, no python3 needed) and installed under
+// `${t3Home}/runtime/versions/0.1.18-test.1/t3` (plus `${binDir}/t3`) so `T3` in src/t3.ts always picks it even after login-shell PATH changes.
+const vDir = `${t3Home}/runtime/versions/0.1.18-test.1`
+mkdirSync(vDir, { recursive: true, mode: 0o700 })
+const fakeT3Ts = `const BASE = ${JSON.stringify(controlUrl)}
+const args = process.argv.slice(2)
+const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
+async function post(path: string, payload: unknown) {
+  const r = await fetch(BASE + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })
+  return { code: r.status, out: await r.text() }
+}
+const readStdin = () => new Response(Bun.stdin.stream()).text()
 
-BASE = "${controlUrl}"
-args = sys.argv[1:]
-
-def post(path, payload):
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(BASE + path, data=data, headers={"content-type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return r.status, r.read().decode("utf-8")
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8")
-
-if args == ["--version"]:
-    print("0.1.18-test.1")
-    sys.exit(0)
-
-if args[:3] == ["auth", "session", "issue"]:
-    code, out = post("/session/issue", {})
-    print(out)
-    sys.exit(0 if code == 200 else 1)
-
-if args[:3] == ["auth", "session", "revoke"]:
-    sid = args[3] if len(args) > 3 else ""
-    post("/session/revoke", {"sessionId": sid})
-    sys.exit(0)
-
-if args[:2] == ["mcp", "url"]:
-    print(json.dumps({"url": BASE + "/mcp"}))
-    sys.exit(0)
-
-if args[:2] == ["project", "add"]:
-    path = args[2]
-    title = args[args.index("--title") + 1] if "--title" in args else "Project"
-    code, out = post("/project/add", {"path": path, "title": title})
-    if code == 409:
-        sys.stderr.write("ProjectAlreadyExists\\n")
-        sys.exit(1)
-    print(out)
-    sys.exit(0 if code == 200 else 1)
-
-if args[:2] == ["thread", "list"]:
-    path = args[args.index("--project") + 1] if "--project" in args else ""
-    code, out = post("/thread/list", {"path": path})
-    print(out)
-    sys.exit(0 if code == 200 else 1)
-
-if args[:2] == ["thread", "show"]:
-    tid = args[2]
-    n = int(args[args.index("--messages") + 1]) if "--messages" in args else 0
-    code, out = post("/thread/show", {"id": tid, "messages": n})
-    if code != 200:
-        sys.stderr.write(out + "\\n")
-        sys.exit(1)
-    print(out)
-    sys.exit(0)
-
-if args[:2] == ["thread", "start"]:
-    path = args[2]
-    msg = sys.stdin.read()
-    title = args[args.index("--title") + 1] if "--title" in args else ""
-    prov = args[args.index("--provider") + 1] if "--provider" in args else ""
-    model = args[args.index("--model") + 1] if "--model" in args else ""
-    branch = args[args.index("--branch") + 1] if "--branch" in args else ""
-    code, out = post("/thread/start", {"path": path, "title": title, "provider": prov, "model": model, "branch": branch, "message": msg})
-    if code != 200:
-        sys.stderr.write(out + "\\n")
-        sys.exit(1)
-    print(out)
-    sys.exit(0)
-
-if args[:2] == ["thread", "send"]:
-    tid = args[2]
-    msg = sys.stdin.read()
-    code, out = post("/thread/send", {"id": tid, "message": msg})
-    if code != 200:
-        sys.stderr.write(out + "\\n")
-        sys.exit(1)
-    print(out)
-    sys.exit(0)
-
-if args[:2] == ["thread", "configure"]:
-    tid = args[2]
-    prov = args[args.index("--provider") + 1] if "--provider" in args else None
-    model = args[args.index("--model") + 1] if "--model" in args else None
-    code, out = post("/thread/configure", {"id": tid, "provider": prov, "model": model})
-    print(out)
-    sys.exit(0 if code == 200 else 1)
-
-if args[:2] == ["thread", "settle"]:
-    tid = args[2]
-    code, out = post("/thread/settle", {"id": tid})
-    sys.exit(0 if code == 200 else 1)
-
-sys.stderr.write("Unsupported fake t3 args: " + repr(args) + "\\n")
-sys.exit(1)
-`)
+if (args.length === 1 && args[0] === "--version") { console.log("0.1.18-test.1"); process.exit(0) }
+if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
+  const { code, out } = await post("/session/issue", {})
+  console.log(out); process.exit(code === 200 ? 0 : 1)
+}
+if (args[0] === "auth" && args[1] === "session" && args[2] === "revoke") {
+  await post("/session/revoke", { sessionId: args[3] ?? "" }); process.exit(0)
+}
+if (args[0] === "mcp" && args[1] === "url") {
+  console.log(JSON.stringify({ url: BASE + "/mcp" })); process.exit(0)
+}
+if (args[0] === "project" && args[1] === "add") {
+  const { code, out } = await post("/project/add", { path: args[2] ?? "", title: flag("--title") ?? "Project" })
+  if (code === 409) { console.error("ProjectAlreadyExists"); process.exit(1) }
+  console.log(out); process.exit(code === 200 ? 0 : 1)
+}
+if (args[0] === "thread" && args[1] === "list") {
+  const { code, out } = await post("/thread/list", { path: flag("--project") ?? "" })
+  console.log(out); process.exit(code === 200 ? 0 : 1)
+}
+if (args[0] === "thread" && args[1] === "show") {
+  const { code, out } = await post("/thread/show", { id: args[2] ?? "", messages: Number(flag("--messages") ?? "0") })
+  if (code !== 200) { console.error(out); process.exit(1) }
+  console.log(out); process.exit(0)
+}
+if (args[0] === "thread" && args[1] === "start") {
+  const msg = await readStdin()
+  const { code, out } = await post("/thread/start", { path: args[2] ?? "", title: flag("--title") ?? "", provider: flag("--provider") ?? "", model: flag("--model") ?? "", branch: flag("--branch") ?? "", message: msg })
+  if (code !== 200) { console.error(out); process.exit(1) }
+  console.log(out); process.exit(0)
+}
+if (args[0] === "thread" && args[1] === "send") {
+  const msg = await readStdin()
+  const { code, out } = await post("/thread/send", { id: args[2] ?? "", message: msg })
+  if (code !== 200) { console.error(out); process.exit(1) }
+  console.log(out); process.exit(0)
+}
+if (args[0] === "thread" && args[1] === "configure") {
+  const { code, out } = await post("/thread/configure", { id: args[2] ?? "", provider: flag("--provider"), model: flag("--model") })
+  console.log(out); process.exit(code === 200 ? 0 : 1)
+}
+if (args[0] === "thread" && args[1] === "settle") {
+  const { code } = await post("/thread/settle", { id: args[2] ?? "" })
+  process.exit(code === 200 ? 0 : 1)
+}
+console.error("Unsupported fake t3 args:", args)
+process.exit(1)
+`
+writeFileSync(`${vDir}/t3.ts`, fakeT3Ts)
+const fakeT3Sh = `#!/usr/bin/env bash\nexec "${process.execPath}" "${vDir}/t3.ts" "$@"\n`
+writeFileSync(`${vDir}/t3`, fakeT3Sh)
+chmodSync(`${vDir}/t3`, 0o755)
+writeFileSync(`${binDir}/t3`, fakeT3Sh)
 chmodSync(`${binDir}/t3`, 0o755)
 
 // --- Fake STT proxy ---
@@ -544,7 +512,7 @@ try {
 
   const cacheRead = await readServerHearing(localServer)
   need(cacheRead.t3Version === "0.1.18-test.1", `Unexpected t3Version: ${cacheRead.t3Version}`)
-  need(getHearing("local", "antigravity/gemini-4-neon")?.t3 === true, "Gemini t3 flag should be true")
+  need(getHearing("local", "antigravity/gemini-4-neon")?.t3 === true, `Gemini t3 flag should be true (got flags=${JSON.stringify([...cacheRead.flags.entries()])}, rec=${JSON.stringify(getHearing("local", "antigravity/gemini-4-neon"))})`)
   need(getHearing("local", "antigravity/claude-opus-5-5")?.t3 === true, "Antigravity Claude t3 flag should be true")
   need(getHearing("local", "claudeAgent/claude-opus-5-6")?.t3 === false, "ClaudeAgent t3 flag should be false")
 

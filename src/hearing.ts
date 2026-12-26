@@ -223,44 +223,36 @@ if [ -z "$ver" ]; then
 fi
 [ -n "$ver" ] && printf '@t3ver %s\\n' "$ver"
 
-py=""
-if command -v python3 >/dev/null 2>&1; then py="python3"
-elif command -v python >/dev/null 2>&1; then py="python"
-fi
-[ -n "$py" ] || exit 0
 [ -d "$base/caches" ] || exit 0
+export ICHOR_CACHES="$base/caches"
 
-"$py" - "$base/caches" <<'PY'
-import glob, json, os, sys
+js_code='const fs=require("fs"),p=require("path"),d=process.env.ICHOR_CACHES;for(const n of fs.readdirSync(d).sort()){if(!n.endsWith(".json")||n.startsWith("acp-model-options-"))continue;let o;try{o=JSON.parse(fs.readFileSync(p.join(d,n),"utf8"))}catch{continue}if(!o||typeof o!=="object"||!Array.isArray(o.models))continue;const i=(typeof o.instanceId==="string"&&o.instanceId.trim())?o.instanceId.trim():n.slice(0,-5);for(const m of o.models){if(!m||typeof m!=="object"||typeof m.slug!=="string"||!m.slug.trim())continue;console.log("@audio "+i+"/"+m.slug.trim()+" "+(m.supportsAudioInput===true?1:0))}}'
+py_code='import glob,json,os
+d=os.environ["ICHOR_CACHES"]
+for path in sorted(glob.glob(os.path.join(d,"*.json"))):
+ n=os.path.basename(path)
+ if n.startswith("acp-model-options-"): continue
+ try: o=json.load(open(path,encoding="utf-8"))
+ except Exception: continue
+ if not isinstance(o,dict) or not isinstance(o.get("models"),list): continue
+ i=o.get("instanceId")
+ i=i.strip() if isinstance(i,str) and i.strip() else n[:-5]
+ for m in o["models"]:
+  if not isinstance(m,dict): continue
+  s=m.get("slug")
+  if not isinstance(s,str) or not s.strip(): continue
+  print("@audio %s/%s %d"%(i,s.strip(),1 if m.get("supportsAudioInput") is True else 0))'
 
-d = sys.argv[1]
-for path in sorted(glob.glob(os.path.join(d, "*.json"))):
-    name = os.path.basename(path)
-    if name.startswith("acp-model-options-"):
-        continue
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            obj = json.load(f)
-    except Exception:
-        continue
-    if not isinstance(obj, dict):
-        continue
-    models = obj.get("models")
-    if not isinstance(models, list):
-        continue
-    inst = obj.get("instanceId")
-    if not isinstance(inst, str) or not inst.strip():
-        inst = name[:-5]
-    inst = inst.strip()
-    for m in models:
-        if not isinstance(m, dict):
-            continue
-        slug = m.get("slug")
-        if not isinstance(slug, str) or not slug.strip():
-            continue
-        flag = 1 if m.get("supportsAudioInput") is True else 0
-        print(f"@audio {inst}/{slug.strip()} {flag}")
-PY
+if command -v bun >/dev/null 2>&1; then
+  bun -e "$js_code"
+elif command -v node >/dev/null 2>&1; then
+  node -e "$js_code"
+elif command -v python3 >/dev/null 2>&1; then
+  python3 -c "$py_code"
+elif command -v python >/dev/null 2>&1; then
+  python -c "$py_code"
+fi
+:
 `
 
 export function parseServerHearingOutput(out: string): { t3Version?: string; flags: Map<string, boolean> } {

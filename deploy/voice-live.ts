@@ -9,8 +9,45 @@
  * Usage:
  *   bun deploy/voice-live.ts [--sound-model antigravity/gemini-4-neon] [--words-model claudeAgent/claude-opus-5-6] [--voices /path/to/piper-models]
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+
+/** Finds already-installed piper / espeak-ng bin dirs in /nix/store (avoids network nix shell in offline/sandboxed provers). */
+function findStoreTtsBins(): string[] {
+  const dirs: string[] = []
+  try {
+    for (const entry of readdirSync("/nix/store")) {
+      if (entry.endsWith(".drv")) continue
+      if (entry.includes("-piper-tts-")) {
+        const bin = join("/nix/store", entry, "bin")
+        if (existsSync(join(bin, "piper"))) dirs.unshift(bin)
+      } else if (entry.includes("-espeak-ng-")) {
+        const bin = join("/nix/store", entry, "bin")
+        if (existsSync(join(bin, "espeak-ng"))) dirs.push(bin)
+      }
+    }
+  } catch {}
+  return dirs
+}
+
+/** Finds an existing /tmp/ichor-voice-models-* directory that already holds both EN and PT Piper voice models. */
+function findCachedVoicesDir(): string | undefined {
+  try {
+    for (const entry of readdirSync("/tmp")) {
+      if (!entry.startsWith("ichor-voice-models-")) continue
+      const dir = join("/tmp", entry)
+      if (
+        existsSync(join(dir, "en_US-lessac-medium.onnx"))
+        && existsSync(join(dir, "en_US-lessac-medium.onnx.json"))
+        && existsSync(join(dir, "pt_BR-faber-medium.onnx"))
+        && existsSync(join(dir, "pt_BR-faber-medium.onnx.json"))
+      ) {
+        return dir
+      }
+    }
+  } catch {}
+  return undefined
+}
 
 function parseArgs(argv: string[]) {
   let soundModel = "antigravity/gemini-4-neon"
@@ -109,8 +146,13 @@ try {
   }, null, 2))
 
   const makeCmd = [process.execPath, join(import.meta.dir, "voice", "make.ts"), "--set", setFile, "--out", audioDir]
-  if (args.voicesDir) makeCmd.push("--voices", args.voicesDir)
-  const mk = Bun.spawnSync(makeCmd, { cwd: join(import.meta.dir, ".."), stdout: "inherit", stderr: "inherit" })
+  const voicesDir = args.voicesDir ?? findCachedVoicesDir()
+  if (voicesDir) makeCmd.push("--voices", voicesDir)
+  const storeBins = findStoreTtsBins()
+  const makeEnv = storeBins.length
+    ? { ...process.env, PATH: `${storeBins.join(":")}:${process.env.PATH ?? ""}` }
+    : process.env
+  const mk = Bun.spawnSync(makeCmd, { cwd: join(import.meta.dir, ".."), env: makeEnv, stdout: "inherit", stderr: "inherit" })
   if (mk.exitCode !== 0) throw new Error(`deploy/voice/make.ts exited with ${mk.exitCode}`)
 
   // 2. Throwaway git repo and Ichor workspace
