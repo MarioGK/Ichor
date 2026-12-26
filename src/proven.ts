@@ -16,7 +16,7 @@ export const noSmallProof = "No proof check is available yet."
 const LINE_MAX = 200
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
-function clip(text: string, max: number): string {
+export function clip(text: string, max: number): string {
   const s = oneLine(text)
   if (s.length <= max) return s
   if (max <= 1) return max === 1 ? "…" : ""
