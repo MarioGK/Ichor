@@ -135,11 +135,21 @@ export function wakeQuest(id: string) {
   const key = `quest ${id}`
   if (busy.has(key)) rerun.set(key, () => runQuest(id))
   else runQuest(id)
+  // A direct wake can release shared capacity between ticks. Give other
+  // working quests the same admission and preparation path in this round.
+  if (get("quest", id)?.state === "working") {
+    const waiting = new Set(all("task").filter(t => t.state === "waiting").map(t => t.quest))
+    for (const peer of waiting) {
+      const q = get("quest", peer)
+      if (peer !== id && q?.state === "working" && q.undo?.state !== "taking" && q.undo?.state !== "bringing") runQuest(peer)
+    }
+  }
 }
 
 export function wakeTask(questId: string, taskId: string) {
   const key = `task ${taskId}`
-  if (busy.has(key)) rerun.set(key, () => startTask(questId, taskId))
+  if (busy.has(key)) rerun.set(key, () => wakeTask(questId, taskId))
+  else if (get("task", taskId)?.state === "waiting") wakeQuest(questId)
   else startTask(questId, taskId)
 }
 
