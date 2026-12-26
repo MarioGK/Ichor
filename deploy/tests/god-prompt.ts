@@ -147,6 +147,10 @@ try {
   {
     // Minimal state: no quests, no Leaders, no other Gods, folder off -> only small + routines + remember + todo.
     const t1 = god.buildTurn(p, [note1], "", { on: false, skills: [] }, undefined)
+    const local = god.buildTurn(p, [note1], "", { on: false, skills: [], local: "Use compact replies." }, undefined)
+    need(local.message.includes("Use compact replies.") && !local.told.abilities.includes("folder"), "Local instructions must work independently of the shared library.")
+    const remote = prompts.formatFolder({ folder: "example", skills: [], general: "Shared rule", workspace: "Old instruction", local: "New instruction" })
+    need(remote.includes("Shared rule") && remote.includes("New instruction") && !remote.includes("Old instruction"), "Local instructions must override the workspace copy only.")
     need(t1.full === true, "First turn must be full.")
     need(t1.message.startsWith(prompts.GOD), "Full turn must start with GOD fixed text.")
     need(t1.told.abilities.join(",") === "small,routines,remember,todo", `Expected only small,routines,remember,todo in empty workspace; got ${t1.told.abilities.join(",")}`)

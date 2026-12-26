@@ -161,6 +161,7 @@ export type PeekInstructions = {
 }
 
 export type FolderSnapshot = {
+  local?: string
   on: boolean
   folder?: string
   general?: string

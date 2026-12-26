@@ -232,18 +232,8 @@ export async function refresh(): Promise<HomeStatus> {
   return status()
 }
 
-// --- Quest delivery plan records ---
-
-/**
- * Formats and queues plans/<workspace>/<n>-<name>.md for a delivered quest with fixed id `plan-<quest id>`.
- * Synchronous and non-blocking: never holds up finish(). Returns the relative path if queued, or undefined if off.
- */
-export function recordPlan(project: Project, q: Quest, tasks: Task[]): string | undefined {
-  const url = resetIfUrlChanged()
-  if (!url) return undefined
-  const path = planPath(project, q)
-  if (!validWritePath(path)) return undefined
-
+/** The same redacted document for local Git and the optional shared library. */
+export function planText(q: Quest, tasks: Task[]): string {
   const date = new Date(q.ended ?? q.at).toISOString().slice(0, 10)
   const sections: string[] = [
     `# Quest ${q.n}: ${q.title.trim()}`,
@@ -300,8 +290,22 @@ export function recordPlan(project: Project, q: Quest, tasks: Task[]): string | 
     : hidden
   body = truncateUtf8(body, MAX_PLAN_BYTES)
   // Re-run hide after truncation in case a cut changed boundary context.
-  body = hide(body)
+  return hide(body)
+}
 
+// --- Quest delivery plan records ---
+
+/**
+ * Formats and queues plans/<workspace>/<n>-<name>.md for a delivered quest with fixed id `plan-<quest id>`.
+ * Synchronous and non-blocking: never holds up finish(). Returns the relative path if queued, or undefined if off.
+ */
+export function recordPlan(project: Project, q: Quest, tasks: Task[]): string | undefined {
+  const url = resetIfUrlChanged()
+  if (!url) return undefined
+  const path = planPath(project, q)
+  if (!validWritePath(path)) return undefined
+
+  const body = planText(q, tasks)
   const safeTitle = hide(q.title).replace(/[\r\n]+/g, " ").trim().slice(0, 80)
   const why = `Record plan for quest ${q.n}: ${safeTitle || "delivered quest"}`
   const res = queueSave([{ op: "write", path, text: body }], why, "Ichor", `plan-${q.id}`)

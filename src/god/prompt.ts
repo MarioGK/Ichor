@@ -247,7 +247,7 @@ export function buildTurn(
   if (!theirs) for (const o of others) godMap[o.id] = o.name
 
   const folderOn = !wakeTurn && folder.on
-  const instructions = folderOn ? prompts.formatFolder(folder) : ""
+  const instructions = !wakeTurn && (folderOn || folder.local !== undefined) ? prompts.formatFolder(folder) : ""
   const folderHash = instructions ? shortHash(instructions) : ""
 
   // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).

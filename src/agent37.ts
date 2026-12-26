@@ -61,7 +61,7 @@ async function call<T>(id: KeyId, method: string, path: string, body?: unknown, 
 export const tryKey = (key: string) => send<Billing>(key, "GET", "/billing", undefined, {}, 1, 15_000)
 
 export const list = async (k: KeyId) => (await call<{ data: Instance[] }>(k, "GET", "/instances")).data
-export const billing = (k: KeyId) => call<Billing>(k, "GET", "/billing")
+export const billing = (k: KeyId, interactive = false) => call<Billing>(k, "GET", "/billing", undefined, {}, interactive ? 1 : undefined, interactive ? 15_000 : undefined)
 export const usage = (k: KeyId, from: string, to = from) => call<Usage>(k, "GET", `/usage?from=${from}&to=${to}`)
 /** The same `once` within a day makes the same machine, so a lost answer never makes a second one. */
 export const create = (k: KeyId, body: object, once: string) => call<Instance>(k, "POST", "/instances", body, { "idempotency-key": once }, 4, 180_000)
@@ -130,17 +130,33 @@ export async function exec(instance: string, script: string, env: Record<string,
     }
     if (parts) data = ""
     const seconds = Math.ceil(ms / 1000), mark = `@long-${crypto.randomUUID()}`
-    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d); ${parts ? `base64 -d ${file} > $d/i; rm -f ${file}` : `printf %s '${data}' | base64 -d > $d/i`}; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i > $d/o; c=$?; n=$(wc -c < $d/o); if [ "$n" -le ${SAID} ]; then cat $d/o; rm -rf $d; else echo "${mark} $n $d/o"; fi; exit $c`, ms + 15_000)
+    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d /tmp/ichor-XXXXXXXXXX) || exit 1; ${parts ? `base64 -d ${file} > $d/i; rm -f ${file}` : `printf %s '${data}' | base64 -d > $d/i`}; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i > $d/o; c=$?; n=$(wc -c < $d/o); if [ "$n" -le ${SAID} ]; then cat $d/o; rm -rf $d; else echo "${mark} $n $d/o"; fi; exit $c`, ms + 15_000)
     const long = r.stdout.startsWith(mark) ? r.stdout.trim().split(" ") : undefined
     let out = r.stdout
     if (long) {
-      const parts: Buffer[] = [], [, size, path] = long
-      for (let at = 0; at < Number(size); at += SAID) {
-        const x = await command(rented.key, instance, `tail -c +${at + 1} ${path} | head -c ${SAID} | base64 | tr -d '\\n'`, 60_000)
-        if (x.exit_code !== 0) return { ok: false, out: "", err: "What it said could not be fetched." }
-        parts.push(Buffer.from(x.stdout, "base64"))
+      const [, size, path] = long, bytes = Number(size)
+      if (!Number.isSafeInteger(bytes) || bytes <= 0 || !path || !/^\/tmp\/ichor-[a-zA-Z0-9]{10}\/o$/.test(path)) {
+        return { ok: false, out: "", err: "Invalid download details." }
       }
+      const parts: Buffer[] = []
+      let next = 0, failed = false
+      // Finish outstanding reads before removing the file, even if a sibling failed.
+      const read = async () => {
+        while (!failed && next < bytes) {
+          const at = next
+          next += SAID
+          try {
+            const x = await command(rented.key, instance, `tail -c +${at + 1} ${path} | head -c ${SAID} | base64 | tr -d '\\n'`, 60_000)
+            const part = Buffer.from(x.stdout, "base64")
+            if (x.exit_code !== 0 || part.length !== Math.min(SAID, bytes - at)) throw new Error("Incomplete command output.")
+            parts[at / SAID] = part
+          } catch (e) { failed = true; throw e }
+        }
+      }
+      const results = await Promise.allSettled([read(), read(), read()])
       void command(rented.key, instance, `rm -rf "$(dirname ${path})"`, 30_000).catch(() => {})
+      const error = results.find(r => r.status === "rejected")
+      if (error) throw error.reason
       out = Buffer.concat(parts).toString()
     }
     return { ok: r.exit_code === 0, out, err: r.exit_code === 124 || r.exit_code === 137 ? "It took too long." : r.stderr.trim().split("\n").slice(-4).join("\n") }

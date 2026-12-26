@@ -10,6 +10,7 @@ import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../home.ts"
 import type { Project } from "../types.ts"
 import folderCss from "./folder.css" with { type: "text" }
 import { holds, onFolder, order, useLiveSlice } from "./live.ts"
+import { GodFiles } from "./god-files.tsx"
 import { Markdown } from "./markdown.tsx"
 import { where } from "./where.ts"
 import { clock, day, folderHref, go, Icon, parseRoute, short, Sure } from "./ui.tsx"
@@ -775,6 +776,32 @@ export function FileHistoryView({
 // --- Live stateful FolderPage ---
 
 export function FolderPage({ path }: { path: string }) {
+  return path === "local" || path.startsWith("local/")
+    ? <LocalGodFolder id={path.slice(6)} />
+    : <SharedFolderPage path={path} />
+}
+
+function LocalGodFolder({ id }: { id: string }) {
+  const { all, connected } = useLiveSlice(s => ({ all: s.project, connected: s.state === "open" }))
+  const projects = all.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
+  const project = id ? projects.find(p => p.id === id) : projects[0]
+  return <>
+    <header className="bar-top">
+      <button type="button" className="icon-button back" aria-label="Back to the menu" onClick={() => go("menu")}>
+        <Icon name="back" />
+      </button>
+      <h1>God’s files</h1>
+      <a className="button" href="#folder">Shared library</a>
+    </header>
+    <div className="page">
+      {project ? <GodFiles project={project} projects={projects} connected={connected}
+        onProject={next => go(`folder/local/${next}`, true)} />
+        : <p>{projects.length ? "That God is unavailable." : "Add a workspace to open its files."}</p>}
+    </div>
+  </>
+}
+
+function SharedFolderPage({ path }: { path: string }) {
   const { project: projects, home, hellos } = useLiveSlice(s => ({
     project: s.project,
     home: s.home,
@@ -1374,7 +1401,8 @@ export function FolderPage({ path }: { path: string }) {
         <button type="button" className="icon-button back" aria-label="Back to the menu" onClick={() => go("menu")}>
           <Icon name="back" />
         </button>
-        <h1>God's folder</h1>
+        <h1>Shared library</h1>
+        <a className="button" href="#folder/local">God’s files</a>
       </header>
       <div className="page">
         <style>{folderCss}</style>

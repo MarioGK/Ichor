@@ -158,9 +158,9 @@ export function SchedulesPage() {
     const status = scheduleStatus(meta.id, schedule, live.routine, live.project)
     const runs = live.routine.filter(r => r.kind === scheduleKinds[meta.id]).sort((a, b) => b.at - a.at)
     const attention = status.failed || status.workspaceFailures.length > 0 || status.workspaceWait || status.retryAt !== undefined
-      || Object.entries(schedule.places ?? {}).some(([pid, place]) =>
+      || (schedule.on && (Object.entries(schedule.places ?? {}).some(([pid, place]) =>
         !!place.skipped && projectById.has(pid) && !projectById.get(pid)?.archived && projectById.get(pid)?.care !== false)
-      || ownServers.some(server => meta.id === "threads" && !!schedule.own?.[server.id]?.why)
+      || ownServers.some(server => meta.id === "threads" && !!schedule.own?.[server.id]?.why)))
     return { meta, schedule, status, runs, attention }
   }).sort((a, b) => Number(b.attention) - Number(a.attention)), [scheduleById, live.routine, live.project, projectById, ownServers])
   const habitAttention = (h: Habit) => !!h.skipped || lastHabitMsg.get(h.id)?.became?.kind === "dropped"
@@ -327,6 +327,7 @@ function ScheduleCard({
 
   const placeEntries = useMemo(() => {
     const out: { pid: string; name: string; waits?: { since: number; why: string }; skipped?: { at: number; why: string } }[] = []
+    if (!schedule.on) return out
     for (const [pid, pl] of Object.entries(schedule.places ?? {})) {
       const p = projectById.get(pid)
       if (p?.archived || p?.care === false) continue
@@ -335,11 +336,11 @@ function ScheduleCard({
       }
     }
     return out.sort((a, b) => a.name.localeCompare(b.name))
-  }, [schedule.places, projectById])
+  }, [schedule.on, schedule.places, projectById])
 
   const lastSaid = meta.id === "threads" && summary ? threadText(summary) : summary
   const needsWorkspace = meta.id === "memory" || meta.id === "learn"
-  const careOff = needsWorkspace ? activeProjects.filter(p => p.care === false).map(p => p.name) : []
+  const careOff = schedule.on && needsWorkspace ? activeProjects.filter(p => p.care === false).map(p => p.name) : []
   const canRunNow = connected && !running && (!needsWorkspace || activeProjects.length > 0)
 
   const openEditor = () => {
@@ -430,7 +431,7 @@ function ScheduleCard({
           <span>{sayWhen(schedule.when)}</span>
           <span className="sched-tz">{schedule.tz}</span>
         </p>
-        <p className="sched-run-line" data-failed={failed || undefined}>
+        {(schedule.on || lastAt !== undefined || retryAt !== undefined) && <p className="sched-run-line" data-failed={failed || undefined}>
           {retryAt !== undefined ? (
             <><span role="status" className="sched-run-reason">{meta.id === "threads" ? threadText(retryReason) : retryReason}</span>{" "}<b>Trying again at {retryTime(retryAt, schedule.tz)}.</b></>
           ) : lastAt ? (
@@ -438,16 +439,10 @@ function ScheduleCard({
           ) : (
             <>Not run yet.</>
           )}
-        </p>
-        <p className="sched-run-line">
-          {schedule.on && schedule.next ? (
-            <><b>Next:</b> {formatRun(schedule.next, schedule.tz)}</>
-          ) : schedule.on ? (
-            <>Next run pending</>
-          ) : (
-            <>Paused</>
-          )}
-        </p>
+        </p>}
+        {schedule.on && <p className="sched-run-line">
+          {schedule.next ? <><b>Next:</b> {formatRun(schedule.next, schedule.tz)}</> : "Next run pending"}
+        </p>}
       </div>
 
       {careOff.length > 0 && (
@@ -532,18 +527,19 @@ function ScheduleCard({
       )}
 
       {ownServers !== undefined && (
-        <OwnThreadsSection
-          servers={ownServers}
-          ownMap={schedule.own}
-          connected={connected}
-        />
+        <details className="sched-fold sched-server-settings">
+          <summary className="fold-sum"><Icon name="down" size={14} />Server settings</summary>
+          <OwnThreadsSection servers={ownServers} ownMap={schedule.own} connected={connected} />
+        </details>
       )}
 
       <details className="sched-fold">
         <summary className="fold-sum"><Icon name="down" size={14} />Last runs ({runs.length})</summary>
         <p className="sched-card-desc">{meta.what}</p>
         {!runs.length ? (
-          <p className="dim" style={{ marginTop: 8 }}>Nothing has run yet.</p>
+          <p className="dim">{schedule.said
+            ? (meta.id === "threads" ? threadText(schedule.said) : schedule.said)
+            : "Nothing has run yet."}</p>
         ) : meta.id === "threads" ? (
           <ul className="sched-runs" style={{ marginTop: 8 }}>
             {runs.slice(0, 10).map(r => (

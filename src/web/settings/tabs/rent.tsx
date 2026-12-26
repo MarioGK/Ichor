@@ -16,7 +16,7 @@ const S = items({
   type: { name: "Kind of machine", what: "Whether it shares its processors with strangers.", help: "Shared is the cheapest and fine for writing. An own or a fast one compiles and tests sooner, and has more sizes.", words: "shared vm performance fast dedicated" },
   size: { name: "Size", what: "Bigger ones compile and test faster, and cost more.", help: "Only sizes that Agent 37 really has. A machine of another size is ended at its next sleep, and a new one takes its place.", words: "cpu cores processors memory ram gb big small" },
   disk_gb: { name: "Disk of each", what: "Room for the repository and what is built from it.", help: "It costs a little also while a machine sleeps. Counts for new machines.", words: "size storage gb space" },
-  machines: { name: "Machines now", what: "What is rented at this moment, and what it does.", help: "Ichor makes them, puts them to sleep and ends them by itself. You never have to do it.", words: "list awake asleep instances" },
+  machines: { name: "Machines now", what: "What is rented at this moment, and what it does.", help: "Sleep after work lets current jobs finish. New work may wake the machine again. Wake now uses your existing limits.", words: "agent37 list awake asleep instances copy ip tailscale wake sleep" },
   tools: { name: "Tools on a machine", what: "The same programs and versions as on your own servers.", help: "Ichor builds an image with all of them by itself, tests it on a real machine, and only then uses it. It holds no key: each machine gets its own short one at its start.", words: "image versions programs docker codex opencode claude browser" },
   use: { name: "What they are for", what: "They test. Agents write there only in need, if you like.", help: "Tests use processors, writing hardly does. So agents that write only go there when your own servers are short of memory.", words: "purpose compile testing agents" },
   wait_s: { name: "Wait for your own servers", what: "So long work waits before a machine is made for it.", help: "Making one takes about a minute, so waiting a little often saves the money. One that sleeps is woken after 20 seconds at the latest.", words: "patience seconds delay" },
@@ -34,7 +34,7 @@ function fix(why: string) {
 
 function View() {
   const { main, server, project } = useLiveSlice(s => ({ main: s.settings.find(x => x.id === "main"), server: s.server, project: s.project })), rent: Rent = { ...usual, ...(main?.rent ?? {}), type: main?.rent ? main.rent.type ?? "default" : usual.type }, now = main?.rent_state
-  const list = server.filter(s => s.rented).sort((a, b) => a.rented!.made - b.rented!.made)
+  const list = server.filter(s => s.rented).sort((a, b) => Number(a.rented!.state === "asleep") - Number(b.rented!.state === "asleep") || a.rented!.made - b.rented!.made)
   const costs = list.reduce((n, s) => n + (s.rented!.size ? hourly(s.rented!.size, s.rented!.state === "asleep") : 0), 0)
   const troubles = project.filter(p => !p.archived).flatMap(p => { const why = main?.rents?.[p.id]?.state?.why; return why ? [{ p, why }] : [] })
   const keep = <K extends keyof Rent>(k: K) => ({ s: S[k as keyof typeof S], value: rent[k] as number, usual: usual[k] as number, save: (v: number) => change("rent", { [k]: v }) })

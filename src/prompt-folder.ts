@@ -25,6 +25,7 @@ export function cutAtLine(text: string, max: number, note: string): string {
 }
 
 export type FolderInput = {
+  local?: string
   folder?: string
   general?: string
   workspace?: string
@@ -36,7 +37,9 @@ export function formatFolder(x: FolderInput): string {
   const blocks: { label: string; path: string; body: string }[] = []
   const gen = x.general?.trim()
   if (gen) blocks.push({ label: "god/INSTRUCTIONS.md", path: "god/INSTRUCTIONS.md", body: gen })
-  const ws = x.workspace?.trim()
+  const local = x.local?.trim()
+  if (local) blocks.push({ label: "local INSTRUCTIONS.md", path: "", body: local })
+  const ws = x.local === undefined ? x.workspace?.trim() : undefined
   if (ws && x.folder) {
     const p = `god/${x.folder}/INSTRUCTIONS.md`
     blocks.push({ label: p, path: p, body: ws })
@@ -68,7 +71,7 @@ export function formatFolder(x: FolderInput): string {
   const out = blocks.map((b, i) => {
     const limit = alloc[i]!
     const prefix = `[${b.label}]\n`
-    const note = `…(cut; read ${b.path})`
+    const note = b.path ? `…(cut; read ${b.path})` : "…(cut)"
     if (full[i]!.length <= limit) return full[i]!
     const bodyLimit = limit - prefix.length
     if (bodyLimit >= note.length) return prefix + cutAtLine(b.body, bodyLimit, note)

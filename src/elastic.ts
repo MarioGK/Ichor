@@ -565,6 +565,41 @@ async function tryImage(k: a37.KeyId, from: string) {
   return readTools(out)
 }
 
+/** Only the owner can request a single transition. Use the same queue and spending checks as automatic work. */
+export async function controlRental(id: string, action: "wake" | "sleep") {
+  const s = machines().find(m => m.id === id)
+  const project = s?.rented.project
+  if (!s || !project || project === TRIAL || !s.rented.instance) throw new Error("Choose a workspace machine.")
+  if (action === "sleep") {
+    if (s.rented.state !== "awake" || !s.on) throw new Error("This machine is no longer taking work.")
+    // Unlike automatic draining, new demand must not cancel the owner's request.
+    change(id, { on: false }, { drain: undefined })
+    return
+  }
+  const l = lane(project)
+  const eligible = () => {
+    if (l.busy) throw new Error("Another machine is changing. Try again in a moment.")
+    if (!s.rented.size) throw new Error("The hourly price is unknown.")
+    const p = get("project", project)
+    if (!p || p.archived || !takes(p, s) || otherSize(s)) throw new Error("This machine no longer matches the workspace settings.")
+    if (halted || settings().rent_state?.halted || !rentOf(project).on) throw new Error("Renting is off for this workspace.")
+    const current = get("server", id)?.rented
+    if (current?.state !== "asleep" || current.instance !== s.rented.instance || current.key !== s.rented.key || current.project !== project || JSON.stringify(current.size) !== JSON.stringify(s.rented.size)) {
+      throw new Error("This machine changed. Check its status and price again.")
+    }
+  }
+  eligible()
+  const lacking = missing()
+  if (lacking) throw new Error(lacking)
+  const wallet = await a37.billing(s.rented.key, true)
+  // The owner may have stopped renting while the wallet was being checked.
+  eligible()
+  account(s.rented.key).wallet = wallet
+  const no = checkBarred(project, s.rented.key, s, wallet)
+  if (no) throw new Error(no.why)
+  step(l, () => startSleeping(l, s, {}))
+}
+
 async function wake(l: Lane, s: Machine, opts: Timing) {
   const id = s.rented.instance, k = s.rented.key
   const lacking = missing()
@@ -573,6 +608,11 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
   if (get("server", s.id)?.rented?.state !== "asleep" || halted) return
   const no = checkBarred(l.id, k, s, wallet)
   if (no) { l.refused = { spent: no, instance: id }; l.problem = undefined; l.failed = Date.now(); return }
+  return startSleeping(l, s, opts)
+}
+
+async function startSleeping(l: Lane, s: Machine, opts: Timing) {
+  const id = s.rented.instance, k = s.rented.key
   l.refused = undefined
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
