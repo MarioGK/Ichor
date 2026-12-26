@@ -140,6 +140,30 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   const projOnly1: Project = { ...projAll, id: "p-only", rule: "only", servers: ["srv-a"] }
   eq(agentsFit(projAll), 10, "agentsFit sums over the servers that a project may use")
   eq(agentsFit(projOnly1), 10, "agentsFit respects project server rule")
+
+  // West and east can start together. A third workspace must wait even
+  // if it gains access to both workers before either thread has begun.
+  need(!store.db, "Run the queue test without a TerraScale key")
+  await import("../../src/quests.ts")
+  const { admitLine, lineSnapshot } = await import("../../src/engine/line.ts")
+  for (const id of ["west", "east"]) store.show("server", { ...s1, id, load: { ...s1.load!, freeGb: 5 } })
+  const pools = [["west"], ["east"], ["west"]]
+  pools.forEach((servers, i) => {
+    const id = `queue-${i}`
+    store.show("project", { ...projOnly1, id, servers })
+    store.show("quest", { id, project: id, n: i + 1, title: id, goal: id, at: NOW + i, round: 1, state: "working" })
+    store.show("task", { id, quest: id, n: 1, title: id, brief: id, after: [], state: "waiting", tries: 0 })
+  })
+  for (let tick = 1; tick <= 2; tick++) {
+    admitLine()
+    const admitted = lineSnapshot().quests.filter(q => q.began !== undefined).map(q => q.id)
+    console.log("One slot per worker, tick", tick, "admitted", admitted)
+    eq(admitted.join(), "queue-0,queue-1", "independent workers fill without double-booking shared slots")
+    if (tick === 1) store.show("project", { ...projOnly1, id: "queue-2", servers: ["west", "east"] })
+  }
+  store.show("quest", { ...store.get("quest", "queue-0")!, state: "stopped" })
+  admitLine()
+  need(lineSnapshot().byId.get("queue-2")?.began, "the next quest takes the released slot")
 }
 
 // 7. status.ts WAIT_PLACE constant, quest & task sentences, missing server unchanged, guests see no reason.

@@ -2,7 +2,7 @@
 import { onlyQuestions } from "../ask.ts"
 import { decideLine, type LineQuest } from "../line.ts"
 import { rentWait } from "../rent-money.ts"
-import { agentsFit, clearFirstClaim } from "../servers.ts"
+import { agentCapacity, clearFirstClaim } from "../servers.ts"
 import { openWait, WAIT_PLACE } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import type { Task } from "../types.ts"
@@ -122,7 +122,7 @@ export function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> 
     now,
     agentsFit: pid => {
       const p = get("project", pid)
-      return p ? agentsFit(p) : 0
+      return p ? agentCapacity(p) : 0
     },
   })
   for (const d of decisions) {

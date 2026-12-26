@@ -331,12 +331,19 @@ export function agentsFitOn(s: Server): number {
   return Math.max(0, Math.floor(h.memHead / AGENT_GB + 1e-9))
 }
 
-/** How many more agents fit on the servers a project may use. */
-export function agentsFit(p: Project): number {
-  let sum = 0
-  for (const s of all("server")) if (takes(p, s) && (!s.rented || rentOf(p.id).use !== "tests")) sum += agentsFitOn(s)
-  return sum
+/** Which workers currently have room for this workspace, and how many more agents fit. */
+export function agentCapacity(p: Project) {
+  const workers = new Set<string>()
+  let slots = 0
+  for (const s of all("server")) if (takes(p, s) && (!s.rented || rentOf(p.id).use !== "tests")) {
+    const available = agentsFitOn(s)
+    if (available > 0) workers.add(s.id)
+    slots += available
+  }
+  return { slots, workers }
 }
+
+export const agentsFit = (p: Project) => agentCapacity(p).slots
 
 const waiting = new Map<string, number>()
 /** Work that found no room a moment ago. */

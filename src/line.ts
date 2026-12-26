@@ -121,7 +121,7 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
  */
 export function decideLine(
   allQuests: readonly LineQuest[],
-  opts: { now: number; agentsFit: (project: string) => number },
+  opts: { now: number; agentsFit: (project: string) => number | { slots: number; workers: ReadonlySet<string> } },
 ): LineDecision[] {
   const rawCandidates = allQuests.filter(q => !q.archived && !q.small && (
     q.resuming ? !q.liveAgent && isActiveState(q) : q.state === "working" && !q.begun && q.tasks > 0
@@ -135,15 +135,28 @@ export function decideLine(
   const others = rawCandidates.filter(q => !group.groupIds.has(q.id)).sort(cmp)
   const candidates = [...inGroup, ...others]
 
-  const working = allQuests.filter(reallyWorking)
   const decisions: LineDecision[] = []
-  let starting = working.filter(o => !o.liveAgent && (o.state === "working" || o.state === "judging")).length
+  const starting = new Map<string, number>()
+  const reserve = (project: string) => starting.set(project, (starting.get(project) ?? 0) + 1)
+  for (const o of allQuests) if (reallyWorking(o) && !o.liveAgent && (o.state === "working" || o.state === "judging")) reserve(o.project)
 
-  const fitCache = new Map<string, number>()
+  const fitCache = new Map<string, ReturnType<typeof opts.agentsFit>>()
   const fitOf = (project: string) => {
     let f = fitCache.get(project)
     if (f === undefined) { f = opts.agentsFit(project); fitCache.set(project, f) }
     return f
+  }
+  // Until dispatch chooses a worker, count each start against every pool it
+  // could use. A numeric capacity (as in a replay) means one shared pool.
+  const roomFor = (project: string) => {
+    const fit = fitOf(project)
+    let held = 0
+    for (const [other, count] of starting) {
+      const pool = fitOf(other)
+      if (project === other || typeof fit === "number" || typeof pool === "number" ||
+          !pool.workers.isDisjointFrom(fit.workers)) held += count
+    }
+    return hasPlace(typeof fit === "number" ? fit : fit.slots, held)
   }
 
   for (const q of candidates) {
@@ -153,9 +166,9 @@ export function decideLine(
       if (
         inPriority
         && named.every(o => o.state === "pushing")
-        && hasPlace(fitOf(q.project), starting)
+        && roomFor(q.project)
       ) {
-        starting++
+        reserve(q.project)
       }
       decisions.push({
         id: q.id,
@@ -165,12 +178,12 @@ export function decideLine(
       })
       continue
     }
-    if (!q.anyway && !hasPlace(fitOf(q.project), starting)) {
+    if (!q.anyway && !roomFor(q.project)) {
       decisions.push({ id: q.id, action: "room" })
       continue
     }
     decisions.push({ id: q.id, action: "admit" })
-    starting++
+    reserve(q.project)
   }
 
   return decisions

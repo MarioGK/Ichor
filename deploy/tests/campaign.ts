@@ -257,6 +257,15 @@ const plainLeader = prompts.leader(proj, plainQuest, { brief: "Leader", tavern: 
 const plainReplan = prompts.replan(proj, plainQuest, { brief: "Leader", tavern: "", files: "", questBranch: "ichor/q10", done: [], failed: [], left: [], startAt: 1 })
 need(plainLeader.includes('"split":[') && plainLeader.includes("up to 4 tasks") && plainLeader.includes('never as "quest 1"'),
   `Normal leader prompt must include cut rule:\n${plainLeader}`)
+for (const text of [prompts.GOD_RULES, prompts.CUT_FORM, plainLeader]) {
+  need(text.includes("smallest useful result first"), "Both the God and the Leader must prioritize the smallest useful result first")
+}
+need(plainLeader.includes("even below the size limits"), "Separate outcomes must not be bundled just because the plan is small")
+need(prompts.leader(proj, plainQuest, { brief: "", tavern: "", files: "", maxParts: 2 }).includes("exactly 2"),
+  "Give the Leader only the remaining campaign capacity")
+for (const text of [plainLeader, plainReplan]) {
+  need(text.includes('one builder per independent change') && text.includes('"after":[]'), "Parallel builder ownership also applies on retries")
+}
 need(!plainReplan.includes('"split":['), "replan prompt must NEVER include cut rule")
 
 const partLeader = prompts.leader(proj, partQuest, { brief: "Leader", tavern: "", files: "", siblings })

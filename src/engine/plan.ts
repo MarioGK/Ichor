@@ -1,5 +1,5 @@
 /** Reads what the Leader planned, and says what is wrong with it. */
-import { cleanPath, touches } from "../leaders.ts"
+import { fileOrder } from "./file-order.ts"
 import { readProve } from "../proving.ts"
 import { rulesOf } from "../taught.ts"
 import { plannedRule } from "../teach.ts"
@@ -118,32 +118,20 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
     placed.add(next.n)
   }
 
-  // Tasks without `files` are not ordered, since nobody can know which files they change; scouts change nothing and are left out.
-  const pathsOf = new Map<number, string[]>()
-  for (const t of ordered) {
-    if (t.role === "scout" || !t.files.length) continue
-    const cleaned = [...new Set(t.files.map(cleanPath).filter(f => f && f !== "."))]
-    if (cleaned.length) pathsOf.set(t.n, cleaned)
-  }
-  const sharedPath = (a: number, b: number): string | undefined => {
-    const pa = pathsOf.get(a), pb = pathsOf.get(b)
-    if (!pa || !pb) return undefined
-    for (const x of pa) for (const y of pb) if (touches(x, y)) return x.length >= y.length ? x : y
-    return undefined
-  }
+  const { order, sharedPath } = fileOrder(ordered)
   const ancestors = new Map<number, Set<number>>()
-  for (let j = 0; j < ordered.length; j++) {
-    const later = ordered[j]!
+  for (let j = 0; j < order.length; j++) {
+    const later = order[j]!
     const anc = new Set<number>()
     for (const a of later.after) {
       anc.add(a)
       const prev = ancestors.get(a)
       if (prev) for (const k of prev) anc.add(k)
     }
-    if (pathsOf.has(later.n)) {
+    if (later.role !== "scout" && later.files.length) {
       const held: { n: number; file: string }[] = []
       for (let i = j - 1; i >= 0; i--) {
-        const earlier = ordered[i]!
+        const earlier = order[i]!
         if (anc.has(earlier.n)) continue
         const file = sharedPath(earlier.n, later.n)
         if (!file) continue

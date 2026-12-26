@@ -3,9 +3,9 @@ import { makesNone } from "./leftovers.ts"
 import { secretQuestion, SECRET_CHOICES } from "./ask-risk.ts"
 import { answeredQuestions } from "./answer-repeat.ts"
 export { answeredQuestions }
-import { campaignContext, canCut, FILES_MOST, PARTS_MOST, SPLIT_MAX, type TooBig } from "./campaign.ts"
+import { campaignContext, canCut, SPLIT_MAX, type TooBig } from "./campaign.ts"
 import { finishedChecks, KEEP_RULE } from "./proof-scope.ts"
-import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, type CampaignPeer } from "./cut.ts"
+import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, PARALLEL_BUILDERS, QUEST_SCOPE, splitInstructions, type CampaignPeer } from "./cut.ts"
 import { allow, allowedFor, deepSeek } from "./models.ts"
 import { clip as oneLine } from "./proven.ts"
 import { formatProveList } from "./proving.ts"
@@ -49,7 +49,7 @@ export const GOD = `God,no code. Review=read only,keep models. Brief,user's lang
 
 export const GOD_RULES = `${GOD}
 \`\`\`
-Only requested work becomes quests. Keep related edits together. Include limits and how to verify.
+Only requested work becomes quests. ${QUEST_SCOPE} Include limits and how to verify.
 For reversible choices, add "Recommended: <exact choice label>" on its own line. Never recommend an answer for approvals, spending, deletion or security.`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
@@ -228,7 +228,7 @@ Leave "model" and "rule" empty for builders. The selected builder stays until it
 
 const PLAN_JSON = `{"summary":"","gets":"","sigil":{"subject":"","act":"","ground":""},"field":"","hard":1,"tasks":[{"n":1,"title":"","plain":"","brief":"","role":"builder","model":"","rule":"","done_means":"","proof":[{"run":"","before":false,"files":[],"exit":0,"minutes":5,"picture":"","page":"","why":""}],"files":[],"after":[]}],"tests":[""],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`
 const SPLIT_JSON = `{"campaign":"short name","split":[{"n":1,"title":"short","goal":"complete goal with its own 'True when done'","after":[]}],"tavern":[],"helped":[]}`
-const splitRule = (maxParts: number = SPLIT_MAX) => `Keep one quest for up to ${PARTS_MOST} tasks and ${FILES_MOST} files. For one goal, also keep ${PARTS_MOST + 1}–8 builders together when files are disjoint (at most ${FILES_MOST} total) and dependencies fit two waves. Honor explicit split requests. Otherwise, beyond those limits, split into 2 to ${maxParts} independently useful goals when possible. Cover the wish exactly, with no extras. Deliver useful results first. Use "after" only for required earlier parts. Refer to parts by title, never as "quest 1". Cut JSON (instead of the plan JSON):
+const splitRule = (maxParts: number = SPLIT_MAX) => `${splitInstructions(maxParts)} Cut JSON (instead of the plan JSON):
 ${SPLIT_JSON}`
 
 type CampaignSibling = Pick<Quest, "id" | "n" | "title" | "state" | "campaign">
@@ -243,8 +243,7 @@ const ownWordsOf = (q: Pick<Quest, "words" | "part" | "whole">): string[] | unde
 }
 
 const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. For a requested model use its permitted card if available. Report any mismatch in "assumed".
-Builders only write. Ichor compiles and tests once after joining. Assign independent files in parallel, combine tiny edits and start the longest dependency chain first.
-"after" only where a task truly cannot be written without the other's code. What tasks share (types, names, formats, texts) you fix word for word in each brief, so that nobody waits for it. List edited files; tasks with a shared file run one after the other, so group per file and put new code in new files.
+${PARALLEL_BUILDERS}
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan. Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
 Name whole-project checks once in the last task. Each builder writes a focused test, ideally under 30 seconds. For requested benchmarks assign the benchmark code and a repeatable check.
@@ -304,7 +303,6 @@ ${part("An earlier Leader took too long. Use what it found (hints, not orders) a
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Aim to go live in under 10 minutes from the wish. Budget 4 minutes for parallel edits, leaving time for combined proof, Angel, fixes and release. Keep the full scope and every required check.
-1 task if small, else as many side by side as the files allow; each brief self-contained.
 ${PLAN_RULES}${allowCut ? `\n${splitRule(x.maxParts)}` : ""}
 ${ASK_RULE}
 
