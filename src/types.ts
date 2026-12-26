@@ -773,6 +773,8 @@ export type Quest = {
   waitSeq?: number
   /** Currently open wait, persisted so restarts neither lose nor repeat messages. */
   wait?: QuestWait
+  /** Identity of the current stuck or stopped episode, saved with the state itself. */
+  outcomeId?: string
   /** Monotonic notice counter for about() messages, independent of event truncation. */
   noticeSeq?: number
   /** Consecutive step errors persisted across restarts. */
