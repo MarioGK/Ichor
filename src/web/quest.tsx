@@ -323,7 +323,7 @@ export function Orders({
   const target = useMemo(() => ({ project: q.project }), [q.project])
   const showAnyway = can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = can(q, "resume") && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
-  const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
+  const showAgain = can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped" && !q.undo))
   const changes = q.state === "asking" || q.state === "push?" || q.state === "stuck"
   const adds = full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)

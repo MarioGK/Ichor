@@ -1045,4 +1045,29 @@ const ALL_STATES: readonly QuestState[] = [
   eq(stretches, 1, `whole round must have exactly 1 unbroken stretch of joining, got ${stretches}`)
 }
 
+// Taken back: it never reads "Stopped", only the owner is offered the repair, and a joined quest stays joined.
+{
+  const q: Quest = { id: "q-back", n: 77, project: project.id, title: "Made up", goal: "Made up.", state: "stopped", round: 1, at: NOW, undo: { state: "taken", at: NOW } }
+  eq(badge(q), "Taken back", "badge of a taken back quest")
+  eq(badge(q, { guest: true }), "Taken back", "badge of a taken back quest for a guest")
+  eq(badge({ ...q, undo: undefined }), "Stopped", "badge of a stopped quest")
+  const owner = say(q, [], { live: true, now: NOW })
+  checkStatus(owner, "taken back")
+  eq(owner.now, "This quest was taken back. It is not live any more.", "taken back now")
+  eq(owner.next, "Nothing more runs until you have it repaired.", "taken back next")
+  eq(owner.you, "Open the quest to have it repaired.", "taken back you")
+  eq(owner.needs, false, "a taken back quest does not wait for the owner")
+  const guest = say(q, [], { guest: true, now: NOW })
+  const member = say({ ...q, may: ["say"] }, [], { now: NOW })
+  const archived = say(q, [], { archived: true, now: NOW })
+  for (const [who, s] of [["guest", guest], ["member", member], ["archived", archived]] as const) {
+    checkStatus(s, `taken back ${who}`)
+    eq(s.now, owner.now, `taken back ${who} now`)
+    need(!s.you.startsWith("Open the quest"), `taken back ${who} is not sent to repair it`)
+  }
+  const part: Task = { id: "t-back", quest: q.id, n: 1, title: "Made up", brief: "", done_means: "", after: [], state: "done", tries: 0 } as Task
+  eq(taskSay(part, q, [part]).word, "Taken back", "a part of a taken back quest")
+  need(say({ ...q, undo: undefined, joined: 3 }, [], { now: NOW }).now.startsWith("Joined with quest 3"), "a joined quest stays joined")
+}
+
 console.log("All status checks passed (made-up.ts, all 12 states, waits, pauses, stuck, guests, again, taskSay, steps, usual, eventReason).")
