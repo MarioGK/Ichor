@@ -2,7 +2,7 @@
 import type { Quest, Tavern } from "../types.ts"
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "skills" | "folder" | "settings" | "setup" | "history" | "world" | "effects"
+export type PageKind = "chat" | "servers" | "quota" | "skills" | "folder" | "schedules" | "settings" | "setup" | "history" | "world" | "effects"
 export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
@@ -19,9 +19,11 @@ export const routes = [
   { name: "workspace-god", pattern: "w/:workspace/god/:turn", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-setup", pattern: "w/:workspace/setup", who: "owner", page: "setup", view: "page" },
   { name: "servers", pattern: "servers", who: "owner", page: "servers", view: "page" },
+  { name: "quota", pattern: "quota", who: "owner", page: "quota", view: "page" },
   { name: "skills", pattern: "skills", who: "owner", page: "skills", view: "page" },
   { name: "folder", pattern: "folder", who: "owner", page: "folder", view: "page" },
   { name: "folder-file", pattern: "folder/:file", who: "owner", page: "folder", view: "page" },
+  { name: "schedules", pattern: "schedules", who: "owner", page: "schedules", view: "page" },
   { name: "settings", pattern: "settings", who: "both", page: "settings", view: "page" },
   { name: "settings-effects", pattern: "settings/effects", who: "both", page: "effects", view: "page" },
 ] as const satisfies readonly {
@@ -39,7 +41,7 @@ export const routeByName = Object.fromEntries(routes.map(r => [r.name, r])) as R
 
 export type Route = {
   name: RouteName
-  at: "home" | "menu" | "w" | "servers" | "skills" | "folder" | "settings"
+  at: "home" | "menu" | "w" | "servers" | "quota" | "skills" | "folder" | "schedules" | "settings"
   id: string
   view: string
   quest: string
@@ -54,8 +56,8 @@ export function folderHref(path?: string): string {
 }
 
 export function canSee(name: RouteName, guest: boolean, member = false): boolean {
-  // The God's own folder and its skills library hold things of all Gods, and what agents say and change is for the owner alone.
-  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || /-(agent|god)$/.test(name))) return false
+  // The God's own folder and its skills library hold things of all Gods, and Schedules and what agents say and change are for the owner alone.
+  if (member && (routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || /-(agent|god)$/.test(name))) return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }
@@ -135,7 +137,7 @@ export function parseRoute(hash: string): Route {
       const target = params.thread !== undefined ? `agent/${params.thread}${queryPart}` : undefined
       return { name: def.name, at: head, id, view, quest, ...(target ? { target } : {}), raw, matched: true }
     }
-    if (head === "menu" || head === "servers" || head === "skills" || head === "settings") {
+    if (head === "menu" || head === "servers" || head === "quota" || head === "skills" || head === "schedules" || head === "settings") {
       return { name: def.name, at: head, id: "", view: "", quest: "", raw, matched: true }
     }
     return { name: def.name, at: "home", id: "", view: "", quest: "", raw, matched: true }

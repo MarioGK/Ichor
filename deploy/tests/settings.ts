@@ -4,7 +4,7 @@ import { find } from "../../src/web/settings/find.ts"
 import { busy, Keeper, onDevice, same, type Kept } from "../../src/web/settings/save.ts"
 import { addressOf, may, type Seen } from "../../src/web/settings/tab.ts"
 import { tabs } from "../../src/web/settings/tabs.ts"
-import { usual } from "../../src/web/settings/tabs/rent.tsx"
+import { notOffered } from "../../src/rent-sizes.ts"
 import { parseRoute } from "../../src/web/routes.ts"
 import { ORDERS, SETTINGS } from "../../src/rights.ts"
 
@@ -27,7 +27,7 @@ for (const t of tabs) {
     need(r.matched && r.target === id && (t.place === "ichor" ? r.id : r.quest) === t.id, `The address of ${at}/${id} does not lead there.`)
   }
 }
-need(same(usual, { type: "default", ...defaults }), "The page has other usual values for renting than Ichor.")
+need(!notOffered(defaults), "The usual machine is none that Agent 37 offers.")
 
 // What a member may not change is not offered to them. The names here are the fields of the order `project`.
 const fields: Record<string, string> = { "general/name": "name", "general/url": "url", "general/branch": "branch", "live/push": "push", "live/site": "live", "models/fallback": "fallback", "models/routing": "routing", "servers/rule": "rule", "servers/servers": "servers" }
@@ -36,6 +36,7 @@ for (const [k, field] of Object.entries(fields)) {
   need((may(t.who, "member") && may(t.items[id!]!.who, "member")) === (SETTINGS as readonly string[]).includes(field), `A member is offered something else for ${field} than they may do.`)
 }
 need(ORDERS.rent.who === "owner" && !may(tabs.find(t => t.id === "rent")!.who, "member"), "A member sees what is spent.")
+need(["rent.of", "rent.key", "rent.key.gone", "rent.end"].every(o => ORDERS[o as keyof typeof ORDERS].who === "owner") && !may(tabs.find(t => t.place === "god" && t.id === "rent")!.who, "member"), "A member sees or changes what one God may rent.")
 
 // --- The search ---
 const seen = (role: Seen["role"]) => ({ role, live: { project: [], room: [], settings: [], server: [], habit: [] } } as unknown as Seen)

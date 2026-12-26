@@ -8,11 +8,11 @@ import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { bundleWeb } from "./bundle.ts"
-import { care, careNow, undo } from "./care.ts"
+import { care } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
-import { defaults, elastic, forgetMachine, go, stopAll } from "./elastic.ts"
+import { defaults, elastic, endAll, forgetMachine, go, stopAll } from "./elastic.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
@@ -40,6 +40,7 @@ import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import { lookKey, NEWS_KEY } from "./reply.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
+import { ensureDefaults, runNow, SCHEDULE_IDS, schedules, setSchedule, takeBack } from "./schedules.ts"
 import * as shared from "./shared.ts"
 import { search } from "./search.ts"
 import { hide } from "./secret.ts"
@@ -86,6 +87,8 @@ const safety = {
   "cache-control": "no-store",
   ...(https && { "strict-transport-security": "max-age=31536000" }),
 }
+/** Only the page of the owner may show another page in a frame, and only the one of the quota. */
+const ownerRules = `${safety["content-security-policy"]}; frame-src ${quota.quotaPage}`
 function guard(r: Response) {
   for (const [name, value] of Object.entries(safety)) if (!r.headers.has(name)) r.headers.set(name, value)
   return r
@@ -291,6 +294,14 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     agents.revoke(name)
     remove("server", name)
   },
+  "server.quiet"(x) {
+    const old = get("server", id(x.id)) ?? no("There is no such server.")
+    if (old.rented) no("Only your own servers can settle your own threads.")
+    const on = opt(x.on, flag) ?? false
+    const days = x.days === undefined ? (old.quietThreads?.days ?? 7) : num(x.days, 1, 365)
+    if (!Number.isInteger(days)) no("Days must be a whole number from 1 to 365.")
+    save("server", { ...old, quietThreads: { on, days } })
+  },
   "agent.code"(x) {
     const name = match(x.server, SERVER, "A server needs a short name: small letters, digits and -.")
     const c = agents.code(name, "owner")
@@ -321,7 +332,7 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     if (!note) no("That needs to be one line of text.")
     const memory = [...(p.memory ?? [])]
     if (memory.some(m => m.text.toLowerCase() === note.toLowerCase())) return
-    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now() })
+    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now(), said: true })
     save("project", { ...p, memory: memory.slice(-60) })
   },
   "memory.forget"(x) {
@@ -400,9 +411,21 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
   },
   "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
-  care: async x => { await careNow(workspace(x.project), one(x.kind, ["tidy", "improve"])) },
-  "routine.undo": async x => { await undo(id(x.id)) },
-  suggestion(x) { answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
+  schedule(x) {
+    const sid = one(x.id, SCHEDULE_IDS)
+    const on = opt(x.on, flag)
+    const tz = opt(x.tz, v => text(v, 80))
+    setSchedule({ id: sid, ...(on !== undefined && { on }), ...(tz !== undefined && { tz }), ...(x.when !== undefined && { when: x.when }) })
+  },
+  "schedule.run": async x => {
+    const sid = typeof x.id === "string" && ((SCHEDULE_IDS as readonly string[]).includes(x.id) || /^habit:[\w.-]{1,80}$/.test(x.id))
+      ? x.id
+      : no("There is no such schedule.")
+    const project = opt(x.project, v => workspace(v).id)
+    await runNow(sid, project)
+  },
+  "routine.undo": async x => { await takeBack(id(x.id)) },
+  suggestion: async x => { await answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
   habit(x, me) {
     const h = setHabit(x, me.id)
     // The God trusts a routine as much as whoever wrote it, so words of a member never go out as the owner's.
@@ -411,10 +434,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
   "habit.gone"(x) { removeHabit(id(x.id)) },
   rent: setRent,
   "rent.of": setRentOf,
-  "rent.key": x => setRentKey(x),
+  "rent.key": async x => { const a = await setRentKey(x); if (!a.rentKey.ok) no(a.rentKey.why ?? "Nothing was saved."); return a },
   "rent.key.gone": x => dropRentKey(x),
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
+  // Saving the work of each takes a while, so nobody is kept waiting for the answer.
+  "rent.end": () => { void endAll().catch(e => console.error("Agent 37:", e instanceof Error ? e.message : "ending failed")) },
   words: voice.setWords, "word.add": voice.addWord, word: voice.setWord, "word.gone": voice.removeWord,
   "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
   home: setHome,
@@ -665,7 +690,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
-  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
+  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
@@ -718,7 +743,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
   if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
-  if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
+  if (first === "quota" && more === undefined) return await quota.route(r, rest, ours(r), stopping, origin || url.origin)
   if (first === "voice" && more === undefined) return await voice.route(r, url, ours(r), seconds => s.timeout(r, seconds)) ?? missing()
   if (path === "/media" && r.method === "POST") {
     if (!ours(r)) return wrong(403, "Wrong origin.")
@@ -973,6 +998,7 @@ startAgents()
 const curSettings = get("settings", "main")
 if (!curSettings) save("settings", { id: "main", rent: { ...defaults }, ...(!process.env.ICHOR_EMPTY && { home: DEFAULT_HOME }) })
 else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
+ensureDefaults()
 if (!all("server").length) {
   // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
   for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
@@ -990,6 +1016,7 @@ voice.start(() => stopping)
 // Tests hear a made-up T3 Code, without an engine that would work with it.
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
 if (!process.env.ICHOR_EMPTY) {
+  care()
   // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-  for (const loop of [watchServers, hearing, quotas, engine, behind, care, elastic, habits, logos, watchCatalog, agentsLoop, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+  for (const loop of [watchServers, hearing, quotas, engine, behind, elastic, habits, logos, watchCatalog, agentsLoop, schedules, () => skills.skillsLoop()]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
 }

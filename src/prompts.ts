@@ -30,13 +30,13 @@ export const GOD = `God,edit no code. Review/deep question:look-only quest,keep 
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}].`,
-  leader: `- leader: add "leader":"Name" in quests[] when a Leader is named.`,
-  tell: `- tell: "tell":[{"god":"Name","text":""}] for another God (note "answer").`,
-  routines: `- routines: "routines":[{"when":"English","text":""}] for repeating wishes only (note "answer").`,
-  remember: `- remember: "remember":["fact"] for plain lasting facts (note "answer").`,
-  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] (how-to, not facts; say path), "read":["path|dir"]. Paths: skills/<k>/SKILL.md (--- name: <k>, description ---), god/INSTRUCTIONS.md, god/<ws>/INSTRUCTIONS.md.`,
-  shared: `- shared: Several people write; never tell of other Gods or folder.`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}]`,
+  leader: `- leader: "leader":"Name" in quests[] if named`,
+  tell: `- tell: "tell":[{"god":"Name","text":""}] ->God;note:"answer"`,
+  routines: `- routines: "routines":[{"when":"English","text":""}] repeating; "schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] own threads:Schedules page only; note:"answer"`,
+  remember: `- remember: "remember":["fact"] lasting facts;note:"answer"`,
+  folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---),god/[<ws>/]INSTRUCTIONS.md`,
+  shared: `- shared: Several write; hide other Gods/folder`,
 }
 
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "tell", "routines", "remember", "folder", "shared"]
@@ -266,7 +266,7 @@ const PLAN_RULES = `A review or question: only scouts, side by side ("after" [])
 Builders only write, all at the same time: nobody compiles or tests a single task. Ichor puts all tasks together and then compiles and tests everything once. So cut the work into as many tasks as can be written side by side, each with files of its own; one builder per small topic, about 15 minutes of writing.
 "after" only where a task truly cannot be written without the other's code. What tasks share (types, names, formats, texts) you fix word for word in each brief, so that nobody waits for it. List edited files; tasks with a shared file run one after the other, so group per file and put new code in new files.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
-When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan.
+When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan. Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
 A check of the whole project (such as bun run check) is named once, in the last task. A task's own proof is the one fast test of what it changes; its builder writes that test and Ichor runs it.
 No task that only measures, tests, tries out or takes pictures: Ichor tests, the Angel tries, and measuring never holds up a quest; never tell a builder to merge the main branch (Ichor does it).
 "role": scout|builder. "after": prior #s. "hard": 1-5.
@@ -297,15 +297,18 @@ export const askCut = (big: Pick<TooBig, "reasons">) =>
 export const badSplit = (problems: string[]) =>
   `Your cut cannot be used:\n${problems.map(l => `- ${l}`).join("\n")}\n\nFix these and send the cut again in the same JSON block as before:\n${SPLIT_JSON}`
 
-export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string; remembered?: string; godNote?: string; on?: Quest[]; siblings?: readonly CampaignSibling[]; canCut?: boolean }) => {
+/** On 25 December 2026 two Leaders after each other built a large project three times and ran its whole test suite, for half an hour. */
+const NEVER_TRY = "Never build, start or test anything, not even in a copy: reading is enough, and Ichor compiles and tests everything after it is written. What you cannot be sure of goes into \"risks\". The plan is there within 5 minutes."
+
+export const leader = (p: Project, q: Quest, x: { earlier?: string; brief: string; tavern: string; files: string; remembered?: string; godNote?: string; on?: Quest[]; siblings?: readonly CampaignSibling[]; canCut?: boolean }) => {
   const allowCut = x.canCut ?? canCut(q)
-  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push.
+  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push. ${NEVER_TRY}
 
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("The God says:", x.godNote)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Words:", bullets(ownWordsOf(q)))}${part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: true }))}${part("The God says:", x.godNote)}${part("God remembers (verify; today wins):", x.remembered)}${part("Tavern:", x.tavern)}${part("Owner on models:", p.routing)}${part("Allowed models:", modelGuide(p))}${part("Files:", x.files)}
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Plan so that the quest is live within 60 minutes of being posted: 5 for the plan, about 15 of writing, then test, Angel, repair.
@@ -316,6 +319,7 @@ ${json(PLAN_JSON)}`
 }
 
 export const replan = (p: Project, q: Quest, x: {
+  earlier?: string
   brief: string; tavern: string; files: string; remembered?: string; godNote?: string; questBranch: string
   done: Task[]; failed: Task[]; left: Task[]; startAt: number; siblings?: readonly CampaignSibling[]
 }) => {
@@ -331,8 +335,8 @@ export const replan = (p: Project, q: Quest, x: {
     return `${t.n}. ${t.title}${branch}${brief}${doneMeans}\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
-  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push.
-${part("Advice from the God (follow this first):", q.advice)}${part("The God says:", x.godNote)}
+  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push. ${NEVER_TRY}
+${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}
 
 Quest: ${q.title}
@@ -438,7 +442,7 @@ ${t.why ?? t.brief}
 ${part("Files changed so far:", bullets(t.files?.slice(0, 40)))}${part("Added:", bullets(x.added))}${part("Files:", x.files)}
 First: git fetch origin && git merge origin/${x.questBranch}. Then repair the cause with the smallest change. Others repair the other faults at the same moment, so touch only what this needs. Still only write: install, compile and run nothing; think it through to the end instead, because Ichor tests all repairs together, once.${x.byAngel ? `
 Where a test could have shown it, write that test too and name it in "proof" with before:true; then the Angel tries it again.` : `
-${FEATURE_OR_TEST} When only the command of the plan is wrong, change nothing and answer done:false with the right command in "summary".`}
+${FEATURE_OR_TEST} When only the command itself is wrong (it misses a step, such as building what it needs), change no file and answer done:true with "commands":[{"was":"the failing command, word for word","use":"the right one","why":""}] in your JSON. It must still prove the same; Ichor runs it at once and the Angel sees the change.`}
 Commit, push: git push -u origin HEAD:${x.branch}. Same JSON block as before.`
 
 export const redo = (why: string, branch: string, added?: string[], files = "", byIchor = false) => `${byIchor ? "Ichor ran the proof itself at your commit and it failed:" : "Check failed:"}
