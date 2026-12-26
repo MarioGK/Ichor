@@ -8,6 +8,8 @@ import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync
 const repo = process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor", branch = process.env.ICHOR_BRANCH ?? "main"
 const root = process.env.ICHOR_RELEASES ?? `${process.env.HOME}/.local/share/ichor-releases`, port = process.env.ICHOR_PORT ?? "4100"
 const againMs = 600_000, soonMs = Number(process.env.ICHOR_FOLLOW_SOON_MS ?? 60_000)
+/** So long Ichor runs at least before the next version starts it again. What comes meanwhile goes live together: each start costs all tests that run. */
+const gapMs = Number(process.env.ICHOR_FOLLOW_GAP_MS ?? 90_000)
 const commitLike = /^[0-9a-f]{40,64}$/, me = import.meta.path
 await $`mkdir -p ${root}`
 const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
@@ -113,7 +115,9 @@ for (;; await Bun.sleep(200)) {
     const began = Date.now(), before = runs
     try {
       await get(commit)
-      if (app?.exitCode === null && from && await quiet(from, commit)) {
+      const still = app?.exitCode === null && !!from && await quiet(from, commit)
+      if (!still && app?.exitCode === null && Date.now() - startedAt < gapMs) continue
+      if (still) {
         // Ichor says this version from now on, and goes on without a pause.
         writeFileSync(`${root}/same.new`, `${from} ${commit}`); renameSync(`${root}/same.new`, `${root}/same`)
         runs = commit
