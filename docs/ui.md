@@ -40,6 +40,8 @@ Use kit parts for actions, tabs and panels. Keep page layout in its CSS. `MOVED`
 - Strength None, Calm, Strong, Wild from the settings counts for all of it. With reduced motion nothing moves and nothing is lost.
 - 60 frames on a normal phone with 60 quests; only `transform` and `opacity` move; no big blur; nothing runs while the page is hidden.
 
+In the writing box, the same dictation button stays directly to the left of Send throughout recording. Anything that appears or disappears goes above the row, and pressing a button there keeps focus where it was.
+
 ### Effects, for whoever changes a page
 
 - A moment starts in one place, `src/web/effects/happened.ts`, from what changed. A page never starts one by itself. It plays where the quest is seen: give a card `data-quest`, a line of news `data-news-quest`, a sign on the map `data-place`, a city `data-city`.

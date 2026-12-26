@@ -7,7 +7,7 @@ import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, t
 import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
-import { Dictation, notifySent, sendVoiceLater, usePendingVoice, type RecordingMeta } from "./dictation.tsx"
+import { Dictation, notifySent, sendWhenSpoken, type RecordingMeta } from "./dictation.tsx"
 import { holds, useLive } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
@@ -303,7 +303,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
   const live = useLive(), { enter } = useDevice()
   speechOn = speech
-  const pendingVoice = usePendingVoice(chat)
 
   useEffect(() => {
     if (pendingFocus?.chat !== chat) return
@@ -321,6 +320,9 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     })
   }, [chat, b.text])
   const activeVoice = useVoice(chat, speech ? live.me?.id : undefined)
+
+  const finishing = speech && (activeVoice?.state === "asking" || activeVoice?.state === "on" ||
+    activeVoice?.state === "ending" || activeVoice?.state === "waits")
 
   // Show a finished recording in the tray at once after Stop, playable from the device before upload begins.
   useEffect(() => {
@@ -366,8 +368,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     take(chat, targetRef.current(box(chat).text), files, stem)
     field.current?.focus()
   }
-  const send = () => {
-    if (pendingVoice) sendVoiceLater(chat)
+  const submit = () => {
     const now = box(chat), text = now.text.trim(), nowCites = getDraftCites(chat)
     if (!text && !now.files.length && !nowCites.length) return
     if (now.files.some(f => f.error)) {
@@ -394,7 +395,12 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     clearCites(chat)
     change(chat, { text: "", files: [], re: undefined, queued: false, notes: [] })
   }
-  sends.set(chat, send)
+  sends.set(chat, submit)
+  const send = () => {
+    field.current?.focus({ preventScroll: true })
+    if (sendWhenSpoken(chat)) return
+    submit()
+  }
 
   const editQueued = (m: OutboxItem) => {
     const cur = box(chat)
@@ -486,32 +492,18 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       projectId={chat}
       onReturnFocus={() => field.current?.focus()}
     />
-    <div className="write">
-      <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
-      <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" /></button>
-      <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
-      <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint={enter === "send" ? "send" : "enter"}
-        onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
-        onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
-        onKeyDown={e => {
-          if (e.nativeEvent.isComposing) return
-          if (found.length) {
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return setAt({ ...at!, on: (at!.on + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length }) }
-            if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return pick(found[at!.on] ?? found[0]!) }
-            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return setAt(undefined) }
-          }
-          if (e.key === "Escape") e.currentTarget.blur()
-          if (sendsNow(e)) { e.preventDefault(); send() }
-        }} />
-      <button className="send" aria-label="Send" title="Send (Enter)" disabled={!b.text.trim() && !b.files.length && !cites.length && !pendingVoice}><Icon name="send" /></button>
-    </div>
-    {speech && <Dictation
+    <ComposerNotes notes={b.notes} queued={b.queued} open={open} />
+    <Dictation
+      key={chat}
       field={chat}
       target={() => targetRef.current(box(chat).text)}
       value={b.text}
       onChange={text => { change(chat, { text, notes: [], queued: false }); onTyping?.() }}
       textarea={field}
-      onSend={send}
+      onSend={takeId => {
+        // A removed attachment cancels the request, even during final tidying.
+        if (box(chat).files.some(f => f.takeId === takeId && f.ready)) submit()
+      }}
       onRecording={(blob, name, voice, meta?: RecordingMeta) => new Promise(resolve => {
         const cur = box(chat)
         const hasSame = Boolean(meta?.takeId && cur.files.some(f => !f.id && f.takeId === meta.takeId))
@@ -529,7 +521,26 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
         })
       })}
       primary
-    />}
-    <ComposerNotes notes={b.notes} queued={b.queued} open={open} />
+      around={button => <div className="write">
+        <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
+        <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" /></button>
+        <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
+        <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint={enter === "send" ? "send" : "enter"}
+          onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
+          onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return
+            if (found.length) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return setAt({ ...at!, on: (at!.on + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length }) }
+              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return pick(found[at!.on] ?? found[0]!) }
+              if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return setAt(undefined) }
+            }
+            if (e.key === "Escape") e.currentTarget.blur()
+            if (sendsNow(e)) { e.preventDefault(); send() }
+          }} />
+        {button}
+        <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={!b.text.trim() && !b.files.length && !cites.length && !finishing}><Icon name="send" /></button>
+      </div>}
+    />
   </form>
 }

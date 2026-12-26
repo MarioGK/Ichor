@@ -30,7 +30,7 @@ import { judging } from "./engine/judging.ts"
 import { undoTick } from "./engine/undo.ts"
 import { leftTick } from "./engine/cut.ts"
 import { afterTick, landTick, finish, readQuestNotice } from "./engine/land.ts"
-import { keepHour } from "./engine/hour.ts"
+import { keepHour, governScope } from "./engine/hour.ts"
 
 export { RELEASE, FINDING_MAX, FINDINGS_MAX, PLAN_TOTAL_MAX, PLAN_TASKS_MAX, type Kept, type KeptRun, type KeptTask, clean, list, tasksOf } from "./engine/kept.ts"
 export { keepWords } from "./engine/record.ts"
@@ -46,7 +46,7 @@ export { readRawFindings, readMissingAsked, proofWas, applyFindings } from "./en
 export { TEST_MOST } from "./engine/repair.ts"
 export { afterTiming, byHand } from "./engine/land.ts"
 export { liveTiming, noticeTiming } from "./engine/live.ts"
-export { keepHour } from "./engine/hour.ts"
+export { keepHour, governScope } from "./engine/hour.ts"
 
 export { git, type Git } from "./git.ts"
 export { wish } from "./god.ts"
@@ -116,6 +116,7 @@ export function tick() {
     : allQuests
   for (let q of ordered) {
     if (get("project", q.project)?.archived) continue
+    q = governScope(q)
     // Do this synchronously, before the independent landing and shared test queues run.
     if (q.reviewOnly !== false && !["delivered", "stopped", "stuck"].includes(q.state)) {
       const tasks = tasksOf(q)

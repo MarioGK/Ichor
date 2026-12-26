@@ -470,33 +470,6 @@
   color: var(--dim);
 }
 
-/* --- Markdown diff fence --- */
-
-.md-diff {
-  display: grid;
-  gap: var(--space-1);
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.md-diff-folded,
-.md-diff-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  border: 1px solid var(--seam);
-  border-radius: var(--round);
-  background: var(--plate);
-}
-
-.md-diff-toggle {
-  font-size: var(--size-2);
-}
-
 /* --- Readable result card --- */
 
 .ag-result {
@@ -1162,8 +1135,7 @@
   .ag-choice,
   .ag-fresh,
   .ag-older-btn,
-  .ag-more-part,
-  .md-diff-toggle {
+  .ag-more-part {
     min-height: 44px;
   }
 

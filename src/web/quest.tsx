@@ -462,7 +462,7 @@ export function Orders({
           if (e.key === "Escape") { e.stopPropagation(); setWrite(undefined) }
         }}
       />
-      <Dictation field={activeField} target={target} value={draft} onChange={t => { draftRef.current = t; setDraft(t) }} textarea={areaRef} onSend={submit} hideOffer />
+      <Dictation field={activeField} target={target} value={draft} onChange={t => { draftRef.current = t; setDraft(t) }} textarea={areaRef} hideOffer />
       <div className="orders"><Button kind="main" type="submit" className="go" disabled={!draft.trim()}>Send</Button><Button feelKind={false} type="button" onClick={() => setWrite(undefined)}>Cancel</Button></div>
     </form>}
     {canButtons && <VoiceOffer field={changeField} />}

@@ -1,0 +1,23 @@
+/* Notes also show Leader art, and the sign-in gate uses the title. */
+.gh-being-art {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 0;
+}
+
+.gh-being-art svg,
+.gh-being-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.gt-title {
+  font-size: var(--size-5);
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+}

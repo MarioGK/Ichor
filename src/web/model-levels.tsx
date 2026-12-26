@@ -7,6 +7,7 @@ import type { CatalogModel } from "./models.tsx"
 
 export type LevelColumnProps = {
   model: CatalogModel
+  provider?: string
   level?: string
   tier?: Tier
   limitText?: string
@@ -18,6 +19,7 @@ export type LevelColumnProps = {
 
 export function LevelColumn({
   model,
+  provider,
   level,
   tier,
   limitText,
@@ -108,7 +110,7 @@ export function LevelColumn({
 
   return <div className="mp-levels" data-tier={tier}>
     <div className="mp-levels-head">
-      <b>{model.name}</b>
+      <b>{model.name}{provider && ` ${provider}`}</b>
       {levels.length > 0 && <small>How hard it thinks</small>}
     </div>
     {limitText && <p className="mp-limit">{limitText}. You can still choose it.</p>}

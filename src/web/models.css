@@ -65,6 +65,7 @@
   left: 0;
   right: 0;
   height: var(--mp-vh, 100dvh);
+  container: picker / size;
   z-index: 60;
   display: flex;
   align-items: flex-end;
@@ -937,6 +938,11 @@ body[data-mp-open="1"] .panel {
   .mp-cols[data-levels] {
     grid-template-rows: minmax(0, 1fr) fit-content(40%);
   }
+  /* Let the warning and confirmation take their natural height before sharing
+     the remaining space with results. Keep a row reachable for long lists. */
+  .mp-cols[data-levels]:has(.mp-levels > .mp-limit) {
+    grid-template-rows: minmax(0, 1fr) fit-content(calc(100% - 56px));
+  }
   .mp-sheet:is([data-search-focus], :has(.mp-manual-input:focus)) .mp-cols {
     grid-template-rows: minmax(0, 1fr);
   }
@@ -1052,6 +1058,24 @@ body[data-mp-open="1"] .panel {
   }
   .mp-foot {
     padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
+  }
+}
+
+/* The visual viewport can shrink without changing the layout viewport. */
+@container picker (max-height: 540px) {
+  .mp-sheet:has(.mp-levels > .mp-limit) {
+    --mp-pad-y: calc(var(--space-half) + var(--space-hair));
+    --mp-pad-x: calc(var(--space-1) + var(--space-half));
+    .mp-handle, .mp-read-at { display: none }
+    .mp-head { padding-block: var(--mp-pad-y) }
+    .mp-foot {
+      flex-wrap: nowrap;
+      padding: var(--mp-pad-y) var(--mp-pad-x) calc(var(--mp-pad-y) + env(safe-area-inset-bottom));
+    }
+    .mp-foot > :is(a, button) { padding-inline: var(--mp-pad-x) }
+    .mp-levels { padding: var(--mp-pad-x) var(--space-2); gap: var(--space-1) }
+    .mp-level-btns { gap: var(--space-1) }
+    .mp-level-btn { flex: auto; min-width: var(--tap); padding-inline: calc(var(--space-1) + var(--space-hair)); justify-content: center }
   }
 }
 

@@ -6,9 +6,10 @@
  *   and sends owner messages via socket order `agent.say` while preserving drafts on failure.
  * - AgentList: ordered list of every agent of a quest with earlier tries nested under their task.
  *
- * Styles live in src/web/agent.css (linked from index.html like history.css and changes.css).
+ * The agent and quest pages each load agent.css for their own route.
  */
 import { Button } from "./game/kit.tsx"
+import agentCss from "./agent.css" with { type: "text" }
 import {
   memo,
   useCallback,
@@ -1966,7 +1967,8 @@ export function AgentPage({
     ? chatHref(target.projectId)
     : undefined
 
-  return (
+  return <>
+    <style>{agentCss}</style>
     <AgentView
       data={data}
       loading={loading}
@@ -1999,7 +2001,7 @@ export function AgentPage({
       now={now}
       className={className}
     />
-  )
+  </>
 }
 
 // --- AgentList: all agents of a quest in order, with earlier tries of a task nested under it ---

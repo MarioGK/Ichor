@@ -416,7 +416,6 @@ export function TeachTry({ p }: { p?: Project }) {
             value={wish}
             onChange={type}
             textarea={areaRef}
-            onSend={() => void send()}
           />
         </div>
 

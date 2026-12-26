@@ -41,12 +41,11 @@
   color: var(--text);
 }
 
-.voice-btn:active:not(:disabled) {
+.voice-bar .voice-btn:active:not(:disabled) {
   transform: scale(0.98);
 }
 
 .voice-stop {
-  margin-left: auto;
   background: var(--blood);
   border-color: var(--blood);
   color: var(--text);
@@ -91,7 +90,8 @@
 }
 
 .voice-wave {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: block;
   width: 112px;
   height: 24px;
@@ -116,14 +116,6 @@
 .dictation[data-sliding] .voice-slide-hint {
   color: var(--ask);
   font-weight: 600;
-}
-
-.switch.voice-auto {
-  min-height: 44px;
-  margin-left: auto;
-  font-size: var(--size-2) !important;
-  color: var(--dim) !important;
-  gap: var(--space-2) !important;
 }
 
 .voice-toggle {

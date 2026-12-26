@@ -55,13 +55,6 @@
   gap: var(--space-2);
 }
 
-.gt-title {
-  font-size: var(--size-5);
-  font-weight: 740;
-  letter-spacing: -0.02em;
-  line-height: 1.18;
-}
-
 .gt-topbar-nums {
   display: inline-flex;
   flex-wrap: wrap;
