@@ -856,6 +856,7 @@ async function checkLookBrowser(
   look: Look,
   weights: Record<PageId, { raw: number; gzip: number }>,
 ): Promise<void> {
+  let lookMin: { ratio: number; page: PageId } | undefined
   for (const pageId of PAGE_IDS) {
     await page.setViewport(VIEWPORTS[0])
     await page.goto(`${srv.url}/looks/${look.id}/${pageId}`)
@@ -893,6 +894,8 @@ async function checkLookBrowser(
       overPicNotes.push(`${look.id}/${pageId}: ${maxOverPic} text node(s) over pictures (not measured)`)
     }
 
+    if (minCr !== null && (!lookMin || minCr < lookMin.ratio)) lookMin = { ratio: minCr, page: pageId }
+
     rows.push({
       look: look.id,
       page: pageId,
@@ -900,6 +903,17 @@ async function checkLookBrowser(
       minTarget: minTargetStr ?? "n/a",
       gzipKb: (weights[pageId].gzip / 1024).toFixed(1),
     })
+  }
+  if (lookMin) checkShownContrast(look.id, lookMin.ratio, lookMin.page)
+}
+
+/** The number /looks shows for a look must be the lowest one measured on its pages. */
+function checkShownContrast(id: LookId, measured: number, page: PageId) {
+  const html = comparePage({ looks: LOOKS, weight: { first: 0, second: 0, third: 0 } })
+  const card = html.split("<article").find(part => part.includes(`data-look="${id}"`))
+  const shown = card?.match(/<strong class="cmp-num">([^<]*):1<\/strong>/)?.[1]
+  if (shown !== measured.toFixed(1)) {
+    addFault(id, "/looks", "all", "lowest contrast", `/looks shows ${shown ?? "n/a"}:1, measured ${measured.toFixed(1)}:1 on ${page}`)
   }
 }
 
