@@ -303,9 +303,8 @@ function crowds(quest?: string, only?: string, load?: Load) {
   return result
 }
 /** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
-export function reserve(server: string, title: string) {
-  const n = Number(title.match(/^\[Q(\d+)\]/)?.[1])
-  const r = { server, quest: all("quest").find(q => q.n === n)?.id }
+export function reserve(server: string, questId?: string): () => void {
+  const r = { server, quest: questId }
   reserved.add(r)
   return () => void reserved.delete(r)
 }

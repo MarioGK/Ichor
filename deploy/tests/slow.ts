@@ -1206,6 +1206,12 @@ esac
 
     // now.md for slow plan (15m), build (30m), repair (30m), scout (no clock line), prepare (no clock line).
     {
+      const filesFor = (q: Quest) => {
+        const n = q.help!.n
+        const id = stuck.wakeNoteId(q.id, n)
+        store.save("message", { id, project: q.project, from: "you", text: "wake", at: T0, note: "open", wake: { quest: q.id, n } })
+        return stuck.buildWakeFiles(proj, q, id, { skipRemote: true })
+      }
       const qBuildNow = store.save("quest", mkQuest("q-now-build", {
         n: 51,
         project: proj.id,
@@ -1219,7 +1225,7 @@ esac
         },
       }))
       store.save("task", mkTask("t-now-b1", qBuildNow.id, 1, { state: "running", role: "builder", run: mkRun("thr-b", T0) }))
-      const bFiles = await stuck.buildWakeFiles(proj, qBuildNow, "wake-b", { skipRemote: true })
+      const bFiles = await filesFor(qBuildNow)
       const bNow = bFiles.find(f => f.rel === "now.md")?.content ?? ""
       need(bNow.includes('Ichor replaces this agent after 30 minutes, unless the answer is "wait".'), `Slow build now.md missing 30m line:\n${bNow}`)
 
@@ -1236,7 +1242,7 @@ esac
         },
       }))
       store.save("task", mkTask("t-now-sc1", qScoutNow.id, 1, { state: "running", role: "scout", run: mkRun("thr-sc", T0) }))
-      const scFiles = await stuck.buildWakeFiles(proj, qScoutNow, "wake-sc", { skipRemote: true })
+      const scFiles = await filesFor(qScoutNow)
       const scNow = scFiles.find(f => f.rel === "now.md")?.content ?? ""
       need(!scNow.includes("Ichor replaces this agent"), `Slow scout now.md must not claim clock replacement:\n${scNow}`)
 
@@ -1253,7 +1259,7 @@ esac
           case: { what: "slow", key: "plan:thr-pl", step: "plan", thread: "thr-pl", server: "local", since: T0, line: "slow" },
         },
       }))
-      const plFiles = await stuck.buildWakeFiles(proj, qPlanNow, "wake-pl", { skipRemote: true })
+      const plFiles = await filesFor(qPlanNow)
       const plNow = plFiles.find(f => f.rel === "now.md")?.content ?? ""
       need(plNow.includes('Ichor replaces this agent after 15 minutes, unless the answer is "wait".'), `Slow plan now.md missing 15m line:\n${plNow}`)
     }

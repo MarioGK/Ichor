@@ -11,7 +11,7 @@ import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
 import { modelRouteAllowed, OPEN_CODE_CHOICE, pickLevel, splitModel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
-import { all } from "./store.ts"
+import { all, get } from "./store.ts"
 import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
@@ -952,14 +952,15 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
-export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions }): Promise<Run> {
+export async function start(s: Server, p: Project, x: { questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
+  if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
   const flashReview = review && isFlash(x.model)
   if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
-  const free = reserve(s.id, x.title), begun = await wave(s.id)
+  const free = reserve(s.id, x.questId), begun = await wave(s.id)
   try {
     await ready(s, p)
     // A machine without logins has the same model under another name. The run keeps the name that everybody knows.

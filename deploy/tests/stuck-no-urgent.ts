@@ -271,6 +271,7 @@ try {
   ] as const) {
     // Temporarily ensure non-mustAsk to inspect full decision list.
     store.save("quest", { ...qCase, help: { ...qCase.help!, state: "looking", mustAsk: undefined } })
+    store.save("message", wNote)
     const noteText = stuck.formatWakeNote(wNote, "/tmp/wake")
     assert.ok(!/\bichor\b/i.test(noteText.split("\n")[1] ?? ""), `${label} wake note still offers ichor: ${noteText}`)
     const files = await stuck.buildWakeFiles(pApp, store.get("quest", qCase.id)!, wNote.id, { skipRemote: true })

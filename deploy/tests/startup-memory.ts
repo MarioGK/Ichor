@@ -80,7 +80,7 @@ try {
   report(6)
   fits(7, true)
 
-  const holds = Array.from({ length: 7 }, () => reserve("west", "[Q1] build"))
+  const holds = Array.from({ length: 7 }, () => reserve("west", q.id))
   const waves = await Promise.all(holds.slice(0, 6).map(() => wave("west")))
   let began = false
   const queued = wave("west").then(done => { began = true; return done })

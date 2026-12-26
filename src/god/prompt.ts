@@ -53,7 +53,7 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
   const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${guest(m) ? safeQuestTitle(aq) : aq.title}"${rule})` : ""
-  const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
+  const body = m.wake ? formatWakeNote(m, wakeDir, p.id) : m.text.slice(0, 8_000)
   const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (m.wake || (!m.re && !m.cites?.length)) return head
   const lines = [head]
@@ -216,7 +216,7 @@ export function buildTurn(
   if (notes.length === 1 && notes[0]!.wake) {
     const message = [
       prompts.FIX,
-      `Ichor: ${formatWakeNote(notes[0]!, wakeDir)}`,
+      `Ichor: ${formatWakeNote(notes[0]!, wakeDir, p.id)}`,
       formatTurnCarry(carry),
     ].filter(Boolean).join("\n")
     return {

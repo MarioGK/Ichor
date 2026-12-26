@@ -10,7 +10,7 @@ import { tellChat } from "../quests.ts"
 import { improve } from "../same.ts"
 import { hide } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
-import { dropQuestCase, fallbackAsk, isWakeActive } from "../stuck.ts"
+import { dropQuestCase, fallbackAsk, isWakeActive, matchesWake } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Cite, Fresh, Message, Project, Quest, ReplyRef, Run, Went } from "../types.ts"
 import {
@@ -215,7 +215,8 @@ export function settleNotes(p: Project) {
   for (const m of openNotes(p)) {
     if (m.wake) {
       if (!isWakeActive(m)) {
-        const q = get("quest", m.wake.quest)
+        const target = get("quest", m.wake.quest)
+        const q = target?.project === p.id && matchesWake(m, target, m.wake.n) ? target : undefined
         const why = q && q.state !== "stuck" && q.help?.case ? "The step already moved on" : "Quest is no longer stuck"
         close(m, "dropped", q, why)
         if (q && q.state !== "stuck" && q.help?.case && q.help.n === m.wake.n) dropQuestCase(q, why)
@@ -241,7 +242,7 @@ export function miss(p: Project, notes: Note[], why: string) {
   const cleanWhy = scrubEngineText(why)
   for (const m of notes) {
     const now = get("message", m.id) as Note | undefined
-    if (now?.note !== "open") continue
+    if (now?.note !== "open" || now.project !== p.id || (now.wake && !isWakeActive(now))) continue
     const missed = (now.missed ?? 0) + 1
     if (!now.wake && missed >= MISSES && now.about && fallbackAbout(p, now)) continue
     save("message", { ...now, missed, state: missed >= MISSES ? "failed" : undefined })

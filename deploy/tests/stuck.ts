@@ -408,7 +408,10 @@ try {
     if (current !== undefined) sections.set(current, buf.join("\n").trim())
     return sections
   }
-  const wakeGoalMd = async (q: Quest, noteId: string): Promise<string> => {
+  const wakeGoalMd = async (q: Quest): Promise<string> => {
+    store.save("quest", q)
+    stuck.stuckTick(q)
+    const noteId = stuck.wakeNoteId(q.id, q.help!.n)
     const files = await stuck.buildWakeFiles(p, q, noteId, { skipRemote: true })
     const file = files.find(f => f.rel === "goal.md")
     need(file, `buildWakeFiles must return goal.md for ${noteId}`)
@@ -432,7 +435,7 @@ try {
     whole: 2,
     campaign: { id: "camp-stuck-1", name: "Clear waits", order: 3 },
   }
-  const mixedGoalMd = await wakeGoalMd(qCampMixed, "wake-q-camp-mixed-1")
+  const mixedGoalMd = await wakeGoalMd(qCampMixed)
   const mixedSections = parseSections(mixedGoalMd)
   need(!mixedGoalMd.includes(secretKey), "Campaign goal.md must still hide secrets in shared passages.")
   need(countOf(mixedGoalMd, "## Person's words") === 1, `Mixed campaign must have one Person's words section:\n${mixedGoalMd}`)
@@ -477,7 +480,7 @@ try {
     campaign: { id: "camp-stuck-2", name: "Clear waits", order: 4 },
     plan: undefined,
   }
-  const sharedOnlyGoalMd = await wakeGoalMd(qCampSharedOnly, "wake-q-camp-shared-only-1")
+  const sharedOnlyGoalMd = await wakeGoalMd(qCampSharedOnly)
   const sharedOnlySections = parseSections(sharedOnlyGoalMd)
   need(countOf(sharedOnlyGoalMd, "## Person's words") === 0, `Shared-only campaign must omit Person's words:\n${sharedOnlyGoalMd}`)
   need(countOf(sharedOnlyGoalMd, "## Whole campaign wish") === 1, `Shared-only campaign must include Whole campaign wish:\n${sharedOnlyGoalMd}`)
@@ -504,7 +507,7 @@ try {
     goal: "Fix the normal parser bug.",
     words: [ordOne, ordTwo],
   }
-  const ordinaryGoalMd = await wakeGoalMd(qOrdinary, "wake-q-ordinary-1")
+  const ordinaryGoalMd = await wakeGoalMd(qOrdinary)
   const expectedOrdinaryGoalMd = [
     "# Quest 103: Ordinary repair",
     "",
@@ -539,7 +542,7 @@ try {
     words: [],
     plan: undefined,
   }
-  const noWordsGoalMd = await wakeGoalMd(qNoWords, "wake-q-ordinary-empty-1")
+  const noWordsGoalMd = await wakeGoalMd(qNoWords)
   need(noWordsGoalMd === "# Quest 104: Ordinary without words\n\n## Goal\nFix empty words handling.\n",
     `Ordinary quest without words must omit empty words sections:\n${noWordsGoalMd}`)
   need(countOf(noWordsGoalMd, "## Person's words") === 0 && countOf(noWordsGoalMd, "## Whole campaign wish") === 0,
