@@ -150,8 +150,10 @@ export type KeptTask = Task & {
   retryRun?: boolean
   /** True when the retry reason came from Ichor running the task's proof itself. */
   retryProof?: boolean
-  /** Send a merge conflict back into the builder's own thread without counting a failed try. */
-  retryMerge?: { files: string[]; questBranch: string }
+  /** Send a merge conflict, or the newer work it asked for, back into the builder's own thread without counting a failed try. */
+  retryMerge?: { files: string[]; questBranch: string; need?: string }
+  /** It said that it needs work from the main branch and got it. Only once for each task. */
+  gotMain?: boolean
   mergeTries?: number
   /** Merge task context (one line about what the other change wanted). */
   merge?: { other?: string }
@@ -1761,7 +1763,7 @@ fi`
 async function earlyMerge(p: Project, q: Kept): Promise<"done" | "stop"> {
   const movedAt = q.moved?.at
   const B = branchOf(q)
-  stepEvent(q, "join")
+  stepEvent(q, "branch")
   const m = await git(p, `git checkout -q -B early "origin/$B"
 if git merge-base --is-ancestor "origin/$MAIN" HEAD; then
   echo @clean
@@ -1960,7 +1962,9 @@ async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string): Promi
       await tellRun(r, async () => {
         const media = addedWords?.length ? await bring(s, q.media) : ""
         return merge
-          ? prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
+          ? merge.need
+            ? prompts.tookMain(merge.questBranch, merge.need, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
+            : prompts.redoMerge(merge.questBranch, merge.files, r.branch ?? branch, addedWords?.length ? addedWords : undefined, media)
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
@@ -2032,6 +2036,40 @@ async function taskMergeConflict(p: Project, q: Kept, now: KeptTask, B: string, 
     const branch = `${B}-${now.n}-${hash(`${q.starts ?? 0} ${now.run?.thread ?? ""}`).slice(0, 5)}`
     await sendBack(p, fresh(q)!, waiting, branch)
   }
+}
+
+/**
+ * A part cannot go on without work that is on the main branch: it comes to the quest branch now, by a clean merge
+ * or by one join that the part waits for. Then the part goes on in its thread, without a counted try.
+ */
+async function takeMain(p: Project, q: Kept, t: KeptTask, need: string) {
+  const B = branchOf(q), r = t.run!
+  stepEvent(q, "branch", t.n)
+  const m = await git(p, `git checkout -q -B need "origin/$B"
+git merge-base --is-ancestor "origin/$MAIN" HEAD && exit 0
+if ! git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2>&1; then
+  git diff --name-only --diff-filter=U | sed 's/^/@file /'
+  git merge --abort 2>/dev/null || true
+  printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"
+  echo @conflict
+  exit 0
+fi
+git push -q origin "HEAD:refs/heads/$B"`, { B })
+  if (get("project", p.id)?.archived) return
+  if (!m.ready || !m.ok) return wait(fresh(q), gitWait(m.err), t.id)
+  const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
+  if (!now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (nq?.state !== "working" && nq?.state !== "paused")) return
+  const files = parseFiles(m.out), subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim()
+  const join = /^@conflict$/m.test(m.out)
+    ? addRepairTask(nq, [clashWhy(p, B)], { merge: true, files, other: nq.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined) })
+    : undefined
+  taskWaits.delete(t.id)
+  save("task", {
+    ...now, state: "waiting", run: r, gotMain: true, ...(join && { after: [...now.after, join.n] }),
+    commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
+    retryRun: true, retryProof: undefined, retryMerge: { files: [], questBranch: B, need }, parked: undefined,
+  } as KeptTask)
+  updateQuestWait(p, nq)
 }
 
 /** Merges exactly `t.commit` into `origin/B`, takes pictures before settling `t.run`, and marks the task done. */
@@ -2248,13 +2286,16 @@ async function taskStep(questId: string, id: string) {
     record(q, { what: "again", n: now.n, server: done.server, model: done.model, cause, why })
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: now.n, run: done })
   }
-  const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown }>(l.text) : undefined
+  const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown; needs_main?: unknown }>(l.text) : undefined
   if (!a) return again(l.why ?? "It ended without a result.", "answer")
   const rawSummary = clean(a.summary, 2_000)
   const full = now.role === "scout" ? clean(a.summary, REPORT_MAX + 1) : ""
   const summary = now.role !== "scout" ? clean(a.summary, 300) : full.length > REPORT_MAX ? `${full.slice(0, REPORT_MAX - REPORT_CUT.length)}${REPORT_CUT}` : full
   const result = clean(a.result, 200) || undefined
   saidNo = a.done !== true
+  // Not a failed try: it cannot go on without newer work, so it gets that and goes on.
+  const need = saidNo && now.role !== "scout" && !now.gotMain ? clean(a.needs_main, 300) : ""
+  if (need) return takeMain(p, q, { ...now, run: done }, need)
   if (saidNo) return again(rawSummary || "It said that it is not done.", "fault")
   if (now.role === "scout") {
     if (!summary) return again("The scout reported nothing.", "answer")
