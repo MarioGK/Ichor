@@ -232,7 +232,7 @@ function makeCaseRepo(parentDir: string, c: CaseDef): { workDir: string; checkOu
     cwd: workDir,
     stdout: "pipe",
     stderr: "pipe",
-    env: { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: parentDir },
+    env: { PATH: `${dirname(process.execPath)}:${process.env.PATH}`, HOME: process.env.HOME!, TMPDIR: parentDir },
   })
   const checkOut = new TextDecoder().decode(chk.stdout).trim()
   if (chk.exitCode !== 0) {
