@@ -4,6 +4,7 @@
  */
 import type { MouseEvent, PointerEvent, ReactNode, RefObject } from "react"
 import type { ActionWhat, Status } from "../../../status.ts"
+import { can } from "../../../rights.ts"
 import { releaseMove } from "../../../notice.ts"
 import type { Project, Quest } from "../../../types.ts"
 import { sends } from "../../device.ts"
@@ -70,7 +71,7 @@ export function QuestGoldCard({
   const showFirstBtn = canFirst && status?.act?.what !== "first"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
-  if (q.state === "push?" && !q.wants) {
+  if (q.state === "push?" && !q.wants && (!q.may || project?.projectOwner) && can(q, "push")) {
     const goLiveMoves: Move[] = [
       releaseMove(!!project?.live),
       { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
@@ -201,7 +202,7 @@ export function QuestGoldCard({
         )}
 
         <div className="gchat-qcard-actions">
-          {status?.act && (
+          {status?.act && status.act.what !== "push" && (
             <Button
               kind="you"
               size="md"

@@ -249,7 +249,7 @@ export function QuestPageView({
 
   const { glance, status, stepList } = computed
   const isLive = q.state === "delivered"
-  const isGoLive = canAct && q.state === "push?" && !q.wants && can(q, "push")
+  const isGoLive = canAct && (!q.may || !!project?.projectOwner) && q.state === "push?" && !q.wants && can(q, "push")
   const goLiveMoves: Move[] = isGoLive
     ? [
         ...(glance.you?.moves.filter(m => m.id !== "stop") ?? [releaseMove(!!project?.live)])
@@ -274,12 +274,12 @@ export function QuestPageView({
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
   const questEta = eta(q, tasks, usualMap, { now: etaNow, live: !!project?.live, guest, archived: locked })
-  const openQuestions = q.state !== "delivered" && q.state !== "stopped" ? shownQuestions(q, clockNow) : []
+  const openQuestions = (!q.may || project?.projectOwner) && q.state !== "delivered" && q.state !== "stopped" ? shownQuestions(q, clockNow) : []
   const pastQuestions = (q.questions ?? []).filter(x => x.state === "answered" || x.state === "closed")
   const questSelfHref = !guest ? `#${questPath(q)}` : undefined
   const handleAnswer = (questionId: string, text: string) =>
     !canAct ? false : onAnswer ? onAnswer(questionId, text) : order("answer", { quest: q.id, question: questionId, text })
-  const showGenericYou = canAct && !!glance.you && !(openQuestions.length > 0 && !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck")
+  const showGenericYou = canAct && !!glance.you && (q.state !== "push?" || !q.may || !!project?.projectOwner) && !(openQuestions.length > 0 && !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck")
 
   const handleMove = (m: Move) => {
     if (!canAct) return

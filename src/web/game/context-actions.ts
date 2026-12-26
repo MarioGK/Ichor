@@ -1,3 +1,4 @@
+import { hasInbox } from "../decisions.ts"
 import { isPage, words } from "../../address.ts"
 import { canRejectQuest } from "../../reject-quest.ts"
 import { isOwner } from "../../rights.ts"
@@ -26,7 +27,7 @@ export function actionsFor(target: Element, project?: string): Context | undefin
   const add = (icon: IconName, label: string, run: () => void) => actions.push({ icon, label, run })
   const allowed = (path: string) => {
     const route = parseRoute(path)
-    return route.matched && canSee(route.name, guest, member)
+    return route.matched && canSee(route.name, guest, member, hasInbox(live.me, live.project))
       && (route.at !== "w" || live.project.some(p => p.id === route.id))
   }
   const visit = (icon: IconName, label: string, path: string) => {
@@ -135,7 +136,7 @@ export function actionsFor(target: Element, project?: string): Context | undefin
     return finish(city ? row?.getAttribute("aria-label")?.split(".")[0] || "City" : id === "citadel" ? "Citadel" : p.name)
   }
   const entry = target.closest<HTMLElement>("[data-entry]")?.dataset.entry
-  if (entry && isOwner(live.me)) {
+  if (entry && hasInbox(live.me, live.project)) {
     const inbox = "inbox/" + enc(entry)
     visit("open-inbox", "Open question", inbox)
     share(inbox, "Copy inbox link")

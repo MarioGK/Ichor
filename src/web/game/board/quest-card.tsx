@@ -108,8 +108,8 @@ export const QuestCardView = memo(function QuestCardView({
   const rowRef = useRef<HTMLElement | null>(null)
   const refNow = useSlowClock(overrideNow ?? q.ended)
   const visibleQuestions = useMemo(
-    () => (q.questions ?? []).filter(x => x.state !== "open" || (q.state !== "delivered" && q.state !== "stopped")),
-    [q.questions, q.state],
+    () => (q.may && !project?.projectOwner ? [] : q.questions ?? []).filter(x => x.state !== "open" || (q.state !== "delivered" && q.state !== "stopped")),
+    [q.questions, q.state, q.may, project?.projectOwner],
   )
   const openQuestions = useMemo(
     () => visibleQuestions.filter(x => x.state === "open"),
@@ -179,10 +179,10 @@ export const QuestCardView = memo(function QuestCardView({
   const href = `#${questPath(q)}`
   const rowKind: StatusGroup = groupOverride ?? status.group
   const showNeeds = canAct && status.needs && rowKind === "you"
-  const isPushAsk = canAct && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
+  const isPushAsk = canAct && (!q.may || !!project?.projectOwner) && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
   const isOpen = !expandable || expanded
   const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
-  const showPrimaryOnRow = expandable && !!primaryAct && !(isOpen && isPushAsk)
+  const showPrimaryOnRow = expandable && !!primaryAct && (primaryAct.what !== "push" || isPushAsk) && !(isOpen && isPushAsk)
   const pushMove = releaseMove(!!project?.live)
   const goLiveMoves: Move[] = isPushAsk
     ? [
