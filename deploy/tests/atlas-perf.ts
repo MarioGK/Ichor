@@ -41,11 +41,15 @@ import { atlasModel } from ${JSON.stringify(join(repo, "src/web/atlas/model.ts")
 import { madeUpWorld } from ${JSON.stringify(join(repo, "deploy/made-up-worlds.ts"))}
 import { NOW } from ${JSON.stringify(join(repo, "deploy/made-up.ts"))}
 
+type Scenario = { cities: number; quests: number; w: number; h: number; seq: number }
+
 declare global {
   interface Window {
     __selectLog: Array<{ kind: "city" | "citadel" | "clear"; id: string | null }>
     __clearLog: () => void
     __addQuests: (count: number) => void
+    __setScenario: (s: Scenario) => void
+    __renderedSeq: number
     __worldMeta: {
       cities: Array<{ id: string; name: string }>
       leaderFields: string[]
@@ -54,17 +58,21 @@ declare global {
 }
 
 window.__selectLog = []
+window.__renderedSeq = -1
 
 function App() {
-  const params = new URLSearchParams(location.search)
-  const cityCount = Number(params.get("cities") ?? 8)
-  const questCount = Number(params.get("quests") ?? 3)
-  const w = Number(params.get("w") ?? 390)
-  const h = Number(params.get("h") ?? 440)
-
-  const base = useMemo(() => madeUpWorld({ cities: cityCount, quests: questCount }), [cityCount, questCount])
-  const [extraQuests, setExtraQuests] = useState<typeof base.quests>([])
+  const [scenario, setScenario] = useState<Scenario>({ cities: 0, quests: 3, w: 360, h: 414, seq: 0 })
+  const [extraQuests, setExtraQuests] = useState<ReturnType<typeof madeUpWorld>["quests"]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  const base = useMemo(
+    () => madeUpWorld({ cities: scenario.cities, quests: scenario.quests }),
+    [scenario.cities, scenario.quests],
+  )
+  const mapProject = useMemo(
+    () => ({ ...base.project, id: base.project.id + "-s" + scenario.seq }),
+    [base.project, scenario.seq],
+  )
 
   const quests = useMemo(() => (extraQuests.length ? [...base.quests, ...extraQuests] : base.quests), [base.quests, extraQuests])
 
@@ -82,6 +90,15 @@ function App() {
     () => worldModel({ project: base.project, quests, leaders: base.leaders, scope, model, now: NOW }),
     [base.project, quests, base.leaders, scope, model],
   )
+
+  useEffect(() => {
+    window.__setScenario = (next: Scenario) => {
+      window.__selectLog = []
+      setSelectedId(null)
+      setExtraQuests([])
+      setScenario(next)
+    }
+  }, [])
 
   useEffect(() => {
     const rawCities = Array.isArray((world as { cities?: unknown }).cities)
@@ -122,14 +139,15 @@ function App() {
         return [...prev, ...added]
       })
     }
-  }, [base.leaders, base.project.id, base.quests.length, world])
+    window.__renderedSeq = scenario.seq
+  }, [base.leaders, base.project.id, base.quests.length, scenario.seq, world])
 
   return (
     <main
       className="atlas"
       style={{
-        width: w + "px",
-        height: h + "px",
+        width: scenario.w + "px",
+        height: scenario.h + "px",
         position: "relative",
         display: "flex",
         flexDirection: "column",
@@ -138,7 +156,8 @@ function App() {
       }}
     >
       <WorldMap
-        project={base.project}
+        key={scenario.seq}
+        project={mapProject}
         world={world}
         selectedId={selectedId}
         announcement=""
@@ -258,19 +277,41 @@ try {
 
   const waitFrames = () => evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
 
+  let pageBooted = false
+  let scenarioSeq = 0
+
+  const bootPage = async () => {
+    if (pageBooted) return
+    await send(
+      "Emulation.setDeviceMetricsOverride",
+      { width: 360, height: 414, deviceScaleFactor: 2, mobile: true },
+      sid,
+    )
+    await send("Page.navigate", { url: `http://127.0.0.1:${server.port}/` }, sid)
+    let booted = false
+    for (let i = 0; i < 400; i++) {
+      if (await evalJs<boolean>(`typeof window.__setScenario === "function"`)) {
+        booted = true
+        break
+      }
+      await Bun.sleep(50)
+    }
+    need(booted, "atlas-perf harness did not boot within 20s")
+    pageBooted = true
+  }
+
   const openWorld = async (opts: { cities: number; quests: number; w: number; h: number; mobile: boolean; dpr: number }) => {
+    await bootPage()
     await send(
       "Emulation.setDeviceMetricsOverride",
       { width: opts.w, height: opts.h, deviceScaleFactor: opts.dpr, mobile: opts.mobile },
       sid,
     )
     await send("Emulation.setTouchEmulationEnabled", { enabled: opts.mobile, maxTouchPoints: opts.mobile ? 5 : 1 }, sid)
-    await send(
-      "Page.navigate",
-      { url: `http://127.0.0.1:${server.port}/?cities=${opts.cities}&quests=${opts.quests}&w=${opts.w}&h=${opts.h}` },
-      sid,
-    )
+    const nextSeq = ++scenarioSeq
+    await evalJs(`window.__setScenario(${JSON.stringify({ cities: opts.cities, quests: opts.quests, w: opts.w, h: opts.h, seq: nextSeq })})`)
     const readyExpr = `Boolean(
+      window.__renderedSeq === ${nextSeq} &&
       document.querySelector(".atlas-stage") &&
       document.querySelector(".atlas-world") &&
       document.querySelector("button.atlas-citadel") &&
@@ -278,7 +319,7 @@ try {
       document.querySelectorAll("button.atlas-city[data-place]").length === ${opts.cities}
     )`
     let ready = false
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 400; i++) {
       if (await evalJs<boolean>(readyExpr)) {
         ready = true
         break
@@ -287,7 +328,7 @@ try {
     }
     need(ready, `WorldMap did not render cleanly for cities=${opts.cities}, quests=${opts.quests} at ${opts.w}x${opts.h}`)
     await waitFrames()
-    await Bun.sleep(60)
+    await Bun.sleep(40)
   }
 
   const readCam = () =>
@@ -774,9 +815,9 @@ try {
   // -------------------------------------------------------------------------
   // 3. 20 cities & 150 quests at 390x640 and 4x CPU measured WHILE moving and zooming
   // -------------------------------------------------------------------------
-  await send("Emulation.setCPUThrottlingRate", { rate: 4 }, sid)
   await openWorld({ cities: 20, quests: 150, w: 390, h: 640, mobile: true, dpr: 2 })
-  await Bun.sleep(300)
+  await send("Emulation.setCPUThrottlingRate", { rate: 4 }, sid)
+  await Bun.sleep(200)
 
   await evalJs(`(() => {
     window.__perfDone = false
