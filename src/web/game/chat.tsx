@@ -100,6 +100,7 @@ import {
   TipAnnouncer,
   useClock,
   useKeys,
+  useSlowClock,
   type Eta,
   type GodGlance,
   type Move,
@@ -841,6 +842,7 @@ export const GodHead = memo(function GodHead({
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
+  const etaNow = useSlowClock(overrideNow)
   const title = project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
   const shared = members.length > 1
@@ -880,11 +882,11 @@ export const GodHead = memo(function GodHead({
         u = usual(quests, tasks, q.project, { live: !!p?.live })
         byProj.set(q.project, u)
       }
-      const est = eta(q, tasks, u, { now: overrideNow, live: !!p?.live, guest, archived })
+      const est = eta(q, tasks, u, { now: etaNow, live: !!p?.live, guest, archived })
       if (est?.known && est.short && (!best || est.middle < best.middle)) best = est
     }
     return best
-  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, overrideNow])
+  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, etaNow])
 
   const runningCount = scope.running
   const waitingCount = scope.waiting
@@ -1303,7 +1305,7 @@ function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone
     case "going": return { text: "Going live", tone: "run", pulse: true }
     case "delivered": return { text: "Live", tone: "run", live: true }
     case "paused": return { text: "Paused", tone: "wait" }
-    case "stopped": return { text: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
+    case "stopped": return { text: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck": return { text: "Stuck", tone: "bad" }
     default: return { text: badge(q, { guest }), tone: "calm" }
   }
@@ -1800,7 +1802,7 @@ export const QuestLineView = memo(function QuestLineView({
   now: overrideNow,
   linkOf,
 }: QuestLineProps) {
-  const now = overrideNow ?? (over(q) ? (q.ended ?? q.at) : Date.now())
+  const now = useSlowClock(overrideNow ?? (over(q) ? (q.ended ?? q.at) : undefined))
   const foldId = useId()
   const canAct = owner && !locked
 
@@ -1987,7 +1989,7 @@ export const QuestLineView = memo(function QuestLineView({
       title: q.title,
       sigil: q.plan?.sigil,
       tone: (isGoldCard ? "you" : isLiveRow ? (q.state === "stopped" ? "wait" : "done") : isWaitRow ? "wait" : "run") as Tone,
-      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
+      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
     }),
     [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, resolvedGlance?.state, owner],
   )
@@ -2012,7 +2014,7 @@ export const QuestLineView = memo(function QuestLineView({
         </span>
         <span className="gchat-qrow-end">
           {isStopped ? (
-            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : "Stopped"}</span>
+            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : q.undo ? "Taken back" : "Stopped"}</span>
           ) : (
             <span className="gchat-live-mark">
               <span className="gchat-live-dot" aria-hidden="true" />

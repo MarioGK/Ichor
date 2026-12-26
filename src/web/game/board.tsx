@@ -1053,7 +1053,7 @@ function CardActionRow({
   const canOrders = q.state !== "delivered" && (full || canOrderSmall(q))
   const showAnyway = canOrders && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = canOrders && can(q, "resume") && q.state === "paused" && mainAction !== "resume" && full
-  const showAgain = canOrders && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
+  const showAgain = canOrders && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped" && !q.undo))
   const changes = canOrders && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
   const adds = canOrders && full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = canOrders && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)

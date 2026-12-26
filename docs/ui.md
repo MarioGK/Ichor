@@ -54,7 +54,7 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 
 People who share a God are in `src/web/people.tsx`; the head of the chat says who else is here.
 
-Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `quota*.tsx`, `atlas/` (the map).
+Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `atlas/` (the map).
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
 

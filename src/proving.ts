@@ -3,13 +3,13 @@ import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
-import { shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
+import { elsewhere, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. */
-const perServer = (id: string) => Math.max(3, Math.floor((get("server", id)?.load?.cores ?? 0) / 12))
+const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? cores : Math.floor(cores / 12)) }
 const OUT_MAX = 8_000
 const SERVER_CAP = 102_400
 
@@ -556,6 +556,10 @@ async function executeRun(
   },
   job: string,
   alone = false,
+  /** What was found out before does not count. */
+  anew = alone,
+  /** Another job works on that server, and this one neither waits for it nor ends it. */
+  beside = false,
 ): Promise<RunResult> {
   return withServerSlot(server.id, async () => {
     const env: Record<string, string> = {
@@ -565,9 +569,12 @@ async function executeRun(
       CMD: spec.cmd,
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
-      JOB: job,
+      // Several jobs may run on a rented machine at once, so there none waits for another.
+      JOB: server.rented || beside ? "light" : job,
+      // Its cores are all for tests, so the whole check may use every one of them.
+      ...(server.rented && { ICHOR_RENTED: "1" }),
       PROOF_OF: job,
-      ...(alone ? { AGAIN: "1" } : {}),
+      ...(anew ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
@@ -705,10 +712,10 @@ export const endProof = (server: Server, p: Project, commit: string) => run(serv
   sleep 0.2
 done`, { END: `${repoId(p.id)}:${commit}` }, "", 30_000).catch(() => undefined)
 
-/** Waits for a free workshop. */
+/** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
-    const shop = takeShop(p, what, own ? "own" : undefined)
+    const shop = own ? takeAgain(p) : takeShop(p, what)
     if (shop) return shop
     const w = own ? { wait: WAIT_SHOP, cause: "room" as const } : shopWait(p)
     if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
@@ -915,13 +922,27 @@ export async function prove(
     if (waited) return waited
 
     results.forEach((r, k) => { proofs[part[k]!] = (r as { proof: Proof }).proof })
-    const retries = results
+    let retries = results
       .map(r => (r as { proof: Proof; retry?: RetrySpec }).retry)
       .filter((r): r is RetrySpec => !!r)
 
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
-    // A rented machine is not quite like our servers (its fonts, its speed), so what fails there counts only when an own server says the same.
-    const again = retries.length && server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
+    // A rented machine is not quite like our servers (its fonts, its speed). Most of what fails there is only unsteady, so it is tried
+    // again there at once. What fails twice counts only when an own server says the same.
+    if (server.rented && retries.length) {
+      const tried = await Promise.all(retries.map(async r => ({ r, x: await executeRun(server, p, r.spec, job, false, true) })))
+      for (const { r, x: res } of tried) {
+        if (!("run" in res) || nowFailed(r.what, res.run)) continue
+        const v = verdict(r.what, res.run, r.before)
+        proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
+        publish(r.index, proofs[r.index]!)
+      }
+      retries = tried.filter(({ r, x: res }) => !("run" in res) || nowFailed(r.what, res.run)).map(({ r }) => r)
+    }
+    const judged = retries.length > 0 && !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
+    // An own server may be busy for long. Until it has an answer the place here is free for other tests.
+    const finish = async (): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
+    const again = judged ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
     if (again && "wait" in again) return again
     const second = again?.server ?? server
     try {
@@ -930,7 +951,7 @@ export async function prove(
       if ("wait" in ready) return ready
     }
     for (const r of retries) {
-      const retryRes = await executeRun(second, p, r.spec, job, true)
+      const retryRes = await executeRun(second, p, r.spec, job, true, true, !!again)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -959,6 +980,9 @@ export async function prove(
       publish(r.index, proof)
     }
     } finally { again?.leave() }
+    }
+    const held = judged ? await elsewhere(server.id, finish) : await finish()
+    if (held) return held
     if (part.some(i => proofs[i]!.state === "bad")) break
     }
 

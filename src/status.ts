@@ -4,7 +4,7 @@
  * src/needs.ts, src/turn.ts and src/eta.ts.
  */
 import { RIDE_WAIT } from "./train.ts"
-import { asOf, buildForecast, estimateOwn, estimateWithBehind, workingMs, type Forecast } from "./eta.ts"
+import { asOf, buildForecast, estimateOwn, estimateWithBehind, ETA_STEP_MS, lastHappened, workingMs, type Forecast } from "./eta.ts"
 import { TURN_WAIT } from "./turn.ts"
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
@@ -877,8 +877,23 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   const { act: _, ...rest } = s
   return rest
 }
+/** A quest that was taken back is over until the owner has it repaired. Only the owner may ask for that. */
+function takenBackSay(q: Quest, opts: SayOpts): Status {
+  const now = "This quest was taken back. It is not live any more."
+  if (opts.guest || !can(q, "back")) {
+    return { now, next: "Nothing more will run.", you: "The owner decides whether to have it repaired.", needs: false, group: "done" }
+  }
+  if (opts.archived) {
+    return { now, next: "Nothing runs while the workspace is archived.", you: "Restore the workspace to have it repaired.", needs: false, group: "done" }
+  }
+  if (q.undo?.state === "bringing") {
+    return { now, next: "Its work is brought back for the repair.", you: "You have nothing to do.", needs: false, group: "done" }
+  }
+  return { now, next: "Nothing more runs until you have it repaired.", you: "Open the quest to have it repaired.", needs: false, group: "done" }
+}
 function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
   if (q.joined !== undefined && q.state === "stopped") return { now: `Joined with quest ${q.joined}, which does it now.`, next: "Nothing more will run here.", you: "You have nothing to do.", needs: false, group: "done" }
+  if (q.state === "stopped" && q.undo) return takenBackSay(q, opts)
   if (opts.archived) {
     const done = q.state === "delivered" || q.state === "stopped"
     const now = q.state === "delivered"
@@ -1195,7 +1210,7 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "may">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "may" | "undo">,
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1209,6 +1224,7 @@ export function badge(
     if (q.help!.state === "looking") return "Looking"
     if (q.help!.state === "asked") return q.may && !needsYou(q) ? "Waiting" : "Needs you"
   }
+  if (q.state === "stopped" && q.undo) return "Taken back"
   return stateBadges[q.state]
 }
 
@@ -1552,7 +1568,8 @@ export function eta(
     return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
   }
 
-  const now = opts.now ?? Date.now()
+  // Cut to one clock step: the server, the God, the command line and each page then say the same.
+  const now = Math.floor((opts.now ?? Date.now()) / ETA_STEP_MS) * ETA_STEP_MS
   const qTasks = tasks.filter(t => t.quest === q.id)
   const est = estimateWithBehind(q, qTasks, forecast, now)
 
@@ -1620,7 +1637,8 @@ export function eta(
     MAX_SENTENCE,
   )
   const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`
-  const longer = detectLonger(q, qTasks, forecast, est, now)
+  // Up to the last thing that happened, which may be a moment after the cut clock.
+  const longer = detectLonger(q, qTasks, forecast, est, Math.max(now, lastHappened(q, qTasks, now)))
 
   return {
     known: true,
@@ -1725,7 +1743,7 @@ export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
   const word = q.state === "delivered"
     ? "Done"
     : q.state === "stopped"
-      ? "Stopped"
+      ? q.undo ? "Taken back" : "Stopped"
       : proving
         ? "Being proven"
         : t.state === "done"
