@@ -27,7 +27,7 @@ import { LimitModels, QuestModels } from "../model-places.tsx"
 import { can } from "../../rights.ts"
 import { badge, eta, eventReason, lookOnly, partialNote, say, steps, taskSay, usual, type QuestEta, type QuestStep, type Status, type Usual } from "../../status.ts"
 import { snippet } from "../../reply.ts"
-import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, User } from "../../types.ts"
+import type { AgentRun, Happened, Leader, LeftOver as LeftOverItem, Media, Project, Quest, Role, Run, Server, Task, Tavern, User } from "../../types.ts"
 import { AgentList } from "../agent.tsx"
 import type { ChangesInitial, ChangesLoader } from "../changes.tsx"
 import {
@@ -84,6 +84,7 @@ import {
   type TryTarget,
 } from "./fight.tsx"
 import { questGlance } from "./glance.ts"
+import { NotesList, questNotes } from "./notes.tsx"
 import {
   Button,
   Done,
@@ -1566,7 +1567,7 @@ const useNarrow = () => useSyncExternalStore(
 )
 
 const DETAIL_TARGETS = new Set([
-  "details", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline",
+  "details", "why", "party", "models", "commit", "leftover", "learned", "hardness", "timeline", "notes",
 ])
 
 const PROOF_TARGETS = new Set([
@@ -1590,6 +1591,31 @@ function parseTaskTarget(target?: string): string | undefined {
     try { return decodeURIComponent(target.slice(5)) } catch { return target.slice(5) }
   }
   return undefined
+}
+
+function parseNoteTarget(target?: string): string | undefined {
+  if (!target) return undefined
+  if (target.startsWith("note/")) {
+    const raw = target.slice(5)
+    try { return decodeURIComponent(raw) } catch { return raw }
+  }
+  if (target.startsWith("note:")) {
+    const raw = target.slice(5)
+    try { return decodeURIComponent(raw) } catch { return raw }
+  }
+  return undefined
+}
+
+function pickVisibleElement(root: HTMLElement, selector: string): HTMLElement | null {
+  const matches = [...root.querySelectorAll<HTMLElement>(selector)]
+  if (!matches.length) return null
+  const isShown = (el: HTMLElement) => {
+    for (let cur: HTMLElement | null = el; cur && cur !== root; cur = cur.parentElement) {
+      if (getComputedStyle(cur).display === "none") return false
+    }
+    return true
+  }
+  return matches.find(isShown) ?? matches[0] ?? null
 }
 
 function parseChangesTarget(
@@ -1678,6 +1704,8 @@ export type QuestPageViewProps = {
   leaders: Leader[]
   users: User[]
   media: Media[]
+  notes?: readonly Tavern[]
+  me?: User
   usualMap?: Usual
   titleOf?: (n: number) => string | undefined
   laterQuest?: Quest
@@ -1723,6 +1751,8 @@ export function QuestPageView({
   leaders,
   users,
   media,
+  notes,
+  me,
   usualMap,
   titleOf,
   laterQuest,
@@ -1775,6 +1805,7 @@ export function QuestPageView({
   const tabs = inner ? QUEST_TABS : QUEST_TABS.filter(t => seen(t.id) === t.id)
 
   const initialTaskTarget = parseTaskTarget(target)
+  const initialNoteTarget = parseNoteTarget(target)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => initialTaskTarget ?? null)
   const [showDoneMap, setShowDoneMap] = useState<boolean>(() => {
     if (!initialTaskTarget) return false
@@ -1783,9 +1814,10 @@ export function QuestPageView({
   })
   const [planOpen, setPlanOpen] = useState<boolean>(() => q?.state === "asking" || target === "plan")
   const [planTouched, setPlanTouched] = useState(false)
-  const [detailsOpen, setDetailsOpen] = useState<boolean>(() => !!(target && DETAIL_TARGETS.has(target)))
+  const [detailsOpen, setDetailsOpen] = useState<boolean>(() => !!(target && (DETAIL_TARGETS.has(target) || !!initialNoteTarget)))
+  const [notesOpen, setNotesOpen] = useState<boolean>(() => !!(initialNoteTarget || target === "notes"))
   const [askedOpen, setAskedOpen] = useState<boolean>(false)
-  const [victoryMoreOpen, setVictoryMoreOpen] = useState<boolean>(() => !!(initialTaskTarget || (target && target !== "result" && target !== "built" && target !== "evidence" && target !== "rounds")))
+  const [victoryMoreOpen, setVictoryMoreOpen] = useState<boolean>(() => !!(initialTaskTarget || initialNoteTarget || (target && target !== "result" && target !== "built" && target !== "evidence" && target !== "rounds")))
   const [fightCiteOpen, setFightCiteOpen] = useState<FightCiteOpen | undefined>()
   const [proofRevealSeq, setProofRevealSeq] = useState(0)
   const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
@@ -1876,6 +1908,7 @@ export function QuestPageView({
     }
     if (!q || !target) return
     const taskId = parseTaskTarget(target)
+    const noteId = parseNoteTarget(target)
     let selector = ""
 
     if (taskId) {
@@ -1884,6 +1917,16 @@ export function QuestPageView({
       const t = tasks.find(x => x.id === taskId)
       if (t?.state === "done") setShowDoneMap(true)
       selector = `[data-target="task:${CSS.escape(taskId)}"]`
+    } else if (noteId) {
+      setDetailsOpen(true)
+      setNotesOpen(true)
+      if (q.state === "delivered") setVictoryMoreOpen(true)
+      selector = `[data-target="note:${CSS.escape(noteId)}"]`
+    } else if (target === "notes") {
+      setDetailsOpen(true)
+      setNotesOpen(true)
+      if (q.state === "delivered") setVictoryMoreOpen(true)
+      selector = `[data-target="notes"]`
     } else if (target === "plan") {
       setPlanOpen(true)
       setPlanTouched(true)
@@ -1906,24 +1949,32 @@ export function QuestPageView({
     if (!selector) return
 
     let timer: ReturnType<typeof setTimeout> | undefined
-    const raf = requestAnimationFrame(() => {
+    let raf2 = 0
+    let rafFlash = 0
+    const focusTarget = (attempt: number) => {
       const root = mainRef.current
       if (!root) return
-      const el = queryVisible(root, selector)[0] ?? root.querySelector<HTMLElement>(selector) ?? document.getElementById(target)
-      if (!el) return
+      const el = pickVisibleElement(root, selector) ?? document.getElementById(target)
+      if (!el) {
+        if (attempt < 3) raf2 = requestAnimationFrame(() => focusTarget(attempt + 1))
+        return
+      }
       for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
         if (p instanceof HTMLDetailsElement && !p.open) p.open = true
       }
       el.scrollIntoView({ block: "center" })
-      const flashKey = taskId ? `task:${taskId}` : target
+      const flashKey = taskId ? `task:${taskId}` : noteId ? `note:${noteId}` : target
       setFlashed(undefined)
-      requestAnimationFrame(() => {
+      rafFlash = requestAnimationFrame(() => {
         setFlashed(flashKey)
         timer = setTimeout(() => setFlashed(prev => (prev === flashKey ? undefined : prev)), 2500)
       })
-    })
+    }
+    const raf = requestAnimationFrame(() => focusTarget(0))
     return () => {
       cancelAnimationFrame(raf)
+      cancelAnimationFrame(raf2)
+      cancelAnimationFrame(rafFlash)
       clearTimeout(timer)
     }
   }, [q?.id, target, jumpSeq])
@@ -2062,7 +2113,8 @@ export function QuestPageView({
       setVictoryMoreOpen(true)
     }
     requestAnimationFrame(() => {
-      const el = mainRef.current?.querySelector<HTMLElement>(selector)
+      const root = mainRef.current
+      const el = root ? pickVisibleElement(root, selector) : null
       el?.scrollIntoView({ behavior: "smooth", block: "start" })
     })
   }, [])
@@ -2166,6 +2218,11 @@ export function QuestPageView({
     [q, tasks, leaders, users, hero],
   )
 
+  const visibleNotes = useMemo(
+    () => (guest || !q || !notes?.length ? [] : questNotes(notes, q.project, q.id)),
+    [guest, q?.id, q?.project, notes],
+  )
+
   const here = useMemo<PlaceScope | undefined>(
     () => q ? questScope(q) : undefined,
     [q?.project],
@@ -2248,9 +2305,10 @@ export function QuestPageView({
   const hasRuns = !!(q.leader || q.judge || hasShortJudge)
   const hasLearned = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
   const hasTimeline = timeline.items.length > 0 || timeline.undatedFound.length > 0 || timeline.partial
+  const hasNotes = visibleNotes.length > 0
   const canPickModels = !locked && q.state !== "delivered" && q.state !== "stopped"
   const hasDevDetails = !guest && !!(
-    canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline
+    canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline || hasNotes
   )
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
@@ -2554,6 +2612,43 @@ export function QuestPageView({
               <h3>Difficulty</h3>
               <Hardness value={q.plan.hard} />
             </div>
+          )}
+
+          {hasNotes && (
+            <details
+              className="gq-fold gq-notes-fold"
+              data-target="notes"
+              data-flash={flashed === "notes" || undefined}
+              open={notesOpen || undefined}
+              onToggle={e => {
+                const next = e.currentTarget.open
+                if (next !== notesOpen) {
+                  setNotesOpen(next)
+                  feel(next ? "open" : "close")
+                }
+              }}
+            >
+              <summary className="gq-fold-head">
+                <span className="gq-fold-left">
+                  <Glyph name="down" size={14} className="gq-fold-chev" />
+                  <span className="gq-fold-title">Notes</span>
+                </span>
+                <span className="gq-sec-sub gk-num">{visibleNotes.length}</span>
+              </summary>
+              {notesOpen && (
+                <div className="gq-fold-body">
+                  <NotesList
+                    entries={visibleNotes}
+                    leaders={leaders}
+                    quests={allQuests ?? [q]}
+                    me={me}
+                    chosen={parseNoteTarget(target)}
+                    flashed={flashed?.startsWith("note:") ? flashed.slice(5) : undefined}
+                    ariaLabel="Quest notes"
+                  />
+                </div>
+              )}
+            </details>
           )}
 
           {hasTimeline && (
@@ -3416,6 +3511,11 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     return live.quest.find(x => x.project === q.project && x.n === q.laterQuest)
   }, [q?.project, q?.laterQuest, live.quest])
 
+  const qNotes = useMemo(
+    () => (q && !guest ? questNotes(live.tavern, q.project, q.id) : undefined),
+    [live.tavern, q?.project, q?.id, guest],
+  )
+
   const tell = useCallback(
     (what: string, text?: string) => (q && !guest ? order("quest", { id: q.id, what, text }) : false),
     [q?.id, guest],
@@ -3482,6 +3582,8 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       leaders={live.leader}
       users={live.user}
       media={live.media}
+      notes={qNotes}
+      me={guest ? undefined : live.me}
       usualMap={usualMap}
       titleOf={titleOf}
       laterQuest={laterQuest}

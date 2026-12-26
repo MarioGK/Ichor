@@ -17,7 +17,7 @@
  */
 import { sends } from "../device.ts"
 import { can, isOwner } from "../../rights.ts"
-import { Leaders, TavernView } from "./heroes.tsx"
+import { Leaders } from "./heroes.tsx"
 import { TrophyHall } from "./trophies.tsx"
 import {
   memo,
@@ -104,10 +104,9 @@ export { questPath }
 
 const DONE_PAGE = 6
 const CHAIN_PREVIEW = 3
-const BOARD_TABS = [
+export const BOARD_TABS = [
   { id: "board", label: "Quests" },
   { id: "leaders", label: "Heroes" },
-  { id: "tavern", label: "Tavern" },
   { id: "trophies", label: "Trophies" },
 ] as const
 
@@ -2825,7 +2824,6 @@ export function Board({
         )}
 
         {tab === "leaders" ? <Leaders project={project!} chosen={quest} />
-          : tab === "tavern" ? <TavernView project={project!} chosen={quest} />
           : tab === "trophies" ? <TrophyHall project={project!} />
           : <QuestsView
           quests={boardQuests}
