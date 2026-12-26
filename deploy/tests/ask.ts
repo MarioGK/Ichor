@@ -86,13 +86,13 @@ try {
       { question: "Second with sk_live_1234567890abcdef123456?", choices: ["ok"], multi: true },
       { question: "Third?", choices: ["X", "Y"], multiSelect: true },
       { question: "Fourth?", multi: true },
-      { question: "Fifth (must be dropped)?" },
+      { question: "Fifth?" },
     ],
     about: "other",
   })
   need(parsed, "valid ask array should parse")
-  eq(parsed.parts.length, 4, "parts capped at 4")
-  eq(parsed.parts[0]!.choices.length, 6, "choices capped at 6 and deduplicated")
+  eq(parsed.parts.length, 5, "a fifth question is kept")
+  eq(parsed.parts[0]!.choices.length, 7, "a seventh choice is kept, doubles are not")
   eq(parsed.parts[0]!.multi, undefined, "single-select part leaves multi unset")
   eq(parsed.parts[1]!.multi, true, "multi:true preserved when choices exist")
   eq(parsed.parts[2]!.multi, true, "multiSelect:true normalized to multi:true")
@@ -580,6 +580,17 @@ process.exit(1)
     )
   }
 
+  // "other" that speaks of deleting, paying or going live is the owner's. Secret and retry-only questions take fixed choices only.
+  for (const [question, about] of [["Delete the old records?", "delete"], ["Should I buy a second server?", "money"], ["Deploy it now?", "live"], ["Which dropdown style?", "other"]] as const) {
+    eq(parseAsk({ ask: [{ question }], about: "other" })?.about, about, `about of "${question}"`)
+  }
+  const one = (n: number, kind: Question["kind"], secret?: boolean): Question => ({ id: `q-fixed-q${n}`, n, who: "leader", thread: `thr-fixed-${n}`, server: "alpha", at: Date.now(), parts: [{ text: "Q?", choices: [] }], about: "unknown", kind, ...(secret && { secret }), state: "open" })
+  store.save("quest", { id: "q-fixed", n: 90, project: proj.id, title: "Fixed", goal: "Fixed", state: "paused", round: 1, at: Date.now(), questions: [one(1, "asked", true), one(2, "unread"), one(3, "approval")] } as Quest)
+  for (const n of [1, 2, 3]) eq(answerQuestion("q-fixed", `q-fixed-q${n}`, "Use hunter two", "owner").ok, false, `free words refused for question ${n}`)
+  eq(answerQuestion("q-fixed", "q-fixed-q1", "go on without it", "owner").ok, true, "fixed secret choice taken")
+  eq(answerQuestion("q-fixed", "q-fixed-q2", "Try again", "owner").ok, true, "Try again taken")
+  eq(store.get("quest", "q-fixed")?.questions?.[0]?.answer, SECRET_CHOICES[1], "the choice is stored as written")
+
   // 15. Shared answer boundary enforces permitted choices for secret, unread, and approval questions,
   //     and deliverAnswer refuses to restart or send if a stored answer violates those choices.
   {
@@ -623,7 +634,7 @@ process.exit(1)
       })
       const badSecret = answerQuestion(sec.q.id, "q-restrict-secret-q1", "pretend-pass-27", "owner")
       eq(badSecret.ok, false, "secret question must refuse non-choice text like pretend-pass-27")
-      eq(badSecret.why, SECRET_NOTICE, "secret refusal must point to Ichor's settings")
+      need(!!badSecret.why && badSecret.why.includes(SECRET_NOTICE), `secret refusal must point to Ichor's settings: ${JSON.stringify(badSecret)}`)
       eq(hookCalls, 0, "refused secret answer must not trigger delivery")
       const secAfterBad = store.get("quest", sec.q.id)!
       eq(secAfterBad.questions?.[0]?.state, "open", "refused secret question must stay open")

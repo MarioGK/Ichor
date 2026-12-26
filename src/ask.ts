@@ -14,8 +14,9 @@ export const SECRET_CHOICES = ["It is in the settings now", "Go on without it"] 
 export const TRY_AGAIN = "Try again"
 export const SECRET_NOTICE = "Put keys and passwords in Ichor's settings, not in this conversation."
 
-const MAX_PARTS = 4
-const MAX_CHOICES = 6
+// Far above what a question tool sends, so that nothing an agent asks is lost.
+const MAX_PARTS = 20
+const MAX_CHOICES = 20
 const HOLD_MS = 60_000
 const EVENTS_MAX = 400
 
@@ -36,15 +37,56 @@ function cleanText(x: unknown, max = 1_000): string {
 const NON_SECRET_KEY = /\b(?:primary|foreign|composite|sort|partition|cache|object|json|map|dict|shortcut|hot|arrow|enter|escape|tab|shift|ctrl|alt|meta|keyboard)\s+key\b|\b(?:max|context|input|output|prompt|completion)\s+tokens?\b|\btoken\s+(?:limit|count|budget)\b/gi
 const SECRET_ASK_RE = /\b(?:api[-_ ]?key|secret[-_ ]?key|private[-_ ]?key|access[-_ ]?key|signing[-_ ]?key|encryption[-_ ]?key|ssh[-_ ]?key|master[-_ ]?key|client[-_ ]?secret|webhook[-_ ]?secret|app[-_ ]?secret|password|passphrase|passwd|credentials?|access[-_ ]?token|auth[-_ ]?token|bearer[-_ ]?token|api[-_ ]?token|bot[-_ ]?token|github[-_ ]?token|refresh[-_ ]?token|session[-_ ]?token|oauth[-_ ]?token|personal[-_ ]?access[-_ ]?token|senha|chave[-_ ]?de[-_ ]?api)\b|\b(?:give|provide|enter|paste|share|send|need|what(?:'s| is))\b[^.?!\n]{0,40}\b(?:key|token|secret|password)\b/i
 
+const DELETE_RISK_RE = /\b(?:delet(?:e|es|ed|ing|ion)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|truncat(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|shred(?:s|ded|ding)?|unlinks?|prun(?:e|es|ed|ing)|rm\s+-[a-z]*[rf]|apagar|excluir|deletar|eliminar|borrar|l[öo]schen|supprimer)\b|\b(?:drop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|clear(?:s|ed|ing)?|reset(?:s|ting)?|overwrit(?:e|es|ing)|overwritten|terminat(?:e|es|ed|ing)|tear\s+down|discard(?:s|ed|ing)?)\b[^.?!\n]{0,48}\b(?:all|saved|existing|old|permanently|forever|user|customer|prod(?:uction)?|data|database|db|tables?|rows?|records?|backups?|snapshots?|files?|folders?|dir(?:ector(?:y|ies))?|buckets?|volumes?|servers?|instances?|clusters?|accounts?|users?|history|logs?|cache|indexes?|indices|schemas?|collections?|repos?(?:itor(?:y|ies))?|branches?|secrets?|keys?|entries|messages?|quests?)\b/i
+
+const MONEY_RISK_RE = /\b(?:pay(?:s|ed|ing|ment|ments)?|paid|spend(?:s|ing)?|spent|cost(?:s|ing)?|bill(?:s|ed|ing)?|charg(?:e|es|ed|ing)|purchas(?:e|es|ed|ing)|buy(?:s|ing)?|bought|subscrib(?:e|es|ed|ing)|subscription|rent(?:s|ed|ing)?\s+(?:a\s+|an\s+|another\s+|more\s+|new\s+|extra\s+)?(?:server|machine|instance|gpu|vm|host)|credit\s+card|budget|usd|eur|gbp|brl|dollars?|euros?|reais|pagar|gastar|custo|cobrar|comprar|assinatura|bezahlen|kosten|payer|co[ûu]t)\b|(?:^|[\s(])(?:\$|€|£|R\$)\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|brl)\b|\bupgrade\b[^.?!\n]{0,40}\b(?:plan|tier|account|billing|paid|pro|enterprise|instance|server|machine)\b/i
+
+const KEYS_RISK_RE = /\b(?:credentials?|pass(?:word|phrase|wd)s?|api[-_ ]?keys?|secret[-_ ]?keys?|private[-_ ]?keys?|access[-_ ]?keys?|signing[-_ ]?keys?|encryption[-_ ]?keys?|ssh[-_ ]?keys?|master[-_ ]?keys?|api[-_ ]?secrets?|client[-_ ]?secrets?|webhook[-_ ]?secrets?|app[-_ ]?secrets?|signing[-_ ]?secrets?|auth[-_ ]?secrets?|encryption[-_ ]?secrets?|master[-_ ]?secrets?|jwt[-_ ]?secrets?|auth[-_ ]?tokens?|access[-_ ]?tokens?|bearer[-_ ]?tokens?|api[-_ ]?tokens?|bot[-_ ]?tokens?|github[-_ ]?tokens?|refresh[-_ ]?tokens?|session[-_ ]?tokens?|oauth[-_ ]?tokens?|personal[-_ ]?access[-_ ]?tokens?|secret[-_ ]?tokens?|private[-_ ]?tokens?|signing[-_ ]?cert(?:ificate)?s?|id_rsa|id_ed25519|credenciais|senhas?|chaves?\s+(?:de\s+api|privadas?|secretas?)|who\s+(?:may|can)\s+sign\s+in|allow\s+(?:anyone|everyone|guests?)\s+to\s+sign\s+in|change\s+(?:who\s+(?:may|can)\s+sign\s+in|sign[- ]?in|login\s+(?:access|rules?)|permissions?)|disable\s+auth(?:entication)?|bypass\s+auth(?:entication)?|grant\s+admin|revoke\s+(?:access|keys?|tokens?|sessions?)|rotate\s+(?:keys?|secrets?|tokens?|credentials?|cert(?:ificate)?s?))\b|(?:^|[\s/])\.env(?:\.[a-z0-9_-]+)?\b/i
+
+const LIVE_RISK_RE = /\b(?:go(?:es|ing)?\s+live|put\s+(?:it\s+|this\s+|changes?\s+|the\s+\w+\s+)?live|push\s+(?:it\s+|this\s+|changes?\s+|directly\s+)?(?:to\s+)?(?:live|prod(?:uction)?|main|master)|force[- ]?push|deploy(?:s|ed|ing|ment)?|ship(?:s|ped|ping)?\s+(?:it\s+|this\s+)?to\s+(?:live|prod(?:uction)?|users?|customers?)|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)\s+(?:it|this|now|to\s+(?:live|prod(?:uction)?|users?|customers?|public)|a\s+new\s+version|v?\d)|roll\s*out|cut\s+over\s+to\s+(?:live|prod(?:uction)?)|(?:to|in|on)\s+prod(?:uction)?|prod(?:uction)?\s+(?:site|server|servers|deploy(?:ment)?|env(?:ironment)?|database|db|data|traffic|system|service|cluster|account|users?)|live\s+(?:site|server|servers|deploy(?:ment)?|env(?:ironment)?|database|db|traffic|system|service|url|page)|colocar\s+no\s+ar|ir\s+para\s+produ[çc][ãa]o|publicar\s+em\s+produ[çc][ãa]o|subir\s+para\s+produ[çc][ãa]o|fazer\s+deploy|live\s+schalten|mettre\s+en\s+production)\b/i
+
 /** True when a question asks the person for a key, password, token, or secret. */
 export function asksForSecret(text: string): boolean {
   const scrubbed = text.replace(NON_SECRET_KEY, " ")
   return SECRET_ASK_RE.test(scrubbed)
 }
 
-/** Unknown or missing about counts as risky, as do delete, money, keys, live, secrets, and unread/approval prompts. */
-export function isRisky(q: Pick<Question, "about" | "secret" | "kind">): boolean {
-  return q.about !== "other" || !!q.secret || q.kind !== "asked"
+/** What an agent calls "other" and yet is the owner's alone, told from its words. */
+const RISKY_WORDS: [QuestionAbout, RegExp][] = [
+  ["delete", /\b(?:delet(?:e|es|ed|ing|ion)|remov(?:e|es|ed|ing|al)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|drop(?:s|ped|ping)?|purg(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|truncat(?:e|es|ed|ing)|overwrit(?:e|es|ing|ten)|apagar|excluir)\b/i],
+  ["money", /\b(?:money|buy(?:s|ing)?|purchas(?:e|es|ed|ing)|pay(?:s|ing|ment|ments)?|paid|billing|subscri(?:be|bes|bing|ption|ptions)|rent(?:s|ed|ing)?|spend(?:s|ing)?)\b/i],
+  ["live", /\b(?:deploy(?:s|ed|ing|ment)?|publish(?:es|ed|ing)?|production|go(?:es|ing)? live|push(?:es|ed|ing)? to main)\b/i],
+]
+
+/** Detects owner-only risk categories from text independently of any agent-provided `about` label. */
+export function inferRiskFromText(text: string): Exclude<QuestionAbout, "other" | "unknown"> | undefined {
+  if (!text) return undefined
+  const scrubbed = text.replace(NON_SECRET_KEY, " ")
+  if (SECRET_ASK_RE.test(scrubbed) || KEYS_RISK_RE.test(scrubbed)) return "keys"
+  if (DELETE_RISK_RE.test(scrubbed)) return "delete"
+  if (MONEY_RISK_RE.test(scrubbed)) return "money"
+  if (LIVE_RISK_RE.test(scrubbed)) return "live"
+  return undefined
+}
+
+/** Detects an owner-only risk category across all parts (texts and choices) of a question. */
+export function questionRisk(parts: readonly Pick<QuestionPart, "text" | "choices">[] | undefined): Exclude<QuestionAbout, "other" | "unknown"> | undefined {
+  if (!parts?.length) return undefined
+  for (const p of parts) {
+    const t = inferRiskFromText(p.text)
+    if (t) return t
+    for (const c of p.choices ?? []) {
+      const cr = inferRiskFromText(c)
+      if (cr) return cr
+    }
+  }
+  return undefined
+}
+
+/** Unknown or missing about counts as risky, as do delete, money, keys, live, secrets, unread/approval prompts, and risky text/choices regardless of label. */
+export function isRisky(q: Pick<Question, "about" | "secret" | "kind"> & Partial<Pick<Question, "parts">>): boolean {
+  if (q.about !== "other" || !!q.secret || q.kind !== "asked") return true
+  return questionRisk(q.parts) !== undefined
 }
 
 /** Replaceable hook: task 2 lets the God look first through `hold`, a time until which nothing is shown. */
@@ -76,7 +118,7 @@ export function approvalParts(who: QuestionWho, task?: number): QuestionPart[] {
 
 /**
  * Parses an agent's JSON ask block. Only an array `ask` is a question (Leader plans use boolean `ask`).
- * Texts and choices go through clean(). At most 4 parts and 6 choices per part.
+ * Texts and choices go through clean(). At most 20 parts and 20 choices per part.
  */
 export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
@@ -110,11 +152,17 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
   if (!parts.length) return undefined
 
   const rawAbout = typeof rec.about === "string" ? rec.about.trim().toLowerCase() : ""
-  const about: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(rawAbout)
+  const said: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(rawAbout)
     ? (rawAbout as QuestionAbout)
     : "unknown"
+  const words = parts.flatMap(p => [p.text, ...p.choices]).join("\n")
+  let about: QuestionAbout = said === "other" ? RISKY_WORDS.find(([, re]) => re.test(words))?.[0] ?? said : said
 
   const secret = about === "keys" || parts.some(p => asksForSecret(p.text))
+  if (about === "other" || about === "unknown") {
+    const inferred = secret ? "keys" : questionRisk(parts)
+    if (inferred) about = inferred
+  }
   const finalParts = secret
     ? parts.map((p, i) => ({ text: p.text, choices: i === parts.length - 1 ? [...SECRET_CHOICES] : [] }))
     : parts
@@ -345,7 +393,7 @@ export function allowedAnswer(
   }
   if (question.secret || question.about === "keys") {
     const choice = SECRET_CHOICES.find(c => normChoice(c) === normChoice(trimmed))
-    if (!choice) return { ok: false, why: SECRET_NOTICE }
+    if (!choice) return { ok: false, why: `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
     return { ok: true, text: choice }
   }
   return { ok: true, text: trimmed }
@@ -353,7 +401,7 @@ export function allowedAnswer(
 
 /**
  * Stores an answer to an open question and triggers delivery when the quest is not paused.
- * Refuses late/double answers, secrets, disallowed choices, and risky answers from the God.
+ * Refuses late/double answers, secrets, risky answers from the God, and free words where only fixed choices count.
  */
 export function answerQuestion(
   questId: string,
@@ -385,6 +433,7 @@ export function answerQuestion(
   if (!trimmed) return { ok: false, why: "Write an answer first." }
   if (looksSecret(trimmed)) return { ok: false, why: SECRET_NOTICE }
   if (by === "god" && isRisky(question)) return { ok: false, why: "Only the owner can answer this question." }
+  // Held here, so that no way in (page, command line, God) can store other words.
   const allowed = allowedAnswer(question, trimmed)
   if (!allowed.ok) return { ok: false, why: allowed.why }
 

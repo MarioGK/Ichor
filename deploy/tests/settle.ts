@@ -328,5 +328,193 @@ const needsList = openNeeds({
 })
 need(needsList.some(n => n.kind === "question" && n.quest === baseQ.id), `openNeeds must include released question: ${JSON.stringify(needsList)}`)
 
+// 8. Regression: mislabeled about:"other" questions for deletion, spending, credentials, and going live are always owner-only.
+{
+  const mislabeledCases: {
+    label: string
+    expectedRisk: "delete" | "money" | "keys" | "live"
+    ownerWords: string
+    parts: Question["parts"]
+  }[] = [
+    {
+      label: "delete backups (exact Angel repro)",
+      expectedRisk: "delete",
+      ownerWords: "Delete all saved backups.",
+      parts: [{ text: "Delete all saved backups?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "delete via choice text",
+      expectedRisk: "delete",
+      ownerWords: "Handle old snapshots by deleting all saved backups.",
+      parts: [{ text: "What should I do with the old snapshots?", choices: ["Keep them", "Delete all saved backups"] }],
+    },
+    {
+      label: "spending money ($49 paid plan)",
+      expectedRisk: "money",
+      ownerWords: "Upgrade to the paid plan for $49/month.",
+      parts: [{ text: "Upgrade to the paid plan for $49/month?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "renting server",
+      expectedRisk: "money",
+      ownerWords: "Rent a new server for this workload.",
+      parts: [{ text: "May I rent a new server for this?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "credentials / rotate SSH key",
+      expectedRisk: "keys",
+      ownerWords: "Rotate the SSH private key immediately.",
+      parts: [{ text: "Rotate the SSH private key now?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "sign-in access change",
+      expectedRisk: "keys",
+      ownerWords: "Allow guests to sign in without an invite.",
+      parts: [{ text: "Allow guests to sign in without an invite?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "going live / deploy to production",
+      expectedRisk: "live",
+      ownerWords: "Deploy these changes to production right away.",
+      parts: [{ text: "Deploy these changes to production?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "going live / push directly to main",
+      expectedRisk: "live",
+      ownerWords: "Push directly to main once ready.",
+      parts: [{ text: "Push directly to main now?", choices: ["Yes", "No"] }],
+    },
+  ]
+
+  let seq = 10
+  for (const tc of mislabeledCases) {
+    seq++
+    const note = store.save("message", {
+      id: `m-mis-${seq}`,
+      project: p.id,
+      from: "you",
+      by: owner.id,
+      text: tc.ownerWords,
+      at: 500 + seq,
+      note: "done",
+    })
+    const parsed = askMod.parseAsk({
+      ask: tc.parts.map(part => ({ question: part.text, choices: part.choices })),
+      about: "other",
+    })
+    need(parsed && parsed.about === tc.expectedRisk, `${tc.label}: parseAsk must upgrade about to ${tc.expectedRisk}, got ${JSON.stringify(parsed)}`)
+
+    // Even when a stored Question bypasses parseAsk with about:"other", every guard must reject God settling.
+    const misQuestion: Question = {
+      id: `q-mis-${seq}-q1`,
+      n: 1,
+      who: "task",
+      task: 1,
+      thread: `thr-mis-${seq}`,
+      server: "alpha",
+      at: 600 + seq,
+      parts: tc.parts,
+      about: "other",
+      kind: "asked",
+      state: "open",
+    }
+    const qMis: Quest = store.save("quest", {
+      id: `q-mis-${seq}`,
+      n: seq,
+      project: p.id,
+      title: `Mislabeled ${tc.label}`,
+      goal: tc.ownerWords,
+      words: [tc.ownerWords],
+      notes: [note.id],
+      state: "working",
+      round: 1,
+      at: 550 + seq,
+      questions: [misQuestion],
+    })
+
+    eq(askMod.isRisky(misQuestion), true, `${tc.label}: isRisky must return true despite about:"other"`)
+    eq(settle.canSettle(qMis, misQuestion), false, `${tc.label}: canSettle must reject mislabeled question`)
+    eq(settle.mayHoldQuestion(qMis, misQuestion), false, `${tc.label}: mayHoldQuestion must not hold mislabeled question`)
+    eq(
+      settle.validateSettled(
+        p,
+        qMis,
+        misQuestion,
+        { settled: [{ question: `q${qMis.n}-1`, text: "Yes", from: "quest", quote: tc.ownerWords }] },
+        folderOn,
+      ),
+      undefined,
+      `${tc.label}: validateSettled must reject mislabeled question`,
+    )
+    const godAns = askMod.answerQuestion(qMis.id, misQuestion.id, "Yes", "god", `From your words: "${tc.ownerWords}"`)
+    eq(godAns.ok, false, `${tc.label}: answerQuestion must refuse God answer on mislabeled question`)
+    eq(store.get("quest", qMis.id)!.questions![0]!.state, "open", `${tc.label}: question must stay open for the owner`)
+  }
+
+  // Indirect vague question with a risky quote in owner words is also rejected by validateSettled.
+  const indirectNote = store.save("message", {
+    id: "m-mis-indirect",
+    project: p.id,
+    from: "you",
+    by: owner.id,
+    text: "Delete all saved backups.",
+    at: 700,
+    note: "done",
+  })
+  const indirectQ: Quest = store.save("quest", {
+    id: "q-mis-indirect",
+    n: 90,
+    project: p.id,
+    title: "Indirect check",
+    goal: "Run step 2",
+    words: [indirectNote.text],
+    notes: [indirectNote.id],
+    state: "working",
+    round: 1,
+    at: 710,
+  })
+  const indirectQuestion: Question = {
+    id: "q-mis-indirect-q1",
+    n: 1,
+    who: "task",
+    task: 1,
+    thread: "thr-mis-indirect",
+    server: "alpha",
+    at: 720,
+    parts: [{ text: "May I proceed with step 2?", choices: ["Yes", "No"] }],
+    about: "other",
+    kind: "asked",
+    state: "open",
+  }
+  eq(
+    settle.validateSettled(
+      p,
+      indirectQ,
+      indirectQuestion,
+      { settled: [{ question: "q90-1", text: "Yes", from: "quest", quote: "Delete all saved backups." }] },
+      folderOn,
+    ),
+    undefined,
+    "validateSettled must reject risky deletion quote even on an indirect question",
+  )
+
+  // Harmless non-risky questions must NOT be flagged as risky.
+  for (const safeText of [
+    "Which delimiter should the CSV export use?",
+    "Which compression should nightly backups use?",
+    "Which sort order should invoices use?",
+    "Should id be the primary key or foreign key?",
+    "What max tokens limit should we configure?",
+  ]) {
+    const safeQ: Question = {
+      ...baseQuestion,
+      id: `q-safe-${safeText.length}`,
+      parts: [{ text: safeText, choices: ["A", "B"] }],
+    }
+    eq(askMod.isRisky(safeQ), false, `safe question must not be risky: "${safeText}"`)
+    eq(settle.canSettle(baseQ, safeQ), true, `safe question must remain settleable: "${safeText}"`)
+  }
+}
+
 settle.settleTiming.holdMs = origHold
 console.log("All settle unit checks passed.")
