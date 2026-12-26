@@ -10,6 +10,7 @@ import { dirname, join } from "node:path"
 import { defaults as rentDefaults } from "../src/elastic.ts"
 import { NEWS_KEY } from "../src/reply.ts"
 import type { Habit, Leader, Message, Project, Quest, Routine, Server, Settings, Task, Tavern, User } from "../src/types.ts"
+import { makeGoLiveData, writeGoLiveMedia } from "./golive-data.ts"
 import { byKey, leaders as baseLeaders, project as baseProject, quests as baseQuests, tasks as baseTasks } from "./made-up.ts"
 
 export type DatasetKind = "little" | "much" | "empty"
@@ -31,6 +32,8 @@ export type SeededDb = {
     turn: string
     file: string
   }
+  /** Made-up pre-"Go live" quests seeded in MUCH so the phone test opens and audits each one. */
+  goLiveQuests?: { id: string; key: string }[]
 }
 
 function seedFolderRepo(ichorHome: string, files: Record<string, string>): string {
@@ -373,6 +376,14 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
   for (const t of baseTasks) {
     put("task", { ...t, run: shiftRun(t.run), check: shiftRun(t.check) })
   }
+
+  // Pre-"Go live" quests from deploy/golive-data.ts (kept separate from deploy/made-up.ts).
+  const goLive = makeGoLiveData({ projectId: lanternProject.id, now })
+  writeGoLiveMedia(ichorHome)
+  for (const gq of goLive.quests) put("quest", gq)
+  for (const gt of goLive.tasks) put("task", gt)
+  for (const gm of goLive.media) put("media", gm)
+  for (const gmsg of goLive.messages) put("message", gmsg)
 
   // Quests of the shared God in several states, so that its board and quest pages are full too.
   const sharedQuests: Quest[] = [
@@ -730,5 +741,13 @@ export function seedPhoneDb(ichorHome: string, kind: DatasetKind): SeededDb {
       turn: String(muchGodStarted),
       file: "god/INSTRUCTIONS.md",
     },
+    goLiveQuests: [
+      { id: goLive.byKey.harmless.id, key: "harmless" },
+      { id: goLive.byKey.payments.id, key: "payments" },
+      { id: goLive.byKey.data.id, key: "data" },
+      { id: goLive.byKey.unsure.id, key: "unsure" },
+      { id: goLive.byKey.reading.id, key: "reading" },
+      { id: goLive.byKey.longWords.id, key: "long" },
+    ],
   }
 }

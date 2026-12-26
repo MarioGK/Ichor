@@ -7,7 +7,7 @@ import { availableParallelism } from "node:os"
  * Parallel worker limit: at most a quarter of the cores, at most 8, and at least `min`. In Ichor's own workshop nothing else
  * is compiled or tested beside it, so there it takes a third of the cores, at most 14.
  */
-export const limit = (min = 1) => process.env.ICHOR_PROOF
+export const limit = (min = 1) => process.env.ICHOR_RENTED ? Math.max(min, availableParallelism()) : process.env.ICHOR_PROOF
   ? Math.min(14, Math.max(min, Math.floor(availableParallelism() / 3)))
   : Math.min(8, Math.max(min, Math.floor(availableParallelism() / 4)))
 

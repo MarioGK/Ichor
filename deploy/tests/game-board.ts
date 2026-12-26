@@ -24,6 +24,7 @@ import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { noticeOf } from "../../src/notice.ts"
 import { eta, say, usual } from "../../src/status.ts"
 import type { Message, Project, Quest, Server, Task } from "../../src/types.ts"
 import {
@@ -97,9 +98,15 @@ for (const q of quests) {
       now: NOW,
     }))
 
-    need(hasText(html, angelWords(ownerStatus.now)), `${tag}: missing say().now`)
-    need(hasText(html, angelWords(ownerStatus.next)), `${tag}: missing say().next`)
-    need(hasText(html, angelWords(ownerStatus.you)), `${tag}: missing say().you`)
+    if (q.state === "push?") {
+      const nv = noticeOf(q)
+      need(html.includes('data-golive-card="true"'), `${tag}: push? must render GoLiveCard`)
+      need(hasText(html, nv.customers) && hasText(html, nv.touches) && hasText(html, nv.takeBack), `${tag}: push? missing noticeOf answers`)
+    } else {
+      need(hasText(html, angelWords(ownerStatus.now)), `${tag}: missing say().now`)
+      need(hasText(html, angelWords(ownerStatus.next)), `${tag}: missing say().next`)
+      need(hasText(html, angelWords(ownerStatus.you)), `${tag}: missing say().you`)
+    }
     need(html.includes('data-way=""'), `${tag}: missing data-way`)
     need(html.includes('data-way-start=""'), `${tag}: missing data-way-start`)
     need(html.includes('data-goal=""'), `${tag}: missing data-goal`)
@@ -115,8 +122,9 @@ for (const q of quests) {
     const mainButtons = countMatches(html, /data-main-button=""/g)
     need(mainButtons <= 1, `${tag}: found ${mainButtons} main buttons`)
     if (ownerStatus.act) {
+      const expectedLabel = q.state === "push?" && project.live ? "Go live" : ownerStatus.act.label
       need(mainButtons === 1, `${tag}: expected 1 main button for ${ownerStatus.act.what}`)
-      need(hasText(html, ownerStatus.act.label), `${tag}: main button missing label "${ownerStatus.act.label}"`)
+      need(hasText(html, expectedLabel), `${tag}: main button missing label "${expectedLabel}"`)
     } else {
       need(mainButtons === 0, `${tag}: expected 0 main buttons, got ${mainButtons}`)
     }
@@ -198,11 +206,17 @@ for (const q of quests) {
   need(!askNoUsualEta.includes("%"), "asking: empty usualMap must not invent percentages")
 
   const pushLive = renderCard("push_ask")
-  need(pushLive.includes(">Put it live<") && pushLive.includes('data-proof="true"') && pushLive.includes("What the Angel saw"),
-    "push? (live): missing Put it live or green proof block")
+  need(
+    pushLive.includes('data-golive-card="true"') &&
+    pushLive.includes(">Go live<") &&
+    pushLive.includes(">Change something<") &&
+    pushLive.includes(">Stop<") &&
+    !pushLive.includes('data-proof="true"'),
+    "push? (live): missing GoLiveCard, Go live / Change something / Stop, or unexpected green proof block",
+  )
 
   const pushNoLive = renderCard("push_ask", { project: { ...project, live: undefined } })
-  need(pushNoLive.includes(">Add it to the project<"), "push? (no live): missing Add it to the project")
+  need(pushNoLive.includes('data-golive-card="true"') && pushNoLive.includes(">Add it to the project<"), "push? (no live): missing Add it to the project")
 
   const stuckHtml = renderCard("stuck_rounds")
   need(stuckHtml.includes(">Try again<") && stuckHtml.includes(">Change something<") && stuckHtml.includes(">Stop<"), "stuck: missing actions")
@@ -708,8 +722,9 @@ const distDir = join(tmp, "dist")
 const styleCss = readFileSync(join(REPO, "src/web/style.css"), "utf8")
 const nowCss = readFileSync(join(REPO, "src/web/now.css"), "utf8")
 const kitCss = readFileSync(join(REPO, "src/web/game/kit.css"), "utf8")
+const goliveCss = readFileSync(join(REPO, "src/web/game/golive.css"), "utf8")
 const boardCss = readFileSync(join(REPO, "src/web/game/board.css"), "utf8")
-const htmlPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Board Test</title><style>${styleCss}\n${nowCss}\n${kitCss}\n${boardCss}</style></head><body><div id="app"></div><script type="module" src="/assets/harness.js"></script></body></html>`
+const htmlPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Board Test</title><style>${styleCss}\n${nowCss}\n${kitCss}\n${goliveCss}\n${boardCss}</style></head><body><div id="app"></div><script type="module" src="/assets/harness.js"></script></body></html>`
 
 const port = await freePort()
 const srv = Bun.serve({
@@ -901,22 +916,22 @@ try {
     }
   }
 
-  // B. Unfold-in-place test on 390px phone: clicking a row unfolds steps (>=12px), proof, Change, Stop, Details
+  // B. Unfold-in-place test on 390px phone: clicking a row unfolds steps (>=12px), GoLiveCard, Change, Stop, Details
   {
     await setViewport(390, 844, true, "dark")
     await evalPage(`document.querySelector('.gb-row[data-quest="q-push-ask"] .gb-row-main').click()`)
     await Bun.sleep(100)
-    const unfolded = await evalPage<{ open: boolean; hasProof: boolean; hasChange: boolean; stepFontPx: number }>(`(() => {
+    const unfolded = await evalPage<{ open: boolean; hasGoLive: boolean; hasChange: boolean; stepFontPx: number }>(`(() => {
       const row = document.querySelector('.gb-row[data-quest="q-push-ask"]');
       const lbl = row?.querySelector(".gb-step-label");
       return {
         open: row?.getAttribute("data-expanded") === "true",
-        hasProof: Boolean(row?.querySelector('.gb-decide[data-proof="true"]')),
+        hasGoLive: Boolean(row?.querySelector('[data-golive-card="true"]')) && row?.querySelectorAll(".gl-row").length === 3,
         hasChange: row?.textContent?.includes("Change something") ?? false,
         stepFontPx: lbl ? parseFloat(getComputedStyle(lbl).fontSize) : 0,
       };
     })()`)
-    need(unfolded.open && unfolded.hasProof && unfolded.hasChange && unfolded.stepFontPx >= 12,
+    need(unfolded.open && unfolded.hasGoLive && unfolded.hasChange && unfolded.stepFontPx >= 12,
       `Unfold-in-place failed: ${JSON.stringify(unfolded)}`)
     await maybeShot("after-unfolded-390-dark.png")
     // Collapse back

@@ -12,6 +12,8 @@ const path = `${home}/rent.db`
 const db = new Database(path, { create: true })
 chmodSync(path, 0o600)
 db.run("PRAGMA journal_mode = WAL")
+// Enough with a WAL, and a slow disk does not hold up everything else.
+db.run(`PRAGMA synchronous = ${process.env.ICHOR_TEST ? "OFF" : "NORMAL"}`)
 // What is deleted is written over, so that a removed key is really gone.
 db.run("PRAGMA secure_delete = ON")
 db.run("CREATE TABLE IF NOT EXISTS keys (id TEXT PRIMARY KEY, project TEXT, key TEXT, added INTEGER, retired INTEGER)")

@@ -3,6 +3,7 @@
  * Knows what is usual in a workspace from its own history, when a step is over its limit,
  * when an agent ended twice in a row without a result, and whether a slow agent is still alive.
  */
+import { replacedByClock } from "./clock.ts"
 import { inferCause } from "./history.ts"
 import { run, type Ran } from "./servers.ts"
 import { OWNER_ENDED_TWICE, OWNER_SLOW_FIXED, OWNER_SLOW_USUAL, ownerSlowLine } from "./slow-words.ts"
@@ -20,13 +21,14 @@ export const slowTiming = {
   factor: 3,
   leastMs: 10 * MIN,
   fixedMs: {
-    plan: 45 * MIN,
-    build: 90 * MIN,
-    repair: 60 * MIN,
+    plan: 10 * MIN,
+    build: 20 * MIN,
+    repair: 20 * MIN,
     check: 20 * MIN,
-    judge: 75 * MIN,
+    judge: 14 * MIN,
     prepare: 20 * MIN,
   } as Record<SlowKind, number>,
+  scoutMs: 90 * MIN,
   minSamples: 5,
   maxSamples: 30,
   lookMs: 60_000,
@@ -206,19 +208,24 @@ export function usualOf(
   return { median: median(recent.map(s => s.ms)), count: recent.length }
 }
 
-/** 3x usual (never under 10 minutes), or the fixed limit when history is too thin. */
-export function limitOf(kind: SlowKind, usual?: UsualSample | number): StepLimit {
+const CAPPED_KINDS: ReadonlySet<SlowKind> = new Set(["plan", "build", "repair", "judge"])
+
+/** 3x usual (never under 10 minutes), capped at fixedMs for clock-replaced steps, or the fixed limit when history is too thin. */
+export function limitOf(kind: SlowKind, usual?: UsualSample | number, opts?: { scout?: boolean }): StepLimit {
+  const isScout = !!opts?.scout
   const med = typeof usual === "number" ? usual : usual?.median
   const count = typeof usual === "number" ? undefined : usual?.count
   if (med !== undefined && Number.isFinite(med) && med >= 0) {
+    const raw = Math.max(slowTiming.leastMs, med * slowTiming.factor)
+    const ms = !isScout && CAPPED_KINDS.has(kind) ? Math.min(raw, slowTiming.fixedMs[kind]) : raw
     return {
-      ms: Math.max(slowTiming.leastMs, med * slowTiming.factor),
-      fromHistory: true,
+      ms,
+      fromHistory: med < ms,
       usual: med,
       ...(count !== undefined && { count }),
     }
   }
-  return { ms: slowTiming.fixedMs[kind], fromHistory: false }
+  return { ms: isScout ? slowTiming.scoutMs : slowTiming.fixedMs[kind], fromHistory: false }
 }
 
 /** Every open step of a quest that is over its time limit. */
@@ -235,7 +242,7 @@ export function slowSteps(
   const lookup = (kind: SlowKind) => (typeof usual === "function" ? usual(kind) : usual[kind])
   const qTasks = tasks.filter(t => t.quest === quest.id)
 
-  const active: { kind: Exclude<SlowKind, "prepare">; n?: number; run: Run }[] = []
+  const active: { kind: Exclude<SlowKind, "prepare">; n?: number; run: Run; scout?: boolean }[] = []
   if (quest.leader && quest.leader.ended === undefined) {
     active.push({ kind: "plan", run: quest.leader })
   }
@@ -248,7 +255,7 @@ export function slowSteps(
   for (const t of qTasks) {
     if (t.state !== "running") continue
     if (t.run && t.run.ended === undefined) {
-      active.push({ kind: t.role === "repair" ? "repair" : "build", n: t.n, run: t.run })
+      active.push({ kind: t.role === "repair" ? "repair" : "build", n: t.n, run: t.run, ...(t.role === "scout" && { scout: true }) })
     }
     if (t.check && t.check.ended === undefined) {
       active.push({ kind: "check", n: t.n, run: t.check })
@@ -258,8 +265,8 @@ export function slowSteps(
   const out: SlowStep[] = []
   if (active.length) {
     for (const item of active) {
-      const lim = limitOf(item.kind, lookup(item.kind))
-      const since = item.run.started
+      const lim = limitOf(item.kind, lookup(item.kind), item.scout ? { scout: true } : undefined)
+      const since = item.run.asked?.since ?? item.run.started
       if (now - since >= lim.ms) {
         out.push({
           kind: item.kind,
@@ -348,6 +355,7 @@ export function endedTwice(quest: Quest, _tasks: readonly Task[] = []): EndedTwi
       continue
     }
     if (e.what !== "lost" && e.what !== "again") continue
+    if (replacedByClock(e.why)) continue
 
     const cause = inferCause(e)
     if (cause === "limit") continue
@@ -455,6 +463,12 @@ export function limitWords(x: Pick<SlowStep, "limit" | "usual" | "count" | "from
   const limitMs = "limit" in x ? x.limit : x.ms
   if (x.fromHistory && x.usual !== undefined && x.count !== undefined) {
     return `usual here: ${fmtMinutes(x.usual)}, from ${x.count} ${x.count === 1 ? "run" : "runs"}`
+  }
+  if (x.usual !== undefined && x.count !== undefined) {
+    return `The limit of ${fmtMinutes(limitMs)} has passed (usual here: ${fmtMinutes(x.usual)}, from ${x.count} ${x.count === 1 ? "run" : "runs"})`
+  }
+  if (x.usual !== undefined) {
+    return `The limit of ${fmtMinutes(limitMs)} has passed (usual here: ${fmtMinutes(x.usual)})`
   }
   return `There is too little history here to say what is usual; the fixed limit of ${fmtMinutes(limitMs)} has passed`
 }
