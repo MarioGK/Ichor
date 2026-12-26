@@ -68,7 +68,7 @@ export function shown(answer: string): string {
   return hide((r.whole ? r.text : r.text.replace(/\S+$/, "")).trim()).trim().slice(0, MOST)
 }
 
-type Turn = { key: string; server: string; thread: string; started: number; seen?: number; project: string; other?: string; text: string }
+type Turn = { key: string; server: string; thread: string; started: number; seen?: number; project: string; other?: string; questChat?: string; text: string }
 const turns = new Map<string, Turn>()
 type Listener = { me: Me; send(text: string): void; told: Map<string, string> }
 const listeners = new Set<Listener>()
@@ -76,16 +76,16 @@ const listeners = new Set<Listener>()
 function tell(l: Listener, t: Turn) {
   const old = l.told.get(t.key)
   // The same rule as for the finished message, asked each time: whoever is taken out gets nothing more.
-  const m = t.text ? view(l.me, "message", { id: t.key, project: t.project, other: t.other, from: "god", text: t.text, at: t.started } as Message) : undefined
+  const m = t.text ? view(l.me, "message", { id: t.key, project: t.project, other: t.other, questChat: t.questChat, ownerOnly: !!t.questChat, from: "god", text: t.text, at: t.started } as Message) : undefined
   if (!m?.text) { if (old !== undefined) quiet(l, t); return }
   if (m.text === old) return
   let from = 0
   if (old) while (from < old.length && old[from] === m.text[from]) from++
   l.told.set(t.key, m.text)
-  l.send(JSON.stringify({ saying: { key: t.key, project: t.project, at: t.started, from, text: m.text.slice(from) } }))
+  l.send(JSON.stringify({ saying: { key: t.key, project: t.project, questChat: t.questChat, at: t.started, from, text: m.text.slice(from) } }))
 }
 function quiet(l: Listener, t: Turn) {
-  if (l.told.delete(t.key)) l.send(JSON.stringify({ saying: { key: t.key, end: true } }))
+  if (l.told.delete(t.key)) l.send(JSON.stringify({ saying: { key: t.key, questChat: t.questChat, end: true } }))
 }
 const each = (f: (l: Listener) => void) => { for (const l of listeners) try { f(l) } catch (e) { console.error("A page missed what a God says", e) } }
 
@@ -99,9 +99,11 @@ function over(t: Turn) {
 function open(p: Project): Turn[] {
   if (p.archived || p.reading?.some(id => get("message", id)?.wake)) return []
   // What comes of the words of another God is only for who belongs to that one too, like the finished message.
-  const other = p.reading?.map(id => get("message", id)?.other).find(Boolean)
+  const notes = p.reading?.map(id => get("message", id))
+  const other = notes?.find(m => m?.other)?.other
+  const scope = notes?.find(m => m?.questChat)?.questChat
   return ([["god", p.god], ["members", p.memberGod]] as [string, (Run & { seenCount?: number }) | undefined][]).flatMap(([name, r]) => r && !r.ended && !r.turn?.pending
-    ? [{ key: `${p.id}-${name}-${r.started}`, server: r.server, thread: r.thread, started: r.started, seen: r.seenCount, project: p.id, other, text: "" }] : [])
+    ? [{ key: `${p.id}-${name}-${r.started}`, server: r.server, thread: r.thread, started: r.started, seen: r.seenCount, project: p.id, other, questChat: r.told?.questChat ?? scope, text: "" }] : [])
 }
 function follow(p: Project) {
   const now = new Map(open(p).map(t => [t.thread, t]))
