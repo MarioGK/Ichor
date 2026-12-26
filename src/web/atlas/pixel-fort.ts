@@ -20,27 +20,35 @@ export const capitalFlagTop = (level: number) => 61 - capitalHeight(level) - 17 
 export function pixelFort(slot: number, stage: number, tone: CityTone, glow = false, damaged = false, delivered = 0, kit?: FortKit): string {
   const capital = slot < 0
   const roof = kit?.roof ?? roofs[(slot + 1) % roofs.length]!
-  const ink = "#190f21"
+  const ink = kit ? "#10090f" : "#190f21"
+  const wallLit = kit ? "#4b2a3b" : "#60334a"
+  const wallShade = kit ? "#32101c" : "#342036"
   const level = Math.min(capital ? 8 : 5, Math.max(1, stage))
   const rank = Math.min(4, Math.floor(delivered / (capital ? 50 : 20)) - (capital ? 0 : 1))
-  const trim = rank >= 1 ? "#ffd878" : "#cc715d"
+  const trim = kit ? (rank >= 1 ? "#bb203b" : "#8c7a84") : (rank >= 1 ? "#ffd878" : "#cc715d")
+  const windowLight = kit ? "#bb203b" : "#ffbd69"
   const pieces: string[] = []
   const paint = (color: string, path: string) => pieces.push(`<path fill="${color}" d="${path}"/>`)
   const bar = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h-${w}Z`
   const tower = (x: number, y: number, a: number, height: number, color: string, flag = false) => {
     const top = y - height, tip = top - 2 * a - 3
     paint(ink, bar(x-a-1, top, 2*a+3, height+1) + bar(x-a-2, top-2, 2*a+5, 4))
-    paint("#60334a", bar(x-a, top, 2*a+1, height))
-    paint("#342036", bar(x, top, a+1, height))
+    paint(wallLit, bar(x-a, top, 2*a+1, height))
+    paint(wallShade, bar(x, top, a+1, height))
+    if (kit) {
+      let courses = ""
+      for (let j = top+6; j < y-2; j += 6) courses += bar(x-a, j, 2*a+1, 1)
+      if (courses) paint(wallShade, courses)
+    }
     paint(trim, bar(x-a, top, 1, height) + bar(x-a-2, top, 2*a+5, 1))
     let lights = "", recesses = "", tiles = "", edge = ""
     for (let j = top+3; j < y-2; j += 6) for (let i = x-a+2; i < x+a; i += 4) {
-      recesses += bar(i-1, j-1, 3, 5)
+      recesses += kit ? bar(i-1, j, 3, 4) + bar(i, j-1, 1, 1) : bar(i-1, j-1, 3, 5)
       lights += bar(i, j, 1, 3)
     }
     paint(ink, recesses)
-    paint("#ffbd69", lights)
-    const edgeColor = rank >= 3 ? "#ffe491" : "#f68562"
+    paint(windowLight, lights)
+    const edgeColor = kit ? (rank >= 3 ? "#e0d3d8" : "#a8939f") : (rank >= 3 ? "#ffe491" : "#f68562")
     if (kit) kit.crown(paint, bar, x, tip, a, color, edgeColor)
     else {
       for (let j = 0; j <= 2*a+1; j++) {
@@ -54,12 +62,12 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
     }
     if (rank >= 2) paint(trim, bar(x-a+1, top-4, 2*a-1, 1))
     if (flag) {
-      paint(ink, bar(x, tip-8, 1, 10))
+      paint(ink, bar(x, tip-8, 1, 10) + (kit ? bar(x-1, tip-8, 3, 1) : ""))
       const flagRow = (offset: number, y: number, w: number, h: number) =>
         bar(x < 32 ? x+1-offset-w : x+offset, tip+y, w, h)
       paint(tone === "you" ? "#ffce70" : tone === "run" ? "#70c5fa" : "#ed3550",
         kit ? kit.flag(flagRow) : flagRow(1, -8, 5, 5) + flagRow(6, -7, 4, 4) + flagRow(10, -8, 2, 3))
-      paint("#ffe3ac", flagRow(1, -8, 4, 1))
+      paint(kit ? "#ffffff38" : "#ffe3ac", flagRow(1, -8, 4, 1))
     }
   }
   if (glow) {
@@ -67,8 +75,9 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
     paint("#fff3a6", "M30 58h5v8h-5Z")
   } else {
     paint(ink, "M5 64h54v7H5zM10 61h44v13H10zM18 74h28v2H18z")
-    paint("#9f5152", "M7 62h50v6H7zM12 60h40v11H12z")
-    paint("#54253b", "M8 64h48v4H8zM14 63h36v9H14z")
+    paint(kit ? "#542235" : "#9f5152", "M7 62h50v6H7zM12 60h40v11H12z")
+    if (kit) paint("#710f26", "M7 62h50v2H7zM12 60h40v2H12z")
+    paint(kit ? "#32101c" : "#54253b", "M8 64h48v4H8zM14 63h36v9H14z")
     // The old watch post becomes a keep, then gains a second ward and a curtain wall.
     const height = capital ? capitalHeight(level) : 12 + level*3
     const flank = slot % 2 ? 1 : -1
@@ -84,28 +93,38 @@ export function pixelFort(slot: number, stage: number, tone: CityTone, glow = fa
       const x = 32+side*10
       if (level >= 5 || (level >= 2 && side === -flank)) tower(x, 65, 3, 9+level, roof)
       else {
-        paint(ink, bar(x-7, 55, 14, 12) + `M${x} 45l10 12h-20Z`)
-        paint("#99524e", bar(x-6, 56, 12, 9))
+        paint(ink, bar(x-7, 55, 14, 12) + `M${x} 45l10 12h-20Z` + (kit ? bar(x, 42, 1, 4) : ""))
+        paint(kit ? wallLit : "#99524e", bar(x-6, 56, 12, 9))
+        if (kit) {
+          paint(wallShade, bar(x, 56, 6, 9))
+          paint("#710f26", bar(x-6, 63, 12, 2))
+        }
         paint(roof, `M${x} 47l8 9h-16Z`)
-        paint("#ffd27b", bar(x-4, 59, 2, 3) + bar(x+2, 59, 2, 3))
+        if (kit) paint("#32101c66", `M${x} 47l8 9h-8Z`)
+        paint(kit ? windowLight : "#ffd27b", bar(x-4, 59, 2, 3) + bar(x+2, 59, 2, 3))
         paint(ink, bar(x-1, 59, 2, 6))
       }
       if (level >= (capital ? 8 : 5)) {
         const wall = side < 0 ? 4 : 41
         paint(ink, bar(wall-1, 56, 21, 13))
-        paint("#733947", bar(wall, 57, 19, 10))
+        paint(kit ? wallLit : "#733947", bar(wall, 57, 19, 10))
+        if (kit) {
+          paint(wallShade, bar(wall, 63, 19, 4))
+          paint("#710f26", bar(wall, 65, 19, 2))
+        }
         for (let j = wall; j < wall+19; j += 5) {
-          paint(ink, bar(j-1, 53, 5, 5) + bar(j+1, 61, 1, 4))
+          paint(ink, bar(j-1, 53, 5, 5) + bar(j+1, 61, 1, 4) + (kit ? bar(j+1, 51, 1, 2) : ""))
           paint(trim, bar(j, 54, 3, 3))
         }
         paint(trim, bar(wall, 58, 19, 1))
-        if (rank >= 4) tower(wall+9, 66, 3, 9, "#975032")
+        if (rank >= 4) tower(wall+9, 66, 3, 9, kit ? "#710f26" : "#975032")
       }
     }
     tower(32, 66, 5, 6+level, roof)
     paint(ink, "M29 57h7v10h-7z")
-    paint("#ff6c39", "M30 58h5v8h-5z")
-    paint("#ffd78b", "M31 58h3v8h-3zM28 67h9v1h-9zM26 69h13v1H26zM24 71h17v1H24z")
+    paint(kit ? "#710f26" : "#ff6c39", "M30 58h5v8h-5z")
+    paint(kit ? "#bb203b" : "#ffd78b", "M31 58h3v8h-3z")
+    paint(kit ? "#8c7a84" : "#ffd78b", "M28 67h9v1h-9zM26 69h13v1H26zM24 71h17v1H24z")
     kit?.gate(paint, trim)
     if (damaged) paint(ink, "M36 28h4l-6 8 4 4-9 10 4-9-3-4Z")
   }

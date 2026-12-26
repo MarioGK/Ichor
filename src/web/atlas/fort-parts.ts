@@ -1,12 +1,12 @@
 import type { RealmStyle } from "./growth.ts"
 import type { Bar, FortKit, Paint } from "./pixel-fort.ts"
 
-// The map owns the material library. Gate and menu previews use the base fort.
+// The map owns the Victorian Gothic material library. Gate and menu previews use the base fort.
 const materials = {
-  original: ["#b7395b", "#795b99", "#49749a", "#ae603c", "#427981", "#a55281"],
-  ember: ["#c63f3f", "#a33859", "#c76739", "#b64c6e", "#a7432b", "#98407a"],
-  verdant: ["#377762", "#369787", "#437090", "#6c8951", "#518288", "#33815a"],
-  frost: ["#668ccc", "#514890", "#5299c7", "#a66cae", "#388b97", "#708598"],
+  original: ["#710f26", "#5b2d56", "#3d4666", "#8c1d38", "#354f5e", "#6d2948"],
+  ember: ["#9e1c2f", "#7a142d", "#82312a", "#bb203b", "#6e2624", "#70244a"],
+  verdant: ["#2a584e", "#2b6b64", "#324c5c", "#476042", "#385b63", "#265c44"],
+  frost: ["#4f6894", "#3e3769", "#3d6d8c", "#6c4b7d", "#2f5f70", "#556478"],
 }
 
 export function fortParts(id: string, realm: RealmStyle = "original"): FortKit {
@@ -23,7 +23,11 @@ export function fortParts(id: string, realm: RealmStyle = "original"): FortKit {
     roof: palette[roof]!, wing: palette[(roof + choose(palette.length - 1) + 1) % palette.length]!,
     crown: (paint, bar, x, y, a, color, trim) => crown(paint, bar, x, y, a, color, trim, a > 5 ? main : wing),
     flag: row => banners[flag]!(row),
-    gate: (paint, trim) => paint(trim, gates[gate]!),
+    gate: (paint, trim) => {
+      const entry = gates[gate]!
+      paint("#10090f", entry.iron)
+      paint(trim, entry.trim)
+    },
   }
 }
 
@@ -35,38 +39,56 @@ const banners: ((row: Bar) => string)[] = [
   r => r(1,-8,6,4) + r(1,-4,4,3) + r(1,-1,2,1),
 ]
 
-// Entrances leave the illuminated door and front steps in the same coordinates.
-const gates = [
-  "M28 57h1v9h-1zM36 57h1v9h-1zM30 55h5v1h-5z",
-  "M26 59h2v4h-2zM37 59h2v4h-2zM31 54h3v3h-3z",
-  "M28 58v-2h2v-2h5v2h2v2h-1v-1h-2v-2h-3v2h-2v1z",
-  "M26 56h13v1H26zM27 57h1v4h-1zM37 57h1v4h-1z",
+// Wrought-iron Victorian entrances leave the illuminated door and front steps in the same coordinates.
+const gates: { iron: string; trim: string }[] = [
+  {
+    iron: "M27 54h1v12h-1zM28 56h1v10h-1zM36 56h1v10h-1zM37 54h1v12h-1zM27 53h1v1h-1zM37 53h1v1h-1zM30 55h5v1h-5zM32 53h1v2h-1z",
+    trim: "M28 56h1v1h-1zM36 56h1v1h-1zM31 54h3v1h-3zM28 61h1v1h-1zM36 61h1v1h-1z",
+  },
+  {
+    iron: "M26 59h2v5h-2zM37 59h2v5h-2zM28 57h2v1h-2zM35 57h2v1h-2zM30 55h5v1h-5zM31 54h3v1h-3zM32 52h1v2h-1z",
+    trim: "M27 58h1v1h-1zM37 58h1v1h-1zM31 54h3v2h-3z",
+  },
+  {
+    iron: "M26 55h1v10h-1zM38 55h1v10h-1zM26 57h13v1H26zM26 60h3v1h-3zM36 60h3v1h-3zM28 53h1v4h-1zM30 53h1v3h-1zM32 52h1v4h-1zM34 53h1v3h-1zM36 53h1v4h-1z",
+    trim: "M26 54h1v1h-1zM38 54h1v1h-1zM29 56h7v1h-7z",
+  },
+  {
+    iron: "M25 57h4v1h-4zM36 57h4v1h-4zM25 58h1v2h-1zM39 58h1v2h-1zM28 56h1v10h-1zM36 56h1v10h-1zM29 55h7v1h-7zM30 54h5v1h-5zM32 52h1v2h-1z",
+    trim: "M27 55h1v1h-1zM37 55h1v1h-1zM31 54h3v1h-3zM26 59h1v1h-1zM38 59h1v1h-1z",
+  },
 ]
 
-// Width of each roof, sampled from finial to eaves in eighths of a tower radius.
+// Width of each steep Gothic roof, sampled from finial to eaves in eighths of a tower radius.
 const profiles = [
-  [0,1,2,3,4,5,6,7,8], // spire
-  [0,0,1,1,2,3,4,6,8], // flared
-  [0,1,2,4,6,8,8,7,6], // dome
-  [0,1,2,4,7,3,5,7,8], // twin eaves
-  [0,1,2,3,3,6,6,8,8], // stepped
-  null, // battlements with an exposed flagpole
+  [0,0,1,2,3,4,5,6,8], // needle spire
+  [0,0,1,1,2,3,4,6,8], // flared spire
+  [0,1,2,3,5,6,8,8,7], // Gothic belfry dome
+  [0,0,1,2,4,3,5,7,8], // twin-eave mansard
+  [0,1,1,3,3,5,5,8,8], // stepped cathedral spire
+  null, // spiked wrought-iron battlements with an exposed finial
 ]
 
 function crown(paint: Paint, bar: Bar, x: number, tip: number, a: number, color: string, trim: string, shape: number) {
   const profile = profiles[shape]
+  const ink = "#10090f"
   if (!profile) {
     const y = tip + a
     const width = 2*a + 1
     const notch = Math.floor(a/2)
-    const teeth = (pad: number) => [x-a, x-Math.floor(notch/2), x+a-notch]
+    const centers = [x-a, x-Math.floor(notch/2), x+a-notch]
+    const teeth = (pad: number) => centers
       .map(left => bar(left-pad, y-pad, notch+1+2*pad, 4+pad)).join("")
-    paint("#190f21", bar(x, tip-1, 1, a+6) + bar(x-a-1, y+2, width+2, a+1) + teeth(1))
+    const spikes = centers
+      .map(left => bar(left + Math.floor(notch/2), y-2, 1, 2)).join("")
+    paint(ink, bar(x, tip-3, 1, a+8) + (a >= 4 ? bar(x-1, tip-1, 3, 1) : "")
+      + bar(x-a-1, y+2, width+2, a+1) + teeth(1) + spikes)
     paint(color, bar(x-a, y+3, width, a) + teeth(0))
+    paint("#32101c88", bar(x+1, y+3, a, a))
     paint(trim, bar(x-a, y+4, width, 1))
     return
   }
-  let outline = bar(x, tip-2, 1, 2), tiles = "", shade = "", edge = ""
+  let outline = bar(x, tip-4, 1, 4) + (a >= 4 ? bar(x-1, tip-2, 3, 1) : ""), tiles = "", shade = "", edge = ""
   // Merge equal-width scanlines to keep the SVG small on crowded maps.
   const rows = 2*a+2
   const radius = (j: number) => Math.round(profile[Math.round(j * 8 / (rows-1))]! * a / 8)
@@ -80,8 +102,11 @@ function crown(paint: Paint, bar: Bar, x: number, tip: number, a: number, color:
     edge += bar(x-d, y, 1, h)
     j += h
   }
-  paint("#190f21", outline)
+  // Sharp overhanging Victorian eaves on the final row.
+  const eave = radius(rows - 1), eaveY = tip + rows - 1
+  outline += bar(x-eave-2, eaveY, 1, 1) + bar(x+eave+2, eaveY, 1, 1)
+  paint(ink, outline)
   paint(color, tiles)
-  paint("#220e344d", shade)
+  paint("#32101c88", shade)
   paint(trim, edge)
 }
