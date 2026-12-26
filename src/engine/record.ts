@@ -26,6 +26,7 @@ export function happened(q: Quest | undefined, ...added: Event[]): Happened[] {
     if (e.cause) out.cause = e.cause
     if (e.step) out.step = e.step
     if (e.from) out.from = e.from
+    if (e.direct) out.direct = true
     if (e.why) { const w = clean(e.why, e.step === "cut" ? e.why.length : 300); if (w) out.why = w }
     return out
   })

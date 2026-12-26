@@ -1,6 +1,7 @@
 /** What people and the God may do with a quest: post, add, go, push, stop, pause, resume, choose a model. */
 import { closeQuestions, hear, openQuestionForThread, unheard, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { effectiveHeard } from "../ask-run.ts"
+import { canCopyQuest, questName, safeQuestTitle } from "../member-privacy.ts"
 import { sortsThroughGod } from "../additions.ts"
 import { nextOrder } from "../campaign.ts"
 import { nextHour } from "../clock.ts"
@@ -181,7 +182,7 @@ export function archiveProject(project: Project) {
  * What a person adds to a quest. It reaches the agents at once, stays with the quest, and the judge checks it.
  * A quest that is over gets a follow-up. Gives back the quest that now holds the words.
  */
-export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string; note?: boolean } = {}): Quest {
+export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string; note?: boolean; direct?: boolean } = {}): Quest {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return quest
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
@@ -192,8 +193,8 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       ? { ...q.campaign, order: nextOrder(all("quest").filter(o => o.project === p.id), q.campaign.id) }
       : undefined
     return post(p, {
-      title: q.title,
-      goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : q.state === "stopped" && q.undo ? "was taken back" : `is ${q.state}`}: ${text}`,
+      title: safeQuestTitle(q),
+      goal: `A follow-up to quest ${q.n}${canCopyQuest(q) ? ` "${q.title}"` : ""}, which ${q.state === "pushing" ? "is on its way to the main branch" : q.state === "going" ? "is going live" : q.state === "stopped" && q.undo ? "was taken back" : `is ${q.state}`}: ${text}`,
       words: [text],
       media,
       by: x.by ?? q.by,
@@ -206,6 +207,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   const askedQuestion = !!askedCase || (q.state === "stuck" && q.help?.state === "asked" && !!q.help.question)
   const sender = x.by ? get("user", x.by) : undefined
   const isNote = !!x.note || sender?.role === "guest"
+  const direct = !!x.direct && sender?.role === "guest"
   if (askedQuestion && isNote) {
     const name = oneLine(sender?.name ?? "").slice(0, 60).trim() || "a member"
     const word = !x.note && sender?.role === "guest" ? `Note from ${name}: ${text}` : text
@@ -213,7 +215,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
     const last = q.events?.at(-1)
     const events = last?.what === "added" && last.why === clean(text, 300) && last.who === x.by
       ? q.events
-      : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }) })
+      : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
     const next = save("quest", { ...q, ...withWord(q, word), media: allMedia, events, passed: undefined } as Kept) as Kept
     if (next.state !== "paused") {
       if (next.leader && !next.leader.ended) wakeQuest(next.id)
@@ -226,7 +228,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   clearQuestHelp(q.id)
   const allMedia = media?.length ? [...new Set([...(q.media ?? []), ...media])] : q.media
   const last = q.events?.at(-1)
-  const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }) })
+  const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
   const nextHelp: QuestHelp | undefined = askedCase
     ? askedCase.what === "twice" || askedCase.step === "prepare"
       ? clearedCaseHelp(q.help)
@@ -400,7 +402,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     // What an open quest surely wants already goes into it. Nobody is asked here, so a doubt makes a quest of its own.
     const open = all("quest").filter(o => o.project === p.id && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
     const near = doubleOf(s, open, SURE)?.q
-    const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by quest ${q.n} ("${q.title}").`, words: [s.goal], by: q.by, hero: q.hero })
+    const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by ${questName(q)}.`, words: [s.goal], by: q.by, hero: q.hero })
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
   } else if (what === "anyway" && restOf(q)) {
     return { note: `This is the rest of quest ${restOf(q)!.n} and needs its code. It begins by itself as soon as that is live.` }
@@ -425,7 +427,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
     for (const t of tasksOf(q)) if (t.stepFails) save("task", { ...t, stepFails: undefined })
     set({ instead: { ...q.instead, [q.wants.tier]: chosen }, stepFails: undefined, why: undefined }, ...closeWait(q))
-  } else if (what === "change" && q.state === "asking" && text) add(q, text, undefined, { by })
+  } else if (what === "change" && q.state === "asking" && text) add(q, text, undefined, { by, direct: true })
   else if (what === "say" && text) {
     if (sortsThroughGod(q) && !q.help?.question) {
       const writer = by
@@ -434,7 +436,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       const note = wish(p, { text, by: writer, about: q.id })
       return { note: note.id }
     }
-    add(q, text, undefined, { by })
+    add(q, text, undefined, { by, direct: true })
   }
 }
 

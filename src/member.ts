@@ -4,11 +4,12 @@ import { secretQuestion, settingsParts } from "./ask-risk.ts"
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
+import { canCopyQuest, clearPrivacyCache, copiedTitles, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
-import { all, get } from "./store.ts"
+import { all, get, listen } from "./store.ts"
 import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Question, Run, Server, Task, Went } from "./types.ts"
 
 type Me = { id: string }
@@ -62,21 +63,29 @@ const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", 
 // --- Each kind of document. The same for every member, so it is made once for each version of a document. ---
 
 const made = new WeakMap<object, Map<string, unknown>>()
-function once<T extends object>(s: Seen, doc: T, make: () => T): T {
-  let all = made.get(doc)
-  if (!all) made.set(doc, all = new Map())
+let questMade = new WeakMap<object, Map<string, unknown>>()
+export { canCopyQuest, memberCite, ownerOnlyMessage, safeQuestTitle }
+function once<T extends object>(s: Seen, doc: T, make: () => T, cache = made): T {
+  let all = cache.get(doc)
+  if (!all) cache.set(doc, all = new Map())
   let v = all.get(s.unnamed?.source ?? "") as T | undefined
   if (!v) all.set(s.unnamed?.source ?? "", v = unname(s, make()))
   return v
 }
 /** Takes the names of Gods that are not theirs out of every text. */
 export function unname<T>(s: Seen, v: T): T {
-  if (!s.unnamed) return v
-  if (typeof v === "string") return v.replace(s.unnamed, "another God") as T
-  if (Array.isArray(v)) return v.map(x => unname(s, x)) as T
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unname(s, x)])) as T
+  return replaceText(v, s.unnamed, "another God")
+}
+
+function replaceText<T>(v: T, pattern: RegExp | undefined, replacement: string): T {
+  if (!pattern) return v
+  if (typeof v === "string") return v.replace(pattern, replacement) as T
+  if (Array.isArray(v)) return v.map(x => replaceText(x, pattern, replacement)) as T
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replaceText(x, pattern, replacement)])) as T
   return v
 }
+
+const withoutCopiedTitles = <T>(project: string, v: T) => replaceText(v, copiedTitles(project), "Follow-up quest")
 
 function projectOf(p: Project): Project {
   const { logo } = p
@@ -101,17 +110,23 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
   ...(h.case && { case: { ...pick(h.case, "what", "step", "n", "since", "fromHistory"), key: "", line: "" } }),
 }
 
-const questOf = (q: Quest): Quest => ({
-  ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
-    "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
-    "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
-  ...pick(q, "commit"),
-  // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
-  ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
-  ...(q.help && { help: helpOf(q.help) }),
-  ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
-  ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),
-}) as Quest
+function questOf(q: Quest): Quest {
+  return {
+    ...deep(pick(q, "id", "n", "project", "campaign", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
+      "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
+      "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
+    ...deep(memberText(q)),
+    ...pick(q, "commit"),
+    // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
+    ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
+    ...(q.help && { help: helpOf(q.help) }),
+    ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
+    ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),
+  } as Quest
+}
+
+/** Member-safe quest projection without private owner/to-do source text (reused by member God prompts). */
+export const publicQuest = (q: Quest): Quest => withoutCopiedTitles(q.project, questOf(q))
 
 const taskOf = (t: Task): Task => ({
   ...deep(pick(t, "id", "quest", "n", "title", "plain", "brief", "role", "model", "done_means", "prove", "proofs", "files", "after", "held", "state", "tries", "tried",
@@ -165,12 +180,17 @@ export function seen(me: Me): Seen {
 /** What the God may be told, or show, in a turn with a member's words: nothing by which it could tell of another God, of machines or of keys. */
 export function onlyOf<T>(p: Project, v: T): T {
   const unnamed = notNamed([p])
-  return unname({ me: { id: "" }, gods: new Set([p.id]), people: new Set(), ...(unnamed && { unnamed }) }, deep(v))
+  return withoutCopiedTitles(p.id, replaceText(deep(v), unnamed, "another God"))
 }
 /** What others and the God said, as a member may read it. One's own words stay as they are. */
 export const heard = <T extends { by?: string }>(s: Seen, m: T): T => !s.gods.size || m.by === s.me.id ? m : unname(s, deep(m))
 /** What is inside a file of a God, as a member may read it: the outputs of proofs name machines, paths and other Gods too. */
-export const inside = <T>(me: Me, v: T): T => unname(seen(me), deep(v))
+export function inside<T>(me: Me, v: T): T {
+  const s = seen(me)
+  let value = unname(s, deep(v))
+  for (const id of s.gods) value = withoutCopiedTitles(id, value)
+  return value
+}
 /** What somebody is for the page. */
 export const roleOf = (me: Me & { owner: boolean }) => me.owner ? "owner" as const : isMember(me) ? "member" as const : "guest" as const
 /** Whether somebody is a member of any God. */
@@ -208,21 +228,16 @@ const citeOf = (c: Cite): Cite => ({
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 
-const isOwners = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
-
-/** True for owner-only care cards (rule, skill), to-dos and any reply chain that quotes one. */
-export function ownerOnlyMessage(m: Message): boolean {
-  if (isOwners(m)) return true
-  const visited = new Set<string>([m.id])
-  let ref = m.re?.message
-  while (ref && !visited.has(ref)) {
-    visited.add(ref)
-    const target = get("message", ref)
-    if (!target) break
-    if (isOwners(target)) return true
-    ref = target.re?.message
+listen(c => {
+  if (c.kind === "message" || c.kind === "quest") {
+    clearPrivacyCache(c.kind)
+    questMade = new WeakMap()
   }
-  return false
+})
+
+export function replyTitle(id: string, text: string) {
+  const q = get("quest", id)
+  return q ? withoutCopiedTitles(q.project, canCopyQuest(q) ? text : safeQuestTitle(q)) : "Quest"
 }
 
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
@@ -232,14 +247,24 @@ function messageOf(s: Seen, m: Message): Message {
   return {
     ...(answers.length && { answers }),
     ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "question", "asks", "to", "about", "habit", "wishes")),
-    ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
+    ...(m.re && { re: deep({
+      ...pick(m.re, "message", "quest", "project", "from", "by", "text", "files"),
+      ...(m.re.quest && { text: replyTitle(m.re.quest, m.re.text) }),
+    }) }),
     ...(m.went && { went: wentOf(m.went) }),
-    ...(m.cites && { cites: m.cites.map(citeOf) }),
+    ...(m.cites && { cites: m.cites.map(memberCite).map(citeOf) }),
   } as Message
 }
 
 /** A document as a member may see it, or undefined for nothing. */
 export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
+  const shown = memberDoc(s, kind, doc)
+  const project = kind === "project" ? doc.id : kind === "task" ? get("quest", (doc as Task).quest)?.project
+    : "project" in doc ? doc.project : undefined
+  return shown && project ? withoutCopiedTitles(project, shown) : shown
+}
+
+function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   if (!s.gods.size) return
   switch (kind) {
     case "project": {
@@ -253,13 +278,23 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const q = doc as Quest
       if (!s.gods.has(q.project)) return
       const by = writer(s, q.by)
-      const better = q.better?.some(b => b.by && !writer(s, b.by)) ? unname(s, deep(q.better.map(({ by, ...b }) => ({ ...b, ...(writer(s, by) && { by }) })))) : undefined
+      const keptBetter = q.better
+      const base = once(s, q, () => questOf(q), questMade)
+      const better = keptBetter && base.better && keptBetter.some(b => b.by && !writer(s, b.by))
+        ? base.better.map((b, i) => {
+            const rawBy = writer(s, keptBetter[i]?.by)
+            const { by: _, ...rest } = b
+            return rawBy ? { ...rest, by: rawBy } : rest
+          })
+        : undefined
       const visible = visibleQuestionsOf(s, q)
-      return { ...once(s, q, () => questOf(q)), ...(better && { better }), ...(by && { by }), ...(visible && { questions: visible }), may: moves(q, s.me.id) } as Quest
+      return { ...base, ...(better && { better }), ...(by && { by }), ...(visible && { questions: visible }), may: moves(q, s.me.id) } as Quest
     }
     case "task": {
       const t = doc as Task
-      return s.gods.has(get("quest", t.quest)?.project ?? "") ? once(s, t, () => taskOf(t)) : undefined
+      const q = get("quest", t.quest)
+      if (!q || !s.gods.has(q.project)) return
+      return once(s, t, () => taskOf({ ...t, brief: memberBrief(q, t.brief) }), questMade)
     }
     case "server": return seesServer(doc as Server, s.gods) ? serverOf(doc as Server, s.gods) : undefined
     case "leader": {
@@ -291,7 +326,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
       if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
-      return m.by === s.me.id ? messageOf(s, m) : once(s, m, () => messageOf(s, m))
+      return m.by === s.me.id ? messageOf(s, m) : once(s, m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
     }
     // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
     case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return

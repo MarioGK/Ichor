@@ -569,6 +569,8 @@ export type Happened = {
   step?: StepKind
   from?: MergeFrom
   why?: string
+  /** True when a member added this directly through a quest action without a chat message. */
+  direct?: boolean
 }
 export type LeftOver =
   | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string }
@@ -729,11 +731,13 @@ export type Quest = {
   /** The goal as it was before it got better. Then `goal` says first what is different now. */
   wish?: string
   /** What was added to improve it: what is different, the exact words, and who said them. `from`: the quest that was joined into it. */
-  better?: { at: number; text: string; words: string; by?: string; from?: string }[]
+  better?: { at: number; text: string; words: string; by?: string; from?: string; notes?: string[] }[]
   /** Others who asked for the same. */
   also?: string[]
   /** Number of the quest that does this now. */
   joined?: number
+  /** Quests that were joined into this one, kept even if their `better` entry rolls off or is separated. */
+  joinedFrom?: string[]
   /** The exact words of the person, and what was added later. */
   words?: string[]
   /** How many old words were cut off at the front of words (which keeps only the last 30). */
