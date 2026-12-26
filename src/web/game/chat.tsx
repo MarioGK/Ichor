@@ -953,37 +953,21 @@ export const GodHead = memo(function GodHead({
   const others = members.filter(m => m.here && !m.isMe)
   const hereText = others.length ? `${others.map(m => m.name).join(", ")} ${others.length === 1 ? "is" : "are"} here too` : ""
 
-  // Single short human status line — never repeated by a second badge right next to it.
-  const summaryLine = useMemo(() => {
-    if (archived) return "Archived"
-    if (thinking.length > 0) {
-      return shared ? "The God is reading" : "Reading your note"
-    }
-    const countLine = formatCountLine(
-      guest
-        ? { needsYou: 0, forOwner: 0, running: runningCount, waiting: waitingCount }
-        : { needsYou: needsCount, forOwner: scope.forOwner, running: runningCount, waiting: waitingCount },
-    )
-    if (countLine) {
-      if (!guest && needsCount === 0 && waitingCount === 0 && runningCount > 0) {
-        if (nextEta?.short) return `${runningCount} running, next live in ${nextEta.short}`
-      }
-      return countLine
-    }
-    if (others.length) return others.length === 1 ? `${others[0]!.name} is here too` : `${others.length} others are here`
-    return "Ready"
-  }, [archived, thinking, shared, guest, needsCount, scope.forOwner, runningCount, waitingCount, nextEta, members])
-
-  // A long line gets a row of its own on the phone. The counts decide, not what the God does, so that the head does not jump.
-  const wideLine = !archived && ([needsCount, runningCount, waitingCount].filter(n => n > 0).length > 1 || summaryLine.includes(", next live in "))
-
-  const lineTone: Tone | undefined = thinking.length > 0
-    ? "run"
-    : needsCount > 0
-      ? "you"
-      : runningCount > 0
-        ? "run"
-        : undefined
+  const reading = !archived && thinking.length ? (shared ? "The God is reading" : "Reading your note") : ""
+  const separator = " · "
+  const countLine = archived ? "" : formatCountLine({ ...scope, needsYou: needsCount }, { sep: separator })
+  const tones: Tone[] = []
+  if (needsCount) tones.push("you")
+  if (runningCount) tones.push("run")
+  if (waitingCount) tones.push("wait")
+  const nextLive = tones.length === 1 && runningCount > 0 ? nextEta?.short : undefined
+  const summaryLine = archived ? "Archived"
+    : nextLive ? `${countLine}, next live in ${nextLive}`
+    : countLine || reading || (others.length === 1 ? `${others[0]!.name} is here too`
+      : others.length ? `${others.length} others are here` : "Ready")
+  const mixed = !archived && tones.length > 1
+  const wideLine = mixed || !!nextLive
+  const lineTone = archived || mixed ? undefined : tones[0] ?? (reading ? "run" : undefined)
 
   // Developer numbers (inline on desktop, in Sheet on phone tap; hidden for guests).
   const devChips = useMemo(() => {
@@ -1079,7 +1063,7 @@ export const GodHead = memo(function GodHead({
           disabled={!canOpenSheet}
           aria-haspopup={canOpenSheet ? "dialog" : undefined}
           aria-expanded={canOpenSheet ? infoOpen : undefined}
-          aria-label={`${title}, ${summaryLine}${hereText && !summaryLine.includes(" here") ? `, ${hereText}` : ""}${canOpenSheet ? ". Tap for details" : ""}`}
+          aria-label={`${title}, ${summaryLine}${reading && countLine ? `, ${reading}` : ""}${hereText && !summaryLine.includes(" here") ? `, ${hereText}` : ""}${canOpenSheet ? ". Tap for details" : ""}`}
           onClick={e => {
             if (!canOpenSheet) return
             feel("open", { el: e.currentTarget })
@@ -1095,7 +1079,7 @@ export const GodHead = memo(function GodHead({
                 being={project?.name ?? "ichor"}
                 beingState={godBeingState}
                 level={godBeingLevel}
-                tone={thinking.length > 0 ? "run" : headTone}
+                tone={godBeingState === "working" ? "run" : "calm"}
                 size={34}
                 active={thinking.length > 0 || runningCount > 0}
               />
@@ -1112,7 +1096,9 @@ export const GodHead = memo(function GodHead({
               </span>}
             </span>
             <span className="gchat-head-line" data-tone={lineTone}>
-              {summaryLine}
+              {mixed ? countLine.split(separator).map((label, i) => (
+                <Fragment key={tones[i]}>{i > 0 && separator}<span data-tone={tones[i]}>{label}</span></Fragment>
+              )) : summaryLine}
             </span>
           </span>
         </button>
@@ -1253,17 +1239,17 @@ export const NeedsBar = memo(function NeedsBar({ items, total, onJump, className
 
   if (!current || (total !== undefined && total <= 0)) return null
 
-  const badgeFull = total !== undefined ? (total === 1 ? "Needs you" : `${total} need you`) : "Needs you"
-  const badgeShort = total !== undefined ? total : undefined
-  const badgeAria = total !== undefined ? needsLabel(total) : "Needs you"
+  const badgeFull = total !== undefined ? needsLabel(total) : "Needs you"
+  const position = `${safeIdx + 1} of ${items.length} off screen`
+  const action = current.kind === "ask" ? "Answer" : current.kind === "unread" ? "Open" : "Jump"
 
   return (
     <div className={`gchat-needs-bar${className ? ` ${className}` : ""}`} role="region" aria-label="Waiting for you">
-      <span className="gchat-needs-badge" aria-label={badgeAria}>
+      <span className="gchat-needs-badge" aria-label={badgeFull}>
         <Glyph name="you" size={12} />
         <span className="gchat-needs-badge-full">{badgeFull}</span>
-        {badgeShort !== undefined && (
-          <span className="gchat-needs-badge-short" aria-hidden="true">{badgeShort}</span>
+        {total !== undefined && (
+          <span className="gchat-needs-badge-short" aria-hidden="true">{total}</span>
         )}
       </span>
       <div className="gchat-needs-copy">
@@ -1274,7 +1260,7 @@ export const NeedsBar = memo(function NeedsBar({ items, total, onJump, className
           <button
             type="button"
             className="gchat-needs-step"
-            aria-label={`Next off-screen item (${safeIdx + 1} of ${items.length})`}
+            aria-label={`Next item (currently ${position})`}
             onClick={e => {
               feel("switch", { el: e.currentTarget })
               const next = (safeIdx + 1) % items.length
@@ -1282,18 +1268,19 @@ export const NeedsBar = memo(function NeedsBar({ items, total, onJump, className
               onJump(items[next]!)
             }}
           >
-            {safeIdx + 1}/{items.length}
+            <Glyph name="down" size={16} />
           </button>
         )}
         <button
           type="button"
           className="gchat-needs-btn"
+          aria-label={`${action}: ${current.label} (${position})`}
           onClick={e => {
             feel("open", { el: e.currentTarget })
             onJump(current)
           }}
         >
-          <span>{current.kind === "ask" ? "Answer" : current.kind === "unread" ? "Open" : "Jump"}</span>
+          <span>{action}</span>
           <Glyph name="next" size={13} />
         </button>
       </div>
@@ -1618,7 +1605,7 @@ export const Message = memo(function Message({
       {showAuthor && (
         <p className="gchat-msg-author">
           {god || fromProject ? (
-            <SigilFrame src={mark} kind="workspace" tone={isAsk ? "you" : "run"} size={22} />
+            <SigilFrame src={mark} kind="workspace" tone={needsAnswer ? "you" : "run"} size={22} />
           ) : (
             <SigilFrame sigil={hashSigil(user?.id ?? m.by ?? "person")} kind="person" tone="calm" size={22} />
           )}
@@ -2028,6 +2015,7 @@ export const QuestLineView = memo(function QuestLineView({
     (!!focusedMsgId && history.some(h => h.id === focusedMsgId))
     || (!!revealMsgId && history.some(h => h.id === revealMsgId))
     || !!revealQuest
+    || (!!q.report && focusedMsgId === `quest-${q.id}`)
   const [unfolded, setUnfolded] = useState(hasFocusedHistory)
   const [writeMode, setWriteMode] = useState<"change" | "add">()
   const [draft, setDraft] = useKeptText(`quest ${q.id}`)
@@ -2060,7 +2048,7 @@ export const QuestLineView = memo(function QuestLineView({
   }, [isLiveRow, isUnfolded, q, tasks, modelNames, owner, project?.push, project?.live, locked, titleOf, now])
 
   const isGoldCard = canAct && (!!status?.needs || needs(q))
-  const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q) || status?.group === "wait")
+  const isWaitRow = !isGoldCard && !isLiveRow && (q.state === "paused" || isBehind(q) || status?.group !== "run")
   const canFirst = canAct && canBeFirst(q, tasks, { guest: !owner, archived: locked })
   const isFirst = canAct && !!q.first && !over(q)
   const isMovedUp = canAct && q.firstFor !== undefined && !q.first && !over(q)
@@ -2148,9 +2136,8 @@ export const QuestLineView = memo(function QuestLineView({
   })
 
   const showPlanInFold = !isGoldCard && q.state === "asking" && !!q.plan?.summary
-  const hasFoldContent =
-    (owner && (history.length > 0 || !!q.built || !!q.look || !!q.why?.trim() || !!q.evidence?.length || (resolvedGlance?.stats.length ?? 0) > 0 || agentLinks.length > 0)) ||
-    (!owner && (!!q.built || !!q.look || showPlanInFold))
+  const hasFoldContent = !isGoldCard || history.length > 0 || !!q.built || !!q.look ||
+    !!q.why?.trim() || !!q.evidence?.length || !!resolvedGlance?.stats.length || agentLinks.length > 0
 
   // Green is for what Ichor ran itself; the Angel's own words stay plain.
   const counted = owner && isUnfolded || q.state === "push?" ? provenCount(provenRows(q, tasks)) : undefined
@@ -2158,6 +2145,7 @@ export const QuestLineView = memo(function QuestLineView({
 
   const foldDrawer = isUnfolded && hasFoldContent ? (
     <div id={foldId} className="gchat-qfold">
+      {!isGoldCard && status && <p className="gchat-qrow-now">{asAngel(status.now || resolvedGlance?.gets || badge(q, { guest: !owner }))}</p>}
       {showPlanInFold && <p className="gchat-qfold-built" {...planCite}>{q.plan!.summary}</p>}
       {q.built && !q.report && <p className="gchat-qfold-built" {...builtCite}>{q.built}</p>}
       {!q.report && (twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
@@ -2221,9 +2209,9 @@ export const QuestLineView = memo(function QuestLineView({
     <button
       type="button"
       className="gchat-chev-btn"
-      aria-expanded={unfolded}
-      aria-controls={foldId}
-      aria-label={unfolded ? `Fold details for ${q.title}` : `Unfold details for ${q.title}`}
+      aria-expanded={isUnfolded}
+      aria-controls={isUnfolded ? foldId : undefined}
+      aria-label={isUnfolded ? `Fold details for ${q.title}` : `Unfold details for ${q.title}`}
       onClick={e => {
         e.stopPropagation()
         const next = !unfolded
@@ -2283,6 +2271,7 @@ export const QuestLineView = memo(function QuestLineView({
     return (
       <article
         className="gchat-qrow"
+        data-expanded={isUnfolded}
         data-tier={isStopped ? "wait" : "live"}
         data-quest={q.id}
         data-state={q.state}
@@ -2314,13 +2303,12 @@ export const QuestLineView = memo(function QuestLineView({
     )
   }
 
-  // --- TIER 2: RUNNING / WAITING QUEST -> Compact living row + 1-line status + thin 3px bar + ETA ---
+  // Running and waiting share a row. Only running work has a progress bar.
   if (!isGoldCard) {
-    const nowText = asAngel(status?.now || resolvedGlance?.gets || badge(q, { guest: !owner }))
     const etaShort = questEta?.known && questEta.short
       ? questEta.short
       : (fallbackGlanceEta ? formatEtaBrief(fallbackGlanceEta) : undefined)
-    const rightLabel = etaShort ?? asAngel(resolvedGlance?.state || badge(q, { guest: !owner }))
+    const rightLabel = asAngel(resolvedGlance?.state || badge(q, { guest: !owner }))
     const rowContent = (
       <>
         <SigilFrame
@@ -2336,10 +2324,10 @@ export const QuestLineView = memo(function QuestLineView({
             {isFirst && <FirstMark className="gchat-first-mark" />}
             <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
           </span>
-          <span className="gchat-qrow-now">{nowText}</span>
+          {etaShort && <span className="gchat-qrow-eta" data-wait={isWaitRow || undefined}>{etaShort}</span>}
         </span>
         <span className="gchat-qrow-end">
-          <span className="gchat-qrow-eta" data-wait={(!etaShort && (isWaitRow || /^Wait/.test(rightLabel))) || undefined}>{rightLabel}</span>
+          <span className="gchat-qrow-eta" data-wait={(isWaitRow || /^Wait/.test(rightLabel)) || undefined}>{rightLabel}</span>
         </span>
       </>
     )
@@ -2347,11 +2335,13 @@ export const QuestLineView = memo(function QuestLineView({
     return (
       <article
         className="gchat-qrow"
+        data-expanded={isUnfolded}
         data-tier={isWaitRow ? "wait" : "run"}
         data-quest={q.id}
         data-state={q.state}
         data-first={isFirst || undefined}
         data-moved-up={isMovedUp || undefined}
+        aria-description={isFirst || isMovedUp ? status?.now : undefined}
         data-guest={!owner || undefined}
       >
         <div className="gchat-qrow-bar">
@@ -2379,7 +2369,7 @@ export const QuestLineView = memo(function QuestLineView({
             </Button>
           </div>
         )}
-        <div
+        {!isWaitRow && <div
           className="gchat-thin-bar"
           data-way=""
           role="progressbar"
@@ -2389,7 +2379,7 @@ export const QuestLineView = memo(function QuestLineView({
           aria-valuenow={Math.round(progress * 100)}
         >
           <span className="gchat-thin-fill" style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, progress))})` }} />
-        </div>
+        </div>}
         {voice.offers}
         {foldDrawer}
       </article>

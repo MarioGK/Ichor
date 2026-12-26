@@ -671,6 +671,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     else assets.set(`/${name}`, { body: buf, type: out.type || "application/octet-stream" })
   }
   const cssBundle = [
+    readFileSync(join(REPO, "src/web/design/tokens.css"), "utf8"),
     readFileSync(join(REPO, "src/web/style.css"), "utf8"),
     readFileSync(join(REPO, "src/web/game/kit.css"), "utf8"),
     readFileSync(join(REPO, "src/web/game/golive.css"), "utf8"),
@@ -801,6 +802,9 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       }
       const headHeight = Math.round(document.querySelector(".gchat-head")?.getBoundingClientRect().height || 0);
       if (${mobile}) {
+        for (const row of document.querySelectorAll('.gchat-qrow[data-expanded="false"]')) {
+          if (row.getBoundingClientRect().height > 64) overflow.push("Tall folded row: " + row.dataset.quest);
+        }
         const selectors = ".gchat-icon-btn, .gchat-head-id, .gchat-needs-btn, .gchat-needs-step, .gchat-fold-btn, .gchat-chev-btn, .gchat-qcard-actions .gk-btn";
         for (const el of document.querySelectorAll(selectors)) {
           const cs = getComputedStyle(el);
@@ -851,6 +855,28 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   for (const [w, h, mobile, theme] of matrix) {
     await setViewport(w, h, mobile, theme)
     await checkLayout(`rich-${w}-${theme}`, mobile)
+    if (mobile) {
+      for (const keyboard of [false, true]) {
+        const fits = await evalPage<boolean>(`(async () => {
+          const scroller = document.querySelector(".chat");
+          const field = document.querySelector(".say textarea");
+          const bottom = ${keyboard ? h - 300 : h};
+          document.documentElement.style.setProperty("--vv-height", bottom + "px");
+          if (${keyboard}) field.focus();
+          await new Promise(requestAnimationFrame);
+          scroller.scrollTop = scroller.scrollHeight;
+          const viewport = scroller.getBoundingClientRect();
+          const last = [...scroller.querySelectorAll(".gchat-msg")].at(-1).getBoundingClientRect();
+          const composer = document.querySelector(".say").getBoundingClientRect();
+          const tabs = document.querySelector(".tabbar").getBoundingClientRect();
+          field.blur();
+          document.documentElement.style.removeProperty("--vv-height");
+          return last.bottom > viewport.top && last.bottom <= viewport.bottom + 1 && viewport.bottom <= composer.top + 1
+            && composer.bottom <= Math.min(bottom, tabs.height ? tabs.top : bottom) + 1;
+        })()`)
+        need(fits, `Last message or composer covered at ${w}px, simulated keyboard=${keyboard}`)
+      }
+    }
   }
 
   // Interactive flows at 390px dark
@@ -901,6 +927,18 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(expanded, "Clicking Show full message must unfold full text")
     await evalPage(`document.querySelector('[data-msg="m-long"] .gchat-fold-btn').click()`)
     await Bun.sleep(80)
+  }
+
+  // One tap reveals the current work and history without following the quest link.
+  {
+    const row = `.gchat-qrow[data-quest="${byKey.working_tasks!.id}"]`
+    await evalPage(`window.__jumpTo(${JSON.stringify(byKey.working_tasks!.id)}, "quest", false)`)
+    await Bun.sleep(150)
+    const height = await evalPage<number>(`document.querySelector('${row}').getBoundingClientRect().height`)
+    need(height >= 44 && height <= 64, `Running row at 390px is ${height}px`)
+    await evalPage(`document.querySelector('${row} .gchat-chev-btn[aria-expanded="false"]').click()`)
+    await waitFor(`document.querySelector('${row} .gchat-qfold-history')`, "running quest history")
+    await evalPage(`document.querySelector('${row} .gchat-chev-btn[aria-expanded="true"]').click()`)
   }
 
   // 4) Live quest row <=56px, chevron unfolds built + green proof; gold card actions & Change form work
@@ -1029,6 +1067,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       console.log("Shot:", join(shotsDir!, file))
     }
 
+    await snap("r2-360-dark.png", "rich", 360, 740, true, "dark")
     await snap("r2-390-dark.png", "rich", 390, 844, true, "dark")
     await snap("r2-390-light.png", "rich", 390, 844, true, "light")
     await snap("r2-390-away-fold-dark.png", "rich", 390, 844, true, "dark", `window.__jumpTo("m-long", "msg", false)`)
