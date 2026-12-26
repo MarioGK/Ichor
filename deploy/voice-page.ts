@@ -64,8 +64,9 @@ function findChrome(): string | undefined {
     const p = Bun.which(name)
     if (p) candidates.push(p)
   }
-  for (const h of homes) {
-    const base = join(h, ".cache", "ms-playwright")
+  const bases = new Set([...homes].map(h => join(h, ".cache", "ms-playwright")))
+  bases.add(process.env.PLAYWRIGHT_BROWSERS_PATH?.trim() || "/opt/browsers")
+  for (const base of bases) {
     if (!existsSync(base)) continue
     let entries: string[]
     try { entries = readdirSync(base) } catch { continue }
@@ -980,9 +981,11 @@ async function main() {
     const withFiles = () => {
       const db = new Database(join(homeDir, "ichor.db"), { readonly: true })
       const rows = (kind: string) => (db.query("SELECT json FROM docs WHERE kind = ?").all(kind) as { json: string }[]).map(r => JSON.parse(r.json))
-      const out = { jobs: rows("media").filter(m => m.voice).length, files: rows("message").flatMap(m => m.text ? [] : [m.media?.length ?? 0]).filter(Boolean) }
+      // Completed recordings have voice: true. Only a LateVoice object represents a job.
+      const jobs = rows("media").filter(m => m.voice && typeof m.voice === "object").map(m => m.id)
+      const files = rows("message").flatMap(m => m.text ? [] : m.media ?? [])
       db.close()
-      return out
+      return { jobs, files }
     }
     await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
     await cdp1.waitFor("chat again", `!!document.querySelector(".gchat-head") && !!document.querySelector(".say .voice-btn")`)
@@ -998,7 +1001,7 @@ async function main() {
     for (let i = 0; i < 100 && !withFiles().files.length; i++) await Bun.sleep(100)
     await Bun.sleep(1_000)
     const quota = withFiles()
-    need(quota.jobs === 1 && quota.files.join() === "1", `Used-up quota: one stored job and one file in one message, got ${JSON.stringify(quota)}`)
+    need(quota.jobs.length === 1 && quota.files.length === 1 && quota.files[0] === quota.jobs[0], `Used-up quota: one stored job and one file in one message, got ${JSON.stringify(quota)}`)
 
     // Check zero CSP violations or uncaught page errors in session 1
     const errs1 = await cdp1.eval(`({ csp: window.__cspErrors || [], page: window.__pageErrors || [] })`)

@@ -24,7 +24,7 @@ import {
   type StoredTake,
 } from "./keep.ts"
 import { trimOverlap } from "./seam.ts"
-import { encodeWav, floatToInt16, SAMPLE_RATE } from "./wav.ts"
+import { chooseRecording, encodeWav, floatToInt16, SAMPLE_RATE } from "./wav.ts"
 
 export type { Target }
 
@@ -44,6 +44,7 @@ export type Voice = {
   parts: VoicePart[]
   recording?: Blob
   name?: string
+  peaks?: number[]
   why?: string
   quiet?: boolean
   whole?: boolean
@@ -132,6 +133,7 @@ type TakeRecord = {
   storageNote?: string
   name?: string
   recording?: Blob
+  peaks?: number[]
   mediaType?: string
   pieces: PieceRecord[]
   early?: EarlyPreview
@@ -444,6 +446,7 @@ function finalizeSnapshot(rec: TakeRecord, parts: VoicePart[]): Voice {
     parts,
     ...(rec.recording ? { recording: rec.recording } : {}),
     ...(rec.name ? { name: rec.name } : {}),
+    ...(rec.peaks?.length ? { peaks: rec.peaks } : {}),
     ...(why ? { why } : {}),
     ...(rec.quiet ? { quiet: true } : {}),
     ...(rec.whole ? { whole: true } : {}),
@@ -796,7 +799,7 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
 
     const wav = encodeWav(clampWavSamples(samples), SAMPLE_RATE)
     const lang = previousLang(rec, piece.n)
-    const url = voiceUrl(rec, piece.n, false, lang)
+    const url = voiceUrl(rec, piece.n, false, lang) + "&start=" + piece.startSample
 
     const res = await fetch(url, {
       method: "POST",
@@ -865,7 +868,6 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
       quotaUsed(retrySec)
       piece.nextTryAt = usedUntil
       rec.why = undefined
-      reconcileState(rec)
       return
     }
     const delay = retrySec > 0 ? Math.max(500, retrySec * 1000) : backoffMs(piece.tries)
@@ -881,19 +883,19 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
     } else {
       rec.why = wrong || WHY_NETWORK
     }
-    reconcileState(rec)
   } catch {
     if (!takes.has(rec.id)) return
     piece.tries++
     const offline = typeof navigator !== "undefined" && navigator.onLine === false
     piece.nextTryAt = Date.now() + backoffMs(piece.tries)
     rec.why = offline ? WHY_OFFLINE : WHY_NETWORK
-    reconcileState(rec)
   } finally {
     clearTimeout(timer)
     piece.abort = undefined
     piece.inFlight = false
     inFlightCount = Math.max(0, inFlightCount - 1)
+    // A retry only counts as waiting once its request is no longer in flight.
+    if (!piece.done) reconcileState(rec)
     pump()
   }
 }
@@ -1147,21 +1149,24 @@ async function finishSession(sess: ActiveSession, reasonWhy?: string) {
 
   if (!takes.has(rec.id)) return
 
-  // Build final recording Blob: prefer small MediaRecorder file, else WAV from kept 16 kHz PCM.
+  // Build final recording Blob: 16 kHz mono WAV from kept PCM whenever worklet ran; original blob only when whole.
+  const allPcm = sess.pcmAll.length > 0 ? concatFloat32(sess.pcmAll) : undefined
   const validMedia = !sess.recorderFailed && sess.mediaBlobs.length > 0 && sess.mediaBlobs.some(b => b.size > 0)
-  if (validMedia) {
-    const cleanMime = (rec.mediaType || sess.mediaBlobs[0]!.type || "audio/webm").split(";")[0]!
-    rec.mediaType = cleanMime
-    rec.recording = new Blob(sess.mediaBlobs, { type: cleanMime })
-    rec.name = voiceFileName(rec.since, cleanMime)
-  } else if (sess.pcmAll.length > 0) {
-    const allPcm = concatFloat32(sess.pcmAll)
-    if (allPcm.length > 0) {
-      const wav = encodeWav(allPcm, SAMPLE_RATE)
-      rec.mediaType = "audio/wav"
-      rec.recording = new Blob([wav], { type: "audio/wav" })
-      rec.name = voiceFileName(rec.since, "audio/wav")
-    }
+  const mediaBlob = validMedia ? new Blob(sess.mediaBlobs, { type: (rec.mediaType || sess.mediaBlobs[0]!.type || "audio/webm").split(";")[0]! }) : undefined
+  const chosen = chooseRecording({
+    whole: rec.whole,
+    pcm: allPcm,
+    media: mediaBlob,
+    mediaType: rec.mediaType || sess.mediaBlobs[0]?.type,
+    since: rec.since,
+    seconds: rec.seconds,
+  })
+  if (chosen.blob) {
+    rec.recording = chosen.blob
+    rec.name = chosen.name
+    rec.mediaType = chosen.type
+    if (chosen.seconds !== undefined && chosen.seconds > 0) rec.seconds = chosen.seconds
+    rec.peaks = chosen.peaks
   }
 
   rec.finished = true
@@ -1257,25 +1262,21 @@ async function loadPersonTakes(person: string): Promise<void> {
       }
     }
 
-    let recording: Blob | undefined
-    let name = st.mediaName
-    let mediaType = st.mediaType
-    if (st.finished && media.length > 0) {
-      const mime = (st.mediaType || media[0]!.type || "audio/webm").split(";")[0]!
-      mediaType = mime
-      recording = new Blob(media.map(m => m.data), { type: mime })
-      name = name || voiceFileName(st.since, mime)
-    } else if (pcm.length > 0) {
-      const wav = encodeWav(pcm, SAMPLE_RATE)
-      mediaType = "audio/wav"
-      recording = new Blob([wav], { type: "audio/wav" })
-      name = voiceFileName(st.since, "audio/wav")
-    } else if (media.length > 0) {
-      const mime = (st.mediaType || media[0]!.type || "audio/webm").split(";")[0]!
-      mediaType = mime
-      recording = new Blob(media.map(m => m.data), { type: mime })
-      name = name || voiceFileName(st.since, mime)
-    }
+    const mediaBlob = media.length > 0
+      ? new Blob(media.map(m => m.data), { type: (st.mediaType || media[0]!.type || "audio/webm").split(";")[0]! })
+      : undefined
+    const chosen = chooseRecording({
+      whole: st.whole,
+      pcm: pcm.length > 0 ? pcm : undefined,
+      media: mediaBlob,
+      mediaType: st.mediaType || media[0]?.type,
+      since: st.since,
+      seconds: st.seconds,
+    })
+    const recording = chosen.blob
+    const name = chosen.name || st.mediaName
+    const mediaType = chosen.type || st.mediaType
+    const peaks = chosen.peaks
 
     // Nothing usable was saved before the crash: remove orphan record.
     if (!recording && pieces.length === 0) {
@@ -1284,7 +1285,7 @@ async function loadPersonTakes(person: string): Promise<void> {
       continue
     }
 
-    const seconds = Math.max(st.seconds, Math.floor(pcm.length / SAMPLE_RATE))
+    const seconds = chosen.seconds ?? Math.max(st.seconds, Math.floor(pcm.length / SAMPLE_RATE))
     const rec: TakeRecord = {
       id: st.id,
       person: st.person,
@@ -1300,6 +1301,7 @@ async function loadPersonTakes(person: string): Promise<void> {
       storageNote: isMemoryOnly() ? MEMORY_ONLY_NOTE : undefined,
       name,
       recording,
+      peaks,
       mediaType,
       pieces,
       rawSamples: Math.max(st.rawSamples, pcm.length),
@@ -1841,16 +1843,23 @@ export function undo(): boolean {
     p.nextTryAt = 0
   }
 
-  if (snap.media.length > 0) {
-    const mime = (rec.mediaType || snap.media[0]!.type || "audio/webm").split(";")[0]!
-    rec.mediaType = mime
-    rec.recording = new Blob(snap.media.map(m => m.data), { type: mime })
-    rec.name = voiceFileName(rec.since, mime)
-  } else if (snap.pcm.length > 0) {
-    const wav = encodeWav(snap.pcm, SAMPLE_RATE)
-    rec.mediaType = "audio/wav"
-    rec.recording = new Blob([wav], { type: "audio/wav" })
-    rec.name = voiceFileName(rec.since, "audio/wav")
+  const snapMediaBlob = snap.media.length > 0
+    ? new Blob(snap.media.map(m => m.data), { type: (rec.mediaType || snap.media[0]!.type || "audio/webm").split(";")[0]! })
+    : undefined
+  const chosenUndo = chooseRecording({
+    whole: rec.whole,
+    pcm: snap.pcm.length > 0 ? snap.pcm : undefined,
+    media: snapMediaBlob,
+    mediaType: rec.mediaType || snap.media[0]?.type,
+    since: rec.since,
+    seconds: rec.seconds,
+  })
+  if (chosenUndo.blob) {
+    rec.recording = chosenUndo.blob
+    rec.name = chosenUndo.name
+    rec.mediaType = chosenUndo.type
+    if (chosenUndo.seconds !== undefined && chosenUndo.seconds > 0) rec.seconds = chosenUndo.seconds
+    rec.peaks = chosenUndo.peaks
   }
 
   rec.finished = true
@@ -1925,6 +1934,9 @@ const subscribe = (fn: () => void) => {
 }
 
 export function useVoice(field: string, person?: string): Voice | undefined {
+  useEffect(() => {
+    if (person) ensureLoaded(person)
+  }, [person])
   return useSyncExternalStore(
     subscribe,
     () => getVoiceForField(field, person),
