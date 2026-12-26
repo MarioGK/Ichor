@@ -1,8 +1,32 @@
 import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { QuotaFrame, quotaOrigin, type QuotaOrigin } from "../../src/quota-frame.tsx"
 import type { MemberQuota, OwnerLine } from "../../src/quota-member.ts"
 import { QuotaLeft, QuotaRecovery } from "../../src/web/game/quota.tsx"
+
+function frameHtml(origin: QuotaOrigin) {
+  return renderToStaticMarkup(createElement(QuotaFrame, { origin, here: true, onLoad() {} }))
+}
+
+for (const base of ["https://quota.example", "http://127.0.0.1:4101"]) {
+  const origin = quotaOrigin(base + "/")
+  assert.ok(origin)
+  assert.equal(origin, base)
+  const html = frameHtml(origin)
+  assert.ok(html.includes(`src="${base}/"`))
+  assert.match(html, /title="Quota"/)
+  assert.match(html, /referrerPolicy="no-referrer"/i)
+  assert.match(html, /sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"/)
+}
+for (const url of [
+  "https://", "//quota.example", "javascript:alert(1)", "data:text/html,hello", "ftp://quota.example/",
+  "https://user@quota.example/", "https://quota.example/?next=other", "https://quota.example/#other",
+  "/logo/project/id", "https://quota.example/logo/project/id", "https://quota.example/login/..",
+]) {
+  assert.equal(quotaOrigin(url), undefined, url)
+  assert.equal(frameHtml(url as QuotaOrigin), "", url)
+}
 
 const now = Date.UTC(2026, 11, 26, 12)
 const last: MemberQuota = {

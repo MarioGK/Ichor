@@ -33,7 +33,7 @@ export function atlasFit(): string[] {
     const art = card.querySelector(citadel ? ".atlas-citadel-art" : ".atlas-city-art")?.getBoundingClientRect()
     const bounds = [{ ...interior(box, getComputedStyle(card)), x: true, y: true, reason: "outside card" }]
 
-    function measure(rect: DOMRect, content: string) {
+    function measure(rect: DOMRect, content: string, heading = false) {
       if (!rect.width || !rect.height) return
       for (const limit of bounds) {
         function spill(edge: string, distance: number) {
@@ -53,7 +53,8 @@ export function atlasFit(): string[] {
       if (!art) return
       const w = Math.min(rect.right, art.right) - Math.max(rect.left, art.left)
       const h = Math.min(rect.bottom, art.bottom) - Math.max(rect.top, art.top)
-      if (w > tolerance && h > tolerance) {
+      const artTolerance = heading ? 0 : tolerance
+      if (w > artTolerance && h > artTolerance) {
         failures.push(`${place} ${content} overlaps art by ${w.toFixed(3)} × ${h.toFixed(3)} px`)
       }
     }
@@ -81,7 +82,8 @@ export function atlasFit(): string[] {
           visit(node)
         } else if (visible && node instanceof Text && node.data.trim()) {
           range.selectNodeContents(node)
-          for (const rect of range.getClientRects()) measure(rect, JSON.stringify(node.data.trim()))
+          const heading = !!el.closest(".atlas-city-name, .atlas-citadel-name")
+          for (const rect of range.getClientRects()) measure(rect, JSON.stringify(node.data.trim()), heading)
         }
       }
       if (clips) bounds.pop()

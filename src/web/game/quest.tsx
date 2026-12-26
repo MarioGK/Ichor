@@ -3347,7 +3347,7 @@ export function QuestPageView({
                   )
                 })()}
 
-                {questEta && <EtaLine eta={questEta} large />}
+                {questEta && !(narrow && isGoLive) && <EtaLine eta={questEta} large />}
 
                 {/* Single clean progress vein (no duplicate ring, no duplicate numbers or state sentence!) */}
                 <div
@@ -3429,6 +3429,8 @@ export function QuestPageView({
                   onMove={handleMove}
                 />
               ) : null}
+
+              {narrow && isGoLive && questEta && <EtaLine eta={questEta} large />}
 
               {/* When asking, open Plan sits immediately under You */}
               {q.state === "asking" && planSection}
