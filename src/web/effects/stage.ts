@@ -759,6 +759,7 @@ function enqueue(detail: MomentDetail) {
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
       for (const id of detail.questIds ?? (detail.questId ? [detail.questId] : [])) ids.add(id)
       existing.questIds = [...ids]
+      existing.report = (existing.report === true && detail.report === true) || undefined
       existing.silent ||= detail.silent
       existing.count = Math.max((existing.count ?? 1) + (detail.count ?? 1), ids.size)
       existing.ended = Math.max(existing.ended ?? 0, detail.ended ?? 0)
