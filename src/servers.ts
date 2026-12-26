@@ -10,6 +10,7 @@ import { best as bestOf } from "./spread.ts"
 import { privateTable } from "./private-store.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
+import { measured, observe, usable } from "./startup-memory.ts"
 import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
 import { illWait, isIll, shuns } from "./ill.ts"
 
@@ -21,8 +22,6 @@ const WARMING_MS = 60_000
 const WAVE = 6
 /** What the page says when memory holds new agents back. */
 export const SHORT_MEMORY = "The servers are short of memory. It starts as soon as some is free."
-/** Numbers older than this say nothing about now. */
-const STALE_MS = 60_000
 const WANTING_MS = 15_000
 
 export type Ran = { ok: boolean; out: string; err: string; lost?: boolean }
@@ -138,7 +137,7 @@ async function measure(s: Server): Promise<Load> {
   const r = await run(s, MEASURE, {}, "", 12_000).catch(e => ({ ok: false, out: "", err: String(e) }))
   const line = (name: string) => r.out.match(new RegExp(`^@${name} (.*)$`, "m"))?.[1]?.split(" ") ?? []
   const [average, cores, ...ticks] = line("load"), [free, total] = line("mem"), [disk] = line("disk"), [t3] = line("t3")
-  if (!Number(cores) || !Number(free)) return { at, online: false, cores: 0, load1: 0, freeGb: 0, totalGb: 0, error: r.err || "The server does not answer." }
+  if (!r.ok || !Number(cores) || !free || !total || !disk || !average || !(Number(average) >= 0)) return { at, online: false, cores: 0, load1: 0, freeGb: 0, totalGb: 0, error: r.err || "The server does not answer." }
   const load: Load = { at, online: true, cores: Number(cores), load1: busyCores(Number(cores), Number(average), ticks.map(Number), s.load?.online ? s.load.load1 : undefined), freeGb: Number(free) / 1048576, totalGb: Number(total) / 1048576, diskGb: disk ? Number(disk) / 1048576 : undefined }
   return t3 && t3 !== "000" ? load : { ...load, online: false, error: "T3 Code does not run there." }
 }
@@ -158,16 +157,32 @@ export function restoreLoads(now = Date.now()) {
   for (const s of all("server")) {
     if (!s.on || s.load) continue
     const saved = loadCache.get(s.id)?.load
-    if (saved?.online && now - saved.at < STALE_MS) show("server", { ...s, load: saved })
+    if (saved && usable(saved, now)) show("server", { ...s, load: { ...saved } })
   }
 }
 
 /** What a server says of its load by itself, every two seconds. Then nobody has to ask. */
-export function heardLoad(id: string, x: { average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }) {
+export function heardLoad(id: string, x: { sampledAt?: number; average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }) {
   const now = get("server", id)
   if (!now?.on) return
-  const load: Load = { at: Date.now(), online: x.t3, cores: x.cores, load1: busyCores(x.cores, x.average, x.ticks, now.load?.online ? now.load.load1 : undefined), freeGb: x.free / 1048576, totalGb: x.total / 1048576, diskGb: x.disk / 1048576, ...(!x.t3 && { error: "T3 Code does not run there." }) }
-  misses.set(id, x.t3 ? 0 : 1)
+  const valid = Number.isFinite(x.average) && x.average >= 0 && Array.isArray(x.ticks) &&
+    (x.ticks.length === 0 || x.ticks.length === 4) && x.ticks.every(n => Number.isFinite(n) && n >= 0) &&
+    [x.free, x.total, x.disk].every(Number.isFinite)
+  const load: Load = {
+    at: x.sampledAt === undefined ? Date.now() : x.sampledAt,
+    online: valid && x.t3,
+    cores: x.cores,
+    load1: valid ? busyCores(x.cores, x.average, x.ticks, now.load?.online ? now.load.load1 : undefined) : 0,
+    freeGb: x.free / 1048576, totalGb: x.total / 1048576, diskGb: x.disk / 1048576,
+    ...(!x.t3 && { error: "T3 Code does not run there." }),
+  }
+  if (!observe(id, now.load, load, x.sampledAt !== undefined)) {
+    // Keep the last timestamp as a replay barrier, without advancing it to
+    // receipt time on every rejection for a slightly slower remote clock.
+    load.at = now.load?.at ?? 0
+    load.online = false
+  }
+  misses.set(id, load.online ? 0 : 1)
   keepLoad(id, load)
   show("server", { ...now, load })
 }
@@ -176,7 +191,7 @@ var hearsByItself: ((server: string) => boolean) | undefined
 export function setHears(fn: (server: string) => boolean) { hearsByItself = fn }
 /** Servers whose load comes by itself. Set by `hear.ts`, which needs this file. */
 /** An open line that brings no load is not enough: on 26 December a machine stood awake without work, because nobody knew how full it was. */
-const fresh = (s: Server) => !!s.load && Date.now() - s.load.at < 60_000
+const fresh = (s: Server) => !!s.load && usable(s.load, Date.now())
 export const byItself = { hears: (server: string) => (hearsByItself ? hearsByItself(server) : false) }
 
 const misses = new Map<string, number>()
@@ -190,6 +205,8 @@ export async function watchServers(): Promise<never> {
       void measure(s).then(load => {
         const now = get("server", s.id)
         if (!now) return
+        // measure() stamps the start of the probe, before any remote reads.
+        if (!observe(s.id, now.load, load, true)) load.online = false
         const missed = load.online ? 0 : (misses.get(s.id) ?? 0) + 1
         misses.set(s.id, missed)
         // One miss is not yet a server that is away.
@@ -242,7 +259,15 @@ function work(): Work[] {
     add(t.check, t.quest)
   }
   for (const r of all("routine")) if (r.state === "running") add(r.run)
-  return openQuestions.size ? list.filter(x => !openQuestions.has(x.run.thread)) : list
+  const unique = new Map<string, Work>()
+  for (const item of list) {
+    const { server, thread, started } = item.run
+    if (openQuestions.has(thread)) continue
+    const key = server + "\0" + thread
+    const old = unique.get(key)
+    if (!old || started > old.run.started || (started === old.run.started && !old.quest)) unique.set(key, item)
+  }
+  return [...unique.values()]
 }
 export const running = (server?: string): Run[] => work().map(x => x.run).filter(r => !server || r.server === server)
 
@@ -250,27 +275,31 @@ const reserved = new Set<{ server: string; quest?: string }>()
 /** Memory or disk are so short that work there is in danger. */
 export const tight = ({ load: l }: Server) => !!l?.online && (memoryHeadroom(l) < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB))
 /** Who works on a server: all agents, those that have just begun, and those of the same quest. */
-export function crowd(server: string, quest?: string) {
-  return crowds(quest, server).get(server) ?? emptyCrowd
+export function crowd(server: string, quest?: string, load = get("server", server)?.load) {
+  return crowds(quest, server, load).get(server) ?? emptyCrowd
 }
 
-type Crowd = { agents: number; fresh: number; siblings: number }
-const emptyCrowd: Crowd = { agents: 0, fresh: 0, siblings: 0 }
+type Crowd = { agents: number; fresh: number; memoryPending: number; siblings: number }
+const emptyCrowd: Crowd = { agents: 0, fresh: 0, memoryPending: 0, siblings: 0 }
 
 /** One snapshot per placement, shared by the capacity check and the scoring pass. */
-function crowds(quest?: string, only?: string) {
+function crowds(quest?: string, only?: string, load?: Load) {
   const result = new Map<string, Crowd>()
   const now = Date.now()
-  const count = (server: string, fresh: boolean, theirQuest?: string) => {
+  const count = (server: string, started: number | undefined, theirQuest?: string) => {
     if (only && server !== only) return
     const c = result.get(server) ?? { ...emptyCrowd }
     c.agents++
-    if (fresh) c.fresh++
+    const held = started === undefined || !Number.isFinite(started)
+    if (held || now - started < WARMING_MS) {
+      c.fresh++
+      if (held || !measured(server, only ? load : get("server", server)?.load, started, now)) c.memoryPending++
+    }
     if (quest && quest === theirQuest) c.siblings++
     result.set(server, c)
   }
-  for (const { run, quest: theirQuest } of work()) count(run.server, now - run.started < WARMING_MS, theirQuest)
-  for (const hold of reserved) count(hold.server, true, hold.quest)
+  for (const { run, quest: theirQuest } of work()) count(run.server, run.started, theirQuest)
+  for (const hold of reserved) count(hold.server, undefined, hold.quest)
   return result
 }
 /** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
@@ -301,18 +330,18 @@ export async function wave(server: string): Promise<() => void> {
 /** Memory for new agents. A writing agent waits for its model nearly all the time, so cores and the number of agents hold nobody back. */
 function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd) {
   const l = s.load
-  if (!s.on || (s.rented && s.rented.state !== "awake") || !l?.online || Date.now() - l.at > STALE_MS) return undefined
+  if (!s.on || (s.rented && s.rented.state !== "awake") || !l || !usable(l, Date.now())) return undefined
   const headroom = memoryHeadroom(l)
   if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
-  const c = occupancy ?? crowd(s.id, quest)
-  return { l, memHead: headroom - c.fresh * AGENT_GB, siblings: c.siblings }
+  const c = occupancy ?? crowd(s.id, quest, l)
+  return { l, memHead: headroom - c.memoryPending * AGENT_GB, siblings: c.siblings }
 }
 
 /** How well new work fits on a server: 0 when memory or disk is short, else up to 1. A busy server comes later, but it is never full because of its cores. */
 export function room(s: Server, quest?: string, occupancy?: Crowd): number {
   const h = serverHeadroom(s, quest, occupancy)
   if (!h) return 0
-  if (h.memHead < AGENT_GB) return 0
+  if (h.memHead / AGENT_GB + 1e-9 < 1) return 0
   const best = Math.min(1, h.memHead * 2 / h.l.totalGb) - 0.4 * Math.min(1, h.l.load1 / h.l.cores)
   // Tasks of one quest prefer different servers.
   return Math.max(0.01, best - h.siblings * 0.15)
