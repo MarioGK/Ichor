@@ -93,7 +93,7 @@
 /* --- Touch-friendly button height on phones --- */
 
 @media (max-width: 759px), (pointer: coarse) {
-  .anyway,
+  .first-act,
   .quest .orders button,
   .quest .open,
   .suggest-card .orders button { min-height: 44px }

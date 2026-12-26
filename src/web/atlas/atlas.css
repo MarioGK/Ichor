@@ -784,6 +784,7 @@ main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .a
 
 .atlas-sheet-foot > button,
 .atlas-sheet-foot > a,
+.atlas-sheet-foot .main-btn,
 .atlas-sheet-foot .orders button,
 .atlas-sheet-foot .orders a {
   min-height: 44px;

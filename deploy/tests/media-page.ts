@@ -5,11 +5,13 @@
  *   1. Real samples: photo.heic (tiled/rotated + GPS), turned.jpg (rotated + GPS), screen.png (sharp text),
  *      talk.mp4 (stills + speech), silent.mp4 (stills, no error), broken.jpg, broken.heic, broken.mp4.
  *   2. Verifies stored files on disk/DB: content type, size, no GPS/location, upright pixels, HEIF worker on-demand only.
- *   3. Verifies marking in all 4 places with touch:
+ *   3. Verifies marking in six places with touch:
  *      - attached picture in tray (original kept, copy not re-encoded, 10-file limit keeps drawing open and says so)
  *      - picture in a message (opens in Ichor's Picture viewer, not a new tab; old HEIC stays a saveable file)
  *      - picture in a room as a guest (uploads with that room, guest cannot read owner's workspace files)
  *      - proof picture on QuestPage (same Picture viewer, Attach opens God's workspace with quest prefix, keeps existing draft, unsent)
+ *      - God's [pictures 12] and the Proof tab's standalone Pictures plate in another workspace
+ *        (exact prefix, draft and original kept, unsent copy, discard keeps tray, long drafts keep drawing, archived viewers have no Mark)
  *   4. Cancel upload mid-flight, go offline mid-upload and resume when online, reload survival (ready vs in-flight),
  *      >50 MB pre-upload refusal (0 requests), SVG/HTML safety, voice recording transcription via /media/up,
  *      and hanging speech service bounded wait (early Send waits then sends with stills + missing note).
@@ -23,7 +25,7 @@ import { join, resolve } from "node:path"
 import { sniff } from "../../src/media.ts"
 import { MOST } from "../../src/limits.ts"
 import type { Media, Message, Project, Quest, User } from "../../src/types.ts"
-import { findChromium, launchPage, startIchor, type Page } from "../page-kit.ts"
+import { findChromium, launchPage, startIchor, type IchorServer, type Page } from "../page-kit.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
 const SAMPLES = join(REPO, "deploy/tests/samples")
@@ -238,6 +240,117 @@ async function drawOnOpenMark(page: Page, opts?: { touch?: boolean }) {
   await page.waitFor(`!document.querySelector('.mark-top .mark-btn-go')?.disabled`, { timeout: 5_000, label: "Attach enabled after stroke" })
 }
 
+const messageShot = ".md-pictures .shot-open"
+const plateShot = '[data-tab="proof"] [data-target="shots"] .jf-shot-btn'
+const markButton = '.pic-dialog[open] button[aria-label="Mark picture"]'
+const closePicture = '.pic-dialog[open] button[aria-label="Close picture"]'
+
+async function setDraft(page: Page, words: string) {
+  await page.eval(`(() => {
+    const ta = document.querySelector(".say textarea");
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+    setter.call(ta, ${JSON.stringify(words)});
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`)
+  await page.waitFor(`document.querySelector(".say textarea")?.value === ${JSON.stringify(words)}`, { label: "Draft set" })
+}
+
+async function clearDraft(page: Page) {
+  await clickCenter(page, ".tray li .tray-remove", { touch: true })
+  await page.waitFor(`!document.querySelector(".tray li")`, { label: "Quest tray cleared" })
+  await setDraft(page, "")
+}
+
+async function openQuestPicture(page: Page, quest: Quest, selector: string) {
+  const path = selector === plateShot ? `quest/${quest.id}/proof` : "chat"
+  const hash = `#w/${quest.project}/${path}`
+  if (selector === plateShot) await page.eval(`location.hash = ${JSON.stringify(hash)}`)
+  const shot = quest.shots![0]!
+  await page.waitFor(`document.querySelector(${JSON.stringify(selector + " img")})?.getAttribute("src") === "/media/${shot.id}"`,
+    { label: `${hash} shows ${shot.id} in ${selector}` })
+  await clickCenter(page, selector, { touch: true })
+  await page.waitFor(`document.querySelector(".pic-dialog[open] .pic-photo")?.getAttribute("src") === "/media/${shot.id}"`,
+    { label: `${hash} picture ready` })
+}
+
+async function discardQuestDrawing(page: Page, quest: Quest, selector: string) {
+  await clickCenter(page, '.mark-dialog[open] .mark-top button[aria-label="Close"]', { touch: true })
+  await page.waitFor(`!!document.querySelector(".mark-confirm")`, { label: "Confirm discard" })
+  await clickCenter(page, ".mark-confirm .mark-btn-go", { touch: true })
+  await page.waitFor(`!document.querySelector(".mark-dialog[open]")`, { label: "Drawing discarded" })
+  await clickCenter(page, closePicture, { touch: true })
+  await page.waitFor(`!document.querySelector(".pic-dialog[open]")`, { label: "Picture closed" })
+  if (selector === plateShot) await page.eval(`location.hash = "#w/${quest.project}/chat"`)
+  await page.waitFor(`!!document.querySelector(".say textarea")`, { label: "Back to draft" })
+}
+
+async function checkLongQuestDraft(page: Page, quest: Quest, selector: string) {
+  const words = "Note ".repeat(3994) + "ENDOFNOTES" // 19,980 characters before the quest line
+  await setDraft(page, words)
+  await openQuestPicture(page, quest, selector)
+  await clickCenter(page, markButton, { touch: true })
+  await drawOnOpenMark(page, { touch: true })
+  const uploads = () => page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("/media/up")).length`)
+  const before = await uploads()
+  await clickCenter(page, ".mark-dialog[open] .mark-top .mark-btn-go", { touch: true })
+  await page.waitFor(`document.querySelector('.mark-dialog[open] .mark-banner[role="alert"]')?.textContent.includes("20,000") &&
+    document.querySelector('.mark-dialog[open] button[aria-label="Undo"]:enabled') &&
+    !!document.querySelector('.mark-dialog[open] .mark-top .mark-btn-go:enabled')`,
+    { label: `${selector} explains the draft limit and keeps the drawing editable` })
+  await discardQuestDrawing(page, quest, selector)
+  need(await page.eval<string>(`document.querySelector(".say textarea").value`) === words, `${selector} truncated the long draft`)
+  need(await page.eval<boolean>(`!document.querySelector(".tray li")`) && await uploads() === before,
+    `${selector} attached or uploaded despite the draft limit`)
+  await setDraft(page, "")
+}
+
+async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, selector: string, message: Message, original: Uint8Array, chat: string) {
+  const words = `Keep these notes for ${quest.title}.`
+  const expected = `About quest ${quest.n}, "${quest.title}": \n${words}`
+  const shot = quest.shots![0]!
+  const media = () => readDbDocs<Media>(server.home, "media")
+  const messages = () => readDbDocs<Message>(server.home, "message").filter(m => m.from === "you")
+  const before = new Set(media().map(m => m.id))
+  const sent = messages().length
+  if (await page.eval<string>("location.pathname") !== chat) await page.eval(`location.hash = "#w/${quest.project}/chat"`)
+  await page.waitFor(`!!document.querySelector('[data-msg="${message.id}"]') &&
+    !!document.querySelector(".say textarea") && !document.querySelector(".tray li")`, { label: `${chat} empty tray` })
+  await setDraft(page, words)
+  await openQuestPicture(page, quest, selector)
+  await clickCenter(page, markButton, { touch: true })
+  await drawOnOpenMark(page, { touch: true })
+  await clickCenter(page, ".mark-dialog[open] .mark-top .mark-btn-go", { touch: true })
+  await page.waitFor(`location.pathname === ${JSON.stringify(chat)} && !document.querySelector(".pic-dialog[open]") &&
+    document.querySelectorAll(".tray li").length === 1 && !!document.querySelector('.tray li[data-state="ready"][data-media-id]')`,
+    { timeout: 12_000, label: `${selector} uploaded one copy to ${chat}` })
+  const id = await page.eval<string>(`document.querySelector(".tray li").dataset.mediaId`)
+  const copy = media().find(m => m.id === id)
+  need(copy && !before.has(id) && copy.project === quest.project && copy.name.includes("-marked"),
+    `${selector} wrong marked copy: ${JSON.stringify(copy)}`)
+  const bytes = (key: string) => readFileSync(join(server.home, "media", key))
+  need(sha256Hex(bytes(shot.id)) === sha256Hex(original) && sha256Hex(bytes(id)) !== sha256Hex(original),
+    `${selector} original changed or copy identical`)
+  const checkDraft = async () => {
+    const draft = await page.eval<string>(`document.querySelector(".say textarea")?.value ?? ""`)
+    need(draft === expected, `${selector} expected ${JSON.stringify(expected)}, got ${JSON.stringify(draft)}`)
+    const ids = await page.eval<string[]>(`[...document.querySelectorAll(".tray li")].map(li => li.dataset.mediaId)`)
+    need(ids.length === 1 && ids[0] === id && messages().length === sent, `${selector} changed tray or sent a message`)
+  }
+  await checkDraft()
+
+  // Discard a second drawing with a populated draft and tray.
+  const uploaded = media().length
+  await openQuestPicture(page, quest, selector)
+  await clickCenter(page, markButton, { touch: true })
+  await drawOnOpenMark(page, { touch: true })
+  await discardQuestDrawing(page, quest, selector)
+  await checkDraft()
+  need(media().length === uploaded, `${selector} discard uploaded a copy`)
+  await clearDraft(page)
+  await checkLongQuestDraft(page, quest, selector)
+  need(media().length === uploaded && messages().length === sent, `${selector} long draft uploaded or sent`)
+}
+
 async function main() {
   const chrome = findChromium()
   need(chrome, "Chromium not found")
@@ -324,6 +437,25 @@ async function main() {
     shots: [{ id: "m_proof_pic", what: "Phone diagnostics table in dark mode", by: "judge" }],
   }
 
+  const msgGod: Message = {
+    id: "100000000000000000000003", project: proj.id, from: "god", at: now - 9_000,
+    text: "Here is the updated board.\n\n[pictures 12]",
+  }
+  // No fight, proof row or Before/After pair can claim this picture.
+  const platePic: Media = { ...mediaProofPic, id: "m_plate_pic", project: sharedProj.id }
+  const quest13: Quest = {
+    id: "q-13", n: 13, project: sharedProj.id, title: "Check pier signage",
+    goal: "Make the berth numbers readable.", state: "working", round: 1, at: now - 8_000,
+    shots: [{ id: platePic.id, what: "Pier signs", by: "builder" }],
+  }
+  const archived: Project = { ...proj, id: "proj-3", name: "Old port", archived: now }
+  const oldPic: Media = { ...mediaProofPic, id: "m_old_proof", project: archived.id }
+  const oldQuest: Quest = {
+    ...quest13, id: "q-old", n: 12, project: archived.id, title: "Old port map",
+    shots: [{ id: oldPic.id, what: "Old map", by: "builder" }],
+  }
+  const oldGod: Message = { ...msgGod, id: "100000000000000000000004", project: archived.id }
+
   const guestToken = "guest-session-token-media-page-test-0001"
 
   // Create synthetic files for >50 MB, cancel/offline, SVG/HTML, and voice tests.
@@ -372,6 +504,13 @@ async function main() {
       { kind: "media", id: mediaProofPic.id, doc: mediaProofPic as unknown as Record<string, unknown> },
       { kind: "message", id: msgOwner.id, doc: msgOwner as unknown as Record<string, unknown> },
       { kind: "message", id: msgRoom.id, doc: msgRoom as unknown as Record<string, unknown> },
+      { kind: "project", id: archived.id, doc: archived as unknown as Record<string, unknown> },
+      { kind: "media", id: platePic.id, doc: platePic as unknown as Record<string, unknown> },
+      { kind: "media", id: oldPic.id, doc: oldPic as unknown as Record<string, unknown> },
+      { kind: "message", id: msgGod.id, doc: msgGod as unknown as Record<string, unknown> },
+      { kind: "message", id: oldGod.id, doc: oldGod as unknown as Record<string, unknown> },
+      { kind: "quest", id: quest13.id, doc: quest13 as unknown as Record<string, unknown> },
+      { kind: "quest", id: oldQuest.id, doc: oldQuest as unknown as Record<string, unknown> },
       { kind: "quest", id: quest12.id, doc: quest12 as unknown as Record<string, unknown> },
     ],
     media: {
@@ -379,6 +518,8 @@ async function main() {
       "m_old_heic": seedHeicPath,
       "m_room_pic": seedTurnedPath,
       "m_proof_pic": seedScreenPath,
+      [platePic.id]: seedScreenPath,
+      [oldPic.id]: seedScreenPath,
     },
     env: {
       ICHOR_SPEECH_TIMEOUT_MS: "2000",
@@ -901,15 +1042,9 @@ async function main() {
 
     // --- 12. Proof picture on QuestPage -> same viewer with Mark -> Attach opens God's box with quest prefix & keeps existing words ---
     // Put existing words in God's box first to verify they are left alone.
-    await page.eval(`(() => {
-      const ta = document.querySelector(".say textarea");
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-      setter.call(ta, "Please also tighten the header spacing.");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-    })()`)
-    await page.waitFor(`document.querySelector(".say textarea")?.value === "Please also tighten the header spacing."`, { timeout: 4_000, label: "Existing draft set" })
+    await setDraft(page, "Please also tighten the header spacing.")
 
-    await page.goto(`${server.url}/#w/proj-1/quest/q-12`)
+    await page.eval(`location.hash = "#w/proj-1/quest/q-12"`)
     await page.waitFor(`!!document.querySelector(".jf-shot-btn")`, { timeout: 10_000, label: "Quest 12 proof shot visible" })
     need((await page.eval<number>(`document.querySelectorAll(".shot-dialog, .jf-lightbox").length`)) === 0, "Old .shot-dialog still present")
 
@@ -944,6 +1079,17 @@ async function main() {
     // Confirm nothing was sent by itself.
     const ownerMsgs = readDbDocs<Message>(server.home, "message").filter(m => m.project === "proj-1")
     need(!ownerMsgs.some(m => m.text.includes("About quest 12")), "Proof mark sent itself instead of staying in draft")
+
+    await clearDraft(page)
+    await checkQuestMark(page, server, quest12, messageShot, msgGod, seedScreenBytes, "/harbor/chat")
+    await checkQuestMark(page, server, quest13, plateShot, msgRoom, seedScreenBytes, "/pier-crew/chat")
+    await page.eval(`location.hash = "#w/${archived.id}/chat"`)
+    for (const selector of [messageShot, plateShot]) {
+      await openQuestPicture(page, oldQuest, selector)
+      need(!await page.eval<boolean>(`!!document.querySelector(${JSON.stringify(markButton)})`), `Archived ${selector} exposed Mark`)
+      await clickCenter(page, closePicture, { touch: true })
+      await page.waitFor(`!document.querySelector(".pic-dialog[open]")`, { label: "Archived picture closed" })
+    }
 
     // --- 13. Member in a shared workspace: mark picture (uploads with proj-2) & verify strict file isolation ---
     guestPage = await launchPage({ viewport: "phone", theme: "dark" })
@@ -1175,7 +1321,7 @@ async function main() {
       `PASS media-page: HEIC(${heicJpgInfo.width}x${heicJpgInfo.height}, ${heifRequests} heif req), ` +
       `turned(${turnedJpgInfo.width}x${turnedJpgInfo.height}), screen.png(exact), ` +
       `talk.mp4(${stTalk.doc.film!.stills.length} stills + words), silent.mp4(${stSilent.doc.film!.stills.length} stills), ` +
-      `broken(jpg/heic/mp4), 4x Mark(tray/msg/guest-room/proof), cancel, offline-resume(5MB), reload, >50MB(0 req), ` +
+      `broken(jpg/heic/mp4), 6x Mark(tray/msg/guest-room/proof/God pictures/Proof plate), discard, long draft preserved, archived read-only, cancel, offline-resume(5MB), reload, >50MB(0 req), ` +
       `hanging-speech(${hangElapsed}ms), voice-via-up, SVG/HTML, guest-isolation, ` +
       `lazy-chunks(0->pic->mark->photo+up->film, fail+retry, stall-timeout(film ${filmStallMs}ms, pic ${picStallMs}ms)+retry, idle-prefetch=5/5)` +
       (WANT_SHOTS ? `, shots -> ${SHOTS_DIR}` : ""),

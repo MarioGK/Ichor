@@ -2,9 +2,10 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { sends } from "./device.ts"
 import { can } from "../rights.ts"
-import { say, usual, type ActionWhat, type Usual } from "../status.ts"
+import { canBeFirst, say, usual, type ActionWhat, type Usual } from "../status.ts"
 import { snippet } from "../reply.ts"
 import type { AgentRun, Leader, Project, Quest, Role, Run, Task, Message } from "../types.ts"
+import { FirstMark } from "./game/kit.tsx"
 import { questCiteAttr } from "./cite.tsx"
 import { Dictation, notifySent, VoiceOffer } from "./dictation.tsx"
 import { useKeptText } from "./kept-text.ts"
@@ -13,7 +14,7 @@ import { useVoice } from "./voice/take.ts"
 import { Markdown } from "./markdown.tsx"
 import { MainButton, NowNext, StepLine } from "./now.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "./places.ts"
-import { canOrderSmall, isBehind, StartAnyway } from "./promises.tsx"
+import { canOrderSmall, ThisOneFirst } from "./promises.tsx"
 import { CardProofLine } from "./proof.tsx"
 import { questPath, busy, Face, Icon, isShortCheck, over, span, State, StateIcon, Sure, useNow } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames, Way } from "./way.tsx"
@@ -175,6 +176,7 @@ export const QuestCardView = memo(function QuestCardView({
 
   const href = `#${questPath(q)}`
   const showNeeds = canAct && status.needs
+  const isFirst = canAct && !!q.first && !over(q)
 
   return <article
     ref={card}
@@ -183,6 +185,7 @@ export const QuestCardView = memo(function QuestCardView({
     data-state={q.state}
     data-group={status.group}
     data-needs={showNeeds || undefined}
+    data-first={isFirst || undefined}
     data-full={full || undefined}
     data-chosen={chosen || undefined}
     data-guest={!owner || undefined}
@@ -192,6 +195,7 @@ export const QuestCardView = memo(function QuestCardView({
       <div className="quest-id">
         <div className="quest-card-meta">
           {q.n !== undefined && <span className="quest-card-num">Quest {q.n}</span>}
+          {isFirst && <FirstMark />}
           <State q={q} guest={!owner} waiting={status.group === "wait"} />
           {owner && <Age q={q} now={now} />}
         </div>
@@ -226,7 +230,7 @@ export const QuestCardView = memo(function QuestCardView({
 
     <MainButton q={q} status={status} tell={tell} canAct={canAct} />
 
-    {canAct && <Orders q={q} full={full} tell={tell} mainAction={status.act?.what} quiet messages={messages} quests={quests} />}
+    {canAct && <Orders q={q} tasks={tasks} full={full} tell={tell} mainAction={status.act?.what} quiet messages={messages} quests={quests} />}
 
     {owner && <div className="quest-card-foot">
       <a className="button quiet open" href={href} aria-current={chosen ? "page" : undefined}>Open the quest</a>
@@ -361,6 +365,7 @@ function ClampList({ title, items, max, limitChars = 150 }: { title: string; ite
 
 export function Orders({
   q,
+  tasks,
   full,
   tell,
   mainAction,
@@ -369,6 +374,7 @@ export function Orders({
   quests: questsProp,
 }: {
   q: Quest
+  tasks?: readonly Task[]
   full?: boolean
   tell: (what: string, text?: string) => boolean
   mainAction?: ActionWhat
@@ -397,8 +403,8 @@ export function Orders({
     [q, messages, quests, pending],
   )
 
-  const canButtons = q.state !== "delivered" && (full || canOrderSmall(q))
-  const showAnyway = canButtons && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
+  const canButtons = q.state !== "delivered" && (full || canOrderSmall(q, tasks))
+  const showFirst = canButtons && can(q, "first") && canBeFirst(q, tasks) && mainAction !== "first"
   const showResume = canButtons && can(q, "resume") && q.state === "paused" && mainAction !== "resume" && (full || !quiet)
   const showAgain = canButtons && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped" && !q.undo))
   const changes = canButtons && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
@@ -413,7 +419,7 @@ export function Orders({
   }, [write, changes, adds, changeVoice, addVoice])
 
   const showWrite = canButtons ? write : undefined
-  const hasRow = showAnyway || showResume || showAgain || changes || adds || showPause || showStop
+  const hasRow = showFirst || showResume || showAgain || changes || adds || showPause || showStop
   if (!hasRow && !showWrite && !additions.length) return null
 
   const activeField = showWrite === "change" ? changeField : addField
@@ -432,7 +438,7 @@ export function Orders({
 
   return <>
     {hasRow && <div className="orders">
-      {showAnyway && <StartAnyway q={q} />}
+      {showFirst && <ThisOneFirst q={q} tasks={tasks} tell={tell} />}
       {showResume && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("resume")}>Go on</button>}
       {showAgain && <button type="button" className={quiet ? undefined : "go"} onClick={() => tell("again")}>Try again</button>}
       {changes && <button type="button" aria-expanded={write === "change"} onClick={() => setWrite(write === "change" ? undefined : "change")}>Change something</button>}

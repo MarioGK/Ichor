@@ -324,6 +324,8 @@ export type CiteChange = {
 /** One cited passage attached to a message: pointer, server-built place snapshot, passage and optional comment. */
 export type Cite = {
   message?: string
+  /** Source message time in epoch milliseconds, when saved by the server. */
+  sourceAt?: number
   quest?: string
   project?: string
   from: "you" | "god" | "quest"
@@ -688,6 +690,10 @@ export type Quest = {
   /** True once the current Leader thread was already asked once to cut a big plan. */
   cutAsked?: boolean
   anyway?: boolean
+  /** Marked "This one first": when it was marked, and numbers of unbegun quests that moved up with it. */
+  first?: { at: number; with: number[] }
+  /** Number of the marked quest that this quest moved up for. */
+  firstFor?: number
   pushed?: number
   /** What was tried before the new plan. */
   replanned?: string
@@ -710,6 +716,8 @@ export type Quest = {
   shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
+  /** Fixed by the first accepted plan, even if all its tasks are later replaced. */
+  reviewOnly?: boolean
   plan?: { summary: string; gets?: string; sigil?: { subject: SubjectId; act: ActId; ground: GroundId }; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   /** What was built, from the judge or from the done tasks. */
   built?: string
@@ -778,7 +786,7 @@ export type Quest = {
 }
 
 export type Suggestion = { title: string; goal: string; quest?: number }
-export type Report = { short: string; text: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string }[] }
+export type Report = { short: string; text: string; ref?: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string; ref?: string }[] }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
 export type Task = {
@@ -818,6 +826,7 @@ export type Task = {
   /** One plain sentence describing the result of this task. */
   result?: string
   summary?: string
+  summaryRef?: string
   /** Things a scout found worth doing. */
   suggests?: Suggestion[]
   why?: string

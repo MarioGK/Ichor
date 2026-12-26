@@ -178,7 +178,7 @@ const names = (s: Seen, text: string) => !!s.unnamed && text.search(s.unnamed) >
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
 
 const citeOf = (c: Cite): Cite => ({
-  ...deep(pick(c, "message", "quest", "project", "from", "by", "part", "task", "agent", "turn", "where", "text", "of", "note")),
+  ...deep(pick(c, "message", "sourceAt", "quest", "project", "from", "by", "part", "task", "agent", "turn", "where", "text", "of", "note")),
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 
