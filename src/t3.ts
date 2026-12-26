@@ -32,6 +32,7 @@ const retired = new Set<string>()
 const MOST = 120_000
 const fits = (text: string) => { if (text.length > MOST) throw new Error(`The message has ${text.length} characters, and an agent takes at most ${MOST}.`) }
 
+export const disabledForProject = /provider instance ["'][^"']+["'] is disabled for project\b/i
 /** Errors that are likely gone a moment later. */
 const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connection (refused|reset|closed)|broken pipe|econn|not running|could not (reach|resolve)|database is locked|temporar|early eof|unable to access|index\.lock/i
 const said = (r: Ran) => `${r.err}\n${r.out}`.trim()
@@ -63,8 +64,9 @@ export const titles = {
 export const THERE = `*ProjectAlreadyExists*|*"project already exists"*`
 
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
-export async function ready(s: Server, p: Project) {
+export async function ready(s: Server, p: Project, register = false) {
   const key = `${s.id} ${p.id}`
+  if (register) known.delete(key)
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9
     [ -d "$d/.git" ] || git clone -q "$URL" "$d" 9>&-
@@ -872,7 +874,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
-      return { err: short(r), retryable: passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
+      return { err: short(r), retryable: !disabledForProject.test(said(r)) && passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
     }
 
     const hasSound = !!x.sound?.attachments.length
@@ -923,6 +925,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             // Confirm the message did NOT arrive before ever falling back to words.
             const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
             if (after) return finish(made(after.thread, after.link))
+            if (disabledForProject.test(why)) break
             if (after === null) {
               const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
               x.sound!.onFallback?.("Could not send sound; sent words instead")

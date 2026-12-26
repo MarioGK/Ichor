@@ -1,0 +1,152 @@
+/** Run the real picker, placement, repository preparation, thread recovery and start against an isolated fleet. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { Project } from "../../src/types.ts"
+
+const home = mkdtempSync("/tmp/ichor-angel-dispatch-")
+process.env.ICHOR_HOME = home
+process.env.ICHOR_TEST = "1"
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+try {
+  await import("../../src/quests.ts")
+  const { agent } = await import("../../src/engine/threads.ts")
+  const { byAgent, crowd } = await import("../../src/servers.ts")
+  const { get, save } = await import("../../src/store.ts")
+  const { limited, spent } = await import("../../src/models.ts")
+  const astra = "codex/gpt-6.3-astra:medium"
+  const proxy = "opencode/cliproxy/example:medium"
+  const third = "codex/other:medium"
+  const p: Project = {
+    id: "isolated", name: "Ichor", url: "https://example.invalid/repo", branch: "main", push: "ask",
+    rule: "any", servers: [], fallback: "auto", allowed: { judge: [proxy, third] },
+    models: { god: astra, leader: astra, party: astra, judge: astra, helper: astra },
+  }
+  const configured = structuredClone(p)
+  save("project", p)
+  const at = Date.now()
+  const first = "a37-bde7bd", second = "a37-d0cd3b", own = "home"
+  const fleet = [first, second, own]
+  for (const id of fleet) {
+    save("server", {
+      id, on: true, ssh: "fake.invalid",
+      load: { at, online: true, cores: 8, load1: id === first ? 2 : 0, freeGb: 16, totalGb: 16, diskGb: 50 },
+      ...(id !== own && { rented: { instance: id, project: p.id, made: at, state: "awake", shop: true,
+        answers: { "codex/gpt-6.3-astra": at, "opencode/cliproxy/example": at, "codex/other": at, "antigravity/gemini-4-neon": at } } }),
+    })
+  }
+  const quest = "review"
+  const start = { title: "[Q14][ANGEL R1] Questions", base: "origin/main", branch: "review-1", message: () => "Review" }
+  const calls: string[] = [], starts: string[] = [], successes: string[] = []
+  const disabled = new Set([first, second])
+  let missing = "", late = "", unresolved = "", recovered = false
+  const ok = (out = "") => ({ ok: true, out, err: "" })
+  byAgent.run = async (s, script, env) => {
+    if (env.INSTANCE) {
+      calls.push(`check ${s.id} ${env.ID} ${env.INSTANCE}`)
+      if (s.id === missing || s.id === unresolved) return ok("unknown")
+      return ok(disabled.has(s.id) || env.INSTANCE === "opencode" ? "disabled" : "enabled")
+    }
+    if (script.includes("git clone")) {
+      calls.push("ready " + s.id)
+      if (s.id === missing && !env.KNOWN) missing = ""
+      return ok()
+    }
+    if (script.includes("thread list")) return ok(JSON.stringify(recovered ? [{ threadId: "existing", title: start.title }] : []))
+    if (script.includes("thread show")) return ok(JSON.stringify({ thread: { link: "fake-link", branch: start.branch } }))
+    if (script.includes("thread start")) {
+      starts.push(`${s.id} ${env.PROVIDER}/${env.MODEL}:${env.OPT_VAL}`)
+      if (late === s.id) return { ok: false, out: "", err: `Provider instance "${env.PROVIDER}" is disabled for project ed11a714-c74e-4323-b89a-6db228fdb295.` }
+      successes.push(s.id)
+      return ok(JSON.stringify({ threadId: "eligible-" + s.id }))
+    }
+    throw Error("Unexpected transport command " + script)
+  }
+  const run = async (project = p, model?: string) => {
+    starts.length = successes.length = calls.length = 0
+    const result = await agent(project, "judge", quest, { ...start, model, effort: "medium" })
+    for (const id of fleet) {
+      assert.equal(crowd(id).agents, 0, "Reservation leaked on " + id)
+      assert.ok(!get("server", id)?.ill?.[p.id])
+    }
+    assert.deepEqual(get("project", p.id), configured)
+    return result
+  }
+  const only = (...servers: string[]): Project => ({ ...p, rule: "only", servers })
+  const waiting = async (why: RegExp, project = p) => {
+    const result = await run(project)
+    assert.ok("wait" in result && result.cause === "room" && !result.owner)
+    assert.match(result.wait, /Angel/)
+    assert.match(result.wait, why)
+    assert.doesNotMatch(result.wait, /limit/i)
+    assert.deepEqual(starts, [])
+    assert.equal(limited.size, 0)
+    console.log(result.wait)
+  }
+
+  // Both reported projects deny the provider even though the machines answered the model probe.
+  await waiting(/disabled.*Enable/, { ...only(first, second), models: { ...p.models, judge: proxy } })
+  for (const id of [first, second]) assert.ok(calls.includes(`check ${id} isolated opencode`))
+  const mapped = await run({ ...only(first, second), models: { ...p.models, judge: "antigravity/gemini-4-neon:medium" } })
+  assert.ok("wait" in mapped && /disabled/.test(mapped.wait))
+  for (const id of [first, second]) assert.ok(calls.includes(`check ${id} isolated opencode`))
+  assert.deepEqual(starts, [])
+  const success = await run()
+  assert.ok("thread" in success && success.server === own && success.thread === "eligible-home" && success.model === astra)
+  assert.deepEqual(starts, [`home ${astra}`])
+  assert.deepEqual(successes, [own])
+  console.log(success.server, success.model, success.thread)
+
+  const server = get("server", own)!
+  save("server", { ...server, load: { ...server.load!, freeGb: 0 } })
+  await waiting(/memory/i)
+  save("server", server)
+  unresolved = first
+  const confirmed = await run()
+  assert.ok("thread" in confirmed && confirmed.server === own)
+  assert.ok(!calls.includes("ready " + first))
+  unresolved = own
+  await waiting(/confirm project access/)
+  assert.deepEqual(calls.filter(c => c.startsWith("check home")), Array(2).fill(`check home isolated codex`))
+  unresolved = ""
+  missing = own
+  const prepared = await run(only(own))
+  assert.ok("thread" in prepared)
+  assert.deepEqual(calls.slice(0, 3), [`check home isolated codex`, "ready home", `check home isolated codex`])
+
+  disabled.delete(first)
+  late = first
+  const retried = await run()
+  assert.ok("thread" in retried && retried.server === own)
+  assert.deepEqual(starts, [`${first} ${astra}`, `home ${astra}`])
+  assert.deepEqual(successes, [own])
+  late = ""
+  recovered = true
+  const existing = await run()
+  assert.ok(!calls.some(c => c.startsWith("check " + first)), "Late refusal must be remembered")
+  assert.ok("thread" in existing && existing.thread === "existing")
+  assert.deepEqual(starts, [])
+  recovered = false
+
+  save("quest", { id: quest, n: 14, project: p.id, title: "Questions", goal: "Review", state: "judging",
+    round: 1, at, small: true, own: { judge: "codex/gpt-6.3-astra:high" } })
+  disabled.add(own)
+  disabled.delete(second)
+  const small = await run(p, proxy)
+  assert.ok("thread" in small && small.server === second && small.model === astra && small.picked === "codex/gpt-6.3-astra:high")
+  assert.deepEqual(starts, [`${second} ${astra}`])
+  assert.equal(limited.size, 0)
+
+  spent(astra, "usage limit")
+  const ask = await run({ ...p, fallback: "ask" })
+  assert.ok("wait" in ask && ask.owner)
+  assert.deepEqual(starts, [])
+  const fallback = await run()
+  assert.ok("thread" in fallback && fallback.model === third)
+  assert.ok(calls.includes(`check ${second} isolated opencode`))
+  assert.deepEqual(starts, [`${second} ${third}`])
+  assert.deepEqual([...limited.keys()], ["codex/gpt-6.3-astra"])
+  console.log("Only a real limit permits fallback. Disabled alternatives are skipped.")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
