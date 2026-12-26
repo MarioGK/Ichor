@@ -17,10 +17,10 @@ import { say } from "../../src/status.ts"
 import type { Message } from "../../src/types.ts"
 import { citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
-import { needsEntries } from "../../src/web/atlas/needs.tsx"
+import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { AtlasSheetView, type SheetData, type WishStatusKind } from "../../src/web/atlas/sheet.tsx"
 import { textWidth } from "../../src/web/atlas/text-width.ts"
-import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
+import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -282,6 +282,19 @@ const noopTell = () => true
     need(needsHtml.includes(`data-place="${e.id}"`), `Needs sheet missing ${e.id}`)
     need(hasText(needsHtml, e.title), `Needs sheet missing title ${e.title}`)
   }
+
+  // Strip at the top of the map says Go live (not Put it live) for a push? quest with a live address
+  const pushAsk = byKey.push_ask!
+  const pushEntries = needsEntries(project, [pushAsk], tasks, NOW)
+  need(pushEntries.length === 1 && pushEntries[0]!.act?.label === "Go live",
+    `Needs strip entry for push? with live address must have label "Go live", got ${JSON.stringify(pushEntries[0]?.act)}`)
+  const stripHtml = renderToStaticMarkup(createElement(NeedsStripView, {
+    entries: pushEntries,
+    onOpen: noop,
+    onAct: noop,
+  }))
+  need(stripHtml.includes(">Go live<"), `NeedsStripView for push? missing "Go live": ${stripHtml}`)
+  need(!stripHtml.includes("Put it live"), `NeedsStripView for push? must not say "Put it live": ${stripHtml}`)
 }
 
 // =========================================================================

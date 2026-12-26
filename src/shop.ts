@@ -29,10 +29,13 @@ export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) *
 /** What has just begun is not in the numbers yet. */
 const NEW_MS = 15_000, NEW_CORES = 1
 /** An own server does one job at a time. A rented one is paid by the hour, so it takes jobs until its cores are busy. */
+/** How many commands wait for a place on each server. `proving.ts` counts them. */
+export const queued = new Map<string, number>()
 const open = (s: Server) => {
   const here = at(s.id)
   if (!s.rented) return !here.length
-  if (s.rented.drain) return false
+  // Commands stand in line there already. Another server, or a new machine, begins at once.
+  if (s.rented.drain || (queued.get(s.id) ?? 0) > 0) return false
   const cores = s.load?.cores ?? 1, young = here.filter(j => Date.now() - j.since < NEW_MS).length
   return here.length - (away.get(s.id) ?? 0) < Math.max(1, cores * 2) && (s.load?.load1 ?? 0) + young * NEW_CORES < cores * BUSY
 }

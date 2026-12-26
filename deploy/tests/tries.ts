@@ -22,7 +22,7 @@ const qOf = (
 ): Pick<Quest, "help" | "leader" | "judge" | "events"> => ({
   help,
   ...more,
-})
+});
 
 // 1. Quest 14 numbers: stuck at 02:32:10.925, repair taken at 02:33:26.268, stuck by clock at 02:33:27.801, no agent since.
 {

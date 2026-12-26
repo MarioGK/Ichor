@@ -1,5 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { rentedCan } from "./rent-models.ts"
+import { answers, rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait } from "./rent-money.ts"
@@ -304,6 +304,8 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (!ask) waiting.delete(p.id)
     return best.s
   }
+  // A rented machine that has just come still asks its models.
+  if (can && !fit.length && model && may.some(s => s.rented && answers(s, model) === undefined)) return { full: "The rented machine still checks whether the model answers there.", cause: "room" }
   if (can && may.length && !fit.length) {
     return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true }
   }
