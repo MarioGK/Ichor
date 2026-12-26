@@ -189,18 +189,42 @@ const badHomeCmds = [
   "FOO=1 HOME=/tmp/x bun test",
   "HOME=$(mktemp -d) bun deploy/tests/search.ts",
   "HOME= bun test",
+  "HOME='' bun test",
+  'HOME="" bun test',
+  "HOME='/tmp/x y' bun test",
+  'HOME="/tmp/x y" bun test',
   "HOME+=/sub bun test",
+  "HOME+='/sub' bun test",
   "export HOME=/tmp/x && bun test",
+  "export HOME='/tmp/x' && bun test",
+  "export 'HOME=/tmp/x' && bun test",
+  "export HOME= && bun test",
+  "env - bun x",
+  "env -u FOO - bun x",
   "env HOME=/tmp/x bun test",
+  "env 'HOME=/tmp/x' bun test",
+  "env HOME= bun test",
   "env -u HOME bun test",
+  "env -uHOME bun test",
   "env --unset=HOME bun test",
   "env --unset HOME bun test",
   "env -u FOO -u HOME bun test",
   "env -i PATH=/bin bun test",
   "env --ignore-environment bun test",
+  "/usr/bin/env - bun x",
   "unset HOME && bun test",
   "unset FOO HOME; bun test",
   "bash -c 'HOME=/tmp/x bun test'",
+  "sh -c 'env - bun x'",
+  'bash -lc "export HOME=/tmp/x && bun test"',
+  "env CI=1 bash -c 'HOME=/tmp/x bun test'",
+  "grep -n 'HOME=' src/a.ts && HOME=/tmp/x bun test",
+  "grep -n 'HOME=' src/a.ts || env - bun x",
+  "grep -n 'HOME=' src/a.ts; unset HOME",
+  "grep -n 'HOME=' src/a.ts | env -uHOME cat",
+  "grep -n 'HOME=' src/a.ts\nHOME=/tmp/x bun test",
+  "ICHOR_HOME=/tmp/x bun test && export HOME=/tmp/y",
+  'echo "$(HOME=/tmp/x bun test)"',
 ]
 for (const cmd of badHomeCmds) {
   need(changesHome(cmd), `changesHome must reject: ${cmd}`)
@@ -215,6 +239,31 @@ const okHomeCmds = [
   "HOME_DIR=/tmp/x bun test",
   'bun test "$HOME/foo"',
   "env CI=1 grep -i foo bar",
+  "grep -n 'HOME=' src/a.ts",
+  'grep -n "HOME=" src/a.ts',
+  "grep -n 'HOME+=' src/a.ts",
+  "grep -n 'unset HOME' src/a.ts",
+  "grep -n 'env - bun x' src/a.ts",
+  "echo 'HOME=/tmp/x bun test'",
+  'bun test -t "rejects HOME=/tmp/x and env - bun x"',
+  "echo '$(HOME=/tmp/x bun test)'",
+  'echo "${HOME}/ichor"',
+  'FOO="$HOME/bar" bun test',
+  "export ICHOR_HOME=/tmp/x && bun test",
+  "unset ICHOR_HOME && bun test",
+  "env -u ICHOR_HOME bun test",
+  "env ICHOR_HOME=/tmp/x bun test",
+  "env CI=1 bun test -i",
+  "env grep -n 'HOME=' src/a.ts",
+  "env CI=1 grep -u foo bar",
+  "env CI=1 cat -",
+  "env bun test -- -u HOME",
+  "grep -n 'HOME=' src/a.ts && bun test",
+  "grep -n 'HOME=' src/a.ts | wc -l",
+  "ICHOR_HOME=/tmp/x bun test; grep -n 'HOME=' src/a.ts",
+  "grep -n 'HOME=' src/a.ts\nbun test",
+  `bash -c "grep -n 'HOME=' src/a.ts"`,
+  `echo "$(grep -n 'HOME=' src/a.ts)"`,
 ]
 for (const cmd of okHomeCmds) {
   need(!changesHome(cmd), `changesHome must allow: ${cmd}`)
@@ -223,6 +272,9 @@ for (const cmd of okHomeCmds) {
 const homeBuilderErr = planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "HOME=/tmp/x bun test", before: true }] }])
 need(homeBuilderErr.length === 1 && /task 1, proof 1/.test(homeBuilderErr[0]!) && /HOME/.test(homeBuilderErr[0]!) && /mise/i.test(homeBuilderErr[0]!),
   `builder HOME= proof must be rejected once with clear reason: ${JSON.stringify(homeBuilderErr)}`)
+const homeEnvDashErr = planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "env - bun x", before: true }] }])
+need(homeEnvDashErr.length === 1 && /task 1, proof 1/.test(homeEnvDashErr[0]!) && /HOME/.test(homeEnvDashErr[0]!),
+  `builder env - proof must be rejected: ${JSON.stringify(homeEnvDashErr)}`)
 const homeTesterErr = planProofProblems([{ n: 2, title: "T", brief: "Test", role: "tester", proof: [{ run: "export HOME=/tmp/x; bun test" }] }])
 need(homeTesterErr.some(l => l.includes("task 2, proof 1") && l.includes("HOME")),
   `tester HOME= proof must be rejected: ${JSON.stringify(homeTesterErr)}`)
@@ -236,6 +288,13 @@ const homeTestsErr = planProofProblems(
 )
 need(homeTestsErr.length === 1 && homeTestsErr[0]!.includes("tests[2]") && homeTestsErr[0]!.includes("HOME"),
   `plan tests[] changing HOME must be rejected: ${JSON.stringify(homeTestsErr)}`)
+const homeEnvDashTestsErr = planProofProblems(
+  [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "grep -n 'HOME=' src/a.ts", before: true }] }],
+  20,
+  ["bun run check", "env - bun x"],
+)
+need(homeEnvDashTestsErr.length === 1 && homeEnvDashTestsErr[0]!.includes("tests[2]") && homeEnvDashTestsErr[0]!.includes("HOME"),
+  `plan tests[] with env - must be rejected while grep proof is allowed: ${JSON.stringify(homeEnvDashTestsErr)}`)
 need(
   planProofProblems(
     [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "ICHOR_HOME=/tmp/x bun test", before: true }] }],
@@ -243,6 +302,14 @@ need(
     ["bun run check", "T3CODE_HOME=/tmp/y bun test"],
   ).length === 0,
   "ICHOR_HOME and T3CODE_HOME must be allowed in plan proof and tests",
+)
+need(
+  planProofProblems(
+    [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "grep -n 'HOME=' src/a.ts", before: true }] }],
+    20,
+    ["bun run check", "grep -n 'HOME=' src/a.ts"],
+  ).length === 0,
+  "grep -n 'HOME=' src/a.ts must be allowed in plan proof and tests",
 )
 
 console.log("All proof-prompts checks passed.")
