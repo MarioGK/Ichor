@@ -8,6 +8,15 @@ Each [new quest](../../src/engine/orders.ts) gets the next [number across every 
 
 Start with the status sentence. It tells you what is happening, what comes next and whether anyone needs to act. The saved state describes the stage. A wait inside a stage, such as a busy server, has its own reason.
 
+At the top of the quest page, the [Quest summary](../../src/web/game/quest/summary.tsx) shows a concise plain-language overview from the [summary builder](../../src/web/game/quest/summary.ts). It updates automatically as the quest, tasks, questions, proof and connection change, without waiting for a reload:
+
+- **Original wish and amendments.** It keeps the original request and adds the latest request update, such as `Request updated · …`, beside the current plan or result. Earlier amendments and full history stay in **Details**.
+- **Completed versus verified.** A finished task or a progress count such as `1 of 1 tasks done` is not proof. The proof line says `1 of 1 verified.` only when every required check is verified. Otherwise it reports `Proof incomplete.`, `New checks needed.`, `Checks pending.`, `A check failed.`, `Pictures available.`, `No checks recorded.`, or `Changes removed.` after a take-back. Open **Proof** for the checks, results and images.
+- **Progress, blocker, remaining work and next step.** The summary names the current stage or task progress, the open blocker, what is left and the next action. A required fix names the problem; awaiting approval says `Plan approval needed.` or `Release approval needed.`; a question, pause, stuck task or delivered follow-up says what is needed. When someone else must act, it says `Waiting for the owner.`; otherwise a wait says work continues when the wait ends.
+- **Disconnected or missing information.** Without a live connection, progress starts with `Last known` and the next step says `Reconnect for the latest update.` Restricted or guest views hide private request, amendment, question and result prose. Missing fields are omitted, and technical, secret or command-output text is never turned into a summary line.
+
+The summary is a short preview, not the evidence. Where your permissions show them, open **Proof** for verification details, **Changes** for the diff and expand **Details** for the plan, tasks, timeline and full reasons. The [summary model check](../../deploy/tests/quest-summary.ts) covers the words produced across states, evidence, recovery, restrictions and disconnection, and the [summary card check](../../deploy/tests/quest-summary-card.ts) covers the visible summary.
+
 The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step and estimated progress. When a timeline is available, [active and delivered quests](../../deploy/tests/game-quest.ts) can show the latest three milestones with elapsed time. Open **Details** for the full timeline. The [Proof meter](../../src/web/game/quest/proof-overview.tsx) separates proven, failed and remaining checks.
 
 | Saved state | What happens next |
