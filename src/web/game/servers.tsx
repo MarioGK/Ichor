@@ -861,7 +861,7 @@ function ForgeCard({
       : s.agent?.only
         ? "Ichor agent"
         : cleanSsh
-          ? `ssh ${cleanSsh}`
+          ? `ssh ${cleanSsh.replace(/^ssh:\/\//, "")}`
           : s.ssh === null
             ? "This machine"
             : undefined
