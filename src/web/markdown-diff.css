@@ -1,0 +1,30 @@
+/* --- Markdown diff fence --- */
+
+.md-diff {
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.md-diff-folded,
+.md-diff-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--seam);
+  border-radius: 10px;
+  background: var(--plate);
+}
+
+.md-diff-toggle {
+  font-size: 13px;
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .md-diff-toggle { min-height: 44px; }
+}

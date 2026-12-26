@@ -26,7 +26,7 @@ import { OwnServerCard } from "./own-server.tsx"
 import { OrdersToday } from "./server-orders.tsx"
 import { testsByServer, testsLabel, type MachineTest } from "./server-work.ts"
 import { angelWords, ArtIcon, hashStr, isSameDay } from "./world.tsx"
-import "./servers.css"
+import serversCss from "./servers.css" with { type: "text" }
 
 export type TodayOrderItem = {
   id: string
@@ -478,6 +478,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
 
   return (
     <div className="sv-page" data-servers="true">
+      <style>{serversCss}</style>
       {/* Short calm head (<= 64px on desktop) */}
       <header className="sv-head">
         <div className="sv-head-left">

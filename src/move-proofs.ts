@@ -7,6 +7,8 @@ import { all, save } from "./store.ts"
 
 const train = 'bun deploy/trial.ts "a change that two of a train both made stays for the other"'
 const question = 'bun deploy/trial.ts "t3.send no-repeat"'
+const oldOwner = "ICHOR_TRIAL_JOBS=4 bun deploy/trial.ts 'owner answers'"
+const ownerFile = "deploy/trials/owner-answers.ts"
 const broad = 'bun deploy/trial.ts "the train: finished quests that wait are joined"'
 const checkout = "git fetch -q origin ichor/q96 && git checkout -q FETCH_HEAD -- deploy/trials/the-train-finished-quests-that-wait-are-joined-tested-looked-at.ts && "
 const routing = "bun deploy/tests/quest-task-routing.ts"
@@ -27,6 +29,8 @@ const plans: Record<string, { n: number; target: string; fixes: CommandFix[] }> 
   ].map(was => ({ was, use: train, files: ["deploy/trials/takeback-shared.ts"],
     why: "Run the shared-change regression against both versions. The earlier filters selected an existing train scenario or a retired name." })) },
   "01a2ace86e29e1225c630e2b": { n: 14, target: question, fixes: [
+    { was: oldOwner, use: "ICHOR_TRIAL_JOBS=4 bun deploy/trial.ts 'owner answers:'", files: [ownerFile],
+      why: "Compare immediate owner notifications on both versions with the new regression. The old filter also selected an unrelated existing scenario. The full group still runs separately." },
     { was: "bun deploy/ask-real.ts --cases 4 --providers", use: question,
       why: "Exercise approval, retry and delivery to the same agent with simulated T3. Real providers are measured separately." },
     ...["bun deploy/notes.ts", "bun deploy/notes.ts --src ."].map(was => ({ was,
@@ -42,7 +46,9 @@ export function correctedProofs(q: Kept & History, tasks: (KeptTask & History)[]
   const parts = tasks.filter(t => t.quest === q.id)
   if (!parts.some(t => t.state === "done" && t.proofs?.some(p => p.what.run === plan.target))) return
   if (q.n === 118 && !parts.some(t => t.n === 16 && t.state === "done" && t.proofs?.some(p => p.what.run === routing))) return
-  const fixes = plan.fixes.filter(f => parts.some(t => withCommands(t, [f]) || t.agentProve?.some(w => w.run === f.was))
+  const fixes = plan.fixes.filter(f => f.was !== oldOwner || parts.some(t => t.state === "done"
+    && t.proofs?.some(p => p.what.run === oldOwner && p.what.files?.includes(ownerFile))))
+    .filter(f => parts.some(t => withCommands(t, [f]) || t.agentProve?.some(w => w.run === f.was))
     || q.proofs?.some(p => p.what.run === f.was))
   if (!fixes.length) return
   const replaced = (p: Proof) => fixes.some(f => f.was === p.what.run)

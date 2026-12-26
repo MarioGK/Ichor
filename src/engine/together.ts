@@ -4,12 +4,12 @@ import { isLeftover } from "../leftovers.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
 import type { Wait } from "../models.ts"
-import { checksAll, collectQuestProofs, lightShop, mergeQuestProofs, OLD_MAIN, proofText, prove, proveKey, startFirst } from "../proving.ts"
+import { checksAll, collectQuestProofs, lightShop, mergeQuestProofs, planProveAll, proofText, prove, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
 import { shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { all, get, save } from "../store.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "../together.ts"
-import type { Project, Proof, Prove, Server } from "../types.ts"
+import type { Project, Proof, Server } from "../types.ts"
 import { ROUNDS, type Kept, type KeptTask, tasksOf, branchOf, fresh, parseFiles } from "./kept.ts"
 import { TEST_MOST, repair } from "./repair.ts"
 import { move, closeWait } from "./record.ts"
@@ -113,47 +113,37 @@ export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
-  const wants: Prove[] = [], bases: (string | undefined)[] = [], first = new Set<number>(), news = new Set<number>(), at = new Map<string, number>()
   const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
-  const covered = merged ? coveredChecks(j.tree, group.flatMap(q => (fresh(q) ?? q).proofs ?? []), j) : undefined
-  const plans = group.map(q => {
+  const quests = group.map(q => {
     const now = fresh(q) ?? q
-    const collected = collectQuestProofs(tasksOf(now), now.proofs, now.scope)
-    const plan = merged ? mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript) : startFirst(collected, j.starts, landing, j.older)
-    const failed = new Set((now.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
-    const where = plan.runWants.map((full, i) => {
-      // That it fails on the old code is shown once. After that only the new version counts.
-      const { before: _b, files: _f, ...now_ } = full
-      const entry = plan.entries[plan.runIndexes[i]!]!
-      const shown = entry.before
-      const proven = shown && !shown.late && shown.code !== null && shown.code !== (full.exit ?? 0)
-      // mergeQuestProofs carries a saved baseline over the fresh run. Keep only genuine failures.
-      if (!proven) delete entry.before
-      const w: Prove = proven ? now_ : full
-      const command = merged && !w.before ? checkKey(w, j) : proveKey(w)
-      const hit = !w.before && covered?.get(command)
-      if (hit) return { id: entry.id, what: full, state: hit.state, now: hit.now }
-      const key = `${command}|${w.before ? `${plan.runBases[i]}|${w.files?.join()}` : ""}|${merged ? "" : w.minutes ?? ""}`
-      let k = at.get(key)
-      if (k === undefined) { k = wants.push(w) - 1; bases.push(plan.runBases[i] === OLD_MAIN ? j.main : plan.runBases[i]); at.set(key, k) }
-      if (failed.has(plan.runIds[i]!)) first.add(k)
-      if (full.before) news.add(k)
-      return k
-    })
-    return { q, plan, where }
+    return { id: q.id, tasks: tasksOf(now), proofs: now.proofs, scope: now.scope }
   })
-  const share = (proofs?: Proof[]) => new Map(plans.map(({ q, plan, where }) => {
-    const results = where.map((k, i): Proof => typeof k !== "number" ? k : proofs?.[k] ?? {
-      id: plan.runIds[i]!, what: plan.runWants[i]!, state: "runs",
+  const { plans, wants, bases, first, news } = planProveAll(quests, {
+    main: j.main, starts: j.starts, older: j.older, landing,
+    merged: merged ? {
+      plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript),
+      key: what => checkKey(what, j),
+      covered: coveredChecks(j.tree, quests.flatMap(q => q.proofs ?? []), j),
+    } : undefined,
+  })
+  const byId = new Map(group.map(q => [q.id, q]))
+  const share = (proofs?: Proof[]) => new Map(plans.map(({ id, plan, where, had }) => {
+    const results = where.map((k, i): Proof => {
+      const entry = { id: plan.runIds[i]!, what: plan.runWants[i]! }
+      if (typeof k !== "number") return { ...entry, state: k.state, now: k.now }
+      return proofs?.[k] ?? { ...entry, state: "runs" }
     })
-    return [q.id, mergeQuestProofs(plan, results, q.proofs)] as const
+    return [id, mergeQuestProofs(plan, results, had)] as const
   }))
   const show = (proofs?: Proof[]) => {
     const all_ = share(proofs)
-    for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
+    for (const { id } of plans) {
+      const q = byId.get(id)!
+      if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(id) } as Kept)
+    }
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news: [...news] }), onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first, ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
