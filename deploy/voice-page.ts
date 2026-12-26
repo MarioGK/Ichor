@@ -191,7 +191,7 @@ class CDP {
     const diag = await this.eval(`(() => ({
       hash: location.hash,
       state: document.querySelector(".dictation")?.getAttribute("data-state"),
-      val: document.querySelector(".say textarea, :is(.gb-inline-form, .gchat-qcard-form) textarea, .gh-tavern-form textarea")?.value,
+      val: document.querySelector(".say textarea, :is(.gb-inline-form, .gchat-qcard-form) textarea, .gn-form textarea")?.value,
       status: document.querySelector(".voice-status")?.textContent,
       live: document.querySelector(".voice-live")?.textContent,
       toggle: document.querySelector(".voice-toggle")?.textContent,
@@ -927,25 +927,25 @@ async function main() {
     })()`)
     await cdp1.waitFor("quest change draft filled", `document.querySelector(":is(.gb-inline-form, .gchat-qcard-form) textarea").value.includes("Ichor")`, 8_000)
 
-    // 6B. Tavern
+    // 6B. History notes (via old Tavern link)
     await cdp1.eval(`location.hash = "w/proj-atlas/tavern"`)
-    await cdp1.waitFor("tavern dictation visible", `!!document.querySelector(".gh-tavern-form .voice-btn")`)
+    await cdp1.waitFor("notes dictation visible", `!!document.querySelector(".gn-form .voice-btn")`)
     setStt("normal", ["hello leaders from tavern"])
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".gh-tavern-form .voice-btn");
+      const btn = document.querySelector(".gn-form .voice-btn");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("tavern recording on", `document.querySelector(".gh-tavern-form .dictation")?.getAttribute("data-state") === "on"`)
+    await cdp1.waitFor("notes recording on", `document.querySelector(".gn-form .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_700)
     await cdp1.eval(`(() => {
-      const btn = document.querySelector(".gh-tavern-form .voice-stop");
+      const btn = document.querySelector(".gn-form .voice-stop");
       const r = btn.getBoundingClientRect();
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 10, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 10, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
     })()`)
-    await cdp1.waitFor("tavern draft filled", `document.querySelector(".gh-tavern-form textarea").value.toLowerCase().includes("hello leaders")`, 8_000)
+    await cdp1.waitFor("notes draft filled", `document.querySelector(".gn-form textarea").value.toLowerCase().includes("hello leaders")`, 8_000)
 
     // =========================================================================
     // TEST 6D (last with a proxy: the server remembers a used-up quota): Used-up quota, Send at once: the recording goes up once and is in the message once
