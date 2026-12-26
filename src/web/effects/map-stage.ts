@@ -65,12 +65,14 @@ export function mapWords(rect: DOMRect, clip: DOMRect, masks: DOMRect[], w: numb
   let best: { x: number; y: number; distance: number } | undefined
   for (const row of rows) {
     if (row < top || row > bottom) continue
+    const dy = Math.abs(row - y)
+    if (best && dy >= best.distance) continue
     const hits = masks.filter(m => row < m.bottom + 4 && row + h > m.top - 4)
     const cols = [x]
     for (const m of hits) cols.push(m.left - w - 5, m.right + 5)
     for (const col of cols) {
       if (col < left || col > right) continue
-      const distance = Math.abs(col - x) + Math.abs(row - y)
+      const distance = Math.abs(col - x) + dy
       if (best && distance >= best.distance) continue
       if (hits.some(m => col < m.right + 4 && col + w > m.left - 4)) continue
       best = { x: col, y: row, distance }

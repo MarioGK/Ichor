@@ -227,14 +227,21 @@ class Stage implements StageView {
     this.right = nextRight
     this.top = nextTop
     this.bottom = nextBottom
-    if (overflowsClip || Math.abs(nextW - curW) > 2 || Math.abs(nextH - curH) > 2) {
+    if (this.mapBox) {
+      // Reuse the backing store through a pinch. draw() clips the spare pixels.
+      if (nextW > curW || nextH > curH) this.size()
+    } else if (overflowsClip || Math.abs(nextW - curW) > 2 || Math.abs(nextH - curH) > 2) {
       this.size()
     }
   }
 
   size() {
-    const w = Math.max(1, this.right - this.left)
-    const h = Math.max(1, this.bottom - this.top)
+    let w = Math.max(1, this.right - this.left)
+    let h = Math.max(1, this.bottom - this.top)
+    if (this.mapBox) {
+      w = Math.max(parseFloat(this.canvas.style.width) || 0, Math.ceil(w / 32) * 32)
+      h = Math.max(parseFloat(this.canvas.style.height) || 0, Math.ceil(h / 32) * 32)
+    }
     this.canvas.style.width = `${w}px`
     this.canvas.style.height = `${h}px`
     this.canvas.width = Math.round(w * this.ratio)
@@ -322,7 +329,8 @@ class Stage implements StageView {
     c.save()
     c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
     c.beginPath()
-    c.rect(this.clip.left - x, this.clip.top - y, this.clip.width, this.clip.height)
+    if (this.mapBox) c.rect(0, 0, this.right - this.left, this.bottom - this.top)
+    else c.rect(this.clip.left - x, this.clip.top - y, this.clip.width, this.clip.height)
     c.clip()
     c.setTransform(k, 0, 0, k, (this.mid[0] - x) * this.ratio, (this.mid[1] - y) * this.ratio)
     if (this.mapBox?.edge) {
@@ -608,13 +616,14 @@ class Stage implements StageView {
   }
 
   private ease() {
-    if (this.frames.length < this.eased + 12) return
+    if (this.frames.length < this.eased + (this.mapBox && this.ratio > 1 ? 6 : 12)) return
     const recent = this.frames.slice(-10)
     const avg = recent.reduce((a, b) => a + b, 0) / recent.length
     if (avg < 22 || (this.ratio <= 1 && this.power <= 0.42)) return
     this.eased = this.frames.length
     if (this.ratio > 1) {
-      this.ratio = Math.max(1, this.ratio * 0.7)
+      // Leave time for the camera before the bloom's first particle burst.
+      this.ratio = this.mapBox ? 1 : Math.max(1, this.ratio * 0.7)
       this.size()
     } else {
       this.power *= 0.65
