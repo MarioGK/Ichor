@@ -10,7 +10,7 @@ await scenario("live page: a small fault stays live and is reported once, slowne
   need(c.mainFile(L.p, "bad.txt") === "broken\n", "A small fault must stay live.")
   const notices = () => c.store.all("message").filter(m => m.project === L.p.id && m.text.includes("The quest board did not show"))
   await c.waitUntil("one notice", () => notices().length === 1)
-  need(!notices()[0]!.note && notices()[0]!.todoOnly, "An observation is private and cannot start a quest.")
+  need(!notices()[0]!.note && notices()[0]!.ownerOnly, "An observation is private and cannot start a quest.")
   const next = c.post(L.p, { title: "The other one", goal: "other.txt is there" })
   await c.waitFor(next.id, x => x.state === "delivered")
   need(notices().length === 1, "An old fault must not be blamed on the next quest.")

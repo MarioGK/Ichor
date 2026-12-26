@@ -8,19 +8,32 @@ import type { Cite, Message, Quest } from "./types.ts"
 
 const neutral = "Something was added"
 const isOwners = (m: Message) =>
-  m.suggest?.kind === "rule" || m.suggest?.kind === "skill" || !!m.todo || !!m.todos || !!m.todoOnly
+  !!m.ownerOnly || m.suggest?.kind === "rule" || m.suggest?.kind === "skill" || !!m.todo || !!m.todos || !!m.todoOnly
 
 /** A missing reply target cannot vouch for the quote saved with the reply. */
 export function ownerOnlyMessage(m: Message): boolean {
   const seen = new Set<string>()
-  for (;;) {
-    if (isOwners(m) || seen.has(m.id)) return true
-    if (!m.re?.message) return false
-    seen.add(m.id)
-    const parent = get("message", m.re.message)
-    if (!parent || parent.wake) return true
-    m = parent
+  const pending = [m]
+  while (pending.length) {
+    const next = pending.pop()!
+    if (seen.has(next.id)) continue
+    const ancestors = new Set<string>()
+    let cur: Message | undefined = next
+    while (cur) {
+      if (ancestors.has(cur.id) || isOwners(cur) || cur.wake) return true
+      if (seen.has(cur.id)) break
+      ancestors.add(cur.id)
+      seen.add(cur.id)
+      for (const id of [cur.about, ...(cur.cites ?? []).map(c => c.message)]) {
+        const target = id && get("message", id)
+        if (target) pending.push(target)
+      }
+      if (!cur.re?.message) break
+      cur = get("message", cur.re.message)
+      if (!cur) return true
+    }
   }
+  return false
 }
 
 type SharedText = Pick<Quest, "title" | "goal" | "wish" | "words" | "notes" | "better" | "events">

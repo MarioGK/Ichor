@@ -109,6 +109,10 @@ export type Project = {
   reading?: string[]
   /** Carried multi-step God turns keyed by lane, kept across thread/model/server failures until finished or given up. */
   turns?: Record<string, RunTurn>
+  /** Durable uninterrupted God wait episode, covering all affected open notes. */
+  godWait?: { key: string; since: number; seq: number; owner: boolean; notes: string[]; notice?: string }
+  /** Monotonic sequence for God wait notice IDs, preserved across recovery. */
+  godWaitSeq?: number
   /** The repository's logo, found by itself or chosen by the owner. */
   logo?: Logo
   /** The whole check of the newest version on the main branch, which runs after it is live. */
@@ -414,8 +418,12 @@ export type Message = {
   todo?: { id: string; why: TodoDueWhy }
   /** Small chat line summarizing changes to the God's to-do list. Never sent to members. */
   todos?: TodoLine[]
-  /** Private owner notices, including to-do updates and release diagnostics. Never shared or sent as push previews. */
+  /** Private to-do updates. Never shared or sent as push previews. */
   todoOnly?: boolean
+  /** True for private owner-only notes, migrated archived-room notes, and their derived replies/notices. Never exposed to members. */
+  ownerOnly?: boolean
+  /** Explicit owner retry generation for a failed open note (undefined/0 for the first try). */
+  retrySeq?: number
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -777,6 +785,8 @@ export type Quest = {
   waitSeq?: number
   /** Currently open wait, persisted so restarts neither lose nor repeat messages. */
   wait?: QuestWait
+  /** Identity of the current stuck or stopped episode, saved with the state itself. */
+  outcomeId?: string
   /** Monotonic notice counter for about() messages, independent of event truncation. */
   noticeSeq?: number
   /** Consecutive step errors persisted across restarts. */
@@ -962,7 +972,7 @@ export type LateVoice = {
   /** The text, when it was there before the message. */
   text?: string
 }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: boolean | LateVoice; words?: string; hearing?: number; hearingParts?: { of: number; parts: Record<number, { text: string; overlapped: boolean }> }; seconds?: number; peaks?: number[] }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: boolean | LateVoice; words?: string; hearing?: number; hearingParts?: { of: number; parts: Record<number, { text: string; overlapped: boolean }> }; seconds?: number; peaks?: number[]; ownerOnly?: boolean }
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {

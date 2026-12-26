@@ -26,5 +26,5 @@ export function reportFailure(p: Project, text: string) {
   // must neither duplicate the notice nor reopen a repair that someone closed.
   const id = `check-${p.id}-${a.commit}-${hash(checkKey(a.run))}`
   const report = `A check failed after release. No repair has started. Ask for a fix if you want one.\nCommit ${a.commit}, expected exit ${a.run.exit ?? 0}\n${hide(text)}`
-  tellChat(id, p.id, report, { todoOnly: true })
+  tellChat(id, p.id, report, { ownerOnly: true })
 }

@@ -235,6 +235,18 @@ listen(c => {
   }
 })
 
+/** True for owner-only media and any derived media whose source (`of`) is owner-only. */
+export function ownerOnlyMedia(m: Media): boolean {
+  const visited = new Set<string>()
+  let cur: Media | undefined = m
+  while (cur && !visited.has(cur.id)) {
+    visited.add(cur.id)
+    if (cur.ownerOnly) return true
+    cur = cur.of ? get("media", cur.of) : undefined
+  }
+  return false
+}
+
 export function replyTitle(id: string, text: string) {
   const q = get("quest", id)
   return q ? withoutCopiedTitles(q.project, canCopyQuest(q) ? text : safeQuestTitle(q)) : "Quest"
@@ -308,7 +320,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
     }
     case "media": {
       const m = doc as Media
-      if (!m.project || !s.gods.has(m.project)) return
+      if (!m.project || !s.gods.has(m.project) || ownerOnlyMedia(m)) return
       const makeMedia = (): Media => ({
         ...pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros", "hearing", "seconds", "peaks"),
         ...(m.voice === true && { voice: true }),

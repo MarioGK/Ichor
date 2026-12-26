@@ -111,7 +111,7 @@ for (const [id, bad] of Object.entries(cases)) {
       const report = reports(id).find(m => m.text.includes(`error: ${cmd} broke`))!
       assert.ok(report.text.includes(first))
       assert.equal(report.text.split(`$ ${cmd}\n`).length, 2)
-      assert.ok(report.todoOnly && !report.note)
+      assert.ok(report.ownerOnly && !report.note)
     }
     console.log(id, calls(id), "reports", reports(id).length)
   }

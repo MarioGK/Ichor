@@ -111,6 +111,7 @@ import {
 import { questGlance, type EtaModel } from "./glance.ts"
 import { QuestionCard } from "./question.tsx"
 import { GoLiveCard } from "./golive.tsx"
+import { FailedNoteRetry } from "./note-retry.tsx"
 import {
   Button,
   FirstMark,
@@ -1388,12 +1389,14 @@ export function MessageOutcome({
   quests,
   guest,
   reading,
+  mine,
 }: {
   m: MessageDoc
   projects: readonly Project[]
   quests: readonly Quest[]
   guest: boolean
   reading?: boolean
+  mine?: boolean
 }) {
   if (m.state === "failed") {
     return (
@@ -1402,6 +1405,7 @@ export function MessageOutcome({
           <Glyph name="close" size={11} />
           <span>Not answered</span>
         </span>
+        <FailedNoteRetry m={m} projects={projects} guest={guest} reading={reading} mine={mine} />
       </span>
     )
   }
@@ -1773,14 +1777,14 @@ export const Message = memo(function Message({
         <p className="gchat-msg-meta">
           <time className="gchat-msg-time">{clock(m.at)}</time>
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} />
         </p>
       )}
 
       {!mine && !god && (m.note || m.became || m.state === "failed") && (
         <p className="gchat-msg-meta">
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} />
         </p>
       )}
 

@@ -49,7 +49,7 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       if (r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
       if (r?.soft.length && all_.length) {
-        tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { todoOnly: true })
+        tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { ownerOnly: true })
       }
     })().finally(() => liveTries.delete(key)))
   }

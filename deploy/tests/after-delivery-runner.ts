@@ -85,6 +85,6 @@ assert.equal(current().after?.quest, undefined)
 const notices = all("message").filter(m => m.project === p.id && m.text.includes("phone failed on first invocation"))
 assert.equal(notices.length, 1)
 const notice = notices[0]!
-assert.ok(!notice.note && notice.todoOnly && notice.from === "god")
+assert.ok(!notice.note && notice.ownerOnly && notice.from === "god")
 for (const evidence of [commit, "$ bun run phone", "phone failed on first invocation"]) assert.ok(notice.text.includes(evidence), notice.text)
 console.log(calls, "one private failure report, zero new quests")

@@ -79,7 +79,7 @@ function behindStoppedNums(q: Pick<Quest, "state"> & Partial<Pick<Quest, "anyway
   return [...new Set(q.behindStopped)].filter(n => Number.isFinite(n) && behindSet.has(n)).sort((a, b) => a - b)
 }
 
-function questNeedKind(
+export function questNeedKind(
   q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "anyway" | "behind" | "behindStopped" | "questions" | "help">>,
   now = Date.now(),
 ): QuestNeedKind | undefined {
@@ -159,7 +159,7 @@ function ownerCycle(q: Quest): string {
   return cycle
 }
 
-function ownerWaitKind(q: Quest): string {
+export function ownerWaitKind(q: Quest): string {
   const stopped = behindStoppedNums(q)
   if (stopped.length) return `behind-stopped/${stopped.join(",")}`
   const w = oneLine(q.why || q.events?.findLast(e => e.what === "waits")?.why || "").toLowerCase()
@@ -386,6 +386,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
 
     for (const m of x.messages) {
       if (isArchivedPlace(m.project)) continue
+      if (x.member && m.ownerOnly) continue
 
       // Unread failed person note
       if (isPerson(m) && m.note === "open" && m.state === "failed") {
