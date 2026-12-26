@@ -235,8 +235,8 @@ if (cmd === "auth" && sub === "session" && args[2] === "revoke") {
 }
 
 if (cmd === "mcp" && sub === "url") {
-  const srv = process.env.ICHOR_TRIAL_SERVER ? \`?server=\${encodeURIComponent(process.env.ICHOR_TRIAL_SERVER)}\` : ""
-  const mcpUrl = readFileSync(urlFile, "utf8").trim().replace(/\\/turn$/, \`/mcp\${srv}\`)
+  const srv = process.env.ICHOR_TRIAL_SERVER ? \`/\${Buffer.from(process.env.ICHOR_TRIAL_SERVER).toString("base64url")}\` : ""
+  const mcpUrl = readFileSync(urlFile, "utf8").trim().replace(/\\/turn$/, \`\${srv}/mcp\`)
   console.error("Hint: authenticate with a scoped mcp-client bearer token.")
   console.log(JSON.stringify({ url: mcpUrl }))
   process.exit(0)

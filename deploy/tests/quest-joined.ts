@@ -534,16 +534,20 @@ try {
       await ctx.setViewport(w, 844, true, theme)
       await ctx.evalPage(`location.hash = "#w/lantern/quest/q-working"`)
       await ctx.waitFor(`document.querySelector(".gq-page .qp-tabs")`, `phone ${w}px ${theme} quest`)
-      await Bun.sleep(100)
-      const phoneAudit = await ctx.evalPage<{ overflow: boolean; smallTabs: number; hasT3: boolean }>(`(() => {
+      await ctx.waitFor(styledCount, `phone ${w}px ${theme} change counts loaded`)
+      const phoneAudit = await ctx.evalPage<{ overflow: boolean; smallTabs: number; clippedTab: boolean; hasT3: boolean }>(`(() => {
         const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
           || (document.querySelector(".gq-scroll")?.scrollWidth ?? 0) > (document.querySelector(".gq-scroll")?.clientWidth ?? 0) + 1;
         const smallTabs = [...document.querySelectorAll('.qp-tabs [role=tab]')].filter(el => el.getBoundingClientRect().height < 43.5).length;
+        const labels = [...document.querySelectorAll(".qp-tabs [role=tab] > span:first-child")];
+        const change = document.querySelector(".qp-tabs .chg-count");
+        const clippedTab = !change || labels.some(label => label.clientWidth + 1 < label.scrollWidth);
         const hasT3 = /T3 Code|t3\\.codes/i.test(document.body.innerText);
-        return { overflow, smallTabs, hasT3 };
+        return { overflow, smallTabs, clippedTab, hasT3 };
       })()`)
       need(!phoneAudit.overflow, `Phone ${w}px ${theme} Quest tab has horizontal overflow`)
       need(phoneAudit.smallTabs === 0, `Phone ${w}px ${theme} has ${phoneAudit.smallTabs} tabs < 44px`)
+      need(!phoneAudit.clippedTab, `Phone ${w}px ${theme} truncates a quest tab label after the counts load`)
       need(!phoneAudit.hasT3, `Phone ${w}px ${theme} leaked T3 Code text`)
       if (shotsDir && w === 390 && theme === "light") {
         await ctx.shot(join(shotsDir, "q15-quest-phone-light.png"))

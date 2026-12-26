@@ -6,6 +6,8 @@
 
 Open the workspace’s **Models** settings. The God handles conversation, a Leader plans, the party executes tasks, helpers assist with checks and an Angel reviews. Start with a preset or pick individual role models. The [preset definitions](../../src/model-sets.ts) contain the current provider routes and thinking levels. A provider route matters even when two accounts offer the same model name.
 
+The Angel is fixed to **DeepSeek V4.1 Flash** through OpenCode Go and CLI Proxy on beta. If access or capacity is unavailable, reviews wait. Presets, saved alternatives and old quest overrides cannot select another reviewer. [Startup](../../src/angel-model.ts) updates existing active workspaces. Verify [dispatch](../../deploy/tests/flash-angel-dispatch.ts) and [review recovery](../../deploy/trials/flash-angel-recovery.ts).
+
 Search across providers or use favorites. Select a supported thinking level when available. On a phone, check the saved selection after the picker closes. A visible unavailable model may need setup. See [picker behavior](../model-picker.md).
 
 The owner can use **Teach models** globally or per workspace to express which work should use which models, try the rules and control allowed choices. The workspace selection, allowed alternatives, quest-specific choices and actual provider availability all matter. Check the model recorded on the task when diagnosing an unexpected choice.

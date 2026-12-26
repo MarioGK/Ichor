@@ -53,7 +53,7 @@ exec "${realCurl}" "$@"
 `)
 chmodSync(`${binDir}/curl`, 0o755)
 
-// Fake ssh routes host "alpha" -> T3CODE_HOME=${root}/t3-alpha and "bravo" -> T3CODE_HOME=${root}/t3-bravo,
+// Fake ssh routes host "alpha" -> T3CODE_HOME=${root}/t3-alpha and "beta" -> T3CODE_HOME=${root}/t3-beta,
 // and logs which hosts were contacted (to prove sleeping/offline/disabled servers are never queried).
 const sshLog = `${root}/ssh-hosts.log`
 writeFileSync(`${binDir}/ssh`, `#!/usr/bin/env bash
@@ -62,10 +62,14 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 host="$1"
-[ "$host" != "beta-gods" ] || host=alpha
 shift
 cmd="$1"
 printf '%s\\n' "$host" >> "${sshLog}"
+# Route the isolated worker and God fixtures to the two fake catalogs.
+case "$host" in
+  bravo) host=beta ;;
+  beta-gods) host=alpha ;;
+esac
 export T3CODE_HOME="${root}/t3-$host"
 # Keep the fake host's curl wrapper on PATH even where /etc/profile resets it.
 export ICHOR_RT="${process.execPath}"
@@ -75,7 +79,7 @@ chmodSync(`${binDir}/ssh`, 0o755)
 
 writeFileSync(`${root}/.gitconfig`, "[user]\n\tname = Catalog Test\n\temail = test@localhost\n[init]\n\tdefaultBranch = main\n")
 
-// --- Two made-up MCP servers: alpha (JSON) and bravo (SSE), with different models, unsigned provider, omittedModels, and limits ---
+// --- Two made-up MCP servers: alpha (JSON) and beta (SSE), with different models, unsigned provider, omittedModels, and limits ---
 
 const futureReset = Date.now() + 3 * 3600_000
 const futureResetIso = new Date(futureReset).toISOString()
@@ -145,7 +149,7 @@ const gammaState: FakeServerState = {
   dropConfigureOption: false,
 }
 
-function capabilitiesFor(who: "alpha" | "bravo" | "gamma", search?: string) {
+function capabilitiesFor(who: "alpha" | "beta" | "gamma", search?: string) {
   const q = (search ?? "").toLowerCase()
   if (who === "gamma") {
     return { providers: [] }
@@ -188,7 +192,7 @@ function capabilitiesFor(who: "alpha" | "bravo" | "gamma", search?: string) {
       ],
     }
   }
-  // bravo has codex (with gpt-6.3-astra + omitted search model gpt-6-luna), claudeAgent, opencode (different DeepSeek inventory, no Go limit), and disabled openrouter; no antigravity
+  // beta has codex (with gpt-6.3-astra + omitted search model gpt-6-luna), claudeAgent, opencode (different DeepSeek inventory, no Go limit), and disabled openrouter; no antigravity
   const codexAll = [
     { id: "gpt-6.3-astra", favorite: true, options: [{ id: "reasoningEffort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }, { id: "serviceTier", values: ["default", "priority"], default: "default" }] },
     { id: "gpt-6-luna", options: [{ id: "reasoningEffort", values: ["low", "medium", "high"], default: "medium" }] },
@@ -277,8 +281,8 @@ const controlServer = Bun.serve({
   idleTimeout: 60,
   async fetch(r) {
     const url = new URL(r.url)
-    const who = url.pathname.startsWith("/alpha") ? "alpha" : url.pathname.startsWith("/bravo") ? "bravo" : "gamma"
-    const st = who === "alpha" ? alphaState : who === "bravo" ? betaState : gammaState
+    const who = url.pathname.startsWith("/alpha") ? "alpha" : url.pathname.startsWith("/beta") ? "beta" : "gamma"
+    const st = who === "alpha" ? alphaState : who === "beta" ? betaState : gammaState
 
     if (url.pathname.endsWith("/session/issue")) {
       const body = await r.json() as { subject?: string; args: string[] }
@@ -403,8 +407,8 @@ const controlServer = Bun.serve({
   },
 })
 
-// Install fake t3 binaries for alpha, bravo, and gamma.
-function installFakeT3(who: "alpha" | "bravo" | "gamma") {
+// Install fake t3 binaries for alpha, beta, and gamma.
+function installFakeT3(who: "alpha" | "beta" | "gamma") {
   const t3Home = `${root}/t3-${who}`
   const vDir = `${t3Home}/runtime/versions/test`
   mkdirSync(`${t3Home}/userdata`, { recursive: true })
@@ -514,7 +518,7 @@ console.error("unknown cmd: " + args.join(" ")); process.exit(1)
   chmodSync(`${vDir}/t3`, 0o755)
 }
 installFakeT3("alpha")
-installFakeT3("bravo")
+installFakeT3("beta")
 installFakeT3("gamma")
 
 // Import Ichor modules after environment is prepared.
@@ -531,7 +535,7 @@ console.warn = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); orig
 console.error = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); origErr(...a) }
 
 async function catalogProof() {
-  store.remove("server", "bravo")
+  store.remove("server", "beta")
   store.save("server", { id: "unmeasured", ssh: "unmeasured", on: true })
   let goodAt = 0, models = "", providers = ""
   async function trial(name: string, ok: boolean, expectedInit = 1, expectedNotify = 1, expectedBase = 1) {
@@ -620,11 +624,11 @@ try {
   need(modelListMod.plainWhy(["Provider instance is disabled."], "provider") === "Turned off on this server", "Disabled plain why")
   need(modelListMod.plainWhy(["Not signed in to T3 Code"], "provider") === "Not signed in", "Not signed in plain why")
 
-  // 2. Register servers: alpha (online), bravo (online), asleep rented, offline, and turned-off.
+  // 2. Register servers: alpha (online), beta (online), asleep rented, offline, and turned-off.
   store.save("settings", { id: "main", rent: { on: false, most: 0, day_usd: 0, month_usd: 0, cpu: 4, memory_gb: 8, disk_gb: 50, idle_min: 15, delete_days: 7 } })
   const onlineLoad = { at: Date.now(), online: true, cores: 8, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 }
   store.save("server", { id: "alpha", ssh: "alpha", on: true, load: onlineLoad })
-  store.save("server", { id: "bravo", ssh: "bravo", on: true, load: onlineLoad })
+  store.save("server", { id: "beta", ssh: "beta", on: true, load: onlineLoad })
   store.save("server", { id: "nap", ssh: "nap", on: true, rented: { instance: "i-nap", state: "asleep", made: Date.now() } })
   store.save("server", { id: "away", ssh: "away", on: true, load: { ...onlineLoad, online: false } })
   store.save("server", { id: "off", ssh: "off", on: false, load: onlineLoad })
@@ -635,7 +639,7 @@ try {
     process.exit(0)
   }
 
-  // 3. Refresh from alpha (JSON) and bravo (SSE). Concurrent calls coalesce to one refresh, and searches run side by side.
+  // 3. Refresh from alpha (JSON) and beta (SSE). Concurrent calls coalesce to one refresh, and searches run side by side.
   alphaState.searchDelayMs = 200
   const [list1, list2] = await Promise.all([catalog.refreshModels(), catalog.refreshModels()])
   alphaState.searchDelayMs = 0
@@ -644,7 +648,7 @@ try {
 
   // Sleeping rented, offline, and turned-off servers were never contacted.
   const contacted = readFileSync(sshLog, "utf8").trim().split("\n")
-  need(contacted.includes("alpha") && contacted.includes("bravo"), `Expected alpha & bravo contacted, got ${contacted}`)
+  need(contacted.includes("alpha") && contacted.includes("beta"), `Expected alpha & beta contacted, got ${contacted}`)
   need(!contacted.includes("nap") && !contacted.includes("away") && !contacted.includes("off"), `Should not query sleeping/offline/off servers: ${contacted}`)
 
   // Every issued session was revoked!
@@ -654,11 +658,11 @@ try {
   // Omitted models triggered searches and updated remaining `more` accurately!
   need(alphaState.searches.length > 0 && betaState.searches.length > 0, "Expected search follow-ups when omittedModels > 0")
   const alphaSrv = list1.servers.find(s => s.id === "alpha")!
-  const betaSrv = list1.servers.find(s => s.id === "bravo")!
+  const betaSrv = list1.servers.find(s => s.id === "beta")!
   need(alphaSrv.ok && alphaSrv.more === 1, `Expected alpha ok with 1 still omitted (2+4 total - 5 found), got ${JSON.stringify(alphaSrv)}`)
-  need(betaSrv.ok && betaSrv.more === 0, `Expected bravo ok with 0 still omitted (1+1 total - 2 found), got ${JSON.stringify(betaSrv)}`)
+  need(betaSrv.ok && betaSrv.more === 0, `Expected beta ok with 0 still omitted (1+1 total - 2 found), got ${JSON.stringify(betaSrv)}`)
   need(alphaSrv.goodAt === alphaSrv.at && alphaSrv.goodAt > 0, `Expected alpha goodAt === at, got ${JSON.stringify(alphaSrv)}`)
-  need(betaSrv.goodAt === betaSrv.at && betaSrv.goodAt > 0, `Expected bravo goodAt === at, got ${JSON.stringify(betaSrv)}`)
+  need(betaSrv.goodAt === betaSrv.at && betaSrv.goodAt > 0, `Expected beta goodAt === at, got ${JSON.stringify(betaSrv)}`)
 
   // Invalid model id filtered out.
   need(!list1.models.some(m => m.key.includes("bad model")), "Invalid model id with spaces must be filtered out.")
@@ -677,8 +681,8 @@ try {
   const astra = list1.models.find(m => m.key === "codex/gpt-6.3-astra")!
   need(astra && astra.name === "GPT-6.3 Astra" && astra.maker === "OpenAI" && astra.star === true, `Bad astra: ${JSON.stringify(astra)}`)
   const astraAlpha = astra.servers.find(s => s.id === "alpha")
-  const astraBeta = astra.servers.find(s => s.id === "bravo")
-  need(astraBeta?.can === true && astraBeta.listed === true && astraBeta.until === futureReset, `Expected bravo codex listed & limited until ${futureReset}, got ${JSON.stringify(astraBeta)}`)
+  const astraBeta = astra.servers.find(s => s.id === "beta")
+  need(astraBeta?.can === true && astraBeta.listed === true && astraBeta.until === futureReset, `Expected beta codex listed & limited until ${futureReset}, got ${JSON.stringify(astraBeta)}`)
   need(astraAlpha?.can === false && astraAlpha.listed === false && astraAlpha.why === "Not signed in", `Expected alpha codex synthetic row Not signed in, got ${JSON.stringify(astraAlpha)}`)
 
   // Cursor disabled actually returned `auto` on alpha -> listed: true, can: false.
@@ -699,25 +703,25 @@ try {
   need(dsChatOpen.levels.join(",") === "low,high" && dsChatOpen.level === undefined, `Bad search-only DeepSeek levels: ${JSON.stringify(dsChatOpen)}`)
   need(dsChatOpen.servers.map(s => s.id).join(",") === "alpha", `Search-only opencode/deepseek/deepseek-chat must only be on alpha: ${JSON.stringify(dsChatOpen.servers)}`)
   need(dsChatOpen.servers[0]?.can === true && dsChatOpen.servers[0].listed === true && dsChatOpen.servers[0].until === undefined, `Bad alpha opencode/deepseek/deepseek-chat server row: ${JSON.stringify(dsChatOpen.servers)}`)
-  need(dsR1Beta.servers.map(s => s.id).join(",") === "bravo", `opencode/deepseek/deepseek-r1 must only be on bravo: ${JSON.stringify(dsR1Beta.servers)}`)
-  need(dsR1Beta.servers[0]?.can === true && dsR1Beta.servers[0].listed === true && dsR1Beta.servers[0].until === undefined, `Bad bravo opencode/deepseek/deepseek-r1 server row: ${JSON.stringify(dsR1Beta.servers)}`)
-  need(dsChatRouter.servers.map(s => s.id).join(",") === "alpha,bravo", `openrouter/deepseek/deepseek-chat must list alpha and synthetic bravo: ${JSON.stringify(dsChatRouter.servers)}`)
+  need(dsR1Beta.servers.map(s => s.id).join(",") === "beta", `opencode/deepseek/deepseek-r1 must only be on beta: ${JSON.stringify(dsR1Beta.servers)}`)
+  need(dsR1Beta.servers[0]?.can === true && dsR1Beta.servers[0].listed === true && dsR1Beta.servers[0].until === undefined, `Bad beta opencode/deepseek/deepseek-r1 server row: ${JSON.stringify(dsR1Beta.servers)}`)
+  need(dsChatRouter.servers.map(s => s.id).join(",") === "alpha,beta", `openrouter/deepseek/deepseek-chat must list alpha and synthetic beta: ${JSON.stringify(dsChatRouter.servers)}`)
   need(dsChatRouter.servers.find(s => s.id === "alpha")?.can === true && dsChatRouter.servers.find(s => s.id === "alpha")?.listed === true, `Alpha openrouter row must be real listed: ${JSON.stringify(dsChatRouter.servers)}`)
-  const dsChatRouterBeta = dsChatRouter.servers.find(s => s.id === "bravo")
+  const dsChatRouterBeta = dsChatRouter.servers.find(s => s.id === "beta")
   need(dsChatRouterBeta?.can === false && dsChatRouterBeta.listed === false && dsChatRouterBeta.why === "Turned off on this server", `Beta openrouter row must be synthetic disabled: ${JSON.stringify(dsChatRouterBeta)}`)
   need(dsFlashRouter.servers.find(s => s.id === "alpha")?.can === true && dsFlashRouter.servers.find(s => s.id === "alpha")?.listed === true && dsFlashRouter.servers.find(s => s.id === "alpha")?.until === undefined, `Same nested ID under openrouter must not inherit opencode Go limit: ${JSON.stringify(dsFlashRouter.servers)}`)
-  const dsFlashRouterBeta = dsFlashRouter.servers.find(s => s.id === "bravo")
+  const dsFlashRouterBeta = dsFlashRouter.servers.find(s => s.id === "beta")
   need(dsFlashRouterBeta?.can === false && dsFlashRouterBeta.listed === false && dsFlashRouterBeta.why === "Turned off on this server", `Beta openrouter Flash row must be synthetic disabled: ${JSON.stringify(dsFlashRouterBeta)}`)
 
   // Limits matching (active then expired via clock):
-  // - opencode `go_rolling` (100%) limits `opencode/opencode-go/*` on alpha ONLY, leaving bravo, non-Go DeepSeek, openrouter, and zai-coding-plan usable.
+  // - opencode `go_rolling` (100%) limits `opencode/opencode-go/*` on alpha ONLY, leaving beta, non-Go DeepSeek, openrouter, and zai-coding-plan usable.
   const dsFlash = dsFlashOpen
-  need(dsFlash.servers.map(s => s.id).join(",") === "alpha,bravo", `Expected opencode Flash on alpha and bravo: ${JSON.stringify(dsFlash.servers)}`)
+  need(dsFlash.servers.map(s => s.id).join(",") === "alpha,beta", `Expected opencode Flash on alpha and beta: ${JSON.stringify(dsFlash.servers)}`)
   need(dsFlash.levels.join(",") === "low,high,max", `Expected cross-server union levels on model: ${JSON.stringify(dsFlash)}`)
   const dsFlashAlpha = dsFlash.servers.find(s => s.id === "alpha")
-  const dsFlashBeta = dsFlash.servers.find(s => s.id === "bravo")
+  const dsFlashBeta = dsFlash.servers.find(s => s.id === "beta")
   need(dsFlashAlpha?.listed === true && dsFlashAlpha.until === futureReset && dsFlashAlpha.levels?.join(",") === "low,high,max" && dsFlashAlpha.level === "high", `opencode-go model on alpha should keep its own levels and limit: ${JSON.stringify(dsFlashAlpha)}`)
-  need(dsFlashBeta?.can === true && dsFlashBeta.listed === true && dsFlashBeta.until === undefined && dsFlashBeta.levels?.join(",") === "low" && dsFlashBeta.level === "low", `opencode-go model on bravo must keep server-specific low-only levels: ${JSON.stringify(dsFlashBeta)}`)
+  need(dsFlashBeta?.can === true && dsFlashBeta.listed === true && dsFlashBeta.until === undefined && dsFlashBeta.levels?.join(",") === "low" && dsFlashBeta.level === "low", `opencode-go model on beta must keep server-specific low-only levels: ${JSON.stringify(dsFlashBeta)}`)
   need(dsChatRouterBeta?.levels === undefined && dsChatRouterBeta?.level === undefined, `Synthetic disabled-provider row must not carry levels: ${JSON.stringify(dsChatRouterBeta)}`)
   const orchNeon = list1.models.find(m => m.key === "antigravity/gemini-pro-orchestrator-neon")!
   need(Array.isArray(orchNeon.servers[0]?.levels) && orchNeon.servers[0].levels.length === 0 && orchNeon.servers[0].level === undefined, `Listed model with no levels must report empty server levels: ${JSON.stringify(orchNeon.servers[0])}`)
@@ -726,8 +730,8 @@ try {
   const afterExpiry = catalog.modelList(futureReset + 1_000)
   const dsFlashAfter = afterExpiry.models.find(m => m.key === "opencode/opencode-go/deepseek-v4.1-flash")!
   need(dsFlashAfter.servers.find(s => s.id === "alpha")?.can === true && dsFlashAfter.servers.find(s => s.id === "alpha")?.listed === true && dsFlashAfter.servers.find(s => s.id === "alpha")?.until === undefined, `Expired OpenCode Go limit must clear on alpha: ${JSON.stringify(dsFlashAfter)}`)
-  need(dsFlashAfter.servers.find(s => s.id === "bravo")?.until === undefined, `Beta must remain usable after alpha limit expires: ${JSON.stringify(dsFlashAfter)}`)
-  need(afterExpiry.models.find(m => m.key === "codex/gpt-6.3-astra")?.servers.find(s => s.id === "bravo")?.until === undefined, "Expired codex limit must clear after reset.")
+  need(dsFlashAfter.servers.find(s => s.id === "beta")?.until === undefined, `Beta must remain usable after alpha limit expires: ${JSON.stringify(dsFlashAfter)}`)
+  need(afterExpiry.models.find(m => m.key === "codex/gpt-6.3-astra")?.servers.find(s => s.id === "beta")?.until === undefined, "Expired codex limit must clear after reset.")
   // - antigravity `3p-weekly` (100%) limits `antigravity/claude-opus-5-5` ONLY, NOT `antigravity/gemini-4-neon`!
   const neon = list1.models.find(m => m.key === "antigravity/gemini-4-neon")!
   need(opusAnti.servers.find(s => s.id === "alpha")?.until === futureReset, `antigravity 3p model should be limited: ${JSON.stringify(opusAnti)}`)
@@ -737,33 +741,33 @@ try {
   need(catalog.optionFor("alpha", "claudeAgent/claude-opus-5-6:high").id === "effort", "claudeAgent option id")
   need(catalog.optionFor("alpha", "antigravity/gemini-4-neon:high").id === "thought_level", "antigravity option id")
   need(catalog.optionFor("alpha", "opencode/zai-coding-plan/glm-5.4:high").id === "variant", "opencode option id")
-  need(catalog.optionFor("bravo", "codex/gpt-6.3-astra:high").id === "reasoningEffort", "codex option id")
+  need(catalog.optionFor("beta", "codex/gpt-6.3-astra:high").id === "reasoningEffort", "codex option id")
   // Unknown typed model falls back by provider and leaves levels undefined.
-  const unknownCodex = catalog.optionFor("bravo", "codex/gpt-legacy-0:high")
+  const unknownCodex = catalog.optionFor("beta", "codex/gpt-legacy-0:high")
   need(unknownCodex.id === "reasoningEffort" && unknownCodex.levels === undefined, `Unknown codex optionFor: ${JSON.stringify(unknownCodex)}`)
   const unknownOther = catalog.optionFor("alpha", "customProvider/foo:medium")
   need(unknownOther.id === "effort" && unknownOther.levels === undefined, `Unknown provider optionFor: ${JSON.stringify(unknownOther)}`)
 
-  need(catalog.canRun("bravo", "codex/gpt-6.3-astra") === true, "bravo can run codex/gpt-6.3-astra")
+  need(catalog.canRun("beta", "codex/gpt-6.3-astra") === true, "beta can run codex/gpt-6.3-astra")
   need(catalog.canRun("alpha", "codex/gpt-6.3-astra") === false, "alpha cannot run codex (not signed in)")
-  need(catalog.canRun("bravo", "claudeAgent/claude-opus-5-5") === false, "bravo claudeAgent complete (more=0) lacks model that alpha lists")
+  need(catalog.canRun("beta", "claudeAgent/claude-opus-5-5") === false, "beta claudeAgent complete (more=0) lacks model that alpha lists")
   need(catalog.canRun("alpha", "claudeAgent/haiku") === true, "unlisted model of known provider can run where provider can run")
-  need(catalog.canRun("bravo", "claudeAgent/haiku") === true, "unlisted model of known provider can run on every server where provider can run")
+  need(catalog.canRun("beta", "claudeAgent/haiku") === true, "unlisted model of known provider can run on every server where provider can run")
   need(catalog.canRun("alpha", "codex/gpt-old-typed") === false, "unlisted model is ruled out where its provider cannot run")
-  need(catalog.canRun("bravo", "codex/gpt-old-typed") === true, "unlisted model of codex can run on bravo where codex can run")
-  need(catalog.canRun("bravo", "antigravity/gemini-old-typed") === false, "unlisted model is ruled out on server lacking provider known elsewhere")
+  need(catalog.canRun("beta", "codex/gpt-old-typed") === true, "unlisted model of codex can run on beta where codex can run")
+  need(catalog.canRun("beta", "antigravity/gemini-old-typed") === false, "unlisted model is ruled out on server lacking provider known elsewhere")
   need(catalog.canRun("alpha", "opencode/some-omitted-model") === true, "alpha opencode incomplete (more=1) -> unknown is true")
-  need(catalog.canRun("bravo", "antigravity/gemini-4-neon") === false, "bravo lacks antigravity while alpha knows it")
+  need(catalog.canRun("beta", "antigravity/gemini-4-neon") === false, "beta lacks antigravity while alpha knows it")
   need(catalog.canRun("away", "codex/gpt-6.3-astra") === true, "unqueried server -> unknown is true")
   need(catalog.canRun("alpha", "customProvider/old-model:high") === true, "unknown typed provider -> unknown is true")
   need(catalog.optionFor("alpha", "opencode/deepseek/deepseek-chat:high").id === "variant", "opencode nested DeepSeek option id")
   need(catalog.optionFor("alpha", "openrouter/deepseek/deepseek-chat:high").id === "effort", "openrouter nested DeepSeek option id")
   need(catalog.canRun("alpha", "opencode/deepseek/deepseek-chat") === true, "alpha lists opencode/deepseek/deepseek-chat")
-  need(catalog.canRun("bravo", "opencode/deepseek/deepseek-chat") === false, "bravo complete opencode (more=0) lacks alpha's deepseek-chat")
-  need(catalog.canRun("bravo", "opencode/deepseek/deepseek-r1") === true, "bravo lists opencode/deepseek/deepseek-r1")
+  need(catalog.canRun("beta", "opencode/deepseek/deepseek-chat") === false, "beta complete opencode (more=0) lacks alpha's deepseek-chat")
+  need(catalog.canRun("beta", "opencode/deepseek/deepseek-r1") === true, "beta lists opencode/deepseek/deepseek-r1")
   need(catalog.canRun("alpha", "opencode/deepseek/deepseek-r1") === true, "alpha incomplete opencode (more=1) allows deepseek-r1")
   need(catalog.canRun("alpha", "openrouter/deepseek/deepseek-chat") === true, "alpha lists openrouter/deepseek/deepseek-chat")
-  need(catalog.canRun("bravo", "openrouter/deepseek/deepseek-chat") === false, "bravo disabled openrouter cannot run")
+  need(catalog.canRun("beta", "openrouter/deepseek/deepseek-chat") === false, "beta disabled openrouter cannot run")
 
   // 5. Failed read keeps the cached list, preserves goodAt across failures, persists failed status on disk (even when previous snapshot existed),
   //    revokes session on MCP error, and keeps limits failures non-fatal.
@@ -775,7 +779,7 @@ try {
   const afterFail = await catalog.refreshModels()
   need(alphaState.sessions.size === 0 && alphaState.revoked.length === revokedBeforeFail + 1, "Alpha session must be revoked even when MCP fails!")
   const alphaAfter = afterFail.servers.find(s => s.id === "alpha")!
-  const betaAfter = afterFail.servers.find(s => s.id === "bravo")!
+  const betaAfter = afterFail.servers.find(s => s.id === "beta")!
   need(!alphaAfter.ok && !!alphaAfter.why && !/t3 code/i.test(alphaAfter.why), `Alpha should report plain error: ${JSON.stringify(alphaAfter)}`)
   need(alphaAfter.at > alphaGoodBeforeFail && alphaAfter.goodAt === alphaGoodBeforeFail && alphaAfter.more === 1, `Failed refresh must carry goodAt and retained more: ${JSON.stringify(alphaAfter)}`)
   need(afterFail.models.some(m => m.key === "antigravity/gemini-4-neon"), "Failed read must NEVER empty cached models!")
@@ -830,7 +834,7 @@ try {
     if (s.id === "alpha") {
       s.at = staleAt
       s.goodAt = staleAt
-    } else if (s.id === "bravo") {
+    } else if (s.id === "beta") {
       s.at = legacyAt
       delete s.goodAt
     }
@@ -869,21 +873,21 @@ try {
       const checkNow = Date.now()
       const loaded = catalog.modelList(checkNow)
       const a0 = loaded.servers.find(s => s.id === "alpha")
-      const b0 = loaded.servers.find(s => s.id === "bravo")
+      const b0 = loaded.servers.find(s => s.id === "beta")
       need(a0 && a0.ok && a0.at === staleAt && a0.goodAt === staleAt && checkNow - a0.goodAt > CATALOG_FRESH_MS, "Reloaded alpha must preserve stale goodAt: " + JSON.stringify(a0))
       need(b0 && b0.ok && b0.at === legacyAt && b0.goodAt === legacyAt && checkNow - b0.goodAt > CATALOG_FRESH_MS, "Legacy cache without goodAt must recover stale goodAt from at: " + JSON.stringify(b0))
       const dsChat = loaded.models.find(m => m.key === "openrouter/deepseek/deepseek-chat")
       need(dsChat && dsChat.servers.find(s => s.id === "alpha")?.listed === true, "Reloaded real row must keep listed:true")
-      need(dsChat && dsChat.servers.find(s => s.id === "bravo")?.listed === false, "Reloaded synthetic row must keep listed:false")
+      need(dsChat && dsChat.servers.find(s => s.id === "beta")?.listed === false, "Reloaded synthetic row must keep listed:false")
 
       const load = { at: checkNow, online: true, cores: 8, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 }
       store.save("server", { id: "alpha", ssh: "alpha", on: true, load })
-      store.save("server", { id: "bravo", ssh: "bravo", on: true, load })
+      store.save("server", { id: "beta", ssh: "beta", on: true, load })
       const refreshed = await catalog.refreshModels()
       const a1 = refreshed.servers.find(s => s.id === "alpha")
-      const b1 = refreshed.servers.find(s => s.id === "bravo")
+      const b1 = refreshed.servers.find(s => s.id === "beta")
       need(a1 && !a1.ok && !!a1.why && a1.at > staleAt && a1.goodAt === staleAt && Date.now() - a1.goodAt > CATALOG_FRESH_MS, "Failed refresh on stale cache must keep stale goodAt: " + JSON.stringify(a1))
-      need(b1 && b1.ok && b1.goodAt === b1.at && b1.goodAt > legacyAt, "Successful refresh on bravo must become fresh: " + JSON.stringify(b1))
+      need(b1 && b1.ok && b1.goodAt === b1.at && b1.goodAt > legacyAt, "Successful refresh on beta must become fresh: " + JSON.stringify(b1))
       need(refreshed.models.some(m => m.key === "opencode/deepseek/deepseek-chat"), "Retained alpha DeepSeek model must survive failed refresh.")
     `)
 
@@ -895,13 +899,13 @@ try {
       const legacyAt = ${legacyAt}
       const reloaded = catalog.modelList()
       const a = reloaded.servers.find(s => s.id === "alpha")
-      const b = reloaded.servers.find(s => s.id === "bravo")
+      const b = reloaded.servers.find(s => s.id === "beta")
       need(a && !a.ok && !!a.why && a.at > staleAt && a.goodAt === staleAt && Date.now() - a.goodAt > CATALOG_FRESH_MS, "Persisted failure and stale goodAt must survive reload: " + JSON.stringify(a))
-      need(b && b.ok && b.goodAt === b.at && b.goodAt > legacyAt, "Fresh bravo snapshot must survive reload: " + JSON.stringify(b))
+      need(b && b.ok && b.goodAt === b.at && b.goodAt > legacyAt, "Fresh beta snapshot must survive reload: " + JSON.stringify(b))
       const dsChatOpen = reloaded.models.find(m => m.key === "opencode/deepseek/deepseek-chat")
       const dsChatRouter = reloaded.models.find(m => m.key === "openrouter/deepseek/deepseek-chat")
       need(dsChatOpen?.servers.find(s => s.id === "alpha")?.listed === true, "Retained alpha search-only DeepSeek model must survive reload.")
-      need(dsChatRouter?.servers.find(s => s.id === "bravo")?.listed === false, "Synthetic disabled-provider row must survive reload.")
+      need(dsChatRouter?.servers.find(s => s.id === "beta")?.listed === false, "Synthetic disabled-provider row must survive reload.")
     `)
   } finally {
     alphaState.failMcp = false
@@ -933,8 +937,12 @@ try {
     models: { god: "claudeAgent/claude-opus-5-6:medium", leader: "claudeAgent/claude-opus-5-6:high", party: "antigravity/gemini-4-neon:high", judge: "claudeAgent/claude-opus-5-6:high", helper: "claudeAgent/claude-haiku-5-5:low" },
   })
   const alphaServer = store.get("server", "alpha")!
-  const betaServer = store.get("server", "bravo")!
-  const readStoredThread = (who: "alpha" | "bravo", id: string) => JSON.parse(readFileSync(`${root}/t3-${who}/threads/${id}.json`, "utf8"))
+  const betaServer = store.save("server", { ...store.get("server", "beta")!, id: "bravo", ssh: "bravo" })
+  const godServer = store.save("server", { id: "beta-gods", ssh: "beta-gods", only: "gods", on: true, load: onlineLoad })
+  // Query the same two catalog fixtures through role-appropriate server names.
+  store.remove("server", "beta")
+  await catalog.refreshModels()
+  const readStoredThread = (who: "alpha" | "beta", id: string) => JSON.parse(readFileSync(`${root}/t3-${who}/threads/${id}.json`, "utf8"))
 
   // All 4 providers send their exact option id:
   const rClaude = await t3.start(alphaServer, proj, { title: "[Q1][T1] claude", message: "hi", model: "claudeAgent/claude-opus-5-6:high", base: "origin/main", branch: "b-claude" })
@@ -950,7 +958,7 @@ try {
   need(tOpen.options[0]?.id === "variant" && tOpen.options[0]?.value === "high", `opencode option: ${JSON.stringify(tOpen.options)}`)
 
   const rCodex = await t3.start(betaServer, proj, { title: "[Q1][T4] codex", message: "hi", model: "codex/gpt-6.3-astra:xhigh", base: "origin/main", branch: "b-codex" })
-  const tCodex = readStoredThread("bravo", rCodex.thread)
+  const tCodex = readStoredThread("beta", rCodex.thread)
   need(tCodex.options[0]?.id === "reasoningEffort" && tCodex.options[0]?.value === "xhigh", `codex option: ${JSON.stringify(tCodex.options)}`)
 
   // Level a model lacks -> nearest lower (antigravity/gemini-4-neon has low..xhigh; asking for max -> xhigh; opencode glm-5.4 has low,high,max; asking for medium -> low),
@@ -965,10 +973,10 @@ try {
   need(tClamp2.options[0]?.id === "variant" && tClamp2.options[0]?.value === "low", `clamp medium->low: ${JSON.stringify(tClamp2.options)}`)
   need(rClamp2.model === "opencode/zai-coding-plan/glm-5.4:low", `rClamp2.model must record effective level low: ${rClamp2.model}`)
 
-  // DeepSeek requested at :high on bravo (which only offers low while alpha offers low,high,max) sends low and records :low for evidence.
+  // DeepSeek requested at :high on beta (which only offers low while alpha offers low,high,max) sends low and records :low for evidence.
   const rDeepBeta = await t3.start(betaServer, proj, { title: "[Q1][T6b] deepseek-clamp", message: "hi", model: "opencode/opencode-go/deepseek-v4.1-flash:high", base: "origin/main", branch: "b-ds-clamp" })
-  const tDeepBeta = readStoredThread("bravo", rDeepBeta.thread)
-  need(tDeepBeta.options[0]?.id === "variant" && tDeepBeta.options[0]?.value === "low", `bravo DeepSeek clamp high->low: ${JSON.stringify(tDeepBeta.options)}`)
+  const tDeepBeta = readStoredThread("beta", rDeepBeta.thread)
+  need(tDeepBeta.options[0]?.id === "variant" && tDeepBeta.options[0]?.value === "low", `beta DeepSeek clamp high->low: ${JSON.stringify(tDeepBeta.options)}`)
   need(rDeepBeta.model === "opencode/opencode-go/deepseek-v4.1-flash:low", `rDeepBeta.model must record effective level low, not high: ${rDeepBeta.model}`)
   const dsEnded = rDeepBeta.started + 50
   const dsEvidence = deepseekMod.deepSeekWork(
@@ -985,7 +993,7 @@ try {
 
   // Unknown typed model stays and works with provider fallback option id.
   const rUnknown = await t3.start(betaServer, proj, { title: "[Q1][T9] old", message: "hi", model: "codex/gpt-old-typed:high", base: "origin/main", branch: "b-old" })
-  const tUnknown = readStoredThread("bravo", rUnknown.thread)
+  const tUnknown = readStoredThread("beta", rUnknown.thread)
   need(tUnknown.provider === "codex" && tUnknown.model === "gpt-old-typed" && tUnknown.options[0]?.id === "reasoningEffort" && tUnknown.options[0]?.value === "high" && rUnknown.model === "codex/gpt-old-typed:high", `Unknown typed value: ${JSON.stringify(tUnknown)} run=${rUnknown.model}`)
 
   // Without logins Neon carries its effort in its name: no option is sent, and the run still records the effort under the familiar key.
@@ -1017,7 +1025,6 @@ try {
   }
 
   // God's old thread configure + readback:
-  const godServer = store.save("server", { id: "beta-gods", only: "gods", ssh: "beta-gods", on: true, load: onlineLoad })
   // (a) First God start creates thread 1.
   const g1 = await t3.start(godServer, proj, { title: "[GOD] Demo", message: "hello 1", model: "claudeAgent/claude-opus-5-6:medium", base: "origin/main", branch: "ichor/god-1" })
   // (b) Reconfigure succeeds & sticks -> reuses thread 1 with new model/option!
@@ -1047,19 +1054,17 @@ try {
 
   // 7. Live HTTP & WebSocket server tests: GET /models, POST /models/refresh, model.star, guest 401/403, origin 403, secret leak checks.
   let asked = new URLSearchParams()
-  // Both app processes must share persistent settings and the same sign-in issuer.
-  const db = fakeTs()
+  const ts = fakeTs()
   const fakeOAuth = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(r): Promise<Response> {
       const p = new URL(r.url).pathname
-      if (!p.startsWith("/oauth/")) {
-        const url = new URL(r.url)
-        return fetch(db.url + url.pathname + url.search, { method: r.method, headers: r.headers, body: r.body, signal: r.signal })
-      }
       if (p === "/oauth/userinfo") return Response.json({ sub: "guest-1", email: "guest@example.com", email_verified: true, name: "Guest" })
+      if (p !== "/oauth/token") return fetch(ts.url + p + new URL(r.url).search, {
+        method: r.method, headers: r.headers, body: r.method === "GET" || r.method === "HEAD" ? undefined : await r.arrayBuffer(),
+      })
       const form = new URLSearchParams(await r.text())
-      if (p !== "/oauth/token" || createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
+      if (createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") !== asked.get("code_challenge")) return new Response(null, { status: 400 })
       const claims = { iss: oauthUrl, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "guest-1", nonce: asked.get("nonce") }
       return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
     },
@@ -1082,7 +1087,8 @@ try {
       ICHOR_ORIGIN: appUrl,
       ICHOR_OWNER: "owner@example.com",
       ICHOR_EMPTY: "1",
-      ...db.env, TS_URL: oauthUrl,
+      ...ts.env,
+      TS_URL: oauthUrl,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
     },
   })
@@ -1234,7 +1240,7 @@ try {
         ICHOR_ORIGIN: appUrl,
         ICHOR_OWNER: "owner@example.com",
         ICHOR_EMPTY: "1",
-        ...db.env, TS_URL: oauthUrl,
+        ...ts.env,
       },
     })
     try {
@@ -1287,7 +1293,7 @@ try {
   } finally {
     if (app.exitCode === null) app.kill("SIGKILL")
     fakeOAuth.stop(true)
-    await db.close()
+    await ts.close()
     rmSync(appHome, { recursive: true, force: true })
   }
 

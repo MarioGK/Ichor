@@ -130,7 +130,7 @@ try {
   await Bun.sleep(50)
   need(!owner.msgs.some(m => m.kind === "message" && m.doc?.id?.startsWith("model-")), "Creating workspace must not post a model- notice.")
 
-  owner.ws.send(JSON.stringify({ order: "project", id: proj.id, models: { judge: BALANCED.judge } }))
+  owner.ws.send(JSON.stringify({ order: "project", id: proj.id, models: { judge: BALANCED.leader } }))
   await owner.until("a stale settings form cannot change the Angel", m => /only DeepSeek Flash/.test(m.wrong))
   owner.msgs.length = 0
 

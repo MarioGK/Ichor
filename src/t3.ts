@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { FLASH_ANGEL } from "./model-sets.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
@@ -322,7 +323,8 @@ export async function threadBranch(s: Server, thread: string): Promise<string | 
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
-async function started(s: Server, p: Project, name: string, branch: string, skip?: string, deadline?: number) {
+async function started(s: Server, p: Project, name: string, branch: string, skip?: string,
+  expected?: { provider: string; name: string }, deadline?: number) {
   const left = () => deadline ? Math.max(1, Math.min(5_000, deadline - Date.now())) : undefined
   const list = await titled(s, p, name, left())
   if (!list) return undefined
@@ -330,7 +332,14 @@ async function started(s: Server, p: Project, name: string, branch: string, skip
     if (deadline && Date.now() >= deadline) return
     const d = await show(s, t.threadId, 0, left())
     if (!("thread" in d)) return undefined
-    if (d.thread.branch === branch || (!deadline && !d.thread.branch && d.thread.status === "preparing")) return { thread: t.threadId, link: d.thread.link }
+    if (d.thread.branch !== branch && (deadline || d.thread.branch || d.thread.status !== "preparing")) continue
+    if (expected) {
+      const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: t.threadId }, "", left())
+      const value = cfg.ok ? read(cfg.out) : undefined
+      if (!value) return undefined
+      if (value.instanceId !== expected.provider || value.model !== expected.name) continue
+    }
+    return { thread: t.threadId, link: d.thread.link }
   }
   return null
 }
@@ -379,7 +388,7 @@ const SAFE_MIME_RE = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i
  * - Issues a short-lived token (orchestration:read + orchestration:operate) kept in bash memory only.
  * - Opens an MCP session (JSON or SSE), finds projectId when launching in a workspace.
  * - For each file: calls t3_attachment_prepare_upload, POSTs exact bytes with `curl --data-binary "@path"` (no second copy over ssh).
- * - Calls t3_thread_send_attachments or t3_thread_launch with clientRequestId.
+ * - Sends attachments, launches a thread or interrupts a retired review.
  * - Always revokes the session token and deletes temporary files on exit.
  * Never prints words, recordings, or tokens.
  */
@@ -564,10 +573,13 @@ if (cmd === "prep_parse") {
 if (cmd === "final_req") {
   const projectId = a3;
   const req = readJson("req.json");
-  const prepared = readJson("prepared.json");
   const mode = req.mode;
+  const prepared = mode === "interrupt" ? [] : readJson("prepared.json");
   let tool, args;
-  if (mode === "send") {
+  if (mode === "interrupt") {
+    tool = "t3_thread_interrupt";
+    args = { threadId: req.threadId, reason: "Angel review moved to DeepSeek Flash on beta." };
+  } else if (mode === "send") {
     tool = "t3_thread_send_attachments";
     args = { threadId: req.threadId, message: req.message, attachments: prepared, clientRequestId: req.clientRequestId };
   } else {
@@ -592,6 +604,9 @@ if (cmd === "final_parse") {
     const link = data.link || th.link || "";
     if (!id(tid) || typeof link !== "string") process.exit(1);
     console.log(JSON.stringify({ ok: true, threadId: String(tid), link: String(link) }));
+  } else if (req.mode === "interrupt") {
+    if (data.threadId !== req.threadId || !id(data.status)) process.exit(1);
+    console.log(JSON.stringify({ ok: true }));
   } else {
     if (!(data.ok === true && !("threadId" in data)) &&
         (data.threadId !== req.threadId || !id(data.messageId) || !id(data.runId) || !id(data.status))) process.exit(1);
@@ -758,9 +773,12 @@ if cmd == "prep_parse":
 if cmd == "final_req":
     project_id = sys.argv[3]
     req = json.load(open(os.path.join(tmp, "req.json")))
-    prepared = json.load(open(os.path.join(tmp, "prepared.json")))
     mode = req["mode"]
-    if mode == "send":
+    prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
+    if mode == "interrupt":
+        tool = "t3_thread_interrupt"
+        args = {"threadId": req["threadId"], "reason": "Angel review moved to DeepSeek Flash on beta."}
+    elif mode == "send":
         args = {"threadId": req["threadId"], "message": req["message"], "attachments": prepared, "clientRequestId": req["clientRequestId"]}
         tool = "t3_thread_send_attachments"
     else:
@@ -789,6 +807,10 @@ if cmd == "final_parse":
             print("ERR no_thread_id")
             sys.exit(1)
         print(json.dumps({"ok": True, "threadId": str(tid), "link": str(link)}))
+    elif req["mode"] == "interrupt":
+        if data.get("threadId") != req["threadId"] or not valid_id(data.get("status")):
+            sys.exit(1)
+        print(json.dumps({"ok": True}))
     else:
         legacy = data.get("ok") is True and "threadId" not in data
         if not legacy and (data.get("threadId") != req["threadId"] or not all(valid_id(data.get(k)) for k in ("messageId", "runId", "status"))):
@@ -902,7 +924,7 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
   if (okLine) {
     try {
       const parsed = JSON.parse(okLine.slice("@ichor-mcp-ok ".length)) as { ok?: boolean; threadId?: string; link?: string }
-      if (parsed?.ok === true && (payload.mode === "send" || (typeof parsed.threadId === "string" && parsed.threadId.trim())))
+      if (parsed?.ok === true && (payload.mode === "send" || payload.mode === "interrupt" || (typeof parsed.threadId === "string" && parsed.threadId.trim())))
         return { ok: true, threadId: parsed.threadId, link: parsed.link }
     } catch {}
   }
@@ -928,6 +950,8 @@ const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions }): Promise<Run> {
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
+  const flashReview = review && p.models.judge === FLASH_ANGEL
+  if (flashReview && x.model !== FLASH_ANGEL) throw new Error("The Angel uses only DeepSeek Flash via OpenCode Go and CLI Proxy.")
   if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
@@ -935,7 +959,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
   try {
     await ready(s, p)
     // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
-    const rented = s.rented || s.proxied ? rentedName(x.model) : undefined
+    const rented = !flashReview && (s.rented || s.proxied) ? rentedName(x.model) : undefined
     const there = rented?.model ?? x.model
     const m = model(there)
     const opt = optionFor(s.id, there)
@@ -1024,9 +1048,10 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
     const hasSound = !!x.sound?.attachments.length
     let fallback: string | undefined
     const clientRequestId = hasSound ? `ichor-start-${crypto.randomUUID()}` : ""
+    const recoveredModel = flashReview ? m : undefined
     const recoverLaunch = async () => {
       const found = await reconcileSound(clientRequestId, deadline =>
-        started(s, p, x.title, x.branch, replaceOld?.threadId, deadline))
+        started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel, deadline))
       return finish(made(found.thread, found.link))
     }
     const modelSelection: Record<string, unknown> = {
@@ -1038,7 +1063,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
     let why = `The server ${s.id} does not list its threads.`
     for (let n = 1; n <= 3; n++) {
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
-      const there = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+      const there = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel)
       if (there) return finish(made(there.thread, there.link))
       if (there === null) {
         if (!hasSound || fallback !== undefined) {
@@ -1048,7 +1073,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
           if (res.noProject) { known.delete(`${s.id} ${p.id}`); await ready(s, p) }
           else if (fallback !== undefined) return await recoverLaunch()
           else if (!res.retryable) {
-            const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+            const after = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel)
             if (after) return finish(made(after.thread, after.link))
             break
           }
@@ -1074,7 +1099,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
             await ready(s, p)
           } else {
             // Confirm the message did NOT arrive before ever falling back to words.
-            const after = await started(s, p, x.title, x.branch, replaceOld?.threadId)
+            const after = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel)
             if (after) return finish(made(after.thread, after.link))
             if (disabledForProject.test(why)) break
             if (after === null) {
@@ -1465,6 +1490,19 @@ export async function unsettle(r: Pick<Run, "server" | "thread">): Promise<Settl
     const why = e instanceof Error ? e.message : String(e)
     console.warn("Not unsettled:", why)
     return { ok: false, why }
+  }
+}
+
+/** Retire a review without sending another turn to its provider. */
+export async function retireReview(r: Run): Promise<void> {
+  try {
+    const server = at(r)
+    const interrupted = await runMcpSound(server, {}, { mode: "interrupt", threadId: r.thread }, 20_000)
+    if (!interrupted.ok) console.warn("Review could not be interrupted:", interrupted.err)
+    // A running thread that is still stopping stays in normal quest cleanup.
+    await settle(r, server)
+  } catch (e) {
+    console.warn("Review could not be retired:", e instanceof Error ? e.message : String(e))
   }
 }
 

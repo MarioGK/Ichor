@@ -133,7 +133,7 @@ show("server", {
   need(prompts.GOD_LIMIT === 400, `Unexpected GOD_LIMIT: ${prompts.GOD_LIMIT}`)
   need(prompts.GOD.length <= prompts.GOD_LIMIT, `prompts.GOD exceeds ${prompts.GOD_LIMIT} (${prompts.GOD.length})`)
 
-  // Parsed skill body gives general procedure for wide changes, recount, 25-quest budget,
+  // Parsed skill body gives general procedure for wide changes, recount, 5-quest budget,
   // strict "after" dependencies, coverage verification, and two-line reply.
   const body = parsed.body
   need(/all pages,\s*fields,\s*entities or style sheets/i.test(body) && /enumerate/i.test(body),
@@ -144,10 +144,10 @@ show("server", {
     "CUT_SKILL must put only the smallest useful shared base first, then bounded groups running side by side.")
   need(/never hide a sweep/i.test(body) && /setting/i.test(body) && /catch-all/i.test(body),
     "CUT_SKILL must forbid hiding a sweep in the base, a setting or a final catch-all.")
-  need(/recount/i.test(body) && /split again/i.test(body) && /15 files/i.test(body) && /3 parts/i.test(body),
-    "CUT_SKILL must require recounting every group and splitting again above 15 files or 3 parts.")
-  need(/25-quest limit/i.test(body) && /grouping related small items/i.test(body),
-    "CUT_SKILL must explain reserving room within the 25-quest limit by grouping related small items within budget.")
+  need(/recount/i.test(body) && /split again/i.test(body) && /15 files/i.test(body) && /4 parts/i.test(body),
+    "CUT_SKILL must require recounting every group and splitting again above 15 files or 4 parts.")
+  need(/5-quest limit/i.test(body) && /grouping related small items/i.test(body),
+    "CUT_SKILL must explain reserving room within the 5-quest limit by grouping related small items within budget.")
   need(/for every "after"/i.test(body) && /absent without that earlier quest/i.test(body),
     "CUT_SKILL must require identifying the new thing that would be absent without an earlier quest for every after.")
   need(/naming habits or conventions/i.test(body) && /already existing helpers/i.test(body) && /incidental file overlap/i.test(body),

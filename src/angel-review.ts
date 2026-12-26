@@ -1,3 +1,14 @@
+import { FLASH_ANGEL } from "./model-sets.ts"
+import { GOD_HOME } from "./server-role.ts"
+import type { Run } from "./types.ts"
+
+export const FLASH_BRANCH = "-judge-flash-"
+
+/** Only reviews launched under the Flash policy can be resumed on beta. */
+export function flashReviewRun(r: Run): boolean {
+  return r.model === FLASH_ANGEL && r.server === GOD_HOME
+}
+
 /** Instructions for a bounded, independent check by the Flash Angel. */
 export const FLASH_REVIEW_MINUTES = 5
 

@@ -2,6 +2,7 @@
  * The God's skill for cutting a big wish into a campaign of small quests, plus pure helpers
  * used by nightly care ("improve") to measure delivered quests and validate edits to the skill.
  */
+import { SPLIT_MAX } from "./campaign.ts"
 import { past } from "./history.ts"
 import { looksSecret } from "./secret.ts"
 import type { Quest, Task } from "./types.ts"
@@ -19,14 +20,14 @@ description: Read before turning a wish with several parts into quests, to cut i
 Cut big wishes into a campaign of small quests that finish and go live fast.
 
 ## When to cut
-- Cut any wish with >1 topic, >3 parts, or >10 files.
 - One clear topic stays one quest.
+- Use parallel builders for related edits. Only split requested, independently useful outcomes.
 - Unrelated wishes become separate quests with no campaign.
-- "One quest:" does not forbid cutting; keep together only when explicitly asked.
+- Honor "one quest". Suggest optional work without starting it.
 
 ## Shape of each small quest
-- One narrow topic useful alone: <=3 parts and <=10 files (never >15), counting wiring, types, store, routes, UI, styles, tests and docs (one new page is 5-8 files).
-- Never bundle unrelated features with "and". Reserve room within the 25-quest limit by grouping related small items within <=10 files and <=3 parts.
+- One narrow topic useful alone: <=4 parts and <=15 files, counting wiring, types, store, routes, UI, styles, tests and docs (one new page is 5-8 files).
+- Never bundle unrelated features with "and". Reserve room within the ${SPLIT_MAX}-quest limit by grouping related small items.
 - Split a new engine/store (proven by tests) ahead of its new page.
 - Goes live alone; nothing half done. No test-, join- or cleanup-only quest.
 
@@ -34,7 +35,7 @@ Cut big wishes into a campaign of small quests that finish and go live fast.
 - Before grouping a change of all pages, fields, entities or style sheets, enumerate affected items and count wiring, tests and docs too.
 - Put only the smallest useful shared base first (token, field, store, route or component), then name bounded groups of at most about 10 files each running side by side.
 - Never hide a sweep in the base, a setting or a final catch-all ("remaining", "rest").
-- Recount every group; split again above 15 files or 3 parts.
+- Recount every group; split again above 15 files or 4 parts only within that limit.
 
 ## Order and dependencies
 - Put first what helps soonest or the smallest shared base; at least one quest has no "after".
@@ -44,7 +45,7 @@ Cut big wishes into a campaign of small quests that finish and go live fast.
 
 ## Nothing gets lost
 - Put every demand, qualifier, limit, edge case, safety rule and proof into one goal in exact words; check each against the resulting goals before replying so none is dropped or uncreated.
-- Copy cross-cutting rules (phone, dark, guests, keys, style) into each quest they concern. Optional parts last.
+- Copy cross-cutting rules (phone, dark, guests, keys, style) into each quest they concern. Leave extras as suggestions.
 
 ## Reply
 - Two lines: line 1 what comes first, line 2 what comes after.
@@ -67,7 +68,7 @@ Slow, several topics:
 `
 
 /** Fixed mechanism guide appended whenever skills/cut-a-wish/SKILL.md is given to the God, so editing the skill cannot break campaigns. */
-export const CUT_FORM = `When cutting one wish into a campaign of several quests in "quests" (use as many small quests as needed, up to 25, so each stays <= 3 parts and <= 10 files, never > 15):
+export const CUT_FORM = `Current limit overrides older instructions. Prefer one quest with parallel builders. Only split requested independent outcomes, up to ${SPLIT_MAX} quests per campaign. No extras. In "quests":
 - Add "campaign":"short name" (<=60 chars, same name for the quests of this wish) and "after":[places in this quests[] list, 1 = first] (only earlier places).
 - List them in the order to build. At least one quest must have no "after". Use "after" only for a real code dependency; sibling quests building on the same base quest both name that base quest in "after" instead of chaining after each other.
 - Put every demand, limit, edge case and proof of the wish, in its exact words, into the "goal" of exactly one quest, because the Leader and the Angel of a quest count only its goal. Never leave a demand to an uncreated quest.

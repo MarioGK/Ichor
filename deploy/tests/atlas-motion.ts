@@ -23,6 +23,8 @@ const atlas = await startIchor({
 })
 const weather = 'document.querySelector(".atlas-weather")'
 const playing = `${weather}.getAnimations({ subtree: true }).some(animation => animation.playState === "running")`
+const progress = 'document.querySelector(".atlas-focus-track i")'
+const progressMoves = `parseFloat(getComputedStyle(${progress}).transitionDuration) > 0`
 const particles = 'document.querySelector(".atlas-particles")'
 const embersPlaying = `(${particles}?.getAnimations({ subtree: true }).some(animation => animation.playState === "running") ?? false)`
 const look = (page: Page, reduce: boolean) => page.cdp("Emulation.setEmulatedMedia", {
@@ -80,6 +82,7 @@ try {
       return [style.transform, style.opacity]
     })`
     await page.waitFor(playing, { label: "map scenery moving" })
+    await page.waitFor(progressMoves, { label: "quest progress transitions enabled" })
     await page.waitFor(embersPlaying, { label: "embers rise above active landmarks" })
     need(await page.eval(`(() => {
       const layer = ${particles}
@@ -111,17 +114,17 @@ try {
     })`, { label: "a visible courier moves along the road" })
 
     await setHidden(page, true)
-    await page.waitFor(`document.querySelector("main.atlas[data-hidden]") && !(${playing}) && !${embersPlaying}`, { label: "motion paused on tab hide" })
+    await page.waitFor(`document.querySelector("main.atlas[data-hidden]") && !(${playing}) && !${embersPlaying} && !(${progressMoves})`, { label: "motion paused on tab hide" })
     await setHidden(page, false)
     await page.waitFor(playing, { label: "motion resumed on tab show" })
 
     await look(page, true)
-    await page.waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches && !(${playing}) && !${embersPlaying}`, { label: "no motion with reduced motion" })
+    await page.waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches && !(${playing}) && !${embersPlaying} && !(${progressMoves})`, { label: "no motion with reduced motion" })
     await look(page, false)
     await page.waitFor(playing, { label: "motion resumed after reduced motion" })
 
     await setStrength(page, "none")
-    await page.waitFor(`!(${playing}) && !${particles}`, { label: "no motion with Effects set to None" })
+    await page.waitFor(`!(${playing}) && !${particles} && !(${progressMoves})`, { label: "no motion with Effects set to None" })
     await setStrength(page, "strong")
     await page.waitFor(playing, { label: "motion resumed with Effects set to Strong" })
 

@@ -115,7 +115,7 @@ const FULL: Pickable[] = [
 {
   const EXACT =
     "Gemini Neon builds: most tasks, pages and pictures, and reviews with fresh eyes. " +
-    "Claude Opus plans, is the Angel, and takes what is hard or risky: the engine, saving, security, repairs that failed once. " +
+    "Claude Opus plans and takes what is hard or risky: the engine, saving, security, repairs that failed once. " +
     "Claude Sonnet tries out what Neon built and takes medium tasks. " +
     "Claude Haiku only looks up and runs checks, never the last word. " +
     "When one has reached its limit, take the next one that is free. " +
@@ -150,12 +150,12 @@ const FULL: Pickable[] = [
   const [bal, best, sav] = fullSets as [typeof fullSets[0], typeof fullSets[1], typeof fullSets[2]]
 
   // Balanced matches BALANCED (the five values from src/main.ts).
-  sameJson(bal.models, BALANCED, "Balanced on full list must equal BALANCED")
+  sameJson(bal.models, Object.fromEntries(Object.entries(BALANCED).filter(([tier]) => tier !== "judge")), "Balanced must leave the Angel unchanged when Flash is unavailable")
   // Best uses strongest available (Fable) with max for Leader/Judge.
-  need(best.models.leader === "claudeAgent/claude-fable-5-2:max" && best.models.judge === "claudeAgent/claude-fable-5-2:max", `Best leader/judge wrong: ${JSON.stringify(best.models)}`)
+  need(best.models.leader === "claudeAgent/claude-fable-5-2:max" && best.models.judge === undefined, `Best leader/judge wrong: ${JSON.stringify(best.models)}`)
   // Saving uses light models for Party and Helpers while keeping Judge strong.
   need(sav.models.party === "antigravity/gemini-helium:low" && sav.models.helper === "claudeAgent/claude-haiku-5-5:low", `Saving party/helper wrong: ${JSON.stringify(sav.models)}`)
-  need(sav.models.judge === "claudeAgent/claude-opus-5-6:high", `Saving judge must stay strong: ${JSON.stringify(sav.models)}`)
+  need(sav.models.judge === undefined, `Saving must leave the Angel unchanged while Flash is unavailable: ${JSON.stringify(sav.models)}`)
 
   // Provider preference (claudeAgent over antigravity) and newest version wins.
   const versionList: Pickable[] = [
@@ -215,7 +215,7 @@ const FULL: Pickable[] = [
 
   // changes() shows exact diff before applying Best over BALANCED.
   const diffBest = changes(BALANCED, best)
-  need(diffBest.length === 5 && diffBest.every(d => !d.same), `Best over BALANCED should change all 5 tiers: ${JSON.stringify(diffBest)}`)
+  need(diffBest.length === 5 && diffBest.every(d => d.same === (d.tier === "judge")), `Best over BALANCED must preserve the Angel when Flash is unavailable: ${JSON.stringify(diffBest)}`)
   need(diffBest[1]!.tier === "leader" && diffBest[1]!.from === BALANCED.leader && diffBest[1]!.to === best.models.leader, "changes() leader entry wrong")
   const diffSame = changes(BALANCED, BALANCED)
   need(diffSame.every(d => d.same), "changes() against identical models must report same=true")

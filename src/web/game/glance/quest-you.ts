@@ -83,11 +83,14 @@ function allYou(
   }
 
   if (q.state === "stuck") {
-    const text = !q.may && q.help?.state === "asked" && q.help.question
-      ? (questionLine(q.help.question) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
-      : `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`
+    if (!q.may && q.help?.state === "asked" && q.help.question?.trim()) {
+      return {
+        text: questionLine(q.help.question) || "The God has a question for you.",
+        moves: [{ id: "open", say: "Answer", tip: "Open the quest to answer this question.", main: true }],
+      }
+    }
     return {
-      text,
+      text: `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`,
       moves: [
         { id: "again", say: "Try again", tip: "Restart from where it stopped with fresh tries.", main: true },
         { id: "stop", say: "Stop", tip: "Close this quest without trying again.", asksFirst: true },
@@ -136,7 +139,7 @@ function allYou(
     return {
       text,
       moves: [
-        { id: "say", say: "Answer", tip: "Answer the God's question for this quest.", main: true },
+        { id: "open", say: "Answer", tip: "Open the quest to answer this question.", main: true },
         { id: "stop", say: "Stop", tip: "Stop this quest.", asksFirst: true },
       ],
     }

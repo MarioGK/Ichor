@@ -19,15 +19,7 @@
   flex: none;
   margin-right: var(--space-1);
   padding: 0;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  color: var(--text-2);
 }
-.say .write .voice-btn:focus-visible { outline-offset: -3px; }
-.say .write .voice-btn:not(.voice-stop):hover { color: var(--text); }
-.say .write .voice-btn.voice-stop { color: var(--bright); }
-.say .dictation[data-sliding] .write .voice-stop { color: var(--ask); }
 
 .say .outbox-actions button {
   min-width: 44px;
