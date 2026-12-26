@@ -16,7 +16,8 @@ import { unsureNotice } from "./touched.ts"
 import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
 import { todosDue } from "./todos.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
-import { noticeTiming, liveTries, backTick, baseline, going } from "./engine/live.ts"
+import { timedOut } from "./engine/reconcile-live.ts"
+import { noticeTiming, liveTries, backTick, baseline, going, reconcileLive } from "./engine/live.ts"
 import { type Kept, type KeptTask, message, tasksOf, fresh } from "./engine/kept.ts"
 import { reportQuest } from "./engine/quest-reports.ts"
 import { writeQuest, move } from "./engine/record.ts"
@@ -223,6 +224,9 @@ export function tick() {
     } else {
       tickQuest(q)
       if (q.state === "stuck") {
+        const project = get("project", q.project)
+        if (project?.live && timedOut(q))
+          once(`verify ${project.id} ${q.commit}`, () => reconcileLive(project, q), () => {})
         if (stuckHelp.on) stuckTick(q)
       } else if (q.state === "push?") {
       if (get("project", q.project) && q.commit && q.notice?.commit !== q.commit) {

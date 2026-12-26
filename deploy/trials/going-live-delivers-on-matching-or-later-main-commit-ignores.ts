@@ -81,11 +81,16 @@ await scenario("going live delivers on matching or later main commit, ignores no
   writeFileSync(join(tmpLater, "later.txt"), "newer on main\n")
   gitCmd(["add", "later.txt"], tmpLater)
   gitCmd(["commit", "-q", "-m", "Later commit on main"], tmpLater)
-  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], tmpLater)
+  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/candidate"], tmpLater)
   const laterCommit = gitCmd(["rev-parse", "HEAD"], tmpLater).trim()
-  rmSync(tmpLater, { recursive: true, force: true })
-
   runningCommit = laterCommit.slice(0, 9)
+  await c.waitUntil("candidate is still off main", () => !!c.store.get("quest", q2.id)?.why?.includes(runningCommit))
+  // The host keeps answering with the same SHA even after main catches up.
+  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], tmpLater)
+  rmSync(tmpLater, { recursive: true, force: true })
+  quests.liveTiming.waitMs = 0
   const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
+  quests.liveTiming.waitMs = 30_000
+  need(!done2.events?.some(e => e.what === "stuck"), "The final check must refresh ancestry before recording a timeout.")
   need(done2.state === "delivered", "Quest 2 must deliver when a later commit on origin/main runs.")
 })

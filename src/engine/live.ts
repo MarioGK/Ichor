@@ -1,6 +1,7 @@
 /** Step 6: is it live, does the page open, and back when it is broken. */
 import { hide } from "../secret.ts"
-import { git } from "../git.ts"
+import { clearQuestHelp } from "../stuck.ts"
+import { lateMates, onMain, timedOut } from "./reconcile-live.ts"
 import { probe } from "../going.ts"
 import * as liveTry from "../live-try.ts"
 import { apart as partAgain, bringBack, takeBack } from "../takeback.ts"
@@ -21,7 +22,7 @@ export const liveTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
 /** Timings for retrying pre-"Go live" diff reading on Git failures; replaceable in tests. */
 export const noticeTiming = { baseMs: 2_000, maxMs: 60_000, tries: 4 }
 
-export const goingState = new Map<string, { at: number; seen?: string; answered?: boolean }>()
+export const goingState = new Map<string, { at: number; seen?: string; checked?: number; answered?: boolean }>()
 export const LOOKING = "It is live. Ichor opens the page and looks whether all is well."
 export const hostOf = (url: string) => { try { return new URL(url).host } catch { return url } }
 
@@ -50,14 +51,24 @@ export function afterLive(p: Project, q: Kept): Promise<void> {
       // Whatever keeps it from looking is no fault of the quest.
       const r = await liveTry.tryLive(p, p.tried).catch(e => { console.error("The live page could not be tried:", message(e)); return undefined })
       const now = get("project", p.id)
-      if (!now || now.archived || !now.live) return
+      if (!now || now.archived || !now.live || now.live !== p.live || now.branch !== p.branch || now.url !== p.url) return
       const all_ = mates(now, commit)
       if (r?.hard.length) {
         if (!manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
         for (const o of all_) stuck(o, liveTry.askBack(r.hard), "live", { broke: { saw: r.hard, at: Date.now() } })
         return
       }
-      if (r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
+      // A later version can confirm an entire timed-out release. Never roll back
+      // historical work or overwrite the current baseline for a late check alone.
+      const active = all_.length > 0
+      if (r?.tried.checks.some(c => c.what === "page" && c.ok)) {
+        for (const late of lateMates(now, commit)) {
+          clearQuestHelp(late.id)
+          const resumed = move(late, { state: "going", help: undefined, godNote: undefined, why: LOOKING }, { what: "resumed" })
+          if (resumed) all_.push(resumed)
+        }
+      }
+      if (active && r && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
       if (r?.soft.length && all_.length) {
         tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { ownerOnly: true })
@@ -127,7 +138,7 @@ export async function baseline(p: Project) {
 /** Opens any `page` proofs on the workspace's live host (at most 10s, never stops delivery), then delivers. */
 export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept | undefined> {
   const now = fresh(q)
-  if (!now || now.state === "delivered" || now.state === "stopped") return
+  if (!now || now.state !== "going" || now.commit !== q.commit) return
   const proofs = now.proofs ?? []
   const live = p.live
   if (live && proofs.some(pr => pr.what.page && pr.state !== "ok")) {
@@ -144,10 +155,31 @@ export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept |
       )),
     ])
     const after = fresh(now)
-    if (!after || after.state === "delivered" || after.state === "stopped") return
+    if (!after || after.state !== "going" || after.commit !== q.commit) return
     save("quest", { ...after, proofs: updated } as Kept)
   }
   return deliver(get("project", p.id) ?? p, fresh(q) ?? q)
+}
+
+const retryAt = new Map<string, number>()
+
+/** One read per timed-out release per minute, even after an engine restart. */
+export async function reconcileLive(p: Project, q: Kept) {
+  if (!p.live || p.archived || !q.commit || !timedOut(q)) return
+  const key = p.id + " " + q.commit
+  if (liveTries.has(key) || (retryAt.get(key) ?? 0) > Date.now()) return
+  for (const [id, until] of retryAt) if (until <= Date.now()) retryAt.delete(id)
+  retryAt.set(key, Date.now() + 60_000)
+  const res = await releaseProbe(p.id, q.commit, p.live)
+  if (!("commit" in res)) return
+  const running = res.commit.trim().toLowerCase()
+  if (!/^[0-9a-f]{7,64}$/.test(running)) return
+  if (!q.commit.toLowerCase().startsWith(running) && !await onMain(p, q.commit, running)) return
+  const cur = get("project", p.id)
+  if (!cur || cur.archived || cur.live !== p.live || cur.url !== p.url || cur.branch !== p.branch) return
+  const late = lateMates(cur, q.commit)[0]
+  if (late) await afterLive(cur, late)
+  if (!lateMates(cur, q.commit).length) retryAt.delete(key)
 }
 
 export async function going(p: Project, q: Kept) {
@@ -163,6 +195,7 @@ export async function going(p: Project, q: Kept) {
     if (!saved) return
     q = saved
   }
+  if (liveTries.has(p.id + " " + commit)) return
   const prev = goingState.get(q.id)
   const started = Date.now()
   // Check short deployments sooner. Back off immediately on an unavailable host.
@@ -175,32 +208,33 @@ export async function going(p: Project, q: Kept) {
   if (curProj.archived || !now || now.state !== "going") { goingState.delete(q.id); return }
   if (!curProj.live) return void deliver(curProj, now)
 
-  let seen = prev?.seen
+  if (now.commit !== commit || curProj.live !== proj.live || curProj.branch !== proj.branch || curProj.url !== proj.url) return
+  let seen = prev?.seen, checked = prev?.checked
   if ("commit" in res) {
     const running = res.commit.trim().toLowerCase()
     const want = (now.commit ?? commit).toLowerCase()
     if (/^[0-9a-f]{7,64}$/.test(running) && want.startsWith(running)) return void await afterLive(curProj, now)
-    if (/^[0-9a-f]{7,64}$/.test(running) && seen !== running) {
-      const g = await git(curProj, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
-git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo @live || echo @not`,
-        { RUN: running, COMMIT: want })
+    // Main may have caught up with a previously unknown or off-branch version.
+    const due = seen !== running || started - (checked ?? 0) >= 60_000 || started - pushed >= liveTiming.waitMs
+    if (/^[0-9a-f]{7,64}$/.test(running) && due) {
+      const confirmed = await onMain(curProj, want, running)
       now = fresh(now)
       curProj = get("project", p.id) ?? curProj
       if (curProj.archived || !now || now.state !== "going") { goingState.delete(q.id); return }
       if (!curProj.live) return void deliver(curProj, now)
-      if (g.ready && g.ok) {
-        if (/^@live$/m.test(g.out)) return void await afterLive(curProj, now)
-        seen = running
-      }
+      if (now.commit !== commit || curProj.live !== proj.live || curProj.branch !== proj.branch || curProj.url !== proj.url) return
+      if (confirmed) return void await afterLive(curProj, now)
+      if (confirmed === false) { seen = running; checked = started }
     }
   }
 
+  if (liveTries.has(p.id + " " + commit)) return
   // Ichor itself could not even start with it, twice, so the version before runs on.
   const never = trying.failed(curProj, now.commit ?? commit)
   if (never && manualOnly) return stuck(now, never, "live")
   if (never) return void await giveBack(curProj, mates(curProj, now.commit), [never])
 
-  goingState.set(q.id, { at: Date.now(), seen, answered: "commit" in res })
+  goingState.set(q.id, { at: Date.now(), seen, checked, answered: "commit" in res })
   const host = hostOf(curProj.live)
   const overTime = Date.now() - (now.pushed ?? pushed) >= liveTiming.waitMs
   if ("commit" in res) {
