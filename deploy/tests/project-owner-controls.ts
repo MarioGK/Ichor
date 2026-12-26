@@ -220,7 +220,10 @@ const renderPeople = (project: Project, liveMe: User, list: readonly User[] = us
   // Private repository and live policy stay global-owner-only.
   for (const [tabId, itemId] of [["general", "url"], ["general", "branch"], ["live", "push"], ["live", "site"]] as const) {
     const tab = tabs.find(t => t.place === "god" && t.id === tabId)!
-    need(!may(tab.items[itemId]!.who, "member", poProject), `${tabId}/${itemId} must remain global-owner-only for project Owners`)
+    const item = tab.items[itemId]!
+    const visible = (role: Seen["role"], p: Project) => may(tab.who, role, p) && may(item.who, role, p)
+    need(visible("owner", baseProject), `Global owner must see ${tabId}/${itemId}`)
+    need(!visible("member", poProject), `${tabId}/${itemId} must remain global-owner-only for project Owners`)
   }
 
   // Search includes "Let somebody in" for global owner & project Owner, hides it for ordinary Member.
@@ -363,7 +366,10 @@ for (const [variant, proj, expectedBtn, forbiddenBtn] of [
       need(new RegExp(`>${expectedBtn}<`).test(s.html) === c.expectCard, `${tag}: "${expectedBtn}" expected=${c.expectCard}`)
       need(!new RegExp(`>${forbiddenBtn}<`).test(s.html), `${tag}: must not render "${forbiddenBtn}"`)
       need(/>Stop</.test(s.html) === stopExpected, `${tag}: "Stop" expected=${stopExpected}`)
-      need(/>Change something</.test(s.html) === c.expectChange, `${tag}: "Change something" expected=${c.expectChange}`)
+      const waitingInChat = s.name === "chat" && !c.expectCard
+      if (waitingInChat) need(s.html.includes('data-tier="wait"'), `${tag}: expected a waiting row`)
+      const changeExpected = c.expectChange && !waitingInChat
+      need(/>Change something</.test(s.html) === changeExpected, `${tag}: "Change something" expected=${changeExpected}`)
       if (variant === "no-live" && c.expectCard) {
         need(s.html.includes(noLiveProject.branch) && !visibleOutsideDetails(s.html).includes(noLiveProject.branch), `${tag}: target branch must stay folded in Details`)
       }
