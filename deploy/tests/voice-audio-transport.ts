@@ -1,7 +1,7 @@
 /** Reuse parity's isolated home, fake T3 CLI and loopback MCP server. */
 import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
-import { AudioUnavailable, TranscriptUnavailable } from "../../src/transcript-unavailable.ts"
+const { AudioUnavailable, TranscriptUnavailable } = await import("../../src/transcript-unavailable.ts")
 
 assert.ok(AudioUnavailable, "Audio without transcription must hold an incomplete turn")
 const { transportFixture: { srv, proj, mkThread, mkRun, st, closeFixture } } = await import("./voice-send-parity.ts")
