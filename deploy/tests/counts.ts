@@ -1180,7 +1180,7 @@ need(serversRead.byMachine.north?.agents === EXPECTED.all.northAgents, `Servers 
 need(serversRead.byMachine.south?.agents === EXPECTED.all.southAgents, `Servers south agents=${serversRead.byMachine.south?.agents}, expected ${EXPECTED.all.southAgents}`)
 need(serversRead.byMachine.north?.state === "5 agents" && serversRead.byMachine.north.live && serversRead.byMachine.north.hasLiveDot, `Owner north label must stay "5 agents" and live, got ${JSON.stringify(serversRead.byMachine.north)}`)
 need(serversRead.byMachine.south?.state === "3 agents" && serversRead.byMachine.south.live && serversRead.byMachine.south.hasLiveDot, `Owner south label must stay "3 agents" and live, got ${JSON.stringify(serversRead.byMachine.south)}`)
-need(serversRead.byMachine.north?.rows === Math.min(4, EXPECTED.all.northAgents), `Servers north preview rows mismatch`)
+need(serversRead.byMachine.north?.rows === Math.min(6, EXPECTED.all.northAgents), `Servers north preview rows mismatch`)
 need(serversRead.byMachine.south?.rows === EXPECTED.all.southAgents, `Servers south agent rows=${serversRead.byMachine.south?.rows}, expected ${EXPECTED.all.southAgents}`)
 need(northGlance.running.length === EXPECTED.all.northAgents, `serverGlance(north).running.length=${northGlance.running.length}, expected ${EXPECTED.all.northAgents}`)
 need(northGlance.stats.find(s => s.key === "agents")?.value === String(EXPECTED.all.northAgents), `serverGlance(north) Agents stat=${northGlance.stats.find(s => s.key === "agents")?.value}, expected ${EXPECTED.all.northAgents}`)

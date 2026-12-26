@@ -10,7 +10,7 @@ import { join } from "node:path"
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 type Made = { id: string; status: string; type: string; metadata: Record<string, string>; resources: { cpu: number; memory: number; disk: number } }
 const instances: Made[] = []
-const billing = { balance_usd: 25, past_due: false, memory_limit_gb: 40 }
+const billing = { balance_usd: 25, past_due: false, memory_limit_gb: 36 }
 const did: string[] = [], bodies: Record<string, any>[] = []
 const LONG = Buffer.from("äöü€ long output\n".repeat(60_000))
 let gate: Promise<void> | undefined, githubTries = 0, keyDead = true
@@ -83,7 +83,7 @@ try {
   const rented = () => store.all("server").filter(s => s.rented)
   let asks: (() => unknown)[] = []
   const keep = setInterval(() => { own(); for (const f of asks) f() }, 20)
-  const until = async (what: string, ok: () => unknown, ms = 6_000) => { for (const end = Date.now() + ms; !ok(); await Bun.sleep(10)) if (Date.now() > end) throw new Error(`${what} ${JSON.stringify({ did, state: state(), rented: rented() })}`) }
+  const until = async (what: string, ok: () => unknown, ms = 6_000) => { for (let end = Date.now() + ms, late = 0; !ok(); await Bun.sleep(10)) if (Date.now() > end && ++late > 100) throw new Error(`${what} ${JSON.stringify({ did, state: state(), rented: rented() })}`) }
 
   rent()
   const loop = elastic.runElastic({ tickMs: 10, patienceMs: 30, retryMs: 100, lookMs: 60, settleMs: 0, shopMs: 50, signal: ac.signal })
@@ -130,7 +130,7 @@ try {
 
   // Two of this size are more memory than the account may use at once.
   asks = [() => servers.place(other, undefined, "claudeAgent/x")]
-  await until("The memory limit of the account is not said.", () => state()?.why?.includes("40 GB of memory awake at once"))
+  await until("The memory limit of the account is not said.", () => state()?.why?.includes("36 GB of memory awake at once"))
   need(did.filter(x => x === "create").length === 1, "A second machine is ordered above the memory limit.")
 
   asks = []

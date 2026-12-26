@@ -7,7 +7,7 @@ import type { Status, StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { Composer, Outbox } from "../composer.tsx"
 import { liveCounts } from "../counts.ts"
-import { Button, Glyph, Tag, useClock } from "../game/kit.tsx"
+import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
 import { order, useAllTasks, useLive, type State } from "../live.ts"
@@ -306,7 +306,7 @@ export default function Atlas({ project }: { project: Project }) {
   const wide = useIsWide()
   const pageHidden = usePageHidden()
   const clockNow = useClock()
-  const etaNow = Math.floor(clockNow / 60_000) * 60_000
+  const etaNow = useSlowClock()
 
   const [selection, setSelection] = useState<Selection>(() => {
     const remembered = openCityByProject.get(project.id)

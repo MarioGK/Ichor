@@ -2,6 +2,7 @@
 import { memo, useId } from "react"
 import { eta, steps, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
 import type { Quest, Task } from "../types.ts"
+import { useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
 import { Icon, over, span, useNow } from "./ui.tsx"
 
@@ -76,6 +77,7 @@ function StepLineBody({
   guest,
   large,
   now,
+  etaNow,
 }: {
   q: Quest
   tasks: Task[]
@@ -85,11 +87,12 @@ function StepLineBody({
   guest?: boolean
   large?: boolean
   now: number
+  etaNow?: number
 }) {
   const noteId = useId()
   const list = steps(q, tasks, now)
   const questEta = eta(q, tasks, usualMap, {
-    now,
+    now: etaNow ?? now,
     guest,
     live: live ?? usualMap?.live,
     archived,
@@ -136,7 +139,8 @@ function StepLineLive({
   large?: boolean
 }) {
   const now = useNow()
-  return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} large={large} now={now} />
+  const etaNow = useSlowClock()
+  return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} large={large} now={now} etaNow={etaNow} />
 }
 
 /** Plan, Build, Check, Angel, Live as one ordered list. Guests see the steps without times. */
