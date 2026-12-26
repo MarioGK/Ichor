@@ -17,6 +17,7 @@ export const SETTINGS = ["name", "rule", "servers", "models", "voiceDelivery", "
 export const ORDERS = {
   // Talking and looking.
   say: all, older: all, search: all, typing: all, feast: all, news: all, look: all, "push.look": all,
+  "inbox.priority": owner,
   "note.retry": owner,
   // The daily work.
   quest: member("quest", "id", "what", "text"),

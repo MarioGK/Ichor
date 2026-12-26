@@ -62,8 +62,16 @@ export function stripInternalProvenance<T extends object>(item: T): T {
   return out as T
 }
 
+/** Only the signed-in account gets its own Inbox preferences. Shared feeds have no viewer. */
+function personalView(user: Docs["user"], viewer?: string): Docs["user"] {
+  if (user.id === viewer || user.inboxPriority === undefined) return user
+  const { inboxPriority, ...rest } = user
+  return rest
+}
+
 /** Strips internal owner-action and repeat metadata for bearer API responses without stripping Run.link or agents. */
 export function forOwnerApi<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  if (kind === "user") return personalView(doc as Docs["user"]) as Docs[K]
   if (kind === "message") return stripInternalProvenance(doc as Docs["message"]) as Docs[K]
   if (kind === "quest") {
     const q = doc as Docs["quest"]
@@ -90,7 +98,8 @@ function stripRun(r?: Run): Run | undefined {
  * Project.turns and Project.godTurns, and scrubs legacy engine-written mentions of T3 Code without mutating stored
  * documents or a person's words. Server documents stay untouched so server settings keep their T3 Code diagnostics.
  */
-export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+export function forOwner<K extends Kind>(kind: K, doc: Docs[K], viewer?: string): Docs[K] {
+  if (kind === "user") return personalView(doc as Docs["user"], viewer) as Docs[K]
   switch (kind) {
     case "project": {
       const p = doc as Docs["project"]
