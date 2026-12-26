@@ -28,7 +28,7 @@ if (!phase) {
 process.env.HOME = process.env.ICHOR_HOME = home
 process.env.T3CODE_HOME = join(home, ".t3")
 delete process.env.TS_KEY_FILE
-const { all, get, save, show, openStore, settled } = await import("../../src/store.ts")
+const { all, get, save, openStore, settled } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { busy, drainEngine, wakeTask } = await import("../../src/quests.ts")
 const { startTask } = await import("../../src/engine/working.ts")
@@ -82,7 +82,7 @@ function seed(id: string, shared: boolean) {
   make(5, { state: "posted", campaign: { ...campaign, order: 2 }, after: [3] })
 }
 
-show("server", { id: "own", ssh: "own.invalid", on: true,
+save("server", { id: "own", ssh: "own.invalid", on: true,
   load: { at: now, online: true, cores: 4, load1: 0, freeGb: 8, totalGb: 16, diskGb: 100 } })
 const joins: string[] = []
 byAgent.run = async (_, script, env) => {
