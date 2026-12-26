@@ -35,6 +35,7 @@ import { useKeptText } from "../kept-text.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
+import { agentsLabel, counts } from "../counts.ts"
 import { ReportView } from "../report.tsx"
 import { order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
@@ -367,6 +368,8 @@ function buildDevChips(
   tasks: Task[],
   stepList: QuestStep[],
   glance: QuestGlance,
+  project?: Project,
+  now?: number,
 ): DevChip[] {
   const chips: DevChip[] = []
 
@@ -391,8 +394,14 @@ function buildDevChips(
     })
   }
 
-  // Agents + Server combined naturally ("1 agent on north" or "2 agents on north, south")
-  const liveAgents = glance.now
+  // Agents + Server combined naturally ("1 agent on north" or "2 agents on north, south") from src/web/counts.ts
+  const liveAgents = counts({
+    projects: project ? [project] : [],
+    quests: [q],
+    tasks,
+    guest: false,
+    now,
+  }).all.agents.filter(a => a.questId === q.id)
   const activeServers = [...new Set(liveAgents.map(d => d.server).filter(Boolean) as string[])]
   const anyServers = activeServers.length
     ? activeServers
@@ -402,7 +411,7 @@ function buildDevChips(
     const srv = activeServers.length ? ` on ${activeServers.slice(0, 2).join(", ")}` : ""
     chips.push({
       key: "agents",
-      label: `${liveAgents.length} ${liveAgents.length === 1 ? "agent" : "agents"}${srv}`,
+      label: `${agentsLabel(liveAgents.length)}${srv}`,
       tip: liveAgents.map(d => `${d.who}${d.model ? ` (${d.model})` : ""}${d.server ? ` on ${d.server}` : ""}`).join(" · "),
     })
   } else if (anyServers.length > 0) {
@@ -2010,7 +2019,7 @@ export function QuestPageView({
     canPickModels || q.why || hasRuns || q.commit || hasLeftOver(q) || hasLearned || q.plan?.hard !== undefined || hasTimeline
   )
 
-  const devChips = !guest ? buildDevChips(q, tasks, stepList, glance) : []
+  const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
   const etaInfo = glance.eta ? formatSingleEta(glance.eta) : undefined
 
   const handleMove = (m: Move) => {
