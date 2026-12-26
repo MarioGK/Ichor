@@ -137,13 +137,24 @@ await scenario("DeepSeek routing parks on 429 and resumes without an expensive r
   }
 })
 
-// Assertions inside the simulated Angel become HTTP 500 responses and trigger retries.
-function fullReview(c: ScenarioContext, id: string, file: string) {
-  return c.waitFor(id, x => {
-    const quick = c.turns.some(t => /\[(ANGEL|JUDGE)/.test(t.title) && t.message.includes("quick look"))
-    need(!quick, `The Angel must give the full review for ${file}.`)
-    return x.state === "delivered"
-  })
+// Throwing inside the simulated Angel makes the engine retry the launch.
+function fullReview(c: ScenarioContext, seen: string[]) {
+  let quickLook = false
+  return {
+    judge(t: Turn) {
+      seen.push(t.model)
+      if (t.message.includes("quick look")) {
+        quickLook = true
+        return { status: "running" as const, text: "" }
+      }
+      return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
+    },
+    async wait(id: string, file: string) {
+      const done = await c.waitFor(id, x => quickLook || x.state === "delivered")
+      need(!quickLook, `The Angel must give the full review for ${file}.`)
+      return done
+    },
+  }
 }
 
 await scenario("DeepSeek routing leaves the fast lane on a real deletion and uses the selected roles", async c => {
@@ -152,6 +163,7 @@ await scenario("DeepSeek routing leaves the fast lane on a real deletion and use
     models: { ...defaultModels, leader: astra, party: astra, judge: astra },
     allowed: { party: [cheap, strong], judge: [strong] } }, { "keep.txt": "keep\n" })
   const seen: string[] = []
+  const review = fullReview(c, seen)
   c.agent(byRole({
     builder: [
       t => {
@@ -172,13 +184,10 @@ await scenario("DeepSeek routing leaves the fast lane on a real deletion and use
         tasks: [{ n: 1, title: wish.title, brief: wish.goal, model: cheap, rule: "R1", role: "builder",
           done_means: "The spelling is correct", files: ["copy.txt"], after: [] }] })
     },
-    judge: t => {
-      seen.push(t.model)
-      return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
-    },
+    judge: review.judge,
   }))
   const q = c.post(p, wish)
-  const done = await fullReview(c, q.id, "keep.txt")
+  const done = await review.wait(q.id, "keep.txt")
   need(!done.small && done.large?.why.includes("keep.txt"), JSON.stringify(done.large))
   need(seen.join() === [cheap, astra, astra, astra].join(), JSON.stringify(seen))
   need(c.mainFile(p, "keep.txt") === "keep\n" && c.mainFile(p, "copy.txt") === "Hello\n", "Only the reviewed change should land.")
@@ -190,6 +199,7 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits src/agen
     models: { ...defaultModels, leader: astra, party: astra, judge: astra },
     allowed: { party: [cheap, strong], judge: [strong] } }, { "src/agent.ts": "atomicWrite(p.key, key)\n" })
   const seen: string[] = []
+  const review = fullReview(c, seen)
   c.agent(byRole({
     builder: [
       t => {
@@ -210,13 +220,10 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits src/agen
         tasks: [{ n: 1, title: wish.title, brief: wish.goal, model: cheap, rule: "R1", role: "builder",
           done_means: "The spelling is correct", files: ["copy.txt"], after: [] }] })
     },
-    judge: t => {
-      seen.push(t.model)
-      return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
-    },
+    judge: review.judge,
   }))
   const q = c.post(p, wish)
-  const done = await fullReview(c, q.id, "src/agent.ts")
+  const done = await review.wait(q.id, "src/agent.ts")
   need(!done.small && done.large?.why.includes("src/agent.ts"), JSON.stringify(done.large))
   need(seen.join() === [cheap, astra, astra, astra].join(), JSON.stringify(seen))
   need(c.mainFile(p, "src/agent.ts") === "atomicWrite(p.key, key)\n" && c.mainFile(p, "copy.txt") === "Hello\n", "Only the reviewed change should land.")
@@ -235,6 +242,7 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits saved st
       models: { ...defaultModels, leader: astra, party: astra, judge: astra },
       allowed: { party: [cheap, strong], judge: [strong] } }, { [file]: initial })
     const seen: string[] = []
+    const review = fullReview(c, seen)
     c.agent(byRole({
       builder: [
         t => {
@@ -255,13 +263,10 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits saved st
           tasks: [{ n: 1, title: wish.title, brief: wish.goal, model: cheap, rule: "R1", role: "builder",
             done_means: "The spelling is correct", files: ["copy.txt"], after: [] }] })
       },
-      judge: t => {
-        seen.push(t.model)
-        return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
-      },
+      judge: review.judge,
     }))
     const q = c.post(p, wish)
-    const done = await fullReview(c, q.id, file)
+    const done = await review.wait(q.id, file)
     need(!done.small && done.large?.why.includes(file), `${file}: ${JSON.stringify(done.large)}`)
     need(seen.join() === [cheap, astra, astra, astra].join(), `${file}: ${JSON.stringify(seen)}`)
     need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
@@ -279,6 +284,7 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits sensitiv
       models: { ...defaultModels, leader: astra, party: astra, judge: astra },
       allowed: { party: [cheap, strong], judge: [strong] } }, { [file]: initial })
     const seen: string[] = []
+    const review = fullReview(c, seen)
     c.agent(byRole({
       builder: [
         t => {
@@ -299,13 +305,10 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits sensitiv
           tasks: [{ n: 1, title: wish.title, brief: wish.goal, model: cheap, rule: "R1", role: "builder",
             done_means: "The spelling is correct", files: ["copy.txt"], after: [] }] })
       },
-      judge: t => {
-        seen.push(t.model)
-        return json({ passed: true, built: "Corrected spelling.", evidence: ["Both files present."], problems: [] })
-      },
+      judge: review.judge,
     }))
     const q = c.post(p, wish)
-    const done = await fullReview(c, q.id, file)
+    const done = await review.wait(q.id, file)
     need(!done.small && done.large?.why.includes(file), `${file}: ${JSON.stringify(done.large)}`)
     need(seen.join() === [cheap, astra, astra, astra].join(), `${file}: ${JSON.stringify(seen)}`)
     need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
