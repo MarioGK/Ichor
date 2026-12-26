@@ -5,6 +5,7 @@ import { kindOfFile } from "./file-kind.ts"
 import { MOST } from "./limits.ts"
 import { get, home, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
+import { deferVoiceSTT, type VoiceMedia } from "./voice-intent.ts"
 import { recordingWords } from "./voice-results.ts"
 import { decodeWav } from "./wav.ts"
 
@@ -109,9 +110,9 @@ export function parseAudioQuery(q: URLSearchParams): { seconds?: number; peaks?:
   return out
 }
 
-type Meta = { name: string; by: string; project?: string; seconds?: number; peaks?: number[]; voiceDone?: boolean; take?: string; of?: string }
+type Meta = { name: string; by: string; project?: string; seconds?: number; peaks?: number[]; voiceDone?: boolean; voiceMode?: string | null; take?: string; of?: string }
 
-async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
+async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<VoiceMedia> {
   if (!size) throw new Error("That file is empty.")
   const name = x.name.replace(/^.*[/\\]/, "").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200).toWellFormed() || "file"
   const file = Bun.file(part)
@@ -125,12 +126,12 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     size,
   )
   const type = detected.type
-  let words: string | undefined
+  let wav: Uint8Array | undefined
   let seconds: number | undefined
   let peaks: number[] | undefined
   if (type === "audio/wav") {
     const bytes = await file.bytes()
-    if (x.voiceDone && x.take) words = recordingWords(x.by, x.project, x.take, bytes)
+    if (x.voiceDone && x.take) wav = bytes
     const metrics = wavMetrics(bytes)
     if (metrics) { seconds = metrics.seconds; peaks = metrics.peaks }
   }
@@ -142,13 +143,19 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     const put = await (await bucket()).put(id, file, { contentType: type })
     if (!put.ok) { console.error("TerraScale Files took no file:", put.error.code); throw new Error("The file could not be stored. Try again.") }
   } else await rename(part, `${dir}/${id}`)
+  // Decide after the transfer, before consulting a take cache or publishing the document.
+  const audio = type.startsWith("audio/")
+  const skipVoiceSTT = audio && (x.voiceMode === "audio" ||
+    (x.voiceMode !== "later" && deferVoiceSTT(x.project ? get("project", x.project) : undefined)))
+  const words = !skipVoiceSTT && wav && x.take ? recordingWords(x.by, x.project, x.take, wav) : undefined
   return save("media", {
     id, name, type, size, by: x.by, at: Date.now(), project: x.project,
     kind: detected.kind,
     ...(detected.odd !== undefined && { odd: detected.odd }),
     ...(detected.macros && { macros: true }),
     ...(words && { words }),
-    ...(type.startsWith("audio/") && x.voiceDone && { voice: true }),
+    ...(audio && (x.voiceDone || x.voiceMode === "audio") && { voice: true }),
+    ...(skipVoiceSTT && { skipVoiceSTT }),
     ...(seconds !== undefined && { seconds }),
     ...(peaks !== undefined && { peaks }),
     ...(x.of && { of: x.of }),
@@ -156,7 +163,7 @@ async function store(id: string, part: string, size: number, said: string, x: Me
 }
 
 /** Takes the body of a request. It goes to a file first, so the size holds and the type is known before anything keeps it. */
-export async function upload(r: Request, x: Meta): Promise<Media> {
+export async function upload(r: Request, x: Meta): Promise<VoiceMedia> {
   if (Number(r.headers.get("content-length") ?? 0) > MOST) throw new TooBig()
   const id = newId(), part = `${dir}/${id}.part`
   let size = 0

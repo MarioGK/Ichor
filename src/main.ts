@@ -381,7 +381,7 @@ const server = Bun.serve<Socket>({
       // A large file over a phone connection takes a while.
       s.timeout(r, 255)
       const voiceMode = q.get("voice")
-      const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
+      const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceMode, voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
       return Response.json(!speech() || !file.type.startsWith("audio/") ? file : await voice.recorded(file, me, project, voiceMode))
     }))))) },
     "/media/up": uploadParts,
