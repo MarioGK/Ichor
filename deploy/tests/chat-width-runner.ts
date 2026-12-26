@@ -112,7 +112,7 @@ function historicalTree() {
   // phone.ts derives REPO from import.meta.dir. Copy it, never symlink it.
   // Keep the old data module (identical little dataset, compatible status imports).
   for (const file of ["phone", "phone-lifecycle", "phone-webkit", "phone-weight", "phone-interactions",
-    "phone-share", "phone-editor", "logo-shots", "side"]) {
+    "phone-share", "phone-editor", "phone-sheet-layout", "logo-shots", "side"]) {
     const path = "deploy/" + file + ".ts"
     copyFileSync(join(root, path), join(tree, path))
   }
