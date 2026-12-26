@@ -122,3 +122,9 @@ export function clockSay(q: Timed, now = Date.now()): string {
   if (min > all) return `${min} minutes, over its hour`
   return `${min} of ${all} minutes`
 }
+
+/** When a quest was over: for one that was taken back the moment it was taken back, for every other one `ended`. For a length use `ended`. */
+export function overAt(q: Pick<Quest, "state" | "ended" | "events" | "undo">): number | undefined {
+  if (q.state !== "stopped" || !q.undo) return q.ended
+  return q.events?.findLast(e => e.what === "stopped")?.at ?? q.undo.at
+}

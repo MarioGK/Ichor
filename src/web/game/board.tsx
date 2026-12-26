@@ -29,6 +29,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
+import { overAt } from "../../clock.ts"
 import { sortsThroughGod } from "../../additions.ts"
 import { noticeOf } from "../../notice.ts"
 import { hide } from "../../secret.ts"
@@ -2129,7 +2130,7 @@ export const QuestsView = memo(function QuestsView({
   const allGrouped = useMemo(() => {
     const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
     const doneNewest = (a: Quest, b: Quest) =>
-      (b.ended ?? b.at ?? 0) - (a.ended ?? a.at ?? 0) || (b.n ?? 0) - (a.n ?? 0)
+      (overAt(b) ?? b.at ?? 0) - (overAt(a) ?? a.at ?? 0) || (b.n ?? 0) - (a.n ?? 0)
 
     const buckets: Record<StatusGroup, Quest[]> = { you: [], run: [], wait: [], done: [] }
     const statusById = new Map<string, Status>()

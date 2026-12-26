@@ -3836,7 +3836,7 @@ function notTaken(p: Project, q: Kept, found: UndoFound, why: string) {
 /** It is out of the main branch. Its base, tip and commit stay, so that what it changed can still be read. */
 function tookOut(p: Project, q: Kept, back: string, found = q.undo?.found) {
   markMainMoved(p)
-  writeQuest(q, { state: "stopped", undo: { state: "taken", at: Date.now(), found, back }, ended: Date.now(), why: undefined }, { what: "stopped", why: "Taken back." })
+  writeQuest(q, { state: "stopped", undo: { state: "taken", at: Date.now(), found, back }, why: undefined }, { what: "stopped", why: "Taken back." })
   const now = get("project", p.id) ?? p
   if (now.live) save("project", { ...now, backCheck: { commit: back, quests: [q.n], saw: [], at: Date.now(), asked: true } })
   else tellChat(`takeback-${p.id}-${back.slice(0, 12)}`, p.id, liveTry.takenOut(q.n))

@@ -6,6 +6,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import type { Hit, HitKind } from "../../search.ts"
 import type { Project, Quest } from "../../types.ts"
+import { overAt } from "../../clock.ts"
 import { can, isOwner } from "../../rights.ts"
 import type { ActionWhat } from "../../status.ts"
 import { addIsOpen, openAdd, parseRepoInput } from "../add.tsx"
@@ -397,7 +398,7 @@ export function buildLocalEntries(opts: {
       badge: stateText,
       place: pName,
       projectId: q.project,
-      at: q.ended ?? q.at,
+      at: overAt(q) ?? q.at,
       run: () => onNavigate(dest),
     })
   }

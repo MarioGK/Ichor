@@ -1,7 +1,8 @@
 /**
  * Pure quest history: turns quests, tasks and their events into times, retry causes, runs,
- * comparisons and plain-text summaries. Imports only types and hide(), so it runs on the server and in the browser.
+ * comparisons and plain-text summaries. Imports only types, overAt() and hide(), so it runs on the server and in the browser.
  */
+import { overAt } from "./clock.ts"
 import { hide } from "./secret.ts"
 import type { FailCause, Happened, MergeFrom, Quest, QuestState, Run, Task, WaitCause } from "./types.ts"
 
@@ -82,6 +83,7 @@ export type Past = {
   /** It was live and the owner took it back. */
   takenBack?: true
   at: number
+  /** The day it was over (taken back: when it was taken back). For the date only, never for a length. */
   ended?: number
   minutes: number
   parts: Record<Part, number>
@@ -627,6 +629,10 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
   for (const p of PARTS) parts[p] = partsMs[p] / 60_000
   const minutes = totalMs / 60_000
   const runs = buildRuns(q, qTasks, rawEvents, docRuns, end)
+  const takenBack = q.state === "stopped" && !!q.undo
+  // Taken back days later: no run reaches past the moment it went live.
+  if (takenBack) for (const r of runs) if (r.ended !== undefined && r.ended > end) r.ended = Math.max(r.started, end)
+  const over = overAt(q)
   const sawJudge = !!q.judge || !!q.evidence?.length || !!q.found?.length || q.state === "delivered"
     || rawEvents.some(e => e.what === "judge" || e.what === "passed" || e.what === "back")
   const rounds = sawJudge ? Math.max(1, q.round || 1) : 0
@@ -637,9 +643,9 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
     n: q.n,
     title: q.title,
     state: q.state,
-    ...(q.state === "stopped" && q.undo && { takenBack: true as const }),
+    ...(takenBack && { takenBack: true as const }),
     at: q.at,
-    ...(q.ended !== undefined && { ended: q.ended }),
+    ...(over !== undefined && { ended: over }),
     minutes,
     parts,
     again,
@@ -743,7 +749,7 @@ function describeChanges(last: Summary | null, before: Summary | null): string[]
 export function history(quests: Quest[], tasks: Task[], project?: string, now = Date.now()): History {
   const filtered = quests
     .filter(q => (!project || q.project === project) && (q.state === "delivered" || q.state === "stopped") && q.joined === undefined)
-    .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+    .sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   const byQuest = new Map<string, Task[]>()
   for (const t of tasks) {
