@@ -136,6 +136,7 @@ def knock():
 
 
 def load(before):
+    sampled_at = time.time_ns() // 1_000_000
     with open("/proc/loadavg") as f:
         average = float(f.read().split()[0])
     mem = {}
@@ -146,7 +147,7 @@ def load(before):
                 mem[k] = int(v.split()[0])
     disk = os.statvfs(os.path.expanduser("~"))
     now = ticks()
-    out({"load": {"average": average, "cores": len(os.sched_getaffinity(0)), "ticks": [*before, *now], "free": mem["MemAvailable"], "total": mem["MemTotal"], "disk": disk.f_bavail * disk.f_frsize // 1024, "t3": t3["up"]}})
+    out({"load": {"sampledAt": sampled_at, "average": average, "cores": len(os.sched_getaffinity(0)), "ticks": [*before, *now], "free": mem["MemAvailable"], "total": mem["MemTotal"], "disk": disk.f_bavail * disk.f_frsize // 1024, "t3": t3["up"]}})
     return now
 
 

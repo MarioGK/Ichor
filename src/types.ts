@@ -136,7 +136,7 @@ export type Project = {
   /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
   names?: string[]
   named?: number
-  /** To-do texts that could not be noted because the workspace already had 20 open, until the God hears them. */
+  /** Private notices of unsaved to-dos until the God hears them. */
   todoMissed?: string[]
 }
 
@@ -381,7 +381,7 @@ export type Message = {
   /** A person's message is an open note on the God's board until it says what became of it. */
   note?: "open" | "done"
   /** What became of the note. */
-  became?: { kind: BecameKind; quest?: string; why?: string; /** One message can hold several wishes, and each went its own way. */ also?: { kind: BecameKind; quest: string }[] }
+  became?: { kind: BecameKind; replyId?: string; quest?: string; why?: string; /** One message can hold several wishes, and each went its own way. */ also?: { kind: BecameKind; quest: string }[] }
   /** How often the God left it unhandled. */
   missed?: number
   state?: "failed"
@@ -1050,6 +1050,10 @@ export type Todo = {
   text: string
   by: "god" | "you"
   from?: string
+  /** Temporary entry while an incoming owner wish awaits classification or clarification. */
+  pendingWish?: true
+  /** Original wording for recognizing a replay from the same note after a rename. */
+  sourceText?: string
   state: "open" | "done" | "dropped"
   when?: TodoWhen
   /** One pending attempt for a new undated owner request, including its open wake. */

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
 import { addIsOpen, clearWaitingProject, isWaitingProject, openAdd, subscribeOpen } from "./add-state.ts"
+import { BackgroundLive } from "./answer-view.ts"
 import { AtlasHost } from "./atlas/host.tsx"
 import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
@@ -368,7 +369,7 @@ function App() {
   useEffect(() => { if (seen) return loadRest([Chat, Board, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
   useEffect(() => { if (seen) scheduleMediaPrefetch() }, [seen])
 
-  if (!seen) return <GateHost />
+  if (!seen) return <><GateHost /><NotifyHost route={route} page={page} view={view} /></>
 
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
@@ -384,19 +385,21 @@ function App() {
     <PhoneBarHost route={route} view={view} project={project}
       onOpenInbox={owner ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
     <ChatSeenTracker projectId={project?.id} active={chatShown} />
-    <NotifyHost route={route} page={page} view={view} project={project} />
-    <Pictures />
-    {speech && <WaitingVoice route={route} project={project} view={view} />}
-    <ShareHost />
-    <Files />
-    <SearchPanel project={project} />
-    {owner && <RejectQuestHost />}
-    <ContextMenu project={project?.id} />
-    <AddWorkspaceHost />
-    <TipAnnouncer />
-    <CiteLayer />
-    <Feast />
-    <ToastStack />
+    <BackgroundLive value={true}>
+      <NotifyHost route={route} page={page} view={view} project={project} />
+      <Pictures />
+      {speech && <WaitingVoice route={route} project={project} view={view} />}
+      <ShareHost />
+      <Files />
+      <SearchPanel project={project} />
+      {owner && <RejectQuestHost />}
+      <ContextMenu project={project?.id} />
+      <AddWorkspaceHost />
+      <TipAnnouncer />
+      <CiteLayer />
+      <Feast />
+      <ToastStack />
+    </BackgroundLive>
   </div>
   </>
 }

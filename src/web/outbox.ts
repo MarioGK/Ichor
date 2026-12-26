@@ -312,6 +312,7 @@ function refresh(stored = readStored()) {
 }
 refresh()
 
+export const queuedReply = (person: string | undefined, message: string) => snapshot.find(item => item.person === person && item.re?.message === message && !item.wrong)
 export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot)
 export const hasVolatile = () => volatile.some(m => !m.wrong)
 
@@ -323,6 +324,15 @@ let inFlight: { id: string; sentAt: number } | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 const retries = new Map<string, number>()
 const retryAt = new Map<string, number>()
+
+const sendingId = () => inFlight?.id
+export const useSendingId = () => useSyncExternalStore(subscribe, sendingId, sendingId)
+
+function setFlight(next: typeof inFlight) {
+  const changed = inFlight?.id !== next?.id
+  inFlight = next
+  if (changed) emit()
+}
 
 export function attach(send: (payload: object) => boolean, notice: (text: string) => void) {
   sendRaw = send
@@ -342,13 +352,13 @@ function clearTimer() {
 function drain() {
   if (!connected || !who) return
   const mine = snapshot.filter(m => m.person === who && !m.wrong)
-  if (!mine.length) { inFlight = undefined; clearTimer(); return }
+  if (!mine.length) { setFlight(undefined); clearTimer(); return }
 
   const next = mine[0]!
   const now = Date.now()
   if (inFlight) {
     if (inFlight.id !== next.id) {
-      inFlight = undefined
+      setFlight(undefined)
     } else {
       const left = RESEND_MS - (now - inFlight.sentAt)
       if (left > 0) return schedule(left)
@@ -369,15 +379,15 @@ function drain() {
     ...(wireCites?.length ? { cites: wireCites } : {}),
   }
   const ok = sendRaw(payload)
-  if (!ok) { inFlight = undefined; clearTimer(); return }
-  inFlight = { id: next.id, sentAt: now }
+  if (!ok) { setFlight(undefined); clearTimer(); return }
+  setFlight({ id: next.id, sentAt: now })
   schedule(RESEND_MS)
 }
 
 export function onHello(person?: string) {
   who = person ?? ""
   connected = !!who
-  inFlight = undefined
+  setFlight(undefined)
   retryAt.clear()
   retries.clear()
   clearTimer()
@@ -387,12 +397,12 @@ export function onHello(person?: string) {
 
 export function onClose() {
   connected = false
-  inFlight = undefined
+  setFlight(undefined)
   clearTimer()
 }
 
 export function onGot(id: string) {
-  if (inFlight?.id === id) { inFlight = undefined; clearTimer() }
+  if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
   retries.delete(id)
   retryAt.delete(id)
   volatile = volatile.filter(m => m.id !== id)
@@ -404,7 +414,7 @@ export function onGot(id: string) {
 }
 
 export function onRefused(id: string, why: string, again: boolean) {
-  if (inFlight?.id === id) { inFlight = undefined; clearTimer() }
+  if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
   if (again) {
     const n = (retries.get(id) ?? 0) + 1
     retries.set(id, n)
@@ -425,7 +435,7 @@ export function onRefused(id: string, why: string, again: boolean) {
 }
 
 export function removeQueued(id: string) {
-  if (inFlight?.id === id) { inFlight = undefined; clearTimer() }
+  if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
   retries.delete(id)
   retryAt.delete(id)
   volatile = volatile.filter(m => m.id !== id)

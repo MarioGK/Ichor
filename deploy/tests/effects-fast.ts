@@ -1,6 +1,6 @@
 /**
  * Effects cost nothing one feels: 60 quests on a phone with a processor four times slower: what the page has to do for one frame fits into 16.7 ms.
- * Measured while the lights of "you were away" run, while a moment plays on a card, and while pages glide.
+ * Measured while missed deliveries replay, while a moment plays on a card, and while pages glide.
  * The stage with its pictures is not part of the first page, and nothing runs once all is over, or while the page is hidden.
  */
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
@@ -50,20 +50,24 @@ try {
       said.push(`${ms} ms each frame while ${what}`)
       passed++
     }
-    // The phone was put away with Ichor open. Four quests went live meanwhile, and one looks again.
+    // The phone was put away with Ichor open. Three quests went live meanwhile, and one looks again.
     await page.eval(`window.__away = false; Object.defineProperty(document, "hidden", { configurable: true, get: () => window.__away })`)
     const away = (is: boolean) => page.eval(`window.__away = ${is}; document.dispatchEvent(new Event("visibilitychange"))`)
     let next = 34
-    await smooth("the lights run", async () => {
+    await smooth("missed deliveries replay", async () => {
+      await page.waitFor('!document.querySelector(".effect-scene")', { label: "previous replay over" })
+      const before = await page.eval<number>("window.__ichorEffects.met().moments.delivered?.seen ?? 0")
       await away(true)
       for (const q of [next--, next--, next--]) live.change("quest", `q${q}`, { state: "delivered", ended: Date.now() })
       await Bun.sleep(1500)
       need(!await page.eval(`document.querySelector(".back-lights, #effect")`), "Something plays while nobody looks.")
       await page.eval(`document.querySelector('.gb-win-item').scrollIntoView({ block: "start" })`)
       await away(false)
-      await page.waitFor(`document.querySelectorAll(".back-light").length >= 2`, { label: "the lights" })
+      await page.waitFor(`document.querySelector('#effect[data-name="delivered"] canvas')?.width`, { label: "first replay" })
+      await page.waitFor(`window.__ichorEffects.met().moments.delivered?.seen === ${before + 2}`, { label: "second replay" })
     })
-    await page.waitFor(`!document.querySelector(".back-lights")`, { label: "the end of the lights" })
+    await page.waitFor(`!document.querySelector(".effect-scene, .back-lights")`, { label: "the end of replay" })
+    need(await page.eval(`window.__ichorEffects.met().moments.delivered.seen === ${34 - next}`), "Each missed delivery must play once.")
     let n = 15
     await smooth("a part fills on its card", async () => {
       await page.waitFor(`!document.querySelector("#effect")`, { label: "a free stage" })
@@ -77,7 +81,7 @@ try {
       await page.waitFor(`document.querySelector('#effect[data-name="delivered"]')`, { label: "going live" })
     })
     // Over is over: no picture, no light, no answer is left behind.
-    await page.waitFor(`!document.querySelector("#effect, .back-lights, .tap-answer")`, { label: "the end of it all" })
+    await page.waitFor(`!document.querySelector(".effect-scene, .back-lights, .tap-answer")`, { label: "the end of it all" })
     await page.eval(`window.__n = 0; { const r = window.requestAnimationFrame; window.requestAnimationFrame = f => { window.__n++; return r(f) } }`)
     await Bun.sleep(1500)
     const left = await page.eval<number>(`window.__n`)

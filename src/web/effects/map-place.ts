@@ -218,3 +218,23 @@ export function mapPlace(detail: MomentDetail): Place | null {
     },
   }
 }
+
+/** A quest may have left the map since the event. Use a clear edge on this same map. */
+export function mapReplayFallback(project?: string): Place {
+  const labels = worldMasks()
+  return {
+    small: true,
+    find: () => atlas(project)?.pane ?? null,
+    map() {
+      const current = atlas(project)
+      if (!current) return null
+      const { pane, root, box } = current
+      const masks = writingRects()
+      const clip = viewport(pane, root, box, masks)
+      if (!clip) return null
+      const world = pane.querySelector<HTMLElement>(".atlas-world")
+      if (world) labels(world, clip, masks)
+      return edgeFrame(clip, clip, masks, !world, true)
+    },
+  }
+}

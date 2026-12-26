@@ -7,15 +7,17 @@ import { isOwner } from "../../rights.ts"
 import { proposePlaces } from "../../city-places.ts"
 import type { Status, StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
+import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
 import { Composer, Outbox } from "../composer.tsx"
 import { formatCountLine, liveCounts } from "../counts.ts"
 import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
 import { change, order, useAllTasks, useLiveSlice, type State } from "../live.ts"
-import { useOutbox } from "../outbox.ts"
+import { useOutbox, useSendingId } from "../outbox.ts"
 import { go, questPath, Tile, useRoute, type Route } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
+import { cathedralReviews } from "./cathedral-model.ts"
 import { citadelRoute } from "./citadel-route.ts"
 import { remember, worldModel, type City, type SlotMemory } from "./cities.ts"
 import { activateCity, questSheet } from "./city-activation.ts"
@@ -24,6 +26,8 @@ import { CityView } from "./city-view.tsx"
 import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { GrowthPanel, useGrowth } from "./growth.tsx"
 import { MapPriorities } from "./map-priorities.tsx"
+import { messageProgress } from "./message-progress.ts"
+import { MessageProgressList } from "./message-progress.tsx"
 import realmCss from "./realm-style.css" with { type: "text" }
 import { QuestProgress } from "./quest-progress.tsx"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
@@ -368,6 +372,7 @@ export default function Atlas({ project }: { project: Project }) {
   }))
   const tasks = useAllTasks()
   const outbox = useOutbox()
+  const sendingId = useSendingId()
   const wide = useIsWide()
   const pageHidden = usePageHidden()
   const clockNow = useClock()
@@ -390,10 +395,17 @@ export default function Atlas({ project }: { project: Project }) {
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const previousPlace = useRef<string | undefined>(undefined)
+  const [answerTick, setAnswerTick] = useState(0)
+  useEffect(() => subscribeAnswer(() => setAnswerTick(t => t + 1)), [])
+  const isSheetAnswerActive = useCallback(() => {
+    const sheet = sheetRef.current
+    const session = activeAnswer()
+    return !!sheet && !!session && sheet.contains(session.root)
+  }, [])
   useEffect(() => {
     returnFocusRef.current = null
-    if (routed) headingRef.current?.focus({ preventScroll: true })
-  }, [route, routed])
+    if (routed && !isSheetAnswerActive()) headingRef.current?.focus({ preventScroll: true })
+  }, [route, routed, isSheetAnswerActive])
 
   const target = useCallback((_text: string) => ({ project: project.id }), [project.id])
 
@@ -419,6 +431,11 @@ export default function Atlas({ project }: { project: Project }) {
     [project, live.quest, tasks, live.message, sending, live.leader, live.server, etaNow],
   )
 
+  const reviews = useMemo(
+    () => cathedralReviews(project.id, live.quest, tasks),
+    [project.id, live.quest, tasks],
+  )
+
   const localMemory = slotState.projectId === project.id ? slotState.memory : readSlotMemory(project.id)
   const memory = project.places ?? localMemory
 
@@ -441,7 +458,7 @@ export default function Atlas({ project }: { project: Project }) {
   useEffect(() => {
     const previous = previousPlace.current
     previousPlace.current = routed ? "citadel" : city?.id
-    if (routed) return
+    if (routed || isSheetAnswerActive()) return
     if (inCity) {
       if (document.activeElement === document.body) {
         document.querySelector<HTMLElement>(".atlas-city-back")?.focus({ preventScroll: true })
@@ -496,8 +513,29 @@ export default function Atlas({ project }: { project: Project }) {
   )
 
   const stripEntries = useMemo(
-    () => inCity ? needs.filter(entry => city?.quests.includes(entry.id)) : needs,
+    () => inCity ? needs.filter(entry => entry.messageQuestion || city?.quests.includes(entry.id)) : needs,
     [inCity, needs, city],
+  )
+
+  const questionIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const entry of stripEntries) {
+      if (entry.messageQuestion?.note.id) ids.add(entry.messageQuestion.note.id)
+    }
+    return ids
+  }, [stripEntries])
+
+  const progressRows = useMemo(
+    () => messageProgress({
+      project,
+      person: live.me?.id,
+      messages: live.message,
+      quests: live.quest,
+      outbox,
+      questionIds,
+      sendingId,
+    }),
+    [project, live.me?.id, live.message, live.quest, outbox, questionIds, sendingId],
   )
 
   const questById = useMemo(() => {
@@ -526,7 +564,7 @@ export default function Atlas({ project }: { project: Project }) {
   // Focus the new detail, then the remounted city or priority row on dismissal.
   useLayoutEffect(() => {
     const row = panelOrigin.current
-    if (!row) return
+    if (!row || isSheetAnswerActive()) return
     if (selection) {
       headingRef.current?.focus({ preventScroll: true })
       return
@@ -536,7 +574,7 @@ export default function Atlas({ project }: { project: Project }) {
     const target = button?.getClientRects().length ? button : headingRef.current ?? document.querySelector<HTMLButtonElement>(".atlas-progress")
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: "nearest", inline: "nearest" })
-  }, [selection])
+  }, [selection, isSheetAnswerActive])
 
   const { citadelOverview, runningCount, needsCount, waiting, today } = useMemo(
     () => buildAtlasOverview(project, live, tasks, clockNow, model.byId, overviewCity),
@@ -573,7 +611,7 @@ export default function Atlas({ project }: { project: Project }) {
   }, [questById, model.byId, live.message, project.id])
 
   useEffect(() => {
-    if (!selection) return
+    if (!selection || isSheetAnswerActive()) return
     if (selection.kind === "quest") {
       if (!model.byId[selection.questId]) setSelection(null)
     } else if (selection.kind === "wish") {
@@ -593,13 +631,14 @@ export default function Atlas({ project }: { project: Project }) {
     } else if (selection.kind === "needs") {
       if (!stripEntries.length) setSelection(null)
     }
-  }, [selection, setSelection, model.byId, live.message, project.id, sending, stripEntries, findQuestFromWish])
+  }, [selection, setSelection, model.byId, live.message, project.id, sending, stripEntries, findQuestFromWish, isSheetAnswerActive, answerTick])
 
   const focusSheetSoon = useCallback(() => {
     requestAnimationFrame(() => {
+      if (isSheetAnswerActive()) return
       headingRef.current?.focus({ preventScroll: true })
     })
-  }, [])
+  }, [isSheetAnswerActive])
 
   const openSelection = useCallback((next: Selection, panelRow?: string) => {
     panelOrigin.current = panelRow
@@ -621,9 +660,11 @@ export default function Atlas({ project }: { project: Project }) {
     const back = returnFocusRef.current
     returnFocusRef.current = null
     if (back && back.isConnected) {
-      requestAnimationFrame(() => back.focus({ preventScroll: true }))
+      requestAnimationFrame(() => {
+        if (!isSheetAnswerActive()) back.focus({ preventScroll: true })
+      })
     }
-  }, [routed, setSelection])
+  }, [routed, setSelection, isSheetAnswerActive])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -653,6 +694,11 @@ export default function Atlas({ project }: { project: Project }) {
   const openNeedsSheet = useCallback(() => {
     openSelection({ kind: "needs" })
   }, [openSelection])
+
+  const openQuestion = useCallback((messageId: string) => {
+    const entry = stripEntries.find(e => e.messageQuestion?.note.id === messageId)
+    if (entry) openSelection({ kind: "question", key: entry.id })
+  }, [stripEntries, openSelection])
 
   const clearSelection = useCallback(() => {
     if (selection !== null) closeSheet()
@@ -811,6 +857,7 @@ export default function Atlas({ project }: { project: Project }) {
         /> : <p role="status">Opening city…</p>) : <WorldMap
           project={project}
           world={world}
+          reviews={reviews}
           realmStyle={realm.style}
           selectedId={sheetOpen ? activeSelectedId : null}
           announcement={announcement}
@@ -841,6 +888,18 @@ export default function Atlas({ project }: { project: Project }) {
           speech={live.speech}
           open={live.state === "open"}
           placeholder="Ask God…"
+          renderOutbox={onEdit => (
+            <MessageProgressList
+              project={project}
+              projects={live.project}
+              rows={progressRows}
+              open={live.state === "open"}
+              person={live.me?.id}
+              guest={!isOwner(live.me)}
+              onEdit={onEdit}
+              onOpenQuestion={openQuestion}
+            />
+          )}
         />}
       </div>
 

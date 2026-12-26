@@ -20,6 +20,7 @@ import { whyHere } from "../spread.ts"
 import { forGods } from "../server-role.ts"
 import { place, run, takes, type Ran, reserve } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
+import { eligibleBuilder, queueBuilder } from "./builder-dispatch.ts"
 import { angelPlace, reviewServer } from "./angel-place.ts"
 import { all, get, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
@@ -53,6 +54,7 @@ export type WaitAnswer = {
   requireFresh?: boolean
   /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
+  followUp?: string
   /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
   keep: (r: KeptRun) => boolean
   /** While true, hold any new question until the quest works again. */
@@ -186,7 +188,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   const marked: KeptRun = { ...curRun, asked: { state: "sending", count, since: curRun.asked?.since ?? curRun.started } }
   if (!opts.keep(marked)) return busy(look)
   try {
-    await tellRun(marked, () => prompts.askAnswer(), next => {
+    await tellRun(marked, () => opts.followUp ?? prompts.askAnswer(), next => {
       const sent: KeptRun = { ...next, asked: { state: "sent", count, since: marked.asked!.since } }
       if (!opts.keep(sent)) void halt(sent)
     })
@@ -311,11 +313,16 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
 export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, FLASH_ANGEL, quest)
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
-type Start = { title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+type Start = { prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
-export async function agent(p: Project, tier: Tier, quest: string | undefined, x: Start): Promise<Run | Wait> {
+export function agent(p: Project, tier: Tier, quest: string | undefined, x: Start): Promise<Run | Wait> {
+  if (x.task) return queueBuilder(x.task, commit => placeAgent(get("project", p.id) ?? p, tier, quest, x, commit))
+  return placeAgent(p, tier, quest, x)
+}
+
+async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: Start, commit?: () => void): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const q = quest ? get("quest", quest) : undefined
   if (q?.reviewOnly && tier === "judge") {
@@ -327,7 +334,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     const now = q && fresh(q)
     if (x.task) {
       const task = get("task", x.task.id) as KeptTask | undefined
-      if (!now || !task || task.state !== "waiting") return { wait: "The task changed." }
+      if (!now || !task || task !== x.task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
       return decisionFor(project, now, task)
     }
     if (tier === "party") return { wait: "The task is missing." }
@@ -346,7 +353,9 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
     const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
     const s = place(p, quest, runModel, sv => supports(sv, runModel))
     if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
-    return launch(p, tier, quest, x, m.model, runModel, s, reserve(s.id, x.title), () => decide(undefined, true), supports)
+    const release = reserve(s.id, x.title)
+    commit?.()
+    return launch(p, tier, quest, x, m.model, runModel, s, release, () => decide(undefined, true), supports)
   }
   const skip = new Set<string>()
   let waiting: Wait | undefined
@@ -383,6 +392,8 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
   }
   try {
+    const base = x.prepare ? await x.prepare() : x.base
+    if (typeof base !== "string") return base
     const { branch, message: prompt } = "review" in x ? await x.review(runModel) : x
     const here = whyHere(s)
     if (quest) stepEvent(quest, "start", x.n)
@@ -408,7 +419,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         if (current.model !== pickedModel || !server?.on || !(x.task ? takes(get("project", p.id) ?? p, server) : forGods(server)) || !supports(server, runModel))
           return { wait: "Model availability changed. Choosing again." }
       }
-      const starting = t3.start(s, p, { title: x.title, base: x.base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt })
+      const starting = t3.start(s, p, { title: x.title, base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt })
       hold(); hold = undefined
       const r = await starting
       const run: Run = { ...r, here, ...(runModel !== pickedModel && { picked: pickedModel }), ...(brought?.went.length ? { went: [...brought.went] } : {}) }
