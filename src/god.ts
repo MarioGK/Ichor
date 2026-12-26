@@ -5,7 +5,9 @@
  */
 import { canRun, modelList } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
+import { canMarkFirst, directDeps, isOpenDep } from "./first.ts"
 import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
+import { freshNote } from "./fresh-notes.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
 import { onlyOf, ownerOnlyMessage } from "./member.ts"
 import { moves } from "./rights.ts"
@@ -18,7 +20,7 @@ import { act, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun
 import { exact, snippet } from "./reply.ts"
 import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
 import { hide, looksSecret } from "./secret.ts"
-import { line as statusLine, say, stateWord } from "./status.ts"
+import { line as statusLine, openWait, say, stateWord } from "./status.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import { applyWakeAnswer, dropQuestCase, fallbackAsk, formatWakeNote, isWakeActive, writeWakeFiles } from "./stuck.ts"
 import * as t3 from "./t3.ts"
@@ -174,7 +176,7 @@ export function startFresh(x: { project: string; after: string; drop?: string[];
 
   let kept = 0
   for (const m of placeMsgs) {
-    if (m.note !== "open" || m.wake || m.todo) continue
+    if (!freshNote(m)) continue
     if (dropSet.has(m.id)) close(m as Note, "dropped", undefined, "Fresh start")
     else {
       kept++
@@ -1765,6 +1767,49 @@ function miss(p: Project, notes: Note[], why: string) {
   }
 }
 
+const OWNER_ONLY_FIRST = "Only the owner can put a quest first."
+
+function cannotFirstReason(p: Project, q: Quest): string {
+  if (q.state === "pushing" || q.state === "going") return `Quest ${q.n} cannot be put first because it is already going live.`
+  if (q.state === "delivered") return `Quest ${q.n} cannot be put first because it is already ${p.live ? "live" : "delivered"}.`
+  if (q.state === "stopped") return `Quest ${q.n} cannot be put first because it was stopped.`
+  return `Quest ${q.n} cannot be put first right now.`
+}
+
+function firstStatusSentence(p: Project, q: Quest): string {
+  const cur = get("quest", q.id) ?? q
+  const qTasks = all("task").filter(t => t.quest === cur.id)
+  const peers = all("quest").filter(o => o.project === p.id)
+  const byN = new Map(peers.map(o => [o.n, o.title]))
+  let view: Quest = cur
+  const unbegun = !cur.replanned
+    && cur.round <= 1
+    && !qTasks.some(t => t.state !== "waiting" || t.tries > 0 || !!t.run)
+    && !(cur.events ?? []).some(e => e.what === "begun" || e.what === "done")
+  if (cur.first && unbegun && (cur.state === "posted" || (cur.state === "planning" && !cur.leader) || cur.state === "working")) {
+    if (!cur.anyway && !cur.behind?.length) {
+      const openByN = new Map<number, Quest>()
+      for (const o of peers) if (isOpenDep(o)) openByN.set(o.n, o)
+      const deps = directDeps(cur, openByN)
+      if (deps.length) {
+        const behind = deps.map(o => o.n)
+        const behindStuck = deps.filter(o => o.state === "stuck").map(o => o.n)
+        view = { ...cur, behind, ...(behindStuck.length && { behindStuck }) }
+      } else if (!openWait(cur).open) {
+        view = { ...cur, events: [...(cur.events ?? []), { at: Date.now(), what: "waits" as const, cause: "room" as const }] }
+      }
+    }
+  }
+  const s = say(view, qTasks, {
+    guest: false,
+    ask: p.push === "ask",
+    live: !!p.live,
+    archived: !!p.archived,
+    title: n => byN.get(n),
+  })
+  return s.now
+}
+
 /** Does what the God answered, and gives back the notes that it left out. Its answer is untrusted text. */
 export function apply(p: Project, notes: Note[], a: Answer, run: Run, now?: number): Note[] {
   return applyStep(p, notes, a, run, false, now).left
@@ -1853,7 +1898,6 @@ function applyStep(
   const reply = hide(clean(a.reply, 8_000))
   const hasOpenNow = notes.some(m => (get("message", m.id) ?? m).note === "open")
   const namesNote = said.length > 0 || wanted.some(q => list(q?.notes, 100).some(noteOf))
-  const afterRead = turn.follow?.kind === "read" || turn.follow?.kind === "read-refused"
   // An answer with a save, read, or to-do (or a final reply for already-closed notes) is still applied.
   if (!namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
     return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
@@ -1879,6 +1923,9 @@ function applyStep(
     close(m, kind, q, why, linkQuest)
   }
 
+  // Members do not put quests first, teach the God about the owner, touch the folder, or send it to other Gods.
+  const firstResults: { ok: boolean; text: string; quest?: number }[] = []
+
   // What the God is asked about once: a quest near to an open one, words for one that takes no more, and a promise that nobody keeps.
   const ask: string[] = [], held: Held[] = []
   const askable = followCapable && !turn.asked && !readTargets.length && !hasSave
@@ -1900,6 +1947,7 @@ function applyStep(
   }
 
   // 1. Apply quests at once and guard against duplicates across steps.
+  let questFirstUsed = (turn.done.steers ?? []).some(ds => ds.do === "first")
   const newQuests: Quest[] = []
   const claimed = new Set(wanted.flatMap(x => list(x?.notes, 100).flatMap(id => noteOf(id)?.id ?? [])))
   type ParsedQuestEntry = {
@@ -2066,11 +2114,30 @@ function applyStep(
     if (!(turn.done.quests ?? []).some(dq => dq.n === q.n)) {
       turn.done.quests = [...(turn.done.quests ?? []), { n: q.n, title: q.title, notes: entry.from.map(m => m.id) }]
     }
+    if (x?.first === true && !questFirstUsed) {
+      questFirstUsed = true
+      if (!existing) {
+        if (!trusted) {
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: false, text: OWNER_ONLY_FIRST, quest: q.n })
+        } else if (canMarkFirst(q)) {
+          act(q, "first")
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: true, text: firstStatusSentence(p, q), quest: q.n })
+        } else {
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: false, text: cannotFirstReason(p, q), quest: q.n })
+        }
+      }
+    }
     for (const m of entry.from) doneNote(m, "quest", q)
   }
 
   // 2. Apply steers at once and guard against duplicates across steps.
-  const singleFallback = fallbackQuests.size === 1 ? [...fallbackQuests][0] : undefined
+  const replyQuests = new Set(notePool.flatMap(m => { const rq = reQuestOf(m); return rq ? [rq.n] : [] }))
+  const singleFallback = fallbackQuests.size === 1
+    ? [...fallbackQuests][0]
+    : replyQuests.size === 1 ? [...replyQuests][0] : undefined
   const steers = list(a.steer, 20).map(x => {
     let n = Number(x?.quest)
     if (!byNumber(n) && singleFallback !== undefined) n = singleFallback
@@ -2116,6 +2183,19 @@ function applyStep(
         }
         act(now, s.do)
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: s.do, notes: from.map(m => m.id) }]
+      } else if (s.do === "first") {
+        if (!trusted) {
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: false, text: OWNER_ONLY_FIRST, quest: n })
+        } else if (!canMarkFirst(now)) {
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: false, text: cannotFirstReason(p, now), quest: n })
+        } else {
+          act(now, "first")
+          now = get("quest", now.id) ?? now
+          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "first", notes: from.map(m => m.id) }]
+          firstResults.push({ ok: true, text: firstStatusSentence(p, now), quest: n })
+        }
       } else if (s.do === "add" && steerText) {
         // The person's exact words travel with the quest, and the God's only when there are none.
         now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)) })
@@ -2181,8 +2261,6 @@ function applyStep(
     if (res.doneTodos.length) turn.done.todos = res.doneTodos
     todoApplied = res.applied
   }
-
-  // Members do not teach the God about the owner, do not touch the folder, and do not send it to other Gods.
   const folderReady = home.status().state !== "off"
   const forbiddenWhy = saveForbiddenWhy(notePool)
 
@@ -2471,8 +2549,11 @@ function applyStep(
     return { left: openAfter, turn, follow, nextNotes, newlySaved: newlySaved.length > 0 }
   }
 
-  // An answer after a granted or refused read without a reply did not deal with the question yet.
-  if (followCapable && afterRead && !reply && !readFailedWhy) {
+  // Folder actions can be finished while the question still needs an answer.
+  const incoming = turn.follow?.kind
+  const afterRead = incoming === "read" || incoming === "read-refused"
+  const afterRefusal = incoming === "save-refused" || incoming === "answer-only"
+  if (followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
     const openAfter = notes.filter(m => !closed.has(m.id))
     return {
       left: openAfter,
@@ -2480,9 +2561,11 @@ function applyStep(
       nextNotes: openAfter.length ? openAfter : notes,
       newlySaved: newlySaved.length > 0,
       unhandled: true,
-      missWhy: turn.follow?.kind === "read-refused"
-        ? "I did not reply after the folder read was refused"
-        : "I did not reply after reading the folder",
+      missWhy: afterRefusal
+        ? "I did not reply after the save was refused"
+        : incoming === "read-refused"
+          ? "I did not reply after the folder read was refused"
+          : "I did not reply after reading the folder",
     }
   }
 
@@ -2491,7 +2574,7 @@ function applyStep(
   if (!saveStrippedReply) {
     for (const s of said) {
       if (closed.has(s.m.id)) continue
-      if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || todoApplied > 0 || (turn.done.todos?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || scheduleActivity)) {
+      if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || todoApplied > 0 || (turn.done.todos?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || scheduleActivity || firstResults.length > 0)) {
         doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
       }
     }
@@ -2503,29 +2586,51 @@ function applyStep(
     }
   }
 
-  const fromPerson = notePool.some(m => !otherGodNote(m))
-  const asks = fromPerson && a.asks === true
-  const answers = asks
-    ? [...new Set(list(a.answers, 10).map(x => clean(x, 30).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 2)
-    : []
   const allSaved = turn.done.saved ?? []
   const newlySavedIds = new Set(newlySaved.map(s => s.id))
   const savedWithState = allSaved.map(s => newlySavedIds.has(s.id) ? s : { ...s, ...home.saveState(s.id) })
+
+  const firstRefusal = firstResults.find(r => !r.ok)
+  const firstOk = [...firstResults].reverse().find(r => r.ok)
+  const onlyFirstSteer = !turn.done.quests?.length
+    && !allSaved.length
+    && !turn.done.remember?.length
+    && !turn.done.routines?.length
+    && !turn.done.todos?.length && !scheduleActivity
+    && !turn.done.tell?.length
+    && !(turn.done.steers ?? []).some(s => s.do !== "first")
+    && !said.some(s => s.kind === "answer" || s.kind === "dropped" || s.kind === "same")
+  const replacedByFirst = !!firstRefusal || (!!firstOk && onlyFirstSteer)
+
+  const fromPerson = notePool.some(m => !otherGodNote(m))
+  const asks = fromPerson && !replacedByFirst && a.asks === true
+  const answers = asks
+    ? [...new Set(list(a.answers, 10).map(x => clean(x, 30).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 2)
+    : []
+
+  const withFirstReply = firstRefusal
+    ? firstRefusal.text
+    : firstOk
+      ? (onlyFirstSteer || !replyText
+          ? firstOk.text
+          : replyText.includes(firstOk.text) ? replyText : `${replyText}\n${firstOk.text}`)
+      : replyText
 
   // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
   const finalReply = readFailedWhy
     ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
     : newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
-      : replyText
+      : withFirstReply
 
   // What is said to another God, or because of it, is not for members who do not belong to that one.
   // What answers a to-do wake is only for the owner, never for members of a shared God.
   const otherGod = notePool.find(m => m.other)?.other
   const todoTurn = notePool.some(m => !!m.todo)
-  if (finalReply || savedWithState.length) {
+  const replyId = `reply-${first.id}-${turn.started}`
+  if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     save("message", {
-      id: `reply-${first.id}-${turn.started}`,
+      id: replyId,
       project: p.id,
       from: "god",
       text: finalReply,

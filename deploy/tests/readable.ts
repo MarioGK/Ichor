@@ -7,12 +7,12 @@
  *   EOCD comment, data descriptor, CP437 name, cheap names(tail, readRange), nested zip,
  *   half-cut docx, docx with DOCTYPE, xlsx with 1904 dates + inline strings + 1,000,000 rows claimed,
  *   pptx with reversed slide order, blank/image-only PDF, UTF-16 & windows-1252 & semicolon/tab CSV,
- *   non-opened kinds (oldoffice, archive, program).
+ *   script source and non-opened kinds (oldoffice, archive, binary programs).
  * - Process isolation: parent timer stays responsive, max 2 concurrent workers, child env holds
  *   no secret keys (verified via /proc/<pid>/environ), memory limit via /proc/<pid>/statm,
  *   no files written outside temp dir, no leftover worker processes, and timing/RSS on largest sample.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { deflateRawSync } from "node:zlib"
@@ -613,6 +613,47 @@ try {
     const winRes = await readable(winFile, "table", "prices.tsv")
     need(winRes.sheets?.[0]?.rows[1]?.[0] === "café" && winRes.sheets?.[0]?.rows[1]?.[1] === "€10",
       `win-1252 TSV failed: ${JSON.stringify(winRes.sheets)}`)
+
+    // The worker gets a temporary path. Only the original name and verified bytes identify a script.
+    const temp = join(workDir, "program.tmp")
+    const source = "  Write-Output 'café'\r\n\t"
+    const le = Buffer.from("\ufeff" + source, "utf16le")
+    for (const [name, bytes, expected] of [
+      ["run.PS1", le, source],
+      ["be.ps1", Buffer.from(le).swap16(), source],
+      ["price.cmd", Buffer.from("echo caf\xe9 \x80\r\n", "latin1"), "echo café €\r\n"],
+      ["tool", enc.encode("\ufeff#!/bin/sh\necho ü\n"), "#!/bin/sh\necho ü\n"],
+      ["blank.sh", enc.encode(" \t\n"), " \t\n"],
+    ] as const) {
+      writeFileSync(temp, bytes)
+      const got = await readable(temp, "program", name)
+      need(got.kind === "program" && got.text === expected && !got.missing.length, `${name}: ${JSON.stringify(got)}`)
+    }
+
+    const late = "#!/bin/sh\n" + "x".repeat(410_000)
+    for (const [name, bytes] of [
+      ["text.exe", enc.encode("just printable bytes")],
+      ["fake.py", enc.encode("print(42)")],
+      ["fake.sh", enc.encode("MZentirely printable")],
+      ["fake.cmd", enc.encode("\x7fELFprintable")],
+      ["fake.bat", enc.encode("<html>fake script</html>")],
+      ["late.sh", enc.encode(late + "\0")],
+      ["late", enc.encode(late + "\x01")],
+      ["late.ps1", Buffer.from("\ufeff" + late + "\x7f", "utf16le")],
+      ["broken.ps1", le.subarray(0, le.length - 1)],
+    ] as const) {
+      writeFileSync(temp, bytes)
+      const got = await readable(temp, "program", name)
+      need(got.kind === "program" && !got.text && got.missing.some(m => /script source/i.test(m)), `${name}: unsafe view`)
+    }
+    writeFileSync(temp, late)
+    const cut = await readable(temp, "program", "tool")
+    need(cut.text === late.slice(0, 400_000) && cut.missing.some(m => /cut at 400,000/.test(m)), "Script truncation failed")
+    truncateSync(temp, 50 * 1024 * 1024 + 1)
+    const large = await readable(temp, "program", "tool")
+    need(!large.text && large.missing.some(m => /too large/.test(m)), "Script exceeded the upload limit")
+    const directory = await readable(workDir, "program", "directory.sh")
+    need(!directory.text && directory.missing.some(m => /regular file/.test(m)), "Script reader accepted a directory")
 
     // Non-opened kinds must always return plain missing, never empty without reason
     const dummyPath = join(workDir, "dummy.bin")

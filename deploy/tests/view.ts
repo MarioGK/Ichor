@@ -198,6 +198,24 @@ try {
     need(JSON.stringify(second) === JSON.stringify(first), `${spec.file}: cached result differed from first call`)
   }
 
+  // Replace pre-script cache entries once, including for binaries which still have no source.
+  for (const [id, source, binary] of [
+    ["cached_script", "#!/usr/bin/env python3\nprint(42)\n", false],
+    ["cached_binary", "MZprintable binary", true],
+  ] as const) {
+    const doc = storeRawMedia(id, "clean.py", new TextEncoder().encode(source), { kind: "program" })
+    const path = join(viewDir, `${id}.json`)
+    const obsolete = "Programs are kept as files and are never opened or run."
+    writeFileSync(path, JSON.stringify({ kind: "program", text: "", missing: [obsolete] }), { mode: 0o600 })
+    const before = workerCount()
+    const [first, concurrent] = await Promise.all([view(doc), view(doc)])
+    need(first.kind === "program" && first.text === (binary ? "" : source), `${id}: wrong program view`)
+    need(binary ? first.missing.length > 0 && !first.missing.includes(obsolete) : !first.missing.length, `${id}: stale refusal`)
+    need(concurrent === first && workerCount() === before + 1, `${id}: expected one shared refresh`)
+    need((statSync(path).mode & 0o777) === 0o600, `${id}: insecure replacement cache`)
+    need(JSON.stringify(await view(doc)) === JSON.stringify(first) && workerCount() === before + 1, `${id}: cache miss`)
+  }
+
   // 2. Two calls at once read only once
   {
     const guideBytes = new Uint8Array(readFileSync(join(sampleDir, "guide.pdf")))

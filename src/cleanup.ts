@@ -53,7 +53,12 @@ d="$HOME/ichor/projects/$ID"
 [ -d "$d/.git" ] || { echo @done; exit 0; }
 exec 9>"$d.lock"
 flock -w 150 9
-git -C "$d" fetch -q --prune origin 9>&-
+fetched=0
+for _try in 1 2 3 4; do
+  if git -C "$d" fetch -q --prune origin 9>&-; then fetched=1; break; fi
+  sleep 0.3
+done
+[ "$fetched" = "1" ] || exit 1
 real_d=$(realpath -e "$d" 2>/dev/null || true)
 t3_wt="\${T3CODE_HOME:-$HOME/.t3}/worktrees"
 real_root=$(realpath -e "$t3_wt" 2>/dev/null || true)

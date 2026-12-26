@@ -197,7 +197,11 @@ need(renameForMime("keep.jpeg", "image/jpeg") === "keep.jpeg", "renameForMime ke
 
 // --- 2. Browser tests in Chromium under Ichor's exact CSP ---
 
+const requireChromium = process.env.ICHOR_PHOTO_REQUIRE_CHROMIUM === "1"
 if (!findChromium()) {
+  if (requireChromium) {
+    throw new Error("ICHOR_PHOTO_REQUIRE_CHROMIUM=1 is set, but Chromium was not found.")
+  }
   console.log("Static photo.ts checks passed (Chromium not found, skipping browser checks).")
   process.exit(0)
 }
@@ -247,6 +251,31 @@ declare global {
       wasW: number; wasH: number; was: number
       nowW: number; nowH: number; now: number
       changed: boolean; ms: number
+    }>
+    __runComposite: (spec: {
+      name: string
+      mime: "image/jpeg" | "image/png"
+      mode: "screen" | "mixed" | "photo"
+      bandY?: number
+      bandH?: number
+      jpegQuality?: number
+      returnInputBase64?: boolean
+    }) => Promise<{
+      name: string
+      type: string
+      changed: boolean
+      was: number
+      now: number
+      note?: string
+      ms: number
+      wasW: number
+      wasH: number
+      coverage: number
+      sameBytes: boolean
+      inHeadBase64: string
+      outHeadBase64: string
+      inBase64?: string
+      decoded?: { w: number; h: number }
     }>
     __runTransparentLargePng: () => Promise<{
       was: number; now: number; type: string; changed: boolean; ms: number
@@ -381,6 +410,82 @@ window.__runScreenAsJpeg = async () => {
     wasW: img.naturalWidth, wasH: img.naturalHeight, was: file.size,
     nowW: d.w, nowH: d.h, now: res.file.size,
     changed: res.changed, ms,
+  }
+}
+
+async function loadSampleImg(url: string): Promise<HTMLImageElement> {
+  const img = new Image()
+  img.src = url
+  await img.decode()
+  return img
+}
+
+window.__runComposite = async (spec) => {
+  const screen = await loadSampleImg("/samples/screen.png")
+  const w = screen.naturalWidth
+  const h = screen.naturalHeight
+  const c = document.createElement("canvas")
+  c.width = w
+  c.height = h
+  const ctx = c.getContext("2d")!
+  let coverage = 0
+  if (spec.mode === "photo") {
+    const photo = await loadSampleImg("/samples/photo.png")
+    ctx.fillStyle = "#000000"
+    ctx.fillRect(0, 0, w, h)
+    ctx.drawImage(photo, 0, 0, photo.naturalWidth, photo.naturalHeight, 0, 0, w, h)
+    coverage = 1
+  } else {
+    ctx.drawImage(screen, 0, 0, w, h)
+    if (spec.mode === "mixed") {
+      const photo = await loadSampleImg("/samples/photo.png")
+      const by = spec.bandY ?? 0
+      const bh = spec.bandH ?? 0
+      ctx.globalAlpha = 1
+      ctx.drawImage(photo, 0, 0, photo.naturalWidth, photo.naturalHeight, 0, by, w, bh)
+      coverage = bh / h
+    }
+  }
+  const blob = await new Promise<Blob>(r =>
+    c.toBlob(b => r(b!), spec.mime, spec.mime === "image/jpeg" ? (spec.jpegQuality ?? 0.85) : undefined),
+  )
+  c.width = 0
+  c.height = 0
+  const inBytes = new Uint8Array(await blob.arrayBuffer())
+  const file = new File([blob], spec.name, { type: spec.mime })
+  const t0 = performance.now()
+  const res = await preparePhoto(file)
+  const ms = Math.round(performance.now() - t0)
+  const outBytes = new Uint8Array(await res.file.arrayBuffer())
+  let sameBytes = inBytes.length === outBytes.length
+  if (sameBytes) {
+    for (let i = 0; i < inBytes.length; i++) {
+      if (inBytes[i] !== outBytes[i]) { sameBytes = false; break }
+    }
+  }
+  let decoded
+  if (!res.note) {
+    try {
+      const d = await decodeCorners(res.file)
+      decoded = { w: d.w, h: d.h }
+    } catch {}
+  }
+  return {
+    name: res.file.name,
+    type: res.file.type,
+    changed: res.changed,
+    was: res.was,
+    now: res.file.size,
+    note: res.note,
+    ms,
+    wasW: w,
+    wasH: h,
+    coverage,
+    sameBytes,
+    inHeadBase64: toBase64(inBytes.subarray(0, 64)),
+    outHeadBase64: toBase64(outBytes.subarray(0, 64)),
+    inBase64: spec.returnInputBase64 ? toBase64(inBytes) : undefined,
+    decoded,
   }
 }
 
@@ -557,6 +662,24 @@ interface TableRow {
 }
 const rows: TableRow[] = []
 
+interface MixedRow {
+  name: string
+  coverage: string
+  inSpec: string
+  outSpec: string
+  bytesBefore: number
+  bytesAfter: number
+  ms: number
+  status: string
+}
+const mixedRows: MixedRow[] = []
+
+function fmtMime(mime: string | undefined): string {
+  if (mime === "image/jpeg") return "JPEG"
+  if (mime === "image/png") return "PNG"
+  return mime ?? "unknown"
+}
+
 try {
   // Confirm exact CSP header on server
   const rootRes = await fetch(modServer.url)
@@ -723,6 +846,127 @@ try {
     {
       const js = await page.eval<any>(`window.__runScreenAsJpeg()`)
       need(!js.changed && js.nowW === js.wasW && js.nowH === js.wasH && js.now === js.was, `JPEG screenshot should not shrink: ${JSON.stringify(js)}`)
+    }
+
+    // 5b. Mixed screenshots with embedded photographs, controls, and GPS stripping without shrinking
+    {
+      type MixedCase = {
+        label: string
+        name: string
+        mime: "image/jpeg" | "image/png"
+        mode: "screen" | "mixed" | "photo"
+        bandY?: number
+        bandH?: number
+        jpegQuality?: number
+        coverageLabel: string
+        expectKeep: boolean
+        returnInputBase64?: boolean
+      }
+      const cases: MixedCase[] = [
+        { label: "jpeg-0pct-text", name: "screen-0pct.jpg", mime: "image/jpeg", mode: "screen", coverageLabel: "0%", expectKeep: true },
+        { label: "jpeg-18pct-mid", name: "screen-18pct-mid.jpg", mime: "image/jpeg", mode: "mixed", bandY: 1000, bandH: 503, coverageLabel: "18% (mid)", expectKeep: true },
+        { label: "jpeg-33pct-mid", name: "screen-33pct-mid.jpg", mime: "image/jpeg", mode: "mixed", bandY: 740, bandH: 932, coverageLabel: "33% (mid)", expectKeep: true },
+        { label: "jpeg-68pct-top", name: "screen-68pct-top.jpg", mime: "image/jpeg", mode: "mixed", bandY: 0, bandH: 1901, coverageLabel: "68% (top)", expectKeep: true, returnInputBase64: true },
+        { label: "jpeg-68pct-bottom", name: "screen-68pct-bottom.jpg", mime: "image/jpeg", mode: "mixed", bandY: 895, bandH: 1901, coverageLabel: "68% (bottom)", expectKeep: true },
+        { label: "jpeg-68pct-middle", name: "screen-68pct-middle.jpg", mime: "image/jpeg", mode: "mixed", bandY: 447, bandH: 1901, coverageLabel: "68% (middle)", expectKeep: true },
+        { label: "png-33pct-mid", name: "screen-33pct-mid.png", mime: "image/png", mode: "mixed", bandY: 740, bandH: 932, coverageLabel: "33% (mid)", expectKeep: true },
+        { label: "png-68pct-top", name: "screen-68pct-top.png", mime: "image/png", mode: "mixed", bandY: 0, bandH: 1901, coverageLabel: "68% (top)", expectKeep: true },
+        { label: "png-68pct-bottom", name: "screen-68pct-bottom.png", mime: "image/png", mode: "mixed", bandY: 895, bandH: 1901, coverageLabel: "68% (bottom)", expectKeep: true },
+        { label: "photo-only-jpg", name: "photo-only-1290x2796.jpg", mime: "image/jpeg", mode: "photo", jpegQuality: 0.9, coverageLabel: "100% (photo)", expectKeep: false },
+        { label: "photo-only-png", name: "photo-only-1290x2796.png", mime: "image/png", mode: "photo", coverageLabel: "100% (photo)", expectKeep: false },
+      ]
+
+      let mixed68JpgBase64 = ""
+      for (const c of cases) {
+        const res = await page.eval<any>(`window.__runComposite(${JSON.stringify({
+          name: c.name,
+          mime: c.mime,
+          mode: c.mode,
+          bandY: c.bandY,
+          bandH: c.bandH,
+          jpegQuality: c.jpegQuality,
+          returnInputBase64: c.returnInputBase64,
+        })})`)
+        const inFmt = sniff(Buffer.from(res.inHeadBase64, "base64"))
+        const outFmt = sniff(Buffer.from(res.outHeadBase64, "base64"))
+        need(inFmt === c.mime, `${c.label}: unexpected input format ${inFmt}`)
+        need(!res.note, `${c.label}: unexpected error note: ${res.note}`)
+        need(res.decoded && res.decoded.w > 0 && res.decoded.h > 0, `${c.label}: output failed to decode`)
+        need(res.wasW === 1290 && res.wasH === 2796, `${c.label}: expected 1290x2796 input, got ${res.wasW}x${res.wasH}`)
+        if (c.returnInputBase64) mixed68JpgBase64 = res.inBase64
+
+        if (c.expectKeep) {
+          need(!res.changed, `${c.label}: should not re-encode (${res.wasW}x${res.wasH} -> ${res.decoded.w}x${res.decoded.h}, ${fmtMime(outFmt)})`)
+          need(res.sameBytes, `${c.label}: output bytes differed from input`)
+          need(res.decoded.w === 1290 && res.decoded.h === 2796, `${c.label}: dimensions shrank to ${res.decoded.w}x${res.decoded.h}`)
+          need(outFmt === c.mime && res.type === c.mime, `${c.label}: format changed to ${outFmt} / ${res.type}`)
+        } else {
+          need(res.changed, `${c.label}: photo-only control should shrink`)
+          need(outFmt === "image/jpeg" && res.type === "image/jpeg", `${c.label}: expected JPEG output, got ${outFmt} / ${res.type}`)
+          need(Math.max(res.decoded.w, res.decoded.h) <= 2048, `${c.label}: long side exceeds 2048px (${res.decoded.w}x${res.decoded.h})`)
+          need(res.decoded.w === 945 && res.decoded.h === 2048, `${c.label}: expected 945x2048, got ${res.decoded.w}x${res.decoded.h}`)
+          need(res.now < res.was, `${c.label}: expected smaller bytes (${res.was} -> ${res.now})`)
+          if (c.mime === "image/png") {
+            need(res.name.endsWith(".jpg"), `${c.label}: expected .jpg rename, got ${res.name}`)
+          }
+        }
+
+        mixedRows.push({
+          name: c.label,
+          coverage: c.coverageLabel,
+          inSpec: `${fmtMime(inFmt)} ${res.wasW}x${res.wasH}`,
+          outSpec: `${fmtMime(outFmt)} ${res.decoded.w}x${res.decoded.h}`,
+          bytesBefore: res.was,
+          bytesAfter: res.now,
+          ms: res.ms,
+          status: c.expectKeep ? "kept exact" : `shrunk -> ${fmtMime(outFmt)}`,
+        })
+      }
+
+      // Mixed 68% JPEG screenshot with invented EXIF GPS + XMP GPS -> strips location without shrinking or resampling
+      const rawMixed = Buffer.from(mixed68JpgBase64, "base64")
+      need(rawMixed.length > 4 && rawMixed[0] === 0xff && rawMixed[1] === 0xd8, "mixed 68% JPEG fixture invalid")
+      const tiff1 = makeTiffWithOrientationAndGps(1)
+      const exifSegLen = 8 + tiff1.length
+      const app1Exif = Buffer.concat([
+        Buffer.from([0xff, 0xe1, (exifSegLen >> 8) & 0xff, exifSegLen & 0xff]),
+        Buffer.from("Exif\0\0"),
+        tiff1,
+      ])
+      const xmpPayload = Buffer.from(
+        'http://ns.adobe.com/xap/1.0/\0<x:xmpmeta><rdf:RDF xmlns:exif="http://ns.adobe.com/exif/1.0/"><rdf:Description exif:GPSLatitude="12,20N"><exif:GPSLongitude>34,34E</exif:GPSLongitude></rdf:Description></rdf:RDF></x:xmpmeta>',
+      )
+      const xmpSegLen = 2 + xmpPayload.length
+      const app1Xmp = Buffer.concat([
+        Buffer.from([0xff, 0xe1, (xmpSegLen >> 8) & 0xff, xmpSegLen & 0xff]),
+        xmpPayload,
+      ])
+      const mixedWithPlace = Buffer.concat([rawMixed.subarray(0, 2), app1Exif, app1Xmp, rawMixed.subarray(2)])
+      const beforePlaceMeta = inspectJpeg(mixedWithPlace)
+      need(beforePlaceMeta.hasGps && beforePlaceMeta.hasXmpGps && beforePlaceMeta.sosOffset > 0, "mixed GPS setup invalid")
+
+      const gpsRes = await page.eval<any>(
+        `window.__runBytes(${JSON.stringify(mixedWithPlace.toString("base64"))}, "screen-68pct-gps.jpg", "image/jpeg")`,
+      )
+      const gpsOut = Buffer.from(gpsRes.base64, "base64")
+      const gpsOutFmt = sniff(gpsOut.subarray(0, 64))
+      const afterPlaceMeta = inspectJpeg(gpsOut)
+      need(gpsRes.changed && !gpsRes.note, `mixed-68pct-gps should strip GPS without error: ${JSON.stringify({ ...gpsRes, base64: undefined })}`)
+      need(gpsOutFmt === "image/jpeg" && gpsRes.type === "image/jpeg", `mixed-68pct-gps format changed: ${gpsOutFmt} / ${gpsRes.type}`)
+      need(gpsRes.decoded?.w === 1290 && gpsRes.decoded?.h === 2796, `mixed-68pct-gps shrank to ${JSON.stringify(gpsRes.decoded)}`)
+      need(!afterPlaceMeta.hasGps && !afterPlaceMeta.hasXmpGps, `mixed-68pct-gps still has GPS/XMP: ${JSON.stringify(afterPlaceMeta)}`)
+      need(afterPlaceMeta.sosOffset > 0 && gpsOut.subarray(afterPlaceMeta.sosOffset).equals(mixedWithPlace.subarray(beforePlaceMeta.sosOffset)),
+        "mixed-68pct-gps JPEG scan data changed — location removal must not resample!")
+      mixedRows.push({
+        name: "jpeg-68pct-gps",
+        coverage: "68% (top+GPS)",
+        inSpec: "JPEG 1290x2796",
+        outSpec: `${fmtMime(gpsOutFmt)} ${gpsRes.decoded.w}x${gpsRes.decoded.h}`,
+        bytesBefore: gpsRes.was,
+        bytesAfter: gpsRes.now,
+        ms: gpsRes.ms,
+        status: "GPS stripped, same scan",
+      })
     }
 
     // 6. Transparent large PNG (> 2048 px) -> NEVER becomes JPEG!
@@ -1010,6 +1254,12 @@ console.log(`${pad("File", 16)} ${pad("Before B", 10, true)} ${pad("After B", 10
 console.log("-".repeat(98))
 for (const r of rows) {
   console.log(`${pad(r.file, 16)} ${pad(r.bytesBefore, 10, true)} ${pad(r.bytesAfter, 10, true)}  ${pad(r.pxBefore, 18)} ${pad(r.pxAfter, 12)} ${pad(`${r.ms}ms`, 7, true)}  ${r.status}`)
+}
+console.log("\nMixed screenshot & control table (Chromium under Ichor CSP):")
+console.log(`${pad("Case", 19)} ${pad("Coverage", 14)} ${pad("Input", 15)} ${pad("Output", 15)} ${pad("Before B", 10, true)} ${pad("After B", 10, true)} ${pad("Time", 7, true)}  Result`)
+console.log("-".repeat(118))
+for (const r of mixedRows) {
+  console.log(`${pad(r.name, 19)} ${pad(r.coverage, 14)} ${pad(r.inSpec, 15)} ${pad(r.outSpec, 15)} ${pad(r.bytesBefore, 10, true)} ${pad(r.bytesAfter, 10, true)} ${pad(`${r.ms}ms`, 7, true)}  ${r.status}`)
 }
 console.log(`\nHEIF worker requests (Chromium): ${heifRequests.length} (0 before HEIC; loaded only on HEIC under unchanged CSP).`)
 console.log(firefoxSummary)
