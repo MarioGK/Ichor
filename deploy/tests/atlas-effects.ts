@@ -36,6 +36,9 @@ async function start(page: Page, width: number, url: string) {
   await motion(page, false)
   await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
     localStorage.setItem("effects", JSON.stringify({strength:"strong",sound:true,volume:42,offered:true}))
+    window.AudioContext = class extends AudioContext {
+      constructor(...args) { super(...args); window.atlasAudio = this }
+    }
     window.starts = []
     window.maxActive = 0
     document.addEventListener("DOMContentLoaded", () => {
@@ -114,9 +117,17 @@ async function exercise(page: Page, width: number, inside: boolean) {
   const begin = async (name: string) => {
     await page.waitFor(`document.querySelector('#effect[data-name="${name}"] canvas')?.width`, { interval: 15, label: `${view} ${width} ${name}` })
   }
-  const reset = () => page.eval("starts.length = 0; window.__ichorEffects.resetStats()")
+  async function reset(audible = true) {
+    await page.eval("starts.length = 0; window.__ichorEffects.resetStats()")
+    // Count eligible sounds with Chromium's real context ready before the event.
+    // atlas-effect-history separately exercises refused, suspended and late resumes.
+    if (audible) {
+      await page.eval("window.atlasAudio.resume()")
+      assert.equal(await page.eval(`${status}.audio.state`), "running")
+    }
+  }
   async function check(names: string[], sounds = names.length) {
-    await page.waitFor(idle)
+    await page.waitFor(`${idle} && ${status}.audio.state !== "running"`)
     await Bun.sleep(100)
     assert.deepEqual(await page.eval("starts"), names)
     assert.equal(await page.eval("maxActive"), 1)
@@ -127,7 +138,7 @@ async function exercise(page: Page, width: number, inside: boolean) {
   async function play(name: string, send: () => void, opts: {
     label?: string; at?: string; quiet?: boolean; edge?: boolean; still?: boolean
   } = {}) {
-    await reset()
+    await reset(!opts.quiet)
     const before = await page.eval(camera)
     send()
     await begin(name)
@@ -207,7 +218,7 @@ async function exercise(page: Page, width: number, inside: boolean) {
       const feast = live.get("user", "me").feast
       live.change("quest", "q10", { state: "pushing", ended: undefined })
       await page.waitFor(`!!document.querySelector('.atlas-city-card[data-place="q10"][data-group="run"]')`)
-      await reset()
+      await reset(false)
       live.change("quest", "q8", { state: "delivered", ended: Date.now() })
       await Bun.sleep(2400)
       await check([])
@@ -218,7 +229,7 @@ async function exercise(page: Page, width: number, inside: boolean) {
       assert.equal(live.get("user", "me").feast, ended)
 
       // A delivery at the citadel has no destination inside this city.
-      await reset()
+      await reset(false)
       live.say("quest", quest(9, project, "delivered", { ended: Date.now(), round: 2 }))
       await Bun.sleep(1350)
       await check([])
