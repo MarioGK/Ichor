@@ -394,6 +394,13 @@
   overflow-wrap: anywhere;
 }
 
+.atlas-sheet-body .eta-line {
+  padding: 8px 10px;
+  border: 1px solid var(--seam);
+  border-radius: 2px;
+  background: var(--ground);
+}
+
 .atlas-sheet-title-row {
   display: flex;
   align-items: center;
@@ -662,6 +669,13 @@
   font-size: 12px;
   color: var(--dim);
   white-space: nowrap;
+}
+
+/* "Ready for live · at most 1 h 10" takes two lines, so that the title keeps its room on the phone. */
+.atlas-fold-sub {
+  max-width: 42%;
+  text-align: right;
+  white-space: normal;
 }
 
 .atlas-fold-num {

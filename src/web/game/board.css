@@ -856,10 +856,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-.gb-usual {
-  font-size: 12px;
-  color: var(--dim);
-  font-variant-numeric: tabular-nums;
+.gb-steps-wrap .eta-line {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
 }
 
 /* Active workers list inside unfolded running card */

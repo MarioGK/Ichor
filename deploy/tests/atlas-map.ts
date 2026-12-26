@@ -1,7 +1,7 @@
 /**
  * SSR checks for the Blood Atlas sheets (quest, wish, citadel, needs), citadelStage/citadelCaption,
  * and CSS/source hygiene across atlas.css and world-map.css:
- * - every QuestState renders its sheet with say()'s now/next/you, status.act button, and quest page link
+ * - every QuestState renders its sheet with say()'s now/next/you, eta()'s estimate, status.act button, and quest page link
  * - sheet buttons sit in a dedicated .atlas-sheet-foot outside the scrolling .atlas-sheet-body (and archived shows only Open)
  * - citadelStage and citadelCaption cover young (0..3), rising (4..9), grown (10+), whole and cracked
  * - citadel sheet shows stuck quests and the 1440px developer overview (Now, Next to go live, Live today, Servers, Stats)
@@ -16,9 +16,10 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { say } from "../../src/status.ts"
 import type { Message } from "../../src/types.ts"
 import { citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
+import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries } from "../../src/web/atlas/needs.tsx"
 import { AtlasSheetView, type SheetData, type WishStatusKind } from "../../src/web/atlas/sheet.tsx"
-import { NOW, project, quests, tasks, titleOf } from "../made-up.ts"
+import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -43,6 +44,15 @@ const noopTell = () => true
 // =========================================================================
 
 {
+  const sheetModel = atlasModel({
+    project,
+    quests,
+    tasks,
+    messages: [],
+    sending: [],
+    leaders,
+    now: NOW,
+  })
   for (const q of quests) {
     const qTasks = tasks.filter(t => t.quest === q.id)
     const status = say(q, qTasks, {
@@ -52,10 +62,13 @@ const noopTell = () => true
       title: titleOf,
       now: NOW,
     })
+    const detail = sheetModel.byId[q.id]
+    const questEta = detail?.kind === "quest" ? detail.eta : undefined
     const data: SheetData = {
       kind: "quest",
       quest: q,
       status,
+      eta: questEta,
       archived: false,
     }
     const html = renderToStaticMarkup(createElement(AtlasSheetView, {
@@ -76,6 +89,13 @@ const noopTell = () => true
     need(hasText(html, status.now), `${tag}: missing say().now`)
     need(hasText(html, status.next), `${tag}: missing say().next`)
     need(hasText(html, status.you), `${tag}: missing say().you`)
+    if (questEta) {
+      need(hasText(html, questEta.text), `${tag}: missing eta().text (${questEta.text})`)
+      if (questEta.stepText) need(hasText(html, questEta.stepText), `${tag}: missing eta().stepText`)
+      if (questEta.longer) need(hasText(html, questEta.longer), `${tag}: missing eta().longer`)
+    } else {
+      need(!html.includes('class="eta-line"'), `${tag}: closed/stuck/paused quest must not show EtaLine`)
+    }
     need(html.includes(`href="#w/${project.id}/quest/${q.id}"`), `${tag}: missing quest page link`)
     need(html.includes(">Open<"), `${tag}: missing Open link`)
 

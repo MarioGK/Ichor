@@ -4,7 +4,7 @@
  * Every user-facing string uses "Angel" (never "Judge") and `data-place`.
  */
 import { memo, useMemo, useState, type RefObject } from "react"
-import type { Status, StatusAction } from "../../status.ts"
+import type { QuestEta, Status, StatusAction } from "../../status.ts"
 import type { Project, Quest } from "../../types.ts"
 import { agentsLabel, formatCountLine, type CountGroup } from "../counts.ts"
 import { SvgArt, useSubject } from "../game/art.tsx"
@@ -20,11 +20,11 @@ import {
 } from "../game/kit.tsx"
 import { questSigil, type QuestState as SigilQuestState } from "../game/sigil/quest.ts"
 import type { Doing, QuestGlance, Stat, Tone } from "../game/types.ts"
-import { MainButton, NowNext } from "../now.tsx"
+import { EtaLine, MainButton, NowNext } from "../now.tsx"
 import { Orders, questPath } from "../quest.tsx"
 import { clock } from "../ui.tsx"
 import type { City, WorldModel } from "./cities.ts"
-import { angelCopy, compactEta, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
+import { angelCopy, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import type { NeedEntry } from "./needs.tsx"
 
 export type WishStatusKind =
@@ -105,6 +105,7 @@ export type SheetData =
       quest: Quest
       status: Status
       glance?: QuestGlance
+      eta?: QuestEta
       archived: boolean
       campaignName?: string
     }
@@ -446,7 +447,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     || data.kind === "needs"
 
   const questBadge = data.kind === "quest" ? questStateBadge(data.quest, data.status, data.glance) : null
-  const questEta = data.kind === "quest" ? compactEta(data.glance?.eta) : undefined
+  const questEtaShort = data.kind === "quest" ? data.eta?.short : undefined
   const cityCountLine = data.kind === "city"
     ? formatCountLine({
         needsYou: data.city.needs,
@@ -495,10 +496,10 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           >
             {questBadge.text}
           </Tag>
-          {questEta && (
+          {questEtaShort && (
             <span className="atlas-sheet-eta gk-num">
               <Glyph name="clock" size={12} />
-              <span>{questEta}</span>
+              <span>{questEtaShort}</span>
             </span>
           )}
         </>}
@@ -562,6 +563,8 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         </div>
 
         <NowNext status={data.status} />
+
+        {data.eta && <EtaLine eta={data.eta} />}
 
         {data.glance && data.glance.now.length > 0 && (
           <Now items={data.glance.now} label="At work" />

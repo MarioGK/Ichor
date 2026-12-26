@@ -7,8 +7,7 @@
 import type { Leader, Project, Quest } from "../../types.ts"
 import type { ScopeCounts } from "../counts.ts"
 import type { CityStage } from "../game/sigil/city.ts"
-import type { QuestGlance } from "../game/types.ts"
-import { compactEta, type AtlasModel } from "./model.ts"
+import type { AtlasModel } from "./model.ts"
 
 export type CityTone = "you" | "run" | "calm"
 
@@ -118,26 +117,29 @@ function cityStageFor(delivered: number): CityStage {
   return 1
 }
 
-function etaValue(eta: QuestGlance["eta"]): number | undefined {
-  if (!eta) return undefined
-  if (eta.mid !== undefined && Number.isFinite(eta.mid) && eta.mid > 0) return eta.mid
-  if (Number.isFinite(eta.high) && eta.high > 0) return eta.high
-  return undefined
+/** Card form of the short estimate of status.ts eta(): "about 40 min" -> "~40 min", "at most 1 h 10" -> "<1h 10m". */
+function cardEta(short: string): string {
+  return short
+    .replace(/^about /, "~")
+    .replace(/^at most /, "<")
+    .replace(/(\d+) h (\d+)$/, "$1h $2m")
+    .replace(/(\d+) h$/, "$1h")
 }
 
+/** The soonest estimate among running quests, the same eta() that the board and the quest page show. */
 function bestEtaFor(runningIds: readonly string[], model: AtlasModel): string | undefined {
   let bestVal = Infinity
-  let bestEta: QuestGlance["eta"] | undefined
+  let best: string | undefined
   for (let i = 0; i < runningIds.length; i++) {
     const detail = model.byId[runningIds[i]!]
-    if (!detail || detail.kind !== "quest") continue
-    const v = etaValue(detail.glance.eta)
-    if (v !== undefined && v < bestVal) {
+    if (!detail || detail.kind !== "quest" || !detail.eta?.short) continue
+    const v = detail.eta.atMostOnly ? detail.eta.high : detail.eta.middle
+    if (v < bestVal) {
       bestVal = v
-      bestEta = detail.glance.eta
+      best = detail.eta.short
     }
   }
-  return bestEta ? compactEta(bestEta) : undefined
+  return best === undefined ? undefined : cardEta(best)
 }
 
 /** Fixed 3-column grid position for a city slot, symmetrical around the citadel at (0, 0). */
