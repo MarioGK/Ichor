@@ -82,7 +82,7 @@ try {
     })
     eq(onlyA.length, 1, "one open question produces one need")
     const keyA = onlyA[0]!.key
-    eq(onlyA[0]!.body, "Which format?", "single open question uses its own text")
+    eq(onlyA[0]!.title, `${proj.name}: Which format?`, "single open question uses its own text")
     eq(onlyA[0]!.at, 1_000, "single open question uses its own timestamp")
 
     const bothAB = openNeeds({
@@ -91,10 +91,10 @@ try {
     })
     eq(bothAB.length, 2, "two open questions produce two distinct needs")
     eq(bothAB[0]!.key, keyA, "opening second question must not change first question's key")
-    eq(bothAB[0]!.body, "Which format?", "first question keeps its own text")
+    eq(bothAB[0]!.title, `${proj.name}: Which format?`, "first question keeps its own text")
     const keyB = bothAB[1]!.key
     need(keyB !== keyA, `second question must have a distinct key from first: ${keyA} vs ${keyB}`)
-    eq(bothAB[1]!.body, "Which language?", "second question uses its own text")
+    eq(bothAB[1]!.title, `${proj.name}: Which language?`, "second question uses its own text")
     eq(bothAB[1]!.at, 2_000, "second question uses its own timestamp")
 
     const onlyB = openNeeds({
@@ -103,7 +103,7 @@ try {
     })
     eq(onlyB.length, 1, "answering a leaves only b open")
     eq(onlyB[0]!.key, keyB, "answering first question must not change second question's key")
-    eq(onlyB[0]!.body, "Which language?", "remaining question keeps its own text")
+    eq(onlyB[0]!.title, `${proj.name}: Which language?`, "remaining question keeps its own text")
 
     const onlyBAfterAdd = openNeeds({
       quests: [{
@@ -702,7 +702,7 @@ process.exit(1)
     eq(readFileSync(logFile, "utf8").split("---").filter(s => s.trim()).length, 1, "t3.send must not send on try 2 after thread became pending")
   }
 
-  // 13. Member view of a quest in src/member.ts exposes ONLY the 12 allowed question fields including previously held questions.
+  // 13. Members receive no agent questions, including older and answered ones.
   {
     const guestUser: User = store.save("user", { id: "u-guest", name: "Guest", email: "g@example.test", role: "guest", at: now })
     store.save("user", { id: "u-owner", name: "Owner", email: "o@example.test", role: "owner", at: now })
@@ -737,27 +737,7 @@ process.exit(1)
     })
     const guestMe = { id: guestUser.id, name: guestUser.name, email: guestUser.email, role: "member" as const, owner: false, session: "s-guest" }
     const view = memberMod.member(memberMod.seen(guestMe), "quest", sharedQuest) as Quest | undefined
-    need(view && Array.isArray(view.questions), `Guest quest view must include visible questions: ${JSON.stringify(view)}`)
-    eq(view.questions!.length, 4, "Guest sees all questions")
-    need(view.questions!.some(x => x.id === "q-rg-2"), "Legacy question is visible")
-
-    const ALLOWED = ["id", "n", "who", "task", "at", "parts", "kind", "secret", "state", "answer", "by", "ended"]
-    const ALLOWED_SET = new Set(ALLOWED)
-    const FORBIDDEN_KEYS = ["thread", "server", "why", "hold", "about", "sent", "atRunCount", "atTextHash"]
-    for (const qItem of view.questions!) {
-      for (const k of Object.keys(qItem)) {
-        need(ALLOWED_SET.has(k), `Guest question leaked disallowed key "${k}": ${JSON.stringify(qItem)}`)
-      }
-      for (const fk of FORBIDDEN_KEYS) {
-        need(!(fk in qItem), `Guest question must never contain "${fk}"`)
-      }
-    }
-    const fullGuestQ = view.questions!.find(x => x.id === "q-rg-3")!
-    eq(
-      JSON.stringify(Object.keys(fullGuestQ).sort()),
-      JSON.stringify([...ALLOWED].sort()),
-      "Fully populated guest question must have the exact 12 allowed fields",
-    )
+    need(view && !("questions" in view), "Member quest must omit questions entirely")
     const rawJson = JSON.stringify(view)
     for (const secretStr of ["thr-secret", "alpha-secret", "internal-why", "The agent went on"]) {
       need(!rawJson.includes(secretStr), `Guest quest JSON leaked "${secretStr}": ${rawJson}`)

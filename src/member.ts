@@ -1,6 +1,5 @@
 /** What a member of a God gets of each document. Every field is named, so a new one stays unseen until somebody decides.
  *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
-import { secretQuestion, settingsParts } from "./ask-risk.ts"
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
@@ -9,7 +8,7 @@ import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
 import { all, get } from "./store.ts"
-import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Question, Run, Server, Task, Went } from "./types.ts"
+import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task, Went } from "./types.ts"
 
 type Me = { id: string }
 export const OTHER_AWAY = "This server does not answer."
@@ -104,7 +103,9 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
 const questOf = (q: Quest): Quest => ({
   ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "better", "joined", "words", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
     "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
-    "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
+    "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
+  // The event reasons repeat the question and the owner's answer.
+  ...(q.events && { events: deep(q.events.filter(e => e.what !== "asks" && e.what !== "answered")) }),
   ...pick(q, "commit"),
   // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
   ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
@@ -179,38 +180,14 @@ const names = (s: Seen, text: string) => !!s.unnamed && text.search(s.unnamed) >
 /** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
 
-/** Visible questions on a quest for a member: strips internal/secret fields. */
-function visibleQuestionsOf(s: Seen, q: Quest): Question[] | undefined {
-  if (!q.questions?.length) return undefined
-  const visible = q.questions
-    .map(x => ({
-      id: x.id,
-      n: x.n,
-      who: x.who,
-      ...(x.task !== undefined && { task: x.task }),
-      at: x.at,
-      parts: (secretQuestion(x) ? settingsParts(x.parts) : x.parts).map(p => ({
-        text: unname(s, clean(p.text)),
-        choices: p.choices.map(c => unname(s, clean(c))),
-        ...(p.multi && { multi: true }),
-      })),
-      kind: x.kind,
-      ...(secretQuestion(x) && { secret: true }),
-      state: x.state,
-      ...(x.answer !== undefined && { answer: unname(s, clean(x.answer)) }),
-      ...(x.by !== undefined && { by: x.by }),
-      ...(x.ended !== undefined && { ended: x.ended }),
-    })) as Question[]
-  return visible.length ? visible : undefined
-}
 const citeOf = (c: Cite): Cite => ({
   ...deep(pick(c, "message", "sourceAt", "quest", "project", "from", "by", "part", "task", "agent", "turn", "where", "text", "of", "note")),
   ...(c.change && { change: deep(pick(c.change, "view", "path", "line", "to", "side", "commit")) }),
 }) as Cite
 
-const isOwners = (m: Message | undefined) => m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
+const isOwners = (m: Message | undefined) => m?.question !== undefined || m?.suggest?.kind === "rule" || m?.suggest?.kind === "skill" || !!m?.todo || !!m?.todos || !!m?.todoOnly
 
-/** True for owner-only care cards (rule, skill), to-dos and any reply chain that quotes one. */
+/** True for agent questions, owner-only care cards (rule, skill), to-dos and any reply chain that quotes one. */
 export function ownerOnlyMessage(m: Message): boolean {
   if (isOwners(m)) return true
   const visited = new Set<string>([m.id])
@@ -231,7 +208,7 @@ function messageOf(s: Seen, m: Message): Message {
   const answers = quickAnswers(m.answers).filter(a => m.answers?.includes(a) && clean(a) === a && unname(s, a) === a)
   return {
     ...(answers.length && { answers }),
-    ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "question", "asks", "to", "about", "habit", "wishes")),
+    ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "about", "habit", "wishes")),
     ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
     ...(m.went && { went: wentOf(m.went) }),
     ...(m.cites && { cites: m.cites.map(citeOf) }),
@@ -254,8 +231,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       if (!s.gods.has(q.project)) return
       const by = writer(s, q.by)
       const better = q.better?.some(b => b.by && !writer(s, b.by)) ? unname(s, deep(q.better.map(({ by, ...b }) => ({ ...b, ...(writer(s, by) && { by }) })))) : undefined
-      const visible = visibleQuestionsOf(s, q)
-      return { ...once(s, q, () => questOf(q)), ...(better && { better }), ...(by && { by }), ...(visible && { questions: visible }), may: moves(q, s.me.id) } as Quest
+      return { ...once(s, q, () => questOf(q)), ...(better && { better }), ...(by && { by }), may: moves(q, s.me.id) } as Quest
     }
     case "task": {
       const t = doc as Task

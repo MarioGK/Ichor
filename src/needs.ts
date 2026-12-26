@@ -7,8 +7,8 @@ import { citePreview } from "./cite.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { can } from "./rights.ts"
 import { moneyTitle, oneLine, questionParts, reasonWithoutNumbers, utcMonth } from "./needs-words.ts"
-import { openWait, rentWaitSentence, say, shownQuestions } from "./status.ts"
-import type { Message, Project, Quest, QuestState, Settings, Task, User } from "./types.ts"
+import { openWait, rentWaitSentence, say, shownQuestions, whoLabel } from "./status.ts"
+import type { Message, Project, Quest, QuestState, Question, Settings, Task, User } from "./types.ts"
 import { type RuleEntry, RULE } from "./need-rules.ts"
 
 export { type RuleEntry, RULE } from "./need-rules.ts"
@@ -22,10 +22,22 @@ export type Need = {
   project?: string
   quest?: string
   message?: string
+  question?: string
   title: string
   body: string
   url: string
   answers: NeedAnswer[]
+}
+
+export const inInbox = (n: Need) => n.kind === "question" && n.url.startsWith("/#inbox/")
+const inboxUrl = (id: string) => `/#inbox/${encodeURIComponent(id)}`
+
+export function settlesAsk(answer: Message, ask: Message, byId: ReadonlyMap<string, Message>): boolean {
+  if (answer.at <= ask.at || answer.project !== ask.project) return false
+  const ref = answer.re?.message
+  if (!ref || ref === ask.id) return true
+  const other = byId.get(ref)
+  return other?.from !== "god" || other.asks !== true
 }
 
 const TITLE_MAX = 90
@@ -42,6 +54,29 @@ function clipWord(text: string, max: number): string {
   if (/\s/.test(s[max - 1]!)) return `${head.trimEnd()}…`
   const sp = head.lastIndexOf(" ")
   return `${(sp > 0 ? head.slice(0, sp) : head).trimEnd()}…`
+}
+
+function agentNeed(q: Quest, question: Question, ws: string): Need {
+  const parts = question.parts
+  const full = oneLine(`${ws}: ${parts[0]?.text ?? ""}`)
+  const title = clipWord(full, TITLE_MAX)
+  const detail = parts.length > 1
+    ? parts.map((part, i) => `${i + 1}. ${part.text}`).join(" ")
+    : title !== full ? parts[0]?.text : ""
+  const source = clipWord(`${whoLabel(question.who, question.task)} asks for '${q.title}'.`, BODY_MAX)
+  const prefix = detail && clipWord(detail, BODY_MAX - source.length - 1)
+  return {
+    key: `${q.id}:question:${question.id}`,
+    kind: "question",
+    at: question.at,
+    project: q.project,
+    quest: q.id,
+    question: question.id,
+    title,
+    body: prefix ? `${prefix} ${source}` : source,
+    url: inboxUrl(question.id),
+    answers: [],
+  }
 }
 
 function shortModel(raw: string, max = ANSWER_MAX): string {
@@ -127,12 +162,6 @@ function personAt(q: Quest): number {
 
 function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Message>): number {
   if (kind === "question") {
-    if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
-      const msg = messageById?.get(`fix-${q.id}-${q.help.n}`)
-      return msg?.at ?? q.help.case.since ?? q.at
-    }
-    const open = shownQuestions(q)
-    if (open.length) return Math.min(...open.map(x => x.at))
     const msg = q.help ? messageById?.get(`fix-${q.id}-${q.help.n}`) : undefined
     return msg?.at ?? q.help?.case?.since ?? q.at
   }
@@ -250,6 +279,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     for (const q of x.quests) {
       if (isArchivedPlace(q.project)) continue
       if (q.state !== "paused" && q.state !== "delivered" && q.state !== "stopped") {
+        if (!x.member) {
+          for (const question of shownQuestions(q)) out.push(agentNeed(q, question, wsName(q.project)))
+        }
         const ow = openWait(q)
         if (ow.open && ow.cause === "room") {
           const at = q.events?.findLast(e => e.what === "waits")?.at ?? q.at
@@ -260,6 +292,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
 
       const kind = questNeedKind(q)
       if (!kind || !needsYou(q) || (x.member && kind === "question")) continue
+      const isHelpCase = kind === "question" && CASE_STATES.has(q.state) && !!q.help?.case && q.help.state === "asked"
+      const url = `/#w/${q.project}/quest/${q.id}`
+      if (kind === "question" && !isHelpCase) continue
       const p = projectById.get(q.project)
       const ws = wsName(q.project)
       const qTasks = tasksByQuest.get(q.id) ?? []
@@ -270,26 +305,6 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         archived: !!p?.archived,
         title: n => byN?.get(n),
       })
-      const isHelpCase = kind === "question" && CASE_STATES.has(q.state) && !!q.help?.case && q.help.state === "asked"
-      const url = `/#w/${q.project}/quest/${q.id}`
-      // An owner wait on one task must not hide another task's open questions.
-      if (!x.member && !isHelpCase && (kind === "question" || kind === "owner")) {
-        for (const question of shownQuestions(q)) {
-          const bodyRaw = oneLine(question.parts[0]?.text ?? "") || st.now
-          out.push({
-            key: `${q.id}:question:${question.id}`,
-            kind: "question",
-            at: question.at,
-            project: q.project,
-            quest: q.id,
-            title: questTitle(ws, q, "question", !!p?.live),
-            body: clipWord(bodyRaw, BODY_MAX),
-            url,
-            answers: [],
-          })
-        }
-        if (kind === "question") continue
-      }
       const title = questTitle(ws, q, kind, !!p?.live)
       const detail = kind === "model" && q.wants
         ? `${q.wants.tier}/${q.wants.model}`
@@ -435,7 +450,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       // What the God asks a member waits for that member. What it asks the owner is answered only by the owner.
       const to = m.to && !isOwnerUser(m.to) ? m.to : undefined
       if (to !== x.member) continue
-      if (chatPeople.some(o => o.at > m.at && (!o.re?.message || o.re.message === m.id) && (to ? o.by === to : isOwnerUser(o.by)))) continue
+      if (chatPeople.some(o => settlesAsk(o, m, messageById) && (to ? o.by === to : isOwnerUser(o.by)))) continue
 
       const ws = wsName(m.project)
       const parsed = parseBlocks(m.text, { brackets: true })
@@ -458,7 +473,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       }
       const title = clipWord(head ? `${ws}: ${head}` : `${ws}: question for you`, TITLE_MAX)
       const body = clipWord(bodyText, BODY_MAX)
-      const url = `/#w/${m.project}/chat/${m.id}`
+      const url = x.member ? `/#w/${m.project}/chat/${m.id}` : inboxUrl(m.id)
       const answers = quickAnswers(m.answers).map((label): NeedAnswer => ({ label, do: "say", text: label }))
 
       out.push({
