@@ -386,7 +386,9 @@ export function Journeys({
   const rawParties: { city: City; party: Party; road?: string }[] = []
   for (const city of world.cities) {
     const road = roads.get(city.id)
-    for (const party of city.parties) {
+    // A finished city keeps its latest delivery in the single-party caption.
+    const parties = !city.parties.length && city.party ? [city.party] : city.parties
+    for (const party of parties) {
       rawParties.push({ city, party, road })
     }
   }
