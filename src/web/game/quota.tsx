@@ -1,5 +1,6 @@
 /** The quota. The owner sees quota.mariogk.com itself in a frame; a member sees only how much of each kind of model is left. */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { QuotaFrame, quotaOrigin, type QuotaOrigin } from "../../quota-frame.tsx"
 import { isOwner } from "../../rights.ts"
 import type { LeftOf, MemberQuota, OwnerLine, OwnerQuota } from "../../quota-member.ts"
 import { holds, onQuota, useLive } from "../live.ts"
@@ -156,11 +157,16 @@ function useReading<T>(accept: (data: T, attempt: Attempt) => Result | undefined
 }
 
 function Framed() {
-  const [frame, setFrame] = useState<{ url: string; id?: number }>(), [line, setLine] = useState<OwnerLine>()
+  const [frame, setFrame] = useState<{ origin: QuotaOrigin; id?: number }>(), [line, setLine] = useState<OwnerLine>()
   const now = useNow()
   const { active, state, read, finish } = useReading<OwnerQuota>((q, attempt) => {
-    setFrame({ url: q.url, id: q.why ? undefined : attempt.id })
     if (!attempt.newerLine) setLine(q.line)
+    const origin = quotaOrigin(q.url)
+    if (!origin) {
+      setFrame(undefined)
+      return "away"
+    }
+    setFrame({ origin, id: q.why ? undefined : attempt.id })
     return q.why
   })
   // A new version of Ichor does not reload the page while somebody signs in or reads in the frame.
@@ -172,15 +178,15 @@ function Framed() {
   useEffect(() => onQuota(q => { if ("quota" in q) updateLine(q.quota) }), [])
   const frameId = frame?.id
   function retry() {
-    if (frame) setFrame({ url: frame.url })
+    if (frame) setFrame({ origin: frame.origin })
     read()
   }
   return <div className="qf-page">
-    <Head>{frame && <a className="qf-tab" href={frame.url} target="_blank" rel="noopener noreferrer">Open in a new tab</a>}</Head>
+    <Head>{frame && <a className="qf-tab" href={frame.origin + "/"} target="_blank" rel="noopener noreferrer">Open in a new tab</a>}</Head>
     {line && <OwnerStatus key={String(line.reads)} line={line} now={now} done={updateLine} />}
     <div className="qf-box">
-      {frame && frameId !== undefined && (state === "wait" || state === "here") && <iframe key={frameId} src={frame.url} title="Quota" referrerPolicy="no-referrer" data-here={state === "here" || undefined}
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" onLoad={() => finish(frameId, "here")} />}
+      {frame && frameId !== undefined && (state === "wait" || state === "here") &&
+        <QuotaFrame key={frameId} origin={frame.origin} here={state === "here"} onLoad={() => finish(frameId, "here")} />}
       {state === "wait" && <div className="qf-over" role="status"><p>Opening the quota…</p><Skeleton lines={6} /></div>}
       {state !== "wait" && state !== "here" && <div className="qf-over" role="alert"><p>{WHY[state]}</p><Button kind="main" onClick={retry}>Try again</Button></div>}
     </div>
