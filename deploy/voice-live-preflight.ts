@@ -1,0 +1,420 @@
+/**
+ * Offline preflight checks for `deploy/voice-live.ts`.
+ * Fails before any git setup, T3 call, or model call when the speech proxy,
+ * test recordings, or basic runtime are missing or invalid.
+ * Never makes network calls and never prints proxy URLs, tokens, or file contents.
+ */
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { MODEL_KEY_RE } from "../src/model-list.ts"
+import { decodeWav } from "../src/wav.ts"
+
+export const DEFAULT_SOUND_MODEL = "antigravity/gemini-4-neon"
+export const DEFAULT_WORDS_MODEL = "claudeAgent/claude-opus-5-6"
+
+const PROXY_MAX_BYTES = 25 * 1024 * 1024
+const PROBE_MAX_BYTES = 10 * 1024 * 1024
+const SILENCE_PEAK = 0.008
+const SILENCE_FRAME_RMS = 0.003
+const REQUIRED_TOOLS = ["bash", "git", "base64", "flock"] as const
+const SAFE_VERSION_RE = /^[^\s/\\]+$/
+const COMPACT_VERSION_RE = /"serverVersion":"[^"]+"/
+
+export type VoiceLiveArgs = {
+  help?: boolean
+  soundModel: string
+  wordsModel: string
+  soundModelExplicit: boolean
+  wordsModelExplicit: boolean
+}
+
+export function parseVoiceLiveArgs(argv: readonly string[]): VoiceLiveArgs {
+  let soundModel = DEFAULT_SOUND_MODEL
+  let wordsModel = DEFAULT_WORDS_MODEL
+  let soundModelExplicit = false
+  let wordsModelExplicit = false
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!
+    const next = () => {
+      if (i + 1 >= argv.length) throw new Error(`Missing value for ${a}`)
+      return argv[++i]!
+    }
+    if (a === "--sound-model") {
+      soundModel = next().trim()
+      soundModelExplicit = true
+    } else if (a === "--words-model") {
+      wordsModel = next().trim()
+      wordsModelExplicit = true
+    } else if (a === "-h" || a === "--help") {
+      return { help: true, soundModel, wordsModel, soundModelExplicit, wordsModelExplicit }
+    } else {
+      throw new Error(`Unknown option: ${a}`)
+    }
+  }
+  return { soundModel, wordsModel, soundModelExplicit, wordsModelExplicit }
+}
+
+const isReadableFile = (path: string): boolean => {
+  try {
+    if (!statSync(path).isFile()) return false
+    accessSync(path, constants.R_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const isExecutableFile = (path: string): boolean => {
+  try {
+    if (!statSync(path).isFile()) return false
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** True when `dir/userdata/server-runtime.json` is an existing readable file. */
+export const hasT3RuntimeFile = (dir: string): boolean =>
+  Boolean(dir) && isReadableFile(join(dir, "userdata", "server-runtime.json"))
+
+export type ResolvedVoiceLiveEnv = {
+  t3Home: string
+  useRealHome: boolean
+  speechFile?: string
+}
+
+/**
+ * Resolves `T3CODE_HOME` and fallback `speech.json` without overriding explicit env vars
+ * (including explicitly empty `T3CODE_HOME`, `SPEECH`, or `SPEECH_FILE`).
+ */
+export function resolveVoiceLiveEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  homes: readonly string[],
+  realHome: string,
+  curHome: string,
+): ResolvedVoiceLiveEnv {
+  const hasT3Env = env.T3CODE_HOME !== undefined
+  const curT3 = join(curHome, ".t3")
+  const realT3 = join(realHome, ".t3")
+  const useRealHome = !hasT3Env && !hasT3RuntimeFile(curT3) && hasT3RuntimeFile(realT3)
+  const t3Home = hasT3Env ? env.T3CODE_HOME! : (useRealHome ? realT3 : curT3)
+
+  const hasSpeechEnv = env.SPEECH !== undefined
+  const hasSpeechFileEnv = env.SPEECH_FILE !== undefined
+  let speechFile = hasSpeechFileEnv ? env.SPEECH_FILE : undefined
+  if (!hasSpeechEnv && !hasSpeechFileEnv) {
+    for (const h of homes) {
+      const f = join(h, ".config", "ichor", "speech.json")
+      if (existsSync(f)) {
+        speechFile = f
+        break
+      }
+    }
+  }
+  return { t3Home, useRealHome, speechFile }
+}
+
+/** Validates raw SPEECH JSON without ever echoing the raw string, URL, token, or parser snippet. */
+function validateSpeechJson(raw: string, label: string): string | undefined {
+  if (!raw.trim()) return `${label} is empty (expected JSON with an http:// or https:// url).`
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return `${label} is not valid JSON.`
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return `${label} must be a JSON object.`
+  }
+  const obj = parsed as Record<string, unknown>
+  if (typeof obj.url !== "string" || !obj.url.trim()) {
+    return `${label} is missing a valid url.`
+  }
+  let url: URL
+  try {
+    url = new URL(obj.url)
+  } catch {
+    return `${label} url is not a valid http:// or https:// URL.`
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) {
+    return `${label} url must use http:// or https:// with a host.`
+  }
+  if (obj.token !== undefined && typeof obj.token !== "string") {
+    return `${label} token must be a string when present.`
+  }
+  if (obj.model !== undefined && typeof obj.model !== "string") {
+    return `${label} model must be a string when present.`
+  }
+  return undefined
+}
+
+export function validateSpeechConfig(opts: {
+  env: Readonly<Record<string, string | undefined>>
+  homes?: readonly string[]
+}): { ok: true; source: "env" | "file" } | { ok: false; error: string } {
+  const { env, homes = [] } = opts
+  const hasSpeech = env.SPEECH !== undefined
+  const hasSpeechFile = env.SPEECH_FILE !== undefined
+
+  if (hasSpeech) {
+    const raw = env.SPEECH ?? ""
+    const err = validateSpeechJson(raw, "SPEECH")
+    return err ? { ok: false, error: err } : { ok: true, source: "env" }
+  }
+
+  let file = hasSpeechFile ? (env.SPEECH_FILE ?? "") : ""
+  let label = "SPEECH_FILE"
+  if (!hasSpeechFile) {
+    for (const h of homes) {
+      const cand = join(h, ".config", "ichor", "speech.json")
+      if (existsSync(cand)) {
+        file = cand
+        label = "speech.json"
+        break
+      }
+    }
+    if (!file) {
+      return { ok: false, error: "SPEECH proxy is not configured (set SPEECH or SPEECH_FILE, or create ~/.config/ichor/speech.json)." }
+    }
+  }
+
+  if (!file.trim()) {
+    return { ok: false, error: `${label} is empty.` }
+  }
+  if (!isReadableFile(file)) {
+    return { ok: false, error: `${label} does not exist or is not a readable file.` }
+  }
+  let raw: string
+  try {
+    raw = readFileSync(file, "utf8")
+  } catch {
+    return { ok: false, error: `${label} could not be read.` }
+  }
+  const err = validateSpeechJson(raw, label)
+  return err ? { ok: false, error: err } : { ok: true, source: "file" }
+}
+
+export function validateRuntimeTools(opts: {
+  pathEnv?: string
+  tools?: readonly string[]
+}): string[] {
+  const pathEnv = opts.pathEnv ?? process.env.PATH ?? ""
+  const missing: string[] = []
+  for (const tool of opts.tools ?? REQUIRED_TOOLS) {
+    if (!Bun.which(tool, { PATH: pathEnv })) missing.push(tool)
+  }
+  return missing
+}
+
+export function validateT3Runtime(opts: {
+  t3Home: string
+  pathEnv?: string
+}): { ok: true; serverVersion: string; binary: string } | { ok: false; error: string } {
+  const t3Home = opts.t3Home.trim()
+  if (!t3Home) {
+    return { ok: false, error: "T3CODE_HOME is empty; cannot locate a running T3 Code server." }
+  }
+  const rtPath = join(t3Home, "userdata", "server-runtime.json")
+  if (!isReadableFile(rtPath)) {
+    return { ok: false, error: `No running T3 Code server runtime metadata found at ${rtPath}.` }
+  }
+  let raw: string
+  try {
+    raw = readFileSync(rtPath, "utf8")
+  } catch {
+    return { ok: false, error: `Could not read T3 Code runtime metadata at ${rtPath}.` }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false, error: `T3 Code runtime metadata at ${rtPath} is not valid JSON.` }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, error: `T3 Code runtime metadata at ${rtPath} must be a JSON object.` }
+  }
+  const ver = (parsed as Record<string, unknown>).serverVersion
+  if (typeof ver !== "string" || !ver.trim() || !SAFE_VERSION_RE.test(ver) || ver === "." || ver === "..") {
+    return { ok: false, error: `T3 Code runtime metadata at ${rtPath} has a missing or invalid serverVersion.` }
+  }
+
+  const pathEnv = opts.pathEnv ?? process.env.PATH ?? ""
+  const versionedBin = join(t3Home, "runtime", "versions", ver, "t3")
+  const hasVersioned = isExecutableFile(versionedBin)
+  const pathBin = Bun.which("t3", { PATH: pathEnv })
+
+  if (hasVersioned) {
+    if (!COMPACT_VERSION_RE.test(raw) && !pathBin) {
+      return {
+        ok: false,
+        error: `T3 Code runtime metadata at ${rtPath} is pretty-printed and no t3 binary is on PATH; src/t3.ts needs compact "serverVersion":"..." to find ${versionedBin}.`,
+      }
+    }
+    return { ok: true, serverVersion: ver, binary: COMPACT_VERSION_RE.test(raw) ? versionedBin : (pathBin ?? versionedBin) }
+  }
+  if (pathBin) {
+    return { ok: true, serverVersion: ver, binary: pathBin }
+  }
+  return { ok: false, error: `T3 Code CLI binary not found (expected executable ${versionedBin} or t3 on PATH).` }
+}
+
+export type ValidatedRecording = {
+  path: string
+  bytes: Uint8Array
+  sampleRate: number
+  seconds: number
+  peak: number
+}
+
+export function validateRecordingFile(
+  path: string,
+  opts: { label: string; require16kMono?: boolean; maxBytes?: number; minSeconds?: number; maxSeconds?: number },
+): { ok: true; recording: ValidatedRecording } | { ok: false; error: string } {
+  const maxBytes = opts.maxBytes ?? (opts.require16kMono ? PROBE_MAX_BYTES : PROXY_MAX_BYTES)
+  const minSeconds = opts.minSeconds ?? 0.2
+  const maxSeconds = opts.maxSeconds ?? (opts.require16kMono ? 20 : 30)
+
+  if (!isReadableFile(path)) {
+    return { ok: false, error: `Missing or unreadable ${opts.label} recording at ${path}.` }
+  }
+  let bytes: Uint8Array
+  try {
+    bytes = new Uint8Array(readFileSync(path))
+  } catch {
+    return { ok: false, error: `Could not read ${opts.label} recording at ${path}.` }
+  }
+  if (bytes.byteLength === 0) {
+    return { ok: false, error: `${opts.label} recording at ${path} is empty.` }
+  }
+  if (bytes.byteLength > maxBytes) {
+    return { ok: false, error: `${opts.label} recording at ${path} exceeds ${Math.round(maxBytes / 1024)} KB.` }
+  }
+
+  let sampleRate = 0
+  let channels = 0
+  let samples: Float32Array
+  try {
+    const decoded = decodeWav(bytes)
+    sampleRate = decoded.sampleRate
+    channels = decoded.channels
+    samples = decoded.samples
+  } catch {
+    return { ok: false, error: `${opts.label} recording at ${path} is not a valid 16-bit PCM mono WAV.` }
+  }
+
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0 || samples.length === 0) {
+    return { ok: false, error: `${opts.label} recording at ${path} has no audio samples.` }
+  }
+  if (opts.require16kMono) {
+    if (channels !== 1 || sampleRate !== 16_000) {
+      return { ok: false, error: `${opts.label} recording at ${path} must be 16000 Hz mono 16-bit PCM WAV (got ${sampleRate} Hz, ${channels} ch).` }
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    let fmtOk = false
+    let dataOk = false
+    for (let off = 12; off + 8 <= bytes.byteLength; ) {
+      const id = String.fromCharCode(bytes[off]!, bytes[off + 1]!, bytes[off + 2]!, bytes[off + 3]!)
+      const size = view.getUint32(off + 4, true)
+      const body = off + 8
+      if (body + size > bytes.byteLength) break
+      if (id === "fmt " && size >= 16) {
+        fmtOk = view.getUint16(body, true) === 1 && view.getUint16(body + 2, true) === 1 && view.getUint32(body + 4, true) === 16_000 && view.getUint16(body + 14, true) === 16
+      } else if (id === "data") {
+        dataOk = size > 0 && size % 2 === 0
+      }
+      off = body + size + (size & 1)
+    }
+    if (!fmtOk || !dataOk) {
+      return { ok: false, error: `${opts.label} recording at ${path} must be a complete 16000 Hz mono 16-bit PCM WAV.` }
+    }
+  }
+
+  const seconds = samples.length / sampleRate
+  if (seconds < minSeconds || seconds > maxSeconds) {
+    return { ok: false, error: `${opts.label} recording at ${path} must be between ${minSeconds} and ${maxSeconds} seconds (got ${seconds.toFixed(2)}s).` }
+  }
+
+  let peak = 0
+  let maxFrameRms = 0
+  const frameLen = Math.max(1, Math.round(sampleRate * 0.05))
+  for (let start = 0; start < samples.length; start += frameLen) {
+    const end = Math.min(samples.length, start + frameLen)
+    let sumSq = 0
+    for (let i = start; i < end; i++) {
+      const s = samples[i]!
+      const abs = s < 0 ? -s : s
+      if (abs > peak) peak = abs
+      sumSq += s * s
+    }
+    const rms = Math.sqrt(sumSq / (end - start))
+    if (rms > maxFrameRms) maxFrameRms = rms
+  }
+
+  if (peak < SILENCE_PEAK || (opts.require16kMono && maxFrameRms < SILENCE_FRAME_RMS)) {
+    return { ok: false, error: `${opts.label} recording at ${path} is silent.` }
+  }
+
+  return { ok: true, recording: { path, bytes, sampleRate, seconds, peak } }
+}
+
+export type VoiceLiveRecordingSpec = {
+  id: string
+  path: string
+  label: string
+  require16kMono?: boolean
+}
+
+export type VoiceLivePreflightOptions = {
+  args: Pick<VoiceLiveArgs, "soundModel" | "wordsModel">
+  env: Readonly<Record<string, string | undefined>>
+  homes?: readonly string[]
+  t3Home: string
+  pathEnv?: string
+  recordings: readonly VoiceLiveRecordingSpec[]
+  requireEmptyEnv?: boolean
+}
+
+export type VoiceLivePreflightResult =
+  | { ok: true; recordings: Map<string, ValidatedRecording> }
+  | { ok: false; problems: string[] }
+
+export function runVoiceLivePreflight(opts: VoiceLivePreflightOptions): VoiceLivePreflightResult {
+  const problems: string[] = []
+  const recordings = new Map<string, ValidatedRecording>()
+
+  if (opts.requireEmptyEnv && opts.env.ICHOR_EMPTY !== "1") {
+    problems.push("ICHOR_EMPTY=1 is required so background hearing probes stay disabled.")
+  }
+
+  if (!MODEL_KEY_RE.test(opts.args.soundModel)) {
+    problems.push(`Invalid --sound-model "${opts.args.soundModel}" (expected provider/model).`)
+  }
+  if (!MODEL_KEY_RE.test(opts.args.wordsModel)) {
+    problems.push(`Invalid --words-model "${opts.args.wordsModel}" (expected provider/model).`)
+  }
+
+  const speech = validateSpeechConfig({ env: opts.env, homes: opts.homes })
+  if (!speech.ok) problems.push(speech.error)
+
+  const missingTools = validateRuntimeTools({ pathEnv: opts.pathEnv })
+  if (missingTools.length) {
+    problems.push(`Missing required runtime tool(s) on PATH: ${missingTools.join(", ")}.`)
+  }
+
+  const t3 = validateT3Runtime({ t3Home: opts.t3Home, pathEnv: opts.pathEnv })
+  if (!t3.ok) problems.push(t3.error)
+
+  for (const spec of opts.recordings) {
+    const rec = validateRecordingFile(spec.path, { label: spec.label, require16kMono: spec.require16kMono })
+    if (!rec.ok) problems.push(rec.error)
+    else recordings.set(spec.id, rec.recording)
+  }
+
+  if (problems.length) return { ok: false, problems }
+  return { ok: true, recordings }
+}
+
+export function formatPreflightFailure(problems: readonly string[]): string {
+  return `Voice live preflight failed before any model call:\n${problems.map(p => `- ${p}`).join("\n")}`
+}
