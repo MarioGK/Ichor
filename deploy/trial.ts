@@ -12373,11 +12373,13 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     need(done.every(q => q.proofs?.filter(x => x.what.run).every(x => x.state === "ok") && !(q as Kept).ride && !(q as Kept).turn), "Each has its own proof.")
     join_(joins[0]!, "one\nthree\nfour\nfive\nsix\ntwo\n")
     await c.waitFor(quests_.two!.id, x => x.state === "delivered")
-    // Taking the lead back would take the others out with it, so neither it nor a rider is taken out alone.
+    // All of the train changed the same line, so neither the lead nor a rider is taken out, and the others are named.
     const live = c.mainCommit(p), ask = (w: string) => { c.act(quests_[w]!, "back"); return c.waitFor(quests_[w]!.id, x => x.undo?.state === "asks") }
     for (const w of ["four", "five"]) {
       const asks = await ask(w)
-      need(asks.undo!.found?.can === "unknown", `Quest ${w} of a train may not be taken out alone: ${JSON.stringify(asks.undo)}`)
+      const mates = ["four", "five", "six"].filter(o => o !== w).map(o => quests_[o]!.n), found = asks.undo!.found
+      need(found?.can === "clash", `Quest ${w} changed the same line as the others of its train: ${JSON.stringify(asks.undo)}`)
+      need(found!.with?.map(x => x.n).join() === mates.join() && !found!.newer.some(x => mates.includes(x.n!)), `The others of the train are named, and not as newer work: ${JSON.stringify(found)}`)
       c.act(asks, "back", "yes")
       need(c.store.get("quest", asks.id)!.undo?.state === "asks", `A yes to quest ${w} of a train must do nothing.`)
     }
