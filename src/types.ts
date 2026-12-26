@@ -386,6 +386,8 @@ export type Message = {
   missed?: number
   state?: "failed"
   quest?: string
+  /** Private automatic update. Its link is not a quest acknowledgement. */
+  notice?: { kind: "message" | "progress" | "warning" | "request"; quest?: string }
   /** The open or answered agent question this message presents. */
   question?: string
   /** How many Gods passed it on, so that they never talk in circles. */

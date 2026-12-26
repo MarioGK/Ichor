@@ -5,6 +5,7 @@
  */
 import type { Me } from "./auth.ts"
 import { aloud, onSaying, type Saying } from "./hear.ts"
+import { ownerOnlyMessage } from "./member.ts"
 import { view } from "./shared.ts"
 import { hide } from "./secret.ts"
 import { all, get, listen } from "./store.ts"
@@ -97,7 +98,11 @@ function over(t: Turn) {
 
 /** The turns of a God that may be shown now: not a turn that only wakes it for a stuck quest, and not one between two steps. */
 function open(p: Project): Turn[] {
-  if (p.archived || p.reading?.some(id => get("message", id)?.wake)) return []
+  // Until the JSON is complete a routine reply could also be a private notice.
+  if (p.archived || p.reading?.some(id => {
+    const m = get("message", id)
+    return m && (m.wake || m.habit || ownerOnlyMessage(m))
+  })) return []
   // What comes of the words of another God is only for who belongs to that one too, like the finished message.
   const other = p.reading?.map(id => get("message", id)?.other).find(Boolean)
   return ([["god", p.god], ["members", p.memberGod]] as [string, (Run & { seenCount?: number }) | undefined][]).flatMap(([name, r]) => r && !r.ended && !r.turn?.pending
