@@ -1122,9 +1122,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
 
   const helpUpdate = opts.clearHelp ? { help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}
-  // Whoever opens it again gives it a new hour. With the old one it stopped again within the same second (quest 14, 25 December 2026).
-  const clock = { from: Date.now(), ...(q.clock?.again && { again: q.clock.again }) }
-  const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, { clock, ...change }, ...events)
+  const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, change, ...events)
 
   if (q.pushed && q.commit) {
     if (p.live) set({ ...helpUpdate, state: "going", pushed: Date.now(), broke: undefined, backWanted: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }, { what: "pushing" })
@@ -2891,7 +2889,7 @@ async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Jo
     for (const { q } of plans) if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(q.id) } as Kept)
   }
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), most: TEST_MOST.seconds, onUpdate: show })
+  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first: [...first], ...(on ? { on } : { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main }), onUpdate: show })
   return "wait" in res ? res : share(res.proofs)
 }
 
