@@ -139,6 +139,7 @@ export type SheetData =
 export type AtlasSheetViewProps = {
   data: SheetData | null
   open: boolean
+  offline?: boolean
   canClose: boolean
   onClose: () => void
   onTell: (questId: string, what: string, text?: string) => boolean
@@ -241,7 +242,7 @@ function questStateBadge(q: Quest, status: Status, glance?: QuestGlance): { text
   if (status.needs) {
     if (q.state === "stuck") return { text: "Stuck", tone: "you", shape: "repair" }
     if (q.state === "asking") return { text: "Plan ready", tone: "you", shape: "bolt" }
-    if (q.state === "push?") return { text: "Ready for live", tone: "you", shape: "bolt" }
+    if (q.state === "push?") return { text: "Awaiting approval", tone: "you", shape: "bolt" }
     if (q.wants) return { text: "Pick a model", tone: "you", shape: "bolt" }
   }
   if (q.state === "delivered") return { text: q.report ? "Answered" : "Live", tone: "run", shape: "bolt" }
@@ -428,6 +429,7 @@ export function CityQuestList({
 export const AtlasSheetView = memo(function AtlasSheetView({
   data,
   open,
+  offline,
   canClose,
   onClose,
   onTell,
@@ -572,9 +574,11 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.quest.title}</h2>
         </div>
 
-        <NowNext status={data.status} />
+        <NowNext status={offline && data.status.act?.what === "push"
+          ? { ...data.status, you: "Reconnect to review and approve this quest." }
+          : data.status} />
 
-        {data.eta && <EtaLine eta={data.eta} />}
+        {data.eta && (data.eta.known || data.quest.state !== "push?") && <EtaLine eta={data.eta} />}
 
         {data.glance && data.glance.now.length > 0 && (
           <Now items={data.glance.now} label="At work" />
@@ -624,6 +628,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                       kind="you"
                       size="sm"
                       className="atlas-need-act"
+                      disabled={offline}
                       onClick={() => onAct(quest.id, status.act!)}
                     >
                       {angelCopy(status.act.label)}
@@ -787,6 +792,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                   kind="you"
                   size="sm"
                   className="atlas-need-act"
+                  disabled={offline}
                   onClick={() => onAct(entry.id, entry.act!)}
                 >
                   {angelCopy(entry.act.label)}
@@ -810,7 +816,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     {/* Foot with ALL action buttons sits outside the scrolling body so buttons never slide under the bottom bar */}
     {data.kind === "quest" && (
       <footer className="atlas-sheet-foot">
-        {!data.archived && (
+        {!data.archived && !offline && (
           <MainButton
             q={data.quest}
             status={data.status}
@@ -818,7 +824,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
             canAct={true}
           />
         )}
-        {!data.archived && (
+        {!data.archived && !offline && (
           <Orders
             q={data.quest}
             tasks={data.tasks}

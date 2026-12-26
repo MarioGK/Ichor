@@ -52,9 +52,21 @@ let app: Bun.Subprocess | undefined, runs = "", ending = false, startedAt = 0, q
 const whole = (commit: string) => ["src/main.ts", "src/web/index.html", "deploy/follow.ts", "package.json"].every(f => { try { return statSync(`${root}/${commit}/${f}`).size > 0 } catch { return false } })
 /** The newest other version that is whole. */
 const lastGood = (not: string) => readdirSync(root).filter(d => commitLike.test(d) && d !== not && whole(d)).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs)[0]
+// Probe only our own child. An intentional container stop takes the follower down too.
+const healthMs = Math.max(400, Number(process.env.ICHOR_FOLLOW_HEALTH_MS) || 10_000)
+let nextProbe = 0, failures = 0, answered = false
+async function health() {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(Math.min(3000, healthMs)) })
+    return response.ok ? (await response.json() as { version: string }).version : undefined
+  } catch { return undefined }
+}
 function start(commit: string) {
   runs = from = commit
   startedAt = Date.now()
+  nextProbe = startedAt + healthMs
+  failures = 0
+  answered = false
   app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${root}/${commit}`, env: { ...process.env, ICHOR_VERSION: commit, ICHOR_CACHE: cacheDir }, stdout: "inherit", stderr: "inherit" })
 }
 async function stop() {
@@ -68,7 +80,7 @@ async function live(commit: string) {
   await stop()
   start(commit)
   for (const end = Date.now() + 45_000; Date.now() < end && app?.exitCode === null; await Bun.sleep(25))
-    if ((await fetch(`http://127.0.0.1:${port}/health`).then(r => (r.ok ? r.json() : undefined) as Promise<{ version: string } | undefined>, () => undefined))?.version === commit) return true
+    if (await health() === commit) { answered = true; return true }
   return false
 }
 async function checkout(commit: string, part: string) {
@@ -168,6 +180,18 @@ for (;; await Bun.sleep(50)) {
     const back = quick >= 3 ? lastGood(runs) : undefined
     if (back) { say(`${runs.slice(0, 9)} ended three times at once, so ${back.slice(0, 9)} runs again.`); bad.set(runs, Date.now()); rmSync(`${root}/${runs}`, { recursive: true, force: true }); use(back); quick = 0; start(back) }
     else { say(`Ichor ended with ${app.exitCode}. It starts again.`); await Bun.sleep(1_000); start(runs) }
+  }
+  if (app && !ending && Date.now() >= nextProbe) {
+    nextProbe = Date.now() + healthMs
+    if (await health()) {
+      failures = 0
+      answered = true
+    } else if ((answered || Date.now() - startedAt > 45_000) && ++failures >= 3 && !ending) {
+      say(`${runs.slice(0, 9)} missed three local health checks. Restarting Ichor.`)
+      await stop()
+      if (!ending) start(runs)
+      continue
+    }
   }
   const word = told(), news = word !== heard
   // GitHub may need a moment until it also shows what it has told.

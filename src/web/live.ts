@@ -15,6 +15,7 @@ import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutbox
 import type { MemberQuota, OwnerLine } from "../quota-member.ts"
 import type { OwnUse } from "../own-use.ts"
 import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
+import { connect, type Outage } from "./connection.ts"
 import { chatMark } from "./seen.ts"
 
 export { useShallow }
@@ -27,6 +28,7 @@ export type State = All & {
   state: "opening" | "open" | "closed" | "locked" | "nogod"
   /** A first `hello` came, so there is something to show even without a connection. */
   seen: boolean
+  outage?: Outage
   wrong: string
   note: string
   me?: User
@@ -291,7 +293,7 @@ function update() {
 
 /** Up to where this page has heard everything. */
 let mark = ""
-let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
+let ws: WebSocket | undefined, version = ""
 type AskedOlder = { key: string; before?: number; to?: string; since?: number }
 let asked: AskedOlder[] = []
 function dropAsked() {
@@ -329,7 +331,7 @@ attach(payload => {
   try { ws.send(JSON.stringify(payload)); return true } catch { return false }
 }, notice)
 
-function take(m: Incoming) {
+function take(m: Incoming, ready?: () => void) {
   const cur = useLiveStore.getState()
   if ("saying" in m) {
     if (!takePiece(m.saying)) { silent.push(m.saying.key); set({}) }
@@ -370,8 +372,9 @@ function take(m: Incoming) {
     const skillsWaiting = typeof m.skillsWaiting === "number"
       ? m.skillsWaiting
       : m.more ? (pending.skillsWaiting ?? cur.skillsWaiting) : undefined
+    ready?.()
     set({
-      state: "open", seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech,
+      state: "open", outage: undefined, seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech,
       ...(!m.more && { first: {}, historyStart: historyStart(maps.message.values()) }),
       here: {}, hellos: (pending.hellos ?? cur.hellos) + 1,
     })
@@ -486,84 +489,23 @@ function take(m: Incoming) {
   }
 }
 
-let heard = Date.now(), begun = heard, asking: ReturnType<typeof setTimeout> | undefined
-/** Asks whether the connection still lives. Without an answer it is made anew: a phone that slept, or changed its network, does not notice. */
-function ask(ms: number) {
-  const socket = ws
-  if (asking || again || socket?.readyState !== 1) return
-  const from = Date.now()
-  try { socket.send("?") } catch {}
-  asking = setTimeout(() => {
-    asking = undefined
-    if (ws === socket && heard < from) anew()
-  }, ms)
-}
-/** Closing a dead connection takes long, so the new one does not wait for it. */
-function anew() {
-  const socket = ws
-  ws = undefined
-  try { socket?.close() } catch {}
-  onClose(); unanswered(); tries = 0; open()
-}
-
-function open() {
-  clearTimeout(again); again = undefined
-  dropAsked()
-  const socket = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live?since=${encodeURIComponent(mark)}`)
-  socket.onopen = () => { tries = 0; clearTimeout(slow) }
-  heard = begun = Date.now()
-  const slow = setTimeout(() => { if (ws === socket && socket.readyState === 0) lost() }, 15_000)
-  socket.onmessage = e => { heard = Date.now(); try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
-  const lost = () => {
-    clearTimeout(slow)
-    if (ws !== socket) return
-    onClose()
-    unanswered()
-    dropAsked()
-    clearTimeout(again); again = undefined
-    const schedule = () => {
-      if (ws !== socket || again) return
-      again = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
-    }
-    const cur = useLiveStore.getState()
-    const holdGate = !cur.seen && (cur.state === "opening" || cur.state === "locked" || cur.state === "nogod")
-    if (!holdGate) set({ state: "closed" })
-    void fetch("/live").then(r => {
-      if (ws !== socket) return
-      if (r.status === 401 || r.status === 403) {
-        set({ state: r.status === 401 ? "locked" : "nogod" })
-        return
-      }
-      if (holdGate) set({ state: "closed" })
-      schedule()
-    }).catch(() => {
-      if (ws !== socket) return
-      if (holdGate) set({ state: "closed" })
-      schedule()
-    })
-  }
-  socket.onclose = lost
-}
-const nudge = () => {
-  if (document.hidden) return
-  const st = useLiveStore.getState().state
-  if (st === "locked" || st === "nogod") {
-    void fetch("/live").then(r => {
-      if (r.status !== 401 && r.status !== 403) { tries = 0; open() }
-    }).catch(() => {})
-    return
-  }
-  if (again) { tries = 0; open() }
-  else if (ws?.readyState === 1) { if (Date.now() - heard > 15_000) anew(); else ask(600) }
-  else if (Date.now() - begun > 1_000) anew()
-}
+export let retryConnection = () => {}
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof WebSocket !== "undefined") {
-  addEventListener("online", nudge)
-  document.addEventListener("visibilitychange", nudge)
-  addEventListener("pageshow", nudge)
-  const asks: unknown = setInterval(() => { if (typeof document !== "undefined" && !document.hidden) ask(5_000) }, 25_000)
-  if (typeof asks === "object") (asks as { unref?(): void } | null)?.unref?.()
-  open()
+  retryConnection = connect({
+    mark: () => mark,
+    receive: (data, ready) => take(JSON.parse(data), ready),
+    ready: socket => { ws = socket },
+    lost: () => {
+      ws = undefined
+      onClose()
+      unanswered()
+      dropAsked()
+    },
+    report: outage => set({
+      state: outage.status === 401 ? "locked" : outage.status === 403 ? "nogod" : "closed",
+      outage,
+    }),
+  })
 }
 
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])

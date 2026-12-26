@@ -330,7 +330,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const sheet = renderToStaticMarkup(createElement(AtlasSheetView, {
     data, open: true, canClose: true, onClose: noop, onTell: () => true, onAct: noop, onSelectQuest: noop,
   }))
-  need(sheet.includes(`data-place="${asking.id}"`) && /data-main-button[^>]*>Go<\/button>/.test(sheet),
+  need(sheet.includes(`data-place="${asking.id}"`) && /data-main-button[^>]*><span class="gk-btn-label">Go<\/span><\/button>/.test(sheet),
     "The open sheet must show the selected quest's Go button.")
   const stale = lone.tap("city:removed")
   need(!stale.paths.length && !stale.selected.length, "A stale city must neither navigate nor select another quest.")

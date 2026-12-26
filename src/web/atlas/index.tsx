@@ -7,7 +7,7 @@ import { proposePlaces } from "../../city-places.ts"
 import type { Status, StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { Composer, Outbox } from "../composer.tsx"
-import { liveCounts } from "../counts.ts"
+import { formatCountLine, liveCounts } from "../counts.ts"
 import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
@@ -271,11 +271,13 @@ export function AtlasHead({
 }: {
   project: Project
   runningCount: number
-  progress?: { waiting: number; today: number; open: () => void }
+  progress?: { needs: number; waiting: number; today: number; open: () => void }
   pulse?: boolean
   onBack?: () => void
   onSetup?: () => void
 }) {
+  const counts = progress && formatCountLine({ needsYou: progress.needs, forOwner: 0, running: 0, waiting: progress.waiting })
+  const summary = progress && [counts, `${progress.today} live today`].filter(Boolean).join(" · ")
   const cleanRepo = project.url?.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")
   return (
     <header className="bar-top atlas-head">
@@ -299,9 +301,9 @@ export function AtlasHead({
             </Tag>
           )}
         </div>
-        {progress ? <small>{progress.waiting} waiting · {progress.today} live today</small> : cleanRepo && <small>{cleanRepo}</small>}
+        {progress ? <small>{summary}</small> : cleanRepo && <small>{cleanRepo}</small>}
         {progress && <button type="button" className="atlas-progress" onClick={progress.open}
-          aria-label={`View progress, ${runningCount} running, ${progress.waiting} waiting, ${progress.today} live today`} />}
+          aria-label={`View progress, ${runningCount} running, ${summary}`} />}
       </div>
       <nav className="atlas-nav" aria-label="Workspace views">
         <a className="gk-btn" data-kind="quiet" data-size="sm" href={`#w/${project.id}/chat`}>
@@ -509,7 +511,7 @@ export default function Atlas({ project }: { project: Project }) {
     target?.scrollIntoView({ block: "nearest", inline: "nearest" })
   }, [overviewCity])
 
-  const { citadelOverview, runningCount, waiting, today } = useMemo(
+  const { citadelOverview, runningCount, needsCount, waiting, today } = useMemo(
     () => buildAtlasOverview(project, live, tasks, clockNow, model.byId, overviewCity),
     [project, live, tasks, clockNow, model.byId, overviewCity],
   )
@@ -751,7 +753,7 @@ export default function Atlas({ project }: { project: Project }) {
 
   return <main className="atlas" data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
     <style>{css}</style>
-    <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : { waiting, today, open: selectCitadel }} pulse={!inCity && !pageHidden} />
+    <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : { needs: needsCount, waiting, today, open: selectCitadel }} pulse={!inCity && !pageHidden} />
 
     <NeedsStrip
       project={project}
@@ -807,6 +809,7 @@ export default function Atlas({ project }: { project: Project }) {
 
       <AtlasSheetView
         data={sheetData}
+        offline={live.state !== "open"}
         open={sheetOpen}
         canClose={canClose}
         onClose={closeSheet}
