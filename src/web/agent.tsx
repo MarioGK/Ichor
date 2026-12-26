@@ -713,7 +713,7 @@ export const AgentResult = memo(function AgentResult({
         <GenericResult data={safeData} />
       )}
       <details className="ag-raw">
-        <summary>Show the raw data</summary>
+        <summary className="fold-sum"><Icon name="down" size={14} />Show the raw data</summary>
         <pre tabIndex={0}><code>{safeJson(result)}</code></pre>
       </details>
     </section>
