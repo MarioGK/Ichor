@@ -10,42 +10,67 @@
  *   bun deploy/voice-live.ts [--sound-model antigravity/gemini-4-neon] [--words-model claudeAgent/claude-opus-5-6] [--voices /path/to/piper-models]
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { join } from "node:path"
+import type { Server } from "../src/types.ts"
 
-/** Finds already-installed piper / espeak-ng bin dirs in /nix/store (avoids network nix shell in offline/sandboxed provers). */
-function findStoreTtsBins(): string[] {
-  const dirs: string[] = []
+/** Finds piper / espeak-ng / uvx / nix bin dirs across /nix/store and standard user/system tool paths. */
+function findTtsPathDirs(): string[] {
+  const piperDirs: string[] = []
+  const espeakDirs: string[] = []
+  const uvDirs: string[] = []
   try {
     for (const entry of readdirSync("/nix/store")) {
       if (entry.endsWith(".drv")) continue
-      if (entry.includes("-piper-tts-")) {
+      const low = entry.toLowerCase()
+      if (low.includes("piper")) {
         const bin = join("/nix/store", entry, "bin")
-        if (existsSync(join(bin, "piper"))) dirs.unshift(bin)
-      } else if (entry.includes("-espeak-ng-")) {
+        if (existsSync(join(bin, "piper"))) piperDirs.push(bin)
+      } else if (low.includes("espeak")) {
         const bin = join("/nix/store", entry, "bin")
-        if (existsSync(join(bin, "espeak-ng"))) dirs.push(bin)
+        if (existsSync(join(bin, "espeak-ng"))) espeakDirs.push(bin)
+      } else if (low.includes("-uv-")) {
+        const bin = join("/nix/store", entry, "bin")
+        if (existsSync(join(bin, "uvx"))) uvDirs.push(bin)
       }
     }
   } catch {}
-  return dirs
+  const home = homedir()
+  const standard = [
+    join(home, ".local", "bin"),
+    join(home, ".cargo", "bin"),
+    join(home, ".nix-profile", "bin"),
+    "/nix/var/nix/profiles/default/bin",
+    "/run/current-system/sw/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+  ].filter(d => existsSync(d))
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const d of [...piperDirs, ...espeakDirs, ...uvDirs, ...standard]) {
+    if (!seen.has(d)) { seen.add(d); out.push(d) }
+  }
+  return out
 }
 
 /** Finds an existing /tmp/ichor-voice-models-* directory that already holds both EN and PT Piper voice models. */
 function findCachedVoicesDir(): string | undefined {
-  try {
-    for (const entry of readdirSync("/tmp")) {
-      if (!entry.startsWith("ichor-voice-models-")) continue
-      const dir = join("/tmp", entry)
-      if (
-        existsSync(join(dir, "en_US-lessac-medium.onnx"))
-        && existsSync(join(dir, "en_US-lessac-medium.onnx.json"))
-        && existsSync(join(dir, "pt_BR-faber-medium.onnx"))
-        && existsSync(join(dir, "pt_BR-faber-medium.onnx.json"))
-      ) {
-        return dir
+  for (const root of ["/tmp", join(homedir(), ".cache", "ichor")]) {
+    try {
+      for (const entry of readdirSync(root)) {
+        if (!entry.startsWith("ichor-voice-models")) continue
+        const dir = join(root, entry)
+        if (
+          existsSync(join(dir, "en_US-lessac-medium.onnx"))
+          && existsSync(join(dir, "en_US-lessac-medium.onnx.json"))
+          && existsSync(join(dir, "pt_BR-faber-medium.onnx"))
+          && existsSync(join(dir, "pt_BR-faber-medium.onnx.json"))
+        ) {
+          return dir
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
   return undefined
 }
 
@@ -80,6 +105,10 @@ mkdirSync(audioDir, { recursive: true, mode: 0o700 })
 // Isolate Ichor store in throwaway directory while keeping real T3CODE_HOME and real SPEECH.
 process.env.ICHOR_HOME = ichorHome
 process.env.ICHOR_EMPTY = "1"
+const defaultSpeechFile = join(homedir(), ".config", "ichor", "speech.json")
+if (!process.env.SPEECH && !process.env.SPEECH_FILE && existsSync(defaultSpeechFile)) {
+  process.env.SPEECH_FILE = defaultSpeechFile
+}
 
 const { openStore, save, get } = await import("../src/store.ts")
 const { keep } = await import("../src/media.ts")
@@ -97,7 +126,16 @@ type Row = {
   answer: string
 }
 
-const CASES = [
+type LiveCase = {
+  id: string
+  lang: "en" | "pt"
+  sentence: string
+  question: string
+  wavBytes?: Uint8Array
+  unavailableWhy?: string
+}
+
+const CASES: readonly LiveCase[] = [
   {
     id: "live-en",
     lang: "en",
@@ -110,7 +148,7 @@ const CASES = [
     sentence: "O farol dourado acendeu na ilha dezenove durante a tempestade.",
     question: "Em qual ilha o farol acendeu e de que cor ele era? Responda em uma frase curta usando apenas o que foi falado. Não use nenhuma ferramenta.",
   },
-] as const
+]
 
 async function waitDone(run: { server: string; thread: string; link: string; model: string; started: number }, timeoutMs = 90_000): Promise<string> {
   const end = Date.now() + timeoutMs
@@ -124,6 +162,7 @@ async function waitDone(run: { server: string; thread: string; link: string; mod
 }
 
 const settledRuns: { server: string; thread: string }[] = []
+let server: Server | undefined
 
 try {
   // 1. Synthesize English and Portuguese WAVs with deploy/voice/make.ts
@@ -148,12 +187,43 @@ try {
   const makeCmd = [process.execPath, join(import.meta.dir, "voice", "make.ts"), "--set", setFile, "--out", audioDir]
   const voicesDir = args.voicesDir ?? findCachedVoicesDir()
   if (voicesDir) makeCmd.push("--voices", voicesDir)
-  const storeBins = findStoreTtsBins()
-  const makeEnv = storeBins.length
-    ? { ...process.env, PATH: `${storeBins.join(":")}:${process.env.PATH ?? ""}` }
-    : process.env
-  const mk = Bun.spawnSync(makeCmd, { cwd: join(import.meta.dir, ".."), env: makeEnv, stdout: "inherit", stderr: "inherit" })
-  if (mk.exitCode !== 0) throw new Error(`deploy/voice/make.ts exited with ${mk.exitCode}`)
+  const ttsDirs = findTtsPathDirs()
+  const nixExtra = "experimental-features = nix-command flakes"
+  const makeEnv: Record<string, string | undefined> = {
+    ...process.env,
+    PATH: ttsDirs.length ? `${ttsDirs.join(":")}:${process.env.PATH ?? ""}` : process.env.PATH,
+    NIX_CONFIG: process.env.NIX_CONFIG ? `${process.env.NIX_CONFIG}\n${nixExtra}` : nixExtra,
+  }
+  const mk = Bun.spawnSync(makeCmd, { cwd: join(import.meta.dir, ".."), env: makeEnv, stdout: "inherit", stderr: "pipe" })
+  const mkErr = mk.stderr.toString()
+  if (mkErr) process.stderr.write(mkErr)
+
+  let activeCases: LiveCase[]
+  if (mk.exitCode === 0) {
+    activeCases = CASES.map(c => {
+      const wavPath = join(audioDir, `${c.id}.wav`)
+      if (!existsSync(wavPath)) throw new Error(`Missing synthesized WAV: ${wavPath}`)
+      return { ...c, wavBytes: new Uint8Array(readFileSync(wavPath)) }
+    })
+  } else if (/No synthetic TTS engine found/i.test(mkErr)) {
+    const probePath = new URL("../src/hearing-probe.wav", import.meta.url)
+    console.log("No synthetic TTS engine on this host; using committed English Piper WAV (src/hearing-probe.wav) and marking Portuguese not proven.")
+    activeCases = [
+      {
+        id: "live-en",
+        lang: "en",
+        sentence: "Copper pelicans juggle seven velvet compasses.",
+        question: "What animal and what object are mentioned, and how many? Answer in one short sentence using only what was spoken. Do not use any tools.",
+        wavBytes: new Uint8Array(readFileSync(probePath)),
+      },
+      {
+        ...CASES[1]!,
+        unavailableWhy: "No synthetic TTS engine (piper/espeak-ng/nix/uv) on this host",
+      },
+    ]
+  } else {
+    throw new Error(`deploy/voice/make.ts exited with ${mk.exitCode}`)
+  }
 
   // 2. Throwaway git repo and Ichor workspace
   const bareRepo = join(work, "bare.git")
@@ -171,7 +241,7 @@ try {
   if (gi.exitCode !== 0) throw new Error(`git init failed: ${gi.stderr.toString()}`)
 
   await openStore()
-  const server = save("server", {
+  server = save("server", {
     id: "local",
     ssh: null,
     on: true,
@@ -202,20 +272,22 @@ try {
   ]
   console.log(`Probes: ${args.soundModel} => ${soundProbe.real} (${soundProbe.ms ?? "-"} ms), ${args.wordsModel} => ${wordsProbe.real} (${wordsProbe.ms ?? "-"} ms)`)
 
-  // Store the generated WAV files in throwaway Ichor media store
+  // Store the WAV files in throwaway Ichor media store
   const mediaByCase = new Map<string, string>()
-  for (const c of CASES) {
-    const wavPath = join(audioDir, `${c.id}.wav`)
-    if (!existsSync(wavPath)) throw new Error(`Missing synthesized WAV: ${wavPath}`)
-    const doc = await keep(new Uint8Array(readFileSync(wavPath)), { name: `${c.id}.wav`, by: "owner", project: proj.id, type: "audio/wav" })
+  for (const c of activeCases) {
+    if (!c.wavBytes) continue
+    const doc = await keep(c.wavBytes, { name: `${c.id}.wav`, by: "owner", project: proj.id, type: "audio/wav" })
     mediaByCase.set(c.id, doc.id)
   }
 
-  const runSoundCase = async (c: (typeof CASES)[number]): Promise<Row> => {
+  const runSoundCase = async (c: LiveCase): Promise<Row> => {
+    if (c.unavailableWhy || !mediaByCase.has(c.id)) {
+      return { lang: c.lang, model: args.soundModel, way: "not proven", wordsMs: "-", answerMs: "-", answer: c.unavailableWhy ?? "Missing audio" }
+    }
     const mid = mediaByCase.get(c.id)!
-    const brought = await bringFilesWithSound(server, [mid], { model: args.soundModel, noteText: "" })
+    const brought = await bringFilesWithSound(server!, [mid], { model: args.soundModel, noteText: "" })
     const t0 = Date.now()
-    const run = await t3.start(server, proj, {
+    const run = await t3.start(server!, proj, {
       title: `[VOICE-LIVE][SOUND][${c.lang.toUpperCase()}]`,
       model: args.soundModel,
       base: "origin/main",
@@ -238,7 +310,11 @@ try {
   const runWordsCasesSequential = async (): Promise<Row[]> => {
     const rows: Row[] = []
     const hasProxy = speech()
-    for (const c of CASES) {
+    for (const c of activeCases) {
+      if (c.unavailableWhy || !mediaByCase.has(c.id)) {
+        rows.push({ lang: c.lang, model: args.wordsModel, way: "not proven", wordsMs: "-", answerMs: "-", answer: c.unavailableWhy ?? "Missing audio" })
+        continue
+      }
       if (!hasProxy) {
         rows.push({
           lang: c.lang,
@@ -256,9 +332,9 @@ try {
       const wordsMs = Date.now() - tw0
       const cur = get("media", mid)
       if (cur) save("media", { ...cur, words })
-      const brought = await bringFilesWithSound(server, [mid], { model: args.wordsModel, noteText: "" })
+      const brought = await bringFilesWithSound(server!, [mid], { model: args.wordsModel, noteText: "" })
       const ta0 = Date.now()
-      const run = await t3.start(server, proj, {
+      const run = await t3.start(server!, proj, {
         title: `[VOICE-LIVE][WORDS][${c.lang.toUpperCase()}]`,
         model: args.wordsModel,
         base: "origin/main",
@@ -281,8 +357,8 @@ try {
 
   // Run sound cases side by side with the sequential proxy cases (never competing on the same proxy slot).
   const [soundEn, soundPt, wordsRows] = await Promise.all([
-    runSoundCase(CASES[0]),
-    runSoundCase(CASES[1]),
+    runSoundCase(activeCases[0]!),
+    runSoundCase(activeCases[1]!),
     runWordsCasesSequential(),
   ])
 
@@ -294,7 +370,7 @@ try {
   }
 } finally {
   for (const r of settledRuns) {
-    await t3.settle(r).catch(() => {})
+    await t3.settle(r, server).catch(() => {})
   }
   rmSync(work, { recursive: true, force: true })
 }

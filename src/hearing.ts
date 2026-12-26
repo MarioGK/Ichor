@@ -243,15 +243,32 @@ for path in sorted(glob.glob(os.path.join(d,"*.json"))):
   if not isinstance(s,str) or not s.strip(): continue
   print("@audio %s/%s %d"%(i,s.strip(),1 if m.get("supportsAudioInput") is True else 0))'
 
-if command -v bun >/dev/null 2>&1; then
-  bun -e "$js_code"
-elif command -v node >/dev/null 2>&1; then
-  node -e "$js_code"
-elif command -v python3 >/dev/null 2>&1; then
-  python3 -c "$py_code"
-elif command -v python >/dev/null 2>&1; then
-  python -c "$py_code"
-fi
+run_cache() {
+  for cand in "\${ICHOR_RT:-}" bun node "$HOME/.bun/bin/bun" "$HOME/.local/share/mise/shims/bun" "$HOME/.local/share/mise/shims/node"; do
+    [ -n "$cand" ] || continue
+    if "$cand" -e "$js_code" 2>/dev/null; then return 0; fi
+  done
+  for cand in python3 python; do
+    if "$cand" -c "$py_code" 2>/dev/null; then return 0; fi
+  done
+  if command -v jq >/dev/null 2>&1; then
+    for f in "$ICHOR_CACHES"/*.json; do
+      [ -f "$f" ] || continue
+      bn=$(basename "$f")
+      case "$bn" in acp-model-options-*) continue ;; esac
+      jq -r --arg fb "\${bn%.json}" '
+        if (type == "object") and (.models | type == "array") then
+          ((if (.instanceId | type == "string") and ((.instanceId | sub("^ +";"") | sub(" +$";"")) != "") then (.instanceId | sub("^ +";"") | sub(" +$";"")) else $fb end) as $inst |
+          .models[] | select((type == "object") and (.slug | type == "string") and ((.slug | sub("^ +";"") | sub(" +$";"")) != "")) |
+          "@audio \\($inst)/\\(.slug | sub("^ +";"") | sub(" +$";"")) \\(if .supportsAudioInput == true then 1 else 0 end)")
+        else empty end
+      ' "$f" 2>/dev/null || true
+    done
+    return 0
+  fi
+  return 1
+}
+run_cache
 :
 `
 
@@ -273,7 +290,7 @@ export function parseServerHearingOutput(out: string): { t3Version?: string; fla
 
 /** Reads T3's cache files on `s` for only `serverVersion`, model `slug` and `supportsAudioInput`. */
 export async function readServerHearing(s: Server): Promise<{ t3Version?: string; flags: Map<string, boolean> }> {
-  const r = await t3.cli(s, CACHE_SCRIPT, {}, "", 20_000)
+  const r = await t3.cli(s, CACHE_SCRIPT, s.ssh ? {} : { ICHOR_RT: process.execPath }, "", 20_000)
   const parsed = parseServerHearingOutput(r.out)
   if (!parsed.t3Version && !parsed.flags.size) return parsed
   const srv = serverEntry(s.id)

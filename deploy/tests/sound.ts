@@ -44,7 +44,7 @@ if (!root) {
       ICHOR_EMPTY: "1",
       ICHOR_TEST: "1",
       ICHOR_SOUND_TEST_ROOT: tmp,
-      ...(process.env.__NIXOS_SET_ENVIRONMENT_DONE ? { __NIXOS_SET_ENVIRONMENT_DONE: process.env.__NIXOS_SET_ENVIRONMENT_DONE } : {}),
+      __NIXOS_SET_ENVIRONMENT_DONE: "1",
       ...(process.env.USER ? { USER: process.env.USER } : {}),
     },
   })
@@ -73,6 +73,8 @@ printf '%s\\n' "$*" >> "${curlArgsLog}"
 exec "${realCurl}" "$@"
 `)
 chmodSync(`${binDir}/curl`, 0o755)
+writeFileSync(`${binDir}/bun`, `#!/usr/bin/env bash\nexec "${process.execPath}" "$@"\n`)
+chmodSync(`${binDir}/bun`, 0o755)
 writeFileSync(`${root}/.gitconfig`, "[user]\n\tname = Sound Test\n\temail = test@localhost\n[init]\n\tdefaultBranch = main\n")
 
 // Seed T3 server runtime version and provider caches (including antigravity/claude with supportsAudioInput: true!).

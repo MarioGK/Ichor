@@ -245,10 +245,14 @@ cat > "$tmp/req.json"
 
 rt=""
 rt_kind=""
-if command -v bun >/dev/null 2>&1; then rt="bun"; rt_kind="js"
-elif command -v node >/dev/null 2>&1; then rt="node"; rt_kind="js"
-elif command -v python3 >/dev/null 2>&1; then rt="python3"; rt_kind="py"
-elif command -v python >/dev/null 2>&1; then rt="python"; rt_kind="py"
+for cand in "\${ICHOR_RT:-}" bun node "$HOME/.bun/bin/bun" "$HOME/.local/share/mise/shims/bun" "$HOME/.local/share/mise/shims/node"; do
+  [ -n "$cand" ] || continue
+  if "$cand" -e 'process.exit(0)' >/dev/null 2>&1; then rt="$cand"; rt_kind="js"; break; fi
+done
+if [ -z "$rt" ]; then
+  for cand in python3 python; do
+    if "$cand" -c 'import json, sys' >/dev/null 2>&1; then rt="$cand"; rt_kind="py"; break; fi
+  done
 fi
 [ -n "$rt" ] || { echo "@err nort"; exit 1; }
 
@@ -710,7 +714,8 @@ function sanitizeAttachments(atts: readonly SoundAttachment[]): SoundAttachment[
 }
 
 async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
-  const r = await cli(s, MCP_SOUND_SCRIPT, env, JSON.stringify(payload), ms)
+  const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
+  const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
   const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
   if (r.ok && okLine) {
     try {
