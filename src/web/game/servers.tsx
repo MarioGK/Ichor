@@ -879,7 +879,7 @@ function ForgeCard({
             {up && turns > 0 && <span className="sv-live-dot" aria-hidden="true" />}
             <span>{s.id}</span>
           </h3>
-          {s.only === "gods" && <span className="sv-own-sub">Only for Gods</span>}
+          {s.only === "gods" && <span className="sv-own-sub">Gods and Angels only</span>}
           {sshLabel && <span className="sv-mssh">{sshLabel}</span>}
         </div>
         <span

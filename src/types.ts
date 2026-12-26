@@ -12,7 +12,7 @@ export type Server = {
   id: string
   ssh: string | null
   on: boolean
-  /** What alone may run there. "gods": the threads of all Gods and nothing else. Without it, all work. */
+  /** What alone may run there. "gods": God and Angel threads only. Without it, all work. */
   only?: "gods"
   /** No login lies there: every model comes through the model proxy, under the names of a rented machine (rent-models.ts). The server says so itself. */
   proxied?: true

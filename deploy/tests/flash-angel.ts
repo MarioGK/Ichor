@@ -18,7 +18,7 @@ try {
   writeFileSync(home + "/models.json", JSON.stringify({ v: 1, servers: [
     catalog("verified", FLASH_ANGEL), catalog("disabled", FLASH_ANGEL, false),
     catalog("fast", FLASH_ANGEL + "-fast"), catalog("rented", FLASH_ANGEL),
-    catalog("gods", FLASH_ANGEL), catalog("full", FLASH_ANGEL),
+    catalog("beta-gods", FLASH_ANGEL), catalog("full", FLASH_ANGEL),
   ] }))
   const { pick, allowedFor, spent } = await import("../../src/models.ts")
   await import("../../src/quests.ts")
@@ -31,16 +31,20 @@ try {
     rule: "any", servers: [], models: { ...BALANCED, judge: FLASH_ANGEL, party: other }, fallback: "auto", allowed: { judge: [other] } }
   save("settings", { id: "main", rent: { ...defaults, on: true } })
   const load = { at: now, online: true, cores: 4, load1: 0, freeGb: 16, totalGb: 16, diskGb: 50 }
-  for (const id of ["verified", "disabled", "fast", "unknown", "rented", "gods", "full"]) {
+  for (const id of ["verified", "disabled", "fast", "unknown", "rented", "beta-gods", "full"]) {
     save("server", { id, on: true, ssh: null, load: id === "full" ? { ...load, freeGb: 0 } : load,
-      ...(id === "gods" && { only: "gods" }),
+      ...(id === "beta-gods" && { only: "gods" }),
       ...(id === "rented" && { rented: { instance: "rented", state: "awake", made: now, project: p.id, answers: { [FLASH_ANGEL]: now } } }),
     })
   }
   const server = placeFlashAngel(p, "quest")
-  assert.ok("id" in server && server.id === "verified")
+  assert.ok("id" in server && server.id === "beta-gods")
+  const restricted = placeFlashAngel({ ...p, rule: "only", servers: ["verified"] }, "quest")
+  assert.ok("id" in restricted && restricted.id === "beta-gods")
+  save("server", { id: "beta-gods", only: "gods", on: false, ssh: null, load })
   const unavailable = placeFlashAngel({ ...p, rule: "but", servers: ["verified"] }, "quest")
   assert.ok("wait" in unavailable && unavailable.cause === "room" && !unavailable.owner)
+  save("server", { id: "beta-gods", only: "gods", on: true, ssh: null, load: { ...load, freeGb: 0 } })
   save("quest", { id: "quest", project: p.id, n: 1, title: "Review", goal: "Review", state: "judging", round: 1, at: now })
   const outcome = await agent({ ...p, rule: "only", servers: ["full", "unknown"] }, "judge", "quest", {
     title: "Flash verification", base: "origin/main", branch: "verify",
@@ -48,7 +52,7 @@ try {
   })
   assert.ok("wait" in outcome && outcome.cause === "room" && !outcome.owner)
   assert.deepEqual(wanting().projects, [])
-  console.log("Flash scheduling respects workspace rules, catalog availability and server capacity. No rental requested.")
+  console.log("Flash Angels use only beta-gods and wait when disabled or full. No rental requested.")
   const stale = { wanted: other, own: { judge: other }, instead: { judge: other }, fit: [other], avoid: [FLASH_ANGEL] }
   assert.equal(FLASH_ANGEL, "opencode/cliproxy/opencode-go/deepseek-v4.1-flash")
   assert.deepEqual(allowedFor(p, "judge"), [FLASH_ANGEL])
