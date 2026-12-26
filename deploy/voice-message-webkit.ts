@@ -19,12 +19,24 @@ export async function webKitRecovery(url: string): Promise<string> {
       since: now, updated: now, seconds: 4, finished: true, whole: false, rawSamples: 64000, mediaCount: 0,
       pieces: [{ n: 0, startSample: 0, endSample: 64000, overlapped: false, text: "Recover my recording", done: true }],
     }
-    // The driver evaluates synchronously. Wait for the transaction to commit before reloading.
-    await page.eval(`(() => {
+    // The button can render before useVoice opens IndexedDB. Never let the
+    // fixture create an empty version 1 database ahead of the recorder.
+    await page.eval(`(function seed() {
       const req = indexedDB.open("ichor-voice");
+      req.onupgradeneeded = () => {
+        req.onerror = () => setTimeout(seed, 40);
+        req.transaction.abort();
+      };
+      req.onerror = () => { window.saveError = String(req.error); };
       req.onsuccess = () => {
         const db = req.result;
+        if (!db.objectStoreNames.contains("takes") || !db.objectStoreNames.contains("chunks")) {
+          db.close();
+          window.saveError = "Missing voice stores";
+          return;
+        }
         const tx = db.transaction(["takes", "chunks"], "readwrite");
+        tx.onabort = () => { db.close(); window.saveError = String(tx.error || "Transaction aborted"); };
         const take = ${JSON.stringify(take)};
         tx.objectStore("takes").put(take);
         const pcm = Int16Array.from({length: take.rawSamples}, (_, i) => 5000 * Math.sin(i * 0.07));
@@ -32,7 +44,9 @@ export async function webKitRecovery(url: string): Promise<string> {
         tx.oncomplete = () => { db.close(); window.savedTake = true; };
       };
     })()`)
-    await page.waitFor("window.savedTake", "saved recording")
+    await page.waitFor("window.savedTake || window.saveError", "saved recording")
+    const error = await page.eval<string | undefined>("window.saveError")
+    if (error) throw new Error(`WebKit could not save recording: ${error}`)
     await page.eval("location.reload()")
     await page.waitFor(`!window.savedTake && document.querySelectorAll('.tray .chip-sound[data-state="ready"]').length === 1 &&
       document.querySelector(".say textarea")?.value.toLowerCase().includes("recover my recording")`, "one restored upload and draft")
