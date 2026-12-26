@@ -8,6 +8,7 @@ import { hide } from "../secret.ts"
 import type { CiteChange, Quest, Task } from "../types.ts"
 import { makeId, parseDraftCite, parseDraftCiteChange, parseDraftCites, visibleCites, type DraftCite, type DraftCiteChange } from "./outbox.ts"
 import { Icon } from "./ui.tsx"
+import { citeLabel, validCiteTime } from "./cite-label.ts"
 
 export { placeFloatButton } from "./game/cite-position.ts"
 
@@ -99,6 +100,7 @@ export type CiteSource = {
   task?: string
   agent?: string
   turn?: number
+  sourceAt?: number
   change?: DraftCiteChange
   where?: string
   from?: "you" | "god" | "quest"
@@ -142,6 +144,7 @@ function cleanSource(value: unknown): CiteSource | undefined {
     const field = raw[key]
     if (typeof field === "string" && field) source[key] = field
   }
+  if (source.message && validCiteTime(raw.sourceAt)) source.sourceAt = raw.sourceAt
   if (typeof raw.turn === "number" && Number.isInteger(raw.turn) && raw.turn >= 0) source.turn = raw.turn
   if (!source.message && !source.quest && source.turn === undefined) return
   const change = parseDraftCiteChange(raw.change)
@@ -364,7 +367,7 @@ export function addCite(
   }
   writeCiteBox(chat, next)
   if (opts?.announce !== false) {
-    announceCite(parsed.where ? `Cited passage from ${parsed.where}.` : "Cited passage.")
+    announceCite(parsed.where ? `Cited passage from ${citeLabel(parsed)}.` : "Cited passage.")
   }
   return { status: "added", key: parsed.key, cite: parsed }
 }
@@ -1074,6 +1077,7 @@ export type CiteTarget = {
   task?: string
   agent?: string
   turn?: number
+  sourceAt?: number
   change?: Partial<CiteChange>
   where?: string
   note?: string
@@ -1212,7 +1216,7 @@ let highlightRaf1: number | undefined
 let highlightRaf2: number | undefined
 let activeLitEl: HTMLElement | undefined
 
-function clearActiveHighlight() {
+export function clearActiveHighlight() {
   clearTimeout(highlightClearTimer)
   highlightClearTimer = undefined
   if (highlightRaf1 !== undefined) cancelAnimationFrame(highlightRaf1)

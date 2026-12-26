@@ -8,8 +8,9 @@
 // Without `ICHOR_PAGE=1` (as in `bun run check`), runs fast static/manifest checks, states plainly
 // that browser checks were not run, and exits with 0.
 // With `ICHOR_PAGE=1`, starts real Ichor via `startIchor` of `deploy/page-kit.ts`, runs all browser
-// checks through the real Service Worker in headless Chromium, and writes 390px dark/light screenshots
+// checks through the real Service Worker in headless Chromium, and writes 390px screenshots
 // to `$HOME/ichor/shots/`.
+import { exerciseReloads, shareDestination } from "../share-reload.ts"
 import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -261,7 +262,6 @@ let page: Page | undefined
 const shotsDir = join(homedir(), "ichor", "shots")
 mkdirSync(shotsDir, { recursive: true })
 const shotDark = join(shotsDir, "share-sheet-dark-390.png")
-const shotLight = join(shotsDir, "share-sheet-light-390.png")
 
 try {
   // 2a. Verify the bundled manifest served by real Ichor has */* and image/*
@@ -294,18 +294,12 @@ try {
     process.exit(1)
   }
 
-  await server.signIn(page)
-  await page.waitFor(`!!document.querySelector(".app")`, { timeout: 10_000, label: "app shell mounted" })
+  await server.signIn(page, "w/p-lantern/chat")
+  await page.waitFor(`navigator.serviceWorker.controller?.scriptURL === location.origin + "/sw.js"`,
+    { label: "service worker /sw.js controlling the signed-in app" })
+  await exerciseReloads(page, server, docxB64, shotsDir)
 
-  // Wait for the real Service Worker (/sw.js) to activate and control this page.
-  await page.waitFor(`(async () => {
-    if (!navigator.serviceWorker) return false;
-    const reg = await navigator.serviceWorker.ready;
-    return !!(reg && reg.active && navigator.serviceWorker.controller);
-  })()`, { timeout: 10_000, label: "service worker active and controlling page" })
-  bcheck(true, "Service worker /sw.js activated and controls the page")
-
-  // 2c. Capture 390px dark & light screenshots of the share sheet with a Word file and a zip
+  // 2c. Capture the share sheet with a Word file and a zip
   {
     await page.setViewport({ width: 390, height: 844, scale: 3, mobile: true, touch: true })
     await page.setTheme("dark")
@@ -329,11 +323,7 @@ try {
     bcheck(shotInfo.text.includes("bundle.zip") && shotInfo.text.includes("Zip"), `Zip file must show name and kind, got: ${shotInfo.text}`)
     bcheck(shotInfo.imgCount === 0, `Word + zip share sheet must not render <img> thumbnails, got ${shotInfo.imgCount}`)
     await page.shot(shotDark)
-    await page.setTheme("light")
-    await Bun.sleep(100)
-    await page.shot(shotLight)
-    await page.setTheme("dark")
-    bcheck(existsSync(shotDark) && existsSync(shotLight), "390px dark and light screenshots written")
+    bcheck(existsSync(shotDark), "390px share screenshot written")
     await dismissShareSheet(page)
   }
 
@@ -353,7 +343,7 @@ try {
         { name: "photo.png", type: "image/png", text: htmlAsPng },
       ],
     })
-    bcheck(new URL(dest).search === "", `Normal 5-file share must redirect cleanly without query error, got ${dest}`)
+    bcheck(shareDestination.test(new URL(dest).search), `Normal 5-file share must redirect with its ID, got ${dest}`)
     await waitForShareSheet(page, "5-file share sheet")
 
     const sheet = await page.eval<{
@@ -446,11 +436,11 @@ try {
     await page.waitFor(`(() => {
       const lis = [...document.querySelectorAll(".tray li")];
       if (lis.length !== 5) return false;
-      return lis.every(li => !li.hasAttribute("data-wrong") && !(li.textContent || "").includes("Uploading"));
+      return lis.every(li => !li.hasAttribute("data-wrong") && li.dataset.state === "ready");
     })()`, { timeout: 15_000, label: "all 5 uploads finished in tray" })
 
     const trayInfo = await page.eval<{ names: string[]; imgs: number; draft: string }>(`(() => ({
-      names: [...document.querySelectorAll(".tray li b")].map(b => b.textContent || ""),
+      names: [...document.querySelectorAll(".tray li .filename")].map(b => b.title),
       imgs: document.querySelectorAll(".tray li img").length,
       draft: document.querySelector(".say textarea")?.value || "",
     }))()`)
@@ -588,11 +578,11 @@ try {
       })()`)
     }
 
-    // Partial failure: Cache.prototype.put throws QuotaExceededError only for /__share/file/1
+    // Partial failure: Cache.prototype.put throws QuotaExceededError only for the zip, independent of the share ID
     await evalInServiceWorker(page, server.url, `(() => {
       self.__origCachePut = Cache.prototype.put;
       Cache.prototype.put = function(req, res) {
-        if (String(req).includes("/__share/file/1")) {
+        if (res?.headers.get("content-type") === "application/zip") {
           return Promise.reject(new DOMException("Quota exceeded", "QuotaExceededError"));
         }
         return self.__origCachePut.call(this, req, res);
@@ -646,7 +636,7 @@ try {
   }
 
   console.log(`All ${unitChecks} unit checks and ${browserChecks} browser checks passed in Chromium.`)
-  console.log(`Screenshots: ${shotDark}, ${shotLight}`)
+  console.log(`Screenshot: ${shotDark}`)
 } finally {
   await page?.close()
   await server.close()

@@ -441,9 +441,10 @@ export function PhoneBar({
   const hereAsks = guest ? 0 : (hereScope?.needsYou ?? 0)
   const hereRunning = hereScope?.running ?? 0
 
-  const inSpace = route.at === "w"
+  // A single workspace opens its Atlas directly on the home route.
+  const inSpace = view === "atlas" || (route.at === "w" && (view === "chat" || view === "board" || view === "quest"))
   const elsewhereAsks = Math.max(0, totalAsks - hereAsks)
-  const worldBadge = inSpace && (view === "chat" || view === "board" || view === "quest") ? elsewhereAsks : totalAsks
+  const worldBadge = inSpace ? elsewhereAsks : totalAsks
 
   const godReading =
     [project?.god, project?.memberGod].some(run => run && !run.ended)

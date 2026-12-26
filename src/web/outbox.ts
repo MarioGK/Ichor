@@ -27,6 +27,7 @@ export type DraftCiteChange = Omit<CiteChange, "commit">
 export type DraftCite = {
   key: string
   message?: string
+  sourceAt?: number
   quest?: string
   project?: string
   part?: string
@@ -99,6 +100,8 @@ export function parseDraftCite(x: unknown, makeKey: () => string = makeId): Draf
   const task = typeof o.task === "string" && o.task ? o.task : undefined
   const agent = typeof o.agent === "string" && o.agent ? o.agent : undefined
   const turn = typeof o.turn === "number" && Number.isInteger(o.turn) && o.turn >= 0 ? o.turn : undefined
+  const sourceAt = message && typeof o.sourceAt === "number" && Number.isInteger(o.sourceAt)
+    && Math.abs(o.sourceAt) <= 8_640_000_000_000_000 ? o.sourceAt : undefined
   const change = parseDraftCiteChange(o.change)
   if (!message && !quest && turn === undefined) return undefined
   if (typeof o.text !== "string") return undefined
@@ -112,6 +115,7 @@ export function parseDraftCite(x: unknown, makeKey: () => string = makeId): Draf
   return {
     key,
     ...(message ? { message } : {}),
+    ...(sourceAt !== undefined ? { sourceAt } : {}),
     ...(quest ? { quest } : {}),
     ...(project ? { project } : {}),
     ...(part ? { part } : {}),

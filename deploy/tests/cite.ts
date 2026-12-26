@@ -307,7 +307,7 @@ try {
   await app.exited
 
   const db = new Database(`${home}/ichor.db`)
-  const now = Date.UTC(2026, 4, 10, 14, 5, 0)
+  const now = Date.UTC(2026, 4, 10, 14, 5, 17, 321)
   const putDoc = (kind: string, doc: { id: string }) =>
     db.run("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", [kind, doc.id, JSON.stringify(doc)])
 
@@ -413,6 +413,7 @@ try {
         text: "The God checked header spacing",
         note: "Check mobile too",
         where: "SPOOFED_WHERE",
+        sourceAt: now - 86_400_000,
         from: "you",
         by: "evil",
         project: beta.id,
@@ -472,6 +473,8 @@ try {
   })
   const multiMsg = await o1.until("multi cites saved", m => m.kind === "message" && m.doc?.id === multiId && m.doc) as Message
   need(multiMsg.cites?.length === 10 && multiMsg.re?.message === alphaGodMsg.id, `Expected 10 cites + re: ${JSON.stringify(multiMsg)}`)
+  need(multiMsg.cites[0]!.sourceAt === alphaGodMsg.at && multiMsg.cites[1]!.sourceAt === stateLineAlpha.at,
+    `Wrong source times for message and state line: ${JSON.stringify(multiMsg.cites.slice(0, 2))}`)
   need(multiMsg.cites[0]!.where === "The God, 14:05 UTC" && multiMsg.cites[0]!.from === "god" && multiMsg.cites[0]!.project === alpha.id && multiMsg.cites[0]!.by === undefined && multiMsg.cites[0]!.of === undefined,
     `Server trusted spoofed message cite fields: ${JSON.stringify(multiMsg.cites[0])}`)
   need(multiMsg.cites[1]!.quest === qAlpha.id && multiMsg.cites[1]!.where.includes("Quest 12: Larger font"),
@@ -506,7 +509,7 @@ try {
     body: JSON.stringify({ id: apiCiteId, project: alpha.id, cites: [{ message: alphaOwnerMsg.id, text: "Owner private secret message in Alpha.", where: "FAKE" }] }),
   })
   const apiDoc = await apiRes.json() as Message
-  need(apiRes.ok && apiDoc.cites?.[0]?.where === "Mario, 14:04 UTC" && apiDoc.cites[0].by === "owner",
+  need(apiRes.ok && apiDoc.cites?.[0]?.where === "Mario, 14:04 UTC" && apiDoc.cites[0].by === "owner" && apiDoc.cites[0].sourceAt === alphaOwnerMsg.at,
     `POST /api/say cite failed: ${JSON.stringify(apiDoc)}`)
 
   // 2c. Quest 15 live: owner cites agent work, God's turn, and changed lines (with server-resolved commit & where).
@@ -517,7 +520,7 @@ try {
     text: "Check agent, turn, and diff lines.",
     cites: [
       { quest: qAlpha.id, agent: "thr-alpha-builder-3", text: "Builder verified 24px heading.", note: "Check spacing", where: "SPOOFED_AGENT" },
-      { turn: godTurnAt, text: "God planned quest 12.", note: "Check reasoning", where: "SPOOFED_TURN" },
+      { turn: godTurnAt, text: "God planned quest 12.", note: "Check reasoning", where: "SPOOFED_TURN", sourceAt: now },
       { quest: qAlpha.id, change: { view: "quest", path: "src/a.ts", line: 10, to: 14, side: "new", commit: "fakecommit" }, text: "+const headingPx = 24", note: "Keep constant exported" },
       { quest: qAlpha.id, change: { view: "task-3", path: "src/style.css", line: 22, side: "old" }, text: "font-size: 14px;" },
     ],
@@ -526,7 +529,7 @@ try {
   need(q15Msg.cites?.length === 4, `Expected 4 Q15 cites: ${JSON.stringify(q15Msg.cites)}`)
   need(q15Msg.cites[0]!.agent === "thr-alpha-builder-3" && q15Msg.cites[0]!.where === "Quest 12: Larger font, Task 3" && q15Msg.cites[0]!.note === "Check spacing",
     `Agent cite wrong: ${JSON.stringify(q15Msg.cites[0])}`)
-  need(q15Msg.cites[1]!.turn === godTurnAt && q15Msg.cites[1]!.from === "god" && q15Msg.cites[1]!.where.startsWith("God's turn, ") && q15Msg.cites[1]!.note === "Check reasoning",
+  need(q15Msg.cites[1]!.turn === godTurnAt && q15Msg.cites[1]!.from === "god" && q15Msg.cites[1]!.sourceAt === undefined && q15Msg.cites[1]!.where === "God's turn, 14:03 UTC" && q15Msg.cites[1]!.note === "Check reasoning",
     `God turn cite wrong: ${JSON.stringify(q15Msg.cites[1])}`)
   need(q15Msg.cites[2]!.change?.commit === qAlphaTip && q15Msg.cites[2]!.change?.path === "src/a.ts" && q15Msg.cites[2]!.change?.line === 10 && q15Msg.cites[2]!.change?.to === 14 && q15Msg.cites[2]!.where === "src/a.ts, lines 10 to 14, changes of quest 12",
     `Quest change cite wrong: ${JSON.stringify(q15Msg.cites[2])}`)
@@ -535,6 +538,7 @@ try {
   need(!JSON.stringify(q15Msg.cites).includes("SPOOFED") && !JSON.stringify(q15Msg.cites).includes("fakecommit"),
     `Spoofed fields leaked in Q15 cites: ${JSON.stringify(q15Msg.cites)}`)
   const q15Formatted = formatCites(q15Msg.cites)
+  need(q15Formatted.includes("2. God's turn, 14:03 UTC:"), `Wrong turn prompt label:\n${q15Formatted}`)
   need(q15Formatted.includes(`src/a.ts, lines 10 to 14, changes of quest 12 (commit ${qAlphaTip}):`) && q15Formatted.includes("Person's comment: Keep constant exported"),
     `Formatted Q15 change cite wrong:\n${q15Formatted}`)
 
@@ -615,19 +619,19 @@ try {
     project: hall.id,
     text: "Look at this passage.",
     cites: [
-      { message: hallGodMdMsg.id, text: "the release notes and ichor.example/hall with bold code_bit", note: "Agree with this", where: "SPOOF" },
+      { message: hallGodMdMsg.id, text: "the release notes and ichor.example/hall with bold code_bit", note: "Agree with this", where: "SPOOF", sourceAt: 1 },
       { quest: qHall.id, part: "plan", text: "Add a search input to the hall header." },
       { quest: qHall.id, part: "built", text: "Added the search input to the top bar." },
       { quest: qHall.id, task: tHall1.id, text: "Render the hall search input cleanly.", note: "Check task 1" },
     ],
   })
   const sharedMemberMsg = await g1.until("member cite saved", m => m.kind === "message" && m.doc?.id === sharedMemberCiteId && m.doc) as Message
-  need(sharedMemberMsg.note === "open" && sharedMemberMsg.cites?.length === 4 && sharedMemberMsg.cites[0]!.where === "The God, 14:05 UTC",
+  need(sharedMemberMsg.note === "open" && sharedMemberMsg.cites?.length === 4 && sharedMemberMsg.cites[0]!.sourceAt === hallGodMdMsg.at && sharedMemberMsg.cites[0]!.where === "The God, 14:05 UTC",
     `Member shared-God cite wrong: ${JSON.stringify(sharedMemberMsg.cites)}`)
   // Guest 2 and owner in Hall also see the cites live.
   for (const [who, sock] of [["member 2", g2], ["owner", o1]] as const) {
     const saw = await sock.until(`${who} sees hall cites`, m => m.kind === "message" && m.doc?.id === sharedMemberCiteId && m.doc) as Message
-    need(saw.cites?.length === 4 && saw.cites[0]!.note === "Agree with this" && saw.cites[3]!.task === tHall1.id,
+    need(saw.cites?.length === 4 && saw.cites[0]!.sourceAt === hallGodMdMsg.at && saw.cites[0]!.note === "Agree with this" && saw.cites[3]!.task === tHall1.id,
       `${who} missing cites: ${JSON.stringify(saw)}`)
   }
 
@@ -667,6 +671,20 @@ try {
   o1.close(); g1.close(); g2.close()
   app.kill()
   await app.exited
+
+  const saved = new Database(`${home}/ichor.db`, { readonly: true })
+  try {
+    const row = saved.query<{ json: string }, [string]>("SELECT json FROM docs WHERE kind = 'message' AND id = ?")
+    const citesOf = (id: string) => (JSON.parse(row.get(id)!.json) as Message).cites!
+    const ownerCites = citesOf(multiId)
+    need(ownerCites[0]!.sourceAt === alphaGodMsg.at && ownerCites[1]!.sourceAt === stateLineAlpha.at,
+      "Saved owner citations lost the message or state line time.")
+    need(citesOf(sharedMemberCiteId)[0]!.sourceAt === hallGodMdMsg.at, "Saved member citation lost the message time.")
+    const turn = citesOf(q15OkId)[1]!
+    need(turn.turn === godTurnAt && turn.sourceAt === undefined, "Saved God turn must use its exact start time alone.")
+  } finally {
+    saved.close()
+  }
 
   // --- 3. In-process checks for god.ts, quests.ts, push.ts, needs.ts, prompts.GOD ---
 

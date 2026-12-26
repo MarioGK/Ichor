@@ -33,6 +33,7 @@ import { pickFirst } from "../../first.ts"
 import { overAt } from "../../clock.ts"
 import { sortsThroughGod } from "../../additions.ts"
 import { noticeOf } from "../../notice.ts"
+import type { ModelNames } from "../../model-words.ts"
 import { hide } from "../../secret.ts"
 import {
   badge,
@@ -72,7 +73,7 @@ import { playMomentSound } from "../effects/sound.ts"
 import { order, useAllTasks, useLeader, useLive, useOwner, useProjectArchived, useRole, useTasks, type State } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { EtaLine } from "../now.tsx"
-import { LimitModels } from "../model-places.tsx"
+import { LimitModels, useLimitNames } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
@@ -287,6 +288,7 @@ export function questToGlance(
     leaders?: readonly Leader[]
     servers?: readonly Server[]
     model?: EtaModel
+    modelNames?: ModelNames
     usualMap?: Usual
     titleOf?: (n: number) => string | undefined
     owner: boolean
@@ -295,6 +297,7 @@ export function questToGlance(
   },
 ): { glance: QuestGlance; status: Status; qSteps: QuestStep[]; parts: ProgressParts } {
   const rawStatus = say(q, [...qTasks], {
+    modelNames: opts.modelNames,
     guest: !opts.owner,
     ask: opts.project ? opts.project.push === "ask" : undefined,
     live: !!opts.project?.live,
@@ -313,6 +316,7 @@ export function questToGlance(
   )
   const { parts } = questProgress(q, qTasks, qSteps)
   const rawGlance = questGlance(q, {
+    modelNames: opts.modelNames,
     tasks: qTasks,
     project: opts.project,
     quests: opts.allQuests,
@@ -1039,7 +1043,7 @@ const RunningPartySummary = memo(function RunningPartySummary({
   ].filter(Boolean)
   // Keep compact status crisp when badge already shows With the Angel / Planning / Going live
   const compactNow = statusNow
-    .replace(/^(?:An Angel|A Judge) is trying the whole quest(?: \(round \d+\))?\.?$/i, "Trial in progress")
+    .replace(/^(?:The Angel|An Angel|A Judge) is trying the whole quest(?: \(round \d+\))?\.?$/i, "Trial in progress")
     .replace(/^A Leader is writing the plan\.?$/i, "Writing plan")
     .replace(/^The work is added and the live site is updating\.?$/i, "Updating live site")
   const tip = workers.length
@@ -1343,6 +1347,7 @@ export type QuestCardViewProps = {
   allQuests?: readonly Quest[]
   servers?: readonly Server[]
   etaModel?: EtaModel
+  modelNames?: ModelNames
   usualMap?: Usual
   titleOf?: (n: number) => string | undefined
   owner: boolean
@@ -1371,6 +1376,7 @@ export const QuestCardView = memo(function QuestCardView({
   allQuests,
   servers,
   etaModel: modelProp,
+  modelNames: providedNames,
   usualMap,
   titleOf,
   owner,
@@ -1413,6 +1419,8 @@ export const QuestCardView = memo(function QuestCardView({
     rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
   }, [expanded])
 
+  const liveNames = useLimitNames(q, canAct && !providedNames)
+  const modelNames = providedNames ?? liveNames
   const activeFirst = useMemo(
     () => (canAct ? resolveActiveFirst(allQuests) : undefined),
     [canAct, allQuests],
@@ -1425,21 +1433,22 @@ export const QuestCardView = memo(function QuestCardView({
   )
 
   const { glance, status, qSteps, parts } = useMemo(
-    () =>
-      questToGlance(effectiveQ, tasks, {
-        hero,
-        project,
-        allQuests,
-        servers,
-        model: modelProp,
-        usualMap,
-        titleOf,
-        owner,
-        locked,
-        now: refNow,
-      }),
-    [effectiveQ, tasks, hero, project, allQuests, servers, modelProp, usualMap, titleOf, owner, locked, refNow],
-  )
+  () =>
+    questToGlance(effectiveQ, tasks, {
+      hero,
+      project,
+      allQuests,
+      servers,
+      model: modelProp,
+      modelNames,
+      usualMap,
+      titleOf,
+      owner,
+      locked,
+      now: refNow,
+    }),
+  [effectiveQ, tasks, hero, project, allQuests, servers, modelProp, modelNames, usualMap, titleOf, owner, locked, refNow],
+)
 
   const questEta = useMemo(
     () => eta(q, tasks, usualMap, { now: refNow, guest: !owner, live: !!project?.live, archived: !!locked }),

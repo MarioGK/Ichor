@@ -77,3 +77,44 @@ Each small quest lists `order`, `after` (earlier order numbers, `-` if startable
 | Q20 | Easier to follow | 10 tasks (still open) | **#1** (after `-`, 2p, 7f) Urgent Gods first in the list; **#2** (after `-`, 1p, 7f) Copy on every message; **#3** (after `-`, 2p, 6f) The God knows which message a reply means; **#4** (after 2,3, 1p, 8f) Reply in the chat; **#5** (after 4, 1p, 7f) Tap a reply to see the original; **#6** (after 4, 2p, 10f) Reply to a quest card or its picture; **#7** (after `-`, 2p, 12f) Line: New since your last visit; **#8** (after 7, 1p, 9f) Open the chat at what is new |
 | Q35 | New settings | Not begun | **#1** (after `-`, 3p, 14f) Settings page with tabs, full width; **#2** (after 1, 2p, 19f) Remaining Ichor tabs; **#3** (after 1, 3p, 15f) God settings: General, Going live, Models, Servers; **#4** (after 3, 2p, 22f) God settings: Memory, Routines, Archive; **#5** (after 1, 2p, 10f) A "?" tooltip for every setting; **#6** (after 1, 1p, 6f) Search in the settings; **#7** (after 1, 2p, 13f) Settings save at once and say "Saved"; **#8** (after 1, 2p, 9f) "Back to usual" and asking before danger; **#9** (after 3, 2p, 12f) Setting: quests at once; **#10** (after 3, 2p, 12f) Setting: agents for each server; **#11** (after 3, 1p, 4f) Setting: go live alone or ask first; **#12** (after 11, 2p, 14f) Quiet times for going live; **#13** (after 1, 1p, 7f) Setting: start page map or chat; **#14** (after 1, 1p, 10f) Setting: what Enter does; **#15** (after 1, 3p, 42f) Setting: text size; **#16** (after 1, 1p, 4f) Setting: how strong effects are; **#17** (after 1, 1p, 5f) Setting: how strong sound is; **#18** (after 2, 2p, 9f) Own words for dictation; **#19** (after 1, 2p, 11f) Keys tab: there or missing; **#20** (after 1, 1p, 5f) Costs tab: spent and limits; **#21** (after 1, 2p, 11f) About tab: version and what was new; **#22** (after 1, 2p, 7f) Download of one's own data; **#23** (after `-`, 1p, 10f) One shared set of colours; **#24** (after 1,23, 4p, 43f) Setting: dark, light or as the device |
 | Q43 | Same skills and Ichor agent | Not begun | **#1** (after `-`, 2p, 13f) Every skill says where it may go; **#2** (after 1, 2p, 7f) Bring the skills to the own servers; **#3** (after 2, 1p, 5f) Skill changes arrive within a minute; **#4** (after 2, 1p, 5f) Skills on a rented machine before its first thread; **#5** (after 2, 2p, 17f) A Skills page by server; **#6** (after 5, 2p, 10f) Take a skill into the library; **#7** (after 5, 1p, 5f) Choose where a skill goes and accept proposals; **#8** (after `-`, 1p, 4f) Machine keys and join codes; **#9** (after 8, 2p, 9f) The Ichor agent joins and connects; **#10** (after 9, 1p, 6f) Taking a key back cuts the connection; **#11** (after 9, 2p, 7f) Run scripts through the agent; **#12** (after 11, 1p, 5f) Measure a machine through the agent; **#13** (after 2,11, 1p, 7f) Bring files and skills through the agent; **#14** (after 9, 2p, 13f) Add a server with one line; **#15** (after 10, 1p, 9f) See who joined and take a key back; **#16** (after 11, 2p, 9f) The Ichor agent on Agent 37 machines; **#17** (after 9, 2p, 8f) The agent updates itself safely |
+
+## Four-wish re-measurement (Q4, Q17, Q20, Q35)
+
+Follow-up refinement of `CUT_SKILL` (`src/cut.ts`, 3,348 / 3,500 chars; fixed `prompts.GOD` remains 399 / 400 chars) adding a concrete general procedure for widespread changes: enumerate affected pages, fields, entities or style sheets and count wiring, tests and docs; put only the smallest useful shared base first and split the rest into named bounded groups of at most about 10 files running side by side; never hide a sweep in the base, a setting or a final catch-all; recount every group and split again above 15 files or 3 parts; reserve room within the 25-quest limit by grouping related small items within budget; for every `after`, identify the new thing that would be absent without that earlier quest (never shared naming habits/conventions, already existing helpers, order or incidental file overlap); and check every demand, qualifier, edge case and proof against the resulting goals before replying.
+
+- **Measure and publish commands (Angel):** measure into a fresh external directory outside the repository, then publish from its summary:
+
+```sh
+bun deploy/god-cut.ts --wishes ~/.cache/ichor-notes/wishes-q48.json --only 4,17,20,35 --raw ~/.cache/ichor-notes/cut-q82-<run>
+bun deploy/cut-report.ts ~/.cache/ichor-notes/cut-q82-<run>/summary.json
+```
+
+- **Raw answers:** stored outside this repository under `~/.cache/ichor-notes/` once run. No wish texts, replies, titles, raw answers, or private paths are committed.
+- **Failed measurement attempt (separate record):** Angel run at revision `4a96ecb8` failed with HTTP 429 (monthly spending limit reached) before a complete four-wish measurement could finish; no partial, simulated, or substituted numbers were published.
+<!-- cut-report:q82:start -->
+- **Measurement status:** **Unmeasured** (pending a complete four-wish run via the two commands above; once measured, `deploy/cut-report.ts` fills every cell below and marks any missed targets).
+
+### Targets vs previous baseline (Q4, Q17, Q20, Q35)
+
+| Target | Old Final r1 (4 runs, 61 quests) | Old Final r2 (4 runs, 66 quests) | New (1 run, 4 wishes) | Status |
+| --- | ---: | ---: | ---: | --- |
+| Campaign (>= 2 quests, shared id) | 4/4 | 4/4 | Unmeasured | Unmeasured |
+| Skill `cut-a-wish` read first | 4/4 | 4/4 | Unmeasured | Unmeasured |
+| At least one quest can start at once | 4/4 | 4/4 | Unmeasured | Unmeasured |
+| Two-line reply (what first, what then) | 4/4 | 4/4 | Unmeasured | Unmeasured |
+| No small quest > 15 files (estimate) | 2/4 (max 43f) | 2/4 (max 33f) | Unmeasured | Unmeasured |
+| No small quest > 3 parts (estimate) | 3/4 (max 4p) | 3/4 (max 4p) | Unmeasured | Unmeasured |
+| At most 2 unneeded `after` edges total | 5 unneeded (1/4 ok) | 7 unneeded (1/4 ok) | Unmeasured | Unmeasured |
+| No missing demand of the wish (estimate) | 2/4 (3 missing) | 4/4 (0 missing) | Unmeasured | Unmeasured |
+| Small quests <= 10 files (estimate) | 40/61 (65.6%) | 60/66 (90.9%) | Unmeasured | Unmeasured |
+
+### Per-wish comparison (Old Final r1 & r2 vs New)
+
+| Wish | Old Final r1 | Old Final r2 | New (1 run) |
+| ---: | --- | --- | --- |
+| Q4 | 12q, 12/12 <=10, max 10f, max 2p, 1 miss, 1 unneeded after | 14q, 14/14 <=10, max 10f, max 2p, 0 miss, 2 unneeded after | Unmeasured (pending post-integration run) |
+| Q17 | 17q, 9/17 <=10, max 16f, max 3p, 0 miss, 2 unneeded after | 18q, 15/18 <=10, max 16f, max 2p, 0 miss, 4 unneeded after | Unmeasured (pending post-integration run) |
+| Q20 | 8q, 7/8 <=10, max 12f, max 2p, 2 miss, after ok | 10q, 10/10 <=10, max 9f, max 2p, 0 miss, after ok | Unmeasured (pending post-integration run) |
+| Q35 | 24q, 12/24 <=10, max 43f, max 4p, 0 miss, 2 unneeded after | 24q, 21/24 <=10, max 33f, max 4p, 0 miss, 1 unneeded after | Unmeasured (pending post-integration run) |
+| **Total** | **61q, 40/61 <=10, max 43f, max 4p, 3 miss, 5 unneeded after** | **66q, 60/66 <=10, max 33f, max 4p, 0 miss, 7 unneeded after** | **Unmeasured (pending post-integration run)** |
+<!-- cut-report:q82:end -->

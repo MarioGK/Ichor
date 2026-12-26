@@ -1,9 +1,11 @@
 /** Cited passages in drafts, outbox entries, sent messages and missing places. */
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { MAX_CITE_NOTE } from "../../cite.ts"
 import { snippet } from "../../reply.ts"
 import type { Cite } from "../../types.ts"
 import type { DraftCite } from "../outbox.ts"
+import { citeLabel, messageSourceAt, type CiteMessages } from "../cite-label.ts"
 import { Icon } from "../ui.tsx"
 import { citePointerKey, useDraftCites, useEditingCiteKey, setEditingCiteKey, updateCiteNote, removeCite, CiteIcon, type CiteTarget, GONE_OR_CHANGED_LINE } from "../cite.tsx"
 import { openCite } from "./cite-jump.ts"
@@ -36,7 +38,7 @@ export function CiteGoneBanner({
           <Icon name="close" size={16} />
         </button>
       </div>
-      {cite.where && <p className="cite-gone-banner-where">{cite.where}</p>}
+      {cite.where && <p className="cite-gone-banner-where">{citeLabel(cite)}</p>}
       <blockquote className="cite-gone-banner-text">{cite.text}</blockquote>
       {cite.note && <p className="cite-gone-banner-note">{cite.note}</p>}
     </aside>
@@ -58,15 +60,6 @@ export function ComposerCites({
   const [goneKeys, setGoneKeys] = useState<ReadonlySet<string>>(() => new Set())
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
-  useLayoutEffect(() => {
-    if (!editingKey) return
-    const el = inputRef.current
-    if (!el) return
-    el.closest(".cite-chip")?.scrollIntoView({ block: "nearest" })
-    el.focus()
-    el.setSelectionRange(el.value.length, el.value.length)
-  }, [editingKey])
-
   // Auto-size active comment textarea up to 3 lines.
   const activeNote = cites.find(c => c.key === editingKey)?.note ?? ""
   useLayoutEffect(() => {
@@ -75,6 +68,24 @@ export function ComposerCites({
     el.style.height = "auto"
     el.style.height = `${Math.min(el.scrollHeight, 84)}px`
   }, [editingKey, activeNote])
+
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.focus({ preventScroll: true })
+    el.setSelectionRange(el.value.length, el.value.length)
+
+    // The keyboard can shrink the tray below the height of a single chip.
+    const reveal = () => {
+      if (document.activeElement === el) el.scrollIntoView({ block: "nearest", inline: "nearest" })
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(el)
+    const tray = el.closest(".cite-tray")
+    if (tray) observer.observe(tray)
+    return () => observer.disconnect()
+  }, [editingKey])
 
   if (!cites.length) return null
 
@@ -99,6 +110,7 @@ export function ComposerCites({
   return (
     <ul className="cite-tray" aria-label="Cited passages">
       {cites.map(c => {
+        const label = citeLabel(c)
         const isEditing = editingKey === c.key
         const isCut = c.of !== undefined && c.of > c.text.length
         const isGone = goneKeys.has(c.key)
@@ -109,17 +121,17 @@ export function ComposerCites({
               <button
                 type="button"
                 className="cite-chip-jump"
-                aria-label={`Jump to ${c.where || "cited passage"}`}
+                aria-label={`Jump to ${label || "cited passage"}`}
                 onClick={e => void jumpChip(c, e.detail === 0)}
               >
                 <CiteIcon size={13} />
-                <span className="cite-chip-where">{c.where || "Cited passage"}</span>
+                <span className="cite-chip-where">{label || "Cited passage"}</span>
                 {isCut && <span className="cite-cut-tag">cut</span>}
               </button>
               <button
                 type="button"
                 className="icon-button cite-chip-remove"
-                aria-label={`Remove citation from ${c.where || "passage"}`}
+                aria-label={`Remove citation from ${label || "passage"}`}
                 title="Remove citation"
                 onClick={() => removeCite(chat, c.key)}
               >
@@ -137,8 +149,11 @@ export function ComposerCites({
                 type="button"
                 className="cite-chip-body"
                 aria-expanded={isEditing}
-                aria-label={c.note ? `Edit comment for ${c.where || "citation"}` : `Add comment for ${c.where || "citation"}`}
-                onClick={() => setEditingCiteKey(chat, isEditing ? undefined : c.key)}
+                aria-label={c.note ? `Edit comment for ${label || "citation"}` : `Add comment for ${label || "citation"}`}
+                onClick={() => {
+                  // One native activation (never a scroll). Mount and focus before the gesture ends.
+                  flushSync(() => setEditingCiteKey(chat, isEditing ? undefined : c.key))
+                }}
               >
                 <span className="cite-chip-preview">{preview}</span>
                 {!isEditing && c.note && <span className="cite-chip-note">{c.note}</span>}
@@ -154,7 +169,7 @@ export function ComposerCites({
                   maxLength={MAX_CITE_NOTE}
                   value={c.note ?? ""}
                   placeholder="Add a short comment…"
-                  aria-label={`Comment on citation from ${c.where || "passage"}`}
+                  aria-label={`Comment on citation from ${label || "passage"}`}
                   enterKeyHint="done"
                   onChange={e => updateCiteNote(chat, c.key, e.target.value)}
                   onKeyDown={e => {
@@ -188,7 +203,7 @@ export function OutboxCites({ cites }: { cites: readonly DraftCite[] }) {
     <div className="outbox-cites" aria-label="Cited passages">
       {cites.map(c => (
         <div key={c.key} className="outbox-cite">
-          <span className="outbox-cite-where">{c.where || "Cited passage"}</span>
+          <span className="outbox-cite-where">{citeLabel(c) || "Cited passage"}</span>
           <span className="outbox-cite-text">{snippet(c.text, 72)}</span>
           {c.note && <span className="outbox-cite-note">{c.note}</span>}
         </div>
@@ -223,6 +238,7 @@ function SentCiteCard({
 
   const isCut = cite.of !== undefined && cite.of > cite.text.length
   const showFull = expanded || gone
+  const label = citeLabel(cite)
 
   const onJump = useCallback(async (viaKeyboard: boolean) => {
     const res = await openCite(cite, { viaKeyboard, projectId })
@@ -239,12 +255,12 @@ function SentCiteCard({
       <button
         type="button"
         className="cite-card-main"
-        aria-label={`Jump to ${cite.where}: ${snippet(cite.text, 80)}`}
+        aria-label={`Jump to ${label}: ${snippet(cite.text, 80)}`}
         onClick={e => void onJump(e.detail === 0)}
       >
         <span className="cite-card-head">
           <CiteIcon size={13} />
-          <span className="cite-card-where">{cite.where}</span>
+          <span className="cite-card-where">{label}</span>
           {isCut && <span className="cite-cut-tag">cut</span>}
         </span>
         <span
@@ -280,21 +296,21 @@ function SentCiteCard({
 /** Cited passages displayed on a sent message above its text and under the reply line. */
 export const MessageCites = memo(function MessageCites({
   cites,
+  messages,
   projectId,
 }: {
   cites: readonly Cite[]
+  messages?: CiteMessages
   projectId?: string
 }) {
   if (!cites.length) return null
   return (
     <div className="cite-list" aria-label="Cited passages">
-      {cites.map((c, i) => (
-        <SentCiteCard
-          key={`${citePointerKey(c)}-${i}`}
-          cite={c}
-          projectId={projectId}
-        />
-      ))}
+      {cites.map((c, i) => {
+        const sourceAt = messageSourceAt(c, messages)
+        const cite = sourceAt === undefined ? c : { ...c, sourceAt }
+        return <SentCiteCard key={`${citePointerKey(c)}-${i}`} cite={cite} projectId={projectId} />
+      })}
     </div>
   )
 })

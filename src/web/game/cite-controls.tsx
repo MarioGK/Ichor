@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { MAX_CITE_NOTE } from "../../cite.ts"
 import { snippet } from "../../reply.ts"
+import { citeLabel } from "../cite-label.ts"
 import { go, Icon } from "../ui.tsx"
 import { dismissAwayBar, useAwayBar, requestComposerFocus, useDraftCites, setEditingCiteKey, updateCiteNote, activeChatScope, subscribeScope, isFinePointer, useCiteSelection, pinCiteSelection, citeCurrentSelection, CiteIcon } from "../cite.tsx"
 import { placeFloatButton } from "./cite-position.ts"
@@ -55,7 +56,8 @@ export function CiteControls({ floatRef }: { floatRef: React.RefObject<HTMLButto
     setFloatPos(placeFloatButton(sel.rect, sel.endRect, sel.clientRects, w, h, vw, vh))
   }, [showFloat, sel])
 
-  const citeAriaLabel = sel?.source.where ? `Cite selected passage from ${sel.source.where}` : "Cite selected passage"
+  const selectionLabel = sel && citeLabel(sel.source)
+  const citeAriaLabel = selectionLabel ? `Cite selected passage from ${selectionLabel}` : "Cite selected passage"
 
   return (
     <>
@@ -81,7 +83,7 @@ export function CiteControls({ floatRef }: { floatRef: React.RefObject<HTMLButto
       {showStandaloneTouch && sel && (
         <div ref={touchBarRef} className="cite-touch-bar" role="region" aria-label="Cite selected passage">
           <div className="cite-touch-head">
-            <span className="cite-touch-who">{sel.source.where || "Selected passage"}</span>
+            <span className="cite-touch-who">{selectionLabel || "Selected passage"}</span>
             <span className="cite-touch-preview">{snippet(sel.text, 70)}</span>
           </div>
           <button
@@ -105,7 +107,7 @@ export function CiteControls({ floatRef }: { floatRef: React.RefObject<HTMLButto
           <aside className="cite-away-bar" role="region" aria-label="Cited passage">
             <div className="cite-away-head">
               <CiteIcon size={13} />
-              <span className="cite-away-passage" title={awayCite.where || undefined}>
+              <span className="cite-away-passage" title={citeLabel(awayCite) || undefined}>
                 {snippet(awayCite.text, 120)}
               </span>
               {isCut && <span className="cite-cut-tag">cut</span>}
