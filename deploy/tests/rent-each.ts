@@ -209,7 +209,8 @@ try {
   wants = [a]
   orders.setRent({ all_day_usd: 0.0001 })
   await until("The limit for all together is not kept.", () => all().why?.startsWith("All workspaces together have used the limit for one day") && of_("c").every(s => s.rented!.state === "asleep"))
-  need(!of_("a").length && (() => { const s = servers.place(a); return "full" in s && s.full === RENT_WAITS.all })(), "Something is made above the limit for all.")
+  const none = () => { const s = servers.place(a); return !of_("a").length && "full" in s && s.full === RENT_WAITS.all }
+  await until("Something is made above the limit for all.", none)
   orders.setRent({ all_day_usd: 100 })
 
   // --- Stop all, with several keys ---
