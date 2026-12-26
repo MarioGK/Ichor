@@ -11,6 +11,9 @@ const S = items({
 })
 const View = ({ p }: ViewProps) => p ? <>
   <Section><Text s={S.name} value={p.name} max={60} need="A name" save={name => change("project", { id: p.id, name })} /><LogoSection p={p} s={S.logo} /></Section>
+  <Section title="God’s files" who="owner">
+    <a className="button" href={`#folder/local/${p.id}`}>Open local files</a>
+  </Section>
   <Section title="Where the work goes" who="owner">
     <Text s={S.url} value={p.url} type="url" need="An address" save={url => change("project", { id: p.id, url })} ask={v => `All work of ${p.name} then goes to ${v}.`} />
     <Text s={S.branch} value={p.branch} usual="main" type="url" need="A branch" max={200} save={branch => change("project", { id: p.id, branch })} ask={v => `Finished quests then go to ${v}, no longer to ${p.branch}.`} />

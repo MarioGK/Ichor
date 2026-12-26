@@ -69,6 +69,7 @@ export type LiveHello = {
 export type Found = { ask: number; hits: Hit[] }
 export type OlderReply = { key: string; to?: string; since?: number; count: number; lost?: boolean }
 export type FolderReply = {
+  localFile?: import("../local-files.ts").LocalResult
   ask?: number
   homeFiles?: HomeFile[]
   homeFile?: ReadResult | null
@@ -405,7 +406,7 @@ function take(m: Incoming, ready?: () => void) {
     if (liveMe) set({ me: liveMe = { ...liveMe, role: m.role } })
     if (m.role === "guest" && cur.ownUse !== undefined) useLiveStore.setState({ ownUse: undefined })
   } else if ("found" in m) emitFound(m.found)
-  else if ("home" in m || "homeFiles" in m || "homeFile" in m || "homeSaved" in m || "homeHistory" in m || "homeTakeBack" in m) {
+  else if ("localFile" in m || "home" in m || "homeFiles" in m || "homeFile" in m || "homeSaved" in m || "homeHistory" in m || "homeTakeBack" in m) {
     const reply = m as FolderReply
     if (reply.home) set({ home: reply.home })
     emitFolder(reply)

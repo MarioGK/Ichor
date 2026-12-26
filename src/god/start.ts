@@ -2,6 +2,7 @@ import { canRun } from "../catalog.ts"
 import { clearGodWait, recordGodWait } from "../god-waits.ts"
 import { placeGod, soonHome, staysAt } from "../gods-home.ts"
 import * as home from "../home.ts"
+import { localInstructions } from "../home/local.ts"
 import { godModelLine, LIMIT, noServer, pick, spent } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
@@ -89,8 +90,13 @@ const emptyFolder = (): home.FolderSnapshot => ({ on: false, skills: [] })
 /** What the God has of its folder in front of it. With a member's words only what was written for this one God. */
 async function folderFor(p: Project, theirs: boolean, wake: boolean): Promise<home.FolderSnapshot> {
   if (wake) return emptyFolder()
-  const { on, folder, workspace, offline, ...rest } = await home.snapshotFor(p)
-  return { on, folder, workspace, offline, ...(theirs ? { skills: [] } : rest) }
+  const [shared, local] = await Promise.all([
+    home.snapshotFor(p),
+    theirs ? undefined : localInstructions(p).catch(() => undefined),
+  ])
+  if (!theirs) return { ...shared, local }
+  const { on, folder, workspace, offline } = shared
+  return { on, folder, workspace, offline, skills: [] }
 }
 
 function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; allNotes: Note[]; allClosed: boolean } | undefined {

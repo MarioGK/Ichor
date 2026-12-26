@@ -355,7 +355,7 @@ function MenuView({
             aria-current={route.at === "folder" ? "page" : undefined}
             onClick={() => {
               feel("switch")
-              nav("folder")
+              nav(route.at === "w" ? `folder/local/${route.id}` : "folder/local")
             }}
           >
             <ArtIcon name="store" size={17} tone={tone} />
