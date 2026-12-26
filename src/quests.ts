@@ -8,6 +8,7 @@ import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf } from "./clock.ts"
+import { saidSoFar } from "./said-so-far.ts"
 import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep, wish } from "./god.ts"
@@ -1109,8 +1110,10 @@ export type ReopenOpts = {
 
 /** Shared reopening logic used by both owner Try again and the God's stuck-quest repairs. */
 export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
-  const q = fresh(quest)
-  if (!q) return
+  const old = fresh(quest)
+  if (!old) return
+  // Whoever starts it again gives it a new hour. With the old one it would end again at once.
+  const q = old.clock ? save("quest", { ...old, clock: { from: Date.now(), ...(old.clock.again && { again: old.clock.again }) } }) as Kept : old
   clearLimits()
   for (const t of tasksOf(q)) taskWaits.delete(t.id)
   goingState.delete(q.id)
@@ -1924,7 +1927,7 @@ fi`
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, leader: { ...now.leader, link: l.link } }) as Kept : now
     const overMs = Date.now() - runSince(r) - HOUR.plan
     if (!cur.slow?.leader && overMs > 0 && clockMayReplace(cur, "plan", r, overMs)) {
-      const why = replacedWhy("leader"), said = await t3.saidSoFar(r)
+      const why = replacedWhy("leader"), said = await saidSoFar(r)
       if (!fresh(q)?.leader || !unchanged(fresh(q)!.leader!, r)) return
       if (move(cur, { leader: undefined, slow: { ...cur.slow, leader: true, ...(said && { said }) }, why }, { what: "lost", who: "leader", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
@@ -4188,9 +4191,10 @@ export function keepHour(p: Project, q: Kept): boolean {
   if (t < HOUR.cut) return false
   const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
   // Everything is written, and it only waits for its turn, is being joined or repaired. To begin again now would only make it later:
-  // on 25 December 2026 that sent ten nearly finished quests back to their plan. So it goes on, for one more hour at most.
+  // on 25 December 2026 that sent ten nearly finished quests back to their plan. So it goes on until it is live, however long it waited: the
+  // end after a second hour stopped one six seconds into its last repair, and each new start of another one after a single second.
   if (q.clash || q.turn) return false
-  if (done.length && !open.length && t < HOUR.all * 2) return false
+  if (done.length && !open.length) return false
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)
