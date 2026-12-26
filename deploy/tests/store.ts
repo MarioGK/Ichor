@@ -225,7 +225,8 @@ try {
     const granted = store.savePeople("legacy", legacy.members, legacy.expected, ["a", "b", "a"], 0)
     need(granted.peopleRev === 1 && granted.owners.join() === "a,b", "two unique Owners at revision one")
     store.savePeople("legacy", legacy.members, legacy.expected, undefined, 1)
-    store.savePeople("legacy", legacy.members, legacy.expected, ["b", "a"], 1)
+    const reordered = store.savePeople("legacy", legacy.members, legacy.expected, ["b", "a"], 1)
+    need(reordered.peopleRev === 1 && changes.length === 1, "reordering the same Owners must not advance the revision or notify")
     let conflict = false
     try { store.savePeople("legacy", ["a"], [], [], 0) } catch (e) { conflict = /refresh/i.test(e.message) }
     need(conflict && store.get("project", "legacy") === granted, "competing revision must fail without writing")
