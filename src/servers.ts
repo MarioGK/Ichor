@@ -321,15 +321,14 @@ export function firstClaimActive(now = Date.now()): FirstClaim | undefined {
   return firstClaim
 }
 
+const STILL_ASKS = { full: "The rented machine still checks whether the model answers there.", cause: "room" as const }
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
   const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
   const able = can ? may.filter(can) : may, well = able.filter(s => !isIll(s, p.id))
   const modelWait = () => {
-    if (!can || !may.length || fit.length) return
-    if (model && may.some(s => s.rented && answers(s, model) === undefined)) {
-      return { full: "The rented machine still checks whether the model answers there.", cause: "room" } as const
-    }
+    if (!can || !may.length || able.length) return
+    if (model && may.some(s => s.rented && answers(s, model) === undefined)) return STILL_ASKS
     return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true } as const
   }
   if (able.length && !well.length) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
