@@ -19,6 +19,7 @@ export async function fakeLive(docs: Docs) {
   if (!built) {
     const b = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/web/index.html")], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
     built = new Map(b.outputs.map(o => [o.path.replace(/^\.?\/?/, "/"), o as Blob]))
+    built.set("/realm-v1.webp", Bun.file(join(import.meta.dir, "../src/web/atlas/realm.webp")))
   }
   const all: Docs = { user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: 1 }], ...docs }
   const open = new Set<Bun.ServerWebSocket<unknown>>(), orders: Record<string, unknown>[] = [], port = await freePort()

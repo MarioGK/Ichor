@@ -1,5 +1,7 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { vibrateMoment } from "./feel.ts"
+import { mapOpen } from "./map-place.ts"
+import { bloom, combineMap, edgeRect, glow, mapDuration, mapWords, volume, type MapBox } from "./map-stage.ts"
 import { metMoment, type Missed } from "./met.ts"
 import { findPlace, middlePlace, questElement, readLandmarks, visibleBox, writingRects } from "./places.ts"
 import { POWER, prefs, reducedMotion, subscribePrefs } from "./prefs.ts"
@@ -12,7 +14,7 @@ const TAU = Math.PI * 2
 const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a))
 
 subscribePrefs(() => {
-  if (active && POWER[prefs().strength] === 0 && !active.stands) active.end()
+  if (active && POWER[prefs().strength] === 0 && (!active.stands || active.place.map)) active.end(!!active.place.map)
 })
 
 // --- Active stage ---
@@ -35,6 +37,7 @@ class Stage implements StageView {
   stands = false
   ended = false
 
+  private mapBox?: MapBox
   rect!: DOMRect
   visible!: DOMRect
   clip!: DOMRect
@@ -75,7 +78,7 @@ class Stage implements StageView {
     this.light = false
     this.stands = reduced
     this.ratio = Math.min(2, devicePixelRatio || 1)
-    this.power = POWER[prefs().strength] * (place.small ? 0.55 : 1)
+    this.power = POWER[prefs().strength] * (place.map && !bloom(detail) ? 0.36 : place.small ? 0.55 : 1)
     this.showWords = reduced || MOMENT_INFO[detail.name].alwaysStatus
 
     this.box = document.createElement("div")
@@ -89,7 +92,19 @@ class Stage implements StageView {
       this.words = this.box.appendChild(document.createElement("p"))
       this.words.className = "effect-words"
       this.words.setAttribute("role", "status")
-      this.words.textContent = place.small ? shortWords(detail) : wordsFor(detail)
+      if (place.map) {
+        this.words.style.opacity = "0"
+        this.words.style.boxShadow = "none"
+        if (place.find()?.closest(".atlas-city-scroll")) {
+          // The sigil and its padding are the only clear space beside a quest.
+          Object.assign(this.words.style, {
+            boxSizing: "border-box", padding: "2px 3px", whiteSpace: "normal",
+            overflowWrap: "anywhere", fontSize: "12px", lineHeight: "1.2", borderRadius: "4px",
+          })
+          this.words.style.width = "70px"
+        }
+      }
+      this.words.textContent = place.small || place.map ? shortWords(detail) : wordsFor(detail)
     }
     document.documentElement.append(this.box)
     if (!this.measure()) {
@@ -120,6 +135,26 @@ class Stage implements StageView {
   private seenAt?: { el: Element | null; at: string; held: number }
 
   measure(): boolean {
+    if (this.place.map) {
+      const box = this.place.map()
+      if (!box) return false
+      this.mapBox = box
+      this.rect = box.edge ? edgeRect(box) : box.rect
+      this.clip = box.clip
+      this.visible = box.visible
+      const r = this.rect
+      const scale = clamp(Math.min(r.width, r.height) / 130, 0.34, 0.52)
+      this.k = bloom(this.detail) ? scale * 1.6 : scale
+      this.mid = [r.left + r.width / 2, r.top + r.height / 2]
+      this.half = [r.width / 2 / this.k, r.height / 2 / this.k]
+      this.round = 12 / this.k
+      this.landmarks = readLandmarks(null, r, this.k, this.mid, 0)
+      if (this.box.dataset.edge !== box.edge) {
+        if (box.edge) this.box.dataset.edge = box.edge
+        else delete this.box.dataset.edge
+      }
+      return true
+    }
     const el = this.place.find()
     // Looking for what covers the card makes the browser work out every style anew. Only when it moved, and now and then.
     if (el && !this.stands) {
@@ -192,14 +227,21 @@ class Stage implements StageView {
     this.right = nextRight
     this.top = nextTop
     this.bottom = nextBottom
-    if (overflowsClip || Math.abs(nextW - curW) > 2 || Math.abs(nextH - curH) > 2) {
+    if (this.mapBox) {
+      // Reuse the backing store through a pinch. draw() clips the spare pixels.
+      if (nextW > curW || nextH > curH) this.size()
+    } else if (overflowsClip || Math.abs(nextW - curW) > 2 || Math.abs(nextH - curH) > 2) {
       this.size()
     }
   }
 
   size() {
-    const w = Math.max(1, this.right - this.left)
-    const h = Math.max(1, this.bottom - this.top)
+    let w = Math.max(1, this.right - this.left)
+    let h = Math.max(1, this.bottom - this.top)
+    if (this.mapBox) {
+      w = Math.max(parseFloat(this.canvas.style.width) || 0, Math.ceil(w / 32) * 32)
+      h = Math.max(parseFloat(this.canvas.style.height) || 0, Math.ceil(h / 32) * 32)
+    }
     this.canvas.style.width = `${w}px`
     this.canvas.style.height = `${h}px`
     this.canvas.width = Math.round(w * this.ratio)
@@ -214,7 +256,7 @@ class Stage implements StageView {
   }
 
   shake(px: number) {
-    if (this.stands || this.place.middle) return
+    if (this.stands || this.place.middle || this.place.map) return
     const el = this.place.find()
     if (!el || typeof el.animate !== "function") return
     el.animate(
@@ -258,7 +300,7 @@ class Stage implements StageView {
 
   step(dt: number) {
     this.t += dt
-    this.scene.tick(this)
+    if (!this.mapBox?.edge) this.scene.tick(this)
     const alive: Particle[] = []
     for (const p of this.p) {
       p.age += dt
@@ -287,15 +329,21 @@ class Stage implements StageView {
     c.save()
     c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
     c.beginPath()
-    c.rect(this.clip.left - x, this.clip.top - y, this.clip.width, this.clip.height)
+    if (this.mapBox) c.rect(0, 0, this.right - this.left, this.bottom - this.top)
+    else c.rect(this.clip.left - x, this.clip.top - y, this.clip.width, this.clip.height)
     c.clip()
     c.setTransform(k, 0, 0, k, (this.mid[0] - x) * this.ratio, (this.mid[1] - y) * this.ratio)
-    this.scene.draw(this, c)
-    for (const p of this.p) drawParticle(c, p, this.light)
+    if (this.mapBox?.edge) {
+      c.scale(1 / this.k, 1 / this.k)
+      glow(c, this.mapBox.edge, this.detail, this.stands ? 1 : Math.sin(Math.PI * clamp(this.t / this.scene.length)))
+    } else {
+      this.scene.draw(this, c)
+      for (const p of this.p) drawParticle(c, p, this.light)
+    }
     c.restore()
 
     // Never draw over the field where somebody writes (`.write` or active `<form>`).
-    const masks = writingRects()
+    const masks = this.mapBox?.masks ?? writingRects()
     if (masks.length) {
       c.setTransform(this.ratio, 0, 0, this.ratio, 0, 0)
       for (const f of masks) {
@@ -310,16 +358,29 @@ class Stage implements StageView {
 
   private positionWords(masks: DOMRect[]) {
     const el = this.words!
-    const vis = this.visible
-    const cl = this.clip
+    const cl = this.mapBox?.wordsClip ?? this.clip
+    const vis = this.mapBox ? cl : this.visible
     const maxW = Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
     if (maxW !== this.wordsMaxW || !this.wordsSize[0] || !this.wordsSize[1]) {
       delete el.dataset.srOnly
+      if (el.style.width) el.style.width = this.mapBox?.wordsClip ? "max-content" : "70px"
       el.style.maxWidth = `${maxW}px`
       this.wordsMaxW = maxW
       this.wordsSize = [el.offsetWidth || 160, el.offsetHeight || 32]
     }
     const [wW, wH] = this.wordsSize
+    if (this.mapBox) {
+      const pt = this.mapBox.edge && !this.stands ? undefined : mapWords(this.rect, cl, masks, wW, wH)
+      if (!pt) {
+        el.dataset.srOnly = "true"
+        el.style.opacity = "0"
+        return
+      }
+      delete el.dataset.srOnly
+      el.style.transform = `translate(${pt.x}px, ${pt.y}px)`
+      el.style.opacity = this.stands ? "1" : String(span(this.t, 0, 0.2) * (1 - span(this.t, this.scene.length - 0.25, this.scene.length)))
+      return
+    }
     const PAD = 6
     const padY = Math.min(8, Math.max(2, (vis.height - wH) / 2))
     const minY = vis.top + padY
@@ -383,7 +444,7 @@ class Stage implements StageView {
 
   start() {
     if (this.ended) return
-    this.sound = playMomentSound(this.name, this.place.small ? 0.65 : 1)
+    if (!this.detail.silent) this.sound = playMomentSound(this.name, volume(this.detail, this.place))
     vibrateMoment(this.name)
     if (this.stands) {
       this.showStill()
@@ -402,6 +463,7 @@ class Stage implements StageView {
       this.draw()
     }
     paint()
+    if (this.ended) return
     if (this.sigil && !this.sigil.complete) {
       this.sigil.onload = paint
     }
@@ -414,6 +476,26 @@ class Stage implements StageView {
         rafId = 0
         paint()
       })
+    }
+
+    if (this.place.map) {
+      // No animation loop for a still. The camera writes its transform on the world layer.
+      const observer = new MutationObserver(scheduleRepaint)
+      const map = this.place.find()?.closest(".atlas-map, .atlas-city-view")
+      if (map) observer.observe(map, { subtree: true, attributes: true, childList: true, characterData: true })
+      window.visualViewport?.addEventListener("resize", scheduleRepaint)
+      window.visualViewport?.addEventListener("scroll", scheduleRepaint)
+      addEventListener("scroll", scheduleRepaint, true)
+      addEventListener("resize", scheduleRepaint)
+      this.leave = () => {
+        observer.disconnect()
+        cancelAnimationFrame(rafId)
+        window.visualViewport?.removeEventListener("resize", scheduleRepaint)
+        window.visualViewport?.removeEventListener("scroll", scheduleRepaint)
+        removeEventListener("scroll", scheduleRepaint, true)
+        removeEventListener("resize", scheduleRepaint)
+      }
+      return
     }
 
     let touchStart: [number, number] | null = null
@@ -505,6 +587,7 @@ class Stage implements StageView {
         const ms = at - last
         last = at
         if (!this.measure()) {
+          if (this.place.map) return this.end(true)
           // The card may be on its way to another place on the board.
           this.lost ??= at
           if (at - this.lost > 400) return this.end()
@@ -514,7 +597,8 @@ class Stage implements StageView {
         this.lost = undefined
         this.syncBounds()
         if (ms > 0) this.frames.push(ms)
-        for (let left = Math.min(Math.max(0, ms), 200) / 1000; left > 1e-4; left -= 1 / 60) {
+        const rate = this.mapBox ? this.scene.length / mapDuration(this.detail, this.scene.length, this.mapBox.edge) : 1
+        for (let left = Math.min(Math.max(0, ms), 200) * rate / 1000; left > 1e-4; left -= 1 / 60) {
           this.step(Math.min(left, 1 / 60))
         }
         this.ease()
@@ -533,13 +617,14 @@ class Stage implements StageView {
   }
 
   private ease() {
-    if (this.frames.length < this.eased + 12) return
+    if (this.frames.length < this.eased + (this.mapBox && this.ratio > 1 ? 6 : 12)) return
     const recent = this.frames.slice(-10)
     const avg = recent.reduce((a, b) => a + b, 0) / recent.length
     if (avg < 22 || (this.ratio <= 1 && this.power <= 0.42)) return
     this.eased = this.frames.length
     if (this.ratio > 1) {
-      this.ratio = Math.max(1, this.ratio * 0.7)
+      // Leave time for the camera before the bloom's first particle burst.
+      this.ratio = this.mapBox ? 1 : Math.max(1, this.ratio * 0.7)
       this.size()
     } else {
       this.power *= 0.65
@@ -564,7 +649,7 @@ class Stage implements StageView {
       cleanup()
     }
     if (this.sound) {
-      this.sound.stop(cutShort)
+      this.sound.stop(cutShort || !!this.place.map)
       this.sound = undefined
     }
     if (this.sigil) {
@@ -587,6 +672,8 @@ let active: Stage | undefined
 let pendingLookup: ReturnType<typeof setTimeout> | undefined
 let soundOnlyTimer: ReturnType<typeof setTimeout> | undefined
 let soundOnlyHandle: ActiveSound | undefined
+let cancelling = false
+let batch = 0
 let busy = false
 /** The moment whose card is being looked for. */
 let looking: MomentDetail | undefined
@@ -632,6 +719,7 @@ function enqueue(detail: MomentDetail) {
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
       for (const id of detail.questIds ?? (detail.questId ? [detail.questId] : [])) ids.add(id)
       existing.questIds = [...ids]
+      existing.silent ||= detail.silent
       existing.count = Math.max((existing.count ?? 1) + (detail.count ?? 1), ids.size)
       existing.ended = Math.max(existing.ended ?? 0, detail.ended ?? 0)
       return
@@ -672,7 +760,7 @@ function finishCurrent(detail: MomentDetail) {
   const wasDelivery = (detail.name === "delivered" || detail.name === "live") && detail.delivery && !detail.sample
   active = undefined
   busy = false
-  if (wasDelivery) offerSound()
+  if (wasDelivery && !document.hidden && !cancelling) offerSound()
   if (queue.length > 0 && !document.hidden) {
     pump()
   } else {
@@ -680,7 +768,20 @@ function finishCurrent(detail: MomentDetail) {
   }
 }
 
+/** A delivery can wait behind another scene and be cancelled before it starts. */
+let acceptDelivery: ((detail: MomentDetail) => boolean) | undefined
+let unmatchedDelivery: ((detail: MomentDetail) => void) | undefined
+export function onDeliveryStart(accept: (detail: MomentDetail) => boolean, unmatched: (detail: MomentDetail) => void) {
+  acceptDelivery = accept
+  unmatchedDelivery = unmatched
+}
+
 function launch(detail: MomentDetail, place: Place) {
+  if (detail.delivery && acceptDelivery && !acceptDelivery(detail)) {
+    busy = false
+    pump()
+    return
+  }
   const p = prefs()
   const visual = POWER[p.strength] > 0
   const reduced = reducedMotion()
@@ -690,10 +791,11 @@ function launch(detail: MomentDetail, place: Place) {
     if (reduced || MOMENT_INFO[detail.name].alwaysStatus) {
       announceQuiet(wordsFor(detail))
     }
-    playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound })
+    playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound && !detail.silent })
     if (!detail.sample) metMoment(detail.name, "off")
-    if (p.sound && !document.hidden) {
-      soundOnlyHandle = playMomentSound(detail.name, place.small ? 0.65 : 1)
+    if (!detail.silent && p.sound && !document.hidden) {
+      soundOnlyHandle = playMomentSound(detail.name, volume(detail, place))
+      if (!soundOnlyHandle) return finishCurrent(detail)
       soundOnlyTimer = setTimeout(() => {
         clearSoundOnly(false)
         finishCurrent(detail)
@@ -712,7 +814,7 @@ function launch(detail: MomentDetail, place: Place) {
   }
   active = stage
   if (!detail.sample) metMoment(detail.name, "seen")
-  playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound })
+  playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound && !detail.silent })
   stage.start()
 }
 
@@ -760,10 +862,11 @@ function pump() {
       return
     }
     // After 1 s: a delivery, live, or streak without a visible card blooms in the middle; every other moment is dropped (sound too).
-    if (next.name === "delivered" || next.name === "live" || next.name === "streak") {
+    if (!mapOpen() && (bloom(next) || next.name === "streak")) {
       launch(next, middlePlace())
     } else {
       dropped([next], "away")
+      if (next.delivery) unmatchedDelivery?.(next)
       busy = false
       pump()
     }
@@ -774,6 +877,27 @@ function pump() {
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
   if (document.hidden) return dropped([detail], "hidden")
+  if (mapOpen(detail.project)) {
+    // A lookup is still waiting for React. It can be replaced just like the queue head.
+    if (looking && mapOpen(looking.project)) {
+      queue.unshift(looking)
+      clearPendingLookup()
+      busy = false
+    }
+    for (const prior of queue.splice(0)) {
+      const chosen = combineMap(prior, detail)
+      if (chosen === prior || chosen === detail) dropped([chosen === prior ? detail : prior], "newer")
+      detail = chosen
+    }
+    queue.push(detail)
+    if (!busy && !batch) batch = requestAnimationFrame(() => {
+      batch = 0
+      pump()
+    })
+    return
+  }
+  // A different God has no destination on this Atlas and must not delay its queue.
+  if (mapOpen()) return dropped([detail], "away")
   // On its own page a quest goes live in a way of its own.
   if (detail.name === "delivered" && detail.questId && (detail.count ?? 1) === 1 && questElement(detail.questId)?.matches(".gq-page")) detail = { ...detail, name: "live" }
   enqueue(detail)
@@ -784,7 +908,6 @@ export function triggerMoment(detail: MomentDetail) {
 export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
   if (!el || document.hidden) return 0
   cancelActive()
-  queue.length = 0
   const sampleDetail: MomentDetail = {
     name,
     questN: 7,
@@ -801,10 +924,15 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
 }
 
 export function cancelActive() {
+  cancelAnimationFrame(batch)
+  batch = 0
+  queue.length = 0
   clearPendingLookup()
   clearSoundOnly(true)
   if (active) {
+    cancelling = true
     active.end(true)
+    cancelling = false
   } else {
     busy = false
     dropStamps()
@@ -823,6 +951,7 @@ if (typeof document !== "undefined") {
 }
 
 if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", cancelActive)
   window.addEventListener("hashchange", () => {
     dropped([...(looking ? [looking] : []), ...queue.splice(0)], "left")
     cancelActive()
@@ -833,7 +962,7 @@ if (typeof window !== "undefined") {
 export function engineStatus() {
   return {
     playing: active?.name ?? "",
-    queued: queue.length,
+    queued: queue.length + Number(!!looking),
     audio: audioState(),
     played: playedLog.slice(-30),
   }

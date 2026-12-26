@@ -136,6 +136,7 @@ export const Citadel = memo(function Citadel({
       data-stage={stage}
       data-pin={art.y < 0 || undefined}
       data-holds={place.holds.join(" ")}
+      data-members={place.quests.join(" ")}
       data-citadel-stage={artStage}
       data-citadel-state={artState}
       data-cracked={damaged || undefined}
