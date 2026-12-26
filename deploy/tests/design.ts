@@ -29,7 +29,15 @@ const LARGE = new Set([
   "src/words.ts", "src/zip.ts",
 ])
 /** All that the server takes from the page: drawings and words that both must have the same. */
-const FROM_THE_PAGE = ["src/web/diff-langs.ts", "src/web/game/sigil/catalogue.ts", "src/web/game/glance.ts"]
+const FROM_THE_PAGE = [
+  "src/web/diff-langs.ts",
+  "src/web/game/sigil/being.ts",
+  "src/web/game/sigil/catalogue.ts",
+  "src/web/game/sigil/icons-more.ts",
+  "src/web/game/sigil/quest.ts",
+  "src/web/game/sigil/world.ts",
+  "src/web/game/glance.ts",
+]
 
 const files = ["src", "deploy"].flatMap(d => (readdirSync(join(root, d), { recursive: true }) as string[]).map(f => `${d}/${f}`)).filter(f => /\.tsx?$/.test(f)).sort()
 const text = new Map(files.map(f => [f, readFileSync(join(root, f), "utf8")]))

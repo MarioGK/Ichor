@@ -679,6 +679,7 @@ try {
       ICHOR_HOST: "127.0.0.1",
       ICHOR_ORIGIN: appUrl,
       ICHOR_OWNER: "owner@example.com",
+      ICHOR_NAME: "hub",
       ICHOR_EMPTY: "1",
       TS_URL: oauthUrl,
       TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }),
@@ -808,6 +809,7 @@ try {
         ICHOR_HOST: "127.0.0.1",
         ICHOR_ORIGIN: appUrl,
         ICHOR_OWNER: "owner@example.com",
+        ICHOR_NAME: "hub",
         ICHOR_EMPTY: "1",
       },
     })
