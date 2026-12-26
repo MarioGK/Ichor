@@ -2,11 +2,28 @@
 import { modelList } from "./catalog.ts"
 import { inside, isMember, seen, seesServer } from "./member.ts"
 import { deepSeekWork, type OwnerModelList } from "./deepseek.ts"
+import { rentedCan } from "./rent-models.ts"
 import { all, get } from "./store.ts"
 
 export function modelsFor(me: { id: string; owner: boolean }): OwnerModelList | undefined {
   const list = modelList()
-  if (me.owner) return { ...list, deepseekWork: deepSeekWork(all("task"), all("quest")) }
+  if (me.owner) {
+    // Read only recorded answers. Calling answers() here would schedule probes for untried models.
+    for (const model of list.models) {
+      if (model.maker.toLowerCase() !== "deepseek") continue
+      for (const row of model.servers) {
+        const rented = get("server", row.id)?.rented
+        if (!row.can || !rented) continue
+        const at = rented.answers?.[model.key]
+        if (!rentedCan(model.key)) row.why = "Unavailable on rented servers"
+        else if (at === undefined) row.why = "Not yet checked on this server"
+        else if (!(at > 0)) row.why = "No answer on this server"
+        else continue
+        row.can = false
+      }
+    }
+    return { ...list, deepseekWork: deepSeekWork(all("task"), all("quest")) }
+  }
   if (!isMember(me)) return
   const { gods } = seen(me), sees = (x: { id: string }) => { const s = get("server", x.id); return !!s && seesServer(s, gods) }
   return inside(me, {

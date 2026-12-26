@@ -1,5 +1,5 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { deepSeekWork } from "../../src/deepseek.ts"
 import type { Happened, Quest, Run, Task } from "../../src/types.ts"
 
@@ -87,6 +87,14 @@ try {
   process.env.ICHOR_HOME = home
   process.env.ICHOR_TEST = "1"
   process.env.TS_KEY = ""
+  const rentedKey = "opencode/cliproxy/deepseek-v4"
+  const now = Date.now()
+  writeFileSync(home + "/models.json", JSON.stringify({ v: 1, servers: [{
+    id: "rental", at: now, ok: true, more: 0,
+    providers: [{ id: "opencode", driver: "opencode", canRun: true, more: 0, models: [{
+      id: "cliproxy/deepseek-v4", key: rentedKey, maker: "DeepSeek", name: "DeepSeek V4", levels: [], favorite: false,
+    }] }],
+  }] }))
   const { save } = await import("../../src/store.ts")
   const { modelsFor } = await import("../../src/model-view.ts")
   const { BALANCED } = await import("../../src/model-sets.ts")
@@ -96,7 +104,9 @@ try {
   })
   save("quest", quest)
   save("task", task)
-  const owner = modelsFor({ id: "owner", owner: true })
+  save("server", { id: "east", on: true, ssh: null })
+  const me = { id: "owner", owner: true }
+  const owner = modelsFor(me)
   ok(owner)
   deepStrictEqual(owner.models, [])
   deepStrictEqual(owner.deepseekWork, [expected], "history survives removal of the offer")
@@ -104,6 +114,21 @@ try {
   ok(member)
   equal("deepseekWork" in member, false)
   equal(modelsFor({ id: "guest", owner: false }), undefined)
+  const { wished } = await import("../../src/rent-models.ts")
+  for (const answer of [0, undefined, now]) {
+    save("server", {
+      id: "rental", on: true, ssh: null,
+      rented: { instance: "private-instance", state: "awake", made: now, project: "p",
+        answers: answer === undefined ? undefined : { [rentedKey]: answer } },
+    })
+    const view = modelsFor(me)
+    const offer = view?.models.find(m => m.key === rentedKey)?.servers.find(s => s.id === "rental")
+    ok(offer?.listed)
+    equal(offer.can, answer === now, "only a positive rental answer makes this offer usable")
+    equal(wished.has("p"), false, "viewing offers must never request a probe")
+    deepStrictEqual(view?.deepseekWork, [expected], "a rental probe is never completed Party work")
+    console.log("Rental answer", answer, JSON.stringify(offer))
+  }
   console.log("Owner with no current offers:", JSON.stringify(owner.deepseekWork))
   console.log("Member response:", JSON.stringify(member))
 } finally {
