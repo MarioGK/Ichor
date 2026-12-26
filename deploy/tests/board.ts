@@ -229,7 +229,7 @@ for (const q of quests) {
 
   // working_wants: model choice main button + Other models selector
   const wantsHtml = renderCard("working_wants")
-  need(wantsHtml.includes(">Use anvil (high)<"), "working_wants: missing main model button")
+  need(wantsHtml.includes(">Use Anvil<"), "working_wants: missing main model button")
   need(wantsHtml.includes("Other models") && wantsHtml.includes("mp-limit-trigger"), "working_wants: missing Other models selector")
 
   // working_wants_none_free: 0 main buttons, Other models selector prominent
