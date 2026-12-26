@@ -1,0 +1,147 @@
+import { deepStrictEqual, equal, ok } from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { Message, Run, Todo } from "../../src/types.ts"
+
+const tmp = mkdtempSync("/tmp/ichor-todo-wake-answer-")
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+process.env.ICHOR_HOME = tmp
+process.env.ICHOR_DEV = "1"
+
+try {
+  const god = await import("../../src/god.ts")
+  const { get, save, all } = await import("../../src/store.ts")
+  const { todosDue } = await import("../../src/todos.ts")
+  const owner = save("user", { id: "owner", name: "Alex", email: "alex@test.invalid", role: "owner", at: 1 })
+  const models = { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" }
+  const now = Date.UTC(2026, 5, 1, 12)
+  let n = 0
+
+  type Kind = NonNullable<Message["became"]>["kind"]
+  function turn(label: string, old = false) {
+    const project = save("project", {
+      id: `p-${++n}`, name: `Lantern ${n}`, url: "https://example.invalid/lantern.git", branch: "main",
+      rule: "any", servers: [], push: "ask", models,
+    })
+    const at = old ? now - 3 * 86_400_000 : now
+    const todo = save("todo", {
+      id: `td-${n}`, project: project.id, text: "Check the invoices", by: "god", state: "open",
+      when: old ? undefined : { now: true }, order: 1, at, changed: at,
+    })
+    const wake = todosDue(now).find(m => m.todo?.id === todo.id)
+    ok(wake, label)
+    equal(wake.todo?.why, old ? "old" : "now", label)
+    const due = get("todo", todo.id)!.due
+    equal(due?.note, wake.id, label)
+    const id = wake.id.slice(-6)
+    const other = god.wish(project, {
+      id: `other-${n}-${id === "abcdef" ? "123456" : "abcdef"}`,
+      text: "How is the garden?", by: owner.id, at: now,
+    })
+    const notes = [wake, other]
+    const run: Run = { server: "local", thread: project.id, link: `t3://test/${n}`, model: models.god, started: now }
+
+    function check(answer: Parameters<typeof god.apply>[2], wakeKind?: Kind, state: Todo["state"] = "open", otherKind?: Kind) {
+      const left = god.apply(project, notes, answer, run, now + 1000)
+      const kinds = [wakeKind, otherKind]
+      deepStrictEqual(left.map(m => m.id), notes.filter((_, i) => !kinds[i]).map(m => m.id), label)
+      for (const [i, note] of notes.entries()) {
+        const saved = get("message", note.id)!
+        equal(saved.note, kinds[i] ? "done" : "open", label)
+        equal(saved.became?.kind, kinds[i], label)
+      }
+      const current = get("todo", todo.id)!
+      equal(current.state, state, label)
+      deepStrictEqual(current.due, wakeKind ? undefined : due, label)
+      if (state === "open" && wakeKind && wakeKind !== "quest") equal(current.when, undefined, label)
+      return current
+    }
+    return { id, other, todo, project, check }
+  }
+
+  const reply = "The invoices are correct."
+  const action = [{ text: "Water the lemon tree" }]
+  {
+    const { id, check } = turn("as answer with reply")
+    check({ notes: [{ id, as: "answer" }], reply }, "answer", "done")
+  }
+  {
+    const { id, check, project } = turn("to-do alone supports only the named answer")
+    check({ notes: [{ id, as: "answer" }], todo: action }, "answer", "done")
+    ok(all("todo").some(t => t.project === project.id && t.text === action[0]!.text))
+  }
+  {
+    const { other, check } = turn("ordinary answer leaves wake due")
+    check({ notes: [{ id: other.id.slice(-6), as: "answer" }], reply: "It is green." }, undefined, "open", "answer")
+  }
+  {
+    const { id, check } = turn("no evidence")
+    check({ notes: [{ id, as: "answer" }] })
+  }
+  {
+    const { id, check } = turn("question keeps the to-do open")
+    check({ notes: [{ id, as: "answer" }], asks: true, reply: "Which month?" }, "answer")
+  }
+  {
+    const { id, check } = turn("old wake stays open without date", true)
+    equal(check({ notes: [{ id, as: "answer" }], reply }, "answer").asked, now)
+  }
+  {
+    const { id, check, todo } = turn("explicit drop wins over automatic completion")
+    check({ notes: [{ id, as: "answer" }], todo: [{ id: todo.id, do: "drop" }] }, "answer", "dropped")
+  }
+
+  for (const fields of [
+    { as: "unknown" }, { as: "dropped", why: "No longer needed" }, { as: "same", quest: 8 },
+    { act: "answer" }, { become: "answer" }, { as: "Answer" }, { as: " answer " },
+    { as: "answer: yes" }, { as: ["answer"] }, { as: true }, { became: ["answer"] },
+    ...[null, undefined, false, "", "unknown", ["answer"]].map(became => ({ became, as: "answer" })),
+  ]) {
+    const { id, check } = turn(`invalid outcome ${JSON.stringify(fields)}`)
+    check({ notes: [{ id, ...fields }], reply, todo: action })
+  }
+  {
+    const { id, check, project } = turn("real note outside the turn")
+    const foreign = god.wish(project, { id: id === "fedcba" ? "654321" : "fedcba", text: "Another wish", at: now })
+    check({ notes: [{ id: foreign.id, as: "answer" }], reply, todo: action })
+    equal(get("message", foreign.id)?.note, "open")
+  }
+  for (const notes of [[{ as: "answer" }], [null], ["answer"], { as: "answer" }]) {
+    const { check, project } = turn(`invalid notes ${JSON.stringify(notes)}`)
+    check({ notes, reply, todo: action })
+    ok(all("todo").some(t => t.project === project.id && t.text === action[0]!.text))
+  }
+  for (const answer of [{ todo: action }, { todo: action, notes: [] }]) {
+    turn("no notes specified").check(answer, "answer", "done", "answer")
+  }
+
+  for (const became of ["answer", " answer: handled "]) {
+    const { id, check } = turn(became)
+    check({ notes: [{ id, became, as: "dropped" }], reply }, "answer", "done")
+  }
+  {
+    const { id, check } = turn("canonical dropped takes precedence")
+    const why = "No longer needed"
+    equal(check({ notes: [{ id, became: "dropped", as: "answer", why }], reply }, "dropped", "dropped").closed, why)
+  }
+  {
+    const { id, check, project } = turn("quest ties the open to-do to the new work")
+    const current = check({
+      notes: [{ id, became: "quest" }],
+      quests: [{ title: "Audit invoices", goal: "Verify the totals", notes: [id] }],
+    }, "quest")
+    const quest = all("quest").find(q => q.project === project.id)
+    ok(quest)
+    deepStrictEqual(current.when, { with: quest.id })
+  }
+  for (const became of ["same", "steer"] as const) {
+    const { id, check, project } = turn(became)
+    const q = save("quest", {
+      id: `q-${n}`, project: project.id, n: 8, title: "Invoices", goal: "Review invoices", state: "working", round: 1, at: now,
+    })
+    check({ notes: [{ id, became, quest: q.n, as: "answer" }], reply }, became, became === "steer" ? "done" : "open")
+  }
+  console.log("To-do wake answers, note scope and canonical outcomes passed.")
+} finally {
+  rmSync(tmp, { recursive: true, force: true })
+}

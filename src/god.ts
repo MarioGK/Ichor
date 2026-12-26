@@ -1835,7 +1835,8 @@ function applyStep(
   const said = list(a.notes, 100).flatMap(x => {
     const m = noteOf(x?.id)
     if (!m) return []
-    const kind = String(x.became).split(":")[0]!.trim()
+    const kind = typeof x.became === "string" ? x.became.split(":")[0]!.trim()
+      : !Object.hasOwn(x, "became") && x.as === "answer" ? "answer" : ""
     let qn = Number(x.quest)
     if (kind === "steer" && !byNumber(qn)) {
       const rq = reQuestOf(m) ?? citeQuestOf(m)
@@ -2494,7 +2495,8 @@ function applyStep(
         doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
       }
     }
-    if (todoApplied > 0 && !said.length) {
+    // A supplied note with a bad or missing id never authorizes answering the whole turn.
+    if (todoApplied > 0 && (a.notes === undefined || (Array.isArray(a.notes) && !a.notes.length))) {
       for (const m of notes) {
         if (!closed.has(m.id)) doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
       }
