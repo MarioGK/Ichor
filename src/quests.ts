@@ -3764,7 +3764,8 @@ export function applyFindings(
   const pushWish = (list: number[], ofN?: number) => { if (ofN !== undefined && !list.includes(ofN)) list.push(ofN) }
 
   for (const item of incoming) {
-    if (item.asked) continue
+    // A wish that only shows in use is a later one like any other. All else that was asked for and is missing is a must.
+    if (item.asked && item.weight === "must") continue
     const norm = normFinding(item.text)
     if (!norm) continue
     const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
@@ -3786,7 +3787,7 @@ export function applyFindings(
         cur.isNew = false
       }
     } else {
-      const m: Merged = { text: item.text, ...(item.plain && { plain: item.plain }), weight: item.weight, prev, isNew: itemIsNew, fromAsked: false, wishes: [] }
+      const m: Merged = { text: item.text, ...(item.plain && { plain: item.plain }), weight: item.weight, prev, isNew: itemIsNew, fromAsked: false, wishes: item.asked?.of !== undefined ? [item.asked.of] : [] }
       merged.push(m)
       mergedByNorm.set(norm, m)
     }
@@ -3794,7 +3795,7 @@ export function applyFindings(
 
   const usedWishPrev = new Set<number>()
   for (const item of incoming) {
-    if (!item.asked) continue
+    if (!item.asked || item.weight !== "must") continue
     const norm = normFinding(item.text)
     if (!norm) continue
     const byWas = item.was !== undefined && item.was > 0 ? earlierByN.get(item.was) : undefined
@@ -3872,6 +3873,7 @@ export function applyFindings(
       if (!entry.rounds.includes(round)) entry.rounds.push(round)
       entry.open = true
       if (m.weight === "must") entry.weight = "must"
+      else if (m.text.startsWith(AFTER_LIVE)) entry.weight = "later"
       addWishes(entry, m.wishes)
       claimedEarlier.add(m.prev.n)
     } else {
