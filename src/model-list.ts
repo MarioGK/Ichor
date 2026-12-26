@@ -5,6 +5,10 @@ export type ModelServer = {
   can: boolean
   /** True only when that provider on that server actually returned the model; false for synthetic disabled-provider rows. */
   listed?: boolean
+  /** Levels reported by this server for this model, when listed. */
+  levels?: string[]
+  /** Default level reported by this server for this model, when listed. */
+  level?: string
   why?: string
   until?: number
 }

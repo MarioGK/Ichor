@@ -543,6 +543,8 @@ export function modelList(now = Date.now()): ModelList {
           id: snap.id,
           can: prov.canRun,
           listed: true,
+          levels: [...m.levels],
+          ...(m.level ? { level: m.level } : {}),
           ...(!prov.canRun && prov.why ? { why: prov.why } : {}),
           ...(until !== undefined ? { until } : {}),
         }

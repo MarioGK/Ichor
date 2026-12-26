@@ -159,7 +159,7 @@ function capabilitiesFor(who: "alpha" | "beta" | "gamma", search?: string) {
     ]
     const openAll = [
       { id: "zai-coding-plan/glm-5.4", label: "glm-5.4", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
-      { id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
+      { id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "high" }] },
       { id: "opencode-go/glm-5.3-fast", label: "GLM-5.3 Fast", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
       { id: "opencode-go/kimi-k3.2-flash", label: "Kimi K3.2 Flash", options: [{ id: "variant", values: ["t3:default", "low", "high"], default: "t3:default" }] },
       { id: "deepseek/deepseek-chat", label: "DeepSeek Chat", options: [{ id: "variant", values: ["t3:default", "low", "high"], default: "t3:default" }] },
@@ -191,7 +191,7 @@ function capabilitiesFor(who: "alpha" | "beta" | "gamma", search?: string) {
     { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
   ]
   const openBeta = [
-    { id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
+    { id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", options: [{ id: "variant", values: ["t3:default", "low"], default: "low" }] },
     { id: "deepseek/deepseek-r1", label: "DeepSeek R1", options: [{ id: "variant", values: ["t3:default", "low", "high"], default: "t3:default" }] },
   ]
   return {
@@ -450,6 +450,7 @@ installFakeT3("gamma")
 // Import Ichor modules after environment is prepared.
 const store = await import("../../src/store.ts")
 const catalog = await import("../../src/catalog.ts")
+const deepseekMod = await import("../../src/deepseek.ts")
 const modelListMod = await import("../../src/model-list.ts")
 const t3 = await import("../../src/t3.ts")
 
@@ -575,8 +576,14 @@ try {
   // - opencode `go_rolling` (100%) limits `opencode/opencode-go/*` on alpha ONLY, leaving beta, non-Go DeepSeek, openrouter, and zai-coding-plan usable.
   const dsFlash = dsFlashOpen
   need(dsFlash.servers.map(s => s.id).join(",") === "alpha,beta", `Expected opencode Flash on alpha and beta: ${JSON.stringify(dsFlash.servers)}`)
-  need(dsFlash.servers.find(s => s.id === "alpha")?.listed === true && dsFlash.servers.find(s => s.id === "alpha")?.until === futureReset, `opencode-go model on alpha should be limited: ${JSON.stringify(dsFlash)}`)
-  need(dsFlash.servers.find(s => s.id === "beta")?.can === true && dsFlash.servers.find(s => s.id === "beta")?.listed === true && dsFlash.servers.find(s => s.id === "beta")?.until === undefined, `opencode-go model on beta must remain usable while alpha is limited: ${JSON.stringify(dsFlash)}`)
+  need(dsFlash.levels.join(",") === "low,high,max", `Expected cross-server union levels on model: ${JSON.stringify(dsFlash)}`)
+  const dsFlashAlpha = dsFlash.servers.find(s => s.id === "alpha")
+  const dsFlashBeta = dsFlash.servers.find(s => s.id === "beta")
+  need(dsFlashAlpha?.listed === true && dsFlashAlpha.until === futureReset && dsFlashAlpha.levels?.join(",") === "low,high,max" && dsFlashAlpha.level === "high", `opencode-go model on alpha should keep its own levels and limit: ${JSON.stringify(dsFlashAlpha)}`)
+  need(dsFlashBeta?.can === true && dsFlashBeta.listed === true && dsFlashBeta.until === undefined && dsFlashBeta.levels?.join(",") === "low" && dsFlashBeta.level === "low", `opencode-go model on beta must keep server-specific low-only levels: ${JSON.stringify(dsFlashBeta)}`)
+  need(dsChatRouterBeta?.levels === undefined && dsChatRouterBeta?.level === undefined, `Synthetic disabled-provider row must not carry levels: ${JSON.stringify(dsChatRouterBeta)}`)
+  const orchNeon = list1.models.find(m => m.key === "antigravity/gemini-pro-orchestrator-neon")!
+  need(Array.isArray(orchNeon.servers[0]?.levels) && orchNeon.servers[0].levels.length === 0 && orchNeon.servers[0].level === undefined, `Listed model with no levels must report empty server levels: ${JSON.stringify(orchNeon.servers[0])}`)
   need(glm54.servers.find(s => s.id === "alpha")?.until === undefined, `zai-coding-plan model must NOT be limited by go_*: ${JSON.stringify(glm54)}`)
   // - Once clock passes futureReset, the expired OpenCode Go limit clears on alpha.
   const afterExpiry = catalog.modelList(futureReset + 1_000)
@@ -809,25 +816,40 @@ try {
   const tCodex = readStoredThread("beta", rCodex.thread)
   need(tCodex.options[0]?.id === "reasoningEffort" && tCodex.options[0]?.value === "xhigh", `codex option: ${JSON.stringify(tCodex.options)}`)
 
-  // Level a model lacks -> nearest lower (antigravity/gemini-4-neon has low..xhigh; asking for max -> xhigh; opencode glm-5.4 has low,high,max; asking for medium -> low).
+  // Level a model lacks -> nearest lower (antigravity/gemini-4-neon has low..xhigh; asking for max -> xhigh; opencode glm-5.4 has low,high,max; asking for medium -> low),
+  // and Run.model records the effective execution level rather than the un-clamped request.
   const rClamp1 = await t3.start(alphaServer, proj, { title: "[Q1][T5] clamp1", message: "hi", model: "antigravity/gemini-4-neon:max", base: "origin/main", branch: "b-clamp1" })
   const tClamp1 = readStoredThread("alpha", rClamp1.thread)
   need(tClamp1.options[0]?.id === "thought_level" && tClamp1.options[0]?.value === "xhigh", `clamp max->xhigh: ${JSON.stringify(tClamp1.options)}`)
+  need(rClamp1.model === "antigravity/gemini-4-neon:xhigh", `rClamp1.model must record effective level xhigh: ${rClamp1.model}`)
 
   const rClamp2 = await t3.start(alphaServer, proj, { title: "[Q1][T6] clamp2", message: "hi", model: "opencode/zai-coding-plan/glm-5.4:medium", base: "origin/main", branch: "b-clamp2" })
   const tClamp2 = readStoredThread("alpha", rClamp2.thread)
   need(tClamp2.options[0]?.id === "variant" && tClamp2.options[0]?.value === "low", `clamp medium->low: ${JSON.stringify(tClamp2.options)}`)
+  need(rClamp2.model === "opencode/zai-coding-plan/glm-5.4:low", `rClamp2.model must record effective level low: ${rClamp2.model}`)
 
-  // No level sends no option; model with no levels sends no option.
+  // DeepSeek requested at :high on beta (which only offers low while alpha offers low,high,max) sends low and records :low for evidence.
+  const rDeepBeta = await t3.start(betaServer, proj, { title: "[Q1][T6b] deepseek-clamp", message: "hi", model: "opencode/opencode-go/deepseek-v4.1-flash:high", base: "origin/main", branch: "b-ds-clamp" })
+  const tDeepBeta = readStoredThread("beta", rDeepBeta.thread)
+  need(tDeepBeta.options[0]?.id === "variant" && tDeepBeta.options[0]?.value === "low", `beta DeepSeek clamp high->low: ${JSON.stringify(tDeepBeta.options)}`)
+  need(rDeepBeta.model === "opencode/opencode-go/deepseek-v4.1-flash:low", `rDeepBeta.model must record effective level low, not high: ${rDeepBeta.model}`)
+  const dsEnded = rDeepBeta.started + 50
+  const dsEvidence = deepseekMod.deepSeekWork(
+    [{ id: "t-ds-clamp", quest: "q-ds-clamp", n: 1, title: "Clamp", brief: "Clamp", after: [], role: "builder", state: "done", model: "opencode/opencode-go/deepseek-v4.1-flash:high", tries: 1, run: { ...rDeepBeta, ended: dsEnded } }],
+    [{ id: "q-ds-clamp", n: 1, project: proj.id, title: "Clamp", goal: "Clamp", state: "delivered", round: 1, at: rDeepBeta.started, events: [{ what: "begun", n: 1, at: rDeepBeta.started, server: rDeepBeta.server, model: rDeepBeta.model }, { what: "done", n: 1, at: dsEnded, server: rDeepBeta.server }] }],
+  )
+  need(dsEvidence.length === 1 && dsEvidence[0]?.model === "opencode/opencode-go/deepseek-v4.1-flash:low", `deepSeekWork must report effective level low: ${JSON.stringify(dsEvidence)}`)
+
+  // No level sends no option; model with no levels sends no option and records bare model key.
   const rNoLevel = await t3.start(alphaServer, proj, { title: "[Q1][T7] nolevel", message: "hi", model: "antigravity/gemini-4-neon", base: "origin/main", branch: "b-nolevel" })
-  need(readStoredThread("alpha", rNoLevel.thread).rawOptions.length === 0, "No level must send no --option")
+  need(readStoredThread("alpha", rNoLevel.thread).rawOptions.length === 0 && rNoLevel.model === "antigravity/gemini-4-neon", `No level must send no --option and keep bare model: ${rNoLevel.model}`)
   const rEmptyLevels = await t3.start(alphaServer, proj, { title: "[Q1][T8] empty", message: "hi", model: "antigravity/gemini-pro-orchestrator-neon:high", base: "origin/main", branch: "b-empty" })
-  need(readStoredThread("alpha", rEmptyLevels.thread).rawOptions.length === 0, "Model with empty levels must send no --option")
+  need(readStoredThread("alpha", rEmptyLevels.thread).rawOptions.length === 0 && rEmptyLevels.model === "antigravity/gemini-pro-orchestrator-neon", `Model with empty levels must send no --option and drop :high: ${rEmptyLevels.model}`)
 
   // Unknown typed model stays and works with provider fallback option id.
   const rUnknown = await t3.start(betaServer, proj, { title: "[Q1][T9] old", message: "hi", model: "codex/gpt-old-typed:high", base: "origin/main", branch: "b-old" })
   const tUnknown = readStoredThread("beta", rUnknown.thread)
-  need(tUnknown.provider === "codex" && tUnknown.model === "gpt-old-typed" && tUnknown.options[0]?.id === "reasoningEffort" && tUnknown.options[0]?.value === "high", `Unknown typed value: ${JSON.stringify(tUnknown)}`)
+  need(tUnknown.provider === "codex" && tUnknown.model === "gpt-old-typed" && tUnknown.options[0]?.id === "reasoningEffort" && tUnknown.options[0]?.value === "high" && rUnknown.model === "codex/gpt-old-typed:high", `Unknown typed value: ${JSON.stringify(tUnknown)} run=${rUnknown.model}`)
 
   // God's old thread configure + readback:
   // (a) First God start creates thread 1.

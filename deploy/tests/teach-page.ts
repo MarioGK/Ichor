@@ -219,7 +219,7 @@ async function deepseek() {
   const at = Date.now(), later = at + 3_600_000
   const key = "one/deepseek/" + "flash-long-name-".repeat(4) + "v4"
   const other = key.replace("one/", "two/")
-  const limited = "one/deepseek-pro", old = "one/deepseek-retired"
+  const limited = "one/deepseek-pro", old = "one/deepseek-retired", narrow = "one/deepseek/v4-narrow"
   const silent = "opencode/cliproxy/deepseek-silent", pending = "opencode/cliproxy/deepseek-pending", answered = "opencode/cliproxy/deepseek-answered"
   const ids = ["delta", "gamma", "stale", "failed", "unknown", "partial", "empty", "off", "away", "reserved", "unread", "rented"]
   const load = { at, online: true, cores: 8, load1: 1, freeGb: 10, totalGb: 20, diskGb: 100 }
@@ -239,6 +239,13 @@ async function deepseek() {
       model(other, [{ id: "delta", can: true }, { id: "gamma", can: true }]),
       ...[silent, pending, answered].map(k => model(k, [{ id: "rented", can: true }])),
       model(limited, [{ id: "delta", can: true }]),
+      {
+        key: narrow, name: "DeepSeek Narrow", maker: "DeepSeek", levels: ["low", "high"], level: "high", star: false,
+        servers: [
+          { id: "delta", can: true, listed: true, levels: ["low"], level: "low" },
+          { id: "stale", can: true, listed: true, levels: ["low", "high"], level: "high" },
+        ],
+      },
       model("one/deepseek-locked", [{ id: "delta", can: false, why: "Not signed in" }]),
     ],
     deepseekWork: [
@@ -347,6 +354,13 @@ async function deepseek() {
         await until("Party permission only in intended workspaces", () => q(permissions()) === q(after))
       }
       need(q(before[3]) === q(permissions()[3]), "archived workspace unchanged")
+      // Server-specific levels: fresh delta offering only low must not inherit high from stale server's union.
+      const narrowOpts = await page.eval<string[]>(`[...document.querySelectorAll(${q(offer("delta", narrow) + " select option")})].map(o => o.value)`)
+      need(narrowOpts.join(",") === "low", `delta narrow offer inherited non-local levels: ${narrowOpts.join(",")}`)
+      const beforeNarrowPerms = permissions()
+      await touch.press(page, button("Use in rule 5", offer("delta", narrow)))
+      await until("server-specific low level saved", () => rulesOf(ichor)?.find(r => r.id === "everyday")?.model === narrow + ":low")
+      need(q(permissions()) === q(beforeNarrowPerms), "choosing server-specific narrow model changed permissions")
       await page.eval(`Date.now = () => ${at + 46_000}; void 0`)
       await page.waitFor(`!!document.querySelector(${q(offer("gamma", key) + " button")})`, { label: "server limit expired while open" })
       await touch.press(page, button("Refresh", ".tc-deep"))

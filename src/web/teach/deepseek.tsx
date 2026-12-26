@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { DeepSeekWork, OwnerModelList } from "../../deepseek.ts"
-import { CATALOG_FRESH_MS, makerOf, MODEL_SPEC_RE, splitModel, type Model, type ServerCatalog } from "../../model-list.ts"
+import { CATALOG_FRESH_MS, makerOf, MODEL_SPEC_RE, splitModel, type Model, type ModelServer, type ServerCatalog } from "../../model-list.ts"
 import { defaultValue } from "../../model-sets.ts"
 import { rentedCan } from "../../rent-models.ts"
 import type { Project, Server, TeachRule } from "../../types.ts"
@@ -67,13 +67,15 @@ function Evidence({ work }: { work: DeepSeekWork[] }) {
   </p>)}</>
 }
 
-function Choice({ model, work, scope, rule, save }: {
-  model: Model; work: DeepSeekWork[]; scope: Project[]; rule: number; save: (spec: string) => void
+function Choice({ model, row, work, scope, rule, save }: {
+  model: Model; row: ModelServer; work: DeepSeekWork[]; scope: Project[]; rule: number; save: (spec: string) => void
 }) {
   const [wanted, setWanted] = useState("")
-  const levels = model.levels.filter(l => MODEL_SPEC_RE.test(model.key + ":" + l))
+  const rawLevels = row.levels ?? model.levels
+  const levels = rawLevels.filter(l => MODEL_SPEC_RE.test(model.key + ":" + l))
+  const defaultLevel = row.levels !== undefined ? row.level : model.level
   const proven = work.map(w => splitModel(w.model).level).find(l => l && levels.includes(l))
-  const level = levels.includes(wanted) ? wanted : proven ?? splitModel(defaultValue({ ...model, levels })).level
+  const level = levels.includes(wanted) ? wanted : proven ?? splitModel(defaultValue({ ...model, levels, level: defaultLevel })).level
   const spec = levels.length && level ? model.key + ":" + level : model.key
   const allowed = scope.filter(g => [g.models.party, ...(g.allowed?.party ?? [])].some(a =>
     a === spec || (!levels.length && splitModel(a).key === spec)))
@@ -158,7 +160,7 @@ function Servers({ cat, p, gods, rules, choose }: Props) {
             <code>{m.key}</code>
             <strong>{reason || "Available"}</strong>
             <Evidence work={history} />
-            {!reason && choose && <Choice model={m} work={history} scope={scope} rule={rule} save={spec => choose(selected, spec)} />}
+            {!reason && choose && <Choice model={m} row={row} work={history} scope={scope} rule={rule} save={spec => choose(selected, spec)} />}
           </div>
         })}
         {!!past.length && <div><strong>Previously used · absent from this list</strong><Evidence work={past} /></div>}
