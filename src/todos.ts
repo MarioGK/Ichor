@@ -1,4 +1,5 @@
 /** The God's own to-do list: store, due scan, idempotent wakes, clean-up, God answer application, owner orders, and chat lines. */
+import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
 import { wish } from "./god.ts"
 import { defaultZone } from "./habits.ts"
@@ -115,8 +116,8 @@ export function emitTodoLine(projectId: string, items: readonly TodoLine[], now 
 function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
   const reason = why === "now" ? "due now"
     : why === "time" ? "time reached"
-    : why === "live" ? (quest ? `quest ${quest.n} ("${quest.title}") is live` : "quest is live")
-    : why === "stopped" ? (quest ? `quest ${quest.n} ("${quest.title}") was stopped` : "the quest it depended on was stopped or is gone")
+    : why === "live" ? (quest ? `${questName(quest)} is live` : "quest is live")
+    : why === "stopped" ? (quest ? `${questName(quest)} was stopped` : "the quest it depended on was stopped or is gone")
     : "open for 3 days without a date — do it, keep it, or drop it"
   const orig = t.from ? get("message", t.from) : undefined
   const fromSnippet = orig?.text ? oneLine(orig.text).slice(0, 200) : ""

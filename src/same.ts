@@ -4,6 +4,8 @@
  */
 import { nextCampaign } from "./additions.ts"
 import { overAt } from "./clock.ts"
+import { whole } from "./quest-text.ts"
+import { canCopyQuest, publicQuest, safeQuestTitle } from "./member.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
@@ -49,18 +51,19 @@ export function nearLines(p: Project, notes: readonly { text: string; by?: strin
     if (words.length > 14) for (let i = 0; i < words.length && i < 600; i += 8) for (const x of nearest(words.slice(i, i + 12).join(" "), there, 1, 0.3)) take(x.q)
   }
   const member = notes.some(m => m.by && get("user", m.by)?.role === "guest")
-  const titles = new Map(there.map(q => [q.n, q.title]))
+  const titles = new Map(there.map(q => [q.n, member ? safeQuestTitle(q) : q.title]))
   const u = [...found.values()].some(q => q.state !== "delivered" && q.state !== "stopped")
     ? usual(inPlace(p), all("task"), p.id, { live: !!p.live })
     : undefined
   return [...found.values()].map(q => {
+    const viewQ = member ? publicQuest(q) : q
     const tasks = tasksOf(q), at = stage(q, tasks, now)
-    const wants = q.better?.length ? `${q.better.at(-1)!.text} ${q.wish ?? q.goal}` : q.goal
-    const doing = at === "open" || at === "late" ? ` Now: ${line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, title: n => titles.get(n) }))}` : ""
+    const wants = viewQ.better?.length ? `${viewQ.better.at(-1)!.text} ${viewQ.wish ?? viewQ.goal}` : viewQ.goal
+    const doing = at === "open" || at === "late" ? ` Now: ${line(say(viewQ, tasks, { ask: p.push === "ask", live: !!p.live, title: n => titles.get(n) }))}` : ""
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
     const est = u && eta(q, tasks, u, { now, live: !!p.live, archived: !!p.archived })
     const when = est?.known ? ` ${est.text}.` : ""
-    return `${q.n}. ${q.title} [${SAYS[at]}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
+    return `${q.n}. ${viewQ.title} [${SAYS[at]}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
   })
 }
 
@@ -76,19 +79,15 @@ export function naming(p: Project, x: { title: string; goal: string; words?: str
   if (/\bquests? #?\d+|#\d+/i.test(`${x.title}\n${x.goal}`)) return x.goal
   const there = inPlace(p), over = there.filter(q => q.state === "delivered" || q.state === "stopped")
   const old = there.find(q => q.n === said) ?? doubleOf(x, over, DOUBLE)?.q ?? nearest(`${x.title} ${(x.words ?? []).join(" ").slice(0, 400)}`, over, 1).find(n => n.title > 0.9)?.q
-  return old ? `${x.goal}\n\nNear: quest ${old.n} ("${old.title}"), which ${old.state === "delivered" ? "is live" : old.state === "stopped" ? "was stopped" : "is open"}.` : x.goal
+  return old ? `${x.goal}\n\nNear: quest ${old.n}${canCopyQuest(old) ? ` ("${old.title}")` : ""}, which ${old.state === "delivered" ? "is live" : old.state === "stopped" ? "was stopped" : "is open"}.` : x.goal
 }
 
 // --- Improving ---
 
-const HEAD = "Improved. These newer words win over everything below that says otherwise:"
-const whole = (wish: string, better: NonNullable<Quest["better"]>) =>
-  better.length ? `${HEAD}\n${[...better].reverse().map(b => `- ${b.text}`).join("\n")}\n\n${wish}`.slice(0, 16_000) : wish
-
 /** Ensures a campaign on `base` when active (or continues its existing one) and returns the campaign entry for the next quest. */
 export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undefined {
   const cur = get("quest", base.id) ?? base
-  const res = nextCampaign(cur, all("quest").filter(o => o.project === p.id), newId)
+  const res = nextCampaign({ ...cur, title: safeQuestTitle(cur) }, all("quest").filter(o => o.project === p.id), newId)
   if (!res) return undefined
   if (res.baseCampaign) save("quest", { ...cur, campaign: res.baseCampaign })
   return res.next
@@ -98,19 +97,28 @@ export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undef
  * Puts new words into a quest: the goal says first what is different now, so that Leader, builders and Angel read one wish, and
  * the old goal stays as it was. Gives back the quest that has the words, a new one when this one takes nothing more.
  */
-export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean }): Quest {
+export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[]; privateSource?: boolean }): Quest {
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
-  const at = stage(now), change = clean(x.change || x.text, 1_500)
+  const at = stage(now)
+  const explicitChange = clean(x.change, 1_500)
+  const change = explicitChange || clean(x.text, 1_500)
   if (!p || !x.text.trim()) return now
   if (at !== "open") {
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
+    const copy = canCopyQuest(now)
+    const title = copy ? (at === "late" ? `${now.title}: the next step` : now.title) : "Follow-up quest"
+    const reference = copy ? `quest ${now.n} ("${now.title}")` : `quest ${now.n}`
+    const instruction = x.privateSource && explicitChange && explicitChange !== clean(x.text, 1_500) ? "Public instruction" : "What is wanted now"
+    const goal = `Builds on ${reference}, which ${how}.` + (change ? ` ${instruction}:\n${change}` : "")
     const campaign = joinCampaign(p, now)
-    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal: `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`, words: [x.text], media: x.media, by: x.by ?? now.by, ...(campaign && { campaign }) })
+    return post(p, { title, goal, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
   }
   if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
+  const joinedFrom = x.from ? [...new Set([...(now.joinedFrom ?? []), x.from])] : now.joinedFrom
+  const privateNotes = x.privateSource && x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
   const wish = now.wish ?? now.goal
-  const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }) }].slice(-20)
-  save("quest", { ...now, wish, better, goal: whole(wish, better) })
+  const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }), ...(x.notes?.length && { notes: x.notes }) }].slice(-20)
+  save("quest", { ...now, wish, better, goal: whole(wish, better), ...(joinedFrom?.length && { joinedFrom }), ...(privateNotes !== now.notes && { notes: privateNotes }) })
   return add(now, x.text, x.media, { by: x.by, change, ...((x.from || x.note) && { note: true }) })
 }
 
@@ -125,9 +133,12 @@ export function alsoFor(q: Quest, by: string | undefined) {
 /** Puts everything of `from` into `into`. `from` ends as joined, not as failed, and `apart` takes it out again. */
 export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): boolean {
   if (from.id === into.id || from.project !== into.project || stage(from) !== "open" || stage(into) !== "open") return false
-  improve(into, { text: (from.words?.length ? from.words : [from.goal]).join("\n\n"), change: `Quest ${from.n} ("${from.title}") is now part of this one. It wants: ${short(from.goal, 6_000)}`, media: from.media, by: from.by, from: from.id })
-  // What it wants is read in full by everybody who works on the quest.
-  const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: `Quest ${from.n} ("${from.title}") is now part of this one. It wants:\n${from.goal}` } : b)
+  const name = canCopyQuest(from) ? `Quest ${from.n} ("${from.title}")` : `Quest ${from.n}`
+  const joinedGoal = (goal: string) => `${name} is now part of this one. It wants:\n${goal}`
+  const change = joinedGoal(short(from.goal, 6_000))
+  improve(into, { text: (from.words?.length ? from.words : [from.goal]).join("\n\n"), change, media: from.media, by: from.by, from: from.id })
+  // Keep the full goal for the owner and the agents.
+  const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: joinedGoal(from.goal) } : b)
   save("quest", { ...now, better, goal: whole(now.wish!, better) })
   stop(from)
   save("quest", { ...get("quest", from.id)!, joined: into.n, why: `Joined with quest ${into.n}.` })
@@ -136,11 +147,17 @@ export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): bo
 export function apart(from: Quest) {
   if (from.joined === undefined) return
   const into = all("quest").find(q => q.project === from.project && q.n === from.joined)
+  if (into) {
+    const mine = into.better?.find(b => b.from === from.id)
+    const joinedFrom = [...new Set([...(into.joinedFrom ?? []), from.id])]
+    if (mine && stage(into) !== "live") {
+      const better = into.better!.filter(b => b !== mine)
+      save("quest", { ...into, better, goal: whole(into.wish ?? into.goal, better), words: into.words?.filter(w => w !== mine.words), joinedFrom })
+    } else if (!into.joinedFrom?.includes(from.id)) {
+      save("quest", { ...into, joinedFrom })
+    }
+  }
   save("quest", { ...get("quest", from.id)!, joined: undefined })
-  const mine = into?.better?.find(b => b.from === from.id)
-  if (!into || !mine || stage(into) === "live") return
-  const better = into.better!.filter(b => b !== mine)
-  save("quest", { ...into, better, goal: whole(into.wish ?? into.goal, better), words: into.words?.filter(w => w !== mine.words) })
 }
 
 // --- What Ichor held back ---
@@ -154,5 +171,5 @@ export const postNear = (p: Project, h: Held, why = "") => {
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
   const chain = h.chain ? get("quest", h.chain) : undefined
   const campaign = chain && chain.project === p.id ? joinCampaign(p, chain) : undefined
-  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
+  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near && canCopyQuest(near) ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
 }

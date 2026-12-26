@@ -1,5 +1,6 @@
 /** No quest takes longer than an hour: what is finished goes live, the rest becomes the next quest. */
 import { closeQuestions } from "../ask.ts"
+import { canCopyQuest } from "../member-privacy.ts"
 import { nextOrder } from "../campaign.ts"
 import { asksOwner, HOUR, ownerTime, spent as minutesOf, stillWriting } from "../clock.ts"
 import { giveBack as giveTryBack } from "../tries.ts"
@@ -30,7 +31,7 @@ export function nextQuest(p: Project, q: Kept, left: string[], done: string[]): 
     : undefined
   const goal = `The rest of quest ${q.n}, which goes live first with: ${done.join("; ")}.\n\nLeft of the wish:\n${left.map(l => `- ${l}`).join("\n")}\n\nThe whole wish, to understand it (what quest ${q.n} did is no part of this one):\n${q.goal}`
   const made = post(p, {
-    title: `Rest of quest ${q.n}: ${q.title}`, hero: q.hero, words: from.words, media: from.media, by: q.by,
+    title: `Rest of quest ${q.n}${canCopyQuest(q) ? `: ${q.title}` : ""}`, hero: q.hero, words: from.words, media: from.media, by: q.by,
     ...(campaign && { campaign }),
     ...(from.part && { part: from.part }),
     goal, after: [q.n],

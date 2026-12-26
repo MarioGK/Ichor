@@ -59,7 +59,7 @@ const AFTER_TAKING = { well: "The version before runs again.", bad: "The live pa
 export const takenOut = (n: number, seen?: keyof typeof AFTER_TAKING) => `Quest ${n} is taken back.${seen ? ` ${AFTER_TAKING[seen]}` : ""}\nData that was changed stays as it is.`
 export const TWO_IN_A_ROW = "Two quests in a row broke the live page and were taken back, so nothing goes live by itself any more. Look at the page, then switch it on again in the settings under \"Going live\"."
 export const REPAIR_TITLE = "Repair what broke on the live page"
-export const repairGoal = (qs: readonly Pick<Quest, "n" | "title">[], saw: readonly string[]) => `Since ${qs.length ? qs.map(q => `quest ${q.n} ("${q.title}")`).join(", ") : "the newest version"} is live, the live page shows a fault that was not there before. Repair it with the smallest change.
+export const repairGoal = (qs: readonly Pick<Quest, "n" | "title">[], saw: readonly string[]) => `Since ${qs.length ? qs.map(q => q.title ? `quest ${q.n} ("${q.title}")` : `quest ${q.n}`).join(", ") : "the newest version"} is live, the live page shows a fault that was not there before. Repair it with the smallest change.
 
 What was seen, twice:
 ${saw.map(s => `- ${s}`).join("\n")}

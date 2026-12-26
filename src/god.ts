@@ -8,11 +8,12 @@ import { applyAnswers, applyOwnerDecision, decidePromptData, hideSecretReply, is
 import { canRun, modelList } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
 import { canMarkFirst, directDeps, isOpenDep } from "./first.ts"
-import { citePreview, formatCites, formatMessageCites } from "./cite.ts"
+import { questFormatter } from "./quest-text.ts"
+import { citePreview, formatCites } from "./cite.ts"
 import { freshNote } from "./fresh-notes.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
-import { onlyOf, ownerOnlyMessage } from "./member.ts"
 import { directStatus } from "./direct-status.ts"
+import { canCopyQuest, memberCite, onlyOf, ownerOnlyMessage, publicQuest, replyTitle, safeQuestTitle } from "./member.ts"
 import { moves } from "./rights.ts"
 import * as home from "./home.ts"
 import { alike } from "./leaders.ts"
@@ -428,7 +429,8 @@ function fallbackAbout(p: Project, m: Note): boolean {
   const q = aboutQuestOf(p, cur)
   if (!q) return false
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
-  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur) })
+  const privateSource = !cur.wake && ownerOnlyMessage(cur)
+  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
   close(cur, "steer", target)
   return true
 }
@@ -489,7 +491,7 @@ function who(m: Message): string {
 }
 const stamp = (at?: number) => at ? `${new Date(at).toISOString().replace("T", " ").slice(0, 16)} UTC` : undefined
 
-function replyOrigin(p: Project, re: ReplyRef) {
+function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
   const rawMsg = re.message ? get("message", re.message) : undefined
   const origMsg = rawMsg && !rawMsg.wake && rawMsg.project === p.id ? rawMsg : undefined
   const rawQuest = re.quest ? get("quest", re.quest) : undefined
@@ -501,18 +503,18 @@ function replyOrigin(p: Project, re: ReplyRef) {
     if (origQuest) {
       const tasks = all("task").filter(t => t.quest === origQuest.id)
       const peers = all("quest").filter(o => o.project === origQuest.project)
-      const byN = new Map(peers.map(o => [o.n, o.title]))
+      const byN = new Map(peers.map(o => [o.n, memberVisible ? safeQuestTitle(o) : o.title]))
       const qp = project(origQuest.project) ?? p
-      const st = statusLine(say(origQuest, tasks, {
+      const st = statusLine(say(memberVisible ? publicQuest(origQuest) : origQuest, tasks, {
         ask: qp.push === "ask",
         live: !!qp.live,
         archived: !!qp.archived,
         title: n => byN.get(n),
       }))
-      shortWho = `quest ${origQuest.n} "${origQuest.title}"`
+      shortWho = `quest ${origQuest.n} "${memberVisible ? safeQuestTitle(origQuest) : origQuest.title}"`
       whoLabel = `${shortWho} (${origQuest.state}: ${st})`
     } else {
-      shortWho = re.text ? `quest "${re.text}"` : "a quest"
+      shortWho = !memberVisible && re.text ? `quest "${re.text}"` : "a quest"
       whoLabel = shortWho
     }
   } else if (re.from === "god") {
@@ -525,11 +527,12 @@ function replyOrigin(p: Project, re: ReplyRef) {
   }
 
   const when = stamp(origMsg?.at ?? origQuest?.at)
+  const shownQuest = origQuest && memberVisible ? publicQuest(origQuest) : origQuest
   const rawText = origMsg
     ? origMsg.text
-    : origQuest
-      ? [origQuest.title, origQuest.goal].filter(Boolean).join("\n")
-      : re.text
+    : shownQuest
+      ? [shownQuest.title, shownQuest.goal].filter(Boolean).join("\n")
+      : memberVisible && re.quest ? "" : re.text
 
   const rawMedia = origMsg?.media ?? origQuest?.media ?? []
   const mediaIds = [...new Set(rawMedia)]
@@ -567,13 +570,13 @@ function formatNote(p: Project, m: Note, wakeDir?: string): string {
   const rule = aq && stage(aq) === "open"
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
-  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${aq.title}"${rule})` : ""
+  const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${guest(m) ? safeQuestTitle(aq) : aq.title}"${rule})` : ""
   const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
   const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (m.wake || (!m.re && !m.cites?.length)) return head
   const lines = [head]
   if (m.re) {
-    const o = replyOrigin(p, m.re)
+    const o = replyOrigin(p, m.re, guest(m))
     lines.push(`    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`)
     const quoted = exact(o.rawText)
     if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
@@ -581,7 +584,7 @@ function formatNote(p: Project, m: Note, wakeDir?: string): string {
     if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
   }
   if (m.cites?.length) {
-    lines.push(formatCites(m.cites, { indent: "    " }))
+    lines.push(formatCites(guest(m) ? m.cites.map(memberCite) : m.cites, { indent: "    " }))
   }
   // Their own words stay as they are; what they reply to or cite may name what they do not see.
   return guest(m) ? [head, ...onlyOf(p, lines.slice(1))].join("\n") : lines.join("\n")
@@ -597,7 +600,7 @@ function questEntries(p: Project, member: boolean) {
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
   const open = mine.filter(q => !ended(q))
   const hasOpen = open.length > 0
-  const byN = new Map(mine.map(q => [q.n, q.title]))
+  const byN = new Map(mine.map(q => [q.n, member ? safeQuestTitle(q) : q.title]))
   const campaignTotals = new Map<string, number>()
   if (!member) {
     for (const q of mine) {
@@ -607,7 +610,7 @@ function questEntries(p: Project, member: boolean) {
   const tasks = all("task")
   const list = [...open.slice(0, 40), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
-      const status = statusLine(say(q, tasks, {
+      const status = statusLine(say(member ? publicQuest(q) : q, tasks, {
         ask: p.push === "ask",
         live: !!p.live,
         archived: !!p.archived,
@@ -622,12 +625,12 @@ function questEntries(p: Project, member: boolean) {
       const camp = !member && q.campaign?.id
         ? ` [${q.campaign.name} ${q.campaign.order} of ${Math.max(q.campaign.order, campaignTotals.get(q.campaign.id) ?? 1)}]`
         : ""
-      return { n: String(q.n), line: `${q.n}. ${q.title}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
+      return { n: String(q.n), line: `${q.n}. ${byN.get(q.n)}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
     })
   return { hasOpen, open, list }
 }
 
-function reHint(p: Project, m: Message): string {
+function reHint(p: Project, m: Message, member: boolean): string {
   if (!m.re) return ""
   let target: string
   if (m.re.quest) {
@@ -638,13 +641,13 @@ function reHint(p: Project, m: Message): string {
   } else {
     target = get("user", m.re.by ?? "")?.name || (m.re.by && project(m.re.by) ? `The God of ${project(m.re.by)!.name}` : "Person")
   }
-  const bit = snippet(m.re.text, 60)
+  const bit = snippet(member && m.re.quest ? replyTitle(m.re.quest, m.re.text) : m.re.text, 60)
   return ` (re ${target}${bit ? `: "${bit}"` : m.re.files ? ` [${m.re.files} file${m.re.files > 1 ? "s" : ""}]` : ""})`
 }
 
-function citeHint(m: Message): string {
+function citeHint(m: Message, member: boolean): string {
   if (!m.cites?.length) return ""
-  const first = m.cites[0]!
+  const first = member ? memberCite(m.cites[0]!) : m.cites[0]!
   const bit = snippet(first.text, 50)
   const extra = m.cites.length > 1 ? ` +${m.cites.length - 1} more` : ""
   return ` (cited ${first.where}${bit ? `: "${bit}"` : ""}${extra})`
@@ -666,7 +669,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
       && (!theirs || (!m.other && !m.suggest && !ownerOnlyMessage(m)))
       && (after === undefined || (m.at > after && !m.quest && (m.from === "god" ? answeredMembers(m) !== theirs : guest(m) !== theirs))))
     .sort(inOrder).slice(-30)
-  return { lines: list.map(m => `${who(m)}${reHint(p, m)}${citeHint(m)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }
+  return { lines: list.map(m => `${who(m)}${reHint(p, m, theirs)}${citeHint(m, theirs)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }
 }
 
 export type BuiltTurn = {
@@ -2029,37 +2032,16 @@ function applyStep(
     const q = get("quest", ids[0]!)
     return q && q.project === p.id ? q : undefined
   }
-  const questWords = (m: Note, maxTotal = 20_000): string => {
-    if (m.todo) {
+  const { questWords, joinQuestWords } = questFormatter(
+    m => replyOrigin(p, m.re!, guest(m) || (isShared(p) && !ownerOnlyMessage(m))),
+    (m, maxTotal): string => {
       const { todo, orig } = todoOrigin(p, m)
-      const origText = orig ? questWords(orig as Note, maxTotal) : ""
+      const origText = orig ? questWords(orig, maxTotal) : ""
       const todoText = todo?.text ?? ""
       if (origText && todoText) return `${origText}\n${todoText}`
       return origText || todoText
-    }
-    let base = m.text
-    if (m.re) {
-      const o = replyOrigin(p, m.re)
-      const qText = exact(o.rawText, 400).trim()
-      const quote = qText
-        ? `[In reply to ${o.shortWho}: ${qText}]`
-        : o.fileNames.length
-          ? `[In reply to ${o.shortWho}: ${o.fileNames.join(", ")}]`
-          : `[In reply to ${o.shortWho}]`
-      base = base ? `${base}\n${quote}` : quote
-    }
-    if (!m.cites?.length) return base
-    return formatMessageCites(base, m.cites, maxTotal)
-  }
-  const joinQuestWords = (notesList: Note[], maxTotal = 20_000) => {
-    if (!notesList.length) return ""
-    if (notesList.length === 1) return questWords(notesList[0]!, maxTotal)
-    const joined = notesList.map(m => questWords(m, maxTotal)).filter(Boolean).join("\n")
-    if (joined.length <= maxTotal) return joined
-    const plainParts = notesList.map(m => questWords({ ...m, cites: undefined }, maxTotal)).filter(Boolean).join("\n")
-    const allCites = notesList.flatMap(m => m.cites ?? [])
-    return allCites.length ? formatMessageCites(plainParts, allCites, maxTotal) : plainParts.slice(0, maxTotal)
-  }
+    },
+  )
   const authorOf = (m: Note) => m.todo ? todoOrigin(p, m).orig?.by : m.by
 
   const fallbackQuests = new Set<number>()
@@ -2304,8 +2286,9 @@ function applyStep(
     }
     const near = existing || campaign || after.length || turn.asked ? undefined : twin(p, made)
     if (near && askable) {
+      const visible = theirs ? publicQuest(near) : near
       held.push({ ...made, near: near.n })
-      ask.push(`Your quest "${title}" looks the same as quest ${near.n} "${near.title}" (${near.goal.replace(/\s+/g, " ").slice(0, 300)}). ${stage(near) === "late" ? `Quest ${near.n} is nearly live and takes no more: when it is about the same, send this quest again and say in its goal that it builds on quest ${near.n}.` : `When it is: "steer" quest ${near.n}, or "same" when it has all of it.`} When it is something else, send this quest again and say in "why" in one sentence what is different.`)
+      ask.push(`Your quest "${title}" looks the same as quest ${near.n} "${visible.title}" (${visible.goal.replace(/\s+/g, " ").slice(0, 300)}). ${stage(near) === "late" ? `Quest ${near.n} is nearly live and takes no more: when it is about the same, send this quest again and say in its goal that it builds on quest ${near.n}.` : `When it is: "steer" quest ${near.n}, or "same" when it has all of it.`} When it is something else, send this quest again and say in "why" in one sentence what is different.`)
       continue
     }
     const before = turn.held?.find(h => h.notes.some(n => made.notes.includes(n)) && (wanted.length === 1 || alike(h.title, title)))
@@ -2458,7 +2441,8 @@ function applyStep(
         }
       } else if (s.do === "add" && steerText) {
         // The person's exact words travel with the quest, and the God's only when there are none.
-        now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)) })
+        const privateSource = (from.length ? from : notePool).some(m => !m.wake && ownerOnlyMessage(m))
+        now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }), ...(privateSource && { privateSource: true }) })
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "add", text: steerText, notes: from.map(m => m.id) }]
         ranBasicSteer = true
         otherAccepted = true
@@ -2478,7 +2462,13 @@ function applyStep(
     } else if (askable) {
       ask.push(!q ? `There is no quest ${s.quest}. Say which one has it, or make a new quest.` : q.state === "stopped" ? `Quest ${q.n} was stopped, so nobody does it. Make a new quest that names quest ${q.n}.` : `Quest ${q.n} went live while you were deciding. Say that it is live, or make a new quest when it lacks something.`)
     } else if (!closed.has(s.m.id)) {
-      const made = post(p, { title: s.m.text.replace(/\s+/g, " ").slice(0, 80), goal: `${s.m.text}${q ? `\n\nQuest ${q.n} ("${q.title}") wanted this and was stopped.` : ""}`, words: [questWords(s.m)], media: noteMedia(p, [s.m]), by: s.m.by, notes: [s.m.id] })
+      const isPrivate = !s.m.wake && ownerOnlyMessage(s.m)
+      const reference = q && (canCopyQuest(q) ? `Quest ${q.n} ("${q.title}")` : `Quest ${q.n}`)
+      const title = isPrivate ? "Follow-up quest" : s.m.text.replace(/\s+/g, " ").slice(0, 80)
+      const goal = isPrivate
+        ? (reference ? `${reference} was stopped.` : "Follow-up from an owner note.")
+        : `${s.m.text}${reference ? `\n\n${reference} wanted this and was stopped.` : ""}`
+      const made = post(p, { title, goal, words: [questWords(s.m)], media: noteMedia(p, [s.m]), by: s.m.by, notes: [s.m.id] })
       doneNote(s.m, "quest", made)
       instead = `Nobody was doing this yet, so it is quest ${made.n} now.`
     }

@@ -1,4 +1,5 @@
 /** A live quest is taken back, or brought in again. */
+import { canCopyQuest } from "../member-privacy.ts"
 import * as liveTry from "../live-try.ts"
 import { bringBack, takeBack } from "../takeback.ts"
 import { all, get, save } from "../store.ts"
@@ -32,7 +33,8 @@ export function takeItBack(q: Kept, text: string) {
   else if (text === "quest" && u?.state === "asks" && u.found?.with && u.found.can !== "yes" && !u.made && q.train) {
     const p = get("project", q.project), quests_ = all("quest") as Kept[]
     if (!p || p.archived || madeOf(q, quests_)) return
-    const made = post(p, { ...outQuest(q, liveMates(q, quests_)), by: q.by, hero: q.hero })
+    const named = (o: Kept) => canCopyQuest(o) ? o : { ...o, title: "" }
+    const made = post(p, { ...outQuest(named(q), liveMates(q, quests_.map(named))), by: q.by, hero: q.hero })
     writeQuest(fresh(q) ?? q, { train: { ...q.train, made: made.n }, undo: { ...u, made: made.n } })
   }
 }
