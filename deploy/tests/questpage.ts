@@ -14,7 +14,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, type Cause } from "../../src/history.ts"
-import { again, taskSay, usual } from "../../src/status.ts"
+import { again, eta, taskSay, usual } from "../../src/status.ts"
 import type { Happened, MergeFrom, Quest, Task } from "../../src/types.ts"
 import { QuestPageView, synthQuestAgents, tabForTarget, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
@@ -84,7 +84,15 @@ for (const q of quests) {
   need(!html.includes(">Judge<"), `${tag}: the visible word is Angel`)
   need(!html.includes('class="thread"'), `${tag}: no external thread links`)
   need(!html.includes("t3.codes") && !html.includes("T3 Code"), `${tag}: leaked T3 Code text`)
-
+  const expectedEta = eta(q, qTasks, usualAll, { now: NOW, live: !!project.live })
+  if (expectedEta) {
+    need(hasText(html, expectedEta.text), `${tag}: missing eta().text (${expectedEta.text})`)
+    if (expectedEta.stepText) need(hasText(html, expectedEta.stepText), `${tag}: missing eta().stepText (${expectedEta.stepText})`)
+    if (expectedEta.longer) need(hasText(html, expectedEta.longer), `${tag}: missing eta().longer (${expectedEta.longer})`)
+    need(!expectedEta.text.includes("%"), `${tag}: eta().text must never contain percentages`)
+  } else {
+    need(!html.includes('class="eta-line"'), `${tag}: closed/paused/stuck quest must not show EtaLine`)
+  }
   if (q.why && q.why.length >= 16) {
     need(!hasText(html, q.why), `${tag}: raw q.why on the page before Developer details is opened: ${q.why}`)
     need(hasText(renderPage(q, { target: "why" }), q.why), `${tag}: raw q.why missing from Developer details`)
@@ -122,10 +130,12 @@ for (const q of quests) {
     }
   }
 
-  // Guest sees none of the owner tabs.
+  // Guest sees none of the owner tabs and no ETA.
   const guestHtml = renderPage(q, { guest: true })
   need(!guestHtml.includes('role="tablist"') && !guestHtml.includes('data-tab="agents"') && !guestHtml.includes('data-tab="changes"'),
     `${tag}: guest must not see owner tabs`)
+  need(!guestHtml.includes('class="eta-line"'), `${tag}: guest must see no EtaLine`)
+  need(!guestHtml.includes("Too early to say"), `${tag}: guest must see no Too early to say`)
 }
 
 // 1b. Quest 14's repeated part (q-working-4): the plain reason shows, the raw facts only once it is opened.
@@ -139,6 +149,9 @@ for (const q of quests) {
   need(longFile.length >= 80 && !/\s/.test(longFile), `q-working-4 files[0] must be a very long path without spaces: ${longFile}`)
 
   const html = renderPage(qWork)
+  const tooEarlyHtml = renderPage(qWork, { usualMap: {} })
+  need(tooEarlyHtml.includes("Too early to say"), "q-working: empty usualMap must render Too early to say")
+  need(!tooEarlyHtml.includes("usually "), "q-working: quest page must not render old 'usually ' step ranges")
   const expectedPlain = taskSay(t4, qWork, qWorkTasks).again
   need(expectedPlain === "Another quest changed the same file, so it is being joined again.", `q-working-4 unexpected plain retry reason: ${expectedPlain}`)
   need(hasText(html, expectedPlain), `q-working-4: plain retry reason must be visible`)
