@@ -363,7 +363,8 @@ Done means: ${t.done_means}
 ${part("Proof Ichor will run, once all tasks are together:", proveList)}${part("Changed since plan:", changed)}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
 ${t.role === "scout" ? `Edit and push nothing; put all findings (file:line or command+output) in summary. "suggests": up to 8 things worth doing, each its own quest; [] when none.${x.history ?? ""}`
     : `${ONLY_WRITE}
-Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).${proofRule}`}
+Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).
+If you cannot go on without work that is live on ${p.branch} but not on your branch: push what you have and answer {"done":false,"needs_main":"what is missing"}; Ichor brings it. Never merge ${p.branch} yourself.${proofRule}`}
 
 ${json(shape)}`
 }
@@ -437,6 +438,10 @@ export const redoMerge = (questBranch: string, files: string[], branch: string, 
 ${files.length ? bullets(files.slice(0, 40)) : "- the conflicting files"}
 ${part("Added:", bullets(added))}${part("Files:", mediaFiles)}
 Check \`git diff origin/${questBranch}...HEAD\`: nothing of this task's own work may be gone. Commit, push: git push -u origin HEAD:${branch}. Same JSON block.`
+
+export const tookMain = (questBranch: string, need: string, branch: string, added?: string[], mediaFiles = "") => `The newer work you needed (${need}) is now on origin/${questBranch}. Merge origin/${questBranch} into your branch, keep both sides, and finish the task.
+${part("Added:", bullets(added))}${part("Files:", mediaFiles)}
+Commit, push: git push -u origin HEAD:${branch}. Same JSON block.`
 
 /** Numbered wishes of a quest: 1 is the goal, 2 and up are the person's words in order. */
 export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: string }[] {

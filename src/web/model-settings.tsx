@@ -180,6 +180,7 @@ export function ModelSettings({
               tier={tier}
               project={p.id}
               small
+              once
               first={inUse}
               disabled={allowed.length >= MAX_ALLOWED}
               catalog={catalog}

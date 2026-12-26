@@ -1,6 +1,6 @@
 /** "Teach": the owner's rules about which model does what, and how a text finds its rule. Pure, for the server and the page. */
-import { bestOf } from "./model-sets.ts"
-import { defaultValue, isThere, splitModel, type Pickable } from "./model-words.ts"
+import { bestOf, defaultValue } from "./model-sets.ts"
+import { isThere, splitModel, type Pickable } from "./model-words.ts"
 import type { Project, RuleMark, Settings, Stands, TeachRule } from "./types.ts"
 
 /** The rules that the owner began with. They are changed freely, and then stored. */

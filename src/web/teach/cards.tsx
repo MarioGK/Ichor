@@ -217,7 +217,7 @@ function Cards({ p }: { p?: Project }) {
           <State r={r} p={p} gods={gods} cat={cat} pick={own ? m => pick(r.id, m) : undefined} />
           {isOpen && (own ? <div className="tc-body">
             <div className="tc-model"><span>Model</span>
-              <ModelPick value={(r.model ?? stateOf(r, cat.models, p ? allowedIn(p) : gods[0] ? allowedIn(gods[0]) : []).model) || ""} placeholder={r.name} onPick={m => pick(r.id, m)} label={`Model for ${r.name}`} tier="party" project={p?.id} small />
+              <ModelPick value={(r.model ?? stateOf(r, cat.models, p ? allowedIn(p) : gods[0] ? allowedIn(gods[0]) : []).model) || ""} placeholder={r.name} onPick={m => pick(r.id, m)} label={`Model for ${r.name}`} tier="party" project={p?.id} small once />
             </div>
             <span className="tc-label">What it is for</span>
             <Field {...words("for")} kind="for" label={`What ${r.name} is for`} placeholder="Such as: benchmarks and timing" max={600} value={r.for}
@@ -244,7 +244,7 @@ function Cards({ p }: { p?: Project }) {
         </li>
       })}
     </ol>
-    {own && <div className="tc-add"><ModelPick value="" placeholder="Add a model" label="Add a model" onPick={add} tier="party" project={p?.id} /></div>}
+    {own && <div className="tc-add"><ModelPick value="" placeholder="Add a model" label="Add a model" onPick={add} tier="party" project={p?.id} once /></div>}
   </div>
 }
 
@@ -270,7 +270,7 @@ function State({ r, p, gods, cat, pick }: { r: TeachRule; p?: Project; gods: Pro
   }
   return <div className="tc-state" data-state={bad ?? "allow"}>
     {bad === "unread" && <p>The list of models is not read yet.</p>}
-    {bad === "gone" && <><p>No server has this model.</p>{pick && <ModelPick value="" placeholder="Choose another" label={`Choose another model for ${r.name}`} onPick={pick} tier="party" project={p?.id} small />}</>}
+    {bad === "gone" && <><p>No server has this model.</p>{pick && <ModelPick value="" placeholder="Choose another" label={`Choose another model for ${r.name}`} onPick={pick} tier="party" project={p?.id} small once />}</>}
     {bad === "server" && <p>No server can run it now. {unavailableWhy(servers)}</p>}
     {!!not.length && bad !== "unread" && bad !== "gone" && <>
       <p className="ask">{p ? "Not allowed yet" : `Not allowed yet in ${not.length} of ${gods.length} ${gods.length === 1 ? "God" : "Gods"}`}</p>

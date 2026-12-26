@@ -1,26 +1,32 @@
 /**
- * Checks for the model selector (src/web/models.tsx, src/web/models.css) and workspace model settings
- * (src/web/model-settings.tsx):
+ * Checks for the model selector (src/web/models.tsx, src/web/model-rail.ts, src/web/model-levels.tsx,
+ * src/web/models.css) and workspace model settings (src/web/model-settings.tsx):
  * 1. Pure helpers: limit merging (server + settings.limits without level), day formatting,
  *    nextLevelFor, search across name/maker/id/family, grouping order, and unavailable reasons.
- * 2. Static audit: no "T3 Code" in UI words, no unsafe DOM injection, minimal settings.tsx touch.
- * 3. SSR rendering: ModelPick (open popover, levels, default badge, history, custom typed value,
- *    unavailable grey rows, server notices, empty list fallback) and ModelSettings (ready sets,
- *    five tiers, reorderable allowed chips, example text, missing models notice, limit fallback).
+ * 2. Static audit: no "T3 Code" in UI words (models.tsx, model-rail.ts, model-levels.tsx,
+ *    model-settings.tsx), no unsafe DOM injection, minimal settings.tsx touch.
+ * 3. SSR rendering: ModelPick (opening In use / Favourites list, maker rail, levels column with
+ *    role="radio" / aria-checked and default badge, "No levels for this model." when level-less,
+ *    Details trigger, custom typed value, server notices, empty list fallback) and ModelSettings
+ *    (ready sets, five tiers, reorderable allowed chips, example text, missing models notice,
+ *    limit fallback).
  * 4. Real headless Chromium verification (when Playwright Chromium is installed):
  *    - Desktop 1440px & Phone 390px, dark & light themes
  *    - Single shared GET /models fetch for the whole page
- *    - Search, arrow keys + Enter + Escape, focus return to button
- *    - Thinking level choice & keeping/defaulting level when switching models
- *    - Starring favourites, History numbers vs "Not enough tasks yet"
- *    - Limited model warning (still selectable) and unavailable model (disabled)
+ *    - Maker rail (maker-Acme, maker-Anthropic, maker-OpenCode, maker-Google) and rail hidden while searching
+ *    - Search, arrow keys (ArrowDown/ArrowUp on role="radio" levels) + Enter + Escape, focus return to button
+ *    - Immediate model pick on value-holding pickers (staying open at .mp-levels; closing at once when level-less)
+ *      and mark-then-confirm on "Allow another model"
+ *    - Starring favourites, Details box (.mp-hist-box) with history line, numbers vs "Not enough tasks yet.",
+ *      and servers ("on delta and gamma"), while rows themselves stay clean of servers and history line
+ *    - Limited model warning (still selectable) and unavailable model under maker's Unavailable (disabled with reason)
  *    - Old typed value stays with "Typed by you"; "Another one" validation and entry
  *    - Ready set preview (from -> to and "stays the same"), Cancel and Use this set
  *    - Reordering, removing, adding allowed chips, blocking duplicates
  *    - Example text (direct on empty, asks before replacing when non-empty)
- *    - Missing models notice with Party pre-selected and Judge/Helpers checkboxes
+ *    - Missing models notice with Party pre-selected and Angel/Helpers checkboxes
  *    - Phone bottom sheet: >=56px rows, >=44px controls, >=16px inputs, no sideways scroll,
- *      background scroll lock, tap outside and back gesture close
+ *      background scroll lock, tap outside and back gesture close, recovery after failed refresh
  *    - Offline/empty list: typing still works everywhere
  *    - Optional --shots flag saves up to 3 PNGs under $HOME/ichor/shots/
  */
@@ -243,9 +249,16 @@ const sampleList: ModelList = {
 // --- 2. Static audit ---
 {
   const modelsSrc = readFileSync(join(REPO, "src/web/models.tsx"), "utf8")
+  const railSrc = readFileSync(join(REPO, "src/web/model-rail.ts"), "utf8")
+  const levelsSrc = readFileSync(join(REPO, "src/web/model-levels.tsx"), "utf8")
   const settingsSrc = readFileSync(join(REPO, "src/web/model-settings.tsx"), "utf8")
   const wsSettingsSrc = readFileSync(join(REPO, "src/web/settings/tabs/models.tsx"), "utf8")
-  for (const [name, src] of [["models.tsx", modelsSrc], ["model-settings.tsx", settingsSrc]] as const) {
+  for (const [name, src] of [
+    ["models.tsx", modelsSrc],
+    ["model-rail.ts", railSrc],
+    ["model-levels.tsx", levelsSrc],
+    ["model-settings.tsx", settingsSrc],
+  ] as const) {
     need(!/\bT3 Code\b/i.test(src), `${name} must never mention T3 Code`)
     need(!src.includes("dangerouslySetInnerHTML"), `${name} must not use dangerouslySetInnerHTML`)
     need(!/\binnerHTML\b|\bDOMParser\b/.test(src), `${name} must not inject raw HTML`)
@@ -301,17 +314,22 @@ const sampleList: ModelList = {
   }))
   need(pickHtml.includes("Gemini Neon, high"), "trigger must show Gemini Neon, high")
   need(pickHtml.includes('role="combobox"') && pickHtml.includes('role="listbox"'), "must render combobox and listbox roles")
-  need(pickHtml.includes("In use") && pickHtml.includes("Unavailable"), "must render In use and Unavailable groups")
-  need(pickHtml.includes("on gamma and delta"), "must show servers")
-  need(pickHtml.includes("In this workspace 9 of 11 tasks passed at the first try"), "must show historyLine when >= 10 tasks")
-  need(pickHtml.includes("Not signed in") && pickHtml.includes('aria-disabled="true"'), "unavailable model must be grey/disabled with reason")
-  need(pickHtml.includes("How hard it thinks") && pickHtml.includes("Very high") && pickHtml.includes("default"), "must render model's thinking levels with default marked")
+  need(pickHtml.includes("In use"), "opening list must render In use group")
+  need(pickHtml.includes("mp-rail") && pickHtml.includes('data-rail="maker-Google"') && pickHtml.includes('data-rail="maker-Anthropic"') && pickHtml.includes('data-rail="maker-Acme"'),
+    "opening view must render maker rail buttons")
+  need(!pickHtml.includes("Unsigned Model"), "opening list must not show unavailable maker models before opening their maker")
+  need(pickHtml.includes('aria-label="Details for Gemini Neon"'), "rows must render Details button")
+  need(!pickHtml.includes("on gamma and delta") && !pickHtml.includes("In this workspace 9 of 11"),
+    "rows must not show servers or history line before Details is opened")
+  need(pickHtml.includes("How hard it thinks") && pickHtml.includes("Very high") && pickHtml.includes("default")
+    && pickHtml.includes('role="radio"') && pickHtml.includes('aria-checked="true"'),
+    "must render model's thinking levels as role=radio with aria-checked and default marked")
   need(pickHtml.includes("Server epsilon did not answer"), "must report server that did not answer")
   need(pickHtml.includes("gamma left out 4 more models"), "must report left-out models plainly")
   need(pickHtml.includes("Read the list again"), "must render Read the list again button")
   need(!pickHtml.includes("T3 Code"), "rendered HTML must never mention T3 Code")
 
-  // Model without levels must NOT show thinking level buttons.
+  // Model without levels must show "No levels for this model.", never "How hard it thinks"; opening list shows In use & Favourites.
   const noLvlHtml = renderToStaticMarkup(createElement(ModelPick, {
     value: "opencode/plain-helper",
     onPick: () => {},
@@ -320,7 +338,10 @@ const sampleList: ModelList = {
     history: {},
     defaultOpen: true,
   }))
-  need(!noLvlHtml.includes("How hard it thinks"), "model without levels must not show thinking level bar")
+  need(noLvlHtml.includes("No levels for this model.") && !noLvlHtml.includes("How hard it thinks"),
+    "model without levels must show 'No levels for this model.' and never 'How hard it thinks'")
+  need(noLvlHtml.includes("In use") && noLvlHtml.includes("Favourites"),
+    "opening list must show In use and Favourites")
 
   // Old typed value not in list shows as-is with "Typed by you".
   const typedHtml = renderToStaticMarkup(createElement(ModelPick, {
@@ -436,6 +457,21 @@ async function waitFor(cdp: CDP, expr: string, what: string, timeoutMs = 8_000) 
     await Bun.sleep(60)
   }
   throw new Error(`Timed out waiting for: ${what}`)
+}
+
+async function openMaker(cdp: CDP, maker: string, expectText?: string) {
+  const sel = `button.mp-rail-btn[data-rail="maker-${maker}"]`
+  const ok = await cdp.eval<boolean>(`(() => {
+    const b = document.querySelector(${JSON.stringify(sel)});
+    if (!b) return false;
+    b.click();
+    return true;
+  })()`)
+  need(ok, `Maker rail button not found: ${sel}`)
+  if (expectText) {
+    await waitFor(cdp, `[...document.querySelectorAll(".mp-row")].some(r => (r.textContent || "").includes(${JSON.stringify(expectText)}))`,
+      `maker ${maker} list shows ${expectText}`)
+  }
 }
 
 async function startIchor(opts: { seedCatalog: boolean }) {
@@ -628,7 +664,7 @@ async function startIchor(opts: { seedCatalog: boolean }) {
   })
 
   let healthy = false
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 600; i++) {
     try {
       const r = await fetch(`${baseUrl}/health`)
       if (r.ok) { healthy = true; break }
@@ -779,37 +815,45 @@ async function runBrowserChecks(writeShots: boolean) {
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "low window popover closed on Escape")
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false })
 
-    // Open God picker, verify popover stays inside viewport, search by typing, history, star, limited, unavailable.
+    // Open God picker, verify popover stays inside viewport, opening groups + rail, Details, maker rail, star, search & levels.
     await cdp.eval(`document.querySelector('[aria-label^="Model of the God"]').click()`)
     await waitFor(cdp, `document.querySelector(".mp-popover")`, "God popover open")
     const boundsOk = await cdp.eval<boolean>(`(() => { const r = document.querySelector(".mp-popover").getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight })()`)
     need(boundsOk, "Desktop popover must stay inside window")
 
-    // Check unavailable row cannot be clicked, limited model shows warning, server notes show.
-    const checksInPopover = await cdp.eval<{ unavail: boolean; sonnetLim: boolean; epsDown: boolean; gammaMore: boolean }>(`(() => {
+    // On opening: only In use and Favourites appear, rail is present, server notes show, rows stay clean of servers & history line.
+    const openingChecks = await cdp.eval<{ hasRail: boolean; hasInUse: boolean; hasFavs: boolean; hasMakerRows: boolean; rowHasServers: boolean; rowHasHistLine: boolean; epsDown: boolean; gammaMore: boolean }>(`(() => {
       const panel = document.querySelector(".mp-popover");
       const text = panel.textContent || "";
-      const unavailRow = [...panel.querySelectorAll(".mp-row")].find(r => r.textContent.includes("Unsigned Model"));
-      const sonnetRow = [...panel.querySelectorAll(".mp-row")].find(r => r.textContent.includes("Claude Sonnet 5.6"));
+      const rowText = [...panel.querySelectorAll(".mp-row")].map(r => r.textContent || "").join(" ");
       return {
-        unavail: Boolean(unavailRow && unavailRow.getAttribute("aria-disabled") === "true" && unavailRow.textContent.includes("Not signed in")),
-        sonnetLim: Boolean(sonnetRow && sonnetRow.textContent.includes("At its limit until")),
+        hasRail: Boolean(panel.querySelector(".mp-rail")),
+        hasInUse: text.includes("In use"),
+        hasFavs: text.includes("Favourites"),
+        hasMakerRows: rowText.includes("Unsigned Model") || rowText.includes("Claude Sonnet 5.6"),
+        rowHasServers: rowText.includes("on delta and gamma") || rowText.includes("on gamma and delta"),
+        rowHasHistLine: rowText.includes("In this workspace 9 of 11"),
         epsDown: text.includes("Server epsilon did not answer"),
         gammaMore: text.includes("gamma left out 4 more models"),
       };
     })()`)
-    need(checksInPopover.unavail, "Unavailable model must be aria-disabled with reason")
-    need(checksInPopover.sonnetLim, "Claude Sonnet 5.6 must show live limit from settings.limits (matched without level)")
-    need(checksInPopover.epsDown, "Down server epsilon must be named plainly")
-    need(checksInPopover.gammaMore, "Left-out models on gamma must be named plainly")
+    need(openingChecks.hasRail, "Opening picker must show maker rail .mp-rail")
+    need(openingChecks.hasInUse && openingChecks.hasFavs && !openingChecks.hasMakerRows,
+      `Opening list must show only In use and Favourites, saw ${JSON.stringify(openingChecks)}`)
+    need(!openingChecks.rowHasServers && !openingChecks.rowHasHistLine,
+      "Rows must not show servers or history line")
+    need(openingChecks.epsDown, "Down server epsilon must be named plainly")
+    need(openingChecks.gammaMore, "Left-out models on gamma must be named plainly")
 
-    // Click History on Gemini Neon -> shows numbers; History on Claude Opus 5.6 -> "Not enough tasks yet".
-    await cdp.eval(`document.querySelector('[aria-label="History for Gemini Neon"]').click()`)
-    await waitFor(cdp, `document.querySelector(".mp-hist-box")?.textContent?.includes("9 of 11")`, "Neon history box open")
-    const neonHist = await cdp.eval<string>(`document.querySelector(".mp-hist-box")?.textContent || ""`)
-    need(neonHist.includes("11") && neonHist.includes("9 of 11") && neonHist.includes("4 minutes"), `Neon history wrong: ${neonHist}`)
+    // Click Details on Gemini Neon -> shows history line, numbers, and servers; Details on Claude Opus 5.6 -> "Not enough tasks yet." and servers.
+    await cdp.eval(`document.querySelector('[aria-label="Details for Gemini Neon"]').click()`)
+    await waitFor(cdp, `document.querySelector(".mp-hist-box")?.textContent?.includes("9 of 11")`, "Neon details box open")
+    const neonDetails = await cdp.eval<string>(`document.querySelector(".mp-hist-box")?.textContent || ""`)
+    need(neonDetails.includes("In this workspace 9 of 11 tasks passed at the first try"), `Neon details missing history line: ${neonDetails}`)
+    need(neonDetails.includes("11") && neonDetails.includes("9 of 11") && neonDetails.includes("4 minutes"), `Neon details numbers wrong: ${neonDetails}`)
+    need(neonDetails.includes("on delta and gamma"), `Neon details missing servers: ${neonDetails}`)
 
-    // Screenshot 1: Desktop dark with Ready Set preview + open popover + History expanded!
+    // Screenshot 1: Desktop dark with Ready Set preview + open popover + Details expanded!
     if (writeShots) {
       await cdp.eval(`document.querySelector(".mp-popover .mp-close").click()`)
       await waitFor(cdp, `!document.querySelector(".mp-popover")`, "close before shot 1")
@@ -817,8 +861,8 @@ async function runBrowserChecks(writeShots: boolean) {
       await waitFor(cdp, `document.querySelector(".ms-preview")`, "Best preview open")
       await cdp.eval(`document.querySelector('[aria-label^="Model of the God"]').click()`)
       await waitFor(cdp, `document.querySelector(".mp-popover")`, "God popover open for shot 1")
-      await cdp.eval(`document.querySelector('[aria-label="History for Gemini Neon"]').click()`)
-      await waitFor(cdp, `document.querySelector(".mp-hist-box")`, "History open for shot 1")
+      await cdp.eval(`document.querySelector('[aria-label="Details for Gemini Neon"]').click()`)
+      await waitFor(cdp, `document.querySelector(".mp-hist-box")`, "Details open for shot 1")
       await Bun.sleep(120)
       await cdp.shot(join(shotsDir, "models-desktop-dark.png"))
       // Close preview after shot.
@@ -830,29 +874,76 @@ async function runBrowserChecks(writeShots: boolean) {
       await waitFor(cdp, `document.querySelector(".mp-popover")`, "reopen God popover")
     }
 
-    await cdp.eval(`document.querySelector('[aria-label="History for Claude Opus 5.6"]').click()`)
-    await waitFor(cdp, `document.querySelector(".mp-hist-box")?.textContent?.includes("Not enough tasks yet")`, "Opus history not enough")
+    await cdp.eval(`document.querySelector('[aria-label="Details for Claude Opus 5.6"]').click()`)
+    await waitFor(cdp, `document.querySelector(".mp-hist-box")?.textContent?.includes("Not enough tasks yet.")`, "Opus details not enough")
+    const opusDetails = await cdp.eval<string>(`document.querySelector(".mp-hist-box")?.textContent || ""`)
+    need(opusDetails.includes("on delta and gamma"), `Opus details missing servers: ${opusDetails}`)
+
+    // Open maker-Acme via rail -> Unsigned Model stands under Unavailable, aria-disabled with reason.
+    await openMaker(cdp, "Acme", "Unsigned Model")
+    const acmeCheck = await cdp.eval<{ hasGroup: boolean; unavail: boolean }>(`(() => {
+      const panel = document.querySelector(".mp-popover");
+      const unavailRow = [...panel.querySelectorAll(".mp-row")].find(r => (r.textContent || "").includes("Unsigned Model"));
+      return {
+        hasGroup: (panel.textContent || "").includes("Unavailable"),
+        unavail: Boolean(unavailRow && unavailRow.getAttribute("aria-disabled") === "true" && (unavailRow.textContent || "").includes("Not signed in")),
+      };
+    })()`)
+    need(acmeCheck.hasGroup && acmeCheck.unavail, "Unavailable model must stand under Unavailable in maker-Acme as aria-disabled with reason")
+
+    // Open maker-Anthropic via rail -> limited Claude Sonnet 5.6 shows live limit; star Claude Fable 5.2!
+    await openMaker(cdp, "Anthropic", "Claude Sonnet 5.6")
+    const sonnetLim = await cdp.eval<boolean>(`(() => {
+      const row = [...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("Claude Sonnet 5.6"));
+      return Boolean(row && (row.textContent || "").includes("At its limit until"));
+    })()`)
+    need(sonnetLim, "Claude Sonnet 5.6 must show live limit from settings.limits (matched without level)")
 
     // Star Claude Fable 5.2 -> aria-pressed becomes true via WebSocket settings.stars!
     await cdp.eval(`document.querySelector('[aria-label="Add Claude Fable 5.2 to favourites"]').click()`)
     await waitFor(cdp, `document.querySelector('[aria-label="Remove Claude Fable 5.2 from favourites"]')?.getAttribute("aria-pressed") === "true"`, "Fable starred live")
 
-    // Keyboard search + select Gemini Neon + pick Very high (xhigh) via Enter & ArrowRight!
+    // Keyboard search (rail hides) + select Gemini Neon + pick Very high (xhigh) via Enter & ArrowDown/ArrowUp!
     await cdp.eval(`document.querySelector(".mp-search").focus()`)
     await cdp.type("neon")
-    await waitFor(cdp, `document.querySelectorAll('.mp-row:not([data-disabled])').length === 1`, "search filtered to Gemini Neon")
-    await cdp.key("Enter", "Enter") // selects Gemini Neon into thinking level bar and focuses current level (medium)
-    await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Gemini Neon") && document.activeElement?.classList.contains("mp-level-btn")`, "Neon level bar shown and focused")
-    // Current God level was medium; Neon has medium, so medium is pre-selected! Move right twice: medium -> high -> xhigh (Very high).
-    await cdp.key("ArrowRight", "ArrowRight")
-    await cdp.key("ArrowRight", "ArrowRight")
+    await waitFor(cdp, `!document.querySelector(".mp-rail") && document.querySelectorAll('.mp-row:not([aria-disabled="true"])').length === 1`,
+      "search hides rail and filters to Gemini Neon")
+    await cdp.key("Enter", "Enter") // takes Gemini Neon with medium at once, keeps picker open at .mp-levels and focuses selected level
+    await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Gemini Neon") && document.activeElement?.classList.contains("mp-level-btn")`,
+      "Neon level column shown and focused")
+    const levelRadio = await cdp.eval<{ role: string | null; checked: string | null; text: string }>(`(() => {
+      const el = document.activeElement;
+      return { role: el?.getAttribute("role") ?? null, checked: el?.getAttribute("aria-checked") ?? null, text: el?.textContent || "" };
+    })()`)
+    need(levelRadio.role === "radio" && levelRadio.checked === "true" && levelRadio.text.includes("Medium"),
+      `Focused level button must be role=radio aria-checked=true for Medium, saw ${JSON.stringify(levelRadio)}`)
+    await waitFor(cdp, `document.querySelector('[aria-label^="Model of the God"]')?.textContent?.includes("Gemini Neon, medium")`,
+      "God updated immediately to Gemini Neon, medium while picker stayed open")
+    // Current God level was medium; Neon has medium, so medium is pre-selected. Move down/up: medium -> high -> xhigh -> high -> xhigh (Very high).
+    await cdp.key("ArrowDown", "ArrowDown")
+    await cdp.key("ArrowDown", "ArrowDown")
+    await cdp.key("ArrowUp", "ArrowUp")
+    await cdp.key("ArrowDown", "ArrowDown")
+    await waitFor(cdp, `document.activeElement?.classList.contains("mp-level-btn") && document.activeElement?.textContent?.includes("Very high")`,
+      "ArrowDown/ArrowUp moved focus to Very high")
     await cdp.key("Enter", "Enter")
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "popover closed after level pick")
     await waitFor(cdp, `document.querySelector('[aria-label^="Model of the God"]')?.textContent?.includes("Gemini Neon, very high")`, "God updated to Gemini Neon, very high")
 
-    // Test "Another one" validation (rejects bad input, accepts valid provider/model:level).
+    // Model without levels closes at once on click; reopening shows "No levels for this model.", never "How hard it thinks".
     await cdp.eval(`document.querySelector('[aria-label^="Model of the Helpers"]').click()`)
     await waitFor(cdp, `document.querySelector(".mp-popover")`, "Helpers popover open")
+    await openMaker(cdp, "OpenCode", "Plain Helper")
+    await cdp.eval(`[...document.querySelectorAll(".mp-popover .mp-row")].find(r => (r.textContent || "").includes("Plain Helper")).click()`)
+    await waitFor(cdp, `!document.querySelector(".mp-popover")`, "level-less model closes picker at once")
+    await waitFor(cdp, `document.querySelector('[aria-label^="Model of the Helpers"]')?.textContent?.includes("Plain Helper")`, "Helpers updated to Plain Helper")
+
+    // Test "Another one" validation (rejects bad input, accepts valid provider/model:level).
+    await cdp.eval(`document.querySelector('[aria-label^="Model of the Helpers"]').click()`)
+    await waitFor(cdp, `document.querySelector(".mp-popover")`, "Helpers popover reopened")
+    const noLevelsText = await cdp.eval<string>(`document.querySelector(".mp-popover")?.textContent || ""`)
+    need(noLevelsText.includes("No levels for this model.") && !noLevelsText.includes("How hard it thinks"),
+      `Level-less model column must say 'No levels for this model.' and never 'How hard it thinks', saw: ${noLevelsText.slice(0, 300)}`)
     await cdp.eval(`document.querySelector(".mp-another-toggle").click()`)
     await waitFor(cdp, `document.querySelector(".mp-manual-input")`, "manual input shown")
     await cdp.eval(`(() => { const el = document.querySelector(".mp-manual-input"); el.focus(); })()`)
@@ -882,10 +973,14 @@ async function runBrowserChecks(writeShots: boolean) {
     // Move second chip earlier -> Haiku becomes first chip!
     await cdp.eval(`document.querySelectorAll(".ms-tier")[2].querySelector('[aria-label="Move Claude Haiku 5.5, low earlier"]').click()`)
     await waitFor(cdp, `document.querySelectorAll(".ms-tier")[2].querySelector(".ms-chip")?.textContent?.includes("Claude Haiku 5.5")`, "Allowed chip reordered")
-    // Try adding duplicate (Claude Opus 5.6, medium is already main/allowed) -> must not duplicate!
+    // Try adding duplicate (Claude Opus 5.6, medium is already main/allowed) -> click only marks it; level finishes, must not duplicate!
     await cdp.eval(`document.querySelectorAll(".ms-tier")[2].querySelector('[aria-label^="Allow another model for Party"]').click()`)
     await waitFor(cdp, `document.querySelector(".mp-popover")`, "Allow another popover open")
-    await cdp.eval(`[...document.querySelectorAll(".mp-row")].find(r => r.textContent.includes("Claude Opus 5.6")).click()`)
+    await cdp.eval(`[...document.querySelectorAll(".mp-row")].find(r => (r.textContent || "").includes("Claude Opus 5.6")).click()`)
+    await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Claude Opus 5.6") && document.querySelector(".mp-use-btn")`,
+      "Allow another marks Opus and shows levels + Use button without closing")
+    const markedOnly = await cdp.eval<boolean>(`Boolean(document.querySelector(".mp-popover")) && !document.querySelectorAll(".ms-tier")[2].textContent.includes("Already allowed")`)
+    need(markedOnly, "Clicking a model in Allow another must only mark it until a level or Use is clicked")
     await cdp.eval(`[...document.querySelectorAll(".mp-level-btn")].find(b => b.textContent.includes("Medium")).click()`)
     await waitFor(cdp, `!document.querySelector(".mp-popover")`, "Allow another closed")
     await waitFor(cdp, `document.querySelectorAll(".ms-tier")[2].textContent.includes("Already allowed")`, "Duplicate allowed model prevented")
@@ -1012,7 +1107,8 @@ async function runBrowserChecks(writeShots: boolean) {
     const beforeReadAt = await cdp.eval<string>(`document.querySelector(".mp-read-at")?.textContent || ""`)
     await cdp.eval(`document.querySelector(".mp-refresh").click()`)
     await waitFor(cdp, `document.querySelector(".mp-error")?.textContent?.includes("Could not read the model list again.")`, "Refresh error shown on 502")
-    await waitFor(cdp, `!document.querySelector(".mp-error") && document.querySelector(".mp-sheet")?.textContent?.includes("Gemini Fresh")`, "Page recovers and loads newer list after failed refresh", 6_000)
+    await waitFor(cdp, `!document.querySelector(".mp-error")`, "Page recovers after failed refresh", 6_000)
+    await openMaker(cdp, "Google", "Gemini Fresh")
     const afterReadAt = await cdp.eval<string>(`document.querySelector(".mp-read-at")?.textContent || ""`)
     need(afterReadAt !== beforeReadAt && afterReadAt.startsWith("Last read "), `Expected Last read timestamp to update after recovery, before="${beforeReadAt}" after="${afterReadAt}"`)
     await cdp.eval(`window.__restoreRefreshTest?.()`)

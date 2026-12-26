@@ -1,14 +1,18 @@
 /** Shared model catalog hook and reusable searchable model selector (popover on desktop, bottom sheet on phone). */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { MODEL_SPEC_RE, type Model, type ModelList, type ModelServer, type ServerCatalog } from "../model-list.ts"
 import { historyLine, MIN_TASKS, modelHistory, type ModelStats } from "../model-history.ts"
-import { familyOf, goodFor, isThere, label, levelWords, splitModel } from "../model-words.ts"
+import { familyOf, goodFor, isThere, label, splitModel } from "../model-words.ts"
 import type { Settings, Tier } from "../types.ts"
 import { holds, order, useAllTasks, useLive } from "./live.ts"
+import { LevelColumn } from "./model-levels.tsx"
+import { findModels, HOME, listFor, markOf, railOf, startRail } from "./model-rail.ts"
 import "./models.css"
 import { TeachLink } from "./teach/link.tsx"
 import { clock, Icon, short } from "./ui.tsx"
+
+const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 const STALE_MS = 10 * 60_000
 const CHECK_MS = 60_000
@@ -443,6 +447,7 @@ export type ModelPickProps = {
   notes?: readonly string[]
   hideTriggerLimit?: boolean
   disabled?: boolean
+  once?: boolean
   className?: string
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
@@ -453,7 +458,7 @@ export type ModelPickProps = {
 
 let sheetCounter = 0
 
-type DesktopPos = { top?: number; bottom?: number; left: number; width: number; maxHeight: number }
+type DesktopPos = { top?: number; bottom?: number; left: number; width: number; height: number; maxHeight: number }
 
 function isPhoneViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth <= PHONE_MAX
@@ -464,22 +469,39 @@ function computeDesktopPos(btn: HTMLElement | null): DesktopPos | undefined {
   const rect = btn.getBoundingClientRect()
   const vw = window.innerWidth
   const vh = window.innerHeight
-  const width = Math.min(460, vw - 16)
+  const width = Math.min(560, vw - 16)
   const left = Math.max(8, Math.min(rect.left, vw - width - 8))
   const below = vh - rect.bottom - 14
   const above = rect.top - 14
   if (below >= 340) {
     const top = Math.max(8, Math.round(rect.bottom + 6))
     const avail = Math.max(0, vh - top - 8)
-    return { top, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, avail) }
+    const height = Math.min(440, avail)
+    return { top, left: Math.round(left), width: Math.round(width), height, maxHeight: height }
   }
   if (above >= 340) {
     const bottom = Math.max(8, Math.round(vh - rect.top + 6))
     const avail = Math.max(0, vh - bottom - 8)
-    return { bottom, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, avail) }
+    const height = Math.min(440, avail)
+    return { bottom, left: Math.round(left), width: Math.round(width), height, maxHeight: height }
   }
   // A low window: neither side has room, so the panel lies over the button and uses the window.
-  return { top: 8, left: Math.round(left), width: Math.round(width), maxHeight: Math.min(560, Math.max(0, vh - 16)) }
+  const height = Math.min(440, Math.max(0, vh - 16))
+  return { top: 8, left: Math.round(left), width: Math.round(width), height, maxHeight: height }
+}
+
+function activeIndexFor(
+  models: CatalogModel[],
+  railId: string,
+  inUse: string[],
+  firstTitle: string | undefined,
+  key: string,
+): number {
+  if (!key) return 0
+  const gs = listFor(models, railId, inUse, firstTitle)
+  const sel = gs.filter(g => !g.unavailable).flatMap(g => g.items.filter(isThere))
+  const idx = sel.findIndex(m => m.key === key)
+  return idx >= 0 ? idx : 0
 }
 
 export function ModelPick({
@@ -497,6 +519,7 @@ export function ModelPick({
   notes,
   hideTriggerLimit,
   disabled,
+  once,
   className,
   catalog,
   history: historyOverride,
@@ -509,12 +532,24 @@ export function ModelPick({
   const allTasks = useAllTasks()
   const settings = live.settings.find(s => s.id === "main")
 
+  const valueParts = useMemo(() => splitModel(value), [value])
+  const inUseValues = useMemo(() => {
+    const out: string[] = []
+    if (value) out.push(value)
+    if (first) for (const v of first) if (v) out.push(v)
+    return out
+  }, [value, first])
+
   const [open, setOpen] = useState(!!defaultOpen)
   const [phone, setPhone] = useState(isPhoneViewport)
   const [query, setQuery] = useState("")
-  const [active, setActive] = useState(0)
-  const [draftKey, setDraftKey] = useState(() => splitModel(value).key)
-  const [draftLevel, setDraftLevel] = useState<string | undefined>(() => splitModel(value).level)
+  const [rail, setRail] = useState<string>(() => startRail(cat.models, inUseValues))
+  const [railFocus, setRailFocus] = useState<string>(() => startRail(cat.models, inUseValues))
+  const [active, setActive] = useState<number>(() =>
+    activeIndexFor(cat.models, startRail(cat.models, inUseValues), inUseValues, firstTitle, valueParts.key),
+  )
+  const [draftKey, setDraftKey] = useState(() => valueParts.key)
+  const [draftLevel, setDraftLevel] = useState<string | undefined>(() => valueParts.level)
   const [historyKey, setHistoryKey] = useState<string | undefined>()
   const [manualOpen, setManualOpen] = useState(() => cat.models.length === 0)
   const [manualText, setManualText] = useState(() => cat.models.length === 0 ? value : "")
@@ -526,14 +561,17 @@ export function ModelPick({
   const panelRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const manualRef = useRef<HTMLInputElement>(null)
-  const levelBtnRef = useRef<HTMLButtonElement>(null)
+  const railRef = useRef<HTMLDivElement>(null)
+  const railBarRef = useRef<HTMLSpanElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const sheetTokenRef = useRef<string | undefined>(undefined)
+  const lastSentRef = useRef(value)
+  const prevModelCountRef = useRef(cat.models.length)
 
   const panelId = useId()
   const listboxId = useId()
   const optBaseId = useId()
 
-  const valueParts = useMemo(() => splitModel(value), [value])
   const matchedModel = useMemo(
     () => valueParts.key ? cat.models.find(m => m.key === valueParts.key) : undefined,
     [cat.models, valueParts.key],
@@ -552,21 +590,34 @@ export function ModelPick({
     [historyOverride, open, live.quest, allTasks, project],
   )
 
-  const inUseValues = useMemo(() => {
-    const out: string[] = []
-    if (value) out.push(value)
-    if (first) for (const v of first) if (v) out.push(v)
-    return out
-  }, [value, first])
+  const trimmedQuery = query.trim()
+  const searching = trimmedQuery.length > 0
 
-  const groups = useMemo(
-    () => groupModels(cat.models, query, inUseValues, firstTitle),
-    [cat.models, query, inUseValues, firstTitle],
+  const railEntries = useMemo(() => railOf(cat.models), [cat.models])
+  const showRail = cat.models.length > 0 && !searching
+  const effectiveRail = railEntries.some(e => e.id === rail)
+    ? rail
+    : (railEntries[0]?.id ?? HOME)
+  const railTabStop = railEntries.some(e => e.id === railFocus)
+    ? railFocus
+    : effectiveRail
+
+  const groups = useMemo<ModelGroup[]>(() => {
+    if (searching) {
+      const found = findModels(cat.models, trimmedQuery)
+      return found.length ? [{ id: "search", title: "", items: found }] : []
+    }
+    return listFor(cat.models, effectiveRail, inUseValues, firstTitle)
+  }, [cat.models, searching, trimmedQuery, effectiveRail, inUseValues, firstTitle])
+
+  const visibleGroups = useMemo(
+    () => groups.filter(g => g.items.length > 0),
+    [groups],
   )
 
   const selectable = useMemo(
-    () => groups.filter(g => !g.unavailable).flatMap(g => g.items),
-    [groups],
+    () => visibleGroups.filter(g => !g.unavailable).flatMap(g => g.items.filter(isThere)),
+    [visibleGroups],
   )
 
   const draftModel = useMemo(
@@ -602,21 +653,35 @@ export function ModelPick({
     setHistoryKey(undefined)
     setManualErr("")
     const parts = splitModel(value)
+    const nextRail = startRail(cat.models, inUseValues)
+    setRail(nextRail)
+    setRailFocus(nextRail)
     setDraftKey(parts.key)
     setDraftLevel(parts.level)
+    lastSentRef.current = value
     const noCatalog = cat.models.length === 0
     const custom = !!value && cat.models.length > 0 && !cat.models.some(m => m.key === parts.key)
     setManualOpen(noCatalog || custom)
     setManualText(custom || noCatalog ? value : "")
-    setActive(0)
+    setActive(activeIndexFor(cat.models, nextRail, inUseValues, firstTitle, parts.key))
     setOpen(true)
   }
 
   // Keep draft aligned if catalog finishes loading while open.
   useEffect(() => {
+    const prev = prevModelCountRef.current
+    prevModelCountRef.current = cat.models.length
     if (!open) return
-    if (cat.models.length === 0 && !cat.loading) setManualOpen(true)
-  }, [open, cat.models.length, cat.loading])
+    if (cat.models.length === 0 && !cat.loading) {
+      setManualOpen(true)
+    } else if (prev === 0 && cat.models.length > 0) {
+      const nextRail = startRail(cat.models, inUseValues)
+      setRail(nextRail)
+      setRailFocus(nextRail)
+      setActive(activeIndexFor(cat.models, nextRail, inUseValues, firstTitle, draftKey))
+      if (!isCustomTyped && !manualText.trim()) setManualOpen(false)
+    }
+  }, [open, cat.models, cat.loading, inUseValues, firstTitle, draftKey, isCustomTyped, manualText])
 
   // Do not reload for a new version while the selector is open.
   useEffect(() => {
@@ -704,25 +769,43 @@ export function ModelPick({
   }, [open, close])
 
   // Initial focus when opened.
+  const emptyCatalog = cat.models.length === 0
   useEffect(() => {
     if (!open || typeof window === "undefined") return
     const raf = requestAnimationFrame(() => {
+      if (panelRef.current?.contains(document.activeElement)) return
       if (phone) {
         panelRef.current?.focus()
-      } else if (cat.models.length === 0 && manualRef.current) {
+      } else if (emptyCatalog && manualRef.current) {
         manualRef.current.focus()
       } else {
         searchRef.current?.focus()
       }
     })
     return () => cancelAnimationFrame(raf)
-  }, [open, phone, cat.models.length])
+  }, [open, phone, emptyCatalog])
+
+  // Position the active indicator bar on the maker rail before paint.
+  useIsoLayoutEffect(() => {
+    if (!open || !showRail) return
+    const railEl = railRef.current
+    const barEl = railBarRef.current
+    if (!railEl || !barEl) return
+    const btn = railEl.querySelector<HTMLElement>('.mp-rail-btn[aria-pressed="true"]')
+    if (!btn) return
+    const cssTranslate = typeof getComputedStyle === "function" ? getComputedStyle(barEl).translate : ""
+    const hasCssTranslate = !!cssTranslate && cssTranslate !== "none"
+    const barOrigin = hasCssTranslate ? barEl.offsetTop : barEl.offsetTop + barEl.offsetHeight / 2
+    const y = Math.round(btn.offsetTop + btn.offsetHeight / 2 - barOrigin)
+    barEl.style.transform = `translateY(${y}px)`
+  }, [open, showRail, effectiveRail, phone, railEntries])
 
   // Escape & outside-click handling while open.
   useEffect(() => {
     if (!open || typeof window === "undefined") return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (e.isComposing) return
         e.preventDefault()
         e.stopPropagation()
         close(true)
@@ -749,35 +832,118 @@ export function ModelPick({
     document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" })
   }, [open, activeOptionId])
 
+  const sendIfChanged = (next: string) => {
+    if (next !== lastSentRef.current) {
+      lastSentRef.current = next
+      onPick(next)
+    }
+  }
+
   const commit = (next: string) => {
+    lastSentRef.current = next
     onPick(next)
     close(true)
   }
 
-  const pickModelRow = (m: CatalogModel, viaKeyboard = false) => {
+  const focusSelectedLevel = () => {
+    const panel = panelRef.current
+    if (!panel || !panel.isConnected) return
+    const target =
+      panel.querySelector<HTMLElement>('.mp-levels .mp-level-btn[aria-checked="true"]') ??
+      panel.querySelector<HTMLElement>('.mp-levels .mp-level-btn[tabindex="0"]') ??
+      panel.querySelector<HTMLElement>('.mp-levels .mp-level-btn:not(:disabled)') ??
+      panel.querySelector<HTMLElement>('.mp-levels button:not(:disabled)')
+    target?.focus()
+  }
+
+  const focusPressedRail = () => {
+    const btn = railRef.current?.querySelector<HTMLButtonElement>('.mp-rail-btn[aria-pressed="true"]')
+    if (btn) {
+      const id = btn.dataset.rail
+      if (id) setRailFocus(id)
+      btn.focus()
+    }
+  }
+
+  const selectRail = (id: string) => {
+    setRail(id)
+    setRailFocus(id)
+    setActive(0)
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+    if (!phone) searchRef.current?.focus()
+  }
+
+  const pickModelRow = (m: CatalogModel, forceFocusLevels = false) => {
     if (!isThere(m)) return
-    const isLimited = !!limitNotice(m.limit, now)
+    if (phone) searchRef.current?.blur()
     const nextLvl = nextLevelFor(m, draftLevel ?? valueParts.level)
-    if (!m.levels.length && !isLimited) {
-      commit(m.key)
+    const nextVal = m.levels.length && nextLvl ? `${m.key}:${nextLvl}` : m.key
+
+    if (once) {
+      const isLimited = !!limitNotice(m.limit, now)
+      if (!m.levels.length && !isLimited) {
+        commit(m.key)
+        return
+      }
+      setDraftKey(m.key)
+      setDraftLevel(nextLvl)
+      if (!phone || forceFocusLevels) {
+        requestAnimationFrame(focusSelectedLevel)
+      }
       return
     }
-    if (draftKey === m.key && !viaKeyboard && !m.levels.length) {
-      commit(m.key)
+
+    sendIfChanged(nextVal)
+    if (!m.levels.length) {
+      close(true)
       return
     }
     setDraftKey(m.key)
     setDraftLevel(nextLvl)
-    if (viaKeyboard) {
-      requestAnimationFrame(() => levelBtnRef.current?.focus())
+    if (!phone || forceFocusLevels) {
+      requestAnimationFrame(focusSelectedLevel)
     }
   }
 
-  const pickLevelBtn = (lv: string) => {
+  const pickLevel = (lv: string) => {
     if (!draftModel) return
     setDraftLevel(lv)
-    commit(`${draftModel.key}:${lv}`)
+    const nextVal = `${draftModel.key}:${lv}`
+    if (once) {
+      commit(nextVal)
+    } else {
+      sendIfChanged(nextVal)
+      close(true)
+    }
   }
+
+  const altPickRef = useRef<(idx: number) => boolean>(() => false)
+  altPickRef.current = (idx: number) => {
+    const chosen = selectable[idx]
+    if (!chosen) return false
+    setActive(idx)
+    pickModelRow(chosen)
+    return true
+  }
+
+  // Capture Alt+1..9 while open so app-level workspace shortcuts do not intercept them.
+  useIsoLayoutEffect(() => {
+    if (!open || typeof window === "undefined") return
+    const onAltDigit = (e: KeyboardEvent) => {
+      if (e.isComposing || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      const m = /^Digit([1-9])$/.exec(e.code)
+      if (!m) return
+      const panel = panelRef.current
+      if (!panel) return
+      const otherPanel = e.target instanceof Element ? e.target.closest(".mp-panel") : null
+      if (otherPanel && otherPanel !== panel) return
+      e.preventDefault()
+      e.stopPropagation()
+      altPickRef.current(Number(m[1]) - 1)
+    }
+    window.addEventListener("keydown", onAltDigit, true)
+    return () => window.removeEventListener("keydown", onAltDigit, true)
+  }, [open])
 
   const submitManual = () => {
     const trimmed = manualText.trim()
@@ -790,15 +956,50 @@ export function ModelPick({
     commit(trimmed)
   }
 
+  const onRailKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const btns = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(".mp-rail-btn")]
+      if (!btns.length) return
+      const idx = btns.indexOf(document.activeElement as HTMLButtonElement)
+      e.preventDefault()
+      const nextIdx = idx < 0
+        ? 0
+        : (idx + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length
+      const nextBtn = btns[nextIdx]
+      if (nextBtn) {
+        const nextId = nextBtn.dataset.rail
+        if (nextId) setRailFocus(nextId)
+        nextBtn.focus()
+      }
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault()
+      searchRef.current?.focus()
+    }
+  }
+
+  const draftAvailable = !!draftModel && isThere(draftModel)
+  const draftLimitText = draftModel ? limitNotice(draftModel.limit, now) : undefined
+  const resolvedDraftLevel = draftModel ? nextLevelFor(draftModel, draftLevel) : undefined
+  const draftValue = draftModel
+    ? (resolvedDraftLevel ? `${draftModel.key}:${resolvedDraftLevel}` : draftModel.key)
+    : ""
+  const levelOnUse = once ? () => { if (draftValue) commit(draftValue) } : undefined
+  const levelUseLabel = once ? (draftLimitText ? "Use anyway" : "Use") : undefined
+  const showLevels = draftAvailable && (!phone || draftModel.levels.length > 0 || !!draftLimitText || !!levelOnUse)
+
   const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return
     if (e.key === "ArrowDown") {
       if (!selectable.length) return
       e.preventDefault()
-      setActive(i => (i + 1) % selectable.length)
+      const cur = safeActive >= 0 ? safeActive : 0
+      setActive((cur + 1) % selectable.length)
     } else if (e.key === "ArrowUp") {
       if (!selectable.length) return
       e.preventDefault()
-      setActive(i => (i - 1 + selectable.length) % selectable.length)
+      const cur = safeActive >= 0 ? safeActive : 0
+      setActive((cur - 1 + selectable.length) % selectable.length)
     } else if (e.key === "Home") {
       if (!selectable.length) return
       e.preventDefault()
@@ -810,13 +1011,43 @@ export function ModelPick({
     } else if (e.key === "Enter") {
       if (activeModel) {
         e.preventDefault()
-        pickModelRow(activeModel, true)
+        pickModelRow(activeModel)
+      }
+    } else if ((e.key === "ArrowLeft" && !query && showRail) || (e.key === "Tab" && e.shiftKey && showRail)) {
+      e.preventDefault()
+      focusPressedRail()
+    } else if (e.key === "ArrowRight") {
+      const input = e.currentTarget
+      const atEnd = input.selectionStart === input.value.length && input.selectionEnd === input.value.length
+      if (!atEnd) return
+      if (activeModel && activeModel.key !== draftKey) {
+        const hasInteractiveLevels = activeModel.levels.length > 0 || (!!once && !!limitNotice(activeModel.limit, now))
+        if (hasInteractiveLevels) {
+          e.preventDefault()
+          pickModelRow(activeModel, true)
+        }
+      } else if (showLevels) {
+        e.preventDefault()
+        focusSelectedLevel()
       }
     }
   }
 
   // Typing anywhere inside the panel (outside text inputs) jumps straight into search.
   const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing) return
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const m = /^Digit([1-9])$/.exec(e.code)
+      if (m) {
+        if (!e.defaultPrevented) {
+          e.preventDefault()
+          e.stopPropagation()
+          e.nativeEvent.stopPropagation()
+          altPickRef.current(Number(m[1]) - 1)
+        }
+        return
+      }
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return
     const target = e.target as HTMLElement | null
     if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") return
@@ -833,10 +1064,7 @@ export function ModelPick({
 
   const downServers = cat.servers.filter(s => !s.ok)
   const partialServers = cat.servers.filter(s => s.more > 0)
-  const draftLimitText = draftModel ? limitNotice(draftModel.limit, now) : undefined
-  const draftValue = draftModel
-    ? (draftModel.levels.length && draftLevel ? `${draftModel.key}:${draftLevel}` : draftModel.key)
-    : ""
+  const showMaker = searching || effectiveRail === HOME
 
   let optionIdx = 0
   const panelContent = <div
@@ -847,7 +1075,7 @@ export function ModelPick({
     aria-modal={phone ? "true" : undefined}
     aria-label={ariaLabel}
     tabIndex={-1}
-    style={!phone && pos ? { top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: pos.maxHeight } : undefined}
+    style={!phone && pos ? { top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, height: pos.height, maxHeight: pos.maxHeight } : undefined}
     onKeyDown={onPanelKeyDown}
   >
     {phone && <div className="mp-handle" aria-hidden="true"><span /></div>}
@@ -870,215 +1098,235 @@ export function ModelPick({
           spellCheck={false}
           placeholder="Search models…"
           value={query}
-          onChange={e => { setQuery(e.target.value); setActive(0) }}
+          onChange={e => { setQuery(e.target.value); setActive(0); if (bodyRef.current) bodyRef.current.scrollTop = 0 }}
           onKeyDown={onSearchKey}
         />
-        {query && <button type="button" className="icon-button mp-clear" aria-label="Clear search" onClick={() => { setQuery(""); setActive(0); searchRef.current?.focus() }}><Icon name="close" size={14} /></button>}
+        {query && <button type="button" className="icon-button mp-clear" aria-label="Clear search" onClick={() => { setQuery(""); setActive(0); if (bodyRef.current) bodyRef.current.scrollTop = 0; searchRef.current?.focus() }}><Icon name="close" size={14} /></button>}
       </div>
-      <button type="button" className="quiet mp-close" aria-label="Close model selector" onClick={() => close(true)}>Close</button>
+      <button type="button" className="icon-button mp-close" aria-label="Close model selector" onClick={() => close(true)}>
+        <Icon name="close" size={16} />
+      </button>
     </header>
 
-    <div className="mp-body">
-      {notes && notes.length > 0 && <div className="mp-place-notes">
-        {notes.map((n, i) => <p key={i} className="mp-note mp-place-note">{n}</p>)}
-      </div>}
-
-      {isCustomTyped && !query.trim() && <div className="mp-typed-current" data-custom="">
-        <div className="mp-typed-top">
-          <code className="mp-typed-value">{value}</code>
-          <span className="mp-tag">Typed by you</span>
-        </div>
-        {currentLimitText && <p className="mp-limit">{currentLimitText}</p>}
-      </div>}
-
-      {cat.loading && cat.models.length === 0 && <p className="mp-status" role="status">Reading models from the servers…</p>}
-      {cat.error && <p className="mp-note mp-error" role="alert">{cat.error}</p>}
-
-      {!cat.loading && cat.models.length === 0 && !cat.error && (
-        <p className="mp-status">No models read from the servers yet. You can type one below or read the list again.</p>
-      )}
-
-      {cat.models.length > 0 && groups.length === 0 && (
-        <p className="mp-status" role="status">No models match “{query.trim()}”.</p>
-      )}
-
-      {groups.length > 0 && <div id={listboxId} className="mp-list" role="listbox" aria-label={`Models for ${ariaLabel}`}>
-        {groups.map(g => {
-          const groupLabelId = `${optBaseId}-g-${g.id}`
-          return <div key={g.id} className="mp-group" role="group" aria-labelledby={groupLabelId} data-unavailable={g.unavailable || undefined}>
-            <div id={groupLabelId} className="mp-group-head" role="presentation">{g.title}</div>
-            {g.items.map(m => {
-              const can = !g.unavailable && isThere(m)
-              const idx = can ? optionIdx++ : -1
-              const optId = idx >= 0 ? `${optBaseId}-${idx}` : undefined
-              const isAct = can && idx === safeActive
-              const isDraft = m.key === draftKey
-              const isCurrent = m.key === valueParts.key
-              const gf = goodFor(m)
-              const st = stats[m.key]
-              const hl = historyLine(st)
-              const srvText = can ? formatServers(m.servers) : unavailableWhy(m.servers)
-              const lim = can ? limitNotice(m.limit, now) : undefined
-              const histOpen = historyKey === m.key
-
-              return <div key={m.key} className="mp-item">
-                <div
-                  id={optId}
-                  className="mp-row"
-                  role="option"
-                  aria-selected={isDraft || isCurrent}
-                  aria-disabled={!can || undefined}
-                  data-active={isAct || undefined}
-                  data-selected={isDraft || undefined}
-                  data-current={isCurrent || undefined}
-                  data-disabled={!can || undefined}
-                  data-limited={lim ? "1" : undefined}
-                  onMouseMove={() => { if (can && idx >= 0 && active !== idx) setActive(idx) }}
-                  onClick={() => { if (can) pickModelRow(m, false) }}
-                >
-                  <div className="mp-row-main">
-                    <div className="mp-row-head">
-                      <b className="mp-name">{m.name}</b>
-                      <span className="mp-maker">{m.maker}</span>
-                    </div>
-                    {gf && <p className="mp-good">{gf}</p>}
-                    {hl && <p className="mp-hist-line">{hl}</p>}
-                    <div className="mp-meta">
-                      {srvText && <span className={can ? "mp-srv" : "mp-why"}>{srvText}</span>}
-                      {lim && <span className="mp-limit">{lim}</span>}
-                    </div>
-                  </div>
-                  <div className="mp-row-actions" onClick={e => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="quiet mp-hist-btn"
-                      aria-expanded={histOpen}
-                      aria-label={`History for ${m.name}`}
-                      onClick={e => { e.stopPropagation(); setHistoryKey(k => k === m.key ? undefined : m.key) }}
-                    >
-                      History
-                    </button>
-                    {can && cat.refresh && <button
-                      type="button"
-                      className="icon-button mp-star"
-                      aria-pressed={m.star}
-                      aria-label={m.star ? `Remove ${m.name} from favourites` : `Add ${m.name} to favourites`}
-                      onClick={e => { e.stopPropagation(); order("model.star", { model: m.key, on: !m.star }) }}
-                    >
-                      <Icon name="live" size={16} className="mp-star-icon" />
-                    </button>}
-                  </div>
-                </div>
-                {histOpen && <div className="mp-hist-box" role="region" aria-label={`Workspace history for ${m.name}`}>
-                  {st && st.enough ? <dl className="mp-hist-grid">
-                    <div><dt>Tasks</dt><dd>{st.tasks}</dd></div>
-                    <div><dt>Passed at the first try</dt><dd>{st.firstTry} of {st.tasks}</dd></div>
-                    <div><dt>Typical time</dt><dd>{formatDuration(st.medianMinutes)}</dd></div>
-                  </dl> : <p className="dim">Not enough tasks yet.{st && st.tasks > 0 ? ` (${st.tasks} of ${MIN_TASKS} finished tasks so far.)` : ""}</p>}
-                </div>}
-              </div>
-            })}
-          </div>
-        })}
-      </div>}
-
-      <div className="mp-another">
-        <button
-          type="button"
-          className="quiet mp-another-toggle"
-          aria-expanded={manualOpen}
-          onClick={() => {
-            setManualOpen(o => {
-              const next = !o
-              if (next) requestAnimationFrame(() => manualRef.current?.focus())
-              return next
-            })
-          }}
-        >
-          Another one
-        </button>
-        {manualOpen && <div className="mp-manual">
-          <div className="joined">
-            <input
-              ref={manualRef}
-              type="text"
-              className="mp-manual-input"
-              maxLength={120}
-              spellCheck={false}
-              autoCapitalize="none"
-              autoComplete="off"
-              placeholder="provider/model:level"
-              aria-label="Type a model as provider/model:level"
-              value={manualText}
-              onChange={e => { setManualText(e.target.value); if (manualErr) setManualErr("") }}
-              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
-            />
-            <button type="button" onClick={submitManual} disabled={!manualText.trim()}>Use</button>
-          </div>
-          {manualErr && <p className="why" role="alert">{manualErr}</p>}
-        </div>}
-      </div>
-
-      {allowNone && value && <div className="mp-none">
-        <button type="button" className="quiet" onClick={() => commit("")}>{clearLabel ?? "Clear choice"}</button>
-      </div>}
-
-      {(downServers.length > 0 || partialServers.length > 0) && <div className="mp-server-notes">
-        {downServers.map(s => <p key={`down-${s.id}`} className="mp-note">
-          Server {s.id} did not answer{s.why && !/did not answer/i.test(s.why) ? ` (${s.why.toLowerCase()})` : ""}.
-        </p>)}
-        {partialServers.map(s => <p key={`more-${s.id}`} className="mp-note dim">
-          {s.id} left out {s.more} more {s.more === 1 ? "model" : "models"} — use “Another one” to type one.
-        </p>)}
-      </div>}
-    </div>
-
-    {draftModel && isThere(draftModel) && (draftModel.levels.length > 0 || draftLimitText) && <div className="mp-levels" data-tier={tier}>
-      <div className="mp-levels-head">
-        <div>
-          <b>{draftModel.name}</b>
-          {draftModel.levels.length > 0 && <small>How hard it thinks</small>}
-        </div>
-        {draftModel.levels.length > 0 && draftValue && draftValue !== value && (
-          <button type="button" className="go mp-use-btn" onClick={() => commit(draftValue)}>Use</button>
-        )}
-      </div>
-      {draftLimitText && <p className="mp-limit">{draftLimitText}. You can still choose it.</p>}
-      {draftModel.levels.length > 0 && <div
-        className="mp-level-btns"
-        role="group"
-        aria-label={`Thinking level for ${draftModel.name}`}
-        onKeyDown={e => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
-          const btns = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]
-          const idx = btns.indexOf(document.activeElement as HTMLButtonElement)
-          if (idx < 0 || !btns.length) return
-          e.preventDefault()
-          const next = btns[(idx + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length]
-          next?.focus()
-        }}
+    <div
+      className="mp-cols"
+      data-rail={showRail ? "1" : undefined}
+      data-levels={showLevels ? "1" : undefined}
+    >
+      {showRail && <div
+        ref={railRef}
+        className="mp-rail"
+        role="toolbar"
+        aria-label="Makers"
+        aria-orientation="vertical"
+        onKeyDown={onRailKeyDown}
       >
-        {draftModel.levels.map(lv => {
-          const isDef = draftModel.level === lv
-          const isSel = (draftLevel ?? draftModel.level) === lv
+        <span ref={railBarRef} className="mp-rail-bar" aria-hidden="true" />
+        {railEntries.map(entry => {
+          const pressed = effectiveRail === entry.id
           return <button
-            key={lv}
-            ref={isSel ? levelBtnRef : undefined}
+            key={entry.id}
             type="button"
-            className="mp-level-btn"
-            aria-pressed={isSel}
-            data-default={isDef || undefined}
-            onClick={() => pickLevelBtn(lv)}
+            className="mp-rail-btn"
+            data-rail={entry.id}
+            aria-pressed={pressed}
+            aria-label={entry.title}
+            title={entry.title}
+            data-off={entry.off || undefined}
+            tabIndex={entry.id === railTabStop ? 0 : -1}
+            onClick={() => selectRail(entry.id)}
           >
-            <span>{levelWords(lv)}</span>
-            {isDef && <small>default</small>}
+            {entry.id === HOME
+              ? <Icon name="live" size={16} />
+              : <span className="mp-mark">{entry.mark}</span>}
           </button>
         })}
       </div>}
-      {draftLimitText && !draftModel.levels.length && <div className="orders">
-        <button ref={levelBtnRef} type="button" className="go" onClick={() => commit(draftValue)}>Use anyway</button>
-      </div>}
-    </div>}
+
+      <div ref={bodyRef} className="mp-body">
+        {notes && notes.length > 0 && <div className="mp-place-notes">
+          {notes.map((n, i) => <p key={i} className="mp-note mp-place-note">{n}</p>)}
+        </div>}
+
+        {isCustomTyped && !searching && <div className="mp-typed-current" data-custom="">
+          <div className="mp-typed-top">
+            <code className="mp-typed-value">{value}</code>
+            <span className="mp-tag">Typed by you</span>
+          </div>
+          {currentLimitText && <p className="mp-limit">{currentLimitText}</p>}
+        </div>}
+
+        {cat.loading && cat.models.length === 0 && <p className="mp-status" role="status">Reading models from the servers…</p>}
+        {cat.error && <p className="mp-note mp-error" role="alert">{cat.error}</p>}
+
+        {!cat.loading && cat.models.length === 0 && !cat.error && (
+          <p className="mp-status">No models read from the servers yet. You can type one below or read the list again.</p>
+        )}
+
+        {cat.models.length > 0 && visibleGroups.length === 0 && (
+          searching
+            ? <p className="mp-status" role="status">No models match “{trimmedQuery}”.</p>
+            : effectiveRail === HOME
+              ? <p className="mp-status">No favourites yet. Tap the star beside a model.</p>
+              : <p className="mp-status">No models in this group.</p>
+        )}
+
+        {visibleGroups.length > 0 && <div id={listboxId} className="mp-list" role="listbox" aria-label={`Models for ${ariaLabel}`}>
+          {visibleGroups.map(g => {
+            const groupLabelId = g.title ? `${optBaseId}-g-${g.id}` : undefined
+            return <div
+              key={g.id}
+              className="mp-group"
+              role="group"
+              aria-labelledby={groupLabelId}
+              data-unavailable={g.unavailable || undefined}
+            >
+              {g.title && <div id={groupLabelId} className="mp-group-head" role="presentation">{g.title}</div>}
+              {g.items.map(m => {
+                const can = !g.unavailable && isThere(m)
+                const idx = can ? optionIdx++ : -1
+                const optId = idx >= 0 ? `${optBaseId}-${idx}` : undefined
+                const isAct = can && idx === safeActive
+                const isDraft = m.key === draftKey
+                const isCurrent = m.key === valueParts.key
+                const gf = goodFor(m)
+                const st = stats[m.key]
+                const hl = historyLine(st)
+                const srvText = can ? formatServers(m.servers) : ""
+                const whyText = can ? "" : unavailableWhy(m.servers)
+                const lim = can ? limitNotice(m.limit, now) : undefined
+                const histOpen = historyKey === m.key
+
+                return <div key={m.key} className="mp-item">
+                  <div
+                    id={optId}
+                    className="mp-row"
+                    role="option"
+                    aria-selected={isDraft}
+                    aria-disabled={!can || undefined}
+                    data-active={isAct || undefined}
+                    data-selected={isDraft || undefined}
+                    data-current={isCurrent || undefined}
+                    data-disabled={!can || undefined}
+                    data-limited={lim ? "1" : undefined}
+                    onMouseMove={() => { if (can && idx >= 0 && active !== idx) setActive(idx) }}
+                    onClick={() => {
+                      if (!can) return
+                      if (idx >= 0) setActive(idx)
+                      pickModelRow(m)
+                    }}
+                  >
+                    {showMaker && <span className="mp-mark" aria-hidden="true">{markOf(m.maker)}</span>}
+                    <div className="mp-row-main">
+                      <div className="mp-row-head">
+                        <b className="mp-name">{m.name}</b>
+                        {isDraft && <span className="mp-check" aria-hidden="true" />}
+                        {showMaker && <span className="mp-maker">{m.maker}</span>}
+                      </div>
+                      {gf && <p className="mp-good">{gf}</p>}
+                      {can
+                        ? (lim && <span className="mp-limit">{lim}</span>)
+                        : (whyText && <span className="mp-why">{whyText}</span>)}
+                    </div>
+                    <div className="mp-row-actions" onClick={e => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="quiet mp-hist-btn"
+                        aria-expanded={histOpen}
+                        aria-label={`Details for ${m.name}`}
+                        onClick={e => { e.stopPropagation(); setHistoryKey(k => k === m.key ? undefined : m.key) }}
+                      >
+                        Details
+                      </button>
+                      {can && cat.refresh && <button
+                        type="button"
+                        className="icon-button mp-star"
+                        aria-pressed={m.star}
+                        aria-label={m.star ? `Remove ${m.name} from favourites` : `Add ${m.name} to favourites`}
+                        onClick={e => { e.stopPropagation(); order("model.star", { model: m.key, on: !m.star }) }}
+                      >
+                        <Icon name="live" size={16} className="mp-star-icon" />
+                      </button>}
+                      {can && idx >= 0 && idx < 9 && <kbd className="mp-kbd" aria-hidden="true">{idx + 1}</kbd>}
+                    </div>
+                  </div>
+                  {histOpen && <div className="mp-hist-box" role="region" aria-label={`Details for ${m.name}`}>
+                    {hl && <p className="mp-hist-line">{hl}</p>}
+                    {st && st.enough ? <dl className="mp-hist-grid">
+                      <div><dt>Tasks</dt><dd>{st.tasks}</dd></div>
+                      <div><dt>Passed at the first try</dt><dd>{st.firstTry} of {st.tasks}</dd></div>
+                      <div><dt>Typical time</dt><dd>{formatDuration(st.medianMinutes)}</dd></div>
+                    </dl> : <p className="dim">Not enough tasks yet.{st && st.tasks > 0 ? ` (${st.tasks} of ${MIN_TASKS} finished tasks so far.)` : ""}</p>}
+                    {can && srvText && <p className="mp-srv">{srvText}</p>}
+                  </div>}
+                </div>
+              })}
+            </div>
+          })}
+        </div>}
+
+        <div className="mp-another">
+          <button
+            type="button"
+            className="quiet mp-another-toggle"
+            aria-expanded={manualOpen}
+            onClick={() => {
+              setManualOpen(o => {
+                const next = !o
+                if (next) requestAnimationFrame(() => manualRef.current?.focus())
+                return next
+              })
+            }}
+          >
+            Another one
+          </button>
+          {manualOpen && <div className="mp-manual">
+            <div className="joined">
+              <input
+                ref={manualRef}
+                type="text"
+                className="mp-manual-input"
+                maxLength={120}
+                spellCheck={false}
+                autoCapitalize="none"
+                autoComplete="off"
+                placeholder="provider/model:level"
+                aria-label="Type a model as provider/model:level"
+                value={manualText}
+                onChange={e => { setManualText(e.target.value); if (manualErr) setManualErr("") }}
+                onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
+              />
+              <button type="button" onClick={submitManual} disabled={!manualText.trim()}>Use</button>
+            </div>
+            {manualErr && <p className="why" role="alert">{manualErr}</p>}
+          </div>}
+        </div>
+
+        {allowNone && value && <div className="mp-none">
+          <button type="button" className="quiet" onClick={() => commit("")}>{clearLabel ?? "Clear choice"}</button>
+        </div>}
+
+        {(downServers.length > 0 || partialServers.length > 0) && <div className="mp-server-notes">
+          {downServers.map(s => <p key={`down-${s.id}`} className="mp-note">
+            Server {s.id} did not answer{s.why && !/did not answer/i.test(s.why) ? ` (${s.why.toLowerCase()})` : ""}.
+          </p>)}
+          {partialServers.map(s => <p key={`more-${s.id}`} className="mp-note dim">
+            {s.id} left out {s.more} more {s.more === 1 ? "model" : "models"} — use “Another one” to type one.
+          </p>)}
+        </div>}
+      </div>
+
+      {showLevels && draftModel && <LevelColumn
+        model={draftModel}
+        level={resolvedDraftLevel}
+        tier={tier}
+        limitText={draftLimitText}
+        useLabel={levelUseLabel}
+        onUse={levelOnUse}
+        onPick={pickLevel}
+        onBack={() => searchRef.current?.focus()}
+      />}
+    </div>
 
     <footer className="mp-foot">
       <TeachLink project={project} />

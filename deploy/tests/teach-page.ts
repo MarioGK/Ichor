@@ -12,8 +12,9 @@ let passed = 0
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
 if (!findChromium()) { console.log("Teach page: no browser here, skipped."); process.exit(0) }
 const q = JSON.stringify, out = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : undefined
-const MODEL = "codex/teach-me", GODS = ["harbor", "long", "cinder"]
-const LIST = { at: Date.now(), servers: [], models: [{ key: MODEL, name: "Teach Me", maker: "OpenAI", levels: [], star: false, servers: [{ id: "delta", can: true }] }] }
+const MODEL = "codex/teach-me", LEVELS = "codex/teach-levels", GODS = ["harbor", "long", "cinder"]
+const LIST = { at: Date.now(), servers: [], models: [{ key: MODEL, name: "Teach Me", maker: "OpenAI", levels: [], star: false, servers: [{ id: "delta", can: true }] },
+  { key: LEVELS, name: "Teach Levels", maker: "OpenAI", levels: ["low", "high"], level: "low", star: false, servers: [{ id: "delta", can: true }] }] }
 
 type Ichor = Awaited<ReturnType<typeof start>>
 const rulesOf = (ichor: Ichor, god?: string): any[] | undefined => stored(ichor.home, god ? "project" : "settings", god ?? "main").teach
@@ -115,6 +116,33 @@ async function change(way: Way, width: number, mode: string) {
       await way.press(page, button("Allow it", card(added)))
       await until(`${mode}: allowed in every God`, () => GODS.every(g => stored(ichor.home, "project", g).allowed?.party?.some((m: string) => m.split(":")[0] === MODEL)))
       await page.waitFor(`!(${button("Allow it", card(added))})`, { label: `${mode}: nothing left to allow` })
+
+      // A model and its level are one choice: one card and not two, and one Undo brings the model of before back.
+      const row = `[...document.querySelectorAll(".mp-row")].find(r => r.querySelector(".mp-name")?.textContent.trim() === "Teach Levels")`
+      const choose = async (trigger: string) => {
+        await page.waitFor(`!!(${trigger})`, { label: `${mode}: ${trigger}` })
+        await page.eval(`(${trigger}).click()`)
+        // It opens with the present model, so the maker of the other one is chosen first.
+        await page.waitFor(`!!document.querySelector('.mp-rail-btn[data-rail="maker-OpenAI"]')`, { label: `${mode}: the makers` })
+        await page.eval(`document.querySelector('.mp-rail-btn[data-rail="maker-OpenAI"]').click()`)
+        await page.waitFor(`!!(${row})`, { label: `${mode}: the model with levels` })
+        await page.eval(`(${row}).click()`)
+        await page.waitFor(`!!document.querySelector('.mp-level-btn[data-level="high"]')`, { label: `${mode}: its levels` })
+        await Bun.sleep(300)
+        need(!rulesOf(ichor)!.some(r => r.model?.startsWith(LEVELS)), `${mode}: the model is stored before its level is chosen`)
+        await page.eval(`document.querySelector('.mp-level-btn[data-level="high"]').click()`)
+      }
+      await choose(`document.querySelector(${q(`${card(added)} .tc-model .mp-trigger`)})`)
+      await until(`${mode}: another model`, () => rulesOf(ichor)?.[5]?.model === `${LEVELS}:high`)
+      await page.waitFor(`document.querySelector(".tc-status").dataset.state !== "saving"`, { label: `${mode}: the other model saved` })
+      await page.waitFor(`!!(${button("Undo", ".tc-status")})`, { label: `${mode}: Undo for the model` })
+      await page.eval(`(${button("Undo", ".tc-status")}).click()`)
+      await until(`${mode}: the model of before`, () => rulesOf(ichor)?.[5]?.model === MODEL)
+      await page.waitFor(`document.querySelector(".tc-status").dataset.state !== "saving"`, { label: `${mode}: the undoing saved` })
+      await choose(`document.querySelector(".tc-add .mp-trigger")`)
+      await until(`${mode}: one more card`, () => rulesOf(ichor)?.[6]?.model === `${LEVELS}:high`)
+      await Bun.sleep(300)
+      need(rulesOf(ichor)!.length === 7, `${mode}: one choice added ${rulesOf(ichor)!.length - 6} cards`)
     })
   } finally { await ichor.close() }
 }
