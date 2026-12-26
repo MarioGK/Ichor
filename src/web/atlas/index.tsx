@@ -24,7 +24,6 @@ import { chatSeenAt, latestUnseenReply, oneLineReply } from "./seen.ts"
 import {
   AtlasSheetView,
   buildCitadelHere,
-  buildSheetQuestItems,
   type CitadelOverview,
   type LiveTodayItem,
   type NextLiveItem,
@@ -165,9 +164,11 @@ export function buildAtlasOverview(
   tasks: readonly Task[],
   clockNow: number,
   modelById: Record<string, AtlasPlaceDetail> = {},
+  city?: City,
 ): { citadelOverview: CitadelOverview; runningCount: number; agentsCount: number; needsCount: number } {
   const scope = liveCounts(live, tasks, clockNow).forProject(project.id)
   const glance = projectGodGlance(project, live, tasks, clockNow)
+  const cityIds = city && new Set(city.quests)
   const questById = new Map<string, Quest>()
   for (const q of live.quest) {
     if (q.project === project.id) questById.set(q.id, q)
@@ -179,6 +180,7 @@ export function buildAtlasOverview(
   const serverHits = new Map<string, number>()
 
   for (const a of scope.agents) {
+    if (cityIds && (!a.questId || !cityIds.has(a.questId))) continue
     const whoClean = angelCopy(a.who)
     const doesClean = angelCopy(a.does)
     const genericDoes = /^the angel tries everything/i.test(doesClean) || /^joins it with/i.test(doesClean)
@@ -195,7 +197,8 @@ export function buildAtlasOverview(
   }
 
   // Next to go live: Angel / going-live first, then lowest ETA (from status.ts eta())
-  const nextLive: NextLiveItem[] = glance.running
+  const running = cityIds ? glance.running.filter(q => cityIds.has(q.id)) : glance.running
+  const nextLive: NextLiveItem[] = running
     .map(qg => {
       const detail = modelById[qg.id]
       const qDetail = detail?.kind === "quest" ? detail : undefined
@@ -222,7 +225,7 @@ export function buildAtlasOverview(
   // Quests delivered today
   const liveToday: LiveTodayItem[] = []
   for (const q of questById.values()) {
-    if (q.state !== "delivered") continue
+    if (q.state !== "delivered" || (cityIds && !cityIds.has(q.id))) continue
     const at = q.ended ?? q.at
     if (!isSameDay(at, clockNow)) continue
     liveToday.push({ id: q.id, n: q.n, title: q.title, at, href: questPath(q) })
@@ -463,10 +466,10 @@ export default function Atlas({ project }: { project: Project }) {
     [project.id, live.message],
   )
 
-  // Rich God Glance developer command overview for the 1440px default / Citadel side panel
+  const overviewCity = wide && !selection ? city : undefined
   const { citadelOverview, runningCount } = useMemo(
-    () => buildAtlasOverview(project, live, tasks, clockNow, model.byId),
-    [project, live, tasks, clockNow, model.byId],
+    () => buildAtlasOverview(project, live, tasks, clockNow, model.byId, overviewCity),
+    [project, live, tasks, clockNow, model.byId, overviewCity],
   )
 
   // Politely announce whenever a new quest enters "Needs you"
@@ -681,17 +684,11 @@ export default function Atlas({ project }: { project: Project }) {
       sheetData = { kind: "needs", entries: stripEntries }
     }
   } else if (wide && city) {
-    sheetData = {
-      kind: "city",
-      city,
-      archived: !!project.archived,
-      quests: buildSheetQuestItems(city.quests, {
-        questById,
-        modelById: model.byId,
-        questGroup: allCounts.questGroup,
-        archived: !!project.archived,
-      }),
-    }
+    const leaderNames = city.leaders.flatMap(id => {
+      const leader = live.leader.find(l => l.project === project.id && l.id === id)
+      return leader ? [leader.name] : []
+    })
+    sheetData = { kind: "city", city, archived: !!project.archived, leaderNames, overview: citadelOverview }
   } else if (wide && !inCity) {
     // From 1180px: right panel shows first needing quest if any, else the full God Glance developer command panel.
     const firstNeedQuest = stripEntries.find(e => !e.kind || e.kind === "quest")
@@ -717,9 +714,8 @@ export default function Atlas({ project }: { project: Project }) {
         ? "citadel"
       : null
 
-  return <main className="atlas" data-hidden={pageHidden || undefined}>
+  return <main className="atlas" data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
     <style>{css}</style>
-    {inCity && <style>{".atlas .atlas-sheet .gk-tag-dot { animation: none }"}</style>}
     <AtlasHead project={project} runningCount={runningCount} pulse={!inCity && !pageHidden} />
 
     <NeedsStrip

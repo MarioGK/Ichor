@@ -39,7 +39,7 @@ try {
     need(!text.includes("Quests run twice after a restart"), `The ${label} prompt holds an example that does not fit:\n${text}`)
     need(!text.includes("These rules win over"), "Without older words nothing is said about them.")
   }
-  need((prompts.modelGuide({ ...p, routing: "Use bee." }) ?? "").includes("These rules win over the owner's older words."), "Older words must be outranked.")
+  need(prompts.modelGuide({ ...p, routing: "Use bee." })?.includes("These rules win over the owner's older words."), "Older words must be outranked.")
 
   // 2. Without any rules the text is as it was before there were rules.
   const none = { ...p, teach: [] }
