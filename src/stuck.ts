@@ -839,6 +839,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       ...t2,
       brief: nextBrief,
       ...(nextModel && { model: nextModel }),
+      ...(nextModel !== t2.model && { rule: undefined, stands: undefined }),
       state: "waiting",
       run: done,
       tries: Math.max(0, t2.tries - 1),
