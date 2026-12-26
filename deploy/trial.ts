@@ -139,11 +139,20 @@ need(new TextDecoder().decode(shellCheck.stdout) === `${root}|${t3Home}`, `Child
 // Git identity inside the temporary HOME only.
 writeFileSync(`${root}/.gitconfig`, "[user]\n\tname = Ichor Trial\n\temail = trial@localhost\n[init]\n\tdefaultBranch = main\n")
 
+const GIT_LOCK = /unable to create .*\.lock|could not lock|cannot lock ref|index\.lock|packed-refs\.lock|config\.lock/i
+
 function gitCmd(args: string[], cwd?: string): string {
-  const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
-  const out = new TextDecoder().decode(r.stdout), err = new TextDecoder().decode(r.stderr)
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${(err || out).trim()}`)
-  return out
+  for (let n = 0; ; n++) {
+    const r = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" })
+    const out = new TextDecoder().decode(r.stdout), err = new TextDecoder().decode(r.stderr)
+    if (r.exitCode === 0) return out
+    const msg = (err || out).trim()
+    if (n < 8 && GIT_LOCK.test(msg)) {
+      Bun.sleepSync(50 * (n + 1))
+      continue
+    }
+    throw new Error(`git ${args.join(" ")} failed: ${msg}`)
+  }
 }
 
 // --- Make-believe T3 Code CLI ---
@@ -215,7 +224,7 @@ export function byRole(map: RoleMap): Agent {
   }
 }
 
-const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+const FAKE_T3 = `import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 const home = process.env.T3CODE_HOME!
 const threadsDir = \`\${home}/threads\`, worktreesDir = \`\${home}/worktrees\`, sessionsDir = \`\${home}/sessions\`
 const projectsFile = \`\${home}/projects.json\`, urlFile = \`\${home}/agent.url\`, refuseFile = \`\${home}/refuse-settle.json\`, refuseCfgFile = \`\${home}/refuse-configure.json\`, limitsFile = \`\${home}/limits.json\`
@@ -243,10 +252,10 @@ const threadPath = (id: string) => \`\${threadsDir}/\${id}.json\`
 const readThread = (id: string) => { const p = threadPath(id); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined }
 const readInput = async (arg: string | undefined) => arg === "-" ? await Bun.stdin.text() : (arg ?? "")
 
-async function askAgent(payload: Record<string, unknown>) {
+async function askAgent(payload: Record<string, unknown>, onFail?: () => void) {
   const endpoint = readFileSync(urlFile, "utf8").trim()
   const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })
-  if (!r.ok) { console.error(await r.text()); process.exit(1) }
+  if (!r.ok) { onFail?.(); console.error(await r.text()); process.exit(1) }
   return await r.json() as { text?: string; status?: string; error?: unknown; pendingRequestCount?: number }
 }
 
@@ -371,7 +380,7 @@ if (cmd === "thread" && sub === "start") {
   const threadId = \`thr-\${crypto.randomUUID().slice(0, 12)}\`
   const worktree = \`\${worktreesDir}/\${threadId}\`
   const wtScript = \`set -e
-exec 9>"$DIR.wt.lock"; flock -w 60 9
+exec 9>"$DIR.lock"; flock -w 150 9
 old=$(git -C "$DIR" worktree list --porcelain | awk -v b="refs/heads/$BRANCH" '$1=="worktree"{w=$2} $1=="branch" && $2==b{print w; exit}')
 [ -z "$old" ] || git -C "$old" checkout -q --detach 2>/dev/null || true
 git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
@@ -383,7 +392,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
     messages: [{ role: "user", runId: \`run-\${threadId}:ordinal:1\`, text: message }],
   }
   atomicWrite(threadPath(threadId), doc)
-  const reply = await askAgent({ thread: threadId, title, model: fullModel, message, branch, worktree, turn: 1 })
+  const reply = await askAgent({ thread: threadId, title, model: fullModel, message, branch, worktree, turn: 1 }, () => { rmSync(threadPath(threadId), { force: true }) })
   doc.status = reply.status ?? "completed"
   doc.error = reply.error
   doc.pendingRequestCount = reply.pendingRequestCount ?? 0
@@ -587,7 +596,7 @@ const agentServer = Bun.serve({
         ship(msg = `Work on ${body.branch}`) {
           gitCmd(["add", "-A"], body.worktree)
           gitCmd(["commit", "-q", "-m", msg], body.worktree)
-          gitCmd(["push", "-q", "-u", "origin", `HEAD:${body.branch}`], body.worktree)
+          gitCmd(["push", "-q", "origin", `HEAD:${body.branch}`], body.worktree)
           return gitCmd(["rev-parse", "HEAD"], body.worktree).trim()
         },
       }
@@ -703,6 +712,7 @@ const PATIENCE = Number(process.env.ICHOR_TRIAL_PATIENCE) || 180_000
 
 async function waitUntil<T>(what: string, pred: () => T, ms = PATIENCE): Promise<NonNullable<T>> {
   for (const end = Date.now() + (process.env.ICHOR_TRIAL_PATIENCE ? PATIENCE : Math.max(ms, PATIENCE)); Date.now() < end;) {
+    if (customLoadOf) syncServerLoads()
     quests.tick()
     const v = pred()
     if (v) return v as NonNullable<T>
@@ -757,6 +767,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     if (s && s.ssh !== null) store.save("server", { ...s, ssh: null })
   }
   customLoad = undefined
+  customLoadOf = undefined
   syncServerLoads()
   const ctx: ScenarioContext = {
     project(overrides = {}, seedFiles) {
@@ -795,6 +806,7 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     serverCapabilities = {}
     if (existsSync(limitsDataFile)) rmSync(limitsDataFile, { force: true })
     customLoad = undefined
+    customLoadOf = undefined
     for (const id of SERVERS) {
       const s = store.get("server", id)
       if (s) {
@@ -14162,9 +14174,9 @@ process.exit(0)
 
   await scenario("this one first: a full line of 14 waiting quests", async c => {
     // 2 servers x 5.9 GB free (least = 4 GB, 0.6 GB/agent): 3 agents/server -> memHead = 0.1 > 0 (shopFits), agentsFit = 0.
-    // Subtract aged (>=60s) running agents from freeGb too so the 6-agent cap stays exact even on a slow host past WARMING_MS.
+    // Subtract aged (>=59.5s) running agents from freeGb too so the 6-agent cap stays exact even on a slow host past WARMING_MS.
     customLoadOf = (id: string): Load => {
-      const old = serversMod.running(id).filter(r => Date.now() - r.started >= 60_000).length
+      const old = serversMod.running(id).filter(r => Date.now() - r.started >= 59_500).length
       return { at: Date.now(), online: true, cores: 6, load1: 0, freeGb: Math.max(4.1, 5.9 - old * 0.6), totalGb: 32, diskGb: 100 }
     }
     syncServerLoads()
@@ -14290,7 +14302,7 @@ process.exit(0)
 
       let extraSaves = 0
       const offSaves = c.store.listen(ch => { if (ch.kind === "quest") extraSaves++ })
-      for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(25) }
+      for (let i = 0; i < 4; i++) { syncServerLoads(); quests.tick(); await Bun.sleep(25) }
       offSaves()
       need(extraSaves === 0, `Expected 0 extra saves while line is unchanged, saw ${extraSaves}`)
       for (const q of rQuests) {
@@ -14363,6 +14375,107 @@ process.exit(0)
       need(doneOther.first === undefined, "p2 quest mark must be gone after delivery")
       for (const q of [...rQuests, ...wQuests]) await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 60_000)
       need(c.mainFile(p1, "src/w14.ts") === "wait-14\n" && c.mainFile(p2, "src/other1.ts") === "other-1\n", "All delivered files must be on main.")
+    } finally {
+      customLoadOf = undefined
+      syncServerLoads()
+    }
+  })
+
+  await scenario("seven quests without shared files while no more agents fit: six begin, seventh waits for a free place and starts when one ends", async c => {
+    // 2 servers x 5.9 GB free (least = 4 GB, 0.6 GB/agent): 3 agents/server -> memHead = 0.1 > 0 (shopFits), agentsFit = 0.
+    // Subtract aged (>=59.5s) running agents from freeGb too so the 6-agent cap stays exact even past WARMING_MS.
+    customLoadOf = (id: string): Load => {
+      const old = serversMod.running(id).filter(r => Date.now() - r.started >= 59_500).length
+      return { at: Date.now(), online: true, cores: 6, load1: 0, freeGb: Math.max(4.1, 5.9 - old * 0.6), totalGb: 32, diskGb: 100 }
+    }
+    syncServerLoads()
+
+    try {
+      const seed: Record<string, string> = {}
+      for (let i = 1; i <= 7; i++) seed[`src/f${i}.ts`] = "0\n"
+      const p = c.project({ push: "alone" }, seed)
+
+      const held = new Map<number, Turn>()
+      const started = new Set<number>()
+      const finishHeld = (idx: number) => {
+        const t = held.get(idx)
+        if (!t) return
+        held.delete(idx)
+        t.write(`src/f${idx}.ts`, `done-${idx}\n`)
+        t.ship(`place ${idx}`)
+        finishFakeThread(t.thread, json({ done: true, summary: `done ${idx}`, checks: [{ what: "ok", passed: true, saw: "ok" }] }))
+      }
+
+      c.agent(byRole({
+        leader: t => {
+          const m = /Place quest (\d+)/.exec(t.title)
+          const idx = Number(m?.[1] ?? 0)
+          return json({
+            summary: `Place quest ${idx}.`,
+            hard: 2,
+            tasks: [{ n: 1, title: `PlaceTask ${idx}`, brief: `Write src/f${idx}.ts`, role: "builder", done_means: "ok", files: [`src/f${idx}.ts`], after: [] }],
+            tests: ["ok"],
+            ask: true,
+          })
+        },
+        builder: t => {
+          const m = /PlaceTask (\d+)/.exec(t.title)
+          const idx = Number(m?.[1] ?? 0)
+          started.add(idx)
+          if (idx <= 6) {
+            held.set(idx, t)
+            return { status: "running", text: "" }
+          }
+          t.write(`src/f${idx}.ts`, `done-${idx}\n`)
+          t.ship(`place ${idx}`)
+          return json({ done: true, summary: `done ${idx}`, checks: [{ what: "ok", passed: true, saw: "ok" }] })
+        },
+        check: passCheck,
+        judge: json({ passed: true, evidence: ["ok"], problems: [] }),
+      }))
+
+      // Plan all 7 with ask:true so all Leaders finish before any builder starts.
+      const qs: Quest[] = []
+      for (let i = 1; i <= 7; i++) {
+        qs.push(c.post(p, { title: `Place quest ${i}`, goal: `Place quest ${i} writes src/f${i}.ts` }))
+      }
+      for (const q of qs) await c.waitFor(q.id, x => x.state === "asking", 45_000)
+
+      // Press Go on all 7 in order (distinct `at` timestamps from post order).
+      for (const q of qs) c.act(c.store.get("quest", q.id)!, "go")
+
+      // Six must begin and start their builders; the seventh must wait with exact WAIT_PLACE.
+      await c.waitUntil(
+        "six builders active with saved runs",
+        () => started.size === 6 && qs.slice(0, 6).every(q => c.tasks(q.id).some(t => t.state === "running" && !!t.run && !t.run.ended)),
+        45_000,
+      )
+      const q7 = await c.waitFor(qs[6]!.id, x => x.state === "working" && x.why === statusMod.WAIT_PLACE, 15_000)
+      need(!started.has(7), "Seventh quest must not start while 6 run and no more agents fit.")
+      need(q7.why === statusMod.WAIT_PLACE, `Unexpected q7 why: ${q7.why}`)
+      const q7Tasks = c.tasks(q7.id)
+      const st7 = statusMod.say(q7, q7Tasks)
+      need(st7.now === statusMod.WAIT_PLACE && st7.you === "You have nothing to do." && st7.group === "wait", `Unexpected q7 status: ${JSON.stringify(st7)}`)
+      need(statusMod.taskSay(q7Tasks[0]!, q7, q7Tasks).waits === statusMod.WAIT_PLACE, `Unexpected q7 task waits: ${JSON.stringify(statusMod.taskSay(q7Tasks[0]!, q7, q7Tasks))}`)
+      need(q7.events?.some(e => e.what === "waits" && e.cause === "room"), "q7 must record waits(room) event.")
+
+      // Repeated ticks while waiting for a place must not save q7 again.
+      let extraSaves = 0
+      const off = c.store.listen(ch => { if (ch.kind === "quest" && "doc" in ch && ch.doc.id === q7.id) extraSaves++ })
+      for (let i = 0; i < 4; i++) { syncServerLoads(); quests.tick(); await Bun.sleep(25) }
+      off()
+      need(extraSaves === 0 && !started.has(7), `Expected 0 extra saves and q7 still waiting, got saves=${extraSaves} started7=${started.has(7)}.`)
+
+      // End one running quest -> q7 must start by itself without anybody pressing anything.
+      finishHeld(1)
+      await c.waitFor(qs[0]!.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      await c.waitUntil("seventh quest starts by itself once a place opens", () => started.has(7), 30_000)
+
+      customLoadOf = undefined
+      syncServerLoads()
+      for (let i = 2; i <= 6; i++) finishHeld(i)
+      for (const q of qs) await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      for (let i = 1; i <= 7; i++) need(c.mainFile(p, `src/f${i}.ts`) === `done-${i}\n`, `src/f${i}.ts missing on main.`)
     } finally {
       customLoadOf = undefined
       syncServerLoads()
