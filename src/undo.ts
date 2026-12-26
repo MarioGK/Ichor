@@ -1,0 +1,198 @@
+/** Looks what taking a live quest back would do. It only reads: it never commits, never pushes and leaves the clone clean. */
+import { git } from "./git.ts"
+import type { Project, UndoFound } from "./types.ts"
+import { undoTouches, type UndoFile } from "./undo-data.ts"
+
+export type UndoQuest = { n: number; title: string; base?: string; tip?: string; commit?: string }
+export type UndoLater = UndoQuest & { builds?: boolean }
+export type UndoLook = { wait: string } | { taken: string } | { found: UndoFound; from?: string; tip?: string }
+
+const NEWER = 5
+/** A value of the environment must stay small, so only the newest later quests are compared by their files. */
+const COMPARED = 800
+const FILES = 200
+const FILE_BYTES = 16 * 1024
+const ALL_BYTES = 256 * 1024
+const OUTSIDE = "A change made outside of a quest"
+
+const rev = (x: string | undefined) => {
+  const s = x?.trim() ?? ""
+  return /^[0-9a-f]{7,64}$/i.test(s) ? s : ""
+}
+
+// Only Git's object names and numbers come in; only object names, numbers, words and base64 go out, so that
+// no file name and no line of a diff can look like an answer of the script.
+const LOOK = `export GIT_LITERAL_PATHSPECS=1
+git clean -fdq 2>/dev/null || true
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+resolve() {
+  [ -n "$1" ] || return 0
+  git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q origin "$1" 2>/dev/null || true
+  git rev-parse -q --verify "$1^{commit}" 2>/dev/null || true
+}
+
+main_sha=$(git rev-parse -q --verify "refs/remotes/origin/$MAIN" 2>/dev/null || true)
+if [ -z "$main_sha" ]; then echo "@nomain"; exit 0; fi
+echo "@main $main_sha"
+
+base_sha=$(resolve "$BASE")
+tip_sha=$(resolve "$TIP")
+if [ -z "$base_sha" ] || [ -z "$tip_sha" ]; then echo "@unknown"; exit 0; fi
+if ! git merge-base --is-ancestor "$tip_sha" "$main_sha" 2>/dev/null; then echo "@unknown"; exit 0; fi
+from_sha=$(git merge-base "$base_sha" "$tip_sha" 2>/dev/null || true)
+if [ -z "$from_sha" ]; then echo "@unknown"; exit 0; fi
+
+# Before anything can say "clash": it may have been taken back already, for example right before a restart.
+taken=$(git log -E --grep="^Ichor-Takes-Back: $tip_sha$" --format=%H -n 1 "$from_sha..$main_sha")
+if [ -n "$taken" ]; then echo "@taken $taken"; exit 0; fi
+
+commit_sha=$(resolve "$COMMIT")
+if [ -z "$commit_sha" ]; then echo "@unknown"; exit 0; fi
+echo "@range $from_sha $tip_sha"
+
+# The same reverse apply as taking it back, on a detached main, thrown away again.
+git checkout -q --detach "$main_sha"
+git reset -q --hard "$main_sha"
+git clean -fdq
+git diff --binary --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ "$from_sha" "$tip_sha" > "$tmp/patch"
+can=yes
+if [ ! -s "$tmp/patch" ]; then
+  can=unknown
+elif ! git apply -R --index --3way "$tmp/patch" >/dev/null 2>&1 || [ -n "$(git ls-files -u)" ]; then
+  can=clash
+elif git diff --cached --quiet; then
+  can=unknown
+fi
+git reset -q --hard "$main_sha"
+git clean -fdq
+echo "@can $can"
+
+# Both names of a renamed file count.
+declare -A mine covered
+git diff --name-only --no-renames -z "$from_sha" "$tip_sha" > "$tmp/mine"
+while IFS= read -r -d '' f; do mine["$f"]=1; done < "$tmp/mine"
+
+while read -r i base tip; do
+  [ -n "$i" ] || continue
+  b=$(resolve "$base")
+  t=$(resolve "$tip")
+  if [ -z "$b" ] || [ -z "$t" ]; then continue; fi
+  f0=$(git merge-base "$b" "$t" 2>/dev/null || true)
+  [ -n "$f0" ] || continue
+  git diff --name-only --no-renames -z "$f0" "$t" > "$tmp/later"
+  shared=""
+  while IFS= read -r -d '' f; do
+    if [ -n "\${mine["$f"]:-}" ]; then covered["$f"]=1; shared=1; fi
+  done < "$tmp/later"
+  if [ -n "$shared" ]; then echo "@later $i"; fi
+done <<< "$LATER"
+
+while IFS= read -r -d '' f; do
+  [ -z "\${covered["$f"]:-}" ] || continue
+  if ! git diff --quiet --no-ext-diff --no-textconv "$commit_sha" "$main_sha" -- "$f"; then echo "@outside"; break; fi
+done < "$tmp/mine"
+
+# What it changed, one file at a time: names and diff as base64, never more than the limits.
+git diff --name-status -M -z "$from_sha" "$tip_sha" > "$tmp/status"
+files=0
+total=0
+while IFS= read -r -d '' status; do
+  old=""
+  case "$status" in
+    R*|C*) IFS= read -r -d '' old; IFS= read -r -d '' path ;;
+    *) IFS= read -r -d '' path ;;
+  esac
+  files=$((files + 1))
+  if [ "$files" -gt "$MAX_FILES" ] || [ "$total" -ge "$MAX_ALL" ]; then echo "@left"; break; fi
+  paths=("$path")
+  if [ -n "$old" ]; then paths=("$old" "$path"); fi
+  binary=0
+  case "$(git diff --numstat -M "$from_sha" "$tip_sha" -- "\${paths[@]}" | head -n 1)" in "-"*) binary=1 ;; esac
+  if git diff --no-color --no-ext-diff --no-textconv -M "$from_sha" "$tip_sha" -- "\${paths[@]}" > "$tmp/diff"; then :; else echo "@left"; continue; fi
+  size=$(wc -c < "$tmp/diff")
+  room=$((MAX_ALL - total))
+  if [ "$room" -gt "$MAX_FILE" ]; then room=$MAX_FILE; fi
+  cut=0
+  if [ "$size" -gt "$room" ]; then cut=1; size=$room; fi
+  total=$((total + size))
+  p64=$(printf '%s' "$path" | base64 | tr -d '\\n')
+  o64=$(printf '%s' "$old" | base64 | tr -d '\\n')
+  d64=$(head -c "$room" "$tmp/diff" | base64 | tr -d '\\n')
+  echo "@file $binary $cut p$p64 o$o64 d$d64"
+done < "$tmp/status"
+echo "@done"
+`
+
+const text = (x: string) => Buffer.from(x, "base64").toString("utf8")
+
+/** The added and removed lines of one file's diff, without their + or -. */
+function changed(diff: string): string[] {
+  const lines: string[] = []
+  let inside = false
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) inside = false
+    else if (line.startsWith("@@")) inside = true
+    else if (inside && (line.startsWith("+") || line.startsWith("-"))) lines.push(line.slice(1))
+  }
+  return lines
+}
+
+const unknown = (main: string): UndoLook => ({ found: { main, can: "unknown", newer: [], data: "unsure", payments: "unsure" } })
+
+export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLater[]): Promise<UndoLook> {
+  const base = rev(q.base), tip = rev(q.tip), commit = rev(q.commit)
+  const compared = later
+    .map((x, i) => ({ i, base: rev(x.base), tip: rev(x.tip) }))
+    .filter(x => x.base && x.tip)
+    .slice(-COMPARED)
+
+  const g = await git(p, LOOK, {
+    BASE: base,
+    TIP: tip,
+    COMMIT: commit,
+    LATER: compared.map(x => `${x.i} ${x.base} ${x.tip}`).join("\n"),
+    MAX_FILES: `${FILES}`,
+    MAX_FILE: `${FILE_BYTES}`,
+    MAX_ALL: `${ALL_BYTES}`,
+  })
+  if (!g.ready) return { wait: g.err || "Git is not ready." }
+
+  const main = /^@main ([0-9a-f]{40,64})$/m.exec(g.out)?.[1]
+  if (!g.ok || !main) return { wait: g.err || "Git is not ready." }
+  const taken = /^@taken ([0-9a-f]{40,64})$/m.exec(g.out)?.[1]
+  if (taken) return { taken }
+  if (/^@unknown$/m.test(g.out)) return unknown(main)
+  const range = /^@range ([0-9a-f]{40,64}) ([0-9a-f]{40,64})$/m.exec(g.out)
+  const can = /^@can (yes|clash|unknown)$/m.exec(g.out)?.[1] as UndoFound["can"] | undefined
+  if (!range || !can || !/^@done$/m.test(g.out)) return { wait: g.err || "Git is not ready." }
+
+  const shares = new Set([...g.out.matchAll(/^@later (\d+)$/gm)].map(m => Number(m[1])))
+  const newer: UndoFound["newer"] = later
+    .filter((x, i) => x.builds || shares.has(i))
+    .sort((a, b) => a.n - b.n)
+    .map(x => ({ n: x.n, title: x.title }))
+  if (/^@outside$/m.test(g.out)) newer.push({ title: OUTSIDE })
+
+  let whole = !/^@left$/m.test(g.out)
+  const files: UndoFile[] = []
+  for (const m of g.out.matchAll(/^@file ([01]) ([01]) p([A-Za-z0-9+/=]*) o([A-Za-z0-9+/=]*) d([A-Za-z0-9+/=]*)$/gm)) {
+    const binary = m[1] === "1", cut = m[2] === "1", old = text(m[4]!)
+    if (cut) whole = false
+    files.push({ path: text(m[3]!), ...(old ? { old } : {}), ...(binary && { binary }), ...(cut && { cut }), lines: changed(text(m[5]!)) })
+  }
+
+  return {
+    found: {
+      main,
+      can,
+      // A change made outside of a quest has no number and comes last; it must not fall off the list unseen.
+      newer: newer.length > NEWER && !newer.at(-1)!.n ? [...newer.slice(0, NEWER - 1), newer.at(-1)!] : newer.slice(0, NEWER),
+      ...(newer.length > NEWER && { more: newer.length - NEWER }),
+      ...undoTouches(files, whole),
+    },
+    from: range[1]!,
+    tip: range[2]!,
+  }
+}

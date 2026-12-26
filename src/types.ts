@@ -80,7 +80,7 @@ export type Project = {
   /** Quests that broke the live page and were taken back, one after the other. */
   backs?: number[]
   /** The version that takes something back: once it runs, the page is looked at again. */
-  backCheck?: { commit: string; quests: number[]; saw: string[]; at: number }
+  backCheck?: { commit: string; quests: number[]; saw: string[]; at: number; asked?: true }
   /** The last 40 turns of the God. Stripped from browser sockets. */
   godTurns?: GodTurn[]
   /** The God's second thread, for every turn with a member's words. Nothing from the folder or from other Gods was ever in it. */
@@ -527,6 +527,33 @@ export type LostTask = {
   check?: Run
 }
 
+export type UndoFound = {
+  /** The main branch when it was read. */
+  main: string
+  /** clash: newer work changed the same places. unknown: nobody knows exactly what the quest changed. */
+  can: "yes" | "clash" | "unknown"
+  /** Newer work that is built on it, at most 5. Without n: a change made outside of a quest. */
+  newer: { n?: number; title: string }[]
+  more?: number
+  data: "yes" | "unsure" | "no"
+  payments: "yes" | "unsure" | "no"
+}
+/** A live quest that the owner takes back. */
+export type Undo = {
+  /** looking: Ichor reads what would happen. asks: the question waits for the owner. taking: it is being taken out. taken: it is out. bringing: its work comes back on its own branch for the repair. */
+  state: "looking" | "asks" | "taking" | "taken" | "bringing"
+  at: number
+  found?: UndoFound
+  /** The commit on the main branch that took it back. */
+  back?: string
+  /** The live page was seen running without it. */
+  seen?: boolean
+  /** Why the last try did not work, in one plain sentence. */
+  why?: string
+  /** What the owner wants repaired. */
+  words?: string
+}
+
 export type Quest = {
   id: string
   n: number
@@ -625,6 +652,8 @@ export type Quest = {
   broke?: { saw: string[]; at: number }
   /** It is to be taken back from the main branch now. */
   backWanted?: boolean
+  /** The owner takes it back, or has done so. */
+  undo?: Undo
   /** The quest's own last commit, when `commit` is the one that it reached main with, together with others. */
   tip?: string
   /** Every agent that worked on this quest (at most 120). Stripped from browser sockets. */
