@@ -5,13 +5,14 @@
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
 import { can } from "./rights.ts"
+import { caseLookingLine } from "./slow-words.ts"
 export { needsYou, partialNote, stateWord }
 import { isRentWait } from "./rent-words.ts"
-import type { Happened, MergeFrom, Message, Quest, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
+import type { Happened, MergeFrom, Message, Quest, QuestHelpCase, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
-export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | "join"
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | "join" | "back"
 
 export type StatusAction = {
   what: ActionWhat
@@ -770,6 +771,16 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         act: { what: "again", label: "Try again" },
       }
     }
+    if (q.broke) {
+      return {
+        now: clip(`It is live, but the page is broken since: ${q.broke.saw[0] ?? ""}`, MAX_SENTENCE),
+        next: "Taken back, the version before runs again and this quest repairs it.",
+        you: "Press Take it back, or Try again to look at the page once more.",
+        needs: true,
+        group: "you",
+        act: { what: "back", label: "Take it back" },
+      }
+    }
     return {
       now: stuckNow[inferStuckCause(q)],
       next: "It stays halted until you try again or stop it.",
@@ -817,6 +828,12 @@ function ownerWaitNow(q: Quest): string {
   if (q.state === "judging") return q.short ? waitByCause.owner.short : waitByCause.owner.judging
   if (q.state === "pushing") return waitByCause.owner.pushing
   return "Waiting for you before going live."
+}
+
+const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
+
+function activeCase(q: Pick<Quest, "state" | "help">): QuestHelpCase | undefined {
+  return CASE_STATES.has(q.state) && q.help?.case ? q.help.case : undefined
 }
 
 /** One place that turns stored quest state into what happens now, what comes next, and what you have to do. */
@@ -895,12 +912,39 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
     }
   }
 
-  const qTasks = tasks.filter(t => t.quest === q.id)
-  if (q.report || (lookOnly(qTasks) && !(!q.anyway && q.behind?.length))) {
-    if (q.state === "delivered") return { ...ownerHandlers.delivered(q, qTasks, opts), now: ANSWER }
-    if (q.state === "working") return { ...ownerHandlers.working(q, qTasks, opts), now: "Looking for the answer.", next: "Then the answer comes here." }
+  const hCase = activeCase(q)
+  if (hCase && q.help!.state === "asked") {
+    return {
+      now: clip(q.help!.question || caseLookingLine(hCase), MAX_SENTENCE),
+      next: hCase.what === "twice"
+        ? "It waits for your answer before going on."
+        : "Work goes on while it waits for your answer.",
+      you: "Answer in chat.",
+      needs: true,
+      group: "you",
+    }
   }
-  return ownerHandlers[q.state](q, qTasks, opts)
+
+  const qTasks = tasks.length && tasks.every(t => t.quest === q.id) ? tasks : tasks.filter(t => t.quest === q.id)
+  let out: Status
+  if (q.report || (lookOnly(qTasks) && !(!q.anyway && q.behind?.length))) {
+    if (q.state === "delivered") out = { ...ownerHandlers.delivered(q, qTasks, opts), now: ANSWER }
+    else if (q.state === "working") out = { ...ownerHandlers.working(q, qTasks, opts), now: "Looking for the answer.", next: "Then the answer comes here." }
+    else out = ownerHandlers[q.state](q, qTasks, opts)
+  } else {
+    out = ownerHandlers[q.state](q, qTasks, opts)
+  }
+  if (hCase && q.help!.state === "looking") {
+    return {
+      ...out,
+      now: caseLookingLine(hCase),
+      you: "You have nothing to do.",
+      needs: false,
+      group: "run",
+      act: undefined,
+    }
+  }
+  return out
 }
 
 /** One short line for the command line, chat and notifications. */
@@ -919,6 +963,10 @@ export type SpaceLine = {
 
 export type SpaceLineInput = {
   quests: readonly Quest[]
+  /** Tasks for the quests, used when ready counts are not passed. */
+  tasks?: readonly Task[]
+  /** Ready counts (e.g. from src/web/counts.ts) so callers do not recount. */
+  counts?: { needsYou?: number; running?: number; waiting?: number }
   /** Whether the workspace of a quest has a live address. */
   live?: boolean | ((projectId: string) => boolean)
   /** True when a God is currently reading in this workspace. */
@@ -944,9 +992,6 @@ export function isStateLine(m: Pick<Message, "id" | "from" | "quest">): boolean 
   return m.from === "god" && !!m.quest && STATE_LINE_ID.test(m.id)
 }
 
-const isBusyState = (state: QuestState) =>
-  state === "planning" || state === "working" || state === "judging" || state === "pushing" || state === "going"
-
 function waitingSince(q: Quest): number {
   const events = q.events ?? []
   const lastOf = (what: Happened["what"]) => {
@@ -965,6 +1010,7 @@ function waitingSince(q: Quest): number {
   if (q.state === "asking") return lastOf("planned") ?? q.at
   if (q.state === "push?") return lastOf("passed") ?? q.at
   if (q.state === "stuck") return lastOf("stuck") ?? q.at
+  if (activeCase(q) && q.help!.state === "asked") return q.help!.case!.since
   return q.at
 }
 
@@ -988,7 +1034,7 @@ function deliveredAgo(ended: number, now: number): string {
   return `${Math.floor(age / 3_600_000)} h ago`
 }
 
-/** One plain line for the row of a God in the menu: urgent first, then running work, then recent delivery. */
+/** One plain line for the row of a God in the menu: urgent first, then running work, then waiting, then recent delivery. */
 export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
   if (input.archived) return undefined
   const active = input.quests.filter(q =>
@@ -998,9 +1044,26 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
   const hasLive = (projectId: string) =>
     typeof input.live === "function" ? input.live(projectId) : !!input.live
 
+  const tasksByQuest = new Map<string, Task[]>()
+  if (input.tasks?.length) {
+    for (const t of input.tasks) {
+      const list = tasksByQuest.get(t.quest)
+      if (list) list.push(t)
+      else tasksByQuest.set(t.quest, [t])
+    }
+  }
+
+  const groupOf = (q: Quest): StatusGroup =>
+    say(q, tasksByQuest.get(q.id) ?? [], {
+      guest: input.guest,
+      live: hasLive(q.project),
+      now: input.now,
+    }).group
+
   // 1. Needs the owner (never shown to guests).
   if (!input.guest) {
     const asks = active.filter(q => needsYou(q))
+    const totalNeeds = Math.max(asks.length, input.counts?.needsYou ?? 0)
     if (asks.length) {
       asks.sort((a, b) =>
         waitingSince(a) - waitingSince(b)
@@ -1009,7 +1072,7 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
         || a.id.localeCompare(b.id),
       )
       const first = asks[0]!
-      const more = asks.length - 1
+      const more = totalNeeds - 1
       const suffix = more > 0 ? `, and ${more} more` : ""
       const prefix = first.wants && first.state !== "delivered" && first.state !== "stopped" && first.wants.models.some(m => m.until === undefined)
         ? "Waits for your choice of a model: "
@@ -1019,21 +1082,51 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
             ? (hasLive(first.project) ? "Waits for your OK to put it live: " : "Waits for your OK to add it to the project: ")
             : first.state === "stuck"
               ? "Stuck, needs you: "
-              : "Waits for you: "
+              : activeCase(first) && first.help!.state === "asked"
+                ? "Needs your answer: "
+                : "Waits for you: "
       return { text: withSpaceTitle(prefix, first, suffix), ask: true }
+    }
+    if (totalNeeds > 0) {
+      return { text: totalNeeds === 1 ? "1 needs you" : `${totalNeeds} need you`, ask: true }
     }
   }
 
-  // 2. Work runs (busy quests, or the God is reading).
-  const running = active.filter(q => isBusyState(q.state))
-  if (running.length === 1) {
-    return { text: withSpaceTitle("1 quest is under way: ", running[0]!), ask: false }
+  // 2. Running quests, God reading, or waiting quests.
+  let runningCount = input.counts?.running
+  let waitingCount = input.counts?.waiting
+  let singleRunning: Quest | undefined
+
+  if (runningCount === undefined || waitingCount === undefined) {
+    let r = 0
+    let w = 0
+    for (const q of active) {
+      const g = groupOf(q)
+      if (g === "run") {
+        r++
+        if (r === 1) singleRunning = q
+        else singleRunning = undefined
+      } else if (g === "wait") {
+        w++
+      }
+    }
+    if (runningCount === undefined) runningCount = r
+    if (waitingCount === undefined) waitingCount = w
+  } else if (runningCount === 1) {
+    singleRunning = active.find(q => groupOf(q) === "run")
   }
-  if (running.length > 1) {
-    return { text: `${running.length} quests are under way`, ask: false }
+
+  if (runningCount === 1) {
+    return { text: singleRunning ? withSpaceTitle("1 running: ", singleRunning) : "1 running", ask: false }
+  }
+  if (runningCount > 1) {
+    return { text: `${runningCount} running`, ask: false }
   }
   if (input.reading) {
     return { text: "The God is reading", ask: false }
+  }
+  if (waitingCount > 0) {
+    return { text: `${waitingCount} waiting`, ask: false }
   }
 
   // 3. Delivered within the last 24 hours, when nobody wrote since (state lines do not count as writing).
@@ -1085,6 +1178,10 @@ export function badge(
   if (!opts?.guest && q.state === "judging" && q.short) return "Short check"
   if (!opts?.guest && q.state === "stuck" && q.help?.state === "looking") return "Looking"
   if (!opts?.guest && q.state === "stuck" && q.help?.state === "waiting") return "Waiting"
+  if (!opts?.guest && activeCase(q)) {
+    if (q.help!.state === "looking") return "Looking"
+    if (q.help!.state === "asked") return "Needs you"
+  }
   return stateBadges[q.state]
 }
 
@@ -1250,7 +1347,7 @@ function liveStepMs(q: Quest, end: number): number | undefined {
 
 /** The 5 steps of a quest (Plan, Build, Check, Judge, Live), with real measured time per step. */
 export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep[] {
-  const qTasks = tasks.filter(t => t.quest === q.id)
+  const qTasks = tasks.length && tasks.every(t => t.quest === q.id) ? tasks : tasks.filter(t => t.quest === q.id)
   const p = past(q, qTasks, now)
   const end = Math.max(q.at, q.ended ?? now)
   const states = stepStatesFor(q, qTasks)

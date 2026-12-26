@@ -1,6 +1,7 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import type { Server as Listener } from "bun"
 import * as access from "./access.ts"
+import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
@@ -132,7 +133,7 @@ function replyTarget(v: unknown): shared.ReplyInput {
   if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, shared.BAD_REPLY) }
   return { quest: match(r.quest, /^[\w.-]{1,120}$/, shared.BAD_REPLY) }
 }
-const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join"] as const
+const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join", "back"] as const
 
 function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)
@@ -147,6 +148,7 @@ function setProject(x: Record<string, unknown>) {
   // Only the named ones change, so that two people who each change another one keep both.
   if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
+  if (x.care !== undefined) change.care = flag(x.care)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
@@ -552,6 +554,8 @@ type Socket = { me: Me; since?: string | null; mark?: () => string; off?: () => 
 
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
+  // The session with which Ichor tries its own page can only look, whatever is asked for.
+  if (!reads && session(r)?.trying) return wrong(403, "This session can only look.")
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
@@ -605,6 +609,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   if (first === "push" && rest && more === undefined) return push.route(r, rest, ours(r), stopping)
   if (first === "add" && rest && more === undefined) { s.timeout(r, 90); return add.route(r, rest, ours(r), stopping, setProject) }
   if (first === "github" && rest && more === undefined) { s.timeout(r, 60); return githubApp.route(r, url, rest, ours(r), stopping, ip) }
+  if (first === "about" && more === undefined) { const a = aboutIchor(r, rest); if (a) return a }
   if (first === "quota" && more === undefined) return quota.route(r, rest, ours(r), stopping)
   if (first === "voice" && more === undefined) return await voice.route(r, url, ours(r), seconds => s.timeout(r, seconds)) ?? missing()
   if (path === "/media" && r.method === "POST") {
@@ -756,6 +761,8 @@ const server = Bun.serve<Socket>({
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
+        // The session with which Ichor tries its own page can only look.
+        if (me.trying && order !== "older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
         // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
@@ -829,6 +836,7 @@ if (!all("server").length) {
   }
 }
 ready = true
+void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 listenToGods()
 voice.start(() => stopping)

@@ -181,6 +181,8 @@ aside { border-left: 1px solid var(--seam) }
 .note-open { color: var(--ask) } .note-failed { color: var(--bright); font-weight: 650 } .note-failed::before { content: ""; display: inline-block; width: 9px; height: 9px; background: currentColor; clip-path: polygon(14% 0%, 50% 36%, 86% 0%, 100% 14%, 64% 50%, 100% 86%, 86% 100%, 50% 64%, 14% 100%, 0% 86%, 36% 50%, 0% 14%); margin-right: 5px; vertical-align: -0.05em }
 
 .md { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; min-width: 0; max-width: 100%; overflow-wrap: anywhere; justify-items: stretch }
+/* As large as this device wants to read it (device.ts). */
+.md { font-size: calc(1em * var(--read, 1)) }
 .md p { white-space: pre-wrap } .md ul { list-style: none; display: grid; gap: 3px } .md ul li { position: relative; padding-left: 16px } .md ul li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; background: var(--blood); rotate: 45deg }
 .md ol { list-style: decimal; padding-left: 22px; display: grid; gap: 3px }
 .md code { font: .9em ui-monospace, "SF Mono", Menlo, monospace; background: var(--raise); border-radius: 5px; padding: 1px 5px }

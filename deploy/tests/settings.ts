@@ -77,6 +77,7 @@ k.back(); need(sent.length === 1, "It is sent although somebody else was newer."
 k = keeper("a"); void k.keep("b"); answer[0]!({ ok: false, why: "", offline: true }); await tick(); k.heard("b"); is(k, "b", "saved", "It had arrived after all")
 
 k = keeper("a"); k.heard("z"); is(k, "z", "others", "Somebody else changed it")
+k = keeper("a"); k.follows = true; k.heard("z"); is(k, "z", "still", "What follows another setting is told as the work of somebody else")
 k = keeper("a"); k.type("ab"); k.heard("z"); is(k, "ab", "typing", "Taken from under the hands"); need(k.now.why?.includes("Somebody else"), "Nobody says so.")
 k = keeper("a "); void k.keep("b "); k.heard("b"); answer[0]!({ ok: true }); await tick(); is(k, "b", "saved", "As Ichor wrote it")
 k = keeper("a"); k.type("a"); await k.keep(); is(k, "a", "still", "Nothing changed"); need(!sent.length, "It is sent although nothing changed.")
