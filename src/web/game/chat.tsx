@@ -29,9 +29,9 @@ import type { Fresh, Leader, Media, Message as MessageDoc, Project, Quest, Reply
 import { counts, formatCountLine, liveCounts, needsLabel, type ScopeCounts } from "../counts.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
+import { attachMarked, Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
-import { Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileAttachment } from "../filecard.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
@@ -1296,8 +1296,8 @@ export const DayMark = memo(function DayMark({ at, count, className }: DayMarkPr
 // 5. ATTACHMENT — Media & file display
 // ==========================================================================
 
-export function Attachment({ id, media }: { id: string; media?: Media }) {
-  return <FileAttachment id={id} media={media} />
+export function Attachment({ id, media, onMark }: { id: string; media?: Media; onMark?: (file: File) => true | string | Promise<true | string> }) {
+  return <FileAttachment id={id} media={media} onMark={onMark} />
 }
 
 // ==========================================================================
@@ -1491,6 +1491,8 @@ export type MessageProps = {
   compactQuests?: readonly string[]
   defaultExpanded?: boolean
   onReplyAsk?: (m: MessageDoc) => void
+  /** Puts a marked picture on the message being written. */
+  onMark?: (file: File) => true | string | Promise<true | string>
   onOpenReply?: (re: ReplyRef, viaKeyboard?: boolean) => void
 }
 
@@ -1515,6 +1517,7 @@ export const Message = memo(function Message({
   compactQuests,
   defaultExpanded = false,
   onReplyAsk,
+  onMark,
   onOpenReply,
 }: MessageProps) {
   const inside = useInside()
@@ -1657,7 +1660,7 @@ export const Message = memo(function Message({
         ) : null}
 
         {m.media?.map(id => (
-          <Attachment key={id} id={id} media={media.find(x => x.id === id)} />
+          <Attachment key={id} id={id} media={media.find(x => x.id === id)} onMark={onMark} />
         ))}
       </div>
 
@@ -3144,6 +3147,10 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   const typing = (here?.typing ?? []).filter(id => id !== live.me?.id).map(id => nameOf(id) ?? "Somebody")
   const target = useCallback((): Target => ({ project: project!.id }), [project?.id])
   const chat = project!.id
+  const markOnDraft = useCallback(
+    (file: File) => attachMarked(chat, { project: project!.id }, file),
+    [chat, project?.id],
+  )
   const sentWishes = useMemo(() => {
     if (guest || archived) return undefined
     const s = new Set<string>()
@@ -4240,6 +4247,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
               focused={flashed === it.message.id}
               onReplyAsk={() => (archived ? focusChatComposer(chat) : startReply(it))}
               onOpenReply={onOpenReply}
+              onMark={archived ? undefined : markOnDraft}
             />
           </div>
         </Fragment>
@@ -4278,6 +4286,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       target,
       sentWishes,
       onOpenReply,
+      markOnDraft,
     ],
   )
 

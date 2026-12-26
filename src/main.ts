@@ -13,12 +13,14 @@ import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
 import { defaults, elastic, endAll, forgetMachine, go, stopAll } from "./elastic.ts"
+import { handleFilm } from "./film.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
 import { goodAddress } from "./going.ts"
 import * as githubApp from "./github-app.ts"
 import { hearMain } from "./moved.ts"
 import { habits, removeHabit, setHabit } from "./habits.ts"
+import { heifFiles } from "./heif.ts"
 import { history } from "./history.ts"
 import * as homeFolder from "./home.ts"
 import { speak } from "./leaders.ts"
@@ -29,6 +31,7 @@ import { MOST, read, serve, TooBig, upload } from "./media.ts"
 import { MODEL_KEY_RE } from "./model-list.ts"
 import { BALANCED } from "./model-sets.ts"
 import { modelsFor } from "./model-view.ts"
+import { parts } from "./parts.ts"
 import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
 import { sayToAgent } from "./agent-say.ts"
@@ -66,14 +69,19 @@ let ready = false, stopping = false
 
 // --- The page, and the headers of every answer ---
 
-const files = new Map<string, { body: Blob; cache: string }>()
+const files = new Map<string, { body: Blob; cache: string; type?: string }>()
+const lazyChunks = new Map<string, string>()
 const brand = { "/icon.svg": "icon.svg", "/touch.png": "apple-touch-180.png", "/app-192.png": "app-192.png", "/app-512.png": "app-512.png", "/app-maskable-512.png": "app-maskable-512.png", "/badge.png": "badge-96.png" }
 for (const [path, name] of Object.entries(brand)) files.set(path, { body: Bun.file(new URL(`./web/brand/${name}`, import.meta.url)), cache: "public, max-age=86400" })
 files.set("/voice-worklet.js", { body: Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), cache: "no-cache" })
 files.set("/sw.js", { body: Bun.file(new URL("./web/sw.js", import.meta.url)), cache: "no-cache" })
+for (const [p, f] of heifFiles) files.set(p, f)
 // Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
 // The @pierre/diffs syntax worker is bundled through src/bundle.ts in both production and development.
-for (const [path, file] of await bundleWeb({ dev })) files.set(path, file)
+for (const [path, file] of await bundleWeb({ dev })) {
+  files.set(path, file)
+  if (file.lazyChunk !== undefined) lazyChunks.set(path, file.lazyChunk)
+}
 
 const safety = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -671,7 +679,17 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version, store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
-  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
+  if (file) {
+    const retry = url.searchParams.get("retry")
+    const lazyJs = retry && /^\d{1,6}$/.test(retry) ? lazyChunks.get(path) : undefined
+    if (lazyJs !== undefined) {
+      // Propagate ?retry=N to lazy sub-chunks only (never the entry chunk) so browsers bypass stuck or poisoned module-map entries.
+      const patched = lazyJs.replace(/((?:from|import)\s*["'])(\/chunk-[\w-]+\.js)(["'])/g, (m, pre, target, post) =>
+        lazyChunks.has(target) ? `${pre}${target}?retry=${retry}${post}` : m)
+      return new Response(patched, { headers: { "content-type": file.type ?? "text/javascript;charset=utf-8", "cache-control": "no-store" } })
+    }
+    return new Response(file.body, { headers: { "content-type": file.type ?? file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
+  }
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
@@ -739,6 +757,23 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project })
     if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
     return voice.recorded(file, me, project, q.get("voice"))
+  }
+  if (first === "media" && rest === "up" && extra === undefined) {
+    if (r.method !== "GET" && r.method !== "HEAD" ? !ours(r) : r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    return parts(r, me, { stopping, timeout: sec => s.timeout(r, sec) })
+  }
+  if (first === "media" && rest && more === "film" && extra === undefined && r.method === "POST") {
+    if (!ours(r)) return wrong(403, "Wrong origin.")
+    const me = session(r)
+    if (!me) return wrong(401, "Sign in first.")
+    if (stopping) return wrong(503, "Ichor is restarting.")
+    if (tooMany(`film ${me.id}`, me.owner ? 600 : 60)) return wrong(429, "That was too much at once. Wait a moment.")
+    s.timeout(r, 255)
+    const rawTimeout = Number(process.env.ICHOR_SPEECH_TIMEOUT_MS)
+    const transcribeTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 500 ? rawTimeout : 25_000
+    return handleFilm(r, me, rest, { transcribeTimeoutMs })
   }
   if (first === "media" && rest && more === undefined && reads) {
     const me = session(r)

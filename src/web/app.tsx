@@ -1,5 +1,5 @@
 /** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
@@ -11,14 +11,16 @@ import { Feast } from "./effects.tsx"
 import { Files } from "./filecard.tsx"
 import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { TipAnnouncer, ToastStack } from "./game/kit.tsx"
-import { later, loadRest } from "./game/later.tsx"
+import { later, loadRest, quiet } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
 import { usePageGlide } from "./game/pages.ts"
 import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
 import { World } from "./game/world.tsx"
 import { useAllTasks, useLeader, useLive, useTasks, type State } from "./live.ts"
+import { scheduleMediaPrefetch } from "./media-chunks.ts"
 import { useNotify, useOpenNeeds } from "./notify.tsx"
 import { shownProject } from "./order.ts"
+import { Pictures } from "./picture-host.tsx"
 import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } from "./places.ts"
 import { oldLink, resolveNoteRoute, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
@@ -66,6 +68,9 @@ function labelForBack(to: string, live: State): string {
   if (segs[0] === "w") return "Back to the map"
   return "Back"
 }
+
+/** The word about waiting recordings: not part of the first page, and tried again when the connection is back. */
+const WaitingVoice = quiet(async () => (await import("./dictation.tsx")).WaitingVoiceBanner)
 
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
@@ -268,6 +273,7 @@ function App() {
   }, [live, route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
   useEffect(() => { if (live.seen) return loadRest([Chat, Board, QuestPage, Servers, HistoryPage, SettingsPage, FolderPage, QuotaPage]) }, [live.seen])
+  useEffect(() => { if (live.seen) scheduleMediaPrefetch() }, [live.seen])
 
   if (!live.seen) return <Gate live={live} />
 
@@ -282,7 +288,8 @@ function App() {
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={route.view} quest={route.quest} /></aside>}
     <PhoneBar route={route} view={view} project={project} />
     <Notices live={live} />
-    <WaitingVoice route={route} project={project} view={view} speech={!!live.speech} />
+    <Pictures />
+    {live.speech && <WaitingVoice route={route} project={project} view={view} />}
     <Share live={live} />
     <Files />
     <SearchPanel project={project} />
@@ -435,17 +442,6 @@ if (!location.hash && device().start === "chat") {
   let last = ""
   try { last = localStorage.getItem("last") ?? "" } catch {}
   if (/^w\/[\w.-]+$/.test(last)) location.replace(`#${last}/chat`)
-}
-
-function WaitingVoice({ speech, ...props }: { route: Route; project?: Project; view: string; speech: boolean }) {
-  const [Banner, setBanner] = useState<ComponentType<{ route: Route; project?: Project; view: string }>>()
-  useEffect(() => {
-    if (!speech || Banner) return
-    let here = true
-    void import("./dictation.tsx").then(m => { if (here) setBanner(() => m.WaitingVoiceBanner) }).catch(() => {})
-    return () => { here = false }
-  }, [speech, Banner])
-  return Banner ? <Banner {...props} /> : null
 }
 
 createRoot(document.getElementById("app")!).render(<App />)

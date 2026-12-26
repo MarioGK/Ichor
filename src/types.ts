@@ -750,6 +750,7 @@ export type Tavern = { id: string; project: string; quest?: string; from: string
 export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
+export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
 /** A recording whose text comes later, because the speech service was away or used up. */
 export type LateVoice = {
   /** Who sent it, and whether that was the owner: their words are known then. */
@@ -761,7 +762,7 @@ export type LateVoice = {
   /** The text, when it was there before the message. */
   text?: string
 }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: LateVoice }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: LateVoice }
 
 /** One night's care of a workspace, or a fresh-start memory clear, and how to take it back. */
 export type Routine = { id: string; project: string; kind: "tidy" | "improve" | "fresh"; state: "running" | "done" | "failed" | "undone"; run?: Run; at: number; ended?: number; changes?: string[]; why?: string; undo?: { kind: Kind; doc: unknown }[] }

@@ -36,6 +36,7 @@ import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { PlanProofs, ProofList } from "../proof.tsx"
 import { questAdditions, type QuestAddition } from "../quest.tsx"
+import { attachMarked } from "../composer.tsx"
 import { Attachment } from "./chat.tsx"
 import { feel } from "../effects/feel.ts"
 import { agentsLabel, counts } from "../counts.ts"
@@ -815,7 +816,9 @@ const PartsMap = memo(function PartsMap({
   showDoneMap,
   onToggleDoneMap,
   flashedTaskId,
+  onMark,
 }: {
+  onMark?: (file: File) => true | string | Promise<true | string>
   q: Quest
   tasks: Task[]
   guest?: boolean
@@ -1167,7 +1170,7 @@ const PartsMap = memo(function PartsMap({
               </div>
             )}
 
-            {taskShots.length > 0 && <ProofShots shots={taskShots} label={`Part #${selectedTask.n} pictures`} />}
+            {taskShots.length > 0 && <ProofShots shots={taskShots} label={`Part #${selectedTask.n} pictures`} onMark={onMark} />}
 
             {!guest && (
               <>
@@ -2191,8 +2194,12 @@ export function QuestPageView({
   }
 
   const beforeWork = [q.state, q.state === "paused" ? q.before : undefined].some(x => x === "posted" || x === "planning" || x === "asking")
+  const markProof = locked ? undefined : (file: File) => attachMarked(q.project, { project: q.project }, file, {
+    prefix: q.n !== undefined ? `About quest ${q.n}, "${q.title}": ` : `About "${q.title}": `,
+    open: `w/${q.project}/chat`,
+  })
   const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
-    <ProofList q={q} tasks={tasks} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} />
+    <ProofList q={q} tasks={tasks} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} />
   )
 
   const planSection = hasPlan && q.plan && (
@@ -2277,7 +2284,7 @@ export function QuestPageView({
         <div className="gq-sub">
           <h3>Files</h3>
           <ul className="gq-media">
-            {q.media.map(id => <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} /></li>)}
+            {q.media.map(id => <li key={id}><Attachment id={id} media={media.find(x => x.id === id)} onMark={markProof} /></li>)}
           </ul>
         </div>
       )}
@@ -2838,6 +2845,7 @@ export function QuestPageView({
                 />
               </Plate>
             ) : <VictoryHero
+              onMark={markProof}
               q={q}
               tasks={tasks}
               project={project}
@@ -2896,6 +2904,7 @@ export function QuestPageView({
                 <div className="gq-fold-body gq-victory-more">
                   {tasks.length > 0 && (
                     <PartsMap
+                      onMark={markProof}
                       q={q}
                       tasks={tasks}
                       guest={guest}
@@ -3191,7 +3200,7 @@ export function QuestPageView({
                 <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                 {showStandaloneShots && (
                   <Plate tone="calm" cut="md" className="gq-side-card">
-                    <ProofShots shots={looseShots} label="Pictures" />
+                    <ProofShots shots={looseShots} label="Pictures" onMark={markProof} />
                   </Plate>
                 )}
                 {devDetailsSection}
@@ -3203,6 +3212,7 @@ export function QuestPageView({
               <div className="gq-col-battle">
                 {showFight && (
                   <JudgeFight
+                    onMark={markProof}
                     q={q}
                     tasks={tasks}
                     project={project}
@@ -3225,6 +3235,7 @@ export function QuestPageView({
 
                 {tasks.length > 0 && (
                   <PartsMap
+                    onMark={markProof}
                     q={q}
                     tasks={tasks}
                     guest={guest}
@@ -3249,7 +3260,7 @@ export function QuestPageView({
               <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
               {showStandaloneShots && (
                 <Plate tone="calm" cut="md" className="gq-side-card">
-                  <ProofShots shots={looseShots} label="Pictures" />
+                  <ProofShots shots={looseShots} label="Pictures" onMark={markProof} />
                 </Plate>
               )}
               {devDetailsSection}

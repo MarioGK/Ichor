@@ -111,7 +111,7 @@ if (!chromeBin) {
 }
 
 const PNG_1X1 = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8XQAAAAASUVORK5CYII=",
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP8/x8AAwMCAHwG0LwAAAAASUVORK5CYII=",
   "base64",
 )
 const now = Date.now()
@@ -347,7 +347,7 @@ const docs: SeedDoc[] = [
   { kind: "project", doc: { ...sampleProject, id: "cinder", name: "Cinder Notes", url: "https://example.invalid/cinder.git", archived: undefined } },
   { kind: "project", doc: { ...sampleProject, id: "vault", name: "Old Vault", url: "https://example.invalid/vault.git", archived: ago(200) } },
   { kind: "project", doc: { ...sampleProject, id: "hall", name: "Design Hall", url: "https://example.invalid/hall.git", archived: undefined, members: ["guest-1"] } },
-  { kind: "media", doc: { id: "med-banner", name: "banner.png", type: "image/png", size: PNG_1X1.length, by: "owner", at: ago(20), project: "lantern" } },
+  { kind: "media", doc: { id: "medbanner", name: "banner.png", type: "image/png", size: PNG_1X1.length, by: "owner", at: ago(20), project: "lantern" } },
   {
     kind: "quest",
     doc: {
@@ -376,7 +376,7 @@ const docs: SeedDoc[] = [
   },
   { kind: "message", doc: { id: "m-owner-md", project: "lantern", from: "you", by: "owner", text: RAW_MD, at: ago(25) } },
   { kind: "message", doc: { id: "m-god-1", project: "lantern", from: "god", text: "Ready to adjust the mobile spacing whenever you say go.", at: ago(24) } },
-  { kind: "message", doc: { id: "m-pic", project: "lantern", from: "you", by: "owner", text: "", media: ["med-banner"], at: ago(20) } },
+  { kind: "message", doc: { id: "m-pic", project: "lantern", from: "you", by: "owner", text: "", media: ["medbanner"], at: ago(20) } },
   { kind: "message", doc: { id: "asking-q-ask-0-0-aaa", project: "lantern", from: "god", quest: "q-ask", text: "Plan for quest 4 is ready.", at: ago(18) } },
   { kind: "message", doc: { id: "done-q-orphan-0-0-aaa", project: "lantern", from: "god", quest: "q-orphan-gone", text: "Earlier quest update kept on the timeline.", at: ago(17) } },
   {
@@ -402,7 +402,7 @@ const docs: SeedDoc[] = [
 const ichor = await startIchor({
   docs,
   sessions: [{ token: GUEST_TOKEN, user: "guest-1", email: "maya@example.com" }],
-  media: [{ id: "med-banner", bytes: PNG_1X1 }],
+  media: [{ id: "medbanner", bytes: PNG_1X1 }],
 })
 const browser = await startBrowser({ chromeBin })
 
