@@ -78,6 +78,7 @@ import {
 import { questGlance } from "./glance.ts"
 import { GoLiveCard } from "./golive.tsx"
 import { NotesList, questNotes } from "./notes.tsx"
+import { TakeBack } from "./takeback.tsx"
 import {
   Button,
   Done,
@@ -706,7 +707,7 @@ function buildTimeline(
           break
         case "paused": text = "Paused"; break
         case "resumed": text = "Resumed"; break
-        case "stopped": text = q.joined !== undefined ? `Joined with quest ${q.joined}` : "Stopped"; break
+        case "stopped": text = q.joined !== undefined ? `Joined with quest ${q.joined}` : why === "Taken back." ? "Taken back" : "Stopped"; break
         case "waits":
           text = e.cause === "room" ? "Waiting for a server"
             : e.cause === "quest" ? "Waiting for another quest"
@@ -758,7 +759,7 @@ function buildTimeline(
   }
   if (q.ended) {
     const endKind: Happened["what"] = q.state === "delivered" ? "delivered" : q.state === "stopped" ? "stopped" : "stuck"
-    const endText = q.state === "delivered" ? "Delivered" : q.state === "stopped" ? "Stopped" : badge(q)
+    const endText = q.state === "delivered" ? "Delivered" : q.state === "stopped" ? (q.undo ? "Taken back" : "Stopped") : badge(q)
     push(q.ended, 8, endKind, endText)
   }
 
@@ -1400,7 +1401,7 @@ function QuestOrders({
   const mainAction = status.act?.what
   const showAnyway = canAct && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = canAct && can(q, "resume") && q.state === "paused" && mainAction !== "resume"
-  const showAgain = canAct && can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || q.state === "stopped")
+  const showAgain = canAct && can(q, "again") && ((q.state === "stuck" && mainAction !== "again" && !youIds.has("again")) || (q.state === "stopped" && !q.undo))
   const showChanges = canAct && changeable && !youIds.has("change")
   const showAdds = canAct && addable
   const showPause = canAct && can(q, "pause") && ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
@@ -2855,6 +2856,8 @@ export function QuestPageView({
               onTry={handleTry}
             />}
 
+            <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
+
             {!q.report && proofSection}
 
             {/* Victory mode returns early without QuestOrders, so additions render once here. */}
@@ -3031,6 +3034,8 @@ export function QuestPageView({
                   <span className="gq-vein-fill" style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, glance.progress))})` }} />
                 </div>
               </Plate>
+
+              {q.undo && <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />}
 
               {/* Gold You Plate — or GoLiveCard in state push? — above everything else when owner must act */}
               {isGoLive ? (
