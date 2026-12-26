@@ -38,7 +38,7 @@ Each quest chat is isolated by both workspace `project` and `Message.questChat` 
 
 Discussion alone lets the owner ask questions, brainstorm alternatives and draft plans without creating quests or changing running work. Explicit requests update the appropriate existing quest when possible. Pending sends, failures, retries, dictation, voice uploads and attachments retain optional `questChat` through `localStorage` outbox normalization, reload recovery and voice delivery routes. Archived workspaces hide the composer and show the outbox and archived notice with **Bring it back**.
 
-See [Quest Chat](../../src/web/game/quest-chat.tsx), [Quest Page](../../src/web/game/quest.tsx), [outbox](../../src/web/outbox.ts), [live streams](../../src/web/saying.ts), [workspace chat filtering](../../src/web/game/chat/use-chat-stream.ts) and [focused checks](../../deploy/tests/quest-chat-page.ts).
+See [Quest Chat](../../src/web/game/quest-chat.tsx), [Quest Page](../../src/web/game/quest.tsx), [outbox](../../src/web/outbox.ts), [live streams](../../src/web/saying.ts), [workspace chat filtering](../../src/web/game/chat/use-chat-stream.ts), [focused checks](../../deploy/tests/quest-chat-page.ts) and [live reply and history checks](../../deploy/tests/quest-chat-stream-history.ts).
 
 ## Correct or delete a quest
 

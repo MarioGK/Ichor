@@ -30,7 +30,7 @@ export const orders = {
     await (spoken !== words ? withoutOwnerAction(send) : send())
     return mid ? { got: mid } : undefined
   },
-  older: (x, me) => ({ older: shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER))) }),
+  older: (x, me) => ({ older: shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER)), opt(x.questChat, id)) }),
   search(x, me) {
     if (tooMany(`search ${me.id}`, me.owner ? 300 : 120)) no("Searching too fast. Wait a moment.")
     const ask = Math.floor(num(x.ask, 0, Number.MAX_SAFE_INTEGER))

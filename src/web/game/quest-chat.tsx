@@ -2,7 +2,8 @@
  * Direct owner Chat with the God about a single quest.
  * Lives inside the lazy quest chunk; reuses Message, Composer, Outbox, Scroll, live store and saying.
  */
-import { useCallback, useId, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { CHAT_PAGE } from "../../chat-history.ts"
 import type { Media, Message as MessageDoc, Project, Quest, Task, User } from "../../types.ts"
 import { attachMarked, Composer, Outbox } from "../composer.tsx"
 import { order, useConnectionState, useLiveSlice, useMe, useMessages, useProjects, useQuests, useUsers, type State } from "../live.ts"
@@ -316,16 +317,22 @@ export function QuestChat({
     speech: s.speech,
     wrong: s.wrong,
     first: s.first[historyKey],
+    start: s.historyStart?.[historyKey],
   }))
   const mineInput = useMemo(() => ({ me, state: connState, message: rawMessages }) as State, [me, connState, rawMessages])
   const shownMessages = useWithMine(mineInput)
-  const scoped = useMemo(() => filterQuestChatMessages(shownMessages, q.project, q.id), [shownMessages, q.project, q.id])
+  // The workspace preview can contain zero rows for this quest, or just an old pending note.
+  useEffect(() => {
+    if (connState === "open" && me?.role === "owner" && !slice.first && slice.start === undefined) {
+      order("older", { project: q.project, questChat: q.id, before: Number.MAX_SAFE_INTEGER })
+    }
+  }, [connState, me?.role, q.project, q.id, slice.first, slice.start])
+  const scoped = useMemo(() => filterQuestChatMessages(rawMessages, q.project, q.id), [rawMessages, q.project, q.id])
   const speaking = useSaying()
-  const hasOlder = !slice.first && scoped.length >= 300
+  const hasOlder = !slice.first && slice.start !== undefined && scoped.length >= CHAT_PAGE
   const onLoadOlder = useCallback(() => {
-    const before = scoped.length ? scoped[0]!.at : Date.now() + 1
-    order("older", { project: q.project, questChat: q.id, before })
-  }, [q.project, q.id, scoped])
+    order("older", { project: q.project, questChat: q.id, before: slice.start })
+  }, [q.project, q.id, slice.start])
   const onAnswerQuestion = useCallback(
     (questId: string, questionId: string, text: string) => order("answer", { quest: questId, question: questionId, text }),
     [],

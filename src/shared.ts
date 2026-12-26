@@ -56,8 +56,10 @@ export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | u
 function newest(messages: Message[], owner: boolean) {
   const count = new Map<string, number>()
   return messages.sort((a, b) => b.at - a.at).filter(m => {
-    const n = (count.get(m.project) ?? 0) + 1
-    count.set(m.project, n)
+    // Keep a bounded preview across all quest chats without displacing workspace history.
+    const key = m.questChat ? m.project + "\0chat" : m.project
+    const n = (count.get(key) ?? 0) + 1
+    count.set(key, n)
     return n <= PAGE || (owner && (freshNote(m) || m.suggest?.state === "open"))
   }).reverse()
 }
@@ -85,9 +87,10 @@ function visibleDocs(me: Me) {
 /** The page before, of the chat of one God.
  *  When `to` names a message to reach, brings everything from a little before it up to `before`, without a gap, at most 5,000.
  *  When `since` gives a time, brings everything from a little before the first message with `at > since` up to `before`, newest 5,000 if more. */
-export function older(me: Me, project: string, before: number, to?: string, since?: number): Message[] {
+export function older(me: Me, project: string, before: number, to?: string, since?: number, questChat?: string): Message[] {
   const p = myGod(me, project).id, s = me.owner ? undefined : seen(me)
-  const chat = all("message").flatMap(m => m.wake || m.project !== p ? [] : s ? (partOf(s, "message", m) as Message | undefined) ?? [] : forOwner("message", m))
+  if (questChat !== undefined && (!me.owner || get("quest", questChat)?.project !== p)) return []
+  const chat = all("message").flatMap(m => m.wake || m.project !== p || m.questChat !== questChat ? [] : s ? (partOf(s, "message", m) as Message | undefined) ?? [] : forOwner("message", m))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
   if (!to && since === undefined) return chat.filter(m => m.at < before).slice(-PAGE)
   const hit = chat.findIndex(m => to ? m.id === to : m.at > since!)
