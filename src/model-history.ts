@@ -1,7 +1,8 @@
 /** Pure per-model task history from stored quests and tasks. Runs in the browser and on the server. */
-import { inferCause, type Cause } from "./history.ts"
+import { inferCause } from "./history.ts"
+import { duration, taskHistory } from "./model-attempts.ts"
 import { splitModel } from "./model-words.ts"
-import type { Happened, Quest, Task } from "./types.ts"
+import type { Quest, Task } from "./types.ts"
 
 export const MIN_TASKS = 10
 
@@ -13,10 +14,6 @@ export type ModelStats = {
   enough: boolean
 }
 
-const EXCUSED = new Set<Cause>(["limit", "server", "merge"])
-
-const baseModel = (value: string | undefined): string => value ? splitModel(value).key : ""
-
 function median(values: number[]): number {
   if (!values.length) return 0
   const s = [...values].sort((a, b) => a - b)
@@ -24,157 +21,181 @@ function median(values: number[]): number {
   return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2
 }
 
-type Attempt = {
+export type ModelRow = {
   model: string
-  started?: number
-  ended?: number
-  outcome?: "done" | "fault" | "excused"
-}
-
-type Bucket = {
-  tasks: number
+  finished: number
+  started: number
   firstTry: number
-  minutes: number[]
+  repaired: number
+  repairTasks: number
+  measuredMs: number
+  timedAttempts: number
+  attempts: number
 }
 
-function taskEvents(events: readonly Happened[], n: number): Happened[] {
-  return events
-    .filter(e => {
-      if (e.n !== n) return false
-      if (e.what === "begun" || e.what === "check" || e.what === "done") return true
-      if (e.what === "again") return !e.who || e.who === "task" || e.who === "check"
-      if (e.what === "lost") return e.who === "task" || e.who === "check"
-      return false
-    })
-    .sort((a, b) => a.at - b.at)
+export type EverydaySample = {
+  quest: string
+  model: string
+  firstMs: number
+  totalMs: number
+  complete: boolean
 }
 
-function recordBucket(buckets: Map<string, Bucket>, model: string, firstTry: boolean, minutes: number) {
-  let b = buckets.get(model)
-  if (!b) {
-    b = { tasks: 0, firstTry: 0, minutes: [] }
-    buckets.set(model, b)
-  }
-  b.tasks++
-  if (firstTry) b.firstTry++
-  b.minutes.push(minutes)
+export type ModelReport = {
+  questCount: number
+  taskCount: number
+  unknownFinished: number
+  rows: ModelRow[]
+  samples: EverydaySample[]
 }
 
-function collectTask(t: Task, qEvents: readonly Happened[], buckets: Map<string, Bucket>) {
-  const role = t.role ?? "builder"
-  if (role !== "builder" && role !== "repair") return
-  if (t.state !== "done" && t.state !== "stuck") return
+function delivery(q: Quest) {
+  if (q.ended !== undefined && Number.isFinite(q.ended)) return q.ended
+  return q.events?.findLast(e => e.what === "delivered" && Number.isFinite(e.at))?.at ?? -Infinity
+}
 
-  const events = taskEvents(qEvents, t.n)
-  const hasBegun = events.some(e => e.what === "begun")
-  if (!hasBegun) {
-    // Legacy or partial-event task without `begun`: use actual run document (never planned `t.model`).
-    const run = t.run
-    const model = baseModel(run?.model)
-    if (!model || !run || run.ended === undefined || run.ended < run.started) return
-    const firstTry = t.state === "done" && (t.tries ?? 1) <= 1
-    recordBucket(buckets, model, firstTry, (run.ended - run.started) / 60_000)
-    return
-  }
+// Leaving the fast lane discards its tasks and starts numbering again.
+function taskEvents(q: Quest) {
+  const events = q.events ?? []
+  const reset = events.findLastIndex(e => e.what === "large")
+  return reset < 0 ? events : events.slice(reset + 1)
+}
 
-  const attempts: Attempt[] = []
-  let open: Attempt | null = null
-  let inCheck = false
+type StoredTask = Task & { conflictingRuns?: boolean }
 
-  for (const e of events) {
-    if (e.what === "begun") {
-      open = { model: baseModel(e.model), started: e.at }
-      inCheck = false
-    } else if (e.what === "check") {
-      inCheck = true
-      if (open && open.ended === undefined) open.ended = e.at
-    } else if (e.what === "done") {
-      inCheck = false
-      if (open) {
-        if (!open.model && t.run?.model) open.model = baseModel(t.run.model)
-        if (open.ended === undefined) open.ended = e.at
-        open.outcome = "done"
-        attempts.push(open)
-        open = null
-      }
-    } else if (e.what === "again") {
-      const cause = inferCause(e)
-      const excused = EXCUSED.has(cause)
-      if (open) {
-        if (!open.model && !inCheck) open.model = baseModel(e.model)
-        if (open.ended === undefined) open.ended = e.at
-        open.outcome = excused ? "excused" : "fault"
-        attempts.push(open)
-        open = null
-      } else {
-        attempts.push({ model: baseModel(e.model), outcome: excused ? "excused" : "fault" })
-      }
-      inCheck = false
-    } else if (e.what === "lost") {
-      if (e.who === "check") {
-        // A lost helper check does not end or blame the builder attempt.
-        inCheck = false
-        continue
-      }
-      const cause = inferCause(e)
-      const excused = EXCUSED.has(cause)
-      if (open) {
-        if (!open.model) open.model = baseModel(e.model)
-        if (open.ended === undefined) open.ended = e.at
-        open.outcome = excused ? "excused" : "fault"
-        attempts.push(open)
-        open = null
-      }
-      inCheck = false
+function work(quests: Map<string, Quest>, tasks: readonly Task[]) {
+  const byQuest = new Map<string, Map<number, StoredTask>>()
+  for (const t of tasks) {
+    if (!quests.has(t.quest)) continue
+    let group = byQuest.get(t.quest)
+    if (!group) byQuest.set(t.quest, group = new Map())
+    const prior = group.get(t.n)
+    if (!prior || (prior.state !== "done" && t.state === "done")) group.set(t.n, t)
+    else if (prior.state === "done" && t.state === "done" && t.run && !prior.conflictingRuns) {
+      if (!prior.run) group.set(t.n, t)
+      else if (splitModel(prior.run.model).key !== splitModel(t.run.model).key || prior.run.started !== t.run.started
+        || (prior.run.ended !== undefined && t.run.ended !== undefined && prior.run.ended !== t.run.ended)) {
+        group.set(t.n, { ...prior, conflictingRuns: true })
+      } else if (prior.run.ended === undefined) group.set(t.n, t)
     }
   }
+  return byQuest
+}
 
-  // Group non-excused attempts on this task by the actual model that ran.
-  const byModel = new Map<string, Attempt[]>()
-  for (const a of attempts) {
-    if (a.outcome === "excused" || !a.outcome || !a.model) continue
-    const list = byModel.get(a.model)
-    if (list) list.push(a)
-    else byModel.set(a.model, [a])
-  }
+const isWork = (t: Task) => !t.role || t.role === "builder" || t.role === "repair"
 
-  for (const [model, list] of byModel) {
-    // Only count models whose attempts on this task have real start/end times.
-    let totalMs = 0
-    let hasTimes = true
-    let hadFault = false
-    let hadDone = false
-    for (const a of list) {
-      if (a.started === undefined || a.ended === undefined || a.ended < a.started) {
-        hasTimes = false
-        break
-      }
-      totalMs += a.ended - a.started
-      if (a.outcome === "fault") hadFault = true
-      if (a.outcome === "done") hadDone = true
+type History = ReturnType<typeof taskHistory>
+
+function record(rows: Map<string, ModelRow>, h: History, repair: boolean) {
+  function row(model: string) {
+    let r = rows.get(model)
+    if (!r) {
+      r = { model, finished: 0, started: 0, firstTry: 0, repaired: 0, repairTasks: 0, measuredMs: 0, timedAttempts: 0, attempts: 0 }
+      rows.set(model, r)
     }
-    if (!hasTimes) continue
-    // A model passed at the first try when it finished cleanly with no fault retry of its own.
-    recordBucket(buckets, model, hadDone && !hadFault, totalMs / 60_000)
+    return r
+  }
+  for (const a of h.attempts) {
+    if (!a.model) continue
+    const r = row(a.model)
+    r.attempts++
+    const ms = duration(a)
+    if (ms !== undefined) {
+      r.timedAttempts++
+      r.measuredMs += ms
+    }
+  }
+  if (h.finished) {
+    const r = row(h.finished)
+    r.finished++
+    if (repair) r.repairTasks++
+  }
+  if (h.quality) {
+    const r = row(h.quality.model)
+    r.started++
+    if (h.quality.outcome === "done") r.firstTry++
+    else r.repaired++
   }
 }
 
-/** Aggregates finished builder and repair task outcomes per base model (without level). */
+function everyday(q: Quest, tasks: Task[], histories: Map<number, History>): EverydaySample | undefined {
+  const events = q.events ?? []
+  if (!q.small || q.large || events.some(e => e.what === "large")) return
+  const builders = tasks.filter(t => isWork(t) && t.role !== "repair")
+  if (builders.length !== 1) return
+  const builder = histories.get(builders[0]!.n)
+  if (!builder) return
+  const initial = builder.missing ? undefined : builder.attempts[0]
+  const backs = events.filter(e => e.what === "back").length
+  const repairs = Math.max(backs, q.round - 1, q.found?.length ?? 0)
+  const interrupted = !!q.merges || events.some(e =>
+    (e.what === "lost" || e.what === "again" || e.what === "back")
+    && ["merge", "server", "limit"].includes(inferCause(e)))
+  const missingTask = events.some(e => (e.what === "begun" || e.what === "done") && e.n !== undefined
+    && !tasks.some(t => t.n === e.n))
+  const all = [...histories.values()]
+  const missing = missingTask || histories.size !== tasks.filter(isWork).length || histories.size - 1 < repairs
+    || all.some(h => h.missing || !h.attempts.length)
+  const complete = !interrupted && !missing && all.every(h => h.complete)
+  // Missing times must never become zero-length turns in a comparison.
+  const firstMs = initial ? duration(initial) : undefined
+  const totalMs = missing ? NaN : all.flatMap(h => h.attempts).reduce((sum, a) => sum + (duration(a) ?? NaN), 0)
+  return { quest: q.id, model: initial?.model ?? "", firstMs: firstMs ?? NaN, totalMs, complete }
+}
+
+export function recentModelHistory(quests: readonly Quest[], tasks: readonly Task[], project: string): ModelReport {
+  const delivered = quests.filter(q => q.project === project && q.state === "delivered")
+    .sort((a, b) => delivery(b) - delivery(a) || b.n - a.n || a.id.localeCompare(b.id))
+  const window = new Map<string, Quest>()
+  for (const q of delivered) {
+    if (!window.has(q.id)) window.set(q.id, q)
+    if (window.size === 50) break
+  }
+  const byQuest = work(window, tasks)
+  const rows = new Map<string, ModelRow>()
+  const report: ModelReport = { questCount: window.size, taskCount: 0, unknownFinished: 0, rows: [], samples: [] }
+  for (const q of window.values()) {
+    const mine = [...(byQuest.get(q.id)?.values() ?? [])]
+    const histories = new Map<number, History>()
+    const events = taskEvents(q)
+    for (const t of mine) {
+      if (!isWork(t) || t.state !== "done") continue
+      const h = taskHistory(t, events)
+      histories.set(t.n, h)
+      report.taskCount++
+      if (!h.finished) report.unknownFinished++
+      record(rows, h, t.role === "repair")
+    }
+    const sample = everyday(q, mine, histories)
+    if (sample) report.samples.push(sample)
+  }
+  report.rows = [...rows.values()].sort((a, b) => b.finished - a.finished || a.model.localeCompare(b.model))
+  return report
+}
+
+/** Existing workspace sentences use the originating model's own non-excused minutes. */
 export function modelHistory(
   quests: readonly Quest[],
   tasks: readonly Task[],
   project?: string,
 ): Record<string, ModelStats> {
-  const byQuest = new Map<string, Quest>()
-  for (const q of quests) {
-    if (!project || q.project === project) byQuest.set(q.id, q)
-  }
-
-  const buckets = new Map<string, Bucket>()
-  for (const t of tasks) {
-    const q = byQuest.get(t.quest)
-    if (!q) continue
-    collectTask(t, q.events ?? [], buckets)
+  const byQuest = new Map(quests.filter(q => !project || q.project === project).map(q => [q.id, q]))
+  const buckets = new Map<string, { tasks: number; firstTry: number; minutes: number[] }>()
+  for (const [id, group] of work(byQuest, tasks)) {
+    const events = taskEvents(byQuest.get(id)!)
+    for (const t of group.values()) {
+      if (!isWork(t) || (t.state !== "done" && t.state !== "stuck")) continue
+      const { quality, attempts } = taskHistory(t, events)
+      if (!quality) continue
+      const { model } = quality
+      let b = buckets.get(model)
+      if (!b) buckets.set(model, b = { tasks: 0, firstTry: 0, minutes: [] })
+      b.tasks++
+      if (quality.outcome === "done") b.firstTry++
+      const own = attempts.filter(a => a.model === model && a.outcome !== "excused")
+      const ms = own.reduce((sum, a) => sum + (duration(a) ?? NaN), 0)
+      if (Number.isFinite(ms)) b.minutes.push(ms / 60_000)
+    }
   }
 
   const out: Record<string, ModelStats> = {}
@@ -183,7 +204,7 @@ export function modelHistory(
       model,
       tasks: b.tasks,
       firstTry: b.firstTry,
-      medianMinutes: median(b.minutes),
+      medianMinutes: b.minutes.length ? median(b.minutes) : NaN,
       enough: b.tasks >= MIN_TASKS,
     }
   }
@@ -203,5 +224,6 @@ function aboutMinutes(m: number): string {
 /** Plain summary sentence for a model's workspace history, or undefined with fewer than 10 tasks. */
 export function historyLine(h: ModelStats | undefined): string | undefined {
   if (!h || !h.enough || h.tasks < MIN_TASKS) return undefined
+  if (!Number.isFinite(h.medianMinutes)) return `In this workspace ${h.firstTry} of ${h.tasks} tasks passed at the first try.`
   return `In this workspace ${h.firstTry} of ${h.tasks} tasks passed at the first try, about ${aboutMinutes(h.medianMinutes)} each.`
 }
