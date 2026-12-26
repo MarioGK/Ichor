@@ -2,6 +2,7 @@
  *  Kept free of chat internals so other pages (quest pages, findings, tasks, changes) reuse the same parts directly. */
 import { where } from "./where.ts"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { flushSync } from "react-dom"
 import { cut, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
 import { snippet } from "../reply.ts"
 import { hide } from "../secret.ts"
@@ -1862,15 +1863,6 @@ export function ComposerCites({
   const [goneKeys, setGoneKeys] = useState<ReadonlySet<string>>(() => new Set())
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
-  useEffect(() => {
-    if (!editingKey) return
-    const el = inputRef.current
-    if (!el) return
-    el.closest(".cite-chip")?.scrollIntoView({ block: "nearest" })
-    el.focus()
-    el.setSelectionRange(el.value.length, el.value.length)
-  }, [editingKey])
-
   // Auto-size active comment textarea up to 3 lines.
   const activeNote = cites.find(c => c.key === editingKey)?.note ?? ""
   useLayoutEffect(() => {
@@ -1879,6 +1871,24 @@ export function ComposerCites({
     el.style.height = "auto"
     el.style.height = `${Math.min(el.scrollHeight, 84)}px`
   }, [editingKey, activeNote])
+
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.focus({ preventScroll: true })
+    el.setSelectionRange(el.value.length, el.value.length)
+
+    // The keyboard can shrink the tray below the height of a single chip.
+    const reveal = () => {
+      if (document.activeElement === el) el.scrollIntoView({ block: "nearest", inline: "nearest" })
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(el)
+    const tray = el.closest(".cite-tray")
+    if (tray) observer.observe(tray)
+    return () => observer.disconnect()
+  }, [editingKey])
 
   if (!cites.length) return null
 
@@ -1943,7 +1953,10 @@ export function ComposerCites({
                 className="cite-chip-body"
                 aria-expanded={isEditing}
                 aria-label={c.note ? `Edit comment for ${label || "citation"}` : `Add comment for ${label || "citation"}`}
-                onClick={() => setEditingCiteKey(chat, isEditing ? undefined : c.key)}
+                onClick={() => {
+                  // One native activation (never a scroll). Mount and focus before the gesture ends.
+                  flushSync(() => setEditingCiteKey(chat, isEditing ? undefined : c.key))
+                }}
               >
                 <span className="cite-chip-preview">{preview}</span>
                 {!isEditing && c.note && <span className="cite-chip-note">{c.note}</span>}
