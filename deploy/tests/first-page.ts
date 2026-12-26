@@ -558,7 +558,7 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
   const markHtml = renderBoardCard(qFirst)
   const markMatch = markHtml.match(/<span[^>]*data-first-mark=""[^>]*>([\s\S]*?)<\/span>\s*<\/span>|<span[^>]*data-first-mark=""[^>]*>[\s\S]*?<span>First<\/span><\/span>/)
   need(markMatch, "Could not locate rendered FirstMark HTML")
-  const decodedSvg = decodeURIComponent(markMatch[0]!.match(/data:image\/svg\+xml;charset=utf-8,([^"]+)/)?.[1] ?? "")
+  const decodedSvg = decodeURIComponent(markMatch[0]!.match(/data:image\/svg\+xml;(?:charset=utf-8|utf8),([^"]+)/)?.[1] ?? "")
   need(decodedSvg.includes("<svg") && decodedSvg.includes('fill="#f4f5f8"'), `FirstMark icon must be one-colour SVG, got: ${decodedSvg}`)
   const fills = [...new Set([...decodedSvg.matchAll(/fill="([^"]+)"/g)].map(m => m[1]!))]
   need(fills.length === 1, `FirstMark icon must use strictly one colour, got: ${fills.join(", ")}`)
