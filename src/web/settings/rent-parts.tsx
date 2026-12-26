@@ -82,7 +82,13 @@ const STATE = { making: "Being made ready", awake: "Awake", asleep: "Asleep", le
 export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
   const live = useLiveSlice(s => ({ project: s.project, quest: s.quest })), tasks = useAllTasks(), now = useNow() || Date.now()
   if (!list.length) return <p className="dim">No machine is there now. That is normal: one comes when there is work for it.</p>
-  return <ul className="st-machines">{list.map(s => {
+  const sleeping = list.filter(s => s.rented?.state === "asleep")
+  const saved = sleeping.reduce((sum, s) => sum + (s.rented?.size ? hourly(s.rented.size) - hourly(s.rented.size, true) : 0), 0)
+  const total = list.reduce((n,s) => n + (s.rented?.used?.tests ?? 0), 0)
+  return <>
+    <p>{list.filter(s => s.rented?.state === "awake").length} awake · {sleeping.length} asleep · {total} tests today</p>
+    {saved > 0 && <p className="dim">Sleep saves {price(saved)}/hour compared with keeping these machines awake.</p>}
+    <ul className="st-machines">{list.map(s => {
     const r = s.rented!, size = r.size, asleep = r.state === "asleep", n = running(live, tasks, s.id)
     const does = r.job ? r.job : n ? `${n} ${n === 1 ? "agent works" : "agents work"} there` : r.drain ? "Hardly used, so it sleeps soon" : r.state === "awake" ? "Nothing to do, so it sleeps soon" : undefined
     return <li key={s.id} data-awake={!asleep || undefined}>
@@ -92,13 +98,13 @@ export function Machines({ list, named }: { list: Server[]; named?: boolean }) {
       {does && <p>{does}</p>}
       {size && <small>{words(size)} · {price(hourly(size, asleep))} an hour{asleep ? " while asleep" : ""}</small>}
       {r.used && <small><Usage r={r} /></small>}
-      {r.net?.ip && <small>In your network as {s.id}, {r.net.ip}</small>}
+      {r.state === "awake" && r.net?.ip && <small>In your network as {s.id}, {r.net.ip}</small>}
       {r.net?.why && <small>Not in your network: {r.net.why} It works all the same.</small>}
       {r.state === "awake" && !s.on && !r.drain && <small>No new work. Sleeps when idle.</small>}
       {r.why && <p className="st-note" data-bad="">{r.why}</p>}
       <RentControls key={r.state} server={s} named={named} rate={size && price(hourly(size))} />
     </li>
-  })}</ul>
+  })}</ul></>
 }
 
 /** The key of one God. Its value goes out once and is never shown, kept in the page or written anywhere. */

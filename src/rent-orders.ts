@@ -17,6 +17,7 @@ const FIELDS: { [K in Exclude<keyof Rent, "most">]-?: (v: unknown) => NonNullabl
   day_usd: usd(1_000), month_usd: usd(10_000), all_day_usd: usd(10_000), all_month_usd: usd(100_000),
   type: v => TYPES.includes(v as RentType) ? v as RentType : no("Agent 37 has no such kind of machine."),
   cpu: whole(1, 64), memory_gb: whole(1, 256), disk_gb: whole(1, 2_000), idle_min: whole(1, 10_080), delete_days: whole(0, 365), wait_s: whole(0, 3_600),
+  adaptive: v => typeof v === "boolean" ? v : no("That is yes or no."),
   always: v => typeof v === "boolean" ? v : no("That is yes or no."),
   use: v => v === "both" || v === "tests" || v === "write" ? v : no("That is no use for a machine."),
 }
