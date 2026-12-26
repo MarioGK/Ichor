@@ -621,7 +621,7 @@ try {
     { id: samplesByFile.get("calc.ts")!.id, name: "calc.ts", codeWord: "COPPER-PRISM-65" },
     { id: samplesByFile.get("bundle.zip")!.id, name: "bundle.zip", codeWord: "INDIGO-ANCHOR-96" },
     { id: upDocm.id, name: "macro.docm", codeWord: "CRIMSON-MACRO-31", expectWarn: "macros" },
-    { id: upExe.id, name: "installer.exe", codeWord: "never opened or run", expectWarn: "Program file" },
+    { id: upExe.id, name: "installer.exe", codeWord: "This program has no readable script source. It was not run.", expectWarn: "Not run. Download only if you trust this file." },
     { id: upHtml.id, name: "evil.html", codeWord: "HTML-SAFE-CODE-88" },
     { id: upFakePng.id, name: "photo.png", codeWord: "FAKE-PNG-CODE-99", expectWarn: "Named as a picture, but it is a web page." },
     { id: upSvg.id, name: "evil.svg", codeWord: "SVG-SAFE-CODE-77" },
@@ -852,7 +852,7 @@ try {
   await page.waitFor(`(document.querySelector('[role="dialog"].vf-sheet')?.textContent || '').includes('LEGACY-NO-KIND-11')`, { timeout: 8_000, label: "quest page legacy file opened" })
   await page.press("Escape")
   await page.waitFor(`!document.querySelector('[role="dialog"].vf-sheet')`, { timeout: 6_000, label: "Escape closed quest viewer" })
-  bCheck((await page.eval<string>(`location.pathname`)) === "/forge/1-attachments-on-quest-page", "Escape in quest page viewer must keep quest route")
+  bCheck((await page.eval<string>(`location.pathname`)) === "/forge/1", "Escape in quest page viewer must keep quest route")
 
   // ---------------------------------------------------------------------------
   // 7. Direct navigation to HTML & SVG media URLs leaves no XSS mark

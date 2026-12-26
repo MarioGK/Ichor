@@ -87,7 +87,7 @@ async function cite(page: BrowserPage, q: Case) {
 }
 
 async function opened(page: BrowserPage, q: Case, action: string) {
-  await page.waitFor(`document.querySelector('.gq-page[data-quest="${q.id}"]') && location.pathname.startsWith("/lantern/${q.n}-")`, action)
+  await page.waitFor(`document.querySelector('.gq-page[data-quest="${q.id}"]') && location.pathname === "/lantern/${q.n}"`, action)
   console.log(action, await page.eval("location.pathname"))
 }
 
