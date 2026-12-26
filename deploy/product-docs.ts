@@ -91,7 +91,7 @@ export function checkProductDocs(write = false) {
     "### Delete a quest permanently",
     "separate from **Reject quest**",
     "cannot be undone in Ichor",
-    "Choose **Try again**",
+    "open the stopped quest in **History** and choose **Try again**",
     "quest number stays reserved",
     "release may have started",
     "still depends on this one",
