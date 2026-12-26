@@ -6,7 +6,7 @@ export type Space = Pick<Project, "id" | "name" | "names" | "named" | "was">
 export type Numbered = Pick<Quest, "id" | "n" | "project" | "title">
 
 /** What the server answers itself, by the first part of the path. A page never lies there. */
-export const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "media", "models", "open", "pdfjs", "push", "quota", "relay", "share", "voice"]
+export const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "github", "health", "join", "live", "logo", "looks", "media", "models", "open", "pdfjs", "push", "quota", "relay", "share", "voice"]
 /** Pages of Ichor itself. */
 const PAGES = ["menu", "servers", "skills", "folder", "settings"]
 /** No workspace is called so in an address. "w" and "r" are how addresses began before. */
