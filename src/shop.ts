@@ -32,7 +32,7 @@ const open = (s: Server) => {
   if (!s.rented) return !here.length
   if (s.rented.drain) return false
   const cores = s.load?.cores ?? 1, young = here.filter(j => Date.now() - j.since < NEW_MS).length
-  return here.length - (away.get(s.id) ?? 0) < Math.max(1, cores) && (s.load?.load1 ?? 0) + young * NEW_CORES < cores * BUSY
+  return here.length - (away.get(s.id) ?? 0) < Math.max(1, cores * 2) && (s.load?.load1 ?? 0) + young * NEW_CORES < cores * BUSY
 }
 /** What waits in each workspace, by its name: since when, and when it asked last. */
 const asked = new Map<string, Map<string, { since: number; last: number }>>()
@@ -67,6 +67,8 @@ const order = (s: Server) => s.rented ? 0 : hot(s) ? 2 : 1
 export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => order(a) - order(b) || (a.rented && b.rented ? at(b.id).length - at(a.id).length || idle(a) - idle(b) : idle(b) - idle(a)))
 /** Whether a rented machine could take one more job now. */
 export const shopOpen = (s: Server) => open(s) && shopFits(s)
+/** The fullest rented machine that still has room. An Angel goes there too: alone on an empty one it would keep that awake for almost nothing. */
+export const shopFullest = (p: Project) => shopServers(p).find(s => s.rented && shopOpen(s))
 /** Whether a rented machine is awake with cores left: then it gets what is useful anyway. */
 export const shopSpare = (p: Project) => may(p).some(s => s.rented && shopOpen(s))
 
