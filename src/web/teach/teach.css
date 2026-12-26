@@ -1,6 +1,7 @@
 /* The cards of the page "Teach". Colours and buttons come from style.css and the kit. */
 .tc { column-span: all; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; overflow-wrap: anywhere }
-.tc-status { position: sticky; top: 0; z-index: 3; background: var(--ground); display: grid; gap: 6px }
+.tc-status { display: grid; gap: 6px }
+.tc-status[data-active] { position: sticky; top: 0; z-index: 3; background: var(--ground) }
 .tc-status:empty { display: none }
 .tc-said { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); min-height: 44px; font-size: var(--size-2) }
 .tc-whose { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3) }
@@ -9,7 +10,6 @@
 .tc-none { color: var(--dim) }
 
 .tc-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start }
-@media (min-width: 1000px) { .tc-list { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
 .tc-card { min-width: 0; border: 1px solid var(--seam); border-radius: var(--round); background: var(--plate) }
 .tc-card[data-open] { border-color: var(--seam-2) }
 .tc .tc-head { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 58px; padding: var(--space-2) var(--space-3); border: 0; background: none; text-align: left }

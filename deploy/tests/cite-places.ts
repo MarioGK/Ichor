@@ -742,7 +742,7 @@ try {
         replaceSeedDoc(ichor.homeDir, "quest", { ...qFight, findings: [] })
         await ichor.restart()
         await page.reload()
-        await page.waitFor(`[...document.querySelectorAll(".gchat-item-msg")].some(el => el.textContent.includes("Review all four Angel findings."))`, "s2 reloaded after findings removed", 20_000)
+        await page.waitFor(`[...document.querySelectorAll(".gchat-item-msg")].some(el => el.textContent.includes("Review all four Angel findings.") && el.querySelectorAll(".cite-card-main").length === 4)`, "s2 reloaded after findings removed", 20_000)
         await page.eval(`(() => {
           const msg = [...document.querySelectorAll(".gchat-item-msg")].find(el => el.textContent.includes("Review all four Angel findings."));
           msg.querySelectorAll(".cite-card-main")[0].click();

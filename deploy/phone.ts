@@ -29,6 +29,7 @@ import {
 } from "./phone-weight.ts"
 import { interactionChecks, interactions } from "./phone-interactions.ts"
 import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle.ts"
+import { auditServers, betaCgroup, missingServerChecks, type ServerCheck } from "./phone-servers.ts"
 import { measureSheet, type SheetLayout } from "./phone-sheet-layout.ts"
 import { findWebKit } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
@@ -79,6 +80,7 @@ export type PhoneRunOptions = {
 }
 
 export type PhoneRunResult = {
+  serverChecks: ServerCheck[]
   faults: PhoneFault[]
   sheetPath?: string
   sheetBytes?: number
@@ -126,6 +128,7 @@ export async function startIchor(opts: {
       ICHOR_PORT: String(port),
       ICHOR_OWNER: opts.seeded.ownerEmail,
       ICHOR_EMPTY: "1",
+      ...(opts.seeded.kind === "much" && { ICHOR_CGROUP: betaCgroup(opts.ichorHome) }),
       // No test asks the real quota page.
       QUOTA_URL: "http://127.0.0.1:9",
       // Deliberately leave ICHOR_ORIGIN empty so ours() validates against Host header.
@@ -798,9 +801,10 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
 
 export type PageHandle = {
   engine: "chromium" | "webkit"
+  desktopPage?: () => Promise<PageHandle>
   setCookie(name: string, value: string, url: string): Promise<void>
   clearCookies(): Promise<void>
-  setViewport(width: number, height: number, theme: "dark" | "light", safeArea?: boolean): Promise<void>
+  setViewport(width: number, height: number, theme: "dark" | "light", safeArea?: boolean, mobile?: boolean): Promise<void>
   navigate(url: string): Promise<void>
   eval<T = any>(expression: string): Promise<T>
   waitFor(expr: string, label: string, ms?: number): Promise<void>
@@ -949,9 +953,9 @@ export class ChromiumBrowser {
       async clearCookies() {
         await cdp("Network.clearBrowserCookies")
       },
-      async setViewport(width, height, theme, safeArea = false) {
-        await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true })
-        await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+      async setViewport(width, height, theme, safeArea = false, mobile = true) {
+        await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile })
+        await cdp("Emulation.setTouchEmulationEnabled", { enabled: mobile, maxTouchPoints: 5 })
         await cdp("Emulation.setEmulatedMedia", {
           features: [
             { name: "prefers-color-scheme", value: theme },
@@ -1273,6 +1277,7 @@ export class WebKitBrowser {
     const self = this
     return {
       engine: "webkit",
+      desktopPage: () => self.newPage(),
       async setCookie(name, value, url) {
         const u = new URL(url)
         await self.send("Playwright.setCookies", {
@@ -1292,15 +1297,15 @@ export class WebKitBrowser {
       async clearCookies() {
         await self.send("Playwright.deleteAllCookies", { browserContextId })
       },
-      async setViewport(width, height, theme) {
+      async setViewport(width, height, theme, _safeArea, mobile = true) {
         self.pagePrefs.set(pageProxyId, { width, height, theme })
         await self.send("Emulation.setDeviceMetricsOverride", {
           width,
           height,
-          fixedLayout: true,
+          fixedLayout: mobile,
           deviceScaleFactor: 1,
         }, { pageProxyId })
-        await self.sendTarget(pageProxyId, "Page.setTouchEmulationEnabled", { enabled: true })
+        await self.sendTarget(pageProxyId, "Page.setTouchEmulationEnabled", { enabled: mobile })
         await self.sendTarget(pageProxyId, "Page.overrideUserPreference", {
           name: "PrefersColorScheme",
           value: theme === "light" ? "Light" : "Dark",
@@ -1661,6 +1666,7 @@ async function runRoutedMatrix(opts: {
   interactionPanels?: SheetPanel[]
   verifyMemberBlocks?: boolean
   only?: string
+  serverChecks?: ServerCheck[]
 }): Promise<{ faults: PhoneFault[]; checked: number }> {
   const { page, server, role, datasetLabel, width, height, theme, safeArea, openDetails, checkKeyboard, capturePanels, verifyMemberBlocks, only } = opts
   const faults: PhoneFault[] = []
@@ -1721,6 +1727,9 @@ async function runRoutedMatrix(opts: {
       }
     }
     checked++
+    if (def.name === "servers" && opts.serverChecks) {
+      faults.push(...await auditServers(opts, opts.serverChecks))
+    }
 
     if (capturePanels && page.screenshot) {
       // Reset scroll and wait two animation frames so the tile is fully painted before capturing.
@@ -1990,6 +1999,7 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
     const measured = await measureFirstPageWeight(much.url)
     const spec = opts.budgetOverride ?? loadBudget()
     const faults: PhoneFault[] = [...checkBudget(measured, spec)]
+    const serverChecks: ServerCheck[] = []
 
     const chromium = await ChromiumBrowser.launch(chromeBin, tmp, life)
     const page = await chromium.newPage()
@@ -1999,7 +2009,7 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
     for (const size of [{ width: 390, height: 664, safeArea: true }, { width: 360, height: 640, safeArea: false }]) {
       const captures: SheetPanel[] = []
       const res = await runRoutedMatrix({
-        ...size, page, server: much, role: "owner", datasetLabel: "much", only: name,
+        ...size, page, server: much, role: "owner", datasetLabel: "much", only: name, serverChecks,
         theme: "dark", openDetails: true, checkKeyboard: true,
         capturePanels: wantSheet ? captures : undefined,
       })
@@ -2012,11 +2022,13 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
     }
     await page.close()
 
+    if (name === "servers") faults.push(...missingServerChecks(serverChecks, "chromium"))
     const sheet = wantSheet ? await writeProofSheet(chromium, panels, tmp, faults, opts.sheetPath, "owner, dark") : {}
 
     return {
       faults,
       ...sheet,
+      serverChecks,
       chromiumRan: true,
       webkitRan: false,
       webkitNote: "WebKit skipped: one page only; the whole check runs it.",
@@ -2064,6 +2076,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     const measured = await measureFirstPageWeight(much.url)
     const spec = opts.budgetOverride ?? loadBudget()
     const faults: PhoneFault[] = [...checkBudget(measured, spec)]
+    const serverChecks: ServerCheck[] = []
 
     // 2. Launch Chromium (and WebKit if available) in parallel.
     const [ch, wk] = await Promise.all([
@@ -2096,13 +2109,13 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
         const results = await Promise.all([
           // MUCH owner: 390x664 dark + safe area + open <details> + keyboard + proof sheet panels
           runRoutedMatrix({
-            page: pMuch390Dark, server: much, role: "owner", datasetLabel: "much",
+            page: pMuch390Dark, server: much, role: "owner", datasetLabel: "much", serverChecks,
             width: 390, height: 664, theme: "dark", safeArea: true, openDetails: true, checkKeyboard: true,
             capturePanels: wantSheet ? ownerDarkPanels : undefined,
           }),
           // MUCH owner: 390x664 light + safe area + open <details> + proof sheet panels
           runRoutedMatrix({
-            page: pMuch390Light, server: much, role: "owner", datasetLabel: "much",
+            page: pMuch390Light, server: much, role: "owner", datasetLabel: "much", serverChecks,
             width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
             capturePanels: wantSheet ? ownerLightPanels : undefined,
             interactionPanels: wantSheet ? interactions390 : undefined,
@@ -2110,12 +2123,12 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           // MUCH owner: 360x640 dark & light + open <details> + keyboard
           (async () => {
             const a = await runRoutedMatrix({
-              page: pMuch360, server: much, role: "owner", datasetLabel: "much",
+              page: pMuch360, server: much, role: "owner", datasetLabel: "much", serverChecks,
               width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
               interactionPanels: wantSheet ? interactions360 : undefined,
             })
             const b = await runRoutedMatrix({
-              page: pMuch360, server: much, role: "owner", datasetLabel: "much",
+              page: pMuch360, server: much, role: "owner", datasetLabel: "much", serverChecks,
               width: 360, height: 640, theme: "light", safeArea: false, openDetails: false, checkKeyboard: false,
             })
             return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
@@ -2182,11 +2195,11 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
         const wMuch = await wk.newPage()
         try {
           const a = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much",
+            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
             width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
           })
           const b = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much",
+            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
             width: 390, height: 664, theme: "light", safeArea: false, openDetails: true, checkKeyboard: false,
           })
           return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
@@ -2225,7 +2238,8 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     }
 
     const [chRes, wkRes] = await Promise.all([chromiumTasks(), webkitTasks()])
-    faults.push(...chRes.faults, ...wkRes.faults)
+    faults.push(...chRes.faults, ...wkRes.faults, ...missingServerChecks(serverChecks, "chromium"))
+    if (wkInfo.bin) faults.push(...missingServerChecks(serverChecks, "webkit"))
 
     const pairThemes = (dark: SheetPanel[], light: SheetPanel[]): SheetPanel[] => {
       const out: SheetPanel[] = []
@@ -2251,6 +2265,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     return {
       faults,
       ...sheet,
+      serverChecks,
       chromiumRan: true,
       webkitRan: !!wk,
       webkitNote,
@@ -2301,6 +2316,7 @@ if (import.meta.main) {
   }
 
   const res = await runPhoneCheck({ writeSheet, sheetPath: outPath, skipWebKit, page: onePage })
+  for (const check of res.serverChecks) console.log("Servers", JSON.stringify(check))
   const report = formatPhoneReport(res)
   for (const line of report.stdout) console.log(line)
   for (const line of report.stderr) console.error(line)

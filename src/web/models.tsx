@@ -715,7 +715,8 @@ export function ModelPick({
     setDraftKey(parts.key)
     setDraftLevel(parts.level)
     lastSentRef.current = value
-    const noCatalog = cat.models.length === 0
+    // Keep search ready while the servers answer. Offer manual entry by default only after an empty result.
+    const noCatalog = !cat.loading && cat.models.length === 0
     const custom = !!value && cat.models.length > 0 && !cat.models.some(m => m.key === parts.key)
     setManualOpen(noCatalog || custom)
     setManualText(custom || noCatalog ? value : "")
@@ -825,7 +826,7 @@ export function ModelPick({
   }, [open, close])
 
   // Initial focus when opened.
-  const emptyCatalog = cat.models.length === 0
+  const emptyCatalog = !cat.loading && cat.models.length === 0
   useEffect(() => {
     if (!open || typeof window === "undefined") return
     const raf = requestAnimationFrame(() => {

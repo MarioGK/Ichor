@@ -184,15 +184,57 @@ need(/HOME/.test(allPrompts.leader) && /mise/i.test(allPrompts.leader) && /bun/i
 need(/HOME/.test(allPrompts.replan) && /mise/i.test(allPrompts.replan) && /bun/i.test(allPrompts.replan),
   `replan prompt must forbid commands that change HOME:\n${allPrompts.replan}`)
 
+// Frozen at origin/main f3cebdfe so this comparison also works in a checkout without git refs.
+// Main misses /usr/bin/env - bun x, xargs --process-slot-var=HOME (also with a space),
+// and abbreviated env options such as --ign and --uns=HOME.
+function mainChangesHome(cmd: string): boolean {
+  if (!cmd) return false
+  // HOME=... or HOME+=... (excluding == comparisons and variables ending in HOME like ICHOR_HOME=)
+  if (/(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(cmd)) return true
+  // unset ... HOME
+  if (/(?:^|[\s;|&(`'"\n])unset\s+(?:-[a-zA-Z]+\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*HOME(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
+  // env [opts] -u HOME / --unset=HOME / --unset HOME / -i / --ignore-environment
+  if (/(?:^|[\s;|&(`'"\n])env\s+(?:(?:(?:-u|--unset|-C|-S)\s+\S+|-[a-zA-Z]+|--[a-zA-Z-]+(?:=\S+)?)\s+)*(?:(?:-u\s*|--unset(?:=|\s+))HOME|-[a-zA-Z]*i|--ignore-environment)(?=$|[\s;|&)'"`\n])/.test(cmd)) return true
+  return false
+}
+
 const badHomeCmds = [
+  "/usr/bin/time -f %x env HOME=/tmp printenv HOME",
+  "/usr/bin/time -p env -i printenv HOME",
+  "printf 'HOME=/tmp printenv HOME' | sh",
+  "rg --pre 'HOME=/tmp printenv HOME' pattern",
+  "rg 'HOME=' --pre=cat",
+  "rg --p're' 'HOME=/tmp printenv HOME' pattern",
+  "grep 'HOME=' 'unfinished",
+  "grep 'HOME='suffix",
+  "grep 'HOME=$x'",
+  "grep 'HOME=`id`'",
+  "grep 'HOME=\\x'",
+  "grep 'HOME=' HOME=/tmp",
+  "echo 'HOME=/tmp/x'",
+  "nice grep -n 'HOME=' src/a.ts",
+  "/usr/bin/time -p grep -n 'HOME=' src/a.ts",
   "HOME=/tmp/x bun test",
   "FOO=1 HOME=/tmp/x bun test",
   "HOME=$(mktemp -d) bun deploy/tests/search.ts",
   "HOME= bun test",
+  "HOME='' bun test",
+  'HOME="" bun test',
+  "HOME='/tmp/x y' bun test",
+  'HOME="/tmp/x y" bun test',
   "HOME+=/sub bun test",
+  "HOME+='/sub' bun test",
   "export HOME=/tmp/x && bun test",
+  "export HOME='/tmp/x' && bun test",
+  "export 'HOME=/tmp/x' && bun test",
+  "export HOME= && bun test",
+  "env - bun x",
+  "env -u FOO - bun x",
   "env HOME=/tmp/x bun test",
+  "env 'HOME=/tmp/x' bun test",
+  "env HOME= bun test",
   "env -u HOME bun test",
+  "env -uHOME bun test",
   "env --unset=HOME bun test",
   "env --unset HOME bun test",
   "env -u FOO -u HOME bun test",
@@ -201,12 +243,197 @@ const badHomeCmds = [
   "unset HOME && bun test",
   "unset FOO HOME; bun test",
   "bash -c 'HOME=/tmp/x bun test'",
+  "sh -c 'env - bun x'",
+  'bash -lc "export HOME=/tmp/x && bun test"',
+  "env CI=1 bash -c 'HOME=/tmp/x bun test'",
+  "grep -n 'HOME=' src/a.ts && HOME=/tmp/x bun test",
+  "grep -n 'HOME=' src/a.ts || env - bun x",
+  "grep -n 'HOME=' src/a.ts; unset HOME",
+  "grep -n 'HOME=' src/a.ts | env -uHOME cat",
+  "grep -n 'HOME=' src/a.ts\nHOME=/tmp/x bun test",
+  "ICHOR_HOME=/tmp/x bun test && export HOME=/tmp/y",
+  'echo "$(HOME=/tmp/x bun test)"',
+  "nice env - bun x",
+  "nice -n 10 env -u HOME bun test",
+  "nice -n10 env HOME=/tmp/x bun test",
+  "nice -n -5 bash -c 'HOME=/tmp/x bun test'",
+  "nice --adjustment=10 env -i bun test",
+  "nice --adjustment 10 sh -c 'unset HOME && bun test'",
+  "nice -10 env - bun x",
+  "/usr/bin/nice -- env - bun x",
+  "xargs env - bun x",
+  "xargs -0 env -u HOME bun test",
+  "xargs -n 1 env HOME=/tmp/x bun test",
+  "xargs -0n 1 env - bun x",
+  "xargs -0n1 env - bun x",
+  "xargs -I {} env HOME=/tmp/x bun test {}",
+  "xargs -I{} bash -c 'HOME=/tmp/x bun test \"$1\"' _",
+  "xargs -r -P 4 sh -c 'unset HOME; bun test'",
+  "xargs --max-args 1 -- env - bun x",
+  "printf 'a\\n' | xargs -I{} bash -c 'HOME={} bun test'",
+  "nice -n 5 xargs -0 env - bun x",
+  "xargs -0 nice -n 5 env - bun x",
+  "ionice -c 3 env - bun x",
+  "stdbuf -oL env -u HOME bun test",
+  "taskset -c 0 env - bun x",
+  "nice env HOME=/tmp printenv HOME",
+  "nice -n 10 env -i printenv HOME",
+  "nice -n10 env - bun x",
+  "nice --adjustment=5 env -u HOME printenv HOME",
+  'nice -n 5 bash -c "unset HOME && printenv HOME"',
+  "echo hi | xargs env -u HOME printenv HOME",
+  "echo hi | xargs -0 -n 1 -P 4 env -i printenv HOME",
+  "echo hi | xargs -I {} env HOME=/tmp printenv {}",
+  "echo hi | xargs -i env - bun x",
+  "stdbuf -oL env - bun x",
+  "ionice -c 3 env -u HOME printenv HOME",
+  "bun exec 'HOME=/tmp printenv HOME'",
+  'bun exec "env - bun x"',
+  "bun --cwd /tmp exec 'unset HOME && printenv HOME'",
+  "bun exec -- 'HOME=/tmp printenv HOME'",
+  "find README.md -exec env HOME=/tmp printenv HOME \\;",
+  "find . -execdir bash -c 'HOME=/tmp bun test' \\;",
+  "find . -ok env - bun x {} +",
+  "find . -name -exec -o -exec env -u HOME printenv HOME \\;",
+  "flock /dev/null env -i printenv HOME",
+  "flock -w 5 /dev/null env -u HOME bun test",
+  "flock /dev/null -c 'HOME=/tmp printenv HOME'",
+  "flock -nc 'HOME=/tmp printenv HOME' /dev/null",
+  "flock --command='unset HOME && printenv HOME' /dev/null",
+  "unshare --user env - bun x",
+  "sudo env -i printenv HOME",
+  "sudo HOME=/tmp printenv HOME",
+  "systemd-run --user --scope env - bun x",
+  "echo 'HOME=/tmp/x bun test'",
+  'bun test -t "rejects HOME=/tmp/x and env - bun x"',
+  "echo '$(HOME=/tmp/x bun test)'",
+  "env grep -n 'HOME=' src/a.ts",
+  `bash -c "grep -n 'HOME=' src/a.ts"`,
+  `echo "$(grep -n 'HOME=' src/a.ts)"`,
+  "nice -n 10 grep -n 'HOME=' src/a.ts",
+  "xargs -0 grep -n 'HOME='",
+  "xargs -I {} grep -n 'HOME=' {}",
+  "git ls-files -z | xargs -0 grep -n 'HOME='",
+  "ionice -c 3 grep -n 'HOME=' src/a.ts",
+  "stdbuf -oL grep -n 'HOME=' src/a.ts",
+  "taskset -c 0 grep -n 'HOME=' src/a.ts",
+  'nice grep -n "HOME=" src/a.ts',
+  'nice -n 10 grep -n "HOME=" src/a.ts',
+  'echo src/a.ts | xargs grep -n "HOME="',
+  'echo src/a.ts | xargs -0 -n 1 grep -n "HOME="',
+  'echo src/a.ts | xargs -I {} grep -n "HOME=" {}',
+  'stdbuf -oL grep -n "HOME=" src/a.ts',
+  'ionice -c 3 grep -n "HOME=" src/a.ts',
+  `bun exec "grep -n 'HOME=' src/a.ts"`,
+  "find README.md -exec grep -n 'HOME=' {} +",
+  "flock /dev/null grep -n 'HOME=' src/a.ts",
+  `flock /dev/null -c "grep -n 'HOME=' src/a.ts"`,
+  "unshare --user grep -n 'HOME=' src/a.ts",
+  "sudo grep -n 'HOME=' src/a.ts",
+  "systemd-run --user --scope grep -n 'HOME=' src/a.ts",
+  "unset 'HOME'",
+  'unset "HOME"',
+  "unset -- 'HOME'",
+  "unset -v 'HOME'",
+  "unset 'FOO' 'HOME'",
+  "unset H'O'ME",
+  "env -u 'HOME' printenv HOME",
+  'env -u "HOME" printenv HOME',
+  "env '-u' 'HOME' printenv HOME",
+  "env '-uHOME' printenv HOME",
+  "env '--unset=HOME' printenv HOME",
+  "env --unset='HOME' printenv HOME",
+  "env '--unset' 'HOME' printenv HOME",
+  "env '-i' printenv HOME",
+  'env "-i" printenv HOME',
+  "env '-' bun x",
+  'env "-" bun x',
+  "env '--ignore-environment' bun x",
+  "env -u 'FOO' '-' bun x",
+  "env -C '/tmp/a b' '-i' printenv HOME",
+  "env --split-string='HOME=/tmp' printenv HOME",
+  'env --split-string="HOME=/tmp" printenv HOME',
+  "env --split-string=HOME=/tmp printenv HOME",
+  "env -S'HOME=/tmp' printenv HOME",
+  'env -S"HOME=/tmp" printenv HOME',
+  "env -SHOME=/tmp printenv HOME",
+  "env -S'-i' printenv HOME",
+  "env --split-string='-i' printenv HOME",
+  "env -S'-' bun x",
+  `bash -c "unset 'HOME'; printenv HOME"`,
+  `bash -c 'env "-i" printenv HOME'`,
 ]
-for (const cmd of badHomeCmds) {
-  need(changesHome(cmd), `changesHome must reject: ${cmd}`)
-}
 
+const grepSearches = [
+  "grep -n 'HOME=' src/a.ts",
+  'grep -n "HOME=" src/a.ts',
+]
+const plainSearches = [
+  ...grepSearches,
+  "grep -n 'HOME+=' src/a.ts",
+  "grep -n 'unset HOME' src/a.ts",
+  "grep -n 'env - bun x' src/a.ts",
+  "egrep 'HOME=' src/a.ts",
+  "fgrep 'HOME=' src/a.ts",
+  "rg 'HOME=' src/a.ts",
+  "git grep 'HOME=' src/a.ts",
+  "grep -n 'HOME=' src/a.ts | wc -l",
+  "grep -q 'HOME' src/proving.ts",
+  'grep -q "HOME" src/proving.ts',
+  "grep -q 'HOME' src/proving.ts && bun test",
+  "grep -q 'HOME' src/proving.ts && ICHOR_HOME=/tmp/x bun test",
+  "bun test && grep -q 'HOME' src/proving.ts",
+  "rg 'HOME' src/proving.ts",
+]
+for (const sep of [" && ", " || ", "; ", " | ", "\n"]) {
+  for (const search of grepSearches) {
+    for (const other of ["bun test", "ICHOR_HOME=/tmp/x bun test"]) {
+      plainSearches.push(search + sep + other, other + sep + search)
+    }
+  }
+  for (const literal of ["'HOME='", '"HOME="']) {
+    const search = `grep -n ${literal} src/proving.ts`
+    for (const quote of ["'", '"']) {
+      const home = `${quote}HOME${quote}`
+      const ignore = `${quote}-i${quote}`
+      for (const other of [
+        `unset ${home}; printenv HOME`,
+        `env -u ${home} printenv HOME`,
+        `env ${ignore} printenv HOME`,
+        // Exercise the guard without a trailing printenv HOME.
+        `env ${ignore} bun x`,
+        `unset ${home}`,
+        `echo ${home}`,
+        `echo ${quote}unset${quote}`,
+      ]) {
+        badHomeCmds.push(search + sep + other, other + sep + search)
+      }
+    }
+  }
+  // Harmless search patterns (no HOME= in the search literal) must not hide quoted HOME changes.
+  for (const literal of ["'HOME'", '"HOME"']) {
+    const search = `grep -q ${literal} src/proving.ts`
+    for (const quote of ["'", '"']) {
+      const home = `${quote}HOME${quote}`
+      const ignore = `${quote}-i${quote}`
+      const dash = `${quote}-${quote}`
+      for (const other of [
+        `unset ${home}; printenv HOME`,
+        `env -u ${home} printenv HOME`,
+        `env ${ignore} printenv HOME`,
+        `env ${dash} bun x`,
+        `env ${ignore} bun x`,
+        `unset ${home}`,
+        `env --split-string=${quote}HOME=/tmp${quote} printenv HOME`,
+        `env -S${quote}HOME=/tmp${quote} printenv HOME`,
+      ]) {
+        badHomeCmds.push(search + sep + other, other + sep + search)
+      }
+    }
+  }
+}
 const okHomeCmds = [
+  ...plainSearches,
   "bun run check",
   "bun deploy/tests/proving.ts",
   "ICHOR_HOME=/tmp/x bun test",
@@ -215,14 +442,47 @@ const okHomeCmds = [
   "HOME_DIR=/tmp/x bun test",
   'bun test "$HOME/foo"',
   "env CI=1 grep -i foo bar",
+  'echo "${HOME}/ichor"',
+  'FOO="$HOME/bar" bun test',
+  "export ICHOR_HOME=/tmp/x && bun test",
+  "unset ICHOR_HOME && bun test",
+  "env -u ICHOR_HOME bun test",
+  "env ICHOR_HOME=/tmp/x bun test",
+  "env --split-string='ICHOR_HOME=/tmp' printenv HOME",
+  "env --split-string=ICHOR_HOME=/tmp printenv HOME",
+  "env -S'ICHOR_HOME=/tmp' printenv HOME",
+  "env -SICHOR_HOME=/tmp printenv HOME",
+  "grep -q 'HOME' src/proving.ts && env --split-string='ICHOR_HOME=/tmp' bun test",
+  "grep -q 'HOME' src/proving.ts && env -S'ICHOR_HOME=/tmp' bun test",
+  "env CI=1 bun test -i",
+  "env CI=1 grep -u foo bar",
+  "env CI=1 cat -",
+  "env bun test -- -u HOME",
+  "find . -name '*HOME=*'",
 ]
-for (const cmd of okHomeCmds) {
-  need(!changesHome(cmd), `changesHome must allow: ${cmd}`)
+const homeFailures: string[] = []
+for (const cmd of [...badHomeCmds, ...okHomeCmds]) {
+  const rejected = changesHome(cmd)
+  if (mainChangesHome(cmd) && !plainSearches.includes(cmd) && !rejected) {
+    homeFailures.push(`lost HOME rejection from main: ${cmd}`)
+  }
+  const expected = badHomeCmds.includes(cmd)
+  if (rejected !== expected) homeFailures.push(`changesHome expected rejection=${expected}: ${cmd}`)
+  const errors = planProofProblems([{ ...builder, proof: [{ run: cmd }] }], 20, [cmd])
+  const locations = expected ? ["task 1, proof 1:", "tests[1]:"] : []
+  if (errors.length !== locations.length
+    || !locations.every(location => errors.some(e => e.startsWith(location) && e.includes("HOME")))) {
+    homeFailures.push(`planProofProblems expected rejection=${expected}: ${cmd}: ${JSON.stringify(errors)}`)
+  }
 }
+need(!homeFailures.length, homeFailures.join("\n"))
 
 const homeBuilderErr = planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "HOME=/tmp/x bun test", before: true }] }])
 need(homeBuilderErr.length === 1 && /task 1, proof 1/.test(homeBuilderErr[0]!) && /HOME/.test(homeBuilderErr[0]!) && /mise/i.test(homeBuilderErr[0]!),
   `builder HOME= proof must be rejected once with clear reason: ${JSON.stringify(homeBuilderErr)}`)
+const homeEnvDashErr = planProofProblems([{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "env - bun x", before: true }] }])
+need(homeEnvDashErr.length === 1 && /task 1, proof 1/.test(homeEnvDashErr[0]!) && /HOME/.test(homeEnvDashErr[0]!),
+  `builder env - proof must be rejected: ${JSON.stringify(homeEnvDashErr)}`)
 const homeTesterErr = planProofProblems([{ n: 2, title: "T", brief: "Test", role: "tester", proof: [{ run: "export HOME=/tmp/x; bun test" }] }])
 need(homeTesterErr.some(l => l.includes("task 2, proof 1") && l.includes("HOME")),
   `tester HOME= proof must be rejected: ${JSON.stringify(homeTesterErr)}`)
@@ -236,6 +496,13 @@ const homeTestsErr = planProofProblems(
 )
 need(homeTestsErr.length === 1 && homeTestsErr[0]!.includes("tests[2]") && homeTestsErr[0]!.includes("HOME"),
   `plan tests[] changing HOME must be rejected: ${JSON.stringify(homeTestsErr)}`)
+const homeEnvDashTestsErr = planProofProblems(
+  [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "grep -n 'HOME=' src/a.ts", before: true }] }],
+  20,
+  ["bun run check", "env - bun x"],
+)
+need(homeEnvDashTestsErr.length === 1 && homeEnvDashTestsErr[0]!.includes("tests[2]") && homeEnvDashTestsErr[0]!.includes("HOME"),
+  `plan tests[] with env - must be rejected while grep proof is allowed: ${JSON.stringify(homeEnvDashTestsErr)}`)
 need(
   planProofProblems(
     [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "ICHOR_HOME=/tmp/x bun test", before: true }] }],
@@ -244,5 +511,12 @@ need(
   ).length === 0,
   "ICHOR_HOME and T3CODE_HOME must be allowed in plan proof and tests",
 )
-
+need(
+  planProofProblems(
+    [{ n: 1, title: "B", brief: "Edit", role: "builder", proof: [{ run: "grep -n 'HOME=' src/a.ts", before: true }] }],
+    20,
+    ["bun run check", "grep -n 'HOME=' src/a.ts"],
+  ).length === 0,
+  "grep -n 'HOME=' src/a.ts must be allowed in plan proof and tests",
+)
 console.log("All proof-prompts checks passed.")

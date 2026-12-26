@@ -10,7 +10,7 @@ await scenario("to-do: doubles across turns and multi-step follow-up, quest numb
   await homeMod.refresh()
   const p = c.project({ push: "alone" })
 
-  let step = 0
+  let step = 0, scheduleId = ""
   const godPrompts: string[] = []
   c.agent(byRole({
     god: t => {
@@ -26,12 +26,12 @@ await scenario("to-do: doubles across turns and multi-step follow-up, quest numb
         })
       }
       if (step === 2) {
-        // Same sentence in other words in a second turn -> stays one!
+        // A change of wording names the existing entry.
         return json({
           reply: "Noted again.",
           asks: false,
           notes: tags.map(id => ({ id, became: "answer" })),
-          todo: [{ text: "Send weekly schedule to Alice" }],
+          todo: [{ id: scheduleId, text: "Send weekly schedule to Alice" }],
         })
       }
       if (step === 3) {
@@ -42,20 +42,20 @@ await scenario("to-do: doubles across turns and multi-step follow-up, quest numb
           notes: tags.map(id => ({ id, became: "answer" })),
           read: ["skills/release/SKILL.md"],
           todo: [
-            { text: "Send weekly schedule to Alice soon" },
+            { text: "Send weekly schedule to Alice!" },
             { text: "Verify staging alert hooks" },
           ],
         })
       }
       if (step === 4) {
-        // Multi-step turn step 2 (follow-up): repeats BOTH items in other words -> still no doubles!
+        // Multi-step turn step 2 (follow-up): repeats BOTH items with case and punctuation changes -> still no doubles!
         return json({
           reply: "Checked release skill and kept notes.",
           asks: false,
           notes: tags.map(id => ({ id, became: "answer" })),
           todo: [
-            { text: "Send the weekly schedule to Alice" },
-            { text: "Verify the staging alert hooks" },
+            { text: "Send weekly schedule to Alice" },
+            { text: "Verify staging alert hooks!" },
           ],
         })
       }
@@ -98,9 +98,11 @@ await scenario("to-do: doubles across turns and multi-step follow-up, quest numb
   await sendAndWait("Turn 1")
   need(c.store.all("todo").filter(t => t.project === p.id && t.state === "open").length === 1, "Turn 1 should create 1 open to-do.")
 
+  scheduleId = c.store.all("todo").find(t => t.project === p.id && t.state === "open")!.id
   await sendAndWait("Turn 2")
   need(c.store.all("todo").filter(t => t.project === p.id && t.state === "open").length === 1, "Turn 2 paraphrase must stay 1 open to-do.")
 
+  need(c.store.get("todo", scheduleId)?.text === "Send weekly schedule to Alice", "Turn 2 must edit the named entry.")
   await sendAndWait("Turn 3 multi-step")
   need(step === 4, `Multi-step turn must execute 2 steps (total step=4), got ${step}`)
   const afterMulti = c.store.all("todo").filter(t => t.project === p.id && t.state === "open")
