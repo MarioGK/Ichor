@@ -248,8 +248,9 @@ async function reading(p: Kept) {
   if (!notes.length) return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
   const lane = turnLane(p, run.turn, (run.turn?.notes[0] ? (get("message", run.turn.notes[0]) as Note | undefined) : undefined) ?? notes[0]!)
 
-  // Never send a pending follow-up to a worker left over from an earlier deployment.
-  if (run.server !== GOD_HOME) {
+  // Never resume a pending follow-up on a former worker or in a different conversation.
+  const scope = run.told?.questChat
+  if (run.server !== GOD_HOME || rawNotes.some(m => m.questChat !== scope)) {
     const turn = run.turn && { ...run.turn, pending: undefined }
     setTurn(p, theirs, undefined, undefined, { lane, turn })
     addLeaving(p.id, run)
@@ -325,6 +326,8 @@ async function reading(p: Kept) {
   const same = now && runOf(now, theirs)
   if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
   const done: Run = { ...run, link: l.link, ended: Date.now() }
+  // A retry needs a full prompt. Losing the scope here would let ordinary notes reuse a private thread.
+  const resetTold = run.told?.questChat ? { ...run.told, recoveryOnly: true as const } : undefined
   if (l.state === "busy") {
     if (Date.now() - run.started > TURN_MS) {
       void t3.stop(run).catch(() => {})
@@ -345,7 +348,7 @@ async function reading(p: Kept) {
   if (failure) {
     noteGodEnd(now.id, run.started, "failed", failure.why)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
-    return setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
+    return setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }
   if (l.lost || l.gone === "server") {
     const why = l.why ?? `The server ${run.server} is gone.`
@@ -364,7 +367,7 @@ async function reading(p: Kept) {
     noteGodEnd(now.id, run.started, "failed", scrubEngineText(l.why ?? "The answer could not be read."))
     if (run.went?.some(w => w.way === "sound")) markSoundFailed(notes)
     const gone = l.state === "failed" && l.gone === "agent"
-    const nextRun = gone ? undefined : { ...done, told: undefined, turn: undefined }
+    const nextRun = gone ? undefined : { ...done, told: resetTold, turn: undefined }
     if (run.turn) {
       failTurn(now, lane, run.turn, notes, why, nextRun)
       return
@@ -382,7 +385,7 @@ async function reading(p: Kept) {
     if (res.ok) {
       setTurn(now, theirs, { ...done, turn: undefined }, undefined, { lane, turn: undefined })
     } else {
-      setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, { lane, turn: undefined })
+      setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined, { lane, turn: undefined })
       miss(now, [wakeNote], res.why)
     }
     return
@@ -413,10 +416,10 @@ async function reading(p: Kept) {
     const why = res.missWhy ?? "I did not deal with it"
     noteGodEnd(now.id, run.started, "done")
     if (run.turn) {
-      failTurn(now, lane, res.turn, notes, why, { ...done, told: undefined, turn: undefined })
+      failTurn(now, lane, res.turn, notes, why, { ...done, told: resetTold, turn: undefined })
       return
     }
-    setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined)
+    setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined)
     if (res.left.length) miss(now, res.left, why)
     return
   }
@@ -425,7 +428,7 @@ async function reading(p: Kept) {
   // After a left-out note, keep dedup guards on open notes and clear `told` so the next turn sends everything in full again.
   if (res.left.length) saveNoteGuards(res.left, res.turn.done)
   const nextRun: Run = res.left.length
-    ? { ...done, told: undefined, heardNews: undefined, heardMissed: undefined, turn: undefined }
+    ? { ...done, told: resetTold, heardNews: undefined, heardMissed: undefined, turn: undefined }
     : { ...done, heardNews: undefined, heardMissed: undefined, turn: undefined }
   setTurn(now, theirs, nextRun, undefined, { lane, turn: undefined })
   if (res.left.length) miss(now, res.left, res.missWhy ?? "I did not deal with it")

@@ -10,7 +10,7 @@ import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toSt
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
 import { Dictation, notifySent, sendWhenSpoken, type RecordingMeta } from "./dictation.tsx"
 import { holds, useLiveStore } from "./live.ts"
-import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
+import { enqueue, makeId, matchesChat, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { recordingUploads } from "./voice-upload.ts"
 import { taken, useVoice } from "./voice/take.ts"
@@ -242,7 +242,7 @@ export function attachMarked(chat: string, target: Target, file: File, opts?: { 
 export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; onEdit?: (m: OutboxItem) => void }) {
   const meId = useLiveStore(s => s.me?.id)
   const queued = useOutbox()
-  const waiting = queued.filter(m => m.person === meId && m.chat === chat && m.target.project === chat)
+  const waiting = queued.filter(m => m.person === meId && m.chat === chat && matchesChat(m.person, chat, m.target))
   const [, tick] = useState(0)
   const clock = Date.now()
   const soon = open ? waiting.filter(m => !m.wrong).map(m => m.at + 1000 - clock).filter(ms => ms > 0) : []
@@ -294,7 +294,7 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
 }
 
 export function Composer({ chat, target, names, placeholder, speech, open, onTyping, renderOutbox }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void; renderOutbox?: (onEdit: (m: OutboxItem) => void) => ReactNode }) {
-  const b = useSyncExternalStore(subscribe, () => box(chat))
+  const b = useSyncExternalStore(subscribe, () => box(chat), () => box(chat))
   const cites = useDraftCites(chat)
   const form = useRef<HTMLFormElement>(null)
   const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
@@ -305,7 +305,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
   const meId = useLiveStore(s => s.me?.id), { enter } = useDevice()
-  const replyMsg = useLiveStore(s => b.re?.message ? s.message.find(m => m.id === b.re!.message && m.project === chat) : undefined)
+  const replyMsg = useLiveStore(s => b.re?.message ? s.message.find(m => m.id === b.re!.message && meId && matchesChat(meId, chat, m)) : undefined)
   const isQuestionReply = !!(b.re?.message && replyMsg?.from === "god" && replyMsg?.asks)
   const answerKey = b.re?.message && (isQuestionReply || replyKeyRef.current === `reply:${chat}:${b.re.message}`)
     ? `reply:${chat}:${b.re.message}`
@@ -442,7 +442,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   }
 
   const editQueued = (m: OutboxItem) => {
-    if (m.person !== meId || m.chat !== chat || m.target.project !== chat) return
+    if (m.person !== meId || m.chat !== chat || !matchesChat(m.person, chat, m.target)) return
     const cur = box(chat)
     if (cur.re || cur.text.trim() || cur.files.length || getDraftCites(chat).length) {
       addNotes(chat, ["Clear what you are writing first to edit that message."])

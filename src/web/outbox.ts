@@ -5,7 +5,24 @@ import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL } from "
 import { hide } from "../secret.ts"
 import type { CiteChange } from "../types.ts"
 
-export type Target = { project?: string }
+export type Target = { project?: string; questChat?: string }
+
+/** Stable draft/outbox/composer identity per person, workspace and quest. */
+export function questChatKey(person: string, projectId: string, questId: string): string {
+  return `quest-chat:${person}:${projectId}:${questId}`
+}
+
+export function matchesChat(person: string, chat: string, target: Target) {
+  if (!target.project) return false
+  return chat === (target.questChat ? questChatKey(person, target.project, target.questChat) : target.project)
+}
+
+function normalizeTarget(raw: Record<string, unknown>): Target | undefined {
+  const project = typeof raw.project === "string" && raw.project ? raw.project : undefined
+  if (!project) return undefined
+  const questChat = typeof raw.questChat === "string" && raw.questChat ? raw.questChat : undefined
+  return { project, ...(questChat ? { questChat } : {}) }
+}
 export type StoredFile = { id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean; seconds?: number; peaks?: number[] }
 
 export const VALID_KINDS: ReadonlySet<Kind> = new Set<Kind>([
@@ -251,9 +268,8 @@ function parse(raw: string | null): OutboxItem[] {
       if (typeof o.text !== "string") continue
       if (typeof o.at !== "number" || !Number.isFinite(o.at)) continue
       if (!o.target || typeof o.target !== "object" || Array.isArray(o.target)) continue
-      const t = o.target as Record<string, unknown>
-      const project = typeof t.project === "string" && t.project ? t.project : undefined
-      if (!project) continue
+      const target = normalizeTarget(o.target as Record<string, unknown>)
+      if (!target) continue
       if (o.media !== undefined && (!Array.isArray(o.media) || o.media.some(m => typeof m !== "string"))) continue
       const media = Array.isArray(o.media) && o.media.length ? o.media as string[] : undefined
       const files = Array.isArray(o.files)
@@ -261,14 +277,14 @@ function parse(raw: string | null): OutboxItem[] {
         : undefined
       const re = parseDraftReply(o.re)
       const cites = parseDraftCites(o.cites)
-      const wrong = o.chat !== project || (o.re != null && !re)
+      const wrong = !matchesChat(o.person, o.chat, target) || (o.re != null && !re)
         ? "Could not verify the original reply target."
         : typeof o.wrong === "string" && o.wrong ? o.wrong : undefined
       out.push({
         id: o.id,
         person: o.person,
         chat: o.chat,
-        target: { project },
+        target,
         text: o.text,
         ...(media ? { media } : {}),
         ...(files?.length ? { files } : {}),
@@ -316,7 +332,7 @@ refresh()
 
 export const queuedReply = (person: string | undefined, project: string, message: string) =>
   snapshot.find(item => item.person === person && item.target.project === project && item.re?.message === message && !item.wrong)
-export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot)
+export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
 export const hasVolatile = () => volatile.some(m => !m.wrong)
 
 let sendRaw: (payload: object) => boolean = () => false
@@ -376,6 +392,7 @@ function drain() {
     order: "say",
     id: next.id,
     ...(next.target.project ? { project: next.target.project } : {}),
+    ...(next.target.questChat ? { questChat: next.target.questChat } : {}),
     text: next.text,
     ...(next.media?.length ? { media: next.media } : {}),
     ...(next.re?.message ? { re: { message: next.re.message } } : next.re?.quest ? { re: { quest: next.re.quest } } : {}),
@@ -456,11 +473,14 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
   let hid = clean !== input.text
   const at = Date.now()
   const rawTarget = input.target(clean)
-  const target: Target = { ...(rawTarget.project ? { project: rawTarget.project } : {}) }
+  const target: Target = {
+    ...(rawTarget.project ? { project: rawTarget.project } : {}),
+    ...(rawTarget.questChat ? { questChat: rawTarget.questChat } : {}),
+  }
   const files = input.files.map(parseStoredFile).filter((f): f is StoredFile => f !== undefined)
   const media = files.length ? files.map(f => f.id) : undefined
   const parsedRe = parseDraftReply(input.re)
-  if (target.project !== input.chat || (input.re && !parsedRe)) {
+  if (!matchesChat(person, input.chat, target) || (input.re && !parsedRe)) {
     return { ok: false, note: "Check the original workspace and reply target before sending." }
   }
   const re = parsedRe ? { ...parsedRe, text: hide(parsedRe.text) } : undefined
@@ -494,6 +514,7 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
       order: "say",
       id,
       ...(target.project ? { project: target.project } : {}),
+      ...(target.questChat ? { questChat: target.questChat } : {}),
       text: clean,
       ...(media ? { media } : {}),
       ...(re?.message ? { re: { message: re.message } } : re?.quest ? { re: { quest: re.quest } } : {}),
