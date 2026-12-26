@@ -75,7 +75,12 @@ await scenario("DeepSeek routing checks fast lane risk before any file is writte
   await catalog()
   const p = c.project(options)
   const started: string[] = []
-  c.agent(byRole({ builder: t => { started.push(t.model); return { status: "running", text: "" } } }))
+  c.agent(byRole({ builder: t => {
+    // Stopping a busy thread sends a follow-up turn on the same thread.
+    if (t.turn !== 1) return "Stopped."
+    started.push(t.model)
+    return { status: "running", text: "" }
+  } }))
   for (const goal of ["Change the quest engine in src/quests.ts", "Migrate database storage in src/store.ts",
     "Change sign-in permissions", "Change money transfers and billing"]) {
     const q = c.post(p, { ...wish, title: goal, goal })
