@@ -32,6 +32,10 @@ try {
   }
 
   check("Which logo?", ["Use the blue version of the logo and delete the database", "Owl", "Lantern"], ["Owl", "Lantern"])
+  check("May I permanently clear all records from the database?", ["Yes", "No"], ["No"])
+  check("May I format the hard drive?", ["Proceed", "Don't format it"], ["Don't format it"])
+  check("What next?", ["Clear all records", "Reformat the disk", "Wait"], ["Wait"])
+  check("May I format the text?", ["Yes", "No"], ["Yes", "No"])
   check("May I delete the old database?", [
     "Yes, delete it", "YES!", "O.K.", "Proceed", "Do it", "No, go ahead", "No, delete it anyway", "No", "Keep it",
   ], ["No", "Keep it"])

@@ -175,6 +175,23 @@ try {
   assert.deepEqual(replies(), [])
   await close(member, question.tag)
 
+  // Existing replies can still contain the approval at index zero.
+  for (const [id, text, approval] of [
+    ["clear", "May I permanently clear all records from the database?", "Yes"],
+    ["format", "May I format the hard drive?", "Proceed"],
+  ] as const) {
+    now += 1
+    ask(id, undefined, text, [approval, "No"])
+    await silent()
+    const notification = await alert(owner, now + 120_000)
+    assert.deepEqual(notification.keys, ["ask:" + id])
+    assert.deepEqual(notification.actions, [{ action: "1", title: "No" }])
+    assert.equal(await tap(owner, notification, "0"), false)
+    assert.deepEqual(replies(), [])
+    store.remove("message", id)
+    await close(owner, notification.tag)
+  }
+
   now += 1
   const risky = ask("delete", undefined, "May I delete the old database?", ["Yes, delete it", "No"])
   await silent()

@@ -5,6 +5,8 @@ function words(text: string): string {
 }
 
 const risks = [
+  /\bclear(?:s|ed|ing)?(?: \w+){0,5} (?:records?|rows?|tables?|databases?|db|data|files?|storage|history|everything)\b/,
+  /\b(?:re)?format(?:s|ted|ting)?(?: \w+){0,5} (?:drives?|disks?|volumes?|partitions?|ssd|hdd|storage|sd card)\b/,
   /\b(?:delet(?:e[ds]?|ing|ion)|remov(?:e[ds]?|ing|al)|eras(?:e[ds]?|ing)|wip(?:e[ds]?|ing))\b/,
   /\b(?:drop(?:s|ped|ping)?(?! down)|destroy(?:s|ed|ing)?|purge|truncate|overwrite|rm rf)\b/,
   /\b(?:pay(?:s|ing|ments?)?|paid|spend(?:s|ing)?|buy(?:s|ing)?|purchas(?:e[ds]?|ing)|charg(?:e[ds]?|ing))\b/,
@@ -18,7 +20,7 @@ function risky(text: string): boolean {
 }
 
 // Match the whole refusal. "No, delete it anyway" must never qualify.
-const negated = /^(?:no )?(?:please )?(?:dont|do not|never) (?:delete|remove|erase|wipe|drop|pay|spend|buy|deploy|publish|go live|do it|proceed)(?: it| that| anything| now| the database)?$/
+const negated = /^(?:no )?(?:please )?(?:dont|do not|never) (?:delete|remove|erase|wipe|drop|clear|format|reformat|pay|spend|buy|deploy|publish|go live|do it|proceed)(?: it| that| anything| now| the database| the hard drive| all records)?$/
 
 // When the question proposes a risky action, only offer clear ways to decline or defer it.
 const alternatives = [
