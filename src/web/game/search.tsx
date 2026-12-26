@@ -438,13 +438,14 @@ export function buildLocalEntries(opts: {
     { id: "set:archived", title: "Archive", snippet: "Bring Gods back.", keywords: "archived restore bring back hidden workspaces", ownerOnly: true, dest: "settings/archive" },
     ...(owner ? [{ id: "set:rent", title: "Rented machines", snippet: "When Ichor rents, how big, and what it may cost.", keywords: "settings servers machines rented agent37 budget limits money cpu memory disk", ownerOnly: true, dest: "settings/rent" }] : []),
     { id: "set:servers", title: "Servers", snippet: owner ? "Switch a machine off, or add one." : "How full they are, and what works there.", keywords: "settings servers machines ssh pause add", ownerOnly: true, dest: owner ? "settings/servers" : "servers" },
+    ...(owner ? [{ id: "set:schedules", title: "Schedules", snippet: "Tighten memory, learn, clear away threads, and your own recurring routines.", keywords: "schedules routines care tidy improve memory learn threads habits", ownerOnly: true, dest: "schedules" }] : []),
   ]
   if (!guest && project) {
     const of = (tab: string, title: string, snippet: string, keywords: string) => settingsItems.push({ id: `set:ws:${project.id}:${tab}`, title: `${project.name}: ${title}`, snippet, keywords: `${project.name} settings ${keywords}`, ownerOnly: true, dest: `w/${project.id}/setup/${tab}` })
     of("models", "Models", "Which model does which work.", "models routing fallback tier god leader angel judge")
     of("general", "Name and picture", "What this God is called, and how it looks.", "logo icon picture avatar rename repository branch")
     of("memory", "Memory", "What this God knows about you and the project.", "memory notes remember forget fresh")
-    of("routines", "Routines and care", "What happens again and again by itself.", "habits schedule care tidy improve nightly")
+    of("routines", "Routines and care", "Open Schedules or view quest history.", "habits schedule care tidy improve nightly")
     if (owner) of("live", "Going live", "What happens when a quest is finished.", "deploy push approve release")
   }
   for (const s of settingsItems) {

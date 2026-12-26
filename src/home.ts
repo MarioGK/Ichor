@@ -388,6 +388,7 @@ type Cache = {
   syncedAt: number
   offline?: string
   files: Map<string, CachedFile>
+  takeBacks: CommitEntry[]
   skillBad: Map<string, string>
   skillMeta: Map<string, { at: number; who: string; why: string }>
 }
@@ -624,7 +625,7 @@ while IFS= read -r -d '' line; do
     *) continue ;;
   esac
 done < <(git ls-tree -r -l -z "origin/$BRANCH")
-git -c core.quotepath=false log -n 500 --format='@meta%x09%at%x09%an%x09%s' --name-only "origin/$BRANCH" 2>/dev/null | awk '/^@meta\t/{print; next} NF{print "@mpath\t" $0}' || true
+git -c core.quotepath=false log -n 500 --format='@meta%x09%H%x09%at%x09%an%x09%s' --name-only "origin/$BRANCH" 2>/dev/null | awk '/^@meta\t/{print; next} NF{print "@mpath\t" $0}' || true
 `
 
 function skillBadReason(kind: string, rel: string): string {
@@ -669,6 +670,7 @@ async function syncNow(url: string): Promise<Cache | undefined> {
   const files = new Map<string, CachedFile>()
   const skillBad = new Map<string, string>()
   const metaMap = new Map<string, { at: number; who: string; why: string }>()
+  const takeBacks: CommitEntry[] = []
   const skillMeta = new Map<string, { at: number; who: string; why: string }>()
   let curMeta: { at: number; who: string; why: string } | undefined
   let totalBytes = 0
@@ -710,8 +712,12 @@ async function syncNow(url: string): Promise<Cache | undefined> {
         sha,
       })
     } else if (line.startsWith("@meta\t")) {
-      const [, atSec = "0", who = "", why = ""] = line.split("\t")
-      curMeta = { at: Number(atSec) * 1000, who, why }
+      const [, commit = "", atSec = "0", who = "", why = ""] = line.split("\t")
+      const at = Number(atSec) * 1000
+      curMeta = { at, who, why }
+      if (HEX_SHA.test(commit) && /^take back\b/i.test(why.trim())) {
+        takeBacks.push({ commit, why, who, at })
+      }
     } else if (line.startsWith("@mpath\t") && curMeta) {
       const path = line.slice("@mpath\t".length)
       if (!metaMap.has(path)) metaMap.set(path, curMeta)
@@ -742,6 +748,7 @@ async function syncNow(url: string): Promise<Cache | undefined> {
     syncedAt: Date.now(),
     offline: r.offline,
     files,
+    takeBacks,
     skillBad,
     skillMeta,
   }
@@ -1600,6 +1607,34 @@ export async function instructionsFor(project: Project): Promise<{ general?: str
   return { ...(general !== undefined && { general }), ...(workspace !== undefined && { workspace }), ...(off && { offline: off }) }
 }
 
+export type PeekInstructions = {
+  state: "off" | "pending" | "offline" | "unloaded" | "ready"
+  folder?: string
+  general?: string
+  workspace?: string
+  version?: string
+}
+
+/** Synchronous peek at cached instruction files for care/tighten without starting network Git work. */
+export function peekInstructions(project: Project): PeekInstructions {
+  const url = resetIfUrlChanged()
+  if (!url) return { state: "off" }
+  if (qLiveForUrl.all(url).length > 0) return { state: "pending" }
+  const off = cache?.url === url ? cache.offline : lastOffline
+  if (off) return { state: "offline" }
+  if (!cache || cache.url !== url) return { state: "unloaded" }
+  const ws = workspaceFolder(project)
+  const general = cache.files.get("god/INSTRUCTIONS.md")?.text
+  const workspace = cache.files.get(`god/${ws}/INSTRUCTIONS.md`)?.text
+  return {
+    state: "ready",
+    folder: ws,
+    ...(general !== undefined && { general }),
+    ...(workspace !== undefined && { workspace }),
+    version: cache.empty ? "" : cache.head,
+  }
+}
+
 export type FolderSnapshot = {
   on: boolean
   folder?: string
@@ -1751,6 +1786,26 @@ export async function skills(): Promise<SkillSummary[]> {
   const url = resetIfUrlChanged()
   if (!url) return []
   await ensureLoaded(url)
+  const out: SkillSummary[] = []
+  for (const [path, f] of overlaidFiles(url)) {
+    if (!SKILL_MD_PATH.test(path)) continue
+    const parsed = parseSkill(path, f.text)
+    if (parsed.ok) out.push({ name: parsed.name, path, description: parsed.description })
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Synchronous peek at cached "Take back" commits in the God's folder without starting Git I/O. */
+export function peekTakeBacks(): CommitEntry[] {
+  const url = resetIfUrlChanged()
+  if (!url || !cache || cache.url !== url) return []
+  return cache.takeBacks.slice()
+}
+
+/** Synchronous peek at cached + pending skills in the God's folder without starting Git I/O. */
+export function peekSkills(): SkillSummary[] {
+  const url = resetIfUrlChanged()
+  if (!url) return []
   const out: SkillSummary[] = []
   for (const [path, f] of overlaidFiles(url)) {
     if (!SKILL_MD_PATH.test(path)) continue
