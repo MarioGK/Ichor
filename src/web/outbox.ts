@@ -312,6 +312,7 @@ function refresh(stored = readStored()) {
 }
 refresh()
 
+export const queuedReply = (person: string | undefined, message: string) => snapshot.find(item => item.person === person && item.re?.message === message && !item.wrong)
 export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot)
 export const hasVolatile = () => volatile.some(m => !m.wrong)
 
