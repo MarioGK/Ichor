@@ -23,6 +23,8 @@ await scenario("a server that cannot get the repository ends no quest, and work 
     need(ill()!.why.includes("something new"), `The owner must read why: ${ill()!.why}`)
     rmSync(`${t3Home}/refuses`)
     await c.waitFor(q.id, x => x.state === "delivered")
+    // Delivery needs one healthy server. The others retry on their own clocks.
+    await c.waitUntil("all refusing servers recovered", () => !ill())
     need(!ill(), "The server works again.")
   } finally { rmSync(`${t3Home}/refuses`, { force: true }); illTiming.firstMs = first }
 })
