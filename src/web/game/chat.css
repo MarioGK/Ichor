@@ -1432,6 +1432,58 @@ a.gchat-sline-text {
     max-width: 94%;
   }
 
+  /* Metadata is a grid item, then two nested wrapping flex rows. Let
+     each shrink inside its parent, including the sign's padding and border. */
+  .gchat-msg-meta,
+  .gchat-signs,
+  .gchat-sign {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .gchat-sign > span:not(.gchat-sign-dot) { min-width: 0 }
+  a.gchat-sign { min-width: 44px; min-height: 44px }
+
+  .gchat-msg:has(.md-table-wrap, .md-chart) { width: 100% }
+  .gchat-msg-body:has(.md-table-wrap, .md-chart) { width: 100% }
+  .gchat-msg .md-chart { grid-template-columns: minmax(0, 1fr) }
+  .gchat-msg .md-chart-svg { min-width: 0 }
+
+  .gchat-msg .md-table {
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .gchat-msg .md-table :is(th, td) {
+    padding-inline: 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Beyond four columns, keep the heading beside each value instead
+     of squeezing the text into columns only a few letters wide. */
+  .gchat-msg .md-table:has(.md-cell-heading) {
+    display: block;
+
+    thead { display: none }
+    tbody, tr { display: block }
+    tr + tr { border-top: 2px solid var(--seam-2) }
+    td {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      gap: 8px;
+      max-width: none;
+      padding-inline: 10px;
+      text-align: left;
+    }
+    .md-cell-heading {
+      display: block;
+      color: var(--dim);
+      font-weight: 650;
+    }
+  }
+
   .gchat-qrow,
   .gchat-qcard {
     width: 100%;
@@ -1496,12 +1548,6 @@ a.gchat-sline-text {
 /* On a phone the bar at the bottom has the map. */
 @media (max-width: 759px) {
   .gchat-map { display: none }
-}
-
-/* Small signs keep their size, and the thumb has room around them. */
-@media (max-width: 759px) {
-  a.gchat-sign { position: relative }
-  a.gchat-sign::after { content: ""; position: absolute; inset: -12px -4px }
 }
 
 /* A quest that waits is calm, not red. */
