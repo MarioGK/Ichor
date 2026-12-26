@@ -122,8 +122,9 @@ const expectedFull: Record<MomentName, string> = {
   streak: "Leader Sable passed 3 quests in a row on the first try.",
 }
 for (const name of momentKeys as MomentName[]) {
-  same(captionFor({ ...full, name }), expectedFull[name], `caption for ${name}`)
-  need(!/\bundefined\b|\bnull\b/.test(captionFor({ ...full, name })), `${name} leaks an empty field.`)
+  const text = captionFor({ ...full, name, count: name === "streak" ? 3 : full.count })
+  same(text, expectedFull[name], `caption for ${name}`)
+  need(!/\bundefined\b|\bnull\b/.test(text), `${name} leaks an empty field.`)
 }
 
 // --- Missing context still reads plainly, with no invented names ---
