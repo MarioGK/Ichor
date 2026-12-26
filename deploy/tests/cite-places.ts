@@ -1158,7 +1158,7 @@ try {
       const page = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark", isolated: true })
       try {
         // 5a. Agent page: mouse drag on message + keyboard Q on AgentResult + load part 2 & cite long tail
-        await openOwner(page, ichor.url, ichor.key, "#w/lantern/quest/q-ag-1/agent/thr-ag-1", `.ag-said`, "s5 agent page")
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/quest/q-ag-1/agent/thr-ag-1", `document.querySelector(".ag-said")`, "s5 agent page")
         await assertNoOverflow(page, "s5 agent desktop 1440px")
 
         await mouseDragSubstring(page, ".ag-said", "AGENT_SAID_901")
@@ -1259,7 +1259,7 @@ try {
         rmSync(join(ichor.homeDir, "transcripts", "tr-god-1"), { force: true })
         deleteSeedDoc(ichor.homeDir, "quest", qAg.id)
         await ichor.restart()
-        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]`, "s5 chat after delete")
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]')`, "s5 chat after delete")
         await page.eval(`(() => {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(msgId)}]');
           item.querySelectorAll(".cite-card-main")[0].click();
@@ -1424,7 +1424,7 @@ try {
       }
 
       try {
-        await openOwner(page, ichor.url, ichor.key, "#w/lantern/quest/q-chg-1/changes/quest", `[data-file-card="src/calc.ts"]`, "s6 changes view")
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/quest/q-chg-1/changes/quest", `document.querySelector('[data-file-card="src/calc.ts"]')`, "s6 changes view")
         await waitShadowLines()
         await assertNoOverflow(page, "s6 changes desktop 1440px")
 
@@ -1575,7 +1575,7 @@ try {
         replaceSeedDoc(ichor.homeDir, "quest", { ...qChg, tip: Q2, commit: Q2 })
         await ichor.restart()
 
-        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]`, "s6 chat after line rewrite")
+        await openOwner(page, ichor.url, ichor.key, "#w/lantern/chat", `document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]')`, "s6 chat after line rewrite")
         await page.eval(`(() => {
           const item = document.querySelector('.gchat-item-msg[data-msg=${JSON.stringify(diffMsgId)}]');
           item.querySelectorAll(".cite-card-main")[0].click();
