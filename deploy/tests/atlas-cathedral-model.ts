@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import type { Finding, Proof, Quest, Run, Task } from "../../src/types.ts"
-import { cathedralReviews } from "../../src/web/atlas/cathedral-model.ts"
+
+const model = "../../src/web/atlas/cathedral-model.ts"
+assert.ok(await Bun.file(new URL(model, import.meta.url)).exists(), "The Atlas must provide a Cathedral review model")
+const { cathedralReviews } = await import("../../src/web/atlas/cathedral-model.ts")
 
 function quest(n: number, extra: Partial<Quest> = {}): Quest {
   return { id: `q${n}`, n, project: "home", title: "Wish", goal: "", state: "judging", round: 1, at: 1, ...extra }
