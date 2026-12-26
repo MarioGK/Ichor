@@ -51,7 +51,7 @@ export type FakeQuotaHandle = {
   url: string
   port: number
   server: Server<undefined>
-  counts: { login: number; authFiles: number; credentials: number; apiCall: number; zai: number }
+  counts: { login: number; authFiles: number; credentials: number; apiCall: number; zai: number; disabledUsage: number; agSummary: number }
   setMode(mode: FakeGatewayMode): void
   setFailAccount(fail: SingleAccountFailure | null): void
   setDelayMs(ms: number): void
@@ -339,6 +339,32 @@ export function buildFakeRawData(nowMs = Date.now(), claude1SevenDayUsed = 78) {
   }
 }
 
+/** Served only by the fake gateway. Read the external app's rendered rows in its own document. */
+const quotaProbe = `<script>
+addEventListener("message", event => {
+  if (event.source !== parent || !event.data?.inspectQuota) return
+  const action = event.data.inspectQuota
+  const toggle = document.querySelector("#show-disabled-toggle")
+  if (action === "enable" && toggle && !toggle.checked) toggle.click()
+  const row = email => document.querySelector('.acct-email[title="' + email + '"]')?.closest(".account-row")
+  const fay = row("fay@example.com"), dan = row("dan@example.com"), ann = row("ann@example.com")
+  if (action === "failure" && ann?.getAttribute("aria-expanded") === "false") ann.click()
+  if (action === "failure") row("ann@example.com")?.scrollIntoView()
+  if (action === "disabled") fay?.scrollIntoView()
+  if (action === "gemini") dan?.scrollIntoView()
+  const meters = account => account && account.getClientRects().length
+    ? [...account.querySelectorAll(".meter-pct")].map(m => m.getClientRects().length ? m.innerText : "") : []
+  const refresh = document.querySelector("#refresh-all-btn")
+  parent.postMessage({ quotaSnapshot: {
+    ready: !!toggle && !!refresh && !refresh.disabled && !!dan,
+    enabled: toggle?.checked, hasFay: !!fay, disabled: meters(fay), gemini: meters(dan),
+    chips: [...(dan?.querySelectorAll(".acct-meta-line .sub-pill, [class*='chip']") ?? [])].map(c => c.textContent),
+    error: row("ann@example.com")?.querySelector(".headline-value")?.innerText,
+    hint: row("ann@example.com")?.parentElement.querySelector(".detail-error-box span")?.innerText
+  } }, event.origin)
+})
+</script>`
+
 export function startFakeQuota(opts?: {
   port?: number
   user?: string
@@ -358,7 +384,7 @@ export function startFakeQuota(opts?: {
   let claude1SevenDayUsed = 78
   let activeSession = `${FAKE_SECRETS.sessionCookieVal}_v1`
   let sessionVersion = 1
-  const counts = { login: 0, authFiles: 0, credentials: 0, apiCall: 0, zai: 0 }
+  const counts = { login: 0, authFiles: 0, credentials: 0, apiCall: 0, zai: 0, disabledUsage: 0, agSummary: 0 }
 
   const isAuthed = (r: Request) => {
     const cookie = r.headers.get("cookie") ?? ""
@@ -370,7 +396,7 @@ export function startFakeQuota(opts?: {
   const html = async (name: "login" | "quota", status = 200) => new Response((
     opts?.dir ? (await Bun.file(join(opts.dir, `${name}.html`)).text()).replace("__ERROR_BLOCK__", "")
       : name === "quota" ? `<!doctype html><title>Quota</title><meta name="viewport" content="width=device-width"><h1>Quota Overview</h1><div style="height:3000px">ann@example.com</div>`
-      : `<!doctype html><title>Sign in</title><meta name="viewport" content="width=device-width"><form method="post" action="/login"><input name="username"><input name="password" type="password"><button>Sign in</button></form>`) + HELP,
+      : `<!doctype html><title>Sign in</title><meta name="viewport" content="width=device-width"><form method="post" action="/login"><input name="username"><input name="password" type="password"><button>Sign in</button></form>`) + HELP + (opts?.dir && name === "quota" ? quotaProbe : ""),
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", ...(frame ? { "content-security-policy": `frame-ancestors 'self' ${frame}` } : { "x-frame-options": "DENY" }) } })
   const hang = () => new Promise<Response>(() => {})
 
@@ -443,6 +469,9 @@ export function startFakeQuota(opts?: {
         const ai = payload?.authIndex ?? payload?.auth_index ?? ""
         const u = payload?.url ?? ""
 
+        if (ai === FAKE_SECRETS.authIndexDisabled && u.includes("/oauth/usage")) counts.disabledUsage++
+        if (ai === FAKE_SECRETS.authIndexAg && u.includes("retrieveUserQuotaSummary")) counts.agSummary++
+
         if (failAccount?.authIndex && failAccount.authIndex === ai) {
           const errBody = failAccount.verifyUrl
             ? {
@@ -503,7 +532,7 @@ export function startFakeQuota(opts?: {
     setFrame(from) { frame = from },
     setClaude1SevenDayUsed(pct) { claude1SevenDayUsed = pct },
     expireSession() { activeSession = `${FAKE_SECRETS.sessionCookieVal}_expired_${++sessionVersion}` },
-    resetCounts() { counts.login = 0; counts.authFiles = 0; counts.credentials = 0; counts.apiCall = 0; counts.zai = 0 },
+    resetCounts() { counts.login = 0; counts.authFiles = 0; counts.credentials = 0; counts.apiCall = 0; counts.zai = 0; counts.disabledUsage = 0; counts.agSummary = 0 },
     stop() { server.stop(true) },
   }
 }

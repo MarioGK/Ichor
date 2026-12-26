@@ -28,14 +28,14 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God,edit no code. Review/deep question:look-only quest,keep models. Brief,user's language;don't repeat plans. asks=blocked,not "Shall I also?";answers 0-2,no delete/pay/live. \`\`\`json
-{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""]}]}`
+export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked,not "Shall I also?";answers 0-2,no delete/pay/live. \`\`\`json
+{"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {
-  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop","text":"what changes, falls away"}]; add=same topic, new topic->quests[]; filters=add`,
+  steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop|first","text":"what changes, falls away"}]; add=same topic, new topic->quests[];filters=add;first=front`,
   leader: `- leader: "leader":"Name" if named`,
-  small: `- small: "small":true in quests[] only for one clear riskless edit in 1-2 places.`,
+  small: `- small: "small":true only for 1 clear safe edit in 1-2 places.`,
   tell: `- tell: "tell":[{"god":"Name","text":""}] answer`,
   routines: `- routines:"routines":[{"when":"English","text":""}] repeats;"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] answer; owner's threads:Schedules page`,
   remember: `- remember: "remember":["lasting fact"] answer`,
@@ -445,9 +445,13 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
     ? `${x.merge.other ? `- Other: ${x.merge.other}\n` : ""}- Ours: ${x.merge.ours}`
     : undefined
   const files = t.files?.slice(0, 40)
-  const pendingBriefs = [t.brief, ...(x.tasks ?? []).filter(o => o.role === "repair" && o.state !== "done").map(o => o.brief)]
+  const unfinished = (x.tasks ?? []).filter(o => o.state !== "done")
+  // A new plan can paraphrase a failed repair in a builder's brief.
+  const replanPending = q.replanned && unfinished.length > 0
+  const pendingBriefs = [t.brief, ...unfinished.filter(o => o.role === "repair").map(o => o.brief)]
   const earlier = (q.findings ?? [])
     .filter(f => f.weight === "must" && f.text
+      && !(replanPending && f.open)
       && !(q.rest as Rest | undefined)?.movedFindings?.includes(f.n)
       && !q.left?.findings.includes(f.n)
       && !pendingBriefs.some(b => b.includes(f.text)))
