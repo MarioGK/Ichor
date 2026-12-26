@@ -1,12 +1,15 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
+import { checksAll, parseTrialFilter, proveKey, readScenarioName, resolveBeforeFiles, type TrialCandidate } from "./proof-comparison.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
+
+export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, planProveAll, proveKey, startFirst, type QuestProofPlan } from "./proof-comparison.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
 const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
@@ -293,6 +296,23 @@ if [ -n "\${CHECK_FILES:-}" ]; then
     fi
   done <<< "$CHECK_FILES"
 fi
+if [ -n "\${TRIAL_SCAN:-}" ]; then
+  if git -C "$d" cat-file -e "\${ct}:deploy/trials" 2>/dev/null || git -C "$d" cat-file -e "\${ct}:deploy/trial.ts" 2>/dev/null; then
+    while IFS=$'\\t' read -r meta path; do
+      [ -n "$path" ] || continue
+      read -r _mode kind obj <<< "$meta"
+      [ "$kind" = "blob" ] || continue
+      printf '@trial-file %s %s\\n' "$obj" "$path"
+    done < <(git -C "$d" -c core.quotepath=false ls-tree -r --full-tree "$ct" deploy/trial.ts deploy/trials 2>/dev/null || true)
+    while IFS= read -r hit; do
+      [ -z "$hit" ] && continue
+      rest="\${hit#\${ct}:}"
+      path="\${rest%%:*}"
+      line="\${rest#*:}"
+      printf '@trial-line %s\\t%s\\n' "$path" "$line"
+    done < <(git -C "$d" -c core.quotepath=false grep -E '^[[:space:]]*await scenario\\("[^"]+"' "$ct" -- deploy/trial.ts 'deploy/trials/*.ts' 2>/dev/null || true)
+  fi
+fi
 printf '@prep-ok\\n'`
 
 /** Runs one command in its own fresh detached worktree with timeout, ICHOR_PROOF cleanup, and capped output. */
@@ -547,6 +567,7 @@ type PrepInfo = {
   baseTrees: Map<string, string>
   files: Map<string, string>
   missing: Set<string>
+  trials?: TrialCandidate
 }
 
 async function prepRepo(
@@ -555,6 +576,7 @@ async function prepRepo(
   commit: string,
   bases: string[],
   filesToCheck: string[],
+  scanTrials = false,
 ): Promise<PrepInfo | { wait: string; cause?: WaitCause }> {
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
   const env: Record<string, string> = {
@@ -564,6 +586,7 @@ async function prepRepo(
     PRUNE_MIN: String(pruneMin),
     ...(bases.length ? { BASES: bases.join(" ") } : {}),
     ...(filesToCheck.length ? { CHECK_FILES: filesToCheck.join("\n") } : {}),
+    ...(scanTrials ? { TRIAL_SCAN: "1" } : {}),
   }
   const r = await run(server, PREP_SCRIPT, env, "", 180_000).catch(e => ({ ok: false, out: "", err: String(e) }))
   if (!r.ok || !/^@prep-ok$/m.test(r.out)) {
@@ -576,15 +599,34 @@ async function prepRepo(
   const baseTrees = new Map([...r.out.matchAll(/^@base-tree (\S+) ([0-9a-f]+)$/gm)].map(m => [m[1]!, m[2]!]))
   const files = new Map<string, string>()
   const missing = new Set<string>()
+  const trialBlobs = new Map<string, string>()
+  const trialScenarios = new Map<string, string[]>()
   for (const line of r.out.split("\n")) {
     if (line.startsWith("@file ")) {
       const sp = line.indexOf(" ", 6)
       if (sp > 6) files.set(line.slice(sp + 1), line.slice(6, sp))
     } else if (line.startsWith("@missing ")) {
       missing.add(line.slice(9))
+    } else if (line.startsWith("@trial-file ")) {
+      const sp = line.indexOf(" ", 12)
+      if (sp > 12) trialBlobs.set(line.slice(sp + 1), line.slice(12, sp))
+    } else if (line.startsWith("@trial-line ")) {
+      const tab = line.indexOf("\t", 12)
+      if (tab > 12) {
+        const path = line.slice(12, tab)
+        const name = readScenarioName(line.slice(tab + 1))
+        if (name) {
+          const list = trialScenarios.get(path)
+          if (list) list.push(name)
+          else trialScenarios.set(path, [name])
+        }
+      }
     }
   }
-  return { commitTree, baseTrees, files, missing }
+  const trials = scanTrials && (trialBlobs.size || trialScenarios.size)
+    ? { blobs: trialBlobs, scenarios: trialScenarios }
+    : undefined
+  return { commitTree, baseTrees, files, missing, ...(trials ? { trials } : {}) }
 }
 
 async function executeRun(
@@ -829,9 +871,11 @@ export async function prove(
     const pathErrors = new Map<number, string>()
     const cleanFilesByWant = new Map<number, string[]>()
     const uniqueFiles = new Set<string>()
+    let scanTrials = false
     for (let i = 0; i < wants.length; i++) {
       const w = wants[i]!
       if (!w.run || !w.before) continue
+      if (parseTrialFilter(w.run)) scanTrials = true
       const list: string[] = []
       for (const raw of w.files ?? []) {
         const chk = checkFilePath(raw)
@@ -844,7 +888,7 @@ export async function prove(
 
     const main = x.main && validRef(x.main) && x.main !== x.commit ? x.main : undefined
     const bases = [...new Set([...wants.map((_, i) => baseOf(i)), main].filter((b): b is string => !!b))]
-    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles])
+    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], scanTrials)
     if ("wait" in prep) return prep
 
     const live: Proof[] = wants.map((w, i) => ({
@@ -907,14 +951,17 @@ export async function prove(
             publish(i, proof)
             return { proof }
           }
-          const files = cleanFilesByWant.get(i) ?? []
-          const missing = files.find(f => prep.missing.has(f) || !prep.files.has(f))
+          const files = resolveBeforeFiles(cmd, cleanFilesByWant.get(i) ?? [], prep.trials)
+          const blobOf = (f: string) => prep.files.get(f) ?? prep.trials?.blobs.get(f)
+          const missing = files.find(f => !blobOf(f))
           if (missing) {
             const proof: Proof = { id, ...taskN, what, state: "bad", why: `File "${missing}" is not in the new commit.` }
             publish(i, proof)
             return { proof }
           }
-          const fileEntries = files.map(f => [f, prep.files.get(f)!] as const)
+          const { files: _oldFiles, ...whatNoFiles } = what
+          const resolvedWhat: Prove = files.length ? { ...whatNoFiles, files } : whatNoFiles
+          const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const beforeKey = sha256(JSON.stringify(["before", p.id, baseTree, fileEntries, cmd, lim]))
 
           const [nowRes, beforeRes] = await Promise.all([
@@ -924,29 +971,29 @@ export async function prove(
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
           if ("bad" in nowRes) {
-            const proof: Proof = { id, ...taskN, what, state: "bad", why: nowRes.bad }
+            const proof: Proof = { id, ...taskN, what: resolvedWhat, state: "bad", why: nowRes.bad }
             publish(i, proof)
             return { proof }
           }
           if ("bad" in beforeRes) {
-            const proof: Proof = { id, ...taskN, what, state: "bad", why: beforeRes.bad }
+            const proof: Proof = { id, ...taskN, what: resolvedWhat, state: "bad", why: beforeRes.bad }
             publish(i, proof)
             return { proof }
           }
 
-          if (tooLong(w, nowRes.run)) return long(i, what, nowRes.run, beforeRes.run)
-          const v = verdict(what, nowRes.run, beforeRes.run)
+          if (tooLong(w, nowRes.run)) return long(i, resolvedWhat, nowRes.run, beforeRes.run)
+          const v = verdict(resolvedWhat, nowRes.run, beforeRes.run)
           const proof: Proof = {
             id,
             ...taskN,
-            what,
+            what: resolvedWhat,
             state: v.state,
             now: nowRes.run,
             before: beforeRes.run,
             ...(v.why ? { why: v.why } : {}),
           }
-          if (nowFailed(what, nowRes.run)) {
-            return { proof, retry: { index: i, id, what, before: beforeRes.run, spec: nowSpec } }
+          if (nowFailed(resolvedWhat, nowRes.run)) {
+            return { proof, retry: { index: i, id, what: resolvedWhat, before: beforeRes.run, spec: nowSpec } }
           }
           publish(i, proof)
           return { proof }
@@ -1304,186 +1351,12 @@ export function hasRequiredTaskProof(entries: readonly Prove[]): boolean {
   return entries.some(e => (!!e.run && e.before === true) || (!!e.why && (!!e.picture || !!e.page)))
 }
 
-export function proveKey(what: Prove, n?: number): string {
-  if (what.run) return `run:${what.run}|${what.exit ?? 0}`
-  if (what.picture) return `pic:${n ?? 0}:${what.picture}`
-  return `page:${what.page ?? ""}`
-}
-
-/** A command that checks the whole project. It says the same for every part, so it runs once for the quest, just before the Angel. */
-export const checksAll = (run: string) =>
-  /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify|phone)|bun (?:run )?(?:\.\/)?deploy\/(?:check|tests|phone)\.ts|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
-
 /** Splits the proofs of a part: what runs now, and what a later part or the whole quest runs anyway. A test that must fail on the old code always runs now. */
 export function splitProve(wants: readonly Prove[], laterParts: readonly Pick<Task, "prove">[] = []): { now: Prove[]; later: Prove[] } {
   const ahead = new Set(laterParts.flatMap(t => t.prove ?? []).filter(w => w.run).map(w => proveKey(w)))
   const now: Prove[] = [], later: Prove[] = []
   for (const w of wants) (w.run && !w.before && (checksAll(w.run) || ahead.has(proveKey(w))) ? later : now).push(w)
   return { now, later }
-}
-
-/** Combines planned and agent-added proofs, deduplicating identical entries. */
-export function mergeProve(planned?: readonly Prove[], added?: readonly Prove[]): Prove[] {
-  const out: Prove[] = []
-  const seen = new Set<string>()
-  for (const list of [planned ?? [], added ?? []]) {
-    for (const entry of list) {
-      const k = proveKey(entry)
-      if (seen.has(k)) continue
-      seen.add(k)
-      out.push(entry)
-      if (out.length >= 12) return out
-    }
-  }
-  return out
-}
-
-export type QuestProofPlan = {
-  /** All quest proof entries in stable ID order (commands, pictures, pages). */
-  entries: {
-    id: string
-    n?: number
-    what: Prove
-    before?: ProofRun
-    shot?: string
-    status?: number
-    why?: string
-    base?: string
-    /** It runs when the quest is live. */
-    after?: boolean
-  }[]
-  /** Indices into `entries` that are command runs to execute at the quest commit. */
-  runIndexes: number[]
-  /** Wants to pass to `prove()` (matching `runIndexes`), and the old code that a test with `before` must fail on. */
-  runWants: Prove[]
-  runBases: (string | undefined)[]
-  /** Stable IDs matching `runIndexes`. */
-  runIds: string[]
-}
-
-/** The old code that a test must fail on: the main branch without this quest, and for a repair the quest as it was before the repair. */
-export const OLD_MAIN = "main"
-const oldCode = (t: Pick<Task, "role" | "base">) => t.role === "repair" && t.base ? t.base : OLD_MAIN
-
-/** Collects quest-level proof entries from done tasks with stable P1, P2 IDs across rounds. */
-export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[]): QuestProofPlan {
-  const idByKey = new Map<string, string>()
-  let maxId = 0
-  for (const p of existing ?? []) {
-    const m = /^P(\d+)$/.exec(p.id)
-    if (m) maxId = Math.max(maxId, Number(m[1]))
-    idByKey.set(proveKey(p.what, p.n), p.id)
-  }
-  const idFor = (what: Prove, n?: number) => {
-    const k = proveKey(what, n)
-    const old = idByKey.get(k)
-    if (old) return old
-    const next = `P${++maxId}`
-    idByKey.set(k, next)
-    return next
-  }
-
-  const byKey = new Map<string, QuestProofPlan["entries"][number]>()
-  const done = [...tasks].filter(t => t.state === "done").sort((a, b) => a.n - b.n)
-  for (const t of done) {
-    const source: Proof[] = t.proofs?.length
-      ? t.proofs
-      : (t.prove ?? []).map((what, i) => ({ id: `P${i + 1}`, n: t.n, what, state: "none" as const }))
-    for (const pr of source) {
-      const k = proveKey(pr.what, t.n)
-      const cur = byKey.get(k)
-      if (!cur) {
-        byKey.set(k, {
-          id: idFor(pr.what, t.n),
-          n: t.n,
-          what: pr.what,
-          base: oldCode(t),
-          ...(pr.before && { before: pr.before }),
-          ...(pr.shot && { shot: pr.shot }),
-          ...(pr.status !== undefined && { status: pr.status }),
-          ...(pr.why && !pr.what.run && { why: pr.why }),
-        })
-      } else if (pr.what.run && !cur.before && pr.before) {
-        cur.before = pr.before
-      }
-      // Two parts name the same test, and one says that it must fail on the old code: that counts, seen from the part that says it.
-      if (cur && pr.what.run && pr.what.before && !cur.what.before) {
-        cur.what = { ...cur.what, before: true, ...(pr.what.files?.length ? { files: pr.what.files } : {}) }
-        cur.base = oldCode(t)
-      }
-    }
-  }
-
-  const numOf = (id: string) => Number(/^P(\d+)$/.exec(id)?.[1] ?? 0)
-  const entries = [...byKey.values()].sort((a, b) => numOf(a.id) - numOf(b.id))
-  const runIndexes: number[] = []
-  const runWants: Prove[] = []
-  const runBases: (string | undefined)[] = []
-  const runIds: string[] = []
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!
-    if (!e.what.run?.trim()) continue
-    runIndexes.push(i)
-    runWants.push(e.what)
-    runBases.push(e.base)
-    runIds.push(e.id)
-  }
-  return { entries, runIndexes, runWants, runBases, runIds }
-}
-
-/**
- * Before going live only one thing counts for the whole: that it starts. With such a test in the repository, the whole check of the
- * parts runs afterwards. `only` leaves out the tests of the parts too, when the Angel has seen them pass already.
- */
-export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false, older = false): QuestProofPlan {
-  if (!starts && !older) return plan
-  const keep = plan.runIndexes.map((_, i) => i).filter(i => !only && !checksAll(plan.runWants[i]!.run ?? ""))
-  const what: Prove = { run: starts ?? "", minutes: 3, why: "It starts." }, first = starts ? [{ id: "P0", what }] : []
-  const entries = [...first, ...plan.entries.filter(e => e.id !== "P0").map(e => checksAll(e.what.run ?? "") ? { ...e, after: true } : e)]
-  const at = (i: number) => entries.findIndex(e => e.id === plan.runIds[i])
-  return {
-    entries,
-    runIndexes: [...first.map(() => 0), ...keep.map(at)],
-    runWants: [...first.map(() => what), ...keep.map(i => plan.runWants[i]!)],
-    runBases: [...first.map(() => undefined), ...keep.map(i => plan.runBases[i])],
-    runIds: [...first.map(() => "P0"), ...keep.map(i => plan.runIds[i]!)],
-  }
-}
-
-/** Merges `prove()` output (or live updates) back into the full quest proof list, carrying over `before`, picture and page entries. */
-export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[], had?: readonly Proof[]): Proof[] {
-  const byRunIdx = new Map<number, Proof>()
-  if (ran) {
-    for (let r = 0; r < plan.runIndexes.length; r++) {
-      if (ran[r]) byRunIdx.set(plan.runIndexes[r]!, ran[r]!)
-    }
-  }
-  return plan.entries.map((e, i): Proof => {
-    const got = byRunIdx.get(i)
-    if (got) {
-      return {
-        ...got,
-        id: e.id,
-        ...(e.n !== undefined && { n: e.n }),
-        what: e.what,
-        ...(e.before && { before: e.before }),
-      }
-    }
-    if (e.after) return { id: e.id, ...(e.n !== undefined && { n: e.n }), what: e.what, state: "waits", why: "It runs as soon as this is live." }
-    // Not asked for this time: what it said the last time stands.
-    const before = had?.find(p => p.id === e.id)
-    if (before && e.what.run && !plan.runIds.includes(e.id)) return before
-    return {
-      id: e.id,
-      ...(e.n !== undefined && { n: e.n }),
-      what: e.what,
-      state: e.what.run ? "runs" : "none",
-      ...(e.before && { before: e.before }),
-      ...(e.shot && { shot: e.shot }),
-      ...(e.status !== undefined && { status: e.status }),
-      ...(e.why && { why: e.why }),
-    }
-  })
 }
 
 /** Short bullet list of planned proofs to show a builder/tester what Ichor will run. */
