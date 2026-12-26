@@ -47,10 +47,25 @@
 
 /* --- Roads (static, ordered calm -> run -> you) --- */
 
+.atlas-roads,
+.atlas-outer-roads,
+.atlas-bridges {
+  pointer-events: none;
+}
+
 .atlas-road-bed {
   fill: none;
-  stroke: color-mix(in srgb, var(--ground) 68%, var(--road));
-  stroke-width: 7;
+  stroke: color-mix(in srgb, var(--ground) 72%, var(--road));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.atlas-road-shoulder,
+.atlas-road-surface,
+.atlas-road-cobble,
+.atlas-road-rut {
+  fill: none;
+  pointer-events: none;
 }
 
 .atlas-road {
@@ -58,18 +73,19 @@
   stroke: var(--road);
   stroke-width: 2;
   stroke-linecap: round;
+  stroke-linejoin: round;
   stroke-dasharray: 4 4;
 }
 
 .atlas-road[data-tone="run"] {
   stroke: var(--live);
-  stroke-width: 2.5;
+  stroke-width: 2.6;
   stroke-dasharray: none;
 }
 
 .atlas-road[data-tone="you"] {
   stroke: var(--ask);
-  stroke-width: 2.5;
+  stroke-width: 2.6;
   stroke-dasharray: none;
 }
 
@@ -473,12 +489,16 @@
 
 .atlas-country { position: absolute; top: 0; width: 100%; height: 100%; }
 .atlas-heartland { position: absolute; top: 0; }
-.atlas-trade-bed { stroke-width: 5; }
+.atlas-trade-bed {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .atlas-trade {
   fill: none;
   stroke: color-mix(in srgb, var(--road) 74%, var(--silver));
-  stroke-width: 1.6;
-  stroke-dasharray: 5 2;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 5 2.5;
 }
 .atlas-full[open] {
   position: fixed;
