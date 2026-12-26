@@ -1094,6 +1094,7 @@ a.gchat-sline-text {
 .gchat-qcard-hit {
   flex: 1;
   min-width: 0;
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 9px;

@@ -8,7 +8,7 @@ import { timingSafeEqual } from "node:crypto"
 import { chmodSync } from "node:fs"
 import { sha, token, tooMany } from "./auth.ts"
 import { forget, NoToken, repoOf, tokenFor, type Given } from "./github.ts"
-import { allowed } from "./servers.ts"
+import { allowed, forGods } from "./servers.ts"
 import { all, get, home, secret } from "./store.ts"
 import type { Server } from "./types.ts"
 
@@ -24,8 +24,8 @@ const LIFE_MS = 60 * 60_000
 
 // --- Tokens: a file of their own, and only the hash of each ---
 
-/** "machine" lives as long as the machine is awake. "park" only saves the work before a sleep, also when all else is refused. */
-type Use = "machine" | "park"
+/** "machine" lives as long as the machine is awake. "park" only saves the work before a sleep, also when all else is refused. "git" is for the home of the Gods, which is an own server without a login at GitHub: it reaches repositories and no models. */
+type Use = "machine" | "park" | "git"
 type Token = { hash: string; instance: string; use: Use; until: number }
 
 const db = new Database(`${home}/relay.db`, { create: true })
@@ -58,9 +58,18 @@ export function keep(instance: string) {
   db.run("UPDATE tokens SET until = ? WHERE instance = ? AND use = 'machine' AND until > ? AND until < ?", [now + LIFE_MS, instance, now, now + LIFE_MS / 2])
 }
 
+/** An own server has no instance, and a name that no instance can have. */
+export const homeKey = (s: Server) => `own:${s.id}`
+/** Whether this is still the token of the server. Then it lives on for as long again. */
+export function same(instance: string, use: Use, hash: string, ms: number) {
+  const now = Date.now()
+  return db.run("UPDATE tokens SET until = ? WHERE hash = ? AND instance = ? AND use = ? AND until > ?", [now + ms, hash, instance, use, now]).changes > 0
+}
+
 /** The machine of this token, if the token is worth something at this moment. */
 function machine(t: Token): Server | undefined {
   if (t.until <= Date.now()) return
+  if (t.use === "git") return all("server").find(s => s.on && forGods(s) && homeKey(s) === t.instance)
   const s = all("server").find(s => s.rented?.instance === t.instance)
   if (s?.rented?.state !== "awake" && s?.rented?.state !== "making") return
   if (t.use === "machine") {
@@ -252,7 +261,7 @@ const RESULT = { "content-type": "application/x-git-receive-pack-result" }
 const RULE = "A rented machine may push only to branches that begin with ichor/."
 const OWN_REF = /^refs\/(heads\/ichor|ichor\/parked)\/[\x21-\x7e]+$/
 const BAD_REF = /\.\.|\/\/|@\{|[~^:?*[\\]|\/\.|\.lock(\/|$)|[/.]$/
-const mine = (ref: string, use: Use) => OWN_REF.test(ref) && !BAD_REF.test(ref) && (use === "machine" || ref.startsWith("refs/ichor/parked/"))
+const mine = (ref: string, use: Use) => OWN_REF.test(ref) && !BAD_REF.test(ref) && (use !== "park" || ref.startsWith("refs/ichor/parked/"))
 
 /** The commands at the start of a push, as pkt-lines up to the first flush. Nothing means that they cannot be read. */
 async function commands(reader: ReadableStreamDefaultReader<Uint8Array>) {
@@ -353,7 +362,7 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   if (!m || r.method !== (m[3] === "info/refs" ? "GET" : "POST") || (service !== "git-upload-pack" && service !== "git-receive-pack"))
     return no("git", 404, "Rented machines cannot use this.")
   const [, owner, repo, what] = m, name = `${owner}/${repo}`
-  if (!all("project").some(p => repoOf(p.url) === name.toLowerCase() && allowed(p, s)))
+  if (!all("project").some(p => repoOf(p.url) === name.toLowerCase() && (allowed(p, s) || (forGods(s) && !p.archived))))
     return no("git", 403, `This machine may not use ${name}. It is the repository of no workspace that the machine works for.`)
   if (t.use === "park" && service !== "git-receive-pack") return no("git", 403, "This token only saves work.")
   const use = service === "git-receive-pack" ? "write" : "read"

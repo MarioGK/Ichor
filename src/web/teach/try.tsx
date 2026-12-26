@@ -1,0 +1,384 @@
+/** "Try it" sandbox on the Teach page: test a made-up wish against the Leader without building anything. */
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react"
+import { label } from "../../model-words.ts"
+import type { Project, TeachPart, TeachTry as TeachTryDoc } from "../../types.ts"
+import { sends } from "../device.ts"
+import { Dictation, notifySent } from "../dictation.tsx"
+import { reducedMotion, subscribePrefs, watchDevice } from "../effects/prefs.ts"
+import { Button } from "../game/kit.tsx"
+import { useKeptText } from "../kept-text.ts"
+import { change, useLive } from "../live.ts"
+import { useModels } from "../models.tsx"
+import type { Target } from "../outbox.ts"
+import { ruleWords } from "./why.tsx"
+import "./try.css"
+
+const GOD_STORAGE_KEY = "ichor.teach.try.god"
+const TOO_LONG_MS = 5 * 60_000
+
+export const SAMPLE_WISHES = [
+  "Make the start page nicer",
+  "Make the intro video smaller for phones",
+  "Measure which search is faster and use that one",
+] as const
+
+function readStoredGod(): string {
+  try {
+    return typeof localStorage !== "undefined" ? (localStorage.getItem(GOD_STORAGE_KEY) ?? "") : ""
+  } catch {
+    return ""
+  }
+}
+
+function writeStoredGod(id: string) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(GOD_STORAGE_KEY, id)
+  } catch {}
+}
+
+function subscribeReduced(fn: () => void) {
+  const unsubPrefs = subscribePrefs(fn)
+  const unsubDevice = watchDevice(fn)
+  return () => {
+    unsubPrefs()
+    unsubDevice()
+  }
+}
+
+function useReduced(): boolean {
+  return useSyncExternalStore(subscribeReduced, reducedMotion, () => false)
+}
+
+function useAskingClock(active: boolean, reduced: boolean, startedAt: number | undefined, resetKey: string): number {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    setNow(Date.now())
+  }, [resetKey])
+
+  useEffect(() => {
+    if (!active || startedAt === undefined || typeof window === "undefined") return
+    const leftMs = TOO_LONG_MS - (Date.now() - startedAt)
+    if (leftMs <= 0) {
+      setNow(Date.now())
+      return
+    }
+
+    // Even with reduced motion, flip to "That took too long" once 5 minutes pass.
+    const late = setTimeout(() => setNow(Date.now()), leftMs + 50)
+    if (reduced) return () => clearTimeout(late)
+
+    let timer: ReturnType<typeof setInterval> | undefined
+    const tick = () => {
+      const cur = Date.now()
+      setNow(cur)
+      if (cur - startedAt > TOO_LONG_MS && timer !== undefined) {
+        clearInterval(timer)
+        timer = undefined
+      }
+    }
+    const start = () => {
+      if (timer !== undefined || (typeof document !== "undefined" && document.hidden)) return
+      timer = setInterval(tick, 1000)
+    }
+    const stop = () => {
+      if (timer !== undefined) {
+        clearInterval(timer)
+        timer = undefined
+      }
+    }
+    const onVis = () => {
+      if (document.hidden) stop()
+      else {
+        tick()
+        if (Date.now() - startedAt <= TOO_LONG_MS) start()
+      }
+    }
+    start()
+    document.addEventListener("visibilitychange", onVis)
+    return () => {
+      clearTimeout(late)
+      stop()
+      document.removeEventListener("visibilitychange", onVis)
+    }
+  }, [active, reduced, startedAt])
+
+  return now
+}
+
+export type TryViewProps = {
+  t?: TeachTryDoc
+  name?: (model: string) => string
+  now?: number
+  leader?: string
+  onAgain?: (wish: string) => void
+}
+
+/** Pure view of a try result, safe for server rendering without window. */
+export function TryView({ t, name = label, now, leader, onAgain }: TryViewProps) {
+  if (!t) {
+    return <div className="teach-try-out" aria-live="polite" />
+  }
+
+  const clockNow = now ?? t.at
+  const elapsedMs = Math.max(0, clockNow - t.at)
+  const elapsedSec = Math.floor(elapsedMs / 1000)
+  const stale = t.state === "asking" && elapsedMs > TOO_LONG_MS
+  const viewState = stale ? "stale" : t.state
+
+  const rawLeader = t.by || leader || ""
+  const resolvedLeader = rawLeader ? (name(rawLeader) || rawLeader) : ""
+  const askingLeader = resolvedLeader || "The Leader"
+  const askedBy = resolvedLeader || "the Leader"
+
+  const renderPart = (part: TeachPart, i: number) => {
+    const modelName = part.model ? (name(part.model) || part.model) : "Usual model"
+    const why = ruleWords(part, name)
+    return (
+      <li key={`${i}-${part.what}`} className="teach-try-row" data-stands={part.stands?.why || undefined}>
+        <div className="teach-try-what">
+          <span className="teach-try-num gk-num">{i + 1}</span>
+          <span className="teach-try-what-text">{part.what}</span>
+        </div>
+        <div className="teach-try-pick">
+          <strong className="teach-try-model">{modelName}</strong>
+          {why && <p className="teach-try-why">{why}</p>}
+        </div>
+      </li>
+    )
+  }
+
+  return (
+    <section
+      className="teach-try-out"
+      aria-live="polite"
+      aria-atomic="false"
+      aria-label="Try result"
+      data-state={viewState}
+    >
+      {t.wish && (
+        <p className="teach-try-wish">
+          <span className="teach-try-kicker">Wish</span>
+          <span>{t.wish}</span>
+        </p>
+      )}
+
+      {viewState === "asking" && (
+        <div className="teach-try-status">
+          <span className="teach-try-dot" aria-hidden="true" />
+          <p className="teach-try-msg">
+            <span>{askingLeader} is thinking. This takes about a minute.</span>
+            <span className="teach-try-secs gk-num" aria-live="off">{elapsedSec} s</span>
+          </p>
+        </div>
+      )}
+
+      {viewState === "stale" && (
+        <div className="teach-try-status" data-bad="">
+          <p className="teach-try-msg">That took too long. Try again.</p>
+          <div className="teach-try-again">
+            <Button kind="quiet" onClick={() => onAgain?.(t.wish)}>Try again</Button>
+          </div>
+        </div>
+      )}
+
+      {viewState === "failed" && (
+        <div className="teach-try-status" data-bad="">
+          <p className="teach-try-msg">{t.why?.trim() || "The try did not finish."}</p>
+          <div className="teach-try-again">
+            <Button kind="quiet" onClick={() => onAgain?.(t.wish)}>Try again</Button>
+          </div>
+        </div>
+      )}
+
+      {viewState === "done" && (
+        <>
+          {t.parts && t.parts.length > 0 ? (
+            <div className="teach-try-table">
+              <div className="teach-try-thead" aria-hidden="true">
+                <span>Part</span>
+                <span>Model and rule</span>
+              </div>
+              <ol className="teach-try-parts">{t.parts.map(renderPart)}</ol>
+            </div>
+          ) : (
+            <p className="teach-try-empty">No parts were listed.</p>
+          )}
+          <p className="teach-try-foot">Asked {askedBy}. Nothing was built.</p>
+        </>
+      )}
+    </section>
+  )
+}
+
+/** Interactive "Try it" panel: pick a God (if needed), write or dictate a wish, and inspect the Leader's model picks. */
+export function TeachTry({ p }: { p?: Project }) {
+  const live = useLive()
+  const cat = useModels()
+  const reduced = useReduced()
+  const godSelectId = useId()
+  const fieldId = useId()
+
+  const activeProjects = useMemo(
+    () => live.project.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name)),
+    [live.project],
+  )
+
+  const [pickedId, setPickedId] = useState<string>(() => readStoredGod())
+  const chosen = useMemo(() => {
+    if (p) return p
+    return activeProjects.find(x => x.id === pickedId) ?? activeProjects[0]
+  }, [p, activeProjects, pickedId])
+
+  const projectId = chosen?.id ?? ""
+  const fieldKey = p ? `teach.try ${p.id}` : "teach.try"
+
+  const [wish, setWish] = useKeptText(fieldKey)
+  const wishRef = useRef(wish)
+  wishRef.current = wish
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState("")
+
+  const type = useCallback((next: string) => {
+    wishRef.current = next
+    setWish(next)
+    setError("")
+  }, [setWish])
+
+  useEffect(() => {
+    const el = areaRef.current
+    if (!el) return
+    el.style.height = "auto"
+    const maxH = typeof window !== "undefined" ? Math.max(96, window.innerHeight * 0.32) : 220
+    el.style.height = `${Math.min(el.scrollHeight, maxH)}px`
+  }, [wish])
+
+  const liveTry = live.settings[0]?.teachTry
+  const shownTry = liveTry && projectId && liveTry.project === projectId ? liveTry : undefined
+  const isAsking = shownTry?.state === "asking"
+  const clockNow = useAskingClock(
+    !!isAsking,
+    reduced,
+    shownTry?.at,
+    shownTry ? `${shownTry.id}:${shownTry.at}:${shownTry.state}` : "",
+  )
+
+  const formatModel = useCallback((model: string) => label(model, cat.models), [cat.models])
+  const dictationTarget = useMemo((): Target => (projectId ? { project: projectId } : {}), [projectId])
+
+  const send = useCallback(async (overrideWish?: string) => {
+    const text = (overrideWish ?? wishRef.current).trim()
+    if (!text || !projectId || sending) return
+    if (overrideWish !== undefined && !wishRef.current.trim()) {
+      wishRef.current = text
+      setWish(text)
+    }
+    setError("")
+    setSending(true)
+    try {
+      const ans = await change("teach.try", { project: projectId, wish: text })
+      if (!ans.ok) {
+        setError(ans.why || "Could not try that right now.")
+      } else {
+        notifySent(fieldKey, text)
+      }
+    } finally {
+      setSending(false)
+    }
+  }, [projectId, sending, fieldKey, setWish])
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    void send()
+  }
+
+  const pickGod = (nextId: string) => {
+    setPickedId(nextId)
+    writeStoredGod(nextId)
+    setError("")
+  }
+
+  const fillSample = (sample: string) => {
+    type(sample)
+    areaRef.current?.focus()
+  }
+
+  return (
+    <div className="teach-try">
+      {!p && activeProjects.length > 1 && (
+        <label className="teach-try-god" htmlFor={godSelectId}>
+          <span>God</span>
+          <select id={godSelectId} value={projectId} onChange={e => pickGod(e.target.value)}>
+            {activeProjects.map(g => (
+              <option key={g.id} value={g.id}>{g.name}</option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      <form className="teach-try-form" onSubmit={onSubmit}>
+        <label className="gk-sr" htmlFor={fieldId}>A made-up wish</label>
+        <textarea
+          ref={areaRef}
+          id={fieldId}
+          className="teach-try-input"
+          value={wish}
+          rows={2}
+          maxLength={2000}
+          placeholder="A made-up wish"
+          aria-label="A made-up wish"
+          onChange={e => type(e.target.value)}
+          onKeyDown={e => {
+            if (sends(e)) {
+              e.preventDefault()
+              void send()
+            }
+          }}
+        />
+
+        <div className="teach-try-samples" role="group" aria-label="Example wishes">
+          {SAMPLE_WISHES.map(sample => (
+            <button
+              key={sample}
+              type="button"
+              className="teach-try-sample"
+              onClick={() => fillSample(sample)}
+            >
+              {sample}
+            </button>
+          ))}
+        </div>
+
+        <div className="teach-try-bar">
+          <Button
+            type="submit"
+            kind="main"
+            loading={sending}
+            disabled={sending || !projectId || !wish.trim()}
+          >
+            Try it
+          </Button>
+          <Dictation
+            field={fieldKey}
+            target={dictationTarget}
+            value={wish}
+            onChange={type}
+            textarea={areaRef}
+            onSend={() => void send()}
+          />
+        </div>
+
+        {error && <p className="teach-try-err" role="alert">{error}</p>}
+      </form>
+
+      <TryView
+        t={shownTry}
+        name={formatModel}
+        now={clockNow}
+        leader={chosen?.models?.leader}
+        onAgain={w => void send(w)}
+      />
+    </div>
+  )
+}

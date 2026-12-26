@@ -21,6 +21,8 @@ const COMPARED_KIND_MAP = {
   media: true,
   routine: true,
   habit: true,
+  todo: true,
+  schedule: true,
   settings: true,
 } satisfies Record<ComparedKind, true>
 

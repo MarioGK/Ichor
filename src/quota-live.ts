@@ -2,8 +2,7 @@
 import type { Me } from "./auth.ts"
 import { isMember } from "./member.ts"
 import { onSpent } from "./models.ts"
-import { memberQuota } from "./quota-member.ts"
-import { live, quotaNow, readQuota } from "./quota.ts"
+import { forMember, forOwner, live, quotaNow, readQuota } from "./quota.ts"
 import { running } from "./servers.ts"
 
 /** Each reading asks every account at its provider, and those do not like to be asked often. */
@@ -15,8 +14,8 @@ const SOON_MS = Math.min(3_000, EVERY_MS), APART_MS = Math.min(30_000, EVERY_MS)
 
 type Page = { me: Me; send(text: string): void; last?: string }
 const pages = new Set<Page>()
-/** The owner gets the accounts as the dialog shows them, a member only how much is left. Neither gets a key: the view has none. */
-const forPage = (me: Me) => JSON.stringify(me.owner ? { quota: quotaNow() } : { left: memberQuota(quotaNow()) })
+/** The owner gets the line above the frame, a member how much is left. */
+const forPage = (me: Me) => JSON.stringify(me.owner ? { quota: forOwner() } : { left: forMember() })
 function tell(p: Page) {
   if (!p.me.owner && !isMember(p.me)) return
   const text = forPage(p.me)
@@ -24,7 +23,7 @@ function tell(p: Page) {
 }
 const all = () => { for (const p of pages) try { tell(p) } catch (e) { console.error("A page missed the quota", e) } }
 
-/** A page listens from now on. What there is, it asks for when it opens the dialog. */
+/** A page listens from now on. What there is, it asks for when it opens the page. */
 export function hearQuota(me: Me, send: (text: string) => void) {
   const p: Page = { me, send }
   pages.add(p)
@@ -33,7 +32,6 @@ export function hearQuota(me: Me, send: (text: string) => void) {
 
 let soon = false, wake = () => {}
 export async function quotas(): Promise<never> {
-  live.on = true
   live.changed = all
   onSpent(() => { soon = true; wake() })
   let last = 0
@@ -41,7 +39,7 @@ export async function quotas(): Promise<never> {
     const now = Date.now(), v = quotaNow()
     last = Math.max(last, v.tried ?? 0, v.at ?? 0)
     const wait = soon ? Math.max(last + APART_MS - now, 0) : last + (pages.size || running().length ? EVERY_MS : IDLE_MS) - now
-    if (v.connected && wait <= 0) {
+    if (v.reads && wait <= 0) {
       if (soon) await Bun.sleep(SOON_MS)
       soon = false
       last = Date.now()

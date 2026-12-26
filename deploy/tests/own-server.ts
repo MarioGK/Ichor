@@ -140,11 +140,11 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
   const now = 2_000_000
   const baseLive: State = {
     state: "open", seen: true, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "test", hellos: 1,
-    project: [], room: [], quest: [], task: [], leader: [], tavern: [], user: [], message: [], media: [], server: [], routine: [], habit: [], settings: [],
+    project: [], room: [], quest: [], task: [], leader: [], tavern: [], user: [], message: [], media: [], server: [], routine: [], habit: [], schedule: [], todo: [], settings: [],
   }
   const ownNormal: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.2, usedBytes: 491184128, maxBytes: TWO_GB, fixedBytes: 380000000, short: false }
   const htmlEmpty = renderToStaticMarkup(createElement(Servers, { live: baseLive, tasks: [], own: ownNormal, now }))
-  ok("beta card shows even when there are no working servers", htmlEmpty.includes("Runs Ichor itself") && htmlEmpty.includes("Your machines (0)") && htmlEmpty.includes("468 MB of 2 GB"))
+  ok("beta card shows even when there are no working servers", htmlEmpty.includes("Runs Ichor itself") && htmlEmpty.includes("Machines (0)") && htmlEmpty.includes("468 MB of 2 GB"))
 
   const ownStale: OwnUse = { ...ownNormal, at: now - 20_000 }
   const htmlStale = renderToStaticMarkup(createElement(OwnServerCard, { own: ownStale, now }))
@@ -152,7 +152,8 @@ ok("ownName defaults to beta and respects ICHOR_NAME", ownName({}) === "beta" &&
 
   const ownBigCache: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.1, usedBytes: 1992294400, maxBytes: TWO_GB, fixedBytes: 392294400, short: false }
   const htmlCache = renderToStaticMarkup(createElement(OwnServerCard, { own: ownBigCache, now }))
-  ok("big cache shows freed-when-needed note without warning", htmlCache.includes("freed when needed") && !htmlCache.includes('data-short="true"') && !htmlCache.includes("memory is short"))
+  ok("big cache keeps the memory value and bar", htmlCache.includes("1.9 GB of 2 GB") && htmlCache.includes('aria-valuenow="93"'))
+  ok("big cache adds no note or warning", !htmlCache.includes("cache") && !htmlCache.includes('data-short="true"') && !htmlCache.includes("memory is short"))
 
   const ownShort: OwnUse = { name: "beta", at: now - 1_000, cores: 4, busy: 0.4, usedBytes: 1992294400, maxBytes: TWO_GB, fixedBytes: TWO_GB - 210 * 1024 * 1024, short: true }
   const htmlShort = renderToStaticMarkup(createElement(OwnServerCard, { own: ownShort, now }))
@@ -388,8 +389,8 @@ try {
       }>(`(() => {
         const card = document.querySelector('[data-own="true"]');
         const line = document.querySelector('.sv-line')?.textContent?.replace(/\\s+/g, ' ').trim() || '';
-        const heading = document.querySelector('[aria-label="Own servers"] .sv-sec-title')?.textContent?.replace(/\\s+/g, ' ').trim() || '';
-        const machines = document.querySelectorAll('[aria-label="Own servers"] .sv-machines > .sv-machine').length;
+        const heading = document.querySelector('[aria-label="All servers"] .sv-sec-title')?.textContent?.replace(/\\s+/g, ' ').trim() || '';
+        const machines = document.querySelectorAll('[aria-label="All servers"] .sv-machines > .sv-machine').length;
         return {
           text: card?.textContent?.replace(/\\s+/g, ' ').trim() || '',
           buttons: card ? card.querySelectorAll('button').length : -1,
@@ -405,8 +406,8 @@ try {
         init.text.includes("beta") && init.text.includes("Runs Ichor itself") && init.text.includes("/ 4") && init.text.includes("468 MB of 2 GB"),
         init.text)
       ok("beta card has no button", init.buttons === 0, `buttons=${init.buttons}`)
-      ok("sums and Your machines count leave beta out",
-        init.line.includes("2 of 2 awake") && init.line.includes("62 GB free") && init.heading.includes("Your machines (2)"),
+      ok("sums and the count of machines leave beta out",
+        init.line.includes("2 of 2 awake") && init.line.includes("62 GB free") && init.heading.includes("Machines (2)"),
         `${init.line} | ${init.heading}`)
       ok("normal state has no short-memory warning", init.shortAttr === null && !init.text.includes("memory is short"))
 
@@ -429,9 +430,19 @@ try {
       const cacheUpdated = await page.waitFor<boolean>(`(() => {
         const c = document.querySelector('[data-own="true"]');
         const t = c?.textContent || '';
-        return t.includes('1.9 GB of 2 GB') && t.includes('freed when needed') && !c?.hasAttribute('data-short');
+        return t.includes('1.9 GB of 2 GB') && !t.includes('cache') && !c?.hasAttribute('data-short');
       })()`, { timeout: 5_000, label: "cache update without warning" }).catch(() => false)
-      ok("high file cache shows cache note and does not warn on live page", cacheUpdated)
+      ok("high file cache adds no note or warning on live page", cacheUpdated)
+
+      if (OUT_DIR) {
+        for (const [width, height] of [[360, 800], [390, 844], [1440, 900]] as const) {
+          const mobile = width < 1440
+          await page.setViewport({ width, height, scale: 1, mobile, touch: mobile })
+          await page.eval(`document.querySelector('[data-own="true"]').scrollIntoView({ block: 'center' })`)
+          await Bun.sleep(300)
+          await page.shot(join(OUT_DIR, `cache-${width}.png`))
+        }
+      }
 
       // Restore normal beta values for layout checks & normal screenshots
       writeCgroup(cgroupDir, {
@@ -498,7 +509,7 @@ try {
       // Missing cgroup files on running Ichor => no beta card shown on page
       await page.cdp("Network.clearBrowserCookies")
       await ichorEmpty.signIn(page, "servers")
-      await page.waitFor(`document.querySelectorAll('[aria-label="Own servers"] .sv-machine').length === 2`, { timeout: 8_000, label: "servers rendered on empty cgroup" })
+      await page.waitFor(`document.querySelectorAll('[aria-label="All servers"] .sv-machine').length === 2`, { timeout: 8_000, label: "servers rendered on empty cgroup" })
       await Bun.sleep(2_200)
       const emptyOwnCards = await page.eval<number>(`document.querySelectorAll('[data-own="true"]').length`)
       ok("missing cgroup files show no beta card on page", emptyOwnCards === 0, `cards=${emptyOwnCards}`)

@@ -1,0 +1,12 @@
+# The home of the Gods on beta: T3 Code with Claude Code and OpenCode, and what a God's turn uses. No key and no code is in it.
+# The versions are those of our other servers, so that Ichor hears T3 Code here in the same way (src/hear.py). ARM and Intel alike.
+FROM docker.io/library/node:24-trixie-slim
+ARG T3=0.1.18-nightly.20261225.6761 CLAUDE=2.1.357 OPENCODE=1.19.6 BUN=1.5.0
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git jq less openssh-server procps python3 ripgrep tini tzdata unzip && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_*
+RUN npm install -g --no-fund --no-audit "t3@$T3" "@anthropic-ai/claude-code@$CLAUDE" "opencode-ai@$OPENCODE" "bun@$BUN" && npm cache clean --force >/dev/null 2>&1 && t3 --version && claude --version && opencode --version && bun --version
+# The user of the base image makes place: the home folder is on the volume.
+RUN userdel -r node && groupadd -g 1000 god && useradd -u 1000 -g god -d /data/home -s /bin/bash -p '*' -M god
+COPY --chmod=644 sshd.conf /etc/ssh/sshd_config
+COPY --chmod=644 env.sh /etc/profile.d/ichor-gods.sh
+COPY --chmod=755 boot.sh models.ts /app/
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/app/boot.sh"]
