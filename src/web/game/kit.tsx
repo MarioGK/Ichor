@@ -421,26 +421,12 @@ export function CountUp({
 // 4. GLYPH — Unified icon & emblem entry point (backed by src/web/game/sigil/icons.ts)
 // ==========================================================================
 
-const FALLBACK_STROKE_GLYPHS = {
-  check: "M4.5 12.5l5 5L19.5 7",
-  bolt: "M13 2L4 14h7l-1 8 9-12h-7l1-8z",
-  clock: "M12 3a9 9 0 100 18 9 9 0 000-18z M12 7v5l3.5 2",
-  repair: "M12 3L21 12 12 21 3 12z M12 8v5 M12 15.8v.6",
-  next: "M5 12h14 M13 6l6 6-6 6",
-  now: "M5 5l6 7-6 7 M13 5l6 7-6 7",
-  you: "M12 2L22 12 12 22 2 12z M12 7.5v5 M12 15.8v.8",
-  keys: "M3 6h18v12H3z M7 10h2 M11 10h2 M15 10h2 M8 14h8",
-  info: "M12 3a9 9 0 100 18 9 9 0 000-18z M12 10.5v5.5 M12 7.5v.8",
-  empty: "M12 3L21 12 12 21 3 12z",
-} as const
-
 const UI_ICON_SET = new Set<string>(UI_ICON_NAMES)
 const QUEST_STATE_SET = new Set<string>(["planned", "building", "waiting", "judging", "live", "stuck"])
 const STEP_SET = new Set<string>(["plan", "build", "judge"])
 const CREST_SET = new Set<string>(["smith", "scout", "healer", "mason", "seer", "warden"])
 
 export type GlyphName =
-  | keyof typeof FALLBACK_STROKE_GLYPHS
   | UiIconName
   | QuestStateName
   | StepName
@@ -476,18 +462,8 @@ export function Glyph({
     return <img className={`gk-art-img${className ? ` ${className}` : ""}`} src={svgToDataUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
   }
 
-  const d = FALLBACK_STROKE_GLYPHS[name as keyof typeof FALLBACK_STROKE_GLYPHS] ?? FALLBACK_STROKE_GLYPHS.empty
-  return (
-    <svg
-      className={`gk-icon${className ? ` ${className}` : ""}`}
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <path d={d} />
-    </svg>
-  )
+  const svg = uiIcon("empty", { tone: theme, active, size })
+  return <img className={`gk-art-img${className ? ` ${className}` : ""}`} src={svgToDataUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
 }
 
 // ==========================================================================
@@ -2061,6 +2037,8 @@ export function You({ text, moves, onMove, title = "Needs you", busyId, disabled
 export type NowProps = {
   items: readonly Doing[]
   label?: string
+  /** Optional total count when `items` is a truncated preview slice. */
+  count?: number
   now?: number
   onSelect?: (doing: Doing) => void
   className?: string
@@ -2082,15 +2060,16 @@ function roleLabel(kind: Doing["kind"]): string {
 }
 
 /** Flat engraved rows on the ground showing who is at work, with live being portraits and elapsed time. */
-export function Now({ items, label = "Now", now: overrideNow, onSelect, className }: NowProps) {
+export function Now({ items, label = "Now", count, now: overrideNow, onSelect, className }: NowProps) {
   const now = useClock(overrideNow)
   if (!items.length) return null
+  const total = count ?? items.length
 
   return (
     <section className={`gk-now${className ? ` ${className}` : ""}`} aria-label={label}>
       <div className="gk-section-head">
         <span>{label}</span>
-        <span className="gk-num">{items.length} active</span>
+        <span className="gk-num">{total === 1 ? "1 agent" : `${total} agents`}</span>
       </div>
       <div className="gk-now-list">
         {items.map(d => {

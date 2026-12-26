@@ -32,7 +32,7 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
 
   const age = Math.max(0, now - data.at)
   const stale = age > STALE_MS
-  const cpuRatio = data.cores > 0 ? data.busy / data.cores : 0
+  const cpuRatio = data.busy !== undefined && data.cores > 0 ? data.busy / data.cores : 0
   const memRatio = data.maxBytes > 0 ? data.usedBytes / data.maxBytes : 0
   const cacheBytes = Math.max(0, data.usedBytes - data.fixedBytes)
   const bigCache = cacheBytes > 0 && (cacheBytes >= data.maxBytes * 0.15 || cacheBytes >= data.usedBytes * 0.3)
@@ -66,13 +66,29 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
         </p>
       ) : (
         <div className="sv-meters">
-          <Meter
-            label={`CPU · ${data.busy.toFixed(1)} / ${formatCores(data.cores)}`}
-            value={cpuRatio}
-            tone={cpuRatio > 0.85 ? "run" : "calm"}
-            size="sm"
-            showPercent
-          />
+          {data.busy === undefined ? (
+            <div
+              className="gk-meter"
+              data-tone="calm"
+              data-size="sm"
+              data-measuring="true"
+              role="progressbar"
+              aria-label="CPU is being measured"
+            >
+              <div className="gk-meter-head">
+                <span>CPU · being measured</span>
+              </div>
+              <div className="gk-meter-track" />
+            </div>
+          ) : (
+            <Meter
+              label={`CPU · ${data.busy.toFixed(1)} / ${formatCores(data.cores)}`}
+              value={cpuRatio}
+              tone={cpuRatio > 0.85 ? "run" : "calm"}
+              size="sm"
+              showPercent
+            />
+          )}
           <Meter
             label={`Memory · ${formatBytes(data.usedBytes)} of ${formatBytes(data.maxBytes)}`}
             value={memRatio}

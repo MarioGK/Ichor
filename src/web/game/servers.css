@@ -524,6 +524,7 @@
 }
 
 .sv-joins-count {
+  margin-left: auto;
   font-size: 12px;
   color: var(--dim);
   font-variant-numeric: tabular-nums;

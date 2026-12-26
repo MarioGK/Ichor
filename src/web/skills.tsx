@@ -12,6 +12,7 @@ import { feel } from "./effects/feel.ts"
 import { DiffView } from "./folder.tsx"
 import { Button } from "./game/kit.tsx"
 import { ArtIcon } from "./game/world.tsx"
+import { Icon } from "./icons.tsx"
 import { onSkills, order, useLive, type SkillText, type State } from "./live.ts"
 import { clock, day, go, short } from "./ui.tsx"
 
@@ -829,7 +830,8 @@ export function SkillsContent({
 
                   {grouped.same.length > 0 && (
                     <details className="sk-fold" open={filter.trim().length > 0 || undefined}>
-                      <summary>
+                      <summary className="fold-sum">
+                        <Icon name="down" size={14} />
                         <strong>Same everywhere</strong>
                         <span>{grouped.same.length} {grouped.same.length === 1 ? "skill" : "skills"}</span>
                       </summary>

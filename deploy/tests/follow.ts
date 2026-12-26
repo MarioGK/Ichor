@@ -24,7 +24,7 @@ writeFileSync(join(repo, "dep/package.json"), '{"name":"dep","version":"1.0.0"}'
 await $`${process.execPath} install`.cwd(repo).env({ PATH: `${dirname(process.execPath)}:${process.env.PATH}`, HOME: t }).quiet()
 const log: string[] = []
 let p: Bun.Subprocess<"ignore", "pipe", "inherit"> | undefined
-const run = () => { p = Bun.spawn([process.execPath, new URL("../follow.ts", import.meta.url).pathname], { env: { PATH: `${dirname(process.execPath)}:${process.env.PATH}`, HOME: t, ICHOR_REPO: `file://${repo}`, ICHOR_RELEASES: root, ICHOR_PORT: `${port}` }, stdout: "pipe", stderr: "inherit", stdin: "ignore" }); void (async () => { for await (const c of p!.stdout as unknown as AsyncIterable<Uint8Array>) log.push(new TextDecoder().decode(c)) })() }
+const run = () => { p = Bun.spawn([process.execPath, new URL("../follow.ts", import.meta.url).pathname], { env: { PATH: `${dirname(process.execPath)}:${process.env.PATH}`, HOME: t, ICHOR_REPO: `file://${repo}`, ICHOR_RELEASES: root, ICHOR_PORT: `${port}`, ICHOR_FOLLOW_SOON_MS: "300" }, stdout: "pipe", stderr: "inherit", stdin: "ignore" }); void (async () => { for await (const c of p!.stdout as unknown as AsyncIterable<Uint8Array>) log.push(new TextDecoder().decode(c)) })() }
 /** It answers, and is written down as the current one. */
 const marked = (commit: string) => { try { return readlinkSync(join(root, "current")) === commit } catch { return false } }
 const answers = async (commit: string, what: string) => { for (const end = Date.now() + 40_000; Date.now() < end; await Bun.sleep(100)) if ((await fetch(`http://127.0.0.1:${port}/health`).then(r => r.json() as Promise<{ version: string }>, () => undefined))?.version === commit && marked(commit)) return; throw new Error(`${what}\n${log.join("")}`) }
@@ -43,6 +43,13 @@ try {
   writeFileSync(join(root, two, "src/main.ts"), "process.exit(0)\n"); await $`mv ${repo} ${repo}.away`; run()
   await answers(one, "A version that ends at once must give way to the one before.")
   need(readlinkSync(join(root, "current")) === one && !readdirSync(root).includes(two), "The broken version must be gone and the good one current.")
+  // A version that does not start is tried twice and written down, and the one before runs on.
+  await end(); await $`mv ${repo}.away ${repo}`; run(); await answers(two, "The good version must come back.")
+  writeFileSync(join(repo, "deploy/starts.ts"), "process.exit(1)\n")
+  const three = await version(3), wrote = () => { try { return JSON.parse(readFileSync(join(root, "failed.json"), "utf8")) as { commit: string; times: number } } catch { return undefined } }
+  for (const end = Date.now() + 40_000; Date.now() < end && (wrote()?.times ?? 0) < 2; await Bun.sleep(100));
+  need(wrote()?.commit === three && wrote()!.times === 2, `What does not start must be written down after two tries: ${JSON.stringify(wrote())}`)
+  await answers(two, "The version before must run on.")
   console.log("The follower goes live, survives empty files, and goes back when a version ends at once.")
 } catch (e) { console.error(e); code = 1 } finally { await end(); rmSync(t, { recursive: true, force: true }) }
 process.exit(code)

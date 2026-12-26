@@ -12,7 +12,9 @@ import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
 import { eventReason } from "../../status.ts"
 import type { Server, Settings, Task } from "../../types.ts"
+import { agentsLabel, liveCounts, type AgentEntry } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
+import { Icon } from "../icons.tsx"
 import { onAgent, order, useAllTasks, useLive, type AgentCode, type State } from "../live.ts"
 import { clock, day, go, money, questPath, span } from "../ui.tsx"
 import { BeingArt } from "./art.tsx"
@@ -20,7 +22,7 @@ import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, useClock } from "./kit.tsx"
 import { OwnServerCard } from "./own-server.tsx"
-import { activeDoingAll, angelWords, ArtIcon, hashStr, isSameDay, type ActiveDoingEntry } from "./world.tsx"
+import { angelWords, ArtIcon, hashStr, isSameDay } from "./world.tsx"
 import "./servers.css"
 
 export type TodayOrderItem = {
@@ -448,9 +450,9 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const own = useMemo(() => live.server.filter(s => !owner || !s.rented).sort(byName), [live.server, owner])
   const rented = useMemo(() => live.server.filter(s => s.rented).sort(byName), [live.server])
 
-  const allAgents = useMemo(() => activeDoingAll(live, tasks, now), [live, tasks, now])
+  const allAgents = useMemo(() => liveCounts(live, tasks, now).all.agents, [live, tasks, now])
   const agentsByServer = useMemo(() => {
-    const map = new Map<string, ActiveDoingEntry[]>()
+    const map = new Map<string, AgentEntry[]>()
     for (const a of allAgents) {
       if (!a.server) continue
       let list = map.get(a.server)
@@ -588,7 +590,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                 )}
 
                 <details className="sv-ssh-fold">
-                  <summary>Or add by SSH name</summary>
+                  <summary className="fold-sum"><Icon name="down" size={14} />Or add by SSH name</summary>
                   <form
                     className="sv-ssh-form"
                     onSubmit={e => {
@@ -698,7 +700,8 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                   if (open && propJoins === undefined) requestJoins()
                 }}
               >
-                <summary>
+                <summary className="fold-sum">
+                  <Icon name="down" size={14} />
                   <span>Who joined</span>
                   {joins && <span className="sv-joins-count">{joins.length}</span>}
                 </summary>
@@ -809,32 +812,39 @@ function ForgeCard({
   s: Server
   live: State
   tasks: readonly Task[]
-  agents: ActiveDoingEntry[]
+  agents: AgentEntry[]
   now: number
   codeSlot?: CodeSlot
   codeJoined?: boolean
   onInstallAgent?: () => void
   onCloseCode?: () => void
   onRevokeAgent?: () => void
-  onOpenAgent: (a: ActiveDoingEntry) => void
+  onOpenAgent: (a: AgentEntry) => void
 }) {
   const tone = useArtTone()
   const [expandAgents, setExpandAgents] = useState(false)
   const sg = useMemo(
-    () => serverGlance(s, { quests: live.quest, tasks, projects: live.project, leaders: live.leader, now }),
-    [s, live.quest, tasks, live.project, live.leader, now],
+    () => serverGlance(s, {
+      quests: live.quest,
+      tasks,
+      projects: live.project,
+      leaders: live.leader,
+      routines: live.routine,
+      now,
+    }),
+    [s, live.quest, tasks, live.project, live.leader, live.routine, now],
   )
   const l = s.load
   const r = s.rented
   const up = !!(l?.online && (!r || r.state === "awake"))
   const away = !!(s.on && !r && ((l && !l.online) || (s.agent?.only && !s.agent.connected)))
   const owner = isOwner(live.me), other = s.other ?? 0
-  const turns = up ? Math.max(agents.length, sg.running.length, l?.turns ?? 0) + other : 0
+  const turns = up ? agents.length + other : 0
   const shownAgents = expandAgents ? agents : agents.slice(0, 4)
 
   const stateLabel =
     away ? "Away"
-    : up && turns > 0 ? `${turns} ${turns === 1 ? "agent" : "agents"}`
+    : up && turns > 0 ? agentsLabel(turns)
     : sg.state
 
   const cpuRatio = up && l ? l.load1 / Math.max(1, l.cores) : 0
@@ -1038,9 +1048,9 @@ function RentSection({
   machines: Server[]
   live: State
   tasks: readonly Task[]
-  agentsByServer: Map<string, ActiveDoingEntry[]>
+  agentsByServer: Map<string, AgentEntry[]>
   now: number
-  onOpenAgent: (a: ActiveDoingEntry) => void
+  onOpenAgent: (a: AgentEntry) => void
 }) {
   const tone = useArtTone()
   const rent = settings?.rent

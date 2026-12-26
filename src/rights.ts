@@ -16,7 +16,7 @@ export const SETTINGS = ["name", "rule", "servers", "models", "allowed", "fallba
 
 export const ORDERS = {
   // Talking and looking.
-  say: all, older: all, search: all, typing: all, feast: all, news: owner, look: all, "push.look": all,
+  say: all, older: all, search: all, typing: all, feast: all, news: all, look: all, "push.look": all,
   // The daily work.
   quest: member("quest", "id", "what", "text"),
   project: member("project", "id", ...SETTINGS),
@@ -30,6 +30,7 @@ export const ORDERS = {
   "agent.say": owner,
   "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
   // Models: quest overrides and favourite stars stay owner-only.
+  words: owner, "word.add": owner, word: owner, "word.gone": owner,
   "quest.model": owner, "model.star": owner,
   // Memory: adding to it (the God trusts it like the owner's words), taking it away, tidying it, starting afresh, and what the nightly care suggests or did.
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
@@ -46,7 +47,7 @@ export type OrderName = keyof typeof ORDERS
 export const MOVES = {
   say: "member", change: "member", pause: "member", resume: "member", again: "member", anyway: "member", later: "member", make: "member",
   go: "own", model: "own", stop: "own",
-  push: "owner", join: "owner",
+  push: "owner", join: "owner", back: "owner",
 } as const satisfies Record<ActionWhat, "member" | "own" | "owner">
 const NAMES = Object.keys(MOVES) as ActionWhat[]
 

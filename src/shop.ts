@@ -30,9 +30,11 @@ const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
 export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => Number(!!a.rented) - Number(!!b.rented) || idle(b) - idle(a))
 
 /** Takes a free workshop at once, or nothing. Own servers first, then the one whose cores have the least to do. */
-export function takeShop(p: Project, what: string): Shop | undefined {
-  const server = shopServers(p).find(s => !jobs.has(s.id))
+export function takeShop(p: Project, what: string, own = false): Shop | undefined {
+  const server = shopServers(p).find(s => !jobs.has(s.id) && !(own && s.rented))
   if (!server) {
+    // A rented machine would not help here.
+    if (own) return
     const now = Date.now(), a = asked.get(p.id)
     asked.set(p.id, { since: a && now - a.last <= ASKS_MS ? a.since : now, last: now })
     return
