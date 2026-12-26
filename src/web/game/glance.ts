@@ -7,6 +7,7 @@
 import { inferCause } from "../../history.ts"
 import { levelOf } from "../../level.ts"
 import { can } from "../../rights.ts"
+import { caseLookingLine } from "../../slow-words.ts"
 import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
 import type { ActionWhat } from "../../status.ts"
 import type {
@@ -1712,6 +1713,13 @@ function campaignWaitingWhy(
   return `Next in ${name}.`
 }
 
+const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
+
+function questionLine(raw: string): string {
+  const s = oneLine(raw)
+  return s.length <= 160 ? s : `${s.slice(0, 159).trimEnd()}…`
+}
+
 function buildWhy(
   q: Quest,
   an: QuestAnalysis,
@@ -1760,9 +1768,14 @@ function buildWhy(
       return "Waits a moment, then goes on by itself."
     }
     if (q.help?.state === "asked" && q.help.question) {
-      return fitCompleteSentence(q.help.question, MAX_LINE, true, true) || STUCK_WHY[inferStuckCause(q)]
+      return questionLine(q.help.question) || STUCK_WHY[inferStuckCause(q)]
     }
     return STUCK_WHY[inferStuckCause(q)]
+  }
+
+  if (CASE_STATES.has(q.state) && q.help?.case) {
+    if (q.help.state === "looking") return caseLookingLine(q.help.case)
+    if (q.help.state === "asked" && q.help.question) return questionLine(q.help.question)
   }
 
   const campName = campaignNameOf(q)
@@ -1846,6 +1859,10 @@ function buildStateLabel(
   if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
     // With every model at its limit there is nothing to choose: it goes on by itself.
     return needsYou(q) ? { state: "Choose model", tone: "you" } : { state: "Waiting", tone: "wait" }
+  }
+  if (!opts.guest && CASE_STATES.has(q.state) && q.help?.case) {
+    if (q.help.state === "looking") return { state: "Looking", tone: "run" }
+    if (q.help.state === "asked") return needsYou(q) ? { state: "Needs you", tone: "you" } : { state: "Waiting", tone: "wait" }
   }
   switch (q.state) {
     case "posted":
@@ -2385,13 +2402,24 @@ function allYou(
 
   if (q.state === "stuck") {
     const text = q.help?.state === "asked" && q.help.question
-      ? (fitCompleteSentence(q.help.question, MAX_LINE, true, true) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
+      ? (questionLine(q.help.question) || `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`)
       : `${STUCK_WHY[inferStuckCause(q)]} Try again or stop.`
     return {
       text,
       moves: [
         { id: "again", say: "Try again", tip: "Restart from where it stopped with fresh tries.", main: true },
         { id: "stop", say: "Stop", tip: "Close this quest without trying again.", asksFirst: true },
+      ],
+    }
+  }
+
+  if (CASE_STATES.has(q.state) && q.help?.case && q.help.state === "asked") {
+    const text = q.help.question ? questionLine(q.help.question) : "The God has a question for you."
+    return {
+      text,
+      moves: [
+        { id: "say", say: "Answer", tip: "Answer the God's question for this quest.", main: true },
+        { id: "stop", say: "Stop", tip: "Stop this quest.", asksFirst: true },
       ],
     }
   }
