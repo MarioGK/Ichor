@@ -27,11 +27,11 @@ keep() {
 trap 'trap - TERM INT; kill -TERM 0; sleep 3; exit 0' TERM INT
 keep "The door" /usr/sbin/sshd -D -e &
 keep "The way to the models" bun /app/models.ts &
-# What OpenCode offers: every model of the proxy, asked for again at each start. T3 Code does not wait for it.
+# Go Flash for OpenCode. Gemini is the internal transport for Antigravity on beta.
 offer() {
     for _ in $(seq 60); do curl -fs -m 5 -o /tmp/models.json http://127.0.0.1:8317/v1/models && break; sleep 1; done
     [ -s /tmp/models.json ] || return
-    jq '{provider:{cliproxy:{npm:"@ai-sdk/openai",name:"CLI proxy",options:{baseURL:"http://127.0.0.1:8317/v1",apiKey:"{env:ICHOR_MODEL_KEY}"},models:([.data[].id|{(.):{}}]|add)}}}' /tmp/models.json > /tmp/opencode.json &&
+    jq '{provider:{cliproxy:{npm:"@ai-sdk/openai",name:"CLI proxy",options:{baseURL:"http://127.0.0.1:8317/v1",apiKey:"{env:ICHOR_MODEL_KEY}"},models:([.data[].id|select(. == "opencode-go/deepseek-v4.1-flash" or startswith("gemini-"))|{(.):{}}]|add // {})}}}' /tmp/models.json > /tmp/opencode.json &&
         install -o god -g god -m 600 /tmp/opencode.json /data/home/.config/opencode/opencode.json
 }
 offer &

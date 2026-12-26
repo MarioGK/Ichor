@@ -1,5 +1,8 @@
 /** Orders about a workspace. */
+import { strictObject } from "valibot"
+import { splitModel } from "../model-words.ts"
 import type { Orders } from "../orders.ts"
+import { checkAngelModels } from "../angel-model.ts"
 import { renamed } from "../address.ts"
 import { godModelChanged } from "../god.ts"
 import { goodAddress } from "../going.ts"
@@ -9,11 +12,28 @@ import { hide } from "../secret.ts"
 import { worker, workerName } from "../server-role.ts"
 import { all, get, save, newId } from "../store.ts"
 import type { Project } from "../types.ts"
-import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, workspace } from "../asked.ts"
+import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, workspace, parse, vId, vModel, vOne } from "../asked.ts"
+
+const voiceEdit = strictObject({
+  id: vId,
+  voiceDelivery: strictObject({ model: vModel, mode: vOne(["automatic", "transcript"]) }),
+})
 
 export function setProject(x: Record<string, unknown>) {
   const old = x.id === undefined ? undefined : workspace(x.id)
   const change: Partial<Project> = {}
+  if (Object.hasOwn(x, "voiceDelivery")) {
+    if (!old) return no("There is no such workspace.")
+    const { voiceDelivery } = parse(voiceEdit, x)
+    const { key } = splitModel(voiceDelivery.model)
+    if (key.split("/").some(part => !/[a-z0-9]/i.test(part) || ["__proto__", "constructor", "prototype"].includes(part)))
+      return no("That model route is invalid.")
+    if (voiceDelivery.mode === "transcript") change.voiceDelivery = { ...old.voiceDelivery, [key]: voiceDelivery.mode }
+    else if (old.voiceDelivery) {
+      change.voiceDelivery = { ...old.voiceDelivery }
+      delete change.voiceDelivery[key]
+    }
+  }
   if (x.url !== undefined) change.url = match(x.url, /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/, "Give the address of a Git repository.")
   if (x.name !== undefined) change.name = line(x.name, 80)
   if (x.branch !== undefined) change.branch = match(x.branch, /^(?!-)(?!.*\.\.)[\w./-]{1,200}$/, "That is no branch name.")
@@ -33,10 +53,11 @@ export function setProject(x: Record<string, unknown>) {
   if (x.fallback !== undefined && x.fallback !== null) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
-  if (chosen?.judge && chosen.judge !== FLASH_ANGEL) no("The Angel uses only DeepSeek Flash via OpenCode Go and CLI Proxy.")
-  if (change.allowed?.judge || old?.allowed?.judge?.length) change.allowed = { ...old?.allowed, ...change.allowed, judge: [] }
+  const newReviewers = (change.allowed?.judge ?? []).filter(m => !old?.allowed?.judge?.includes(m))
+  if (chosen?.judge && chosen.judge !== old?.models.judge) newReviewers.push(chosen.judge)
+  checkAngelModels(newReviewers)
   if (old) {
-    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, ...chosen, judge: FLASH_ANGEL }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, judge: old.models.judge?.trim() || FLASH_ANGEL, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
     if (x.fallback === null) delete next.fallback
     if (archived === true) { archiveProject(next); return next }
     const saved = save("project", next)
@@ -45,7 +66,7 @@ export function setProject(x: Record<string, unknown>) {
   }
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen, judge: FLASH_ANGEL }, ...(archived ? { archived: Date.now() } : {}) })
+  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", fallback: "auto", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
 export const orders = {

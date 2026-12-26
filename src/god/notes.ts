@@ -1,4 +1,5 @@
 import { applySettledCorrection, hideSecretReply } from "../decide.ts"
+import { consumeDeletion } from "./delete-quest.ts"
 import { directStatus } from "../direct-status.ts"
 import { freshNote } from "../fresh-notes.ts"
 import { wakeEngine } from "../hear.ts"
@@ -19,6 +20,7 @@ import {
   freshAt,
   freshTiming,
   guest,
+  heldTranscript,
   missedId,
   missedLine,
   MISSES,
@@ -173,7 +175,7 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
     ? "(hidden)"
     : hide(m.text).trim().slice(0, 20_000)
   const id = m.id ?? newId()
-  const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message)
+  const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about)
   const note = { id, from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
   const saved = directStatus(p, note) ?? save("message", note)
   if (saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
@@ -189,6 +191,7 @@ export function fallbackAbout(p: Project, m: Note): boolean {
   const cur = get("message", m.id) as Note | undefined
   if (!cur || cur.note !== "open" || !cur.about || cur.wake) return false
   if (project(p.id)?.archived) return false
+  if (consumeDeletion(p, cur)) return true
   const existing = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(cur.id))
   if (existing) {
     close(cur, "quest", existing)
@@ -228,7 +231,7 @@ export function settleNotes(p: Project) {
     }
     const q = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(m.id))
     if (q) { close(m, "quest", q); continue }
-    if (m.about && ((m.missed ?? 0) >= MISSES || now - m.at >= aboutTiming.waitMs)) {
+    if (m.about && !heldTranscript(m) && ((m.missed ?? 0) >= MISSES || now - m.at >= aboutTiming.waitMs)) {
       fallbackAbout(p, m)
     }
   }

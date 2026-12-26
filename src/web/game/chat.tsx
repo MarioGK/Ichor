@@ -16,7 +16,7 @@ import { order } from "../live.ts"
 import type { Target } from "../outbox.ts"
 import { godTurnHref } from "../places.ts"
 import { isMine, ReplyQuote } from "../reply.tsx"
-import { wasSaid } from "../saying.ts"
+import { messageExpanded, setMessageExpanded, wasSaid } from "../saying.ts"
 import { SuggestionCard } from "../suggestion.tsx"
 import { clock, mark, questPath } from "../ui.tsx"
 import { WentLine } from "../voice-message.tsx"
@@ -147,10 +147,34 @@ export const Message = memo(function Message({
     return isAsk && m.text.length <= 420 && f.extraLines <= 6 ? { ...f, shouldFold: false } : f
   }, [m.suggest, m.text, isAsk])
 
-  const [expanded, setExpanded] = useState(defaultExpanded || focused || wasSaid(m.id))
-  useEffect(() => { if (focused) setExpanded(true) }, [focused])
+  const godText = god && !agentQuestion && !m.suggest && !!m.text
+  const canToggle = godText || fold.shouldFold
+  const choiceKey = `${meId ?? ""}\0${m.project}\0${m.id}`
+  const savedExpanded = messageExpanded(meId, m.project, m.id)
+  const initialExpanded = () =>
+    focused
+      ? true
+      : savedExpanded !== undefined
+        ? savedExpanded
+        : godText || defaultExpanded || wasSaid(m.id)
+  const [expandedState, setExpandedState] = useState<{ key: string; value: boolean }>(() => ({
+    key: choiceKey,
+    value: initialExpanded(),
+  }))
+  const expanded = expandedState.key === choiceKey ? expandedState.value : initialExpanded()
+  if (expandedState.key !== choiceKey) {
+    setExpandedState({ key: choiceKey, value: expanded })
+  }
+  useEffect(() => {
+    if (!focused) return
+    setExpandedState(prev => (prev.key === choiceKey && prev.value ? prev : { key: choiceKey, value: true }))
+  }, [focused, choiceKey])
+  const toggleExpanded = (next: boolean) => {
+    setMessageExpanded(meId, m.project, m.id, next)
+    setExpandedState({ key: choiceKey, value: next })
+  }
 
-  const isFolded = fold.shouldFold && !expanded
+  const isFolded = canToggle && !expanded
   const showAuthor = !mine && (!follows || isAsk)
   const msgCite = !m.suggest && m.text
     ? citeAttr({ message: m.id, sourceAt: m.at, project: m.project, where: mine ? "You" : author, from: god ? "god" : "you" })
@@ -210,18 +234,11 @@ export const Message = memo(function Message({
           ) : m.suggest ? (
             <SuggestionCard m={m} />
           ) : m.text ? (
-            isFolded ? (
-              <>
-                <div className="gchat-msg-text" {...msgCite}><p className="gchat-fold-preview">{fold.preview}</p></div>
-                <button type="button" className="gchat-fold-btn" aria-expanded={false} onClick={e => { feel("open", { el: e.currentTarget }); setExpanded(true) }}>
-                  <Glyph name="down" size={13} />
-                  <span>Show full message</span>
-                  {fold.extraWords > 0 && <span className="gchat-fold-more">+{fold.extraWords} words</span>}
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="gchat-msg-text" {...msgCite}>
+            <>
+              <div className="gchat-msg-text" {...msgCite}>
+                {isFolded ? (
+                  <p className="gchat-fold-preview">{fold.preview}</p>
+                ) : (
                   <MessageBlocks
                     text={m.text}
                     names={names}
@@ -233,14 +250,31 @@ export const Message = memo(function Message({
                     guest={guest}
                     compactQuests={compactQuests}
                   />
-                </div>
-                {fold.shouldFold && (
-                  <button type="button" className="gchat-fold-btn" aria-expanded={true} onClick={e => { feel("close", { el: e.currentTarget }); setExpanded(false) }}>
-                    <span>Fold message</span>
-                  </button>
                 )}
-              </>
-            )
+              </div>
+              {canToggle && (
+                <button
+                  type="button"
+                  className="gchat-fold-btn"
+                  aria-expanded={!isFolded}
+                  onClick={e => {
+                    const next = isFolded
+                    feel(next ? "open" : "close", { el: e.currentTarget })
+                    toggleExpanded(next)
+                  }}
+                >
+                  {isFolded ? (
+                    <>
+                      <Glyph name="down" size={13} />
+                      <span>Show full message</span>
+                      {fold.extraWords > 0 && <span className="gchat-fold-more">+{fold.extraWords} words</span>}
+                    </>
+                  ) : (
+                    <span>Fold message</span>
+                  )}
+                </button>
+              )}
+            </>
           ) : null}
           {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} messageText={m.text} onMark={onMark} />)}
         </div>

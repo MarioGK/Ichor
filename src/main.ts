@@ -5,7 +5,7 @@ import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
-import { pinAngelModels } from "./angel-model.ts"
+import { defaultAngelModels } from "./angel-model.ts"
 import * as add from "./add.ts"
 import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
 import { forOwnerApi } from "./owner-view.ts"
@@ -482,7 +482,8 @@ const server = Bun.serve<Socket>({
             () => answerQuestion(q.id, qId, ansText, "owner"),
           )
           if (!res.ok) no(res.why ?? "That could not be answered.")
-          return Response.json(withTasks(get("quest", q.id)!))
+          const current = get("quest", q.id)
+          return Response.json(current ? withTasks(current) : { deleted: q.n })
         }
         // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
         if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
@@ -633,7 +634,7 @@ if (!automationPaused) restoreLoads()
 agents.onStart()
 checkOwner()
 if (!automationPaused) {
-  if (!process.env.ICHOR_EMPTY) pinAngelModels()
+  if (!process.env.ICHOR_EMPTY) defaultAngelModels()
   moveRooms()
   moveProofs()
   // The previous process owned this assignment. A held check has no worker.

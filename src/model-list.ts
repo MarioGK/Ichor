@@ -1,5 +1,7 @@
 /** Pure model list types and helpers, shared between the server and the page. */
 
+import { GOD_HOME } from "./server-role.ts"
+
 export type ModelServer = {
   id: string
   can: boolean
@@ -52,6 +54,23 @@ export type ModelList = {
   servers: ServerCatalog[]
 }
 
+/** A failed initial read supplies no evidence. A later failure retains the last good catalog. */
+export function hasAngelCatalog(list: Pick<ModelList, "servers">): boolean {
+  return list.servers.some(s => s.id === GOD_HOME && (s.ok || !!s.goodAt))
+}
+
+export function angelRoute(model: string) {
+  const { provider, id } = splitModel(model)
+  return modelRouteAllowed(model) && (makerOf(provider, id).toLowerCase() !== "deepseek" || isFlash(model))
+}
+
+/** A worker listing alone cannot qualify an Angel model on beta. */
+export function angelAvailable(list: Pick<ModelList, "servers" | "models">, model: string): boolean {
+  if (!angelRoute(model)) return false
+  const { key } = splitModel(model)
+  return !hasAngelCatalog(list) || list.models.some(m => m.key === key && m.servers.some(s => s.id === GOD_HOME && s.can && s.listed !== false))
+}
+
 /** How long a successful server catalog read is considered fresh (30 minutes). */
 export const CATALOG_FRESH_MS = 30 * 60_000
 
@@ -73,6 +92,35 @@ const PROVIDER_OPTION: Record<string, LevelOptionId> = {
 /** Default level option id for a provider when the catalog has no entry for the model. */
 export function defaultOptionId(provider: string): LevelOptionId {
   return PROVIDER_OPTION[provider] ?? "effort"
+}
+
+/** Exact OpenCode route. Direct DeepSeek and OpenCode without CLI Proxy are different accounts. */
+export const FLASH_ANGEL = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
+export const API_FLASH = "opencode/cliproxyapi/opencode-go/deepseek-v4.1-flash"
+export const OPEN_CODE_FLASH = "opencode/opencode-go/deepseek-v4.1-flash"
+
+export function isFlash(model: string): boolean {
+  return !!model && GO_FLASH_ROUTES.includes(splitModel(model).key)
+}
+
+const GO_FLASH_ROUTES = [FLASH_ANGEL, OPEN_CODE_FLASH, API_FLASH]
+export const OPEN_CODE_GLM = "opencode/zai-coding-plan/glm-5.4"
+export const OPEN_CODE_CHOICE = "OpenCode offers only DeepSeek V4.1 Flash through OpenCode Go and GLM 5.4 through Z.ai Coding Plan."
+
+/** This is a model selection policy. A thinking level does not change the provider route. */
+export function modelRouteAllowed(value: string): boolean {
+  const { provider, key } = splitModel(value)
+  // Rental Codex clients also list the proxy's Go catalog. Those aliases
+  // bypass the chosen account and duplicate Flash in provider searches.
+  if (/^codex\/opencode-go\//i.test(key)) return false
+  return provider.toLowerCase() !== "opencode" || key === OPEN_CODE_GLM || GO_FLASH_ROUTES.includes(key)
+}
+
+/** Prefer CLI Proxy for Go Flash when available. Keep each account's limits and servers separate. */
+export function modelChoices<T extends { key: string; servers: readonly { can: boolean }[] }>(models: readonly T[]): T[] {
+  const routes = GO_FLASH_ROUTES.map(key => models.find(m => m.key === key))
+  const flash = routes.find(m => m?.servers.some(s => s.can)) ?? routes.find(Boolean)
+  return models.filter(m => modelRouteAllowed(m.key) && (!GO_FLASH_ROUTES.includes(m.key) || m === flash))
 }
 
 export const validModelKey = (key: string) => MODEL_KEY_RE.test(key)

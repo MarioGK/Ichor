@@ -3,7 +3,7 @@ import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { useMemo, useState } from "react"
 import { recentModelHistory, type ModelStats } from "../model-history.ts"
-import { changes, FLASH_ANGEL, sets, type SetId } from "../model-sets.ts"
+import { changes, sets, type SetId } from "../model-sets.ts"
 import { isThere, label, splitModel } from "../model-words.ts"
 import type { Project, Tier } from "../types.ts"
 import { ModelHistory } from "./game/model-report.tsx"
@@ -13,19 +13,26 @@ import { Any, Choice, Own, Section } from "./settings/row.tsx"
 import { items } from "./settings/tab.ts"
 import { TeachLink } from "./teach/link.tsx"
 import { Icon, useNow } from "./ui.tsx"
+import { VoiceDeliverySettings } from "./voice-delivery-settings.tsx"
 
 export const MODEL_ITEMS = items({
-  sets: { name: "Ready sets", what: "Fills all five roles at once. You see what changes before it does.", help: "Best thinks longest, Saving uses the least of your quota, Balanced is in between. The Angel stays on DeepSeek Flash.", words: "preset balanced best saving quick" },
+  sets: { name: "Ready sets", what: "Preview changes to the God, Leader, party and helpers.", help: "Best thinks longest, Saving uses the least of your quota, Balanced is in between. Your Angel stays the same.", words: "preset balanced best saving quick" },
   god: { name: "The God", what: "Listens to you and makes quests of your wishes.", help: "Understanding you matters more here than speed.", words: "model ai claude gpt" },
   leader: { name: "The Leader", what: "Plans a quest and leads its party.", help: "A good plan saves many tries, so take a strong one.", words: "model ai plan" },
   party: { name: "The party", what: "Builds and tests. It does most of the work.", help: "This one uses most of your quota.", words: "model ai builder worker" },
-  judge: { name: "The Angel", what: "Verifies the requested work before it goes live.", help: "DeepSeek Flash through CLI Proxy waits at its limit and never switches models.", words: "model ai check test" },
+  judge: { name: "The Angel", what: "Verifies the requested work before it goes live.", help: "DeepSeek Flash is the default. Choose a model available on beta for reviews.", words: "model ai check test" },
   helper: { name: "The helpers", what: "Do small jobs on the side.", help: "A quick and cheap one is enough.", words: "model ai small" },
   fallback: {
-    name: "When a model has reached its limit",
+    name: "When a model has reached its limit or is busy",
     what: "Choose when another model can take over.",
-    help: "Go on with another tries the allowed models first. Ichor can borrow a model from another role only if no extra models are listed for this role. If none is available, work waits.",
-    words: "quota limit replace switch fallback",
+    help: "When a model is busy or out of quota, Ichor tries alternatives in order. Different thinking levels share the same quota.",
+    words: "quota capacity limit replace switch fallback",
+  },
+  voiceDelivery: {
+    name: "Voice delivery",
+    what: "Choose whether each model route gets audio or only a transcript.",
+    help: "Automatic follows existing hearing and transport rules. Transcript only keeps the recording in Ichor while sending words. Settings match each provider route and ignore thinking level.",
+    words: "voice audio sound recording stt transcript model route delivery opus",
   },
 })
 const TIERS: readonly [Tier, string][] = [["god", "God"], ["leader", "Leader"], ["party", "Party"], ["judge", "Angel"], ["helper", "Helpers"]]
@@ -144,9 +151,6 @@ export function ModelSettings({
   }
 
   const tierRow = ([tier, name]: readonly [Tier, string]) => {
-      if (tier === "judge" && p.models.judge === FLASH_ANGEL) return <div key={tier} className="ms-tier">
-        <Own s={MODEL_ITEMS.judge}><strong>DeepSeek V4.1 Flash</strong><small>OpenCode Go via CLI Proxy</small></Own>
-      </div>
       const allowed = p.allowed?.[tier] ?? []
       return <div key={tier} className="ms-tier">
         <Any s={MODEL_ITEMS[tier]} value={p.models[tier] ?? ""} text={m => label(m, cat.models) || m} save={m => keep({ models: { [tier]: m } })}
@@ -197,7 +201,7 @@ export function ModelSettings({
                 </li>
               })}
             </ul>}
-            {allowed.length > 1 && <small>Used in this order when the first model reaches its limit.</small>}
+            {allowed.length > 1 && <small>Tried in order when the first model is busy or out of quota.</small>}
             <ModelPick
               value=""
               onPick={m => addAllowed(tier, m)}
@@ -293,11 +297,11 @@ export function ModelSettings({
     <Section title="Build and check">{TIERS.slice(2).map(tierRow)}</Section>
 
     <Section title="When it gets tight">
-      <Choice s={MODEL_ITEMS.fallback} value={p.fallback ?? "default"} usual="default"
+      <Choice s={MODEL_ITEMS.fallback} value={p.fallback ?? "default"} usual="auto"
         options={[
-          ["default", "Default", "When a rule fits, another allowed model can take over automatically if available. If no rule fits or the owner chose the model for this work, Ichor won’t switch on its own."],
-          ["ask", owner ? "Ask me" : "Ask the owner", "Wait for the owner to choose another model or for the limit to reset, even when a rule fits."],
-          ["auto", "Go on with another", "Switch automatically when possible, even without a matching rule or when the owner chose the model."],
+          ["default", "Only with a rule", "Switch when a rule fits. Keep the owner’s explicit choices."],
+          ["ask", owner ? "Ask me" : "Ask the owner", "Wait for the owner to choose or for the model to become available."],
+          ["auto", "Go on with another", "Try the next eligible model automatically, even for an explicit choice."],
         ]}
         save={fallback => keep({ fallback: fallback === "default" ? null : fallback })} />
       {owner && <div className="ms-teach">
@@ -305,6 +309,7 @@ export function ModelSettings({
         <TeachLink project={p.id} />
       </div>}
     </Section>
+    <VoiceDeliverySettings p={p} item={MODEL_ITEMS.voiceDelivery} catalog={cat} history={history} report={report} />
     </ModelHistory>
   </div>
 }
