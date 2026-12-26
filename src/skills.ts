@@ -8,6 +8,8 @@ import { createHash } from "node:crypto"
 import * as homeFolder from "./home.ts"
 import { privateTable } from "./private-store.ts"
 import { looksSecret } from "./secret.ts"
+import { SkillCheckQueue, type Check } from "./skill-check-queue.ts"
+import { makeSkillScan } from "./skill-scan.ts"
 import { run } from "./servers.ts"
 import { all, get, listen } from "./store.ts"
 import type { Server } from "./types.ts"
@@ -77,6 +79,9 @@ export const skillsTiming = {
   quickMs: 30_000,
   fullMs: 5 * 60_000,
   tickMs: 1_000,
+  fullTimeoutMs: 90_000,
+  quickTimeoutMs: 30_000,
+  retryMs: 5_000,
 }
 
 // --- Public types (exact exported names and shapes) ---
@@ -138,19 +143,22 @@ type AcceptedSkill = {
 
 const acceptedTable = privateTable<AcceptedRow>("skills_accepted")
 
-function decodeAccepted(row: AcceptedRow): AcceptedSkill {
+function acceptedFiles(row: AcceptedRow): homeFolder.LibraryFile[] {
   let raw: StoredFile[] = []
   try { raw = JSON.parse(row.files_json) as StoredFile[] } catch {}
-  const files: homeFolder.LibraryFile[] = raw.map(f => {
+  return raw.map(f => {
     const buf = Buffer.from(f.b64, "base64")
     return { path: f.path, data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), exec: !!f.exec }
   })
+}
+
+function decodeAccepted(row: AcceptedRow): AcceptedSkill {
   return {
     name: row.name,
     hash: row.hash,
     commit: row.commit_sha,
     to: row.target,
-    files,
+    get files() { return acceptedFiles(row) },
     description: row.description,
     at: row.at,
   }
@@ -349,73 +357,7 @@ const HASH_DIR_FN = `hash_dir() {
 const KNOWN_DIRS_BASH = ALL_KNOWN_DIRS.map(d => `"${d}"`).join(" ")
 const EXTRA_DIRS_BASH = EXTRA_KNOWN_DIRS.map(d => `"${d}"`).join(" ")
 
-const SCAN_SCRIPT = `set -e
-${HASH_DIR_FN}
-HASH_TMP=$(mktemp -d)
-trap 'rm -rf "$HASH_TMP"' EXIT
-if [ -f "$HOME/${ICHOR_MANIFEST}" ]; then
-  b64=$(base64 < "$HOME/${ICHOR_MANIFEST}" | tr -d '\\r\\n')
-  printf '@ichor %s\\n' "$b64"
-fi
-if [ -f "$HOME/${LOCK_FILE}" ]; then
-  b64=$(base64 < "$HOME/${LOCK_FILE}" | tr -d '\\r\\n')
-  printf '@lock %s\\n' "$b64"
-fi
-if [ -f "$HOME/${ICHOR_UNFINISHED}" ]; then
-  u_name=""
-  IFS=' ' read -r u_name _ < "$HOME/${ICHOR_UNFINISHED}" || true
-  printf '@unfinished\\t%s\\n' "$u_name"
-fi
-KNOWN_DIRS=(${KNOWN_DIRS_BASH})
-declare -A primary_dir
-declare -A primary_place
-for rel in "\${KNOWN_DIRS[@]}"; do
-  base="$HOME/$rel"
-  [ -d "$base" ] || continue
-  for e in "$base"/*; do
-    [ -e "$e" ] || [ -L "$e" ] || continue
-    name="\${e##*/}"
-    case "$name" in
-      .*|*$'\t'*|*$'\n'*) continue ;;
-    esac
-    if [ -L "$e" ]; then
-      is_link=1
-      link_target=$(readlink -- "$e" 2>/dev/null || true)
-    else
-      is_link=0
-      link_target=""
-    fi
-    if [ -f "$e/SKILL.md" ]; then
-      has_skill=1
-      real=$(readlink -f -- "$e" 2>/dev/null || true)
-      if [ -z "\${primary_dir[$name]+x}" ]; then
-        primary_dir["$name"]="$real"
-        primary_place["$name"]="$rel"
-      fi
-    else
-      has_skill=0
-      real=""
-    fi
-    printf '@entry\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$rel" "$name" "$has_skill" "$is_link" "$link_target" "$real"
-  done
-done
-if [ "\${FULL_SCAN:-0}" = "1" ]; then
-  for name in "\${!primary_dir[@]}"; do
-    real="\${primary_dir[$name]}"
-    place="\${primary_place[$name]}"
-    [ -d "$real" ] || continue
-    h=$(hash_dir "$real" 2>/dev/null || true)
-    if [ -n "$h" ]; then
-      printf '@hash\\t%s\\t%s\\t%s\\n' "$name" "$place" "$h"
-    fi
-    if [ -f "$real/SKILL.md" ]; then
-      hb64=$(head -c 2048 "$real/SKILL.md" | base64 | tr -d '\\r\\n')
-      printf '@head\\t%s\\t%s\\n' "$name" "$hb64"
-    fi
-  done
-fi
-echo "@done"
-`
+const SCAN_SCRIPT = makeSkillScan(HASH_DIR_FN, KNOWN_DIRS_BASH)
 
 const BRING_SCRIPT = `set -e
 ${HASH_DIR_FN}
@@ -834,11 +776,10 @@ type ServerScanState = {
 }
 
 const serverStates = new Map<string, ServerScanState>()
-const serverQueues = new Map<string, Promise<unknown>>()
+const checks = new SkillCheckQueue(checkServer)
 const bringWanted = new Set<string>()
 const fullWanted = new Set<string>()
 const retryAfter = new Map<string, number>()
-const inFlight = new Set<string>()
 const listeners = new Set<() => void>()
 
 /** Subscribe to changes in skill view state (acceptance, targets, scans, brings, library updates). */
@@ -846,13 +787,6 @@ export const listenSkills = (f: () => void) => (listeners.add(f), () => void lis
 
 function notifySkills() {
   for (const f of listeners) try { f() } catch {}
-}
-
-function serializeForServer<T>(serverId: string, fn: () => Promise<T>): Promise<T> {
-  const prev = serverQueues.get(serverId) ?? Promise.resolve()
-  const next = prev.catch(() => {}).then(fn)
-  serverQueues.set(serverId, next.catch(() => {}))
-  return next
 }
 
 function isLibraryReady(): boolean {
@@ -963,8 +897,9 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
       const name = line.slice("@unfinished\t".length)
       if (name) unfinished.add(name)
     } else if (line.startsWith("@entry\t")) {
-      const [, place = "", name = "", hasSkill = "0", isLink = "0", linkTarget = "", realPath = ""] = line.split("\t")
-      if (!place || !name) continue
+      const fields = line.split("\t")
+      const [, place = "", name = "", hasSkill = "0", isLink = "0", linkTarget = "", realPath = ""] = fields
+      if (!place || !name || fields.length < 7) throw new Error("Incomplete skill directory entry.")
       anyPresent.add(name)
       if (hasSkill !== "1") continue
       let list = entriesByName.get(name)
@@ -974,8 +909,11 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
       }
       list.push({ place, name, hasSkill: true, isLink: isLink === "1", linkTarget, realPath })
     } else if (line.startsWith("@hash\t")) {
-      const [, name = "", , hash = ""] = line.split("\t")
-      if (name && HEX64.test(hash)) hashes.set(name, hash)
+      const [, name = "", place = "", hash = ""] = line.split("\t")
+      if (!HEX64.test(hash) || entriesByName.get(name)?.[0]?.place !== place) {
+        throw new Error(`Could not verify the hash of skill ${name}.`)
+      }
+      hashes.set(name, hash)
     } else if (line.startsWith("@head\t")) {
       const [, name = "", b64 = ""] = line.split("\t")
       if (name && b64) {
@@ -994,6 +932,7 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
     const places = list.map(e => e.place)
     const prevInfo = prev?.skills.get(name)
     const diskHash = full ? hashes.get(name) : (prevInfo?.hash ?? (rec && !by ? rec.hash : undefined))
+    if (full && !diskHash) throw new Error(`Could not verify the hash of skill ${name}.`)
     const description = heads.get(name) ?? prevInfo?.description
 
     let ours = false
@@ -1038,33 +977,79 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
   }
 }
 
-async function scanServer(server: Server, full: boolean): Promise<ServerScanState> {
-  if (server.rented && server.rented.state !== "awake" && server.rented.state !== "making") {
-    throw new Error("This rented machine is not awake.")
+// Re-read before every transport and before publishing. A removed id may already
+// have been reused by the time a slow command returns.
+type CurrentServer = () => Server
+
+function currentServer(id: string, removed: AbortSignal, making = false): CurrentServer {
+  return () => {
+    const s = get("server", id)
+    if (!s || removed.aborted || !(canLoopTouch(s) || (making && s.rented?.state === "making"))) {
+      throw new Error("This server is no longer available.")
+    }
+    return s
   }
-  const r = await run(server, SCAN_SCRIPT, { FULL_SCAN: full ? "1" : "0" }, "", full ? 90_000 : 30_000)
-  if (!r.ok || !/^@done$/m.test(r.out)) {
-    const why = r.err || "Could not scan skills on this server."
-    const prev = serverStates.get(server.id)
-    const next: ServerScanState = {
-      online: false,
-      at: prev?.at,
-      fullAt: prev?.fullAt,
-      why,
+}
+
+async function withFailureState(id: string, current: CurrentServer, work: () => Promise<void>) {
+  try {
+    await work()
+    retryAfter.delete(id)
+  } catch (error) {
+    current()
+    const prev = serverStates.get(id)
+    const why = (error instanceof Error ? error.message : String(error)) || "Could not check skills."
+    serverStates.set(id, {
+      online: false, why, at: prev?.at, fullAt: prev?.fullAt,
       ichor: prev?.ichor ?? new Map(),
       lockBy: prev?.lockBy ?? new Map(),
       anyPresent: prev?.anyPresent ?? new Set(),
       unfinished: prev?.unfinished ?? new Set(),
       skills: prev?.skills ?? new Map(),
-    }
-    serverStates.set(server.id, next)
+    })
+    retryAfter.set(id, Date.now() + skillsTiming.retryMs)
     notifySkills()
-    throw new Error(why)
+    throw error
   }
-  const state = parseScanOutput(r.out, full, serverStates.get(server.id))
+}
+
+async function scanServer(current: CurrentServer, full: boolean): Promise<ServerScanState> {
+  const server = current()
+  const prev = serverStates.get(server.id)
+  // A quick listing cannot clear an earlier verification failure.
+  full ||= prev?.online === false
+  const ms = full ? skillsTiming.fullTimeoutMs : skillsTiming.quickTimeoutMs
+  const r = await run(server, SCAN_SCRIPT, { FULL_SCAN: full ? "1" : "0" }, "", ms)
+  if (!r.ok) throw new Error(r.err || "Skill scan failed on this server.")
+  if (!/(?:^|\n)@done\s*$/.test(r.out)) throw new Error(r.err || "Incomplete skill scan (missing @done).")
+  current()
+  const state = parseScanOutput(r.out, full, prev)
   serverStates.set(server.id, state)
   notifySkills()
   return state
+}
+
+async function checkServer(id: string, check: Check, removed: AbortSignal) {
+  const background = check.background && !check.background.signal?.aborted
+  if (!background && !check.manual) return
+  const current = currentServer(id, removed)
+  current()
+  if (!check.manual && Date.now() < (retryAfter.get(id) ?? 0)) return
+  const install = background && isLibraryReady() && bringWanted.delete(id)
+  // Consume only the requests known at start. Changes during the scan stay pending.
+  const full = fullWanted.delete(id) || check.full
+  try {
+    await withFailureState(id, current, async () => {
+      const scan = await scanServer(current, full)
+      if (!background || check.background?.signal?.aborted) return
+      if (install || serverNeedsBring(current(), scan)) {
+        await installSkills(current, scan)
+      }
+    })
+  } catch (error) {
+    if (!removed.aborted && install) bringWanted.add(id)
+    throw error
+  }
 }
 
 // --- Bringing accepted skills to one server ---
@@ -1096,59 +1081,62 @@ export async function bring(server: Server): Promise<void> {
 
   reconcileRemovedFromLibrary()
 
-  await serializeForServer(server.id, async () => {
-    const scan = await scanServer(server, false)
-    const desired = desiredForServer(server)
-
-    const lines: string[] = []
-    let needsAction = scan.unfinished.size > 0
-
-    for (const [name, rec] of scan.ichor) {
-      const want = desired.get(name)
-      const info = scan.skills.get(name)
-      if (!want) {
-        lines.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
-        lines.push(`REMOVE ${name} ${rec.hash}`)
-        needsAction = true
-      } else if (rec.hash !== want.hash) {
-        lines.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
-        const tarB64 = Buffer.from(makeTar(want.files)).toString("base64")
-        lines.push(`INSTALL ${name} ${want.hash} ${rec.hash} ${want.commit || "0000000"} ${tarB64}`)
-        needsAction = true
-      } else if (!info || !info.ours || info.tampered) {
-        // Manifest still claims ownership, but links/dir look wrong -> run KEEP verification to clean up manifest safely.
-        lines.push(`KEEP ${name} ${rec.hash} ${rec.commit || "0000000"}`)
-        needsAction = true
-      } else {
-        lines.push(`KEEP ${name} ${rec.hash} ${rec.commit || "0000000"}`)
-      }
-    }
-
-    for (const [name, want] of desired) {
-      if (scan.ichor.has(name)) continue
-      // Foreign skill in any known place or .skill-lock.json: never touch it. A cut install of ours is asked again:
-      // the script removes it only while it is unchanged, and says `@foreign` otherwise.
-      if (scan.lockBy.has(name) || (scan.anyPresent.has(name) && !scan.unfinished.has(name))) continue
-      const tarB64 = Buffer.from(makeTar(want.files)).toString("base64")
-      lines.push(`INSTALL ${name} ${want.hash} - ${want.commit || "0000000"} ${tarB64}`)
-      needsAction = true
-    }
-
-    if (!needsAction) return
-
-    lines.push("END")
-    const r = await run(server, BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000)
-    if (!r.ok || !/^@done$/m.test(r.out)) {
-      const why = r.err || "Could not bring skills to this server."
-      const prev = serverStates.get(server.id)
-      if (prev) serverStates.set(server.id, { ...prev, online: false, why })
-      notifySkills()
-      throw new Error(why)
-    }
-
-    // Refresh state with a full scan so view() immediately reflects exact hashes and foreign detections.
-    await scanServer(server, true)
+  await checks.exclusive(server.id, async removed => {
+    const current = currentServer(server.id, removed, server.rented?.state === "making")
+    await withFailureState(server.id, current, async () => {
+      const scan = await scanServer(current, false)
+      await installSkills(current, scan)
+    })
   })
+}
+
+async function installSkills(current: CurrentServer, scan: ServerScanState) {
+  if (!isLibraryReady()) return
+  const server = current()
+  const desired = desiredForServer(server)
+
+  const lines: string[] = []
+  let needsAction = scan.unfinished.size > 0
+
+  for (const [name, rec] of scan.ichor) {
+    const want = desired.get(name)
+    const info = scan.skills.get(name)
+    if (!want) {
+      lines.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
+      lines.push(`REMOVE ${name} ${rec.hash}`)
+      needsAction = true
+    } else if (rec.hash !== want.hash) {
+      lines.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
+      const tarB64 = Buffer.from(makeTar(want.files)).toString("base64")
+      lines.push(`INSTALL ${name} ${want.hash} ${rec.hash} ${want.commit || "0000000"} ${tarB64}`)
+      needsAction = true
+    } else if (!info || !info.ours || info.tampered) {
+      // Manifest still claims ownership, but links/dir look wrong -> run KEEP verification to clean up manifest safely.
+      lines.push(`KEEP ${name} ${rec.hash} ${rec.commit || "0000000"}`)
+      needsAction = true
+    } else {
+      lines.push(`KEEP ${name} ${rec.hash} ${rec.commit || "0000000"}`)
+    }
+  }
+
+  for (const [name, want] of desired) {
+    if (scan.ichor.has(name)) continue
+    // Foreign skill in any known place or .skill-lock.json: never touch it. A cut install of ours is asked again:
+    // the script removes it only while it is unchanged, and says `@foreign` otherwise.
+    if (scan.lockBy.has(name) || (scan.anyPresent.has(name) && !scan.unfinished.has(name))) continue
+    const tarB64 = Buffer.from(makeTar(want.files)).toString("base64")
+    lines.push(`INSTALL ${name} ${want.hash} - ${want.commit || "0000000"} ${tarB64}`)
+    needsAction = true
+  }
+
+  if (!needsAction) return
+
+  lines.push("END")
+  const r = await run(current(), BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000)
+  if (!r.ok || !/^@done$/m.test(r.out)) throw new Error(r.err || "Could not bring skills to this server.")
+
+  // Verify the actual disk after an install, including any foreign detections.
+  await scanServer(current, true)
 }
 
 // --- Owner decisions: accept, where, ownerSaved, take ---
@@ -1283,9 +1271,9 @@ export async function take(name: string, serverId: string, hash: string): Promis
   if (!server || !server.on) return { ok: false, error: "That server is not available." }
   if (server.rented && server.rented.state !== "awake") return { ok: false, error: "That rented machine is not awake." }
 
-  const r = await serializeForServer(server.id, () =>
-    run(server, TAKE_READ_SCRIPT, { SKILL_NAME: name, EXPECT_HASH: hash }, "", 90_000),
-  )
+  const r = await checks.exclusive(server.id, removed =>
+    run(currentServer(server.id, removed)(), TAKE_READ_SCRIPT, { SKILL_NAME: name, EXPECT_HASH: hash }, "", 90_000),
+  ).catch(error => ({ ok: false, out: "", err: String(error) }))
   if (!r.ok) return { ok: false, error: r.err || "Could not read the skill from that server." }
   if (/^@notfound$/m.test(r.out)) return { ok: false, error: "That skill was not found on the server." }
 
@@ -1647,7 +1635,7 @@ export async function look(): Promise<void> {
   const servers = all("server").filter(canLoopTouch)
   await Promise.all(
     servers.map(s =>
-      serializeForServer(s.id, () => scanServer(s, true)).catch(() => {}),
+      checks.check(s.id, { full: true, manual: true }).catch(() => {}),
     ),
   )
 }
@@ -1668,6 +1656,8 @@ const wasOnline = new Map<string, boolean>()
 listen(c => {
   if (c.kind !== "server") return
   if ("gone" in c) {
+    checks.remove(c.gone)
+    retryAfter.delete(c.gone)
     serverStates.delete(c.gone)
     wasOnline.delete(c.gone)
     bringWanted.delete(c.gone)
@@ -1715,51 +1705,28 @@ export async function skillsLoop(signal?: AbortSignal): Promise<void> {
     const ready = isLibraryReady()
 
     for (const s of all("server")) {
-      if (!canLoopTouch(s) || inFlight.has(s.id)) continue
+      if (!canLoopTouch(s) || checks.running(s.id)) continue
       const waitUntil = retryAfter.get(s.id) ?? 0
       if (now < waitUntil) continue
       const st = serverStates.get(s.id)
       const needsBring = ready && bringWanted.has(s.id)
-      const needsFull = fullWanted.has(s.id) || !st?.fullAt || now - st.fullAt >= skillsTiming.fullMs
+      const needsFull = fullWanted.has(s.id) || !st?.online || !st.fullAt || now - st.fullAt >= skillsTiming.fullMs
       const needsQuick = !st?.at || now - st.at >= skillsTiming.quickMs
 
       if (!needsBring && !needsFull && !needsQuick) continue
 
-      inFlight.add(s.id)
-      if (needsBring) bringWanted.delete(s.id)
-      if (needsFull) fullWanted.delete(s.id)
-
-      void (async () => {
-        try {
-          if (needsBring) {
-            await bring(s)
-            retryAfter.delete(s.id)
-            if (needsFull && !serverStates.get(s.id)?.fullAt) {
-              await serializeForServer(s.id, () => scanServer(s, true))
-            }
-          } else if (needsFull) {
-            const scanned = await serializeForServer(s.id, () => scanServer(s, true))
-            retryAfter.delete(s.id)
-            if (serverNeedsBring(s, scanned)) bringWanted.add(s.id)
-          } else if (needsQuick) {
-            const scanned = await serializeForServer(s.id, () => scanServer(s, false))
-            retryAfter.delete(s.id)
-            if (serverNeedsBring(s, scanned)) bringWanted.add(s.id)
-          }
-        } catch {
-          // Recorded on serverStates by bring/scanServer; retry later without stalling other servers.
-          if (needsBring) bringWanted.add(s.id)
-          retryAfter.set(s.id, Date.now() + 5_000)
-        } finally {
-          inFlight.delete(s.id)
-        }
-      })()
+      void checks.check(s.id, { full: needsFull, manual: false, background: { signal } }).catch(() => {})
     }
 
     await new Promise<void>(resolve => {
       if (signal?.aborted) return resolve()
-      const t = setTimeout(resolve, skillsTiming.tickMs)
-      signal?.addEventListener("abort", () => { clearTimeout(t); resolve() }, { once: true })
+      const finish = () => {
+        clearTimeout(t)
+        signal?.removeEventListener("abort", finish)
+        resolve()
+      }
+      const t = setTimeout(finish, skillsTiming.tickMs)
+      signal?.addEventListener("abort", finish, { once: true })
     })
   }
 }
