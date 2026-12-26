@@ -1,5 +1,5 @@
 /** Moves of code (deploy/moves): a pure move, the same each time, and an open branch in the old shape still joins line by line. */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { settleHead } from "../moves/heads.ts"
 import { apply, doneFile, typescript, type Move } from "../moves/move.ts"
@@ -88,7 +88,29 @@ eq(settleHead(code, "", "", ""), code, "a clash in the code stays for the one wh
 need(!readFileSync(join(root, "deploy/moves/join.ts"), "utf8").includes("--merge-base="), "Git before 2.40, as on rented machines, does not know merge-tree --merge-base")
 
 const dir = mkdtempSync("/tmp/ichor-moves-"), home = mkdtempSync("/tmp/ichor-moves-home-")
-const env = { PATH: process.env.PATH!, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" }
+// Reject `git merge-tree --merge-base` even on newer Git, matching older deployed Git.
+const realGit = Bun.which("git")
+need(realGit, "git not found")
+const gitBin = join(home, "bin")
+mkdirSync(gitBin, { recursive: true })
+const gitWrap = join(gitBin, "git")
+writeFileSync(gitWrap, `#!/bin/sh
+mt=0
+for arg in "$@"; do
+  [ "$arg" = "merge-tree" ] && mt=1
+  if [ "$mt" = 1 ]; then
+    case "$arg" in
+      --merge-base|--merge-base=*)
+        echo "error: unknown option 'merge-base'" >&2
+        exit 129
+        ;;
+    esac
+  fi
+done
+exec '${realGit.replaceAll("'", "'\\''")}' "$@"
+`)
+chmodSync(gitWrap, 0o755)
+const env = { PATH: `${gitBin}:${process.env.PATH!}`, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" }
 const sh = (cmd: string[], ok = [0]) => { const r = Bun.spawnSync(cmd, { cwd: dir, env, stdout: "pipe", stderr: "pipe" }); need(ok.includes(r.exitCode ?? -1), `${cmd.slice(0, 4).join(" ")}: exit ${r.exitCode} ${r.stderr}${r.stdout}`); return { code: r.exitCode, out: r.stdout.toString().trim() } }
 const git = (...a: string[]) => sh(["git", ...a]).out
 const put = (p: string, s: string) => { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), s) }
@@ -101,6 +123,7 @@ writeFileSync(join(tool, "parts.ts"), `export const move = ${JSON.stringify(move
 const joinIt = (what: string, ok: number) => sh([process.execPath, join(tool, "join.ts"), what, "-m", `Merge ${what}`], [ok])
 try {
   git("init", "-qb", "main"); put("src/a.ts", OLD); put("other.txt", "one\n"); commit("start")
+  need(sh(["git", "merge-tree", "--write-tree", "--merge-base=HEAD", "HEAD", "HEAD"], [129]).code === 129, "the git wrapper rejects --merge-base")
   git("checkout", "-qb", "quest")
   put("src/a.ts", OLD.replace("return a + b", "return b + a").replace("/** Says it. */", "/** Loud. */\nexport const loud = (w: Word) => lower(w.text)\n/** Says it. */")); const quest = commit("quest")
   git("checkout", "-qb", "clash", "main"); put("src/a.ts", OLD.replace("count = 0", "count = 5")); const clash = commit("clash")
@@ -138,9 +161,52 @@ try {
   git("checkout", "-q", "-B", "split", lr); for (const [p, s] of apply(ts, move, p => existsSync(join(dir, p)) ? text(p) : undefined)) put(p, s); put(doneFile("parts"), ""); commit("split")
   git("checkout", "-q", "-B", "open", rl); eq(git("merge-base", "--all", "open", "split").split("\n").length, 2, "two beginnings"); joinIt("split", 0)
   need(text("src/parts/sums.ts").includes("count = 9") && text("src/parts/sums.ts").includes("return b + a"), "they join too")
+  // Recursive multiple bases: two merge bases whose own common ancestors are two conflicting commits.
+  const deepA = both(lr, rl, OLD.replace("count = 0", "count = 9").replace("return a + b", "return b + a"))
+  const deepB = both(rl, lr, OLD.replace("count = 0", "count = 9").replace("return a + b", "return b + a").replace("upper(w.text)", "upper(w.text.trim())"))
+  git("checkout", "-q", "-B", "split-deep", deepA)
+  for (const [p, s] of apply(ts, move, p => existsSync(join(dir, p)) ? text(p) : undefined)) put(p, s)
+  put(doneFile("parts"), ""); const splitDeep = commit("split-deep")
+  git("checkout", "-q", "-B", "open-deep", deepB)
+  eq(git("merge-base", "--all", "open-deep", "split-deep").split("\n").length, 2, "two recursive beginnings")
+  eq(git("merge-base", "--all", lr, rl).split("\n").length, 2, "and those two have two beginnings of their own")
+  joinIt("split-deep", 0)
+  eq(git("rev-list", "--parents", "-n1", "HEAD").split(" ").slice(1), [deepB, splitDeep], "recursive multi-base join keeps original parents")
+  need(text("src/parts/sums.ts").includes("count = 9") && text("src/parts/sums.ts").includes("return b + a") && text("src/parts/words.ts").includes("trim()"), "recursive multi-base join keeps all changes")
+  // More than two common ancestors, where every pair shares newer ancestry that the third lacks (independent of merge-base order).
+  const v3 = (a: number, b: number, c: number) => OLD
+    .replace('lower("B")', `lower("B${a}")`)
+    .replace("count = 0", `count = ${b}`)
+    .replace("upper(w.text)", `upper(w.text + "${c}")`)
+  git("checkout", "-q", "-B", "mb0", old); put("src/a.ts", v3(0, 0, 0)); const mb0 = commit("mb0")
+  git("checkout", "-q", "-B", "mb12", mb0); put("src/a.ts", v3(0, 1, 0)); const x12 = commit("mb12")
+  git("checkout", "-q", "-B", "mb13", mb0); put("src/a.ts", v3(1, 0, 0)); const x13 = commit("mb13")
+  git("checkout", "-q", "-B", "mb23", mb0); put("src/a.ts", v3(0, 0, 1)); const x23 = commit("mb23")
+  const mb1 = both(x12, x13, v3(2, 2, 0)), mb2 = both(x12, x23, v3(0, 1, 2)), mb3 = both(x13, x23, v3(1, 0, 1))
+  const m12 = both(mb1, mb2, v3(2, 2, 2)), m23 = both(mb2, mb3, v3(1, 1, 2))
+  const sideA = both(m12, mb3, v3(2, 2, 2)), sideB = both(m23, mb1, v3(3, 3, 3))
+  git("checkout", "-q", "-B", "split3", sideA)
+  for (const [p, s] of apply(ts, move, p => existsSync(join(dir, p)) ? text(p) : undefined)) put(p, s)
+  put(doneFile("parts"), ""); const split3 = commit("split3")
+  git("checkout", "-q", "-B", "open3", sideB)
+  eq(git("merge-base", "--all", "open3", "split3").split("\n").length, 3, "three beginnings")
+  joinIt("split3", 0)
+  eq(git("rev-list", "--parents", "-n1", "HEAD").split(" ").slice(1), [sideB, split3], "three-base join keeps original parents")
+  need(text("src/a.ts").includes('lower("B3")') && text("src/parts/sums.ts").includes("count = 3") && text("src/parts/words.ts").includes('w.text + "3"'), "three-base join keeps every side cleanly")
   put("own.txt", "x"); git("add", "own.txt"); joinIt("quest", 2); git("rm", "-qf", "own.txt")
+  put("staged.txt", "keep-staged\n"); git("add", "staged.txt"); put("other.txt", "local-edit\n")
+  const lookHead = git("rev-parse", "HEAD"), lookIndex = git("ls-files", "-s"), lookStatus = git("status", "--porcelain")
   const seen = sh([process.execPath, join(tool, "join.ts"), "--look", "main", clash], [1]).out.split("\n")
   eq(seen.slice(1), ["CONFLICT in src/parts/sums.ts"], "looking changes nothing and names the clash")
+  const seenClean = sh([process.execPath, join(tool, "join.ts"), "--look", "main", quest], [0]).out.split("\n")
+  eq(seenClean.length, 1, "clean look prints only the tree")
+  eq(git("rev-parse", "HEAD"), lookHead, "--look leaves HEAD unchanged")
+  eq(git("ls-files", "-s"), lookIndex, "--look leaves the index unchanged")
+  eq(git("status", "--porcelain"), lookStatus, "--look leaves worktree status unchanged")
+  eq(text("other.txt"), "local-edit\n", "--look leaves worktree edits unchanged")
+  eq(text("staged.txt"), "keep-staged\n", "--look leaves staged files unchanged")
+  need(!existsSync(join(dir, ".git/MERGE_HEAD")), "--look creates no MERGE_HEAD")
+  git("rm", "-qf", "staged.txt"); git("checkout", "-q", "--", "other.txt")
 } finally { Bun.spawnSync(["rm", "-rf", dir, home, tool]) }
 
 // --- The moves that wait for their turn still fit today's code ---
