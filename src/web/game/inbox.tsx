@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
 import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
-import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
+import { liveSnapshot, onLive, order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, questPath, span } from "../ui.tsx"
@@ -22,6 +22,7 @@ export { replyToGod } from "./god-question.tsx"
 
 type Props = {
   live: Pick<State, "me" | "state" | "wrong" | "quest" | "message" | "project">
+  priorityProjects?: State["project"]
   needs: Need[]
   focus?: string
   now: number
@@ -42,6 +43,8 @@ export function Inbox({ focus }: { focus?: string }) {
     user: s.user,
     settings: s.settings,
   }))
+  // The page store also holds back new and renamed projects during an answer.
+  const priorityProjects = useSyncExternalStore(onLive, () => liveSnapshot().project, () => live.project)
   const tasks = useAllTasks()
   const needs = useMemo(
     () => liveNeeds({ ...live, task: tasks }),
@@ -49,7 +52,7 @@ export function Inbox({ focus }: { focus?: string }) {
   )
   const outbox = useOutbox()
   const now = useSlowClock()
-  return <InboxView live={live} needs={needs} focus={focus} now={now} outbox={outbox}
+  return <InboxView live={live} priorityProjects={priorityProjects} needs={needs} focus={focus} now={now} outbox={outbox}
     answer={(quest, question, text) => order("answer", { quest, question, text })}
     reply={replyToGod}
     act={(id, what, text) => order("quest", { id, what, text })} />
@@ -87,19 +90,20 @@ function OwnerInbox(props: Props) {
     return !!q && !n.question && (n.kind === "stuck" || n.kind === "question") && hasHelpAnswer(q)
   }
   const isQuestion = (n: Need) => n.kind === "question" || isHelp(n)
-  const ordered = inboxOrder(needs, priorities, projects, quests, messages, isQuestion)
   const questions = needs.filter(isQuestion).length
   const decisions = needs.length - questions
   const mixed = questions > 0 && decisions > 0
-  const index = focus ? ordered.findIndex(n => entry(n) === focus || n.key === focus) : -1
-  if (index > 0) ordered.unshift(...ordered.splice(index, 1))
+  const target = focus ? needs.find(n => entry(n) === focus || n.key === focus) : undefined
   const tabs = [
     { id: "all", label: "All", count: needs.length },
     { id: "questions", label: "Questions", count: questions },
     { id: "decisions", label: "Decisions", count: decisions },
   ]
   const selected = mixed ? filter : "all"
-  const visible = selected === "all" ? ordered : ordered.filter(n => isQuestion(n) === (selected === "questions"))
+  const filtered = selected === "all" ? needs : needs.filter(n => isQuestion(n) === (selected === "questions"))
+  const visible = inboxOrder(filtered, priorities, projects, quests, messages, isQuestion)
+  const index = target ? visible.indexOf(target) : -1
+  if (index > 0) visible.unshift(...visible.splice(index, 1))
   const shown = visible.slice(0, limit)
   const runAct = act ?? (() => false)
 
@@ -122,7 +126,7 @@ function OwnerInbox(props: Props) {
       return
     }
     const before = previous.current
-    const arriving = focus && index >= 0 && (before.focus !== focus ||
+    const arriving = focus && target && (before.focus !== focus ||
       !before.needs.some(n => entry(n) === focus || n.key === focus))
     if (arriving && selected !== "all") {
       setFilter("all")
@@ -223,7 +227,8 @@ function OwnerInbox(props: Props) {
     <div className="ib-body">
       <header className="ib-head">
         <h1 tabIndex={-1}>Inbox <span className={mixed ? "gk-sr" : "ib-total"} aria-live="polite">{needs.length}</span></h1>
-        <InboxPriority projects={live.project} priorities={priorities} connected={connected} />
+        <InboxPriority projects={props.priorityProjects ?? props.live.project}
+          priorities={props.live.me?.inboxPriority ?? {}} connected={connected} />
         {mixed && <Tabs className="ib-filters" label="Filter inbox" items={tabs} value={selected}
           onChange={id => {
             setFilter(id)
@@ -234,7 +239,7 @@ function OwnerInbox(props: Props) {
           : questions ? "Every question that waits for your answer." : "Decisions waiting for review"}</p>}
       </header>
       {!connected && <p role="status">Offline. Answers wait for the connection.</p>}
-      {focus && index < 0 && <p role="status">That question is already answered.</p>}
+      {focus && !target && <p role="status">That question is already answered.</p>}
       {!needs.length ? <Empty className="ib-empty" title="Nothing waits for you."
         text="When an agent or a God asks something, it stands here." /> :
         <div className="ib-list" role={mixed ? "tabpanel" : undefined}
