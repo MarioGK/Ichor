@@ -160,6 +160,7 @@ export type Kept = Quest & {
   alone?: boolean
   /** True once the current Leader was told once that files from another open quest cannot be waited for. */
   absentAsked?: boolean
+  leader?: Run & { absentRetry?: { since: number; at: number } }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
@@ -501,6 +502,8 @@ const looks = new Map<string, LookEntry>()
 export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
 export type Seen = t3.Look & { lost?: boolean }
 export type WaitAnswer = {
+  /** A replan cannot use the previous turn, even after the quiet time. */
+  requireFresh?: boolean
   /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
   /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
@@ -574,7 +577,11 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   const sameTurn = curRun.seenCount === undefined || look.runCount === undefined || look.runCount <= curRun.seenCount
   const staleSeen = sameTurn && !!curRun.seen && hash(look.text) === curRun.seen
   if (opts.answer(look.text)) {
-    if (staleSeen && at - curRun.started < pauseTiming.ms) {
+    if (staleSeen && opts.requireFresh && at - curRun.started >= pauseTiming.lostMs) {
+      looks.delete(r.thread)
+      return { ...look, state: "failed", why: "The Leader still shows the plan from before the request." }
+    }
+    if (staleSeen && (opts.requireFresh || at - curRun.started < pauseTiming.ms)) {
       looks.set(r.thread, { at, look, started: r.started })
       return busy(look)
     }
@@ -2158,7 +2165,9 @@ fi`
     return late(q, had, r, keepLeader(q))
   }
   const r = q.leader
+  if (r.absentRetry && Date.now() < r.absentRetry.at) return
   const l = await patientAnswer(r, {
+    requireFresh: q.absentAsked,
     answer: text => {
       const a = t3.answer<Plan>(text)
       return !!a && ("tasks" in a || "waits" in a || hasSplit(a))
@@ -2204,11 +2213,35 @@ fi`
       return true
     }
     if (cannot.length && !cur.absentAsked) {
-      const marked = move(cur, { absentAsked: true })
-      if (!marked) return true
+      const current = () => {
+        const latest = fresh(cur)
+        if (get("project", p.id)?.archived || !latest || latest.absentAsked || !unchanged(latest.leader, r)) return
+        if (latest.state === "planning" || (latest.state === "paused" && latest.before === "planning")) return latest
+      }
+      if (sending.has(r.thread) || current()?.state !== "planning") return true
       try {
-        await tellRun(r, () => absentPrompt(cannot), keepLeader(marked))
-      } catch {}
+        await tellRun(r, () => {
+          if (current()?.state !== "planning") throw new Error("The Leader is no longer planning.")
+          return absentPrompt(cannot)
+        }, next => {
+          const latest = current()
+          if (!latest) return
+          const leader = {
+            ...next, absentRetry: undefined,
+            seen: next.seen ?? hash(l.text),
+            seenCount: next.seenCount ?? l.runCount,
+          }
+          move(latest, { leader, absentAsked: true, why: undefined })
+        })
+      } catch (e) {
+        const latest = current()
+        if (!latest?.leader) return true
+        const at = Date.now(), since = r.absentRetry?.since ?? at
+        const why = `Could not ask the Leader for a new plan: ${message(e)}`
+        if (latest.state === "planning" && at - since >= pauseTiming.lostMs)
+          unusable(latest, "leader", r, { ...l, state: "failed", why }, "The request for a new plan failed")
+        else move(latest, { leader: { ...latest.leader, absentRetry: { since, at: at + pauseTiming.lookMs } }, why })
+      }
       return true
     }
     return false
