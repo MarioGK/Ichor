@@ -298,8 +298,9 @@
   flex: none;
 }
 
-.gl-details-item[data-state="yes"] .gl-details-state,
-.gl-details-item[data-state="no"] .gl-details-state {
+/* Red is a warning: an area that is touched, or work that cannot be taken back */
+.gl-details-item[data-state="yes"]:not(.gl-details-back) .gl-details-state,
+.gl-details-back[data-state="no"] .gl-details-state {
   color: var(--blood-bright);
 }
 
