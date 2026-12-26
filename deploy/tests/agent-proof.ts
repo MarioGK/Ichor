@@ -197,6 +197,14 @@ for (const name of ["claude", "claude-only"]) {
   assert.equal(blocked.wait, "Provider rate limited: Claude API")
   console.log(name, blocked.cause, blocked.wait)
 }
+// The same command and commit already passed once. After a capacity wait,
+// require a new waiting-agent run instead of reusing that earlier success.
+const priorTrace = readFileSync(trace, "utf8")
+const recovered = await attempt("recovered")
+assert("proofs" in recovered, JSON.stringify(recovered))
+assert.equal(readFileSync(trace, "utf8"), priorTrace + "project add\nthread show\nproject remove\n")
+assert.equal(recovered.proofs[0]!.state, "ok", JSON.stringify(recovered))
+assert.match(await output(recovered.proofs[0]!.now!.out!), /^Case 4: PROVEN\.$/m)
 for (const name of ["nonzero", "unsettled", "failed", "mixed", "limit-missing", "limit-cleanup", "done-no-ask", "missing", "false", "provider", "cleanup"]) {
   const failed = await attempt(name)
   assert("proofs" in failed, JSON.stringify(failed))
