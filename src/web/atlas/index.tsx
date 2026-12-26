@@ -3,6 +3,7 @@
  * 1440px command panel / phone bottom sheet with city quest lists, clean unseen God reply, shared Composer).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { proposePlaces } from "../../city-places.ts"
 import type { Status, StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { Composer, Outbox } from "../composer.tsx"
@@ -10,7 +11,7 @@ import { liveCounts } from "../counts.ts"
 import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
-import { order, useAllTasks, useLive, type State } from "../live.ts"
+import { change, order, useAllTasks, useLive, type State } from "../live.ts"
 import { useOutbox } from "../outbox.ts"
 import { go, questPath, Tile } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
@@ -39,6 +40,10 @@ const openCityByProject = new Map<string, string>()
 
 /** In-memory fallback for slot memory when localStorage is absent or throws. */
 const slotMemoryFallback = new Map<string, SlotMemory>()
+
+// Keep attempts across atlas remounts, but let a new socket hello retry missing places.
+const sentPlaces = new Set<string>()
+let placesHello = 0
 
 const slotMemoryKey = (projectId: string) => `atlas-cities:${projectId}`
 
@@ -354,7 +359,8 @@ export default function Atlas({ project }: { project: Project }) {
     [project, live.quest, tasks, live.message, sending, live.leader, live.server, etaNow],
   )
 
-  const memory = slotState.projectId === project.id ? slotState.memory : readSlotMemory(project.id)
+  const localMemory = slotState.projectId === project.id ? slotState.memory : readSlotMemory(project.id)
+  const memory = project.places ?? localMemory
 
   const world = useMemo(
     () => worldModel({
@@ -370,26 +376,34 @@ export default function Atlas({ project }: { project: Project }) {
   )
 
   const nextMemory = useMemo(() => remember(world, memory), [world, memory])
-  const savedMemoryRef = useRef<{ projectId: string; memory: SlotMemory | undefined }>({
-    projectId: project.id,
-    memory,
-  })
+  useEffect(() => {
+    const copy = project.places ?? nextMemory
+    const changed = !sameValue(localMemory, copy)
+    if (changed) writeSlotMemory(project.id, copy)
+    if (changed || slotState.projectId !== project.id) {
+      setSlotState({ projectId: project.id, memory: copy })
+    }
+  }, [project.id, project.places, localMemory, nextMemory, slotState.projectId])
 
   useEffect(() => {
-    if (savedMemoryRef.current.projectId !== project.id) {
-      savedMemoryRef.current = { projectId: project.id, memory }
+    if (live.state !== "open" || project.archived) return
+    const proposal = proposePlaces(project, nextMemory, live.leader)
+    if (!proposal) return
+
+    if (placesHello !== live.hellos) {
+      placesHello = live.hellos
+      sentPlaces.clear()
     }
-    if (sameValue(memory, nextMemory)) {
-      if (slotState.projectId !== project.id) {
-        setSlotState({ projectId: project.id, memory })
-      }
-      return
-    }
-    if (sameValue(savedMemoryRef.current.memory, nextMemory)) return
-    savedMemoryRef.current = { projectId: project.id, memory: nextMemory }
-    writeSlotMemory(project.id, nextMemory)
-    setSlotState({ projectId: project.id, memory: nextMemory })
-  }, [project.id, memory, nextMemory, slotState.projectId])
+    const fields = Object.keys(proposal).sort().map(field => {
+      const { slot, founder } = proposal[field]!
+      return [field, slot, founder]
+    })
+    const key = JSON.stringify([project.id, fields])
+    if (sentPlaces.has(key)) return
+    sentPlaces.add(key)
+    // Only the live project updates the map. A late reply or refusal changes nothing.
+    void change("places", { project: project.id, places: proposal })
+  }, [project, nextMemory, live.leader, live.state, live.hellos])
 
   const stripEntries = useMemo(
     () => needsEntries(project, live.quest, tasks, clockNow, {
