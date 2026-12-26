@@ -46,6 +46,8 @@ try {
     "Paste the wallet seed phrase", "Enter the OTP", "Enter the code sent to your phone",
     "Enter your password last", "Paste your password reset token", "For the API key rotation, enter your current API key",
     "Which password policy should we use? Also provide your password.",
+    "Should we add a login, and please send your password?",
+    "Please paste your password reset link",
   ]) {
     assert.equal(parseAsk({ ask: [{ question: text }] })?.secret, true, "Settings only: " + text)
     const raw = { ...question, parts: [{ text: "Choose", choices: [text] }] }
