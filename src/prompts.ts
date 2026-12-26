@@ -528,6 +528,7 @@ Ichor compiled and tested exactly this version already: never run the whole chec
 Check every wish and every test to the end, even after finding a fault, and report all faults at once. Skip re-running Ichor's proofs; try the real thing.
 Pass when there is no "must". The whole check of the repository runs after it is live, so it is not yours.
 "asked": 1/wish; "proof": proving IDs ([]); replaced -> there:true + reason in saw. When "there": false, set "was" as in "findings" and "plain".
+What can only exist once this is live (use by real people, numbers from real days, real chats) is never a "must" and no reason to fail: "there": false with "live": true, or "stops": "live" in "findings", and say in "saw" what to look at then. Try as much of it as you can with made-up data now.
 "findings": only a real fault stops a quest. "must": it is broken in normal use, unsafe, untrue, loses data, or a wish is not met. Everything else is "later": looks, words, small gaps, rare conditions, speed, missing tests, what was wrong before. It goes live now, and Ichor repairs all "later" ones right after in one small quest. Before you write "must", ask: would the person rather wait another round than have this today? "was" is 0 when new, else earlier #. Extra files changed beyond a task's brief are no fault when they had to follow the change (tests, lists, counts, lock files, generated files), unless a test was loosened, switched off or removed or the change is unrelated.
 "plain" (in "findings" & "asked" with there:false): what is wrong for the owner, <=90 chars, user's language, no file/function names; "text" stays the exact fault to repair.
 "gone": numbers of earlier "later" findings that are no longer there.
@@ -535,7 +536,7 @@ Pass when there is no "must". The whole check of the repository runs after it is
 Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. "pair": {"before":"/abs.png","after":"/abs.png"} when a page changed (same page, size, data from main vs quest), else null. When the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
 "learned": lasting facts ("memory") / proven workflows ("skills"); mostly empty.
 
-${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[],"pair":null,"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
+${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null,"learned":{"memory":[],"skills":[{"name":"","text":""}]}}`)}`
 }
 
 export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; before: string[]; files: string; known?: string }) => {
@@ -570,11 +571,11 @@ ${part("Wishes (each counts):", wishes)}${part("Proof Ichor ran (do not run agai
 Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, the checks of the repository, and one picture in $HOME/ichor/shots/ (never commit) if visible (when the repo has \`bun run phone\` and the change is visible, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots"). No long trial, no wider review.
 If this is not one clear riskless change in one or two places, set "small":false and explain why in "findings" or "evidence".
 Pass only if no "must", all wishes met, checks pass, ready live.
-Give one "asked" item per wish. In each item's "proof" array, put the IDs from "Proof Ichor ran" that prove that wish. Use ["P1"] only if P1 proves it. Use [] when no evidence applies, including when no proof was supplied. Never invent IDs or cite unrelated checks. When "there": false, set "was" and "plain".
+Give one "asked" item per wish. In each item's "proof" array, put the IDs from "Proof Ichor ran" that prove that wish. Use ["P1"] only if P1 proves it. Use [] when no evidence applies, including when no proof was supplied. Never invent IDs or cite unrelated checks. When "there": false, set "was" and "plain", and "live": true when it can only be seen once this is live (real use, real days): that is no reason to fail.
 "findings": "must" only for what is unsafe, broken, fails a check, or missing from what was asked; else "later". "plain": <=90 chars, user's language, no file/function names.
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
 
-${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later","was":0}],"gone":[],"shots":[]}`)}`
+${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[]}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:
