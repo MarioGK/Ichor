@@ -97,7 +97,6 @@ try {
     id: todoWakeId(collision.id, `pickup:${collision.id}`), project: b.id, from: "you", text: "Private pickup",
     at: now, note: "open", todo: { id: collision.id, why: "now" },
   })
-  const delivered = save("quest", { ...qb, state: "delivered", ended: now })
   reopen()
   deepStrictEqual(await scans(), [])
   for (const t of crossed) deepStrictEqual(current(t), t)
@@ -108,8 +107,15 @@ try {
   deepStrictEqual(current(crossedWake), crossedWake)
   deepStrictEqual(current(collision), collision)
   deepStrictEqual(get("message", occupied.id), occupied)
-  deepStrictEqual(get("quest", qb.id), delivered)
   equal(JSON.stringify([current(other), get("message", foreign.id)]), before)
+
+  // Only beta's own delivery can supersede its pending stop wake.
+  const delivered = save("quest", { ...qb, state: "delivered", ended: now })
+  deepStrictEqual((await scans()).map(m => m.id), [todoWakeId(other.id, `live:${qb.id}`)])
+  equal(get("message", foreign.id)?.note, "done")
+  equal(current(other).due?.why, "live")
+  deepStrictEqual(get("quest", qb.id), delivered)
+  for (const t of crossed) deepStrictEqual(current(t), t)
   const lost = todo("lost", { when: { after: "missing" } })
   deepStrictEqual((await scans()).map(m => m.id), [todoWakeId(lost.id, "stopped:missing:0")])
   reopen()

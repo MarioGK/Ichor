@@ -1,3 +1,4 @@
+import { previousScope, todoScope } from "./todo-review.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { canRun } from "../catalog.ts"
 import { clearGodWait, recordGodWait } from "../god-waits.ts"
@@ -248,7 +249,10 @@ export async function starting(p: Kept, snapshot: Project) {
   const can = (sv: { id: string }) => canRun(sv, chosen.model)
   const canStay = !!old && !!server && staysAt(p, server, can)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
-  if (canStay && old.model === chosen.model) {
+  // Omitting a section cannot remove private entries already in a model's history.
+  const scope = todoScope(p, allNotes)
+  const sameAudience = theirs || (old?.told ? previousScope(old.told) === scope : scope === "private")
+  if (canStay && sameAudience && old.model === chosen.model) {
     const retryKey = sendRetryKey(p.id, theirs, old)
     const priorRetry = godSendRetry.get(retryKey)
     if (priorRetry && Date.now() < priorRetry.retryAt && Date.now() - priorRetry.first <= retryTiming.timeoutMs) return
@@ -361,7 +365,7 @@ export async function starting(p: Kept, snapshot: Project) {
       }
     }
   }
-  const s = canStay && old.model !== chosen.model ? server! : placeGod(p, chosen.model, can)
+  const s = canStay ? server! : placeGod(p, chosen.model, can)
   if ("full" in s) {
     const owner = s.cause === "owner"
     return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner, owner ? "server:owner" : "server:room", s.full)
@@ -407,7 +411,7 @@ export async function starting(p: Kept, snapshot: Project) {
     const turnWent = brought?.went ?? []
     saveNotesWent(now, notes, turnWent)
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
-    if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
+    if (old && (!sameAudience || old.server !== run.server)) void t3.settle(old).catch(() => {})
   } catch (e) {
     if (e instanceof t3.SoundDeliveryUnknown) return holdDelivery(e)
     if (changed() || project(p.id)?.archived) return

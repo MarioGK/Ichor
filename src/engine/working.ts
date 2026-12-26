@@ -135,7 +135,7 @@ export async function working(p: Project, q: Kept) {
   }
   const pendingSmaller = q.help?.case?.what === "twice" && q.help.pending?.do === "smaller"
   for (const t of cur) if (t.state === "running") startTask(q.id, t.id)
-  if (!pendingSmaller) for (const t of readyTasks(cur)) startTask(q.id, t.id)
+  if (!pendingSmaller && cur.some(t => t.state === "waiting")) offerBuilders(q.id)
   const now = tasksOf(q)
   if (now.every(t => t.state === "done")) {
     const curQ = fresh(q) ?? q
@@ -174,6 +174,21 @@ export function rightCommands(q: Kept, fixes: CommandFix[]) {
   const now = fresh(q)
   const scope = now?.scope && { ...now.scope, planned: now.scope.planned?.map(run => fixes.find(f => f.was === run)?.use ?? run) }
   if (now) save("quest", { ...now, ...(scope && { scope }), proofs: now.proofs?.filter(pr => !fixes.some(f => f.was === pr.what.run)), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
+}
+
+// Collect quests only after their branch and admission checks. Each task keeps
+// its own once/backoff guard through preparation and the shared placement round.
+const offered = new Set<string>()
+function offerBuilders(id: string) {
+  if (!offered.size) queueMicrotask(() => {
+    const ids = [...offered]
+    offered.clear()
+    for (const quest of ids) {
+      const q = get("quest", quest)
+      if (q?.state === "working") for (const t of readyTasks(tasksOf(q))) startTask(quest, t.id)
+    }
+  })
+  offered.add(id)
 }
 
 /** Each task is stepped on its own, so that a slow start holds up nobody. */
