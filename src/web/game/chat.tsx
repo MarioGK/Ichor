@@ -49,6 +49,7 @@ import {
   useRegisterChatScope,
   type CiteOpenRequest,
 } from "../cite.tsx"
+import { citeLabel } from "../cite-label.ts"
 import { attachMarked, Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
@@ -1583,6 +1584,7 @@ export const Message = memo(function Message({
   const msgCite = !m.suggest && m.text
     ? citeAttr({
         message: m.id,
+        sourceAt: m.at,
         project: m.project,
         where: mine ? "You" : author,
         from: god ? "god" : "you",
@@ -1628,6 +1630,7 @@ export const Message = memo(function Message({
       {!!m.cites?.length && (
         <MessageCites
           cites={m.cites}
+          messages={messages}
           projectId={m.project}
         />
       )}
@@ -1781,6 +1784,7 @@ export const StateLine = memo(function StateLine({
   const lineCite = m.text
     ? citeAttr({
         message: m.id,
+        sourceAt: m.at,
         project: m.project,
         where: q ? (guest ? q.title : `Quest ${q.n}: ${q.title}`) : "God",
         from: "god",
@@ -2120,6 +2124,7 @@ export const QuestLineView = memo(function QuestLineView({
             const hmCite = hm.text
               ? citeAttr({
                   message: hm.id,
+                  sourceAt: hm.at,
                   project: hm.project,
                   where: questLabel,
                   from: "god",
@@ -3922,6 +3927,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     const text = it.kind === "msg" ? (visibleMarkdown(m.text) || m.text) : m.text
     citeWholeItem(chat, {
       message: m.id,
+      sourceAt: m.at,
       project: m.project,
       where: info.who,
       from: m.from,
@@ -4046,6 +4052,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   }, [touchCiteSel, itemEntries])
   const barEntry = heldEntry ?? touchSelEntry
   const heldInfo = heldEntry ? entryInfo(heldEntry) : (barEntry ? entryInfo(barEntry) : undefined)
+  const touchLabel = touchCiteSel ? citeLabel(touchCiteSel.source) : undefined
   const showHoldBar = Boolean(heldEntry || touchCiteSel)
 
   // If a touch selection lies near the bottom where HoldBar sits, nudge the stream up so HoldBar never covers it.
@@ -4705,10 +4712,10 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
           <>
             {showHoldBar && (
               <HoldBar
-                who={heldInfo?.who ?? touchCiteSel?.source.where ?? "Selected passage"}
+                who={(touchCiteSel?.source.message ? touchLabel : heldInfo?.who) ?? touchLabel ?? "Selected passage"}
                 preview={touchCiteSel ? replySnippet(touchCiteSel.text, 80) : heldInfo?.preview}
                 canCite={Boolean(touchCiteSel)}
-                citeLabel={touchCiteSel?.source.where ? `Cite selected passage from ${touchCiteSel.source.where}` : "Cite selected passage"}
+                citeLabel={touchLabel ? `Cite selected passage from ${touchLabel}` : "Cite selected passage"}
                 onCitePointerDown={() => pinCiteSelection()}
                 onCite={() => {
                   citeCurrentSelection({ targetChat: chat, openComment: false, mode: "touch" })
