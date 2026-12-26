@@ -78,7 +78,7 @@ export const WAIT_PLACE = "Waits for free memory on the servers."
 /** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
 /** Our own fixed sentences about a place, which may be shown as they are. */
-const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || isRentWait(why) || !!why?.startsWith(TURN_WAIT)
+const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || !!why?.startsWith(TURN_WAIT) || isRentWait(why)
 
 /** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")

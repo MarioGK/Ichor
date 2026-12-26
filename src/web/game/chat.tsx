@@ -354,6 +354,9 @@ export type GoldItem = {
 export const ownerIds = (me: Pick<User, "role"> | undefined, users: readonly User[]): ReadonlySet<string> | undefined =>
   isOwner(me) ? new Set(users.filter(u => u.role === "owner").map(u => u.id)) : undefined
 const OWNER: ReadonlySet<string> = new Set(["owner"])
+/** Whether the God asks the one who looks. `mine` are the ids of the owner, when that is who looks: what the God asks nobody by name is for the owner. */
+const asksMe = (m: MessageDoc, meId: string | undefined, mine?: ReadonlySet<string>) =>
+  m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!mine?.has(m.to) : !!mine)
 
 function fallbackCountUsers(
   users: readonly User[] | undefined,
@@ -502,6 +505,7 @@ export function buildChatStream(opts: {
     scope,
   } = opts
   const mineOpt = !guest && "mine" in opts ? { mine: opts.mine } : {}
+  const mine = guest ? undefined : "mine" in opts ? opts.mine : OWNER
   const questById = new Map(quests.map(q => [q.id, q]))
   const gold = collectGoldItems({ messages, quests, projects, tasks, users, settings, guest, meId, ...mineOpt, now, scope })
   const unansweredAskIds = new Set(gold.filter(g => g.kind === "ask").map(g => g.targetId))
@@ -615,7 +619,7 @@ export function buildChatStream(opts: {
       prevBubble = undefined
     } else {
       const m = b.message
-      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
+      const needsAnswer = unansweredAskIds.has(m.id) || (focus === m.id && m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!opts.mine?.has(m.to) : !guest))
       const follows =
         !needsAnswer &&
         !m.asks &&
@@ -885,6 +889,10 @@ export const GodHead = memo(function GodHead({
         ? "run"
         : "calm"
 
+  // Who else has this chat open. It stands beside the name, since the line below speaks of the work as soon as there is some.
+  const others = members.filter(m => m.here && !m.isMe)
+  const hereText = others.length ? `${others.map(m => m.name).join(", ")} ${others.length === 1 ? "is" : "are"} here too` : ""
+
   // Single short human status line — never repeated by a second badge right next to it.
   const summaryLine = useMemo(() => {
     if (archived) return "Archived"
@@ -904,10 +912,12 @@ export const GodHead = memo(function GodHead({
       }
       return countLine
     }
-    const others = members.filter(m => m.here && !m.isMe)
     if (others.length) return others.length === 1 ? `${others[0]!.name} is here too` : `${others.length} others are here`
     return "Ready"
   }, [archived, thinking, shared, guest, needsCount, scope.forOwner, runningCount, waitingCount, resolvedGlance, members])
+
+  // A long line gets a row of its own on the phone. The counts decide, not what the God does, so that the head does not jump.
+  const wideLine = !archived && ([needsCount, runningCount, waitingCount].filter(n => n > 0).length > 1 || summaryLine.includes(", next live in "))
 
   const lineTone: Tone | undefined = thinking.length > 0
     ? "run"
@@ -999,7 +1009,7 @@ export const GodHead = memo(function GodHead({
 
   return (
     <>
-      <header className="gchat-head" data-tone={headTone}>
+      <header className="gchat-head" data-tone={headTone} data-wide={wideLine || undefined}>
         <button
           type="button"
           className="gchat-icon-btn gchat-back"
@@ -1018,7 +1028,7 @@ export const GodHead = memo(function GodHead({
           disabled={!canOpenSheet}
           aria-haspopup={canOpenSheet ? "dialog" : undefined}
           aria-expanded={canOpenSheet ? infoOpen : undefined}
-          aria-label={canOpenSheet ? `${title}, ${summaryLine}. Tap for details` : `${title}, ${summaryLine}`}
+          aria-label={`${title}, ${summaryLine}${hereText && !summaryLine.includes(" here") ? `, ${hereText}` : ""}${canOpenSheet ? ". Tap for details" : ""}`}
           onClick={e => {
             if (!canOpenSheet) return
             feel("open", { el: e.currentTarget })
@@ -1045,6 +1055,10 @@ export const GodHead = memo(function GodHead({
             <span className="gchat-head-title-row">
               <h1 className="gchat-head-title">{title}</h1>
               {canOpenSheet && <Glyph name="down" size={12} className="gchat-head-chev" />}
+              {hereText && <span className="gchat-here" title={hereText}>
+                {others.slice(0, 2).map(m => <span key={m.id} className="gchat-here-one"><b aria-hidden="true">{[...m.name][0]?.toUpperCase()}</b><span>{m.name.split(/\s+/)[0]}</span></span>)}
+                {others.length > 2 && <span className="gchat-here-more">+{others.length - 2}</span>}
+              </span>}
             </span>
             <span className="gchat-head-line" data-tone={lineTone}>
               {summaryLine}

@@ -228,7 +228,7 @@ const QuestNow = memo(function QuestNow({
     <section className="gq-now" aria-label="Now">
       <div className="gq-sec-mini">
         <span>Now</span>
-        {items.length > 1 && <span className="gk-num">{items.length} active</span>}
+        {items.length > 1 && <span className="gk-num">{agentsLabel(items.length)}</span>}
       </div>
       <div className="gq-now-list">
         {items.map(d => {
