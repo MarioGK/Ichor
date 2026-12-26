@@ -228,22 +228,75 @@ Copied verbatim from `~/.cache/ichor-stuck-god/2026-12-25T20-21-44-543fc32f/01-q
 
 ## Schedule changes in chat (Quest 42)
 
-Added `"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true]` and the Schedules-page-only rule for settling the owner's own threads into `ABILITIES.routines`, while keeping both prompt limits unchanged:
+Quest 42 added `schedule` to `ABILITIES.routines` so the owner could change or run the memory, learning and thread schedules in chat. Settling the owner's own threads still required the Schedules page.
 
-- **Fixed prompt (`prompts.GOD`):** **399** characters (limit: **400**, unchanged).
-- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **695** characters (limit: **700**).
-- **New notes in `deploy/notes.ts`:** `#41` (`schedule-time-en`), `#42` (`schedule-interval-pt`), `#43` (`schedule-off`), `#44` (`schedule-run-now`).
-- **Commands to measure before and after (3 runs each):**
-  - After: `bun deploy/notes.ts --src . --runs 3 --only schedule,repeats,how-to,skill,room-fact`
-  - Before (existing kinds on previous commit): `bun deploy/notes.ts --src "$wt" --runs 3 --only repeats,how-to,skill,room-fact`
-- **Status:** not measured (real model runs were not executed in the write-only task step).
+The original report is available with `git show 4aa9467f:docs/god-prompt.md`. On 2026-12-25, `claudeAgent/claude-opus-5-6:medium` ran each selected note three times in each form (first and later). Both summaries record `rev: 2c23b346`. Before used a clean checkout of that commit. After used the Quest 42 task 6 working tree with the schedule changes still uncommitted. These figures describe those sources only, not current main.
 
 | # | Kind | Note | Before (First) | Before (Later) | After (First) | After (Later) |
 | ---: | --- | --- | ---: | ---: | ---: | ---: |
-| 11, 12, 30 | repeats | Existing routine notes (`repeat-1`, `repeat-2`, `repeat-fr`) | not measured | not measured | not measured | not measured |
-| 21–23, 31, 37–40 | how-to / skill | Existing folder skill notes (`howto-*`, `skill-*`) | not measured | not measured | not measured | not measured |
-| 26–27 | room fact | Existing room fact notes (`room-fact-1`, `room-fact-2`) | not measured | not measured | not measured | not measured |
-| 41 | schedule | Tidy the memory at 5 in the morning. | — | — | not measured | not measured |
-| 42 | schedule | Limpa as threads a cada 3 horas. | — | — | not measured | not measured |
-| 43 | schedule | Stop learning at night. | — | — | not measured | not measured |
-| 44 | schedule | Clear the threads now. | — | — | not measured | not measured |
+| 11, 12, 30 | repeats | `repeat-1`, `repeat-2`, `repeat-fr` | 9/9 | 8/9 | 9/9 | 9/9 |
+| 21–23, 31, 37–40 | how-to / skill | `howto-1`–`howto-3`, `howto-fr`, `skill-read-q`, `skill-edit-step`, `howto-plus-skill-q`, `skill-q-plus-wish` | 24/24 | 24/24 | 24/24 | 24/24 |
+| 26–27 | room fact | `room-fact-1`, `room-fact-2` | 6/6 | 6/6 | 6/6 | 6/6 |
+| 41 | schedule | Tidy the memory at 5 in the morning. | — | — | 3/3 | 3/3 |
+| 42 | schedule | Limpa as threads a cada 3 horas. | — | — | 3/3 | 3/3 |
+| 43 | schedule | Stop learning at night. | — | — | 3/3 | 3/3 |
+| 44 | schedule | Clear the threads now. | — | — | 3/3 | 3/3 |
+
+Each cell counts passes over attempts. A dash means there was no before case. The only timeout was **before, note 12, later, run 1**. The runner counted it as left out (`q42-6-before/12-repeat-2-later-r1.error.json`, “godStep did not finish reading the turn in time.”). Neither run recorded a wrong answer.
+
+The table covers **77/78 before** and **102/102 after**. The original `routine` filter also included #35 (`routine-fact-1`) and #36 (`routine-skill-refuse`). Both passed all three runs in each form on each side. That brings the full selection to **89/90 before** (45/45 first, 44/45 later) and **114/114 after** (57/57 first, 57/57 later), including 24/24 new schedule turns.
+
+### Historical commands and prompt sizes
+
+The original commands used the Quest 42 runner. Its `--only` filter matched substrings of the note ID or kind. The space in `room fact` matched the kind for #26–27 (later `shared fact`, IDs `shared-fact-1` and `shared-fact-2`). The kind `schedule` selected #41–44, recorded in order as `sched-time-en`, `sched-interval-pt`, `sched-off` and `sched-run-now`. Later versions use the prefix `schedule-` for those IDs.
+
+Before (`2c23b346`)
+
+```sh
+wt=$(mktemp -d /tmp/ichor-wt-2c23b346-XXXXXX)
+git worktree add --detach "$wt" 2c23b346
+bun deploy/notes.ts --src "$wt" --only "repeats,routine,skill,room fact" --runs 3 --raw ~/.cache/ichor-notes/q42-6-before
+git worktree remove --force "$wt"
+```
+
+After (Quest 42 working tree)
+
+```sh
+bun deploy/notes.ts --src . --only "schedule,repeats,routine,skill,room fact" --runs 3 --raw ~/.cache/ichor-notes/q42-6-after
+```
+
+Historical character counts for `wish-1` in the standing state follow. The original report gives the combined length of all seven abilities. The later 695-character version was outside this comparison.
+
+| Source | `GOD` (limit 400) | Six non-room abilities | All seven abilities (limit 700) | First | Later |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before | 399 | 643 | 698 | 3,181 | 172 |
+| After | 399 | 670 | 699 | 3,450 | 172 |
+
+### Read the saved results without calling a model
+
+On the planning machine, the two `--raw` directories above hold the individual answers and each run's `summary.json`. This read-only command prints the rows in table order, then both totals and any missed turns.
+
+```sh
+python3 -S - <<'PY'
+import json
+from pathlib import Path
+
+groups = [[11, 12, 30], [21, 22, 23, 31, 37, 38, 39, 40], [26, 27], [41], [42], [43], [44]]
+def score(rows):
+    return f"{sum(r['ok'] for r in rows)}/{len(rows)}" if rows else "—"
+
+for side in ("before", "after"):
+    path = Path.home() / f".cache/ichor-notes/q42-6-{side}/summary.json"
+    data = json.loads(path.read_text())
+    rows = data["results"]
+    print(side, data["rev"], data["srcDir"], *data["forms"])
+    for group in groups:
+        print(group, *(score([r for r in rows if r["n"] in group and r["form"] == form])
+                       for form in data["forms"]))
+    print("table", score([r for r in rows if any(r["n"] in g for g in groups)]))
+    print("full", score(rows))
+    for r in rows:
+        if not r["ok"]:
+            print(r["n"], r["form"], r["run"], r.get("reason"))
+PY
+```
