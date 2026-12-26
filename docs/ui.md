@@ -79,7 +79,7 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 5. `View` draws it with the rows of `settings/row.tsx`: `Switch`, `Choice`, `Several`, `Text`, `Num`, `Time`, `Slide`, and `Own` for everything else, inside a `Section`.
 6. `save` of a row is `v => change("order", {...})`. `change` waits for the answer of Ichor, so "Saved", "Not saved", Undo, no connection and two people at once are done for you. Never use `order` for a value.
 7. Give `usual`, and the row offers the way back to it. Give `ask` with a sentence when a change is dangerous or costs money.
-8. A new value needs its check in `src/main.ts`, its line in `src/rights.ts` and its field in `src/member.ts` when a member may see it.
+8. A new value needs its check in its file in `src/orders/`, its line in `src/rights.ts` and its field in `src/member.ts` when a member may see it.
 9. What is large loads in the tab: `later(...)`, as in `tabs/github.tsx`.
 10. Add it to `deploy/tests/settings-page.ts` (changed in the page, looked for in the store). `deploy/tests/settings.ts` checks the words by itself.
 

@@ -1,51 +1,43 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
+import { allOrders } from "./orders.ts"
 import { readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import * as add from "./add.ts"
+import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { bundleWeb } from "./bundle.ts"
 import { care } from "./care.ts"
 import { behind } from "./behind.ts"
-import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
+import { refreshModels, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
-import { mergePlaces } from "./city-places.ts"
-import { defaults, elastic, endAll, forgetMachine, go, stopAll } from "./elastic.ts"
-import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
-import { godModelChanged, startFresh, wish } from "./god.ts"
-import { goodAddress } from "./going.ts"
+import { defaults, elastic } from "./elastic.ts"
+import { wish } from "./god.ts"
 import * as githubApp from "./github-app.ts"
 import { hearMain } from "./moved.ts"
-import { habits, removeHabit, setHabit } from "./habits.ts"
+import { habits } from "./habits.ts"
 import { history } from "./history.ts"
+import { homeKeeper } from "./gods-home.ts"
 import * as homeFolder from "./home.ts"
-import { speak } from "./leaders.ts"
-import { AVATARS } from "./level.ts"
-import { chooseLogo, logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
+import { logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { moveRooms } from "./move.ts"
 import { MOST, read, serve, TooBig, upload } from "./media.ts"
-import { MODEL_KEY_RE } from "./model-list.ts"
-import { BALANCED } from "./model-sets.ts"
 import { modelsFor } from "./model-view.ts"
 import { servePdfjs } from "./pdfjs.ts"
 import * as push from "./push.ts"
-import { sayToAgent } from "./agent-say.ts"
 import * as quota from "./quota.ts"
-import { hearOwn, ownName } from "./own.ts"
+import { hearOwn } from "./own.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
-import { act, archiveProject, byHand, engine, setQuestModel } from "./quests.ts"
+import { act, byHand, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
-import { lookKey, NEWS_KEY } from "./reply.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
-import { ensureDefaults, runNow, SCHEDULE_IDS, schedules, setSchedule, takeBack } from "./schedules.ts"
+import { ensureDefaults, schedules } from "./schedules.ts"
 import * as shared from "./shared.ts"
-import { search } from "./search.ts"
-import { hide } from "./secret.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
 import { running, watchServers } from "./servers.ts"
@@ -54,10 +46,11 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
-import { answer as answerSuggestion } from "./suggest.ts"
-import type { Change, Project, Quest, Server, Settings, Task, Tier } from "./types.ts"
+import { all, get, listen, openStore, save, settled, state } from "./store.ts"
+import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
+import { Retry, no, again, text, msgId, one, opt, SERVER, SSH, replyTarget, WHAT } from "./asked.ts"
+import { setProject } from "./orders/project.ts"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
 /** The version that is live. It is newer than what was started when only tests or texts changed: then `deploy/follow.ts` does not start Ichor again. */
@@ -109,422 +102,8 @@ function ours(r: Request) {
   try { return new URL(from).host === r.headers.get("host") } catch { return false }
 }
 
-// --- What an order may hold: every field is checked, and nothing unknown gets into a document ---
-
-/** A temporary refusal of "say", so the page knows to try again. */
-class Retry extends Error {}
-const no = (why: string): never => { throw new Error(why) }
-const again = (why: string): never => { throw new Retry(why) }
-const text = (v: unknown, max: number) => typeof v === "string" && v.length <= max ? v : no("That text is missing or too long.")
-const match = (v: unknown, form: RegExp, why: string) => typeof v === "string" && form.test(v) ? v : no(why)
-const id = (v: unknown) => match(v, /^[\w.-]{1,80}$/, "That is not there.")
-const msgId = (v: unknown) => match(v, /^[0-9a-f]{24}$/, "That is no message id.")
-const line = (v: unknown, max: number) => { const s = text(v, max).trim(); return s && !/[\x00-\x1f\x7f]/.test(s) ? s : no("That needs to be one line of text.") }
-const one = <const T extends string>(v: unknown, list: readonly T[]) => list.includes(v as T) ? v as T : no("That is none of the choices.")
-const list = <T>(v: unknown, max: number, each: (x: unknown) => T) => Array.isArray(v) && v.length <= max ? v.map(each) : no("That is no list, or too long a one.")
-const flag = (v: unknown) => typeof v === "boolean" ? v : no("That is a yes or a no.")
-const num = (v: unknown, least: number, most: number) => typeof v === "number" && v >= least && v <= most ? v : no(`That has to be a number from ${least} to ${most}.`)
-const opt = <T>(v: unknown, f: (v: unknown) => T) => v === undefined ? undefined : f(v)
-
-const SERVER = /^[a-z0-9][a-z0-9-]{0,39}$/
-// A name that begins with "-" would be an option of ssh.
-const SSH = /^[A-Za-z0-9_][\w.@-]{0,200}$/
-const model = (v: unknown) => match(v, /^(?=.{3,120}$)[\w.-]+\/[\w./[\]-]+(:[\w-]+)?$/, "A model is written as provider/model:effort.")
-const TIERS = ["god", "leader", "party", "judge", "helper"] as const
-function tiers<T>(v: unknown, each: (x: unknown) => T): Partial<Record<Tier, T>> {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return no("That is no list of tiers.")
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [one(k, TIERS), each(x)]))
-}
-const email = (v: unknown) => match(String(v ?? "").trim().toLowerCase(), /^(?=.{3,254}$)[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[^\s@<>"',;:]+$/, "That is no email address.")
-const workspace = (v: unknown) => get("project", id(v)) ?? no("There is no such workspace.")
-const quest = (v: unknown) => get("quest", id(v)) ?? no("There is no such quest.")
-const hero = (v: unknown) => get("leader", id(v)) ?? no("There is no such Leader.")
-function replyTarget(v: unknown): shared.ReplyInput {
-  if (!v || typeof v !== "object" || Array.isArray(v)) no(shared.BAD_REPLY)
-  const r = v as Record<string, unknown>
-  if ((r.message !== undefined) === (r.quest !== undefined)) no(shared.BAD_REPLY)
-  if (r.message !== undefined) return { message: match(r.message, /^[\w.-]{1,120}$/, shared.BAD_REPLY) }
-  return { quest: match(r.quest, /^[\w.-]{1,120}$/, shared.BAD_REPLY) }
-}
-const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "change", "say", "model", "later", "make", "join", "back"] as const
-
-function setProject(x: Record<string, unknown>) {
-  const old = x.id === undefined ? undefined : workspace(x.id)
-  const change: Partial<Project> = {}
-  if (x.url !== undefined) change.url = match(x.url, /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/, "Give the address of a Git repository.")
-  if (x.name !== undefined) change.name = line(x.name, 80)
-  if (x.branch !== undefined) change.branch = match(x.branch, /^(?!-)(?!.*\.\.)[\w./-]{1,200}$/, "That is no branch name.")
-  if (x.rule !== undefined) change.rule = one(x.rule, ["any", "only", "but"])
-  if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
-  if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
-  if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
-  // Only the named ones change, so that two people who each change another one keep both.
-  if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
-  if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
-  if (x.care !== undefined) change.care = flag(x.care)
-  if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
-  const archived = opt(x.archived, flag)
-  const chosen = opt(x.models, v => tiers(v, model))
-  if (old) {
-    const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
-    if (archived === true) { archiveProject(next); return next }
-    const saved = save("project", next)
-    godModelChanged(saved, old.models.god, saved.models.god)
-    return saved
-  }
-  const url = change.url ?? no("Give the address of a Git repository.")
-  const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
-}
-
-const GIT_URL = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
-const HOME_SHA = /^[0-9a-f]{7,64}$/i
-const SKILL_NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
-const SKILL_ANY_NAME = /^[\w.-]{1,80}$/
-const SKILL_HASH = /^[0-9a-f]{64}$/
-const SKILL_TO = ["own", "rented"] as const
-const SKILL_TEXT_MAX = 200 * 1024
-
-/** Keeps a `skills.text` answer safely under the socket payload limit while preserving `name`, `hash`, and all file names. */
-function fitSkillText(t: NonNullable<ReturnType<typeof skills.text>>) {
-  const fits = (x: typeof t) => Buffer.byteLength(JSON.stringify({ skillText: x, name: x.name }), "utf8") <= SKILL_TEXT_MAX
-  if (fits(t)) return t
-  const note = "\n… (truncated to fit)"
-  const omitted = "(omitted: skill is too large for one message)"
-  const order = t.files.map((_, i) => i).sort((a, b) => (t.files[a]!.path === "SKILL.md" ? -1 : t.files[b]!.path === "SKILL.md" ? 1 : a - b))
-  let cap = 160 * 1024
-  for (let attempt = 0; attempt < 5; attempt++) {
-    let left = cap
-    const files = new Array<typeof t.files[number]>(t.files.length)
-    for (const i of order) {
-      const f = t.files[i]!
-      const takeStr = (s: string) => {
-        if (left <= 0) return omitted
-        if (s.length <= left) { left -= s.length; return s }
-        const room = Math.max(0, left - note.length)
-        left = 0
-        return room > 0 ? s.slice(0, room) + note : omitted
-      }
-      const text = f.binary ? f.text : takeStr(f.text)
-      const was = f.was !== undefined ? (f.binary ? f.was : takeStr(f.was)) : undefined
-      files[i] = { path: f.path, text, ...(was !== undefined && { was }), ...(f.binary && { binary: true }) }
-    }
-    const candidate = { name: t.name, hash: t.hash, files }
-    if (fits(candidate)) return candidate
-    cap = Math.floor(cap / 2)
-  }
-  return { name: t.name, hash: t.hash, files: t.files.map(f => ({ path: f.path, text: omitted, ...(f.binary && { binary: true }) })) }
-}
-
-function setHome(x: Record<string, unknown>) {
-  const raw = text(x.url, 500).trim()
-  const url = raw ? match(raw, GIT_URL, "Give the address of a Git repository.") : ""
-  const old = get("settings", "main")
-  save("settings", { rent: { ...defaults }, ...old, id: "main", home: url })
-  homeFolder.onAddressChange()
-}
-
-function parseHomeOp(v: unknown): homeFolder.ChangeOp {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return no("That is no change.")
-  const x = v as Record<string, unknown>
-  const op = one(x.op, ["write", "append", "replace", "remove"])
-  const path = text(x.path, 200)
-  const base = opt(x.base, b => b === "" ? "" : match(b, HOME_SHA, "That is no version."))
-  if (op === "write") return { op, path, text: text(x.text, 102_400), ...(base !== undefined && { base }) }
-  if (op === "append") return { op, path, text: text(x.text, 102_400), ...(base !== undefined && { base }) }
-  if (op === "replace") return { op, path, old: text(x.old, 102_400), text: text(x.text, 102_400), ...(base !== undefined && { base }) }
-  return { op, path, ...(base !== undefined && { base }) }
-}
-
 /** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
-const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknown) => unknown> = {
-  say(x, me) {
-    const mid = opt(x.id, msgId)
-    const words = text(x.text, 20_000).trim()
-    const media = opt(x.media, v => list(v, 10, id)) ?? []
-    const re = opt(x.re, replyTarget)
-    if (!words && !media.length) {
-      if (mid) no("Say something.")
-      return
-    }
-    // Every word to a God starts agents, so a guest has a limit.
-    if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
-    // The same words for a God that is not theirs and for one that is not there.
-    shared.say(me, { id: mid, project: id(x.project), text: voice.withText(words, media, me), media, re })
-    return mid ? { got: mid } : undefined
-  },
-  older: (x, me) => ({ older: shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER))) }),
-  search(x, me) {
-    if (tooMany(`search ${me.id}`, me.owner ? 300 : 120)) no("Searching too fast. Wait a moment.")
-    const ask = Math.floor(num(x.ask, 0, Number.MAX_SAFE_INTEGER))
-    const q = text(x.text, 200)
-    const project = opt(x.project, id)
-    return { found: { ask, hits: search(me, { project, text: q }) } }
-  },
-  quest(x, me) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "", me.id) },
-  "quest.model"(x) { setQuestModel(quest(x.id), one(x.tier, ["leader", "party", "judge", "helper"] as const), x.model === null ? null : model(x.model)) },
-  async "agent.say"(x) {
-    const q = quest(x.quest)
-    const thread = match(x.thread, /^[\w.:-]{1,120}$/, "That is no agent.")
-    const words = text(x.text, 20_000).trim()
-    if (!words) no("Say something.")
-    const mid = opt(x.id, id)
-    await sayToAgent(q, thread, words, mid)
-    return mid ? { got: mid } : undefined
-  },
-  project(x) { setProject(x) },
-  places(x) {
-    const p = workspace(x.project)
-    if (p.archived) no("This workspace is archived. Bring it back first.")
-    const places = mergePlaces(p, all("leader"), x.places)
-    if (places !== p.places && Object.keys(places).length) save("project", { ...p, places })
-  },
-  logo(x) {
-    const p = workspace(x.project)
-    const pick = one(x.pick, ["auto", "file", "own", "none"])
-    const file = opt(x.file, v => match(v, /^[0-9a-f]{64}$/, "That is no logo file."))
-    save("project", { ...p, logo: chooseLogo(p.logo, pick, file) })
-  },
-  server(x) {
-    const name = match(x.id, SERVER, "A server needs a short name: small letters, digits and -.")
-    const old = get("server", name)
-    if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
-    if (old?.rented && x.ssh !== undefined) no("Ichor looks after a rented server itself.")
-    const ssh = x.ssh === undefined ? (old ? old.ssh : name) : x.ssh === null || x.ssh === "" ? null : match(x.ssh, SSH, "That is no SSH name.")
-    const on = opt(x.on, flag) ?? old?.on ?? true
-    save("server", old ? { ...old, ssh, on } : { id: name, ssh, on })
-  },
-  "server.gone"(x) {
-    const name = id(x.id)
-    const old = get("server", name)
-    if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
-    // Without its document nobody would end the machine, and it would go on costing money.
-    if (old?.rented) {
-      forgetMachine(name)
-      agents.revoke(name)
-      return
-    }
-    agents.revoke(name)
-    remove("server", name)
-  },
-  "server.quiet"(x) {
-    const old = get("server", id(x.id)) ?? no("There is no such server.")
-    if (old.rented) no("Only your own servers can settle your own threads.")
-    const on = opt(x.on, flag) ?? false
-    const days = x.days === undefined ? (old.quietThreads?.days ?? 7) : num(x.days, 1, 365)
-    if (!Number.isInteger(days)) no("Days must be a whole number from 1 to 365.")
-    save("server", { ...old, quietThreads: { on, days } })
-  },
-  "agent.code"(x) {
-    const name = match(x.server, SERVER, "A server needs a short name: small letters, digits and -.")
-    const c = agents.code(name, "owner")
-    return { agentCode: { server: c.server, line: c.line, until: c.until } }
-  },
-  "agent.revoke"(x) {
-    agents.revoke(match(x.server, SERVER, "That is no server."))
-  },
-  "agent.list"() {
-    return { agents: agents.list() }
-  },
-  leader(x) {
-    const l = hero(x.id)
-    const archived = opt(x.archived, flag)
-    const field = opt(x.field, v => line(v, 80))
-    const named = field !== undefined && field !== l.field ? "owner" as const : l.named
-    const avatar = opt(x.avatar, v => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= AVATARS ? v as number : no("There is no such face."))
-    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: field ?? l.field, named, avatar: avatar ?? l.avatar, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
-  },
-  "leader.forget"(x) {
-    const l = hero(x.id)
-    const memory = opt(x.memory, id), skill = opt(x.skill, id)
-    save("leader", { ...l, memory: l.memory.filter(m => m.id !== memory), skills: l.skills.filter(s => s.id !== skill) })
-  },
-  "memory.add"(x) {
-    const p = workspace(x.project)
-    const note = hide(text(x.text, 2_000)).replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 300).trim()
-    if (!note) no("That needs to be one line of text.")
-    const memory = [...(p.memory ?? [])]
-    if (memory.some(m => m.text.toLowerCase() === note.toLowerCase())) return
-    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now(), said: true })
-    save("project", { ...p, memory: memory.slice(-60) })
-  },
-  "memory.forget"(x) {
-    const p = workspace(x.project)
-    const memory = id(x.memory)
-    const next = (p.memory ?? []).filter(m => m.id !== memory)
-    if (next.length !== (p.memory ?? []).length) save("project", { ...p, memory: next })
-  },
-  fresh(x) {
-    startFresh({ project: workspace(x.project).id, after: x.after === "" ? "" : id(x.after), drop: opt(x.drop, v => list(v, 500, id)), forget: opt(x.forget, flag) })
-  },
-  tavern(x, me) {
-    const p = workspace(x.project)
-    if (p.archived) no("This workspace is archived. Bring it back first.")
-    speak(p.id, { from: me.id, kind: "you", text: text(x.text, 2_000) })
-  },
-  "people.add"(x) { access.invitePerson(workspace(x.project).id, email(x.email)) },
-  "people.unadd"(x) { access.uninvitePerson(workspace(x.project).id, email(x.email)) },
-  "people.remove"(x) { access.removePerson(workspace(x.project).id, id(x.user)) },
-  typing(x, me) { shared.typing(me, id(x.project)) },
-  feast(x, me) {
-    const now = Date.now()
-    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), now)
-    const old = get("user", me.id)
-    const mine = all("user").filter(u => u.id === me.id || (me.owner && u.role === "owner"))
-    let seedNews: number | undefined
-    if (!mine.some(u => typeof u.looked?.[NEWS_KEY] === "number")) {
-      let bestFeast: number | undefined
-      for (const u of mine) {
-        if (typeof u.feast === "number" && (bestFeast === undefined || u.feast > bestFeast)) bestFeast = u.feast
-      }
-      seedNews = bestFeast ?? (me.owner ? at : now)
-    }
-    const feast = Math.max(old?.feast ?? 0, at)
-    if (seedNews === undefined && old && old.feast === feast) return
-    const looked = seedNews !== undefined ? { ...old?.looked, [NEWS_KEY]: seedNews } : old?.looked
-    save(
-      "user",
-      old
-        ? { ...old, feast, ...(looked !== undefined && { looked }) }
-        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: now, feast, ...(looked !== undefined && { looked }) },
-    )
-  },
-  news(x, me) {
-    if (!me.owner && !isMember(me)) no("Only the owner can do that.")
-    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
-    const old = get("user", me.id)
-    let prev: number | undefined = typeof old?.looked?.[NEWS_KEY] === "number" ? old.looked[NEWS_KEY] : undefined
-    if (me.owner) {
-      for (const u of all("user")) {
-        if (u.role !== "owner" && u.id !== me.id) continue
-        const v = u.looked?.[NEWS_KEY]
-        if (typeof v === "number" && (prev === undefined || v > prev)) prev = v
-      }
-    }
-    if (prev !== undefined && at <= prev) return
-    const looked = { ...old?.looked, [NEWS_KEY]: at }
-    save(
-      "user",
-      old
-        ? { ...old, looked }
-        : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked },
-    )
-  },
-  look(x, me) {
-    const at = Math.min(Math.floor(num(x.at, 0, Number.MAX_SAFE_INTEGER)), Date.now())
-    const p = access.myGod(me, id(x.project))
-    if (p.archived) return
-    const key = lookKey(p.id)
-    const old = get("user", me.id)
-    const prev = old?.looked?.[key] ?? 0
-    const next = Math.max(prev, at)
-    if (next <= prev) return
-    const looked = Object.fromEntries(Object.entries(old?.looked ?? {}).filter(([k, v]) => typeof v === "number" && (k === NEWS_KEY || (k.startsWith("w:") && get("project", k.slice(2))))))
-    looked[key] = next
-    save("user", old ? { ...old, looked } : { id: me.id, name: "", email: "", role: me.owner ? "owner" : "guest", at: Date.now(), looked })
-  },
-  "push.look"(x, me, ws) { push.look(me, text(x.endpoint, 2_000), flag(x.visible), ws) },
-  schedule(x) {
-    const sid = one(x.id, SCHEDULE_IDS)
-    const on = opt(x.on, flag)
-    const tz = opt(x.tz, v => text(v, 80))
-    setSchedule({ id: sid, ...(on !== undefined && { on }), ...(tz !== undefined && { tz }), ...(x.when !== undefined && { when: x.when }) })
-  },
-  "schedule.run": async x => {
-    const sid = typeof x.id === "string" && ((SCHEDULE_IDS as readonly string[]).includes(x.id) || /^habit:[\w.-]{1,80}$/.test(x.id))
-      ? x.id
-      : no("There is no such schedule.")
-    const project = opt(x.project, v => workspace(v).id)
-    await runNow(sid, project)
-  },
-  "routine.undo": async x => { await takeBack(id(x.id)) },
-  suggestion: async x => { await answerSuggestion(id(x.id), one(x.what, ["do", "no"])) },
-  habit(x, me) {
-    const h = setHabit(x, me.id)
-    // The God trusts a routine as much as whoever wrote it, so words of a member never go out as the owner's.
-    if (!me.owner && h.by !== me.id) save("habit", { ...h, by: me.id })
-  },
-  "habit.gone"(x) { removeHabit(id(x.id)) },
-  rent: setRent,
-  "rent.of": setRentOf,
-  "rent.key": async x => { const a = await setRentKey(x); if (!a.rentKey.ok) no(a.rentKey.why ?? "Nothing was saved."); return a },
-  "rent.key.gone": x => dropRentKey(x),
-  "rent.stop": async () => { await stopAll() },
-  "rent.go": () => { go() },
-  // Saving the work of each takes a while, so nobody is kept waiting for the answer.
-  "rent.end": () => { void endAll().catch(e => console.error("Agent 37:", e instanceof Error ? e.message : "ending failed")) },
-  words: voice.setWords, "word.add": voice.addWord, word: voice.setWord, "word.gone": voice.removeWord,
-  "model.star"(x) { setStar(match(x.model, MODEL_KEY_RE, "A model is written as provider/model."), flag(x.on)) },
-  home: setHome,
-  "home.list": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
-    return { homeFiles: await homeFolder.list(), ...(ask !== undefined && { ask }), home: homeFolder.status() }
-  },
-  "home.read": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
-    const path = text(x.path, 240)
-    const ver = opt(x.version, v => match(v, HOME_SHA, "That is no version."))
-    const withPrev = opt(x.withPrev, flag)
-    const file = await homeFolder.read(path, ver, withPrev ? { withPrev: true } : undefined)
-    return { homeFile: file ?? null, homePath: path, ...(ver && { homeVersion: ver }), ...(ask !== undefined && { ask }), home: homeFolder.status() }
-  },
-  "home.save": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
-    const ops = list(x.ops, 20, parseHomeOp)
-    const why = text(x.why, 300).trim() || no("Say why you are making this change.")
-    const strict = opt(x.strict, flag)
-    const res = await homeFolder.save(ops, why, "the owner", opt(x.id, id), strict ? { strict: true } : undefined)
-    if (res.ok && res.pushed && ops.some(o => o.path.startsWith("skills/"))) skills.ownerSaved(ops)
-    return { homeSaved: res, ...(ask !== undefined && { ask }), home: homeFolder.status() }
-  },
-  "home.history": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
-    const path = opt(x.path, v => text(v, 240))
-    return { homeHistory: await homeFolder.history(path), ...(path !== undefined && { homePath: path }), ...(ask !== undefined && { ask }), home: homeFolder.status() }
-  },
-  "home.takeBack": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
-    return { homeTakeBack: await homeFolder.takeBack(match(x.version, HOME_SHA, "That is no version."), "the owner"), ...(ask !== undefined && { ask }), home: homeFolder.status() }
-  },
-  "home.refresh": async x => {
-    const ask = opt(x.ask, v => Math.floor(num(v, 0, Number.MAX_SAFE_INTEGER)))
-    return { ...(ask !== undefined && { ask }), home: await homeFolder.refresh() }
-  },
-  "skills.list"() {
-    return { skills: skills.view() }
-  },
-  "skills.look": async () => {
-    await skills.look()
-    return { skills: skills.view() }
-  },
-  "skills.text"(x) {
-    const name = match(x.name, SKILL_ANY_NAME, "That is no skill name.")
-    const t = skills.text(name)
-    return { skillText: t ? fitSkillText(t) : null, name }
-  },
-  "skills.accept"(x) {
-    const name = match(x.name, SKILL_NAME, "That is no skill name.")
-    const hash = match(x.hash, SKILL_HASH, "That is no skill hash.")
-    const to = opt(x.to, v => one(v, SKILL_TO))
-    const res = skills.accept(name, hash, to)
-    if (!res.ok) no(res.error)
-    return { skills: skills.view() }
-  },
-  "skills.where"(x) {
-    const name = match(x.name, SKILL_NAME, "That is no skill name.")
-    const to = one(x.to, SKILL_TO)
-    const res = skills.where(name, to)
-    if (!res.ok) no(res.error)
-    return { skills: skills.view() }
-  },
-  "skills.take": async x => {
-    const name = match(x.name, SKILL_ANY_NAME, "That is no skill name.")
-    const server = match(x.server, SERVER, "That is no server.")
-    const hash = match(x.hash, SKILL_HASH, "That is no skill hash.")
-    const res = await skills.take(name, server, hash)
-    return { skillTaken: res.ok ? { ok: true, name } : { ok: false, error: res.error, name }, skills: skills.view() }
-  },
-}
+const orders = await allOrders()
 
 // --- The API for agents and the CLI, with the key as bearer ---
 
@@ -696,6 +275,13 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
 type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
 type Socket = PageSocket | agents.AgentSocketData
 
+/** The app, the same at every address of a page. In development Bun makes it. */
+function page(r: Request): Response | Promise<Response> {
+  const app = files.get("/")
+  if (!app) return fetch(new URL("/", server.url))
+  return new Response(app.body, { headers: { "content-type": app.body.type, "cache-control": app.cache, vary: "accept", ...(session(r)?.owner && { "content-security-policy": ownerRules }) } })
+}
+
 async function handle(r: Request, s: Listener<Socket>): Promise<Response | undefined> {
   const url = new URL(r.url), path = url.pathname, reads = r.method === "GET" || r.method === "HEAD"
   // The session with which Ichor tries its own page can only look, whatever is asked for.
@@ -703,7 +289,9 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   const [, first = "", rest = "", more, extra] = path.split("/")
   if (path === "/health") return ready && !stopping ? Response.json({ version: liveNow(), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })
   const file = reads ? files.get(path) : undefined
-  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache, ...(path === "/" && session(r)?.owner && { "content-security-policy": ownerRules }) } })
+  // Every place in Ichor has an address of its own, and the app itself finds what is there.
+  if (reads && (path === "/" || isPage(path) && r.headers.get("accept")?.includes("text/html"))) return page(r)
+  if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
   const pdf = reads ? servePdfjs(path) : undefined
   if (pdf) return pdf
   if (path === "/share" && r.method === "POST") return new Response(null, { status: 303, headers: { location: "/" } })
@@ -739,7 +327,7 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     }
     return toPage(out.cookie)
   }
-  if (path === "/auth/login" && reads) return hurried("login") ? slow() : login()
+  if (path === "/auth/login" && reads) return hurried("login") ? slow() : login(wayBack(url.searchParams.get("to")))
   if (path === "/auth/callback" && reads) {
     if (hurried("callback")) return slow()
     s.timeout(r, 30)
@@ -1025,6 +613,7 @@ void noteVersion(version).catch(e => console.error("Version:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 listenToGods()
 hearMain()
+if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
 voice.start(() => stopping)
 // Tests hear a made-up T3 Code, without an engine that would work with it.
 if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
