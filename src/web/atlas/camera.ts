@@ -261,7 +261,7 @@ export function useCamera(o: {
     if (active === rt.willChangeOn) return
     rt.willChangeOn = active
     const el = layer.current
-    if (el) el.style.willChange = active ? "transform" : ""
+    if (el) el.style.willChange = active ? "transform" : "auto"
   }, [layer])
 
   const writeNow = useCallback((c: Camera) => {

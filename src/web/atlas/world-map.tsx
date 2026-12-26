@@ -97,7 +97,7 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, nameLines, numbers, font } = item
   const nameFont = Math.max(12, Math.round(font))
-  const numFont = Math.max(12, Math.round(font - 1))
+  const numFont = Math.max(12, Math.round(font))
   const lines = nameLines.length ? nameLines : [city.name]
 
   const buildingSrc = useMemo(

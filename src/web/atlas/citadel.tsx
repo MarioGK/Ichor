@@ -106,7 +106,7 @@ export const Citadel = memo(function Citadel({
   const { text: capText, damaged } = citadelCaption(live, stuckCount)
   const { box, art, numbers, font } = layout
   const capFont = Math.max(12, Math.round(font))
-  const numFont = Math.max(12, Math.round(font - 1))
+  const numFont = Math.max(12, Math.round(font))
   const pulses = place.tone === "run" && artState === "night"
 
   const { baseSrc, glowSrc } = useMemo(() => {

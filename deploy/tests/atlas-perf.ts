@@ -426,14 +426,30 @@ try {
           const metaNameById = new Map((window.__worldMeta?.cities || []).map(c => [c.id, c.name]))
           const cutNames = []
           const missingNames = []
-          const allCityText = cities.map(b => (b.textContent || "").replace(/\\s+/g, " ").trim())
+          const cityNamesOnPage = []
+
+          const nameMatches = (visible, lines, expected) => {
+            const want = expected.replace(/\\s+/g, " ").trim()
+            const wantTight = want.replace(/\\s+/g, "")
+            if (visible.includes("…") || visible.includes("...")) return false
+            if (visible.includes(want)) return true
+            if (lines.length) {
+              const joinedSpace = lines.join(" ").replace(/\\s+/g, " ").trim()
+              const joinedTight = lines.join("").replace(/\\s+/g, "").trim()
+              if (joinedSpace === want || joinedTight === wantTight) return true
+            }
+            return false
+          }
 
           for (const btn of cities) {
             const pid = btn.getAttribute("data-place") || ""
-            const fullText = (btn.textContent || "").replace(/\\s+/g, " ").trim()
+            const lineEls = [...btn.querySelectorAll(".atlas-city-line")]
+            const lines = lineEls.map(el => (el.textContent || "").trim()).filter(Boolean)
+            const fullText = (btn.innerText || btn.textContent || "").replace(/\\s+/g, " ").trim()
+            cityNamesOnPage.push({ visible: fullText, lines })
             const expectedName = metaNameById.get(pid)
-            if (expectedName && !fullText.includes(expectedName)) {
-              missingNames.push(pid + ": expected '" + expectedName + "' in '" + fullText + "'")
+            if (expectedName && !nameMatches(fullText, lines, expectedName)) {
+              missingNames.push(pid + ": expected '" + expectedName + "' in '" + (lines.join(" ") || fullText) + "'")
             }
             const els = [btn, ...btn.querySelectorAll("*")]
             for (const el of els) {
@@ -452,7 +468,7 @@ try {
             }
           }
           for (const field of window.__worldMeta?.leaderFields || []) {
-            if (!allCityText.some(t => t.includes(field))) {
+            if (!cityNamesOnPage.some(c => nameMatches(c.visible, c.lines, field))) {
               missingNames.push("field '" + field + "' missing from city cards")
             }
           }
@@ -497,10 +513,14 @@ try {
             const cs = getComputedStyle(btn)
             if (cs.display === "none" || cs.visibility === "hidden") continue
             const r = btn.getBoundingClientRect()
-            const dim = Math.min(r.width, r.height)
+            const inWorld = Boolean(btn.closest(".atlas-world"))
+            const sc = inWorld ? effectiveScale(btn) : 1
+            const w = inWorld && sc < 0.99 ? btn.offsetWidth : r.width
+            const h = inWorld && sc < 0.99 ? btn.offsetHeight : r.height
+            const dim = Math.min(w, h)
             if (dim < minBtn) minBtn = dim
-            if (r.width < 43.5 || r.height < 43.5) {
-              smallButtons.push((btn.getAttribute("aria-label") || btn.getAttribute("data-place") || btn.textContent || "btn").trim().slice(0, 24) + "=" + Math.round(r.width) + "x" + Math.round(r.height))
+            if (w < 43.5 || h < 43.5) {
+              smallButtons.push((btn.getAttribute("aria-label") || btn.getAttribute("data-place") || btn.textContent || "btn").trim().slice(0, 24) + "=" + Math.round(w) + "x" + Math.round(h))
             }
           }
 
