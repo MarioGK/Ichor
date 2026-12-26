@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
-import { riverField, riverShape, terrainSize } from "../../src/web/atlas/river-field.ts"
 import { realmScale } from "../../src/web/atlas/growth.ts"
+
+const field = "../../src/web/atlas/river-field.ts"
+assert.ok(await Bun.file(new URL(field, import.meta.url)).exists(), "Atlas crossings require shared river geometry")
+const { riverField, riverShape, terrainSize } = await import(field) as typeof import("../../src/web/atlas/river-field.ts")
 
 // Exercise the phone pixel minimum, height cap and desktop width cap.
 // Expected backing sizes include rounding the homeland separately.
