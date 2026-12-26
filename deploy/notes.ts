@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Measures the God's prompt on 43 made-up notes through the real Ichor engine (wish, godStep, apply + store)
+ * Measures the God's prompt on 45 made-up notes through the real Ichor engine (wish, godStep, apply + store)
  * and the real God model (`claude -p`), in both first-turn and later-turn forms, plus prompt size breakdowns.
  *
  * Run by hand (not part of `bun run check`):
@@ -17,6 +17,9 @@ const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 const REPO_ROOT = resolve(import.meta.dir, "..")
 const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
 const WARMUP_NOTE = "Hello, just saying hi."
+
+/** The three notes that must make to-dos; every other note must make none. */
+const isTodoNote = (n: number) => n >= 41 && n <= 43
 
 type Form = "first" | "later"
 
@@ -44,6 +47,8 @@ type NoteKind =
   | "to-do after quest"
   | "to-do wish parts"
   | "to-do at time"
+  | "addition (own topic)"
+  | "addition (clarification)"
 
 type PromptNow = {
   year: number
@@ -885,6 +890,39 @@ export const NOTES: NoteSpec[] = [
       }
       return { ok: true, leftOut: false }
     },
+  },
+  // 44-45: Additions to running quest Q2 (own topic -> next quest in campaign; clarification -> steer add)
+  {
+    n: 44, id: "addition-next", kind: "addition (own topic)",
+    text: "About quest 2 (CSV export for monthly invoices): also add an automatic Slack alert whenever an invoice becomes overdue.",
+    expected: "quest (1 new quest about Slack overdue alerts in Q2's campaign order 2, no after); Q2 gets campaign order 1 and no new words",
+    check: out => {
+      const base = checkBase(out)
+      if (base) return base
+      if (out.note!.became?.kind !== "quest") return { ok: false, leftOut: false, reason: `became=${out.note!.became?.kind}, expected quest` }
+      if (out.newQuests.length !== 1) return { ok: false, leftOut: false, reason: `created ${out.newQuests.length} quests, expected 1` }
+      const made = out.newQuests[0]!
+      if (!/(slack|overdue|alert|notif)/i.test(textOfQuest(made))) {
+        return { ok: false, leftOut: false, reason: `new quest does not cover Slack overdue alerts: "${textOfQuest(made).slice(0, 160)}"` }
+      }
+      const q2 = qByNum(out, 2)
+      if (!q2?.campaign?.id) return { ok: false, leftOut: false, reason: `Q2 has no campaign: ${JSON.stringify(q2?.campaign)}` }
+      if (q2.campaign.order !== 1) return { ok: false, leftOut: false, reason: `Q2 campaign order=${q2.campaign.order}, expected 1` }
+      if (made.campaign?.id !== q2.campaign.id || made.campaign?.order !== 2) {
+        return { ok: false, leftOut: false, reason: `new quest campaign=${JSON.stringify(made.campaign)}, expected {id:${q2.campaign.id}, order:2}` }
+      }
+      if (made.after?.length) return { ok: false, leftOut: false, reason: `new quest must have no after by itself, got ${JSON.stringify(made.after)}` }
+      const stray = noUnexpectedQuestSteer(out)
+      if (stray) return { ok: false, leftOut: false, reason: stray }
+      if (!out.reply?.text.trim()) return { ok: false, leftOut: false, reason: "missing reply" }
+      return { ok: true, leftOut: false }
+    },
+  },
+  {
+    n: 45, id: "addition-clarify", kind: "addition (clarification)",
+    text: "About quest 2 (CSV export for monthly invoices): include a UTF-8 BOM at the start of the CSV file so Excel opens accented names cleanly, and include a totals row at the bottom.",
+    expected: "steer Q2 (add), 0 new quests; Q2 stays working with added words about UTF-8 BOM / totals row",
+    check: out => checkSteerAdd(out, 2, "working", /(bom|utf-?8|excel|total)/i, "UTF-8 BOM / totals row"),
   },
 ]
 
@@ -1784,7 +1822,7 @@ async function runNoteWorker(srcDir: string, modelSpec: string, note: NoteSpec, 
 
     const out = env.collectOutcome(msg.id, before, callLogs.slice(callStart).map(c => c.prompt))
     let verdict = note.check(out)
-    const needlessTodoCount = note.n <= 40 ? out.newTodos.length : 0
+    const needlessTodoCount = isTodoNote(note.n) ? 0 : out.newTodos.length
     if (needlessTodoCount > 0) {
       const desc = `needless to-do (${needlessTodoCount}): ${out.newTodos.map(t => t.text).join("; ").slice(0, 160)}`
       verdict = verdict.ok
@@ -2110,8 +2148,8 @@ async function main() {
   const allSum = summarize(results)
   const firstSum = summarize(results.filter(r => r.form === "first"))
   const laterSum = summarize(results.filter(r => r.form === "later"))
-  const olderSum = summarize(results.filter(r => r.n <= 40))
-  const todoNotesSum = summarize(results.filter(r => r.n > 40))
+  const olderSum = summarize(results.filter(r => !isTodoNote(r.n)))
+  const todoNotesSum = summarize(results.filter(r => isTodoNote(r.n)))
 
   console.log("\n--- Results table ---\n")
   console.log(formatNotesTable(selectedNotes, results, opts.runs, forms))
@@ -2120,7 +2158,7 @@ async function main() {
   if (forms.includes("later")) console.log(`Later turn: ${laterSum.passed}/${laterSum.total} passed, ${laterSum.leftOut} left out, ${laterSum.wrong} wrongly understood`)
   console.log(`Overall:    ${allSum.passed}/${allSum.total} passed, ${allSum.leftOut} left out, ${allSum.wrong} wrongly understood`)
   if (olderSum.total > 0) {
-    console.log(`Older #1-#40 needless to-dos: ${olderSum.needlessTodos} across ${olderSum.needlessTodoRuns}/${olderSum.total} runs`)
+    console.log(`Other notes (#1-#40, #44-#45) needless to-dos: ${olderSum.needlessTodos} across ${olderSum.needlessTodoRuns}/${olderSum.total} runs`)
   }
   if (todoNotesSum.total > 0) {
     console.log(`New to-do notes #41-#43: ${todoNotesSum.passed}/${todoNotesSum.total} passed (${todoNotesSum.todosMade} to-dos stored)`)

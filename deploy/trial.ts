@@ -15,14 +15,19 @@ import { refuseInWriter } from "./writer.ts"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 
+/** New scenarios are files of their own in deploy/trials/, found by themselves: `export default async (t: Trial) => { await t.scenario("name", async c => { … }) }`. */
+export type Trial = { scenario: typeof scenario; need: typeof need; json: typeof json; byRole: typeof byRole; passCheck: string; gitCmd: typeof gitCmd; finishFakeThread: typeof finishFakeThread }
+function trialsIn() { return readdirSync(join(import.meta.dir, "trials")).filter(f => f.endsWith(".ts")).sort() }
+
 const root = process.env.ICHOR_TRIAL_ROOT
 if (!root) {
   // Bun.spawn without `env` inherits the startup OS environ, not later mutations to process.env.
   // Run each scenario in its own clean, isolated environment and remove every temporary folder on exit.
   refuseInWriter(join(import.meta.dir, ".."))
   await ownTmp()
-  const src = readFileSync(import.meta.path, "utf8")
-  const allNames = [...src.matchAll(/^\s*await scenario\("([^"]+)"/gm)].map(m => m[1]!)
+  const trialFiles = trialsIn().map(f => join(import.meta.dir, "trials", f))
+  const srcs = [readFileSync(import.meta.path, "utf8"), ...trialFiles.map(f => readFileSync(f, "utf8"))]
+  const allNames = srcs.flatMap(s => [...s.matchAll(/^\s*await scenario\("([^"]+)"/gm)].map(m => m[1]!))
   need(allNames.length > 0, "No scenarios found in deploy/trial.ts.")
   need(new Set(allNames).size === allNames.length, "Duplicate scenario name in deploy/trial.ts.")
 
@@ -387,7 +392,7 @@ git -C "$DIR" worktree add -q -B "$BRANCH" "$WT" "$BASE"\`
   doc.status = reply.status ?? "completed"
   doc.error = reply.error
   doc.pendingRequestCount = reply.pendingRequestCount ?? 0
-  if (doc.status !== "running" && reply.text !== undefined) doc.messages.push({ role: "assistant", runId: \`run-\${threadId}:ordinal:1\`, text: reply.text })
+  if (doc.status !== "running" ? reply.text !== undefined : reply.text) doc.messages.push({ role: "assistant", runId: \`run-\${threadId}:ordinal:1\`, text: reply.text })
   doc.updatedAt = new Date().toISOString()
   atomicWrite(threadPath(threadId), doc)
   console.log(JSON.stringify({ threadId }))
@@ -435,7 +440,13 @@ const god = await import("../src/god.ts")
 const prompts = await import("../src/prompts.ts")
 const quests = await import("../src/quests.ts")
 // An end without an answer counts after a quiet minute; here that is short.
-quests.pauseTiming.ms = 300
+const pauseTiming = (quests as { pauseTiming?: { ms: number; lookMs?: number } }).pauseTiming
+const setPause = (ms: number, lookMs = 40) => {
+  if (!pauseTiming) return
+  pauseTiming.ms = ms
+  if ("lookMs" in pauseTiming) pauseTiming.lookMs = lookMs
+}
+setPause(300, 40)
 const going = await import("../src/going.ts")
 const leaders = await import("../src/leaders.ts")
 const mediaMod = await import("../src/media.ts")
@@ -462,6 +473,7 @@ const searchMod = await import("../src/search.ts")
 const habitsMod = await import("../src/habits.ts")
 const todosMod = await import("../src/todos.ts")
 const todowordsMod = await import("../src/todowords.ts")
+const noticeMod = await import("../src/notice.ts")
 const stuckFixtures = await import("./fixtures/stuck.ts")
 
 function assertPartsAddUp(q: Quest, tasks: Task[]) {
@@ -620,12 +632,21 @@ const origRunning = going.probe.running
 const origPage = going.probe.page
 const origProvingTiming = { ...provingMod.timing }
 const origLiveTiming = { ...quests.liveTiming }
+const origNoticeTiming = { ...quests.noticeTiming }
+/** A live page that is well. Trials that need another one put it here. */
+const { trying } = await import("../src/tryout.ts")
+const { tryTiming } = await import("../src/live-try.ts")
+const well = async () => ({ at: Date.now(), how: "browser" as const, checks: [{ what: "page" as const, ok: true, saw: "The page opened without errors." }] })
+const wellAgain = () => { Object.assign(trying, { page: well, own: () => false, failed: () => undefined }); Object.assign(tryTiming, { againMs: 5, checkMs: 60_000 }) }
+wellAgain()
 const origHour = { ...clockMod.HOUR }
+const origPauseTiming = pauseTiming ? { ...pauseTiming } : undefined
 const origCleanupWaits = [...cleanupMod.cleanupTiming.waits]
 const origHomeTiming = { ...homeMod.homeTiming }
 const origStopTiming = { ...t3.stopTiming }
 const origFreshTiming = { ...god.freshTiming }
 const origTodoClock = todosMod.todoClock.now
+const origAboutTiming = { ...god.aboutTiming }
 const origSlowTiming = { ...slowMod.slowTiming, fixedMs: { ...slowMod.slowTiming.fixedMs } }
 const origIchorRepo = process.env.ICHOR_REPO
 
@@ -760,13 +781,16 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
   going.probe.running = origRunning
   going.probe.page = origPage
   Object.assign(provingMod.timing, origProvingTiming)
-  Object.assign(quests.liveTiming, origLiveTiming)
+  Object.assign(quests.liveTiming, origLiveTiming); wellAgain()
+  Object.assign(quests.noticeTiming, origNoticeTiming)
   Object.assign(clockMod.HOUR, origHour)
+  setPause(150, 40)
   cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
   Object.assign(homeMod.homeTiming, origHomeTiming)
   Object.assign(t3.stopTiming, origStopTiming)
   Object.assign(god.freshTiming, origFreshTiming)
   todosMod.todoClock.now = origTodoClock
+  Object.assign(god.aboutTiming, origAboutTiming)
   // Old trial scenarios have no God handler for stuck-quest or slow-step wakes; new scenarios turn them on explicitly.
   stuckMod.stuckHelp.on = false
   stuckMod.slowHelp.on = false
@@ -809,13 +833,22 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     store,
     probe: going.probe,
   }
+  // The engine catches what a step throws and tries it again. A mistake in the code itself must not hide behind that.
+  const say_ = console.error, thrown: string[] = []
+  console.error = (...a: unknown[]) => {
+    const text = a.map(x => x instanceof Error ? x.message : String(x)).join(" ")
+    if (/Cannot access '|is not defined|is not a function|undefined is not an object|null is not an object|Cannot read propert/.test(text)) thrown.push(text)
+    say_(...a)
+  }
   try {
     await run(ctx)
+    need(!thrown.length, `The code itself threw: ${thrown[0]}`)
     console.log(`PASS ${name} (${Date.now() - started}ms)`)
   } catch (e) {
     failed++
     console.error(`FAIL ${name}: ${e instanceof Error ? e.message : e}`)
   } finally {
+    console.error = say_
     // ICHOR_TRIAL_TIMES=1 says when each step of each quest was, to see where a trial waits.
     if (process.env.ICHOR_TRIAL_TIMES) for (const q of store.all("quest"))
       console.log(`TIMES quest ${q.n}: ${(q.events ?? []).map((e, i, all) => `+${((e.at - (all[i - 1]?.at ?? q.at)) / 1_000).toFixed(1)} ${e.what}${e.step ? `/${e.step}` : ""}${e.n ? `#${e.n}` : ""}${e.cause ? `/${e.cause}` : ""}`).join(" ")}`)
@@ -834,13 +867,16 @@ async function scenario(name: string, run: (c: ScenarioContext) => Promise<void>
     going.probe.running = origRunning
     going.probe.page = origPage
     Object.assign(provingMod.timing, origProvingTiming)
-    Object.assign(quests.liveTiming, origLiveTiming)
-  Object.assign(clockMod.HOUR, origHour)
+    Object.assign(quests.liveTiming, origLiveTiming); wellAgain()
+    Object.assign(quests.noticeTiming, origNoticeTiming)
+    Object.assign(clockMod.HOUR, origHour)
+    if (pauseTiming && origPauseTiming) Object.assign(pauseTiming, origPauseTiming)
     cleanupMod.cleanupTiming.waits = [...origCleanupWaits]
     Object.assign(homeMod.homeTiming, origHomeTiming)
     Object.assign(t3.stopTiming, origStopTiming)
     Object.assign(god.freshTiming, origFreshTiming)
     todosMod.todoClock.now = origTodoClock
+    Object.assign(god.aboutTiming, origAboutTiming)
     stuckMod.stuckHelp.on = false
     stuckMod.slowHelp.on = false
     Object.assign(slowMod.slowTiming, { ...origSlowTiming, fixedMs: { ...origSlowTiming.fixedMs } })
@@ -2029,7 +2065,7 @@ try {
     need(!!(c.store.get("quest", qB1.id) as Kept | undefined)?.moved, "qB1.moved must be set while Judge runs after qA1 delivers.")
     finishFakeThread(judgingB1.judge!.thread, json({ passed: false, evidence: ["b.txt is v1"], problems: ["b.txt must say v2"] }))
     const doneB1 = await c.waitFor(qB1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-    need(repairSawA1, "Clean merge: repair must begin with A's change already merged.")
+    need(!repairSawA1, "The repair does not wait for main: what others brought is joined once, at the end.")
     need(c.tasks(qB1.id).filter(t => t.role === "repair").length === 1 && !doneB1.merges,
       `Clean merge must not create a merge task, got tasks=${JSON.stringify(c.tasks(qB1.id).map(t => t.title))} merges=${doneB1.merges}.`)
     const mainShared1 = c.mainFile(p1, "shared.txt")
@@ -2304,7 +2340,6 @@ try {
     need(proof?.state === "ok" && proof.now?.commit === c.mainCommit(p) && done.commit === c.mainCommit(p), `The last test must be of the very commit on main ${c.mainCommit(p)}, got ${proof?.now?.commit} / ${done.commit}.`)
     const shared = c.mainFile(p, "shared.txt")
     need(shared.includes("from-Q1\n") && shared.includes("from-main\n") && c.mainFile(p, "q1.txt") === "q1\n" && c.mainFile(p, "other.txt") === "1\n", "Both sides must be on main.")
-
   })
 
   await scenario("what breaks together with the newest main never reaches it", async c => {
@@ -2650,6 +2685,212 @@ try {
     need(c.tasks(q.id).every(t => t.state === "done" && !!t.run?.ended), "An agent of the quest still works.")
     need(c.store.all("message").some(m => m.quest === q.id && m.text.includes("There is a hand now.")), "The owner is not told.")
     await c.waitUntil("the next one starts", () => !c.store.get("quest", next.id)?.behind?.length && !!c.store.get("quest", next.id)?.leader)
+  })
+
+  /** A project with a live page that always runs what main has, quests that each write a file, and a page that breaks when a bad file is there. */
+  const livePage = (c: Parameters<Parameters<typeof scenario>[1]>[0], own: boolean, page: { what: "page" | "signin" | "board"; saw: string }) => {
+    quests.liveTiming.pollMs = 20
+    const p = c.project({ push: "alone", live: "https://app.example.com/health" })
+    c.probe.running = async () => ({ commit: c.mainCommit(p) })
+    const broken = () => { try { return !!c.mainFile(p, "bad.txt")?.includes("broken") } catch { return false } }
+    let looks = 0
+    Object.assign(trying, { own: () => own, page: async () => { looks++; return { at: Date.now(), how: "browser" as const, checks: [{ what: page.what, ok: !broken(), saw: broken() ? page.saw : "All is well." }] } } })
+    let mended = 0
+    const builds: Agent = t => {
+      if (t.title.includes("Repair")) { mended++; t.write("bad.txt", "mended\n") }
+      else { const name = /(\w+)\.txt/.exec(t.title)![0]; t.write(name, name === "bad.txt" ? "broken\n" : "fine\n") }
+      t.write(`notes/${t.thread}.txt`, "work\n"); t.ship("Work")
+      return json({ done: true, summary: "Written", checks: [{ what: "read it", passed: true, saw: "ok" }] })
+    }
+    c.agent(byRole({
+      leader: t => { const name = t.title.includes("bad") ? "bad.txt" : t.title.includes("other") ? "other.txt" : "good.txt"; return json({ summary: `Write ${name}`, hard: 1, tasks: [{ n: 1, title: `Write ${name}`, brief: `Write ${name}`, role: "builder", done_means: `${name} is there`, files: [name], after: [] }], tests: [`${name} is there`], ask: false }) },
+      builder: builds, repair: builds,
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["it is there"], problems: [] }),
+    }))
+    return { p, looks: () => looks, mended: () => mended, said: (w: string) => c.store.all("message").some(m => m.project === p.id && m.from === "god" && m.text.includes(w)) }
+  }
+
+  await scenario("live page: a quest that breaks Ichor's own page is taken back by itself, repaired and goes live again", async c => {
+    const L = livePage(c, true, { what: "page", saw: "The page stayed empty." })
+    const good = c.post(L.p, { title: "A good one", goal: "good.txt is there" })
+    await c.waitFor(good.id, x => x.state === "delivered")
+    const before = c.mainCommit(L.p), bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" })
+    await c.waitUntil("it is taken back", () => (c.store.get("quest", bad.id)?.events ?? []).some(e => e.what === "back" && e.why?.includes("stayed empty")))
+    const log = gitCmd(["--git-dir", L.p.url, "log", "--format=%s", "main"])
+    need(log.includes(`Take back quest ${bad.n}`) && gitCmd(["--git-dir", L.p.url, "merge-base", "--is-ancestor", before, "main"]) === "", `Main was not given back with a new commit:\n${log}`)
+    need(c.mainFile(L.p, "good.txt") === "fine\n", "The quest before must stay.")
+    const done = await c.waitFor(bad.id, x => x.state === "delivered")
+    need(L.mended() === 1 && c.mainFile(L.p, "bad.txt") === "mended\n" && !done.broke, "The repaired quest must go live again, with its whole work.")
+    await c.waitUntil("the God says it", () => L.said("is taken back"))
+    need(!c.store.get("project", L.p.id)?.backs?.length, "After a good one the count of broken ones begins anew.")
+  })
+
+  await scenario("live page: elsewhere the owner is asked, and only the owner's yes takes it back", async c => {
+    const L = livePage(c, false, { what: "signin", saw: "The page asked to sign in instead of opening." })
+    const bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" })
+    const waits = await c.waitFor(bad.id, x => x.state === "stuck")
+    need(waits.broke?.saw[0] === "The page asked to sign in instead of opening." && !waits.help, `The owner must be asked, and no God repairs it: ${JSON.stringify(waits.broke)}`)
+    const { say } = await import("../src/status.ts"), s = say(waits, [], { live: true })
+    need(s.needs && s.act?.what === "back" && s.act.label === "Take it back", `The button is missing: ${JSON.stringify(s)}`)
+    await Bun.sleep(300)
+    need(c.mainFile(L.p, "bad.txt") === "broken\n", "Nothing may be taken back without the owner.")
+    c.act(c.store.get("quest", bad.id)!, "back")
+    await c.waitUntil("it is taken back", () => { try { return c.mainFile(L.p, "bad.txt") !== "broken\n" } catch { return true } })
+    await c.waitFor(bad.id, x => x.state === "delivered")
+    need(c.mainFile(L.p, "bad.txt") === "mended\n", "The repaired quest must go live.")
+  })
+
+  await scenario("live page: a small fault stays live and becomes one repair, slowness is nothing, and an old fault is not blamed", async c => {
+    const L = livePage(c, true, { what: "board", saw: "The quest board did not show quests or its empty state." })
+    const bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" })
+    await c.waitFor(bad.id, x => x.state === "delivered")
+    need(c.mainFile(L.p, "bad.txt") === "broken\n", "A small fault must stay live.")
+    await c.waitUntil("one repair", () => c.store.all("quest").some(q => q.project === L.p.id && q.title === "Repair what broke on the live page"))
+    const next = c.post(L.p, { title: "The other one", goal: "other.txt is there" })
+    await c.waitFor(next.id, x => x.state === "delivered")
+    need(c.store.all("quest").filter(q => q.project === L.p.id && q.title === "Repair what broke on the live page").length === 1, "An old fault must not be blamed on the next quest.")
+    trying.page = async () => ({ at: Date.now(), how: "browser", checks: [{ what: "page", ok: true, saw: "ok" }, { what: "signin", ok: false, saw: "The signed-in page did not open in time." }] })
+    const slow = c.post(L.p, { title: "A good one", goal: "good.txt is there" })
+    await c.waitFor(slow.id, x => x.state === "delivered")
+    need(c.store.all("quest").filter(q => q.project === L.p.id).length === 4 && c.mainFile(L.p, "good.txt") === "fine\n", "A slow page is no fault.")
+  })
+
+  await scenario("live page: two that went live together are taken back, and only the broken one is held", async c => {
+    const L = livePage(c, true, { what: "page", saw: "The page stayed empty." })
+    c.store.save("project", { ...c.store.get("project", L.p.id)!, push: "ask" })
+    const bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" }), other = c.post(L.p, { title: "The other one", goal: "other.txt is there" })
+    await c.waitFor(bad.id, x => x.state === "push?"); await c.waitFor(other.id, x => x.state === "push?")
+    c.store.save("project", { ...c.store.get("project", L.p.id)!, push: "alone" })
+    c.act(c.store.get("quest", bad.id)!, "push"); c.act(c.store.get("quest", other.id)!, "push")
+    await c.waitFor(other.id, x => x.state === "delivered" || x.state === "push?")
+    if (c.store.get("quest", other.id)!.state === "push?") c.act(c.store.get("quest", other.id)!, "push")
+    await c.waitFor(other.id, x => x.state === "delivered")
+    need(c.mainFile(L.p, "other.txt") === "fine\n", "The good one must be live.")
+    await c.waitFor(bad.id, x => { if (x.state === "push?") c.act(x, "push"); return x.state === "delivered" })
+    need(c.mainFile(L.p, "bad.txt") === "mended\n", "The broken one must go live repaired.")
+  })
+
+  await scenario("live page: two in a row stop going live by itself, and a version that does not start is taken back too", async c => {
+    const L = livePage(c, true, { what: "page", saw: "The page stayed empty." })
+    c.store.save("project", { ...c.store.get("project", L.p.id)!, backs: [7] })
+    const at = c.mainCommit(L.p)
+    c.probe.running = async () => ({ commit: at })
+    trying.failed = () => "The new version did not start, so the one before runs on."
+    const bad = c.post(L.p, { title: "A bad one", goal: "bad.txt is there" })
+    await c.waitUntil("it is taken back", () => (c.store.get("quest", bad.id)?.events ?? []).some(e => e.what === "back" && e.why?.includes("did not start")))
+    await c.waitUntil("nothing goes live by itself", () => c.store.get("project", L.p.id)?.push === "ask")
+    need(L.said("Two quests in a row"), "The owner must be told.")
+  })
+
+  /** A project with a live page that always runs what main has, and quests that each do the one write that their title names. */
+  const undoPage = (c: Parameters<Parameters<typeof scenario>[1]>[0], writes: Record<string, (t: Turn) => void>, seedFiles?: Record<string, string>) => {
+    quests.liveTiming.pollMs = 20
+    const p = c.project({ push: "alone", live: "https://app.example.com/health" }, seedFiles)
+    c.probe.running = async () => ({ commit: c.mainCommit(p) })
+    const keyOf = (title: string) => Object.keys(writes).find(k => title.includes(k))!
+    const builds: Agent = t => {
+      if (t.title.includes("Repair")) t.write("mended.txt", "mended\n")
+      else writes[keyOf(t.title)]!(t)
+      t.ship("Work")
+      return json({ done: true, summary: "Written", checks: [{ what: "read it", passed: true, saw: "ok" }] })
+    }
+    c.agent(byRole({
+      leader: t => { const k = keyOf(t.title); return json({ summary: `Do ${k}`, hard: 1, tasks: [{ n: 1, title: `Do ${k}`, brief: `Do ${k}`, role: "builder", done_means: "it is there", files: [`${k}.txt`], after: [] }], tests: ["it is there"], ask: false }) },
+      builder: builds, repair: builds,
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["it is there"], problems: [] }),
+    }))
+    const quest = (id: string) => c.store.get("quest", id)!
+    return {
+      p, quest,
+      deliver: async (key: string) => { const q = c.post(p, { title: `Change ${key}`, goal: `${key} is there` }); return c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned) },
+      /** Takes it back up to the question. */
+      ask: async (id: string) => { c.act(quest(id), "back"); return c.waitFor(id, x => x.undo?.state === "asks") },
+      has: (file: string) => { try { c.mainFile(p, file); return true } catch { return false } },
+      said: (w: string) => c.store.all("message").some(m => m.project === p.id && m.from === "god" && m.text.includes(w)),
+      /** Lets the engine run for a moment, to see that it does nothing. */
+      rest: async () => { const end = Date.now() + 600; await c.waitUntil("a moment", () => Date.now() > end) },
+    }
+  }
+  const writes = (file: string, text: string) => (t: Turn) => t.write(file, text)
+  const changes = (file: string, line: number, by: string) => (t: Turn) => t.write(file, readFileSync(join(t.worktree, file), "utf8").replace(new RegExp(`^line ${line}\\b.*$`, "m"), `line ${line} by ${by}`))
+
+  await scenario("take it back: a look changes nothing, only the yes takes this quest out, and its repair goes live again", async c => {
+    const L = undoPage(c, { zulu: writes("zulu.txt", "zulu\n"), yankee: writes("yankee.txt", "yankee\n") })
+    const q = await L.deliver("zulu")
+    await L.deliver("yankee")
+    const before = c.mainCommit(L.p), count = c.store.get("leader", q.hero!)!.delivered
+    const asks = await L.ask(q.id)
+    need(asks.undo!.found?.can === "yes" && c.mainCommit(L.p) === before, `A look must change nothing: ${JSON.stringify(asks.undo)}`)
+    c.act(asks, "back", "no")
+    need(!L.quest(q.id).undo, "No must remove the question.")
+    await L.rest()
+    need(c.mainCommit(L.p) === before, "No must change nothing.")
+    c.act(await L.ask(q.id), "back", "yes")
+    const gone = await c.waitFor(q.id, x => x.state === "stopped" && x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    gitCmd(["--git-dir", L.p.url, "merge-base", "--is-ancestor", before, "main"])
+    need(c.mainCommit(L.p) === gone.undo!.back && c.mainCommit(L.p) !== before, "It must be taken out with a new commit on top.")
+    need(!L.has("zulu.txt") && c.mainFile(L.p, "yankee.txt") === "yankee\n", "Only this quest may be taken out.")
+    need(!!gone.base && !!gone.commit && gone.events?.at(-1)?.why === "Taken back.", "The quest must stay readable and say why it stopped.")
+    await c.waitUntil("the chat says it", () => L.said(`Quest ${q.n} is taken back. The version before runs again.`))
+    need(L.said("Data that was changed stays as it is."), "The chat must say that data stays.")
+    let no = ""
+    try { c.act(gone, "again") } catch (e) { no = e instanceof Error ? e.message : String(e) }
+    need(no === "Say what has to be repaired." && L.quest(q.id).state === "stopped", `The usual way must not put it back: ${no}`)
+    c.act(gone, "back", "repair\nMake zulu better")
+    await c.waitFor(q.id, x => x.state === "delivered" && !x.undo && !!x.cleaned)
+    need(c.mainFile(L.p, "zulu.txt") === "zulu\n" && c.mainFile(L.p, "mended.txt") === "mended\n", "The repaired quest must go live with its whole work.")
+    need(L.quest(q.id).words?.includes("Make zulu better"), "The words of the owner must stay with the quest.")
+    need(c.store.get("leader", q.hero!)!.delivered === count, `The Leader's quest was counted twice: ${c.store.get("leader", q.hero!)!.delivered} instead of ${count}`)
+  })
+
+  await scenario("take it back: newer work on the same lines is named and nothing happens, in another place of the file it works", async c => {
+    const text = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n") + "\n"
+    const L = undoPage(c, { oscar: changes("one.txt", 2, "oscar"), papa: changes("one.txt", 2, "papa"), romeo: changes("two.txt", 2, "romeo"), victor: changes("two.txt", 25, "victor") }, { "one.txt": text, "two.txt": text })
+    const a = await L.deliver("oscar"), b = await L.deliver("papa"), d = await L.deliver("romeo"), e = await L.deliver("victor")
+    const before = c.mainCommit(L.p)
+    const same = await L.ask(a.id)
+    need(same.undo!.found?.can === "clash" && same.undo!.found.newer.some(x => x.n === b.n), `Newer work on the same lines must be named: ${JSON.stringify(same.undo)}`)
+    c.act(same, "back", "yes")
+    await L.rest()
+    need(L.quest(a.id).state === "delivered" && L.quest(a.id).undo?.state === "asks" && c.mainCommit(L.p) === before, "With a clash, yes must do nothing.")
+    const apart = await L.ask(d.id)
+    need(apart.undo!.found?.can === "yes" && apart.undo!.found.newer.some(x => x.n === e.n), `Newer work in the same file must be named: ${JSON.stringify(apart.undo)}`)
+    c.act(apart, "back", "yes")
+    await c.waitFor(d.id, x => x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    const two = c.mainFile(L.p, "two.txt")
+    need(two.includes("line 2\n") && two.includes("line 25 by victor") && c.mainFile(L.p, "one.txt").includes("line 2 by papa"), `Only that quest may be taken out:\n${two}`)
+  })
+
+  await scenario("take it back: changed stored data is named, and nothing happens until the yes", async c => {
+    const L = undoPage(c, { sierra: writes("migrations/001_add_color.sql", "ALTER TABLE notes ADD COLUMN color TEXT;\n") })
+    const q = await L.deliver("sierra")
+    const before = c.mainCommit(L.p)
+    const asks = await L.ask(q.id)
+    need(asks.undo!.found?.data === "yes" && asks.undo!.found.can === "yes", `Changed data must be named: ${JSON.stringify(asks.undo)}`)
+    await L.rest()
+    need(c.mainCommit(L.p) === before && L.quest(q.id).undo?.state === "asks", "Nothing may happen by itself.")
+    c.act(asks, "back", "yes")
+    await c.waitFor(q.id, x => x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    need(!L.has("migrations/001_add_color.sql"), "The quest must be out.")
+    await c.waitUntil("the chat says it", () => L.said("Data that was changed stays as it is."))
+  })
+
+  await scenario("take it back: Ichor stops right after the push and it ends as taken, with one such commit", async c => {
+    const { lookUndo } = await import("../src/undo.ts"), { takeBack } = await import("../src/takeback.ts")
+    const L = undoPage(c, { tango: writes("tango.txt", "tango\n") })
+    const q = await L.deliver("tango")
+    const look = await lookUndo(L.p, { n: q.n, title: q.title, base: q.base, tip: q.tip, commit: q.commit }, [])
+    need("found" in look, `The look found nothing: ${JSON.stringify(look)}`)
+    const pushed = await takeBack(L.p, { from: look.from, commit: look.tip ?? "", n: q.n, title: q.title })
+    need("back" in pushed, `It was not pushed: ${JSON.stringify(pushed)}`)
+    // What Ichor had stored when it stopped: the yes, and not yet that the push went through.
+    c.store.save("quest", { ...L.quest(q.id), undo: { state: "taking", at: Date.now(), found: look.found } })
+    const gone = await c.waitFor(q.id, x => x.state === "stopped" && x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    need(gone.undo!.back === pushed.back && c.mainCommit(L.p) === pushed.back, "It must end with the commit that was pushed before.")
+    const log = gitCmd(["--git-dir", L.p.url, "log", "--format=%s", "main"])
+    need(log.split("\n").filter(l => l.startsWith(`Take back quest ${q.n}`)).length === 1, `There must be exactly one such commit:\n${log}`)
   })
 
   await scenario("restart in the middle of going finishes delivery cleanly", async c => {
@@ -3668,7 +3909,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
 
   await scenario("history records room wait, unreadable builder answer and task merge conflict", async c => {
     const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
-    let t1Try = 0, t2Try = 0
+    let t1FirstThread = "", t2Try = 0
     let questId = ""
 
     // Make all servers full so the quest waits for room first.
@@ -3691,8 +3932,8 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
       }),
       builder: async t => {
         if (t.title.includes("Task one")) {
-          t1Try++
-          if (t1Try === 1) return "Sorry, I forgot to include any JSON block."
+          if (!t1FirstThread) t1FirstThread = t.thread
+          if (t.thread === t1FirstThread) return "Sorry, I forgot to include any JSON block."
           t.write("shared.txt", "one\n")
           t.ship("Task one change")
           return json({ done: true, summary: "Wrote one", checks: [{ what: "cat shared.txt", passed: true, saw: "one" }] })
@@ -3700,7 +3941,7 @@ throw new Error("Restarted engine did not deliver going quest: " + JSON.stringif
         t2Try++
         if (t2Try === 1) {
           // Hold Task 2 until Task 1 is merged & done on the quest branch so Task 2 deterministically conflicts on mergeAndFinish.
-          for (const end = Date.now() + 20_000; Date.now() < end; await Bun.sleep(30)) {
+          for (const end = Date.now() + 90_000; Date.now() < end; await Bun.sleep(30)) {
             if (questId && c.tasks(questId).find(x => x.n === 1)?.state === "done") break
           }
           t.write("shared.txt", "two-conflict\n")
@@ -9699,7 +9940,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
 
       // A quest that names the stuck quest waits until Start anyway or Try again.
       const q2 = c.post(p, { title: `Second waiting (${mode})`, goal: `Build on quest ${q1.n}: Second waiting (${mode}) updates src/q12-only-1.ts` })
-      const waiting = await c.waitFor(q2.id, x => x.state === "planning" && !!x.behind?.includes(q1.n) && !!x.behindStuck?.includes(q1.n))
+      const waiting = await c.waitFor(q2.id, x => x.state === "working" && !!x.behind?.includes(q1.n) && !!x.behindStuck?.includes(q1.n))
       need(waiting.why === `Comes after quest ${q1.n}, which it builds on.`, `Unexpected stuck behind why: ${waiting.why}`)
       need(!q2BuilderStarted, `${mode}: Q2 must not start while named Q1 is stuck.`)
 
@@ -11800,8 +12041,12 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     syncServerLoads()
     const writing = new Map<string, Turn>()
     const part = (n: number) => ({ n, title: `Part ${n}`, brief: `Write p${n}.txt`, role: "builder", done_means: "ok", proof: [{ run: `test -f p${n}.txt`, before: true }], files: [`p${n}.txt`], after: [] })
+    const secondThreads = new Set<string>()
     c.agent(byRole({
-      leader: t => json({ summary: "Many parts.", hard: 2, tasks: Array.from({ length: 15 }, (_, i) => part(i + 1 + (t.message.includes("Second fifteen") ? 15 : 0))), tests: ["ok"], ask: false }),
+      leader: t => {
+        if (t.message.includes("Second fifteen")) secondThreads.add(t.thread)
+        return json({ summary: "Many parts.", hard: 2, tasks: Array.from({ length: 15 }, (_, i) => part(i + 1 + (secondThreads.has(t.thread) ? 15 : 0))), tests: ["ok"], ask: false })
+      },
       builder: t => {
         need(/install packages, compile/.test(t.message), "A writing agent is told not to compile.")
         writing.set(/Part (\d+)/.exec(t.title)![1]!, t)
@@ -11846,6 +12091,8 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       "scripts/starts.sh": "if [ -f broken-start ]; then echo 'error: it does not start'; exit 1; fi; echo 'It starts.'\n",
       "Makefile": `check:\n\t@echo run >> ${log}; test ! -f bad.txt || { echo 'error: bad.txt breaks the whole check'; exit 1; }\n`,
     })
+    // No rented machine here, so an own server does it at once.
+    quests.afterTiming.waitMs = 0
     const whole = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0
     let judged = 0, judgePrompt = "", wholeAtJudge = -1, repairGoal = ""
     c.agent(byRole({
@@ -11991,6 +12238,198 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     homes = readFileSync(`${root}/homes.log`, "utf8")
     const all_ = homes.trim().split("\n")
     need(new Set(all_).size === all_.length && all_.every(h => h !== root && !existsSync(h)), `Each run has a home of its own, which is gone afterwards:\n${homes}`)
+  })
+
+  await scenario("a finished quest that clashes is joined at once, or tried first while it waits, and each is joined once", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n", "free.txt": "0\n" })
+    const joins: Turn[] = [], models: string[] = []
+    const who = (t: Turn) => /Turn quest (\w+)/.exec(t.title)?.[1] ?? /Turn quest (\w+)/.exec(t.message)![1]!
+    const hold = new Set<string>(["two"]), looks: string[] = []
+    const waiting = new Map<string, Turn>()
+    const verdict = json({ passed: true, evidence: ["ok"], problems: [] })
+    const shots = join(root, "ichor", "shots"), pic = (name: string) => { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, name), TINY_PNG); return join(shots, name) }
+    const seen = json({ passed: true, evidence: ["ok"], problems: [], customers: "Customers see three.", pair: { before: pic("three-before.png"), after: pic("three-after.png") } })
+    const write = (t: Turn, w: string) => { t.write(w === "free" ? "free.txt" : "shared.txt", `${w}\n`); t.ship(`Write ${w}`); return json({ done: true, summary: `Wrote ${w}` }) }
+    c.agent(byRole({
+      leader: t => { const w = who(t); return json({ summary: w, hard: 1, tasks: [{ n: 1, title: `Turn quest ${w}`, brief: "x", role: "builder", done_means: "ok", files: [w === "free" ? "free.txt" : "shared.txt"], after: [] }], tests: ["ok"], ask: false }) },
+      builder: t => { const w = who(t); if (hold.has(w)) { waiting.set(w, t); return { status: "running", text: "" } } return write(t, w) },
+      repair: t => { joins.push(t); models.push(t.model); return { status: "running", text: "" } },
+      judge: t => { looks.push(`${who(t)}${/You passed this quest already/.test(t.message) ? " short" : /joined afterwards/.test(t.message) ? " early" : ""}`); return looks.at(-1) === "three early" ? seen : verdict },
+    }))
+    const join_ = (t: Turn, text: string) => {
+      t.git("fetch", "-q", "origin")
+      try { t.git("merge", "-q", "--no-edit", "origin/main") } catch {}
+      t.write("shared.txt", text)
+      t.ship("Join")
+      finishFakeThread(t.thread, json({ done: true, summary: "Joined" }))
+    }
+    // Two begins, and one lands in the same place before it is finished.
+    const two = c.post(p, { title: "Turn quest two", goal: "Turn quest two" })
+    await c.waitUntil("two is being written", () => waiting.has("two") && c.tasks(two.id)[0]?.run)
+    hold.add("three")
+    const three = c.post(p, { title: "Turn quest three", goal: "Turn quest three" })
+    await c.waitUntil("three is being written", () => waiting.has("three") && c.tasks(three.id)[0]?.run)
+    const one = c.post(p, { title: "Turn quest one", goal: "Turn quest one" })
+    await c.waitFor(one.id, x => x.state === "delivered")
+    finishFakeThread(waiting.get("two")!.thread, write(waiting.get("two")!, "two"))
+    await c.waitUntil("two has the turn and is being joined", () => (c.store.get("quest", two.id) as Kept).turn && joins.length === 1)
+    // Three is finished too. It is tried on its own version, and then joined without waiting for two, which still has to be tried.
+    finishFakeThread(waiting.get("three")!.thread, write(waiting.get("three")!, "three"))
+    const free = c.post(p, { title: "Turn quest free", goal: "Turn quest free" })
+    await c.waitFor(free.id, x => x.state === "delivered")
+    await c.waitUntil("three is being joined too", () => joins.length === 2)
+    join_(joins[0]!, "one\ntwo\n")
+    await c.waitFor(two.id, x => x.state === "delivered")
+    join_(joins[1]!, "one\ntwo\nthree\n")
+    const live3 = await c.waitFor(three.id, x => x.state === "delivered" && !!x.cleaned)
+    need(live3.customers === "Customers see three." && (live3.shots ?? []).filter(s => s.pair).length === 2, `The short look after the join keeps what customers notice and the two pictures: ${live3.customers}, ${JSON.stringify(live3.shots)}`)
+    need(Number(joins.length) === 2 && models.every(m => m === defaultModels.judge), `Each is joined once, by the strongest model: ${joins.length}, ${models.join()}`)
+    need(looks.filter(l => l.startsWith("two")).join() === "two" && looks.filter(l => l === "three early").length === 1 && looks.filter(l => l === "three short").length === 1,
+      `With a free turn it is joined at once and looked at once. The one that waits is tried meanwhile, and then only the join: ${looks.join(", ")}`)
+    need(c.mainFile(p, "shared.txt") === "one\ntwo\nthree\n" && c.mainFile(p, "free.txt") === "free\n", "Nothing of anybody is lost.")
+  })
+
+  await scenario("the hour: a quest whose parts are all written goes on, and one that was sent back all the same comes back", async c => {
+    const p = c.project({ push: "alone" })
+    let repair: Turn | undefined, leaders_ = 0, judged = 0
+    c.agent(byRole({
+      leader: t => { leaders_++; return leaders_ > 1 ? { status: "running", text: "" } : json({ summary: "One.", hard: 1, tasks: [{ n: 1, title: "Write it", brief: "Write a.txt", role: "builder", done_means: "ok", proof: [{ run: "test -f a.txt", before: true }], files: ["a.txt"], after: [] }], tests: ["ok"], ask: false }) },
+      builder: t => { t.write("a.txt", "v1\n"); t.ship("Write a.txt"); return json({ done: true, summary: "Wrote it" }) },
+      repair: t => {
+        if (t.message.startsWith("Stop now")) return "Stopped."
+        if (!repair) { repair = t; return { status: "running", text: "" } }
+        t.write("a.txt", "v2\n"); t.ship("Repair a.txt"); return json({ done: true, summary: "Repaired" })
+      },
+      judge: () => ++judged === 1 ? json({ passed: false, evidence: ["v1"], problems: ["a.txt must say v2"] }) : json({ passed: true, evidence: ["ok"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "All written", goal: "a.txt says v2" })
+    await c.waitUntil("it is being repaired", () => repair && c.tasks(q.id).some(t => t.role === "repair" && t.run))
+    clockMod.HOUR.cut = 1; clockMod.HOUR.all = 60_000
+    await Bun.sleep(1_500)
+    clockMod.HOUR.cut = origHour.cut; clockMod.HOUR.all = origHour.all
+    need(c.store.get("quest", q.id)!.state === "working" && !c.store.get("quest", q.id)!.clock?.again, "It goes on, because every part is written.")
+    // As the first version of the hour left them.
+    const now = c.store.get("quest", q.id) as Kept
+    for (const t of c.tasks(q.id)) if (t.state !== "done") c.store.save("task", { ...t, state: "stuck", why: "Not done in time.", run: t.run && { ...t.run, ended: Date.now() } })
+    c.store.save("quest", { ...now, state: "planning", leader: undefined, replanned: "Not done in time: 60 minutes. It was still being repaired.", clock: { from: Date.now(), again: 1 } } as Kept)
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "a.txt") === "v2\n" && leaders_ <= 2 && judged === 2 && done.round === 2, `It goes on where it was (${leaders_} plans, ${judged} looks, round ${done.round}).`)
+  })
+
+  await scenario("the train: finished quests that wait are joined, tested, looked at and landed together", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
+    const joins: Turn[] = [], looks: string[] = [], writing = new Map<string, Turn>()
+    const who = (t: Turn) => /Train quest (\w+)/.exec(t.title)?.[1] ?? /Train quest (\w+)/.exec(t.message)![1]!
+    c.agent(byRole({
+      leader: t => { const w = who(t); return json({ summary: w, hard: 1, tasks: [{ n: 1, title: `Train quest ${w}`, brief: "x", role: "builder", done_means: "ok", proof: [{ run: `grep -q ${w} shared.txt || { echo 'error: ${w} is gone from shared.txt'; exit 1; }`, before: true }], files: ["shared.txt"], after: [] }], tests: ["ok"], ask: false }) },
+      builder: t => { writing.set(who(t), t); return { status: "running", text: "" } },
+      repair: t => { joins.push(t); return { status: "running", text: "" } },
+      judge: t => { looks.push(`${who(t)}${/This version also carries/.test(t.message) ? " train" : /joined afterwards/.test(t.message) ? " early" : /You passed this quest already/.test(t.message) ? " short" : ""}`); return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const quests_: Record<string, Quest> = {}
+    for (const w of ["one", "two", "three", "four", "five", "six"]) quests_[w] = c.post(p, { title: `Train quest ${w}`, goal: `Train quest ${w}` })
+    await c.waitUntil("all are being written", () => writing.size === 6 && Object.values(quests_).every(q => c.tasks(q.id)[0]?.run))
+    const end = (w: string) => { const t = writing.get(w)!; t.write("shared.txt", `${w}\n`); t.ship(`Write ${w}`); finishFakeThread(t.thread, json({ done: true, summary: `Wrote ${w}` })) }
+    /** Does what the one who joins is told: main and every quest that it names, and then the whole text. */
+    const join_ = (t: Turn, text: string) => {
+      t.git("fetch", "-q", "origin")
+      for (const ref of ["origin/main", ...[...t.message.matchAll(/\(origin\/(ichor\/q\d+)\)/g)].map(m => `origin/${m[1]}`)]) {
+        try { t.git("merge", "-q", "--no-edit", ref) } catch { t.write("shared.txt", text); t.git("add", "-A"); t.git("commit", "-q", "--no-edit") }
+      }
+      t.write("shared.txt", text)
+      t.git("add", "-A")
+      try { t.git("commit", "-q", "-m", "Join") } catch {}
+      t.git("push", "-q", "origin", `HEAD:${t.branch}`)
+      finishFakeThread(t.thread, json({ done: true, summary: "Joined" }))
+    }
+    end("one")
+    await c.waitFor(quests_.one!.id, x => x.state === "delivered")
+    end("two")
+    await c.waitUntil("two is being joined", () => joins.length === 1)
+    // Two still has to be tried, so three does not wait for it: the Angel passes it on its own version, and then it is joined.
+    end("three")
+    await c.waitUntil("three is being joined", () => joins.length === 2)
+    // The others are finished meanwhile, are tried on their own, and wait for three.
+    for (const w of ["four", "five", "six"]) end(w)
+    await c.waitUntil("three wait, each passed", () => ["four", "five", "six"].every(w => { const q = c.store.get("quest", quests_[w]!.id) as Kept; return q.clash && q.passed }))
+    join_(joins[1]!, "one\nthree\n")
+    await c.waitUntil("the train is being joined", () => joins.length === 3)
+    const lead = c.store.get("quest", quests_.four!.id) as Kept
+    need(lead.turn?.with?.join() === `${quests_.five!.n},${quests_.six!.n}`, `The oldest leads, the others ride: ${JSON.stringify(lead.turn)}`)
+    need(/goes live together with quest/.test(c.store.get("quest", quests_.six!.id)!.why ?? ""), "Who rides says with whom.")
+    join_(joins[2]!, "one\nthree\nfour\nfive\nsix\n")
+    const done = await Promise.all(["four", "five", "six"].map(w => c.waitFor(quests_[w]!.id, x => x.state === "delivered" && !!x.cleaned)))
+    need(new Set(done.map(q => q.commit)).size === 1 && done[0]!.commit === c.mainCommit(p), `They go live in the same moment, as one version: ${done.map(q => q.commit).join()}`)
+    need(joins.length === 3 && looks.filter(l => /four|five|six/.test(l)).sort().join() === "five early,four early,four train,six early", `One join and one look for all: ${joins.length} joins, ${looks.join(", ")}`)
+    need(c.mainFile(p, "shared.txt") === "one\nthree\nfour\nfive\nsix\n", "Nothing of anybody is lost.")
+    need(done.every(q => q.proofs?.filter(x => x.what.run).every(x => x.state === "ok") && !(q as Kept).ride && !(q as Kept).turn), "Each has its own proof.")
+    join_(joins[0]!, "one\nthree\nfour\nfive\nsix\ntwo\n")
+    await c.waitFor(quests_.two!.id, x => x.state === "delivered")
+    // Taking the lead back would take the others out with it, so neither it nor a rider is taken out alone.
+    const live = c.mainCommit(p), ask = (w: string) => { c.act(quests_[w]!, "back"); return c.waitFor(quests_[w]!.id, x => x.undo?.state === "asks") }
+    for (const w of ["four", "five"]) {
+      const asks = await ask(w)
+      need(asks.undo!.found?.can === "unknown", `Quest ${w} of a train may not be taken out alone: ${JSON.stringify(asks.undo)}`)
+      c.act(asks, "back", "yes")
+      need(c.store.get("quest", asks.id)!.undo?.state === "asks", `A yes to quest ${w} of a train must do nothing.`)
+    }
+    const newer = (await ask("one")).undo!.found!.newer.map(x => x.n)
+    need(["four", "five", "six"].every(w => newer.includes(quests_[w]!.n)), `Those that rode are newer work too: ${newer.join()}`)
+    need(c.mainCommit(p) === live, "A look must change nothing.")
+  })
+
+  await scenario("the train: the guilty one leaves, the others go without it, and it goes alone afterwards", async c => {
+    const p = c.project({ push: "alone" }, { "shared.txt": "base\n" })
+    const joins: Turn[] = [], looks: string[] = [], writing = new Map<string, Turn>()
+    const who = (t: Turn) => /Train quest (\w+)/.exec(t.title)?.[1] ?? /Train quest (\w+)/.exec(t.message)![1]!
+    c.agent(byRole({
+      leader: t => { const w = who(t); return json({ summary: w, hard: 1, tasks: [{ n: 1, title: `Train quest ${w}`, brief: "x", role: "builder", done_means: "ok", proof: [{ run: `grep -q ${w} shared.txt || { echo 'error: ${w} is gone from shared.txt'; exit 1; }`, before: true }], files: ["shared.txt"], after: [] }], tests: ["ok"], ask: false }) },
+      builder: t => { writing.set(who(t), t); return { status: "running", text: "" } },
+      repair: t => { joins.push(t); return { status: "running", text: "" } },
+      judge: t => { looks.push(`${who(t)}${/This version also carries/.test(t.message) ? " train" : /joined afterwards/.test(t.message) ? " early" : /You passed this quest already/.test(t.message) ? " short" : ""}`); return json({ passed: true, evidence: ["ok"], problems: [] }) },
+    }))
+    const quests_: Record<string, Quest> = {}
+    for (const w of ["one", "two", "three", "four", "five", "six"]) quests_[w] = c.post(p, { title: `Train quest ${w}`, goal: `Train quest ${w}` })
+    await c.waitUntil("all are being written", () => writing.size === 6 && Object.values(quests_).every(q => c.tasks(q.id)[0]?.run))
+    const end = (w: string) => { const t = writing.get(w)!; t.write("shared.txt", `${w}\n`); t.ship(`Write ${w}`); finishFakeThread(t.thread, json({ done: true, summary: `Wrote ${w}` })) }
+    /** Does what the one who joins is told: main and every quest that it names, and then the whole text. */
+    const join_ = (t: Turn, text: string) => {
+      t.git("fetch", "-q", "origin")
+      for (const ref of ["origin/main", ...[...t.message.matchAll(/\(origin\/(ichor\/q\d+)\)/g)].map(m => `origin/${m[1]}`)]) {
+        try { t.git("merge", "-q", "--no-edit", ref) } catch { t.write("shared.txt", text); t.git("add", "-A"); t.git("commit", "-q", "--no-edit") }
+      }
+      t.write("shared.txt", text)
+      t.git("add", "-A")
+      try { t.git("commit", "-q", "-m", "Join") } catch {}
+      t.git("push", "-q", "origin", `HEAD:${t.branch}`)
+      finishFakeThread(t.thread, json({ done: true, summary: "Joined" }))
+    }
+    end("one")
+    await c.waitFor(quests_.one!.id, x => x.state === "delivered")
+    end("two")
+    await c.waitUntil("two is being joined", () => joins.length === 1)
+    // Two still has to be tried, so three does not wait for it: the Angel passes it on its own version, and then it is joined.
+    end("three")
+    await c.waitUntil("three is being joined", () => joins.length === 2)
+    // The others are finished meanwhile, are tried on their own, and wait for three.
+    for (const w of ["four", "five", "six"]) end(w)
+    await c.waitUntil("three wait, each passed", () => ["four", "five", "six"].every(w => { const q = c.store.get("quest", quests_[w]!.id) as Kept; return q.clash && q.passed }))
+    join_(joins[1]!, "one\nthree\n")
+    await c.waitUntil("the train is being joined", () => joins.length === 3)
+    const before = gitCmd(["--git-dir", p.url, "rev-parse", `ichor/q${quests_.four!.n}`]).trim()
+    // The join loses what quest five did. Its own test says so.
+    join_(joins[2]!, "one\nthree\nfour\nsix\n")
+    await c.waitUntil("the train leaves again without five", () => joins.length === 4)
+    const lead = c.store.get("quest", quests_.four!.id) as Kept, five = c.store.get("quest", quests_.five!.id) as Kept
+    need(lead.turn?.with?.join() === String(quests_.six!.n) && five.noRide && five.ride === undefined, `Five must be out: ${JSON.stringify(lead.turn)} ${five.ride} ${five.noRide}`)
+    need(gitCmd(["--git-dir", p.url, "rev-parse", `ichor/q${quests_.four!.n}`]).trim() === before, "Nothing of the one that left may stay on the branch of the lead.")
+    join_(joins[3]!, "one\nthree\nfour\nsix\n")
+    await Promise.all(["four", "six"].map(w => c.waitFor(quests_[w]!.id, x => x.state === "delivered")))
+    need(!c.mainFile(p, "shared.txt").includes("five"), "Five is not live yet.")
+    await c.waitUntil("then five is joined alone", () => joins.length === 5)
+    join_(joins[4]!, "one\nthree\nfour\nsix\nfive\n")
+    await c.waitFor(quests_.five!.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "shared.txt") === "one\nthree\nfour\nsix\nfive\n", "In the end all are live.")
   })
 
   await scenario("an agent far over its time is replaced once, and the next one goes on with its work", async c => {
@@ -13216,9 +13655,13 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     {
       const p = c.project({ push: "alone" }, { "base.txt": "v0\n" })
       let bLeaderCount = 0
+      const replanThreads = new Set<string>()
       c.agent(byRole({
         leader: t => {
-          if (t.message.includes("Plan ONLY what is left")) return "unusable replan"
+          if (replanThreads.has(t.thread) || t.message.includes("Plan ONLY what is left")) {
+            replanThreads.add(t.thread)
+            return "unusable replan"
+          }
           if (t.title.includes("Stuck upload A")) {
             return json({
               summary: "Add upload then fail.",
@@ -14855,6 +15298,87 @@ process.exit(0)
     need(done.state === "delivered" && c.mainFile(p, "after51.txt") === "ok\n", "Quest must deliver.")
   })
 
+  await scenario("god looks slow: g the clock leaves an agent alone that the god lets go on", async c => {
+    stuckMod.slowHelp.on = true
+    slowMod.slowTiming.lookMs = 20
+    const MIN = 60_000
+    slowMod.slowTiming.fixedMs.build = 1 * MIN
+    clockMod.HOUR.write = 4 * MIN
+    const p = c.project({ name: "ClockGoOn", push: "alone" })
+
+    let builderStarts = 0
+    let firstThread = "", firstWorktree = "", firstBranch = ""
+    let stopped = false
+    let godWakes = 0
+
+    c.agent(byRole({
+      leader: json({
+        summary: "Write goon.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Slow build that goes on", brief: "Write goon.txt", role: "builder", done_means: "goon.txt exists", files: ["goon.txt"], after: [] }],
+        tests: ["goon.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        if (/Stop now/i.test(t.message)) {
+          if (t.thread === firstThread) stopped = true
+          return { text: "Stopped." }
+        }
+        builderStarts++
+        if (!firstThread) {
+          firstThread = t.thread
+          firstWorktree = t.worktree
+          firstBranch = t.branch
+        }
+        t.write("goon.txt", "still-going\n")
+        return { text: "", status: "running" }
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Delivered after god let it go on.", evidence: ["goon.txt ok"], problems: [] }),
+      god: () => {
+        godWakes++
+        return json({
+          reply: "It still writes, so it is right to wait.",
+          fix: { do: "wait" },
+        })
+      },
+    }))
+
+    const q = c.post(p, { title: "Clock leaves waited builder alone", goal: "goon.txt says still-going" })
+    const t1 = await c.waitUntil("builder running", () => {
+      const t = c.tasks(q.id)[0]
+      return t && t.state === "running" && t.run && !t.run.ended ? t : undefined
+    })
+    c.store.save("task", { ...t1, run: { ...t1.run!, started: Date.now() - 5 * MIN } })
+
+    const waitMsg = await c.waitUntil("god wait message", () =>
+      c.store.all("message").find(m => m.id.startsWith(`fix-${q.id}-`)),
+    )
+    need(waitMsg.text === "It still writes, so it is right to wait.", `Unexpected wait line: ${waitMsg.text}`)
+    need(godWakes === 1, `Expected 1 god wake, got ${godWakes}`)
+    need(c.store.get("quest", q.id)?.goOn?.includes(`build:${firstThread}`), `Quest goOn must record build:${firstThread}`)
+
+    // Keep ticking for at least one second after the God answered wait: the clock must not replace or stop the builder.
+    const until = Date.now() + 1_200
+    while (Date.now() < until) {
+      quests.tick()
+      await Bun.sleep(40)
+    }
+    const curTask = c.tasks(q.id)[0] as KeptTask | undefined
+    need(builderStarts === 1, `No second builder may start after god answered wait, got ${builderStarts}`)
+    need(!stopped, "First builder must not be told to stop after god answered wait.")
+    need(curTask?.state === "running" && !curTask.slow && curTask.run?.thread === firstThread,
+      `First builder must still be running untouched: ${JSON.stringify(curTask)}`)
+
+    gitCmd(["add", "-A"], firstWorktree)
+    gitCmd(["commit", "-q", "-m", "Finish goon work"], firstWorktree)
+    gitCmd(["push", "-q", "-u", "origin", `HEAD:${firstBranch}`], firstWorktree)
+    finishFakeThread(firstThread, json({ done: true, result: "Wrote goon.txt.", summary: "Finished goon.txt." }))
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.state === "delivered" && c.mainFile(p, "goon.txt") === "still-going\n", "Quest must deliver after first builder finishes.")
+    need(builderStarts === 1 && !stopped, `First builder must finish alone (starts=${builderStarts}, stopped=${stopped}).`)
+  })
+
   await scenario("god looks twice: a builder ends twice without json, held until god repairs from pushed work", async c => {
     stuckMod.slowHelp.on = true
     c.rawAnswers(true)
@@ -14890,13 +15414,15 @@ process.exit(0)
         })
       },
       builder: t => {
-        builderStarts++
+        if (t.turn === 1) builderStarts++
         if (builderStarts === 1) {
           return "Looked at the workspace, forgot the JSON block on try one."
         }
         if (builderStarts === 2) {
-          t.write("wip.txt", "part-one\n")
-          t.ship("Push part-one before silent end")
+          if (t.turn === 1) {
+            t.write("wip.txt", "part-one\n")
+            t.ship("Push part-one before silent end")
+          }
           return "Pushed part-one to the branch, forgot the JSON block on try two."
         }
         thirdSawPushed = existsSync(join(t.worktree, "wip.txt")) && readFileSync(join(t.worktree, "wip.txt"), "utf8") === "part-one\n"
@@ -14949,7 +15475,7 @@ process.exit(0)
     need(done.state === "delivered", "Quest must deliver after God repairs held builder.")
     need(godWakes === 1, `Expected God woken exactly once, got ${godWakes}`)
     need(leaderStarts === 1, `No replan should have happened, got leaderStarts=${leaderStarts}`)
-    need(builderStarts === 3, `Expected 3 builder starts total, got ${builderStarts}`)
+    need(Number(builderStarts) === 3, `Expected 3 builder starts total, got ${builderStarts}`)
     need(wakePrompt.includes("read 00-start.md first") && !wakePrompt.includes("It ended without a result."),
       `Wake prompt must point to files and keep reasons out of prompt:\n${wakePrompt}`)
     need(startMd.includes("- now.md") && nowMd.includes("Cause: answer") && nowMd.includes("It ended without a result."),
@@ -14977,7 +15503,7 @@ process.exit(0)
 
     c.agent(byRole({
       leader: t => {
-        leaderStarts++
+        if (t.turn === 1) leaderStarts++
         if (leaderStarts === 1) return "Read the repository on try one, forgot JSON."
         if (leaderStarts === 2) return "Still drafting the plan on try two, forgot JSON again."
         thirdLeaderSawText = t.message.includes("The God says:") && t.message.includes("End your plan with one valid JSON block.")
@@ -15034,7 +15560,7 @@ process.exit(0)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.state === "delivered", "Quest must deliver after God repairs held Leader.")
     need(godWakes === 1, `Expected 1 God wake, got ${godWakes}`)
-    need(leaderStarts === 3, `Expected 3 Leader starts total, got ${leaderStarts}`)
+    need(Number(leaderStarts) === 3, `Expected 3 Leader starts total, got ${leaderStarts}`)
     need(thirdLeaderSawText, "Third Leader must receive the God's text under 'The God says:'.")
     need(nowMd.includes("Cause: answer") && nowMd.includes("The Leader made no plan"), `now.md must name causes and reasons:\n${nowMd}`)
     need(saidMd.includes("Still drafting the plan on try two, forgot JSON again."), `said/leader.md must hold last words:\n${saidMd}`)
@@ -15159,7 +15685,7 @@ process.exit(0)
       }),
       builder: async t => {
         if (t.title.includes("[T1]")) {
-          t1Starts++
+          if (t.turn === 1) t1Starts++
           if (t1Starts <= 2) return `Task 1 ended without JSON on try ${t1Starts}.`
           t.write("a.txt", "from-a\n")
           t.ship("Ship a.txt")
@@ -15241,7 +15767,7 @@ process.exit(0)
         })
       },
       builder: t => {
-        builderStarts++
+        if (t.turn === 1) builderStarts++
         if (builderStarts <= 2) return `Builder stopped without JSON on try ${builderStarts}.`
         thirdSawQA = t.message.includes(question) && t.message.includes('The owner answered: "Yes"')
         t.write("asked.txt", "skip-cache\n")
@@ -15295,7 +15821,7 @@ process.exit(0)
     quests.add(qAsked, "Yes")
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.state === "delivered", "Quest must deliver after owner answers via add().")
-    need(builderStarts === 3 && leaderStarts === 1, `Expected 3 builder starts and no replan, got b=${builderStarts} l=${leaderStarts}`)
+    need(Number(builderStarts) === 3 && Number(leaderStarts) === 1, `Expected 3 builder starts and no replan, got b=${builderStarts} l=${leaderStarts}`)
     need(thirdSawQA, "Next try after owner answer must receive both question and answer in its words.")
     need(c.mainFile(p, "asked.txt") === "skip-cache\n", "Delivered file must land on main.")
   })
@@ -15328,7 +15854,7 @@ process.exit(0)
         })
       },
       builder: t => {
-        builderStarts++
+        if (t.turn === 1) builderStarts++
         if (builderStarts <= 2) return `Silent end try ${builderStarts} without JSON.`
         thirdSawText = t.message.includes(stuckMod.OVERRIDE_LINE) && t.message.includes("Return the final JSON block.")
         t.write("resumed.txt", "after-restart\n")
@@ -15376,7 +15902,7 @@ process.exit(0)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.state === "delivered", "Quest must deliver after God answers post-restart.")
     need(godWakes === 1, `God must still have been woken only once, got ${godWakes}`)
-    need(builderStarts === 3 && thirdSawText, "Third builder must run with God's repair text after restart.")
+    need(Number(builderStarts) === 3 && thirdSawText, "Third builder must run with God's repair text after restart.")
     need(c.mainFile(p, "resumed.txt") === "after-restart\n", "Delivered file must land on main.")
   })
 
@@ -16394,6 +16920,1762 @@ process.exit(0)
     need(c.store.get("todo", tOld.id)?.state === "open" && oldWakePrompts.length === 1 && c.store.all("message").filter(m => m.todo?.id === tOld.id).length === 1,
       "Kept undated to-do must stay open and never be asked a second time.")
   })
+
+  await scenario("campaign: cut into three runs independent parts side by side and delivers all", async c => {
+    const p = c.project({ push: "alone" })
+    const pic = await mediaMod.keep(TINY_PNG, { name: "wish-spec.png", by: "owner", project: p.id, type: "image/png" })
+    const wholeWords = ["Whole wish sentence one.", "Whole wish sentence two."]
+    const wholeNotes = ["note-a", "note-b"]
+
+    let release1!: () => void
+    const gate1 = new Promise<void>(r => { release1 = r })
+    let release2!: () => void
+    const gate2 = new Promise<void>(r => { release2 = r })
+    let part1Building = false
+    let part2Building = false
+    let part2RanAlongsidePart1 = false
+    let part3LeaderStarted = false
+    let part3LeaderBeforePart1Delivered = false
+    const judgePrompts = new Map<string, string>()
+    const leaderPrompts = new Map<string, string>()
+
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("Quest: Big three-part wish")) {
+          return json({
+            campaign: "Three-part ship",
+            split: [
+              { n: 1, title: "Part Alpha", goal: "Write alpha.txt. True when done: alpha.txt says alpha.", after: [] },
+              { n: 2, title: "Part Beta", goal: "Write beta.txt. True when done: beta.txt says beta.", after: [] },
+              { n: 3, title: "Part Gamma", goal: "Write gamma.txt using alpha.txt. True when done: gamma.txt says gamma.", after: [1, 99, 3] },
+            ],
+            field: "Campaigns",
+            tavern: ["Split the big wish into Alpha, Beta, and Gamma."],
+            helped: [],
+          })
+        }
+        if (t.message.includes("Quest: Part Alpha")) {
+          leaderPrompts.set("alpha", t.message)
+          return json({
+            summary: "Write alpha.txt.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Write alpha", brief: "Write alpha to alpha.txt", role: "builder", done_means: "alpha.txt exists", files: ["alpha.txt"], after: [] }],
+            tests: ["alpha.txt exists"],
+            ask: false,
+          })
+        }
+        if (t.message.includes("Quest: Part Beta")) {
+          leaderPrompts.set("beta", t.message)
+          return json({
+            summary: "Write beta.txt.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Write beta", brief: "Write beta to beta.txt", role: "builder", done_means: "beta.txt exists", files: ["beta.txt"], after: [] }],
+            tests: ["beta.txt exists"],
+            ask: false,
+          })
+        }
+        if (t.message.includes("Quest: Part Gamma")) {
+          leaderPrompts.set("gamma", t.message)
+          part3LeaderStarted = true
+          const alphaQ = c.store.all("quest").find(x => x.project === p.id && x.title === "Part Alpha")
+          if (alphaQ && alphaQ.state !== "delivered") part3LeaderBeforePart1Delivered = true
+          return json({
+            summary: "Write gamma.txt.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Write gamma", brief: "Write gamma to gamma.txt", role: "builder", done_means: "gamma.txt exists", files: ["gamma.txt"], after: [] }],
+            tests: ["gamma.txt exists"],
+            ask: false,
+          })
+        }
+        throw new Error(`Unexpected leader prompt:\n${t.message}`)
+      },
+      builder: async t => {
+        if (t.title.includes("Write alpha")) {
+          part1Building = true
+          await gate1
+          t.write("alpha.txt", "alpha\n")
+          t.ship("Write alpha.txt")
+          return json({ done: true, summary: "Wrote alpha.txt." })
+        }
+        if (t.title.includes("Write beta")) {
+          part2Building = true
+          if (part1Building) part2RanAlongsidePart1 = true
+          await gate2
+          t.write("beta.txt", "beta\n")
+          t.ship("Write beta.txt")
+          return json({ done: true, summary: "Wrote beta.txt." })
+        }
+        t.write("gamma.txt", "gamma\n")
+        t.ship("Write gamma.txt")
+        return json({ done: true, summary: "Wrote gamma.txt." })
+      },
+      check: passCheck,
+      judge: t => {
+        if (t.message.includes("Quest: Part Alpha")) judgePrompts.set("alpha", t.message)
+        else if (t.message.includes("Quest: Part Beta")) judgePrompts.set("beta", t.message)
+        else if (t.message.includes("Quest: Part Gamma")) judgePrompts.set("gamma", t.message)
+        return json({
+          passed: true,
+          built: "Built part.",
+          evidence: ["ok"],
+          asked: [{ of: 1, what: "part goal", there: true, saw: "verified" }],
+          findings: [],
+        })
+      },
+    }))
+
+    const orig = c.post(p, {
+      title: "Big three-part wish",
+      goal: "Build Alpha, Beta, and Gamma together.",
+      words: wholeWords,
+      media: [pic.id],
+      by: "owner",
+      notes: wholeNotes,
+    })
+
+    // Wait until the cut has happened and both independent parts are building side by side.
+    await c.waitUntil("cut creates 3 quests and independent parts run side by side", () => {
+      const qs = c.store.all("quest").filter(x => x.project === p.id)
+      return qs.length === 3 && part1Building && part2Building
+    }, 30_000)
+
+    const all3 = c.store.all("quest").filter(x => x.project === p.id).sort((a, b) => a.n - b.n)
+    need(all3.length === 3, `Expected 3 quests after cut, got ${all3.length}`)
+    const [qA, qB, qC] = all3 as [Quest, Quest, Quest]
+    need(qA.id === orig.id && qA.n === orig.n && qA.title === "Part Alpha", `Original quest must become Part Alpha: ${JSON.stringify(qA)}`)
+    need(qB.title === "Part Beta" && qC.title === "Part Gamma", `Unexpected part titles: ${all3.map(x => x.title).join(", ")}`)
+    need(qA.campaign && qB.campaign && qC.campaign, "All 3 quests must have campaign set.")
+    need(qA.campaign.id === qB.campaign.id && qB.campaign.id === qC.campaign.id, "All 3 quests must share campaign.id.")
+    need(qA.campaign.name === "Three-part ship" && qA.campaign.order === 1 && qB.campaign.order === 2 && qC.campaign.order === 3,
+      `Unexpected campaign orders: ${JSON.stringify(all3.map(x => x.campaign))}`)
+    need(!qA.after?.length && !qB.after?.length && JSON.stringify(qC.after) === JSON.stringify([qA.n]),
+      `Unexpected after fields: A=${JSON.stringify(qA.after)} B=${JSON.stringify(qB.after)} C=${JSON.stringify(qC.after)}`)
+    for (const q of all3) {
+      need(JSON.stringify(q.words) === JSON.stringify(wholeWords), `Words must stay on quest ${q.n}: ${JSON.stringify(q.words)}`)
+      need(JSON.stringify(q.notes) === JSON.stringify(wholeNotes), `Notes must stay on quest ${q.n}: ${JSON.stringify(q.notes)}`)
+      need(JSON.stringify(q.media) === JSON.stringify([pic.id]), `Media must stay on quest ${q.n}: ${JSON.stringify(q.media)}`)
+      need(q.by === "owner", `by must stay on quest ${q.n}`)
+    }
+    need(part2RanAlongsidePart1, "Independent parts Alpha and Beta must run side by side.")
+    // Gamma must be waiting before planning with no Leader started yet.
+    const gammaWaiting = await c.waitFor(qC.id, x => x.state === "planning" && !!x.behind?.includes(qA.n))
+    need(!gammaWaiting.leader && !part3LeaderStarted, "Dependent part Gamma must not start a Leader before Alpha delivers.")
+
+    // Chat message posted once, not a state line, and asks no question to the owner.
+    const cutMsgs = c.store.all("message").filter(m => m.project === p.id && m.from === "god" && m.quest === qA.id && m.id.startsWith("cut-"))
+    need(cutMsgs.length === 1, `Expected 1 cut chat message, got ${cutMsgs.length}`)
+    need(!cutMsgs[0]!.asks, "No question to the owner may be part of a cut.")
+    need(!statusMod.isStateLine(cutMsgs[0]!), `Cut chat message id must not be treated as a state line: ${cutMsgs[0]!.id}`)
+    need(cutMsgs[0]!.text.includes(`#${qA.n}`) && cutMsgs[0]!.text.includes(`#${qB.n}`) && cutMsgs[0]!.text.includes(`#${qC.n}`),
+      `Cut chat message must include all quest numbers:\n${cutMsgs[0]!.text}`)
+
+    release1()
+    release2()
+
+    await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitFor(qB.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitFor(qC.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+
+    need(part3LeaderStarted && !part3LeaderBeforePart1Delivered, "Gamma Leader must start only after Alpha is delivered.")
+    need(c.mainFile(p, "alpha.txt") === "alpha\n" && c.mainFile(p, "beta.txt") === "beta\n" && c.mainFile(p, "gamma.txt") === "gamma\n",
+      "All three parts must land their files on main.")
+
+    // Judge prompt of a part must NOT number the whole-wish words as wishes (only 1. <part goal>).
+    const jpAlpha = judgePrompts.get("alpha") ?? ""
+    const wishesBlock = jpAlpha.split("Wishes (each counts):")[1]?.split("\n\n")[0] ?? ""
+    need(wishesBlock.includes("1. Write alpha.txt."), `Alpha judge Wishes must include its own goal:\n${wishesBlock}`)
+    need(!wishesBlock.includes("2.") && !wishesBlock.includes("Whole wish sentence one."),
+      `Alpha judge Wishes must NOT number whole-wish words as wishes:\n${wishesBlock}`)
+    need(jpAlpha.includes("Whole wish sentence one.") && jpAlpha.includes("this quest does only its own goal"),
+      `Alpha judge prompt must still show whole-wish words under the whole-wish heading:\n${jpAlpha}`)
+    // Leader prompt of a part must also show part.goal and NOT show the cutting rule.
+    const lpAlpha = leaderPrompts.get("alpha") ?? ""
+    need(lpAlpha.includes("Build Alpha, Beta, and Gamma together."), `Alpha Leader prompt must show part.goal:\n${lpAlpha}`)
+    need(!lpAlpha.includes('"split":['), `Alpha Leader prompt must NOT include the cut rule:\n${lpAlpha}`)
+  })
+
+  await scenario("campaign: big plan is sent back once for a cut and unchanged second plan is accepted", async c => {
+    // Part 1: 4-task plan is sent back once in the same Leader thread (tries stays 0), then Leader cuts into 2 parts.
+    {
+      const p = c.project({ push: "alone" })
+      let firstThread = "", secondThread = "", askCutMsg = "", triesOnAskCut = -1
+      const fourTasks = [
+        { n: 1, title: "T1", brief: "Write f1", role: "builder", done_means: "ok", files: ["f1.txt"], after: [] },
+        { n: 2, title: "T2", brief: "Write f2", role: "builder", done_means: "ok", files: ["f2.txt"], after: [] },
+        { n: 3, title: "T3", brief: "Write f3", role: "builder", done_means: "ok", files: ["f3.txt"], after: [] },
+        { n: 4, title: "T4", brief: "Write f4", role: "builder", done_means: "ok", files: ["f4.txt"], after: [] },
+      ]
+      c.agent(byRole({
+        leader: t => {
+          if (t.message.includes("Quest: Four-task cut wish")) {
+            firstThread = t.thread
+            return json({ summary: "Four tasks.", hard: 2, tasks: fourTasks, tests: ["ok"], ask: false })
+          }
+          if (t.thread === firstThread && t.turn === 2) {
+            secondThread = t.thread
+            askCutMsg = t.message
+            const q = c.store.all("quest").find(x => x.project === p.id)!
+            triesOnAskCut = q.tries ?? 0
+            return json({
+              campaign: "Two halves",
+              split: [
+                { n: 1, title: "Half One", goal: "Write h1.txt.", after: [] },
+                { n: 2, title: "Half Two", goal: "Write h2.txt.", after: [] },
+              ],
+              tavern: [],
+              helped: [],
+            })
+          }
+          const isOne = t.message.includes("Quest: Half One")
+          return json({
+            summary: isOne ? "Half one." : "Half two.",
+            hard: 1,
+            tasks: [{ n: 1, title: isOne ? "Do H1" : "Do H2", brief: "Write file", role: "builder", done_means: "ok", files: [isOne ? "h1.txt" : "h2.txt"], after: [] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        },
+        builder: t => {
+          const f = t.title.includes("H1") ? "h1.txt" : "h2.txt"
+          t.write(f, `${f}\n`)
+          t.ship(f)
+          return json({ done: true, summary: `Wrote ${f}` })
+        },
+        check: passCheck,
+        judge: json({ passed: true, built: "Built half.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+      }))
+
+      const q = c.post(p, { title: "Four-task cut wish", goal: "Build h1.txt and h2.txt" })
+      await c.waitUntil("both halves exist", () => c.store.all("quest").filter(x => x.project === p.id).length === 2, 30_000)
+      const [q1, q2] = c.store.all("quest").filter(x => x.project === p.id).sort((a, b) => a.n - b.n) as [Quest, Quest]
+      await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      need(firstThread && secondThread === firstThread, `askCut must go to the same Leader thread (${firstThread}), got ${secondThread}`)
+      need(askCutMsg.includes("4 tasks") && /cannot be cut/i.test(askCutMsg), `askCut prompt must explain size and allow same plan:\n${askCutMsg}`)
+      need(triesOnAskCut === 0, `askCut must not count in tries, saw ${triesOnAskCut}`)
+      need(c.mainFile(p, "h1.txt") === "h1.txt\n" && c.mainFile(p, "h2.txt") === "h2.txt\n", "Both halves must land on main.")
+    }
+
+    // Part 2: a 4-task plan sent back once and returned unchanged on turn 2 is accepted as-is (never stuck because of size).
+    {
+      const p = c.project({ push: "alone" })
+      let leaderTurns = 0
+      const threads = new Set<string>()
+      const sameBigPlan = json({
+        summary: "Mechanical 4-task change.",
+        hard: 2,
+        tasks: [
+          { n: 1, title: "M1", brief: "Write m1", role: "builder", done_means: "ok", files: ["m1.txt"], after: [] },
+          { n: 2, title: "M2", brief: "Write m2", role: "builder", done_means: "ok", files: ["m2.txt"], after: [] },
+          { n: 3, title: "M3", brief: "Write m3", role: "builder", done_means: "ok", files: ["m3.txt"], after: [] },
+          { n: 4, title: "M4", brief: "Write m4", role: "builder", done_means: "ok", files: ["m4.txt"], after: [] },
+        ],
+        tests: ["ok"],
+        ask: false,
+      })
+      c.agent(byRole({
+        leader: t => {
+          leaderTurns++
+          threads.add(t.thread)
+          return sameBigPlan
+        },
+        builder: t => {
+          const m = /M(\d)/.exec(t.title)?.[1] ?? "1"
+          t.write(`m${m}.txt`, `${m}\n`)
+          t.ship(`m${m}`)
+          return json({ done: true, summary: `Wrote m${m}` })
+        },
+        check: passCheck,
+        judge: json({ passed: true, built: "All 4 files.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+      }))
+
+      const q = c.post(p, { title: "Unchanged big plan", goal: "Write m1..m4" })
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+      need(leaderTurns === 2 && threads.size === 1, `Expected exactly 2 Leader turns in 1 thread, saw turns=${leaderTurns} threads=${threads.size}`)
+      need(c.tasks(q.id).length === 4, `Expected all 4 tasks accepted, saw ${c.tasks(q.id).length}`)
+      need(done.state === "delivered" && c.mainFile(p, "m4.txt") === "4\n", "Unchanged big plan must deliver all 4 tasks.")
+    }
+  })
+
+  await scenario("campaign: a part answering with a split gets no second cut", async c => {
+    const p = c.project({ push: "alone" })
+    let part1LeaderAttempts = 0
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("Quest: Initial wish to cut")) {
+          return json({
+            campaign: "One Cut Only",
+            split: [
+              { n: 1, title: "Cut Part 1", goal: "Write p1.txt.", after: [] },
+              { n: 2, title: "Cut Part 2", goal: "Write p2.txt.", after: [] },
+            ],
+            tavern: [],
+            helped: [],
+          })
+        }
+        if (t.message.includes("Quest: Cut Part 1")) {
+          part1LeaderAttempts++
+          if (part1LeaderAttempts === 1) {
+            // Try to cut a part again: Ichor must reject as unusable and create no new quests.
+            return json({
+              campaign: "Nested Cut",
+              split: [
+                { n: 1, title: "Sub 1", goal: "Sub 1 goal", after: [] },
+                { n: 2, title: "Sub 2", goal: "Sub 2 goal", after: [] },
+              ],
+              tavern: [],
+              helped: [],
+            })
+          }
+          return json({
+            summary: "Write p1.txt.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Write p1", brief: "Write p1.txt", role: "builder", done_means: "ok", files: ["p1.txt"], after: [] }],
+            tests: ["ok"],
+            ask: false,
+          })
+        }
+        return json({
+          summary: "Write p2.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write p2", brief: "Write p2.txt", role: "builder", done_means: "ok", files: ["p2.txt"], after: [] }],
+          tests: ["ok"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        const f = t.title.includes("p1") ? "p1.txt" : "p2.txt"
+        t.write(f, `${f}\n`)
+        t.ship(f)
+        return json({ done: true, summary: `Wrote ${f}` })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    const orig = c.post(p, { title: "Initial wish to cut", goal: "Write p1 and p2" })
+    await c.waitUntil("cut creates 2 parts", () => c.store.all("quest").filter(x => x.project === p.id).length === 2, 30_000)
+    const [q1, q2] = c.store.all("quest").filter(x => x.project === p.id).sort((a, b) => a.n - b.n) as [Quest, Quest]
+    const done1 = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+
+    const allProjectQuests = c.store.all("quest").filter(x => x.project === p.id)
+    need(allProjectQuests.length === 2, `A part must never be cut again; expected 2 quests total, saw ${allProjectQuests.length}`)
+    need(part1LeaderAttempts === 2, `Expected Part 1 Leader to retry after rejected split, saw ${part1LeaderAttempts} attempts`)
+    const lostEv = (done1.events ?? []).find(e => e.what === "lost" && e.who === "leader" && e.cause === "answer")
+    need(lostEv && /cannot be cut again/i.test(lostEv.why ?? ""), `Rejected split on a part must record clear reason, got: ${JSON.stringify(lostEv)}`)
+    need(done1.id === orig.id && done2.state === "delivered", "Both parts must deliver after Part 1 retries with a normal plan.")
+  })
+
+  await scenario("campaign: stopped one in the middle frees the dependent part and tells its Leader", async c => {
+    const p = c.project({ push: "alone" })
+    let releaseA!: () => void
+    const gateA = new Promise<void>(r => { releaseA = r })
+    let releaseB!: () => void
+    const gateB = new Promise<void>(r => { releaseB = r })
+    let aStarted = false, bStarted = false, cLeaderStarted = false, cLeaderPrompt = ""
+
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("Quest: Middle stop wish")) {
+          return json({
+            campaign: "Middle Stop",
+            split: [
+              { n: 1, title: "Mid Part A", goal: "Write mid-a.txt.", after: [] },
+              { n: 2, title: "Mid Part B", goal: "Write mid-b.txt.", after: [] },
+              { n: 3, title: "Mid Part C", goal: "Write mid-c.txt.", after: [2] },
+            ],
+            tavern: [],
+            helped: [],
+          })
+        }
+        if (t.message.includes("Quest: Mid Part A")) {
+          return json({
+            summary: "Mid A.", hard: 1,
+            tasks: [{ n: 1, title: "Build Mid A", brief: "Write mid-a.txt", role: "builder", done_means: "ok", files: ["mid-a.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        if (t.message.includes("Quest: Mid Part B")) {
+          return json({
+            summary: "Mid B.", hard: 1,
+            tasks: [{ n: 1, title: "Build Mid B", brief: "Write mid-b.txt", role: "builder", done_means: "ok", files: ["mid-b.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        cLeaderStarted = true
+        cLeaderPrompt = t.message
+        return json({
+          summary: "Mid C.", hard: 1,
+          tasks: [{ n: 1, title: "Build Mid C", brief: "Write mid-c.txt", role: "builder", done_means: "ok", files: ["mid-c.txt"], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("Mid A")) {
+          aStarted = true
+          await gateA
+          t.write("mid-a.txt", "A\n")
+          t.ship("mid-a")
+          return json({ done: true, summary: "Mid A done" })
+        }
+        if (t.title.includes("Mid B")) {
+          bStarted = true
+          await gateB
+          t.write("mid-b.txt", "B\n")
+          t.ship("mid-b")
+          return json({ done: true, summary: "Mid B done" })
+        }
+        t.write("mid-c.txt", "C\n")
+        t.ship("mid-c")
+        return json({ done: true, summary: "Mid C done" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    c.post(p, { title: "Middle stop wish", goal: "Build A, B, and C where C comes after B" })
+    await c.waitUntil("A and B start building", () => aStarted && bStarted && c.store.all("quest").filter(x => x.project === p.id).length === 3, 30_000)
+    const [qA, qB, qC] = c.store.all("quest").filter(x => x.project === p.id).sort((a, b) => a.n - b.n) as [Quest, Quest, Quest]
+    const cWaiting = await c.waitFor(qC.id, x => x.state === "planning" && !!x.behind?.includes(qB.n))
+    need(!cWaiting.leader && !cLeaderStarted, "C must wait before planning while B is running.")
+
+    // Owner stops B in the middle; release B's mock gate so its halted handler exits cleanly.
+    c.act(qB, "stop")
+    releaseB()
+    await c.waitFor(qB.id, x => x.state === "stopped", 15_000)
+
+    // C must now start planning and be told B is stopped and its work is not there.
+    await c.waitUntil("C Leader starts after B is stopped", () => cLeaderStarted, 30_000)
+    need(cLeaderPrompt.includes(`Quest ${qB.n}: Mid Part B`) && /stopped/i.test(cLeaderPrompt) && /its work is not there/i.test(cLeaderPrompt),
+      `C's Leader must be told B is stopped and its work is not there:\n${cLeaderPrompt}`)
+
+    releaseA()
+    await c.waitFor(qA.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitFor(qC.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(c.store.get("quest", qB.id)?.state === "stopped", "B must stay stopped.")
+    need(c.mainFile(p, "mid-a.txt") === "A\n" && c.mainFile(p, "mid-c.txt") === "C\n", "A and C must both deliver.")
+  })
+
+  await scenario("campaign: restart in the middle of a cut makes nothing twice", async c => {
+    const p = c.project({ push: "alone" })
+    let releaseLeader!: () => void
+    const gateLeader = new Promise<void>(r => { releaseLeader = r })
+    let origLeaderEntered = false
+
+    c.agent(byRole({
+      leader: async t => {
+        if (t.message.includes("Quest: Crash recovery wish")) {
+          origLeaderEntered = true
+          await gateLeader
+          return json({
+            campaign: "Crash Camp",
+            split: [
+              { n: 1, title: "Recover P1", goal: "Write r1.txt.", after: [] },
+              { n: 2, title: "Recover P2", goal: "Write r2.txt.", after: [] },
+              { n: 3, title: "Recover P3", goal: "Write r3.txt.", after: [2] },
+            ],
+            tavern: [],
+            helped: [],
+          })
+        }
+        const f = t.message.includes("Quest: Recover P1") ? "r1.txt" : t.message.includes("Quest: Recover P2") ? "r2.txt" : "r3.txt"
+        return json({
+          summary: `Write ${f}.`, hard: 1,
+          tasks: [{ n: 1, title: `Write ${f}`, brief: `Write ${f}`, role: "builder", done_means: "ok", files: [f], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: t => {
+        const f = /Write (r\d\.txt)/.exec(t.title)?.[1] ?? "r1.txt"
+        t.write(f, `${f}\n`)
+        t.ship(f)
+        return json({ done: true, summary: `Wrote ${f}` })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Recovered.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    const orig = c.post(p, { title: "Crash recovery wish", goal: "Build r1, r2, r3", words: ["Whole crash wish"] })
+    await c.waitUntil("orig Leader enters", () => origLeaderEntered, 20_000)
+
+    // Pre-store Part 2 exactly as a crash right after creating Part 2 (and before Part 3 or updating orig) would leave the store.
+    const preCampId = "camp-pre-crash"
+    const prePart2 = c.store.save("quest", {
+      id: "q-pre-part-2",
+      n: orig.n + 1,
+      project: p.id,
+      campaign: { id: preCampId, name: "Crash Camp", order: 2 },
+      part: { from: orig.id, goal: orig.goal, words: orig.words?.length ?? 0 },
+      title: "Recover P2",
+      goal: "Write r2.txt.",
+      words: ["Whole crash wish"],
+      state: "paused",
+      before: "planning",
+      round: 1,
+      at: Date.now(),
+    })
+
+    releaseLeader()
+
+    // Wait for applySplit to finish updating orig and creating only Part 3 (total 3 quests, never 4).
+    await c.waitUntil("orig becomes Recover P1", () => c.store.get("quest", orig.id)?.title === "Recover P1", 30_000)
+    const qs = c.store.all("quest").filter(x => x.project === p.id).sort((a, b) => (a.campaign?.order ?? 0) - (b.campaign?.order ?? 0))
+    need(qs.length === 3, `Restart mid-cut must create nothing twice; expected 3 quests, saw ${qs.length}: ${qs.map(x => `${x.n}:${x.title}`).join(", ")}`)
+    const [q1, q2, q3] = qs as [Quest, Quest, Quest]
+    need(q1.id === orig.id && q2.id === prePart2.id, "Must reuse pre-existing Part 2 without creating a duplicate.")
+    need(q1.campaign?.id === preCampId && q2.campaign?.id === preCampId && q3.campaign?.id === preCampId,
+      `All 3 parts must share pre-crash campaign.id: ${JSON.stringify(qs.map(x => x.campaign))}`)
+    need(q1.campaign?.order === 1 && q2.campaign?.order === 2 && q3.campaign?.order === 3,
+      `Unexpected campaign orders: ${JSON.stringify(qs.map(x => x.campaign))}`)
+    need(JSON.stringify(q3.after) === JSON.stringify([q2.n]), `Part 3 must wait for pre-existing Part 2 (#${q2.n}), got ${JSON.stringify(q3.after)}`)
+
+    // Resume prePart2 and let all 3 deliver.
+    c.act(q2, "resume")
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+    need(c.mainFile(p, "r1.txt") === "r1.txt\n" && c.mainFile(p, "r2.txt") === "r2.txt\n" && c.mainFile(p, "r3.txt") === "r3.txt\n",
+      "All three recovered parts must land on main.")
+  })
+
+  await scenario("campaign: cut inside an existing campaign keeps id, shifts later orders, and updates after", async c => {
+    const p = c.project({ push: "alone" })
+    const campId = "camp-existing-1"
+    const campName = "Existing Vein"
+
+    // Seed Q1 (order 1, delivered), Q2 (order 2, will be cut), Q3 (order 3, after Q2), Q4 (order 4, after Q3).
+    const q1 = c.store.save("quest", {
+      id: "q-ex-1", n: 1, project: p.id,
+      campaign: { id: campId, name: campName, order: 1 },
+      title: "Step One", goal: "Done step one", state: "delivered", round: 1, at: Date.now() - 10_000, ended: Date.now() - 5_000, closed: true, cleaned: true,
+    })
+    let release2B!: () => void
+    const gate2B = new Promise<void>(r => { release2B = r })
+    let part2BBuilding = false
+    let q3LeaderStarted = false
+
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("Quest: Step Two Big")) {
+          return json({
+            campaign: "Leader Suggested Name",
+            split: [
+              { n: 1, title: "Step 2A", goal: "Write s2a.txt.", after: [] },
+              { n: 2, title: "Step 2B", goal: "Write s2b.txt.", after: [1] },
+            ],
+            tavern: [],
+            helped: [],
+          })
+        }
+        if (t.message.includes("Quest: Step 2A")) {
+          return json({
+            summary: "Write s2a.", hard: 1,
+            tasks: [{ n: 1, title: "Write s2a", brief: "Write s2a.txt", role: "builder", done_means: "ok", files: ["s2a.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        if (t.message.includes("Quest: Step 2B")) {
+          return json({
+            summary: "Write s2b.", hard: 1,
+            tasks: [{ n: 1, title: "Write s2b", brief: "Write s2b.txt", role: "builder", done_means: "ok", files: ["s2b.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        if (t.message.includes("Quest: Step Three")) {
+          q3LeaderStarted = true
+          return json({
+            summary: "Write s3.", hard: 1,
+            tasks: [{ n: 1, title: "Write s3", brief: "Write s3.txt", role: "builder", done_means: "ok", files: ["s3.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        return json({
+          summary: "Write s4.", hard: 1,
+          tasks: [{ n: 1, title: "Write s4", brief: "Write s4.txt", role: "builder", done_means: "ok", files: ["s4.txt"], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("s2b")) {
+          part2BBuilding = true
+          await gate2B
+        }
+        const f = /Write (s\w+)/.exec(t.title)?.[1] ?? "s"
+        t.write(`${f}.txt`, `${f}\n`)
+        t.ship(f)
+        return json({ done: true, summary: `Wrote ${f}.txt` })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    const q2 = c.post(p, { title: "Step Two Big", goal: "Do big step two", campaign: { id: campId, name: campName, order: 2 } })
+    const q3 = c.post(p, { title: "Step Three", goal: "Write s3.txt.", campaign: { id: campId, name: campName, order: 3 }, after: [q2.n] })
+    const q4 = c.post(p, { title: "Step Four", goal: "Write s4.txt.", campaign: { id: campId, name: campName, order: 4 }, after: [q3.n] })
+
+    // Wait until Q2 is cut, Q2 (2A) finishes, and 2B starts building.
+    await c.waitUntil("Step 2B starts building", () => part2BBuilding, 90_000)
+
+    const allEx = c.store.all("quest").filter(x => x.project === p.id)
+    need(allEx.length === 5, `Expected 5 quests in existing campaign after 2-way cut, got ${allEx.length}`)
+    const q2Now = c.store.get("quest", q2.id)!
+    const q2B = allEx.find(x => x.title === "Step 2B")!
+    const q3Now = c.store.get("quest", q3.id)!
+    const q4Now = c.store.get("quest", q4.id)!
+    need(q2B, "Step 2B must exist.")
+
+    // Keep existing campaign id and name; orders must be 1, 2, 3, 4, 5.
+    for (const [label, q, expectedOrder] of [
+      ["q1", c.store.get("quest", q1.id)!, 1],
+      ["q2A", q2Now, 2],
+      ["q2B", q2B, 3],
+      ["q3", q3Now, 4],
+      ["q4", q4Now, 5],
+    ] as const) {
+      need(q.campaign?.id === campId && q.campaign?.name === campName && q.campaign?.order === expectedOrder,
+        `${label}: expected {id:${campId}, name:${campName}, order:${expectedOrder}}, got ${JSON.stringify(q.campaign)}`)
+    }
+    need(JSON.stringify(q3Now.after) === JSON.stringify([q2.n, q2B.n].sort((a, b) => a - b)),
+      `Q3 must now wait for all parts of Q2 (${q2.n} and ${q2B.n}), got ${JSON.stringify(q3Now.after)}`)
+    need(JSON.stringify(q4Now.after) === JSON.stringify([q3.n]), `Q4 after must remain [${q3.n}], got ${JSON.stringify(q4Now.after)}`)
+    need(!q3LeaderStarted, "Q3 must still wait while Step 2B is building (even after Step 2A delivered).")
+
+    release2B()
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q2B.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q3.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q4.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(q3LeaderStarted, "Q3 must plan and deliver after both 2A and 2B deliver.")
+    need(c.mainFile(p, "s2a.txt") === "s2a\n" && c.mainFile(p, "s2b.txt") === "s2b\n" && c.mainFile(p, "s3.txt") === "s3\n" && c.mainFile(p, "s4.txt") === "s4\n",
+      "All parts and following quests must land on main.")
+  })
+
+  // --- Additions become the next quest (scenarios a to f) ---
+
+  await scenario("addition own topic during working becomes the next quest of the campaign", async c => {
+    const p = c.project({ push: "alone" })
+    let releaseQ1!: () => void
+    const gateQ1 = new Promise<void>(r => { releaseQ1 = r })
+    let q1Building = false
+    const additionWords = "Also build a webhook retry dashboard on a separate settings tab."
+    let q1Number = 0
+
+    c.agent(byRole({
+      god: t => {
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({
+          reply: "Created as the next quest in the campaign.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "quest", quest: q1Number })),
+          quests: [{
+            title: "Webhook retry dashboard",
+            goal: "Add a webhook retry dashboard tab in settings.",
+            notes: tags,
+          }],
+        })
+      },
+      leader: t => {
+        if (t.message.includes("Quest: Webhook retry dashboard")) {
+          return json({
+            summary: "Add retry.txt.", hard: 1,
+            tasks: [{ n: 1, title: "Write retry", brief: "Write retry.txt", role: "builder", done_means: "ok", files: ["retry.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        return json({
+          summary: "Add export.txt.", hard: 1,
+          tasks: [{ n: 1, title: "Write export", brief: "Write export.txt", role: "builder", done_means: "ok", files: ["export.txt"], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("Write export")) {
+          q1Building = true
+          await gateQ1
+          t.write("export.txt", "csv\n")
+          t.ship("export")
+          return json({ done: true, summary: "Wrote export.txt" })
+        }
+        t.write("retry.txt", "retry\n")
+        t.ship("retry")
+        return json({ done: true, summary: "Wrote retry.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    const q1 = c.post(p, { title: "CSV export", goal: "Write export.txt.", words: ["Export invoices as CSV."] })
+    q1Number = q1.n
+    await c.waitUntil("Q1 builder running", () => q1Building, 45_000)
+
+    const wordsBefore = [...(c.store.get("quest", q1.id)?.words ?? [])]
+    const tasksBefore = c.tasks(q1.id).length
+
+    const note = god.wish(c.store.get("project", p.id)!, { text: additionWords })
+    await c.waitUntil("addition note handled", () => c.store.get("message", note.id)?.note === "done", 45_000)
+
+    const allQuests = c.store.all("quest").filter(x => x.project === p.id)
+    need(allQuests.length === 2, `Expected 2 quests after own-topic addition, got ${allQuests.length}`)
+    const q1Now = c.store.get("quest", q1.id)!
+    const q2 = allQuests.find(x => x.id !== q1.id)!
+    need(q1Now.campaign?.id && q1Now.campaign.name === "CSV export" && q1Now.campaign.order === 1,
+      `Q1 must get campaign {name:"CSV export", order:1}, got ${JSON.stringify(q1Now.campaign)}`)
+    need(q2.campaign?.id === q1Now.campaign.id && q2.campaign.name === q1Now.campaign.name && q2.campaign.order === 2,
+      `Q2 must join Q1's campaign at order 2, got ${JSON.stringify(q2.campaign)}`)
+    need(!q2.after?.length, `Q2 must not have after set by itself, got ${JSON.stringify(q2.after)}`)
+    need(q2.words?.includes(additionWords), `Q2 must carry the exact person words, got ${JSON.stringify(q2.words)}`)
+    need(JSON.stringify(q1Now.words) === JSON.stringify(wordsBefore), `Running Q1 must get no new words, got ${JSON.stringify(q1Now.words)}`)
+    need(c.tasks(q1.id).length === tasksBefore, `Running Q1 must get no new task, got ${c.tasks(q1.id).length} vs ${tasksBefore}`)
+
+    releaseQ1()
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(c.mainFile(p, "export.txt") === "csv\n" && c.mainFile(p, "retry.txt") === "retry\n", "Both quests must deliver to main.")
+  })
+
+  await scenario("addition clarification reaches the running builder and the judge", async c => {
+    const p = c.project({ push: "alone" })
+    const builderTurns: string[] = []
+    let judgePrompt = ""
+    let q1Number = 0
+    const clarifyWords = "Format all CSV dates as YYYY-MM-DD and include a UTF-8 BOM."
+
+    c.agent(byRole({
+      god: t => {
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        return json({
+          reply: "Added to quest 1.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "steer", quest: q1Number })),
+          steer: [{ quest: q1Number, do: "add", text: clarifyWords }],
+        })
+      },
+      leader: json({
+        summary: "Add export.txt.", hard: 1,
+        tasks: [{ n: 1, title: "Write export", brief: "Write export.txt", role: "builder", done_means: "ok", files: ["export.txt"], after: [] }],
+        tests: ["ok"], ask: false,
+      }),
+      builder: t => {
+        builderTurns.push(t.message)
+        if (builderTurns.length === 1) return { text: "", status: "running" }
+        t.write("export.txt", "bom-yyyy-mm-dd\n")
+        t.ship("clarified export")
+        return json({ done: true, summary: "Added UTF-8 BOM and YYYY-MM-DD" })
+      },
+      check: passCheck,
+      judge: t => {
+        judgePrompt = t.message
+        return json({
+          passed: true, built: "Exported with BOM and YYYY-MM-DD.", evidence: ["ok"],
+          asked: [{ of: 1, what: "export", there: true, saw: "ok" }, { of: 2, what: "clarify", there: true, saw: "ok" }],
+          findings: [],
+        })
+      },
+    }))
+
+    const q1 = c.post(p, { title: "CSV export", goal: "Write export.txt.", words: ["Export invoices as CSV."] })
+    q1Number = q1.n
+    await c.waitUntil("builder task running", () => c.tasks(q1.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+
+    const note = god.wish(c.store.get("project", p.id)!, { text: clarifyWords })
+    await c.waitUntil("clarification note steered", () => c.store.get("message", note.id)?.note === "done", 45_000)
+
+    const done = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 1, "Clarification must not create a second quest.")
+    need(done.words?.includes(clarifyWords), "Clarification words must be saved on Q1.")
+    need(builderTurns.length >= 2 && builderTurns.some(m => m.includes(clarifyWords)), `Running builder must receive clarification words: ${JSON.stringify(builderTurns)}`)
+    need(judgePrompt.includes(clarifyWords), `Judge must receive clarification words in Wishes:\n${judgePrompt}`)
+    need(c.mainFile(p, "export.txt") === "bom-yyyy-mm-dd\n", "Delivered file must reflect clarified work.")
+  })
+
+  await scenario("addition both kinds from the quest page through act(say)", async c => {
+    const p = c.project({ push: "alone" })
+    const owner = c.store.save("user", { id: "u-page-owner", name: "Owner", email: "o@trial.invalid", role: "owner", at: Date.now() })
+    const builderTurns: string[] = []
+    const godPrompts: string[] = []
+    let csvThread = ""
+    let q1Number = 0
+    const clarifyWords = "Sort CSV rows newest first."
+    const ownTopicWords = "Also add an automatic Slack alert when an invoice is overdue."
+
+    c.agent(byRole({
+      god: t => {
+        godPrompts.push(t.message)
+        const tags = [...t.message.matchAll(/\[([0-9a-f]{6})\]/g)].map(m => m[1]!)
+        if (t.message.includes(ownTopicWords)) {
+          // Return quest without explicit `next` as well — `about` alone must link it into Q1's campaign!
+          return json({
+            reply: "Opened as the next quest.",
+            asks: false,
+            notes: tags.map(id => ({ id, became: "quest" })),
+            quests: [{ title: "Slack overdue alerts", goal: "Write slack.txt.", notes: tags }],
+          })
+        }
+        return json({
+          reply: "Added to quest.",
+          asks: false,
+          notes: tags.map(id => ({ id, became: "steer", quest: q1Number })),
+          steer: [{ quest: q1Number, do: "add", text: clarifyWords }],
+        })
+      },
+      leader: t => {
+        if (t.message.includes("Quest: Slack overdue alerts")) {
+          return json({
+            summary: "Write slack.txt.", hard: 1,
+            tasks: [{ n: 1, title: "Write slack", brief: "Write slack.txt", role: "builder", done_means: "ok", files: ["slack.txt"], after: [] }],
+            tests: ["ok"], ask: false,
+          })
+        }
+        return json({
+          summary: "Write csv.txt.", hard: 1,
+          tasks: [{ n: 1, title: "Write csv", brief: "Write csv.txt", role: "builder", done_means: "ok", files: ["csv.txt"], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Write csv")) {
+          builderTurns.push(t.message)
+          csvThread = t.thread
+          if (builderTurns.length === 1) return { text: "", status: "running" }
+          t.write("csv.txt", "sorted\n")
+          t.ship("csv sorted")
+          // Keep thread running until we also send the own-topic addition while Q1 is still working!
+          return { text: "", status: "running" }
+        }
+        t.write("slack.txt", "alert\n")
+        t.ship("slack")
+        return json({ done: true, summary: "Wrote slack.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    const q1 = c.post(p, { title: "CSV export", goal: "Write csv.txt.", words: ["Export CSV."] })
+    q1Number = q1.n
+    await c.waitUntil("builder task running", () => c.tasks(q1.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+
+    // 1. Clarification from quest page via act(say)
+    const r1 = c.act(q1, "say", clarifyWords, owner.id)
+    need(!!r1?.note, "act(say) while working must return { note }")
+    const m1Before = c.store.get("message", r1!.note!)!
+    need(m1Before.about === q1.id && m1Before.by === owner.id && m1Before.note === "open",
+      `Clarification note must carry about and writer: ${JSON.stringify(m1Before)}`)
+    await c.waitUntil("clarification note closed", () => c.store.get("message", r1!.note!)?.note === "done", 45_000)
+    await c.waitUntil("builder got clarification", () => builderTurns.length >= 2 && builderTurns.some(m => m.includes(clarifyWords)), 45_000)
+    const m1After = c.store.get("message", r1!.note!)!
+    need(m1After.became?.kind === "steer" && m1After.became.quest === q1.id, `Expected steer on Q1, got ${JSON.stringify(m1After.became)}`)
+    need(godPrompts.some(pr => pr.includes(`addition to quest ${q1.n}`)), `formatNotes must label addition to quest ${q1.n}`)
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 1, "Clarification must not create a second quest.")
+
+    // 2. Own-topic addition from quest page via act(say)
+    const r2 = c.act(q1, "say", ownTopicWords, owner.id)
+    need(!!r2?.note, "Second act(say) while working must return { note }")
+    await c.waitUntil("own-topic note closed", () => c.store.get("message", r2!.note!)?.note === "done", 45_000)
+    const m2After = c.store.get("message", r2!.note!)!
+    const allQ = c.store.all("quest").filter(x => x.project === p.id)
+    need(allQ.length === 2, `Expected 2 quests after own-topic act(say), got ${allQ.length}`)
+    const q1Now = c.store.get("quest", q1.id)!
+    const q2 = allQ.find(x => x.id !== q1.id)!
+    need(m2After.became?.kind === "quest" && m2After.became.quest === q2.id, `Note must link to new quest Q2: ${JSON.stringify(m2After.became)}`)
+    need(q1Now.campaign?.id && q1Now.campaign.order === 1 && q2.campaign?.id === q1Now.campaign.id && q2.campaign.order === 2,
+      `Expected campaign order 1 and 2, got q1=${JSON.stringify(q1Now.campaign)} q2=${JSON.stringify(q2.campaign)}`)
+    need(!q2.after?.length && q2.words?.includes(ownTopicWords) && !q1Now.words?.includes(ownTopicWords),
+      "Q2 must hold own-topic words with no after, and Q1 must not get own-topic words.")
+
+    finishFakeThread(csvThread, json({ done: true, summary: "Sorted csv" }))
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(c.mainFile(p, "csv.txt") === "sorted\n" && c.mainFile(p, "slack.txt") === "alert\n", "Both quests must deliver.")
+  })
+
+  await scenario("addition with a God that fails or does not answer lands in the quest once", async c => {
+    const p1 = c.project({ push: "alone" })
+    const p2 = c.project({ push: "alone" })
+    const b1Turns: string[] = [], b2Turns: string[] = []
+    let q1Num = 0, q2Num = 0
+    let godCalls = 0
+    const failWords = "Words when God fails 3 times."
+    const timeoutWords = "Words when God has no server for 10 min."
+
+    c.agent(byRole({
+      god: () => {
+        godCalls++
+        return "unreadable non-json garbage"
+      },
+      leader: json({
+        summary: "Write f.txt.", hard: 1,
+        tasks: [{ n: 1, title: "Write f", brief: "Write f.txt", role: "builder", done_means: "ok", files: ["f.txt"], after: [] }],
+        tests: ["ok"], ask: false,
+      }),
+      builder: t => {
+        if (t.title.includes(`[Q${q1Num}]`)) {
+          b1Turns.push(t.message)
+          if (b1Turns.length === 1) return { text: "", status: "running" }
+          t.write("f.txt", `q1-${b1Turns.length}\n`)
+          t.ship("q1")
+          return json({ done: true, summary: "Done q1" })
+        }
+        b2Turns.push(t.message)
+        if (b2Turns.length === 1) return { text: "", status: "running" }
+        t.write("f.txt", `q2-${b2Turns.length}\n`)
+        t.ship("q2")
+        return json({ done: true, summary: "Done q2" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    // Part 1: God fails all misses -> words fall back into q1 once, closed as steer.
+    const q1 = c.post(p1, { title: "Quest fail god", goal: "Write f.txt.", words: ["Base 1"] })
+    q1Num = q1.n
+    await c.waitUntil("q1 builder running", () => c.tasks(q1.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+    // Make timeout long for Part 1 so fallback happens strictly from 3 misses, not timeout.
+    god.aboutTiming.waitMs = 60_000
+    const r1 = c.act(q1, "say", failWords)
+    need(!!r1?.note, "act(say) on q1 must create note")
+    await c.waitUntil("m1 falls back after misses", () => c.store.get("message", r1!.note!)?.note === "done", 45_000)
+    const m1 = c.store.get("message", r1!.note!)!
+    const q1After = c.store.get("quest", q1.id)!
+    need(godCalls >= 3, `Expected at least 3 failed God attempts before fallback, got ${godCalls}`)
+    need(m1.became?.kind === "steer" && m1.became.quest === q1.id && m1.state === undefined,
+      `Failed-God addition must close as steer on q1: ${JSON.stringify(m1)}`)
+    need((q1After.words ?? []).filter(w => w === failWords).length === 1,
+      `failWords must land in q1 exactly once: ${JSON.stringify(q1After.words)}`)
+    need(!c.store.all("message").some(m => m.id === `missed-${r1!.note}`),
+      "Fallback addition must not emit a failed-note missed chat error.")
+    await c.waitUntil("q1 builder received fallback words", () => b1Turns.some(m => m.includes(failWords)), 45_000)
+
+    // Part 2: God cannot answer at all (all servers full) and 10 min passes -> words land in q2 once.
+    const q2 = c.post(p2, { title: "Quest no server", goal: "Write f.txt.", words: ["Base 2"] })
+    q2Num = q2.n
+    await c.waitUntil("q2 builder running", () => c.tasks(q2.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+    god.aboutTiming.waitMs = 150
+    fullServers = true
+    syncServerLoads()
+    const r2 = c.act(q2, "say", timeoutWords)
+    need(!!r2?.note, "act(say) on q2 must create note")
+    await c.waitUntil("m2 falls back after aboutTiming.waitMs", () => c.store.get("message", r2!.note!)?.note === "done", 45_000)
+    const m2 = c.store.get("message", r2!.note!)!
+    const q2After = c.store.get("quest", q2.id)!
+    need(m2.became?.kind === "steer" && m2.became.quest === q2.id, `Timed-out addition must close as steer on q2: ${JSON.stringify(m2)}`)
+    need((q2After.words ?? []).filter(w => w === timeoutWords).length === 1,
+      `timeoutWords must land in q2 exactly once: ${JSON.stringify(q2After.words)}`)
+    // Extra ticks must never duplicate.
+    quests.tick(); quests.tick()
+    need((c.store.get("quest", q2.id)!.words ?? []).filter(w => w === timeoutWords).length === 1,
+      "Repeated ticks must never add fallback words twice.")
+
+    fullServers = false
+    syncServerLoads()
+    await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(b2Turns.some(m => m.includes(timeoutWords)), "q2 builder must receive timed-out fallback words.")
+  })
+
+  await scenario("addition while running quest is stopped meanwhile loses nothing", async c => {
+    const p1 = c.project({ push: "alone" })
+    const p2 = c.project({ push: "alone" })
+    let godThread = "", godTag = ""
+    let q1Num = 0
+    const words1 = "Keep this addition even though Q1 stopped."
+    const words2 = "Keep this timed-out addition in the campaign even though Q2 stopped."
+
+    c.agent(byRole({
+      god: t => {
+        if (t.message.includes("Not done yet")) {
+          return json({
+            reply: "Opened as the next quest in the campaign.",
+            asks: false,
+            notes: [{ id: godTag, became: "quest", quest: q1Num }],
+            quests: [{ title: "Stopped mid-note", goal: `Builds on quest ${q1Num}: ${words1}`, notes: [godTag] }],
+          })
+        }
+        godThread = t.thread
+        godTag = /\[([0-9a-f]{6})\]/.exec(t.message)?.[1] ?? ""
+        return { text: "", status: "running" }
+      },
+      leader: t => {
+        const file = t.message.includes("follow-up") || t.message.includes("Builds on quest") ? "follow.txt" : "base.txt"
+        return json({
+          summary: `Write ${file}.`, hard: 1,
+          tasks: [{ n: 1, title: `Write ${file}`, brief: `Write ${file}`, role: "builder", done_means: "ok", files: [file], after: [] }],
+          tests: ["ok"], ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Write base.txt")) return { text: "", status: "running" }
+        t.write("follow.txt", "follow\n")
+        t.ship("follow")
+        return json({ done: true, summary: "Wrote follow.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Done.", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [] }),
+    }))
+
+    // Part 1: God answers steer(add) after Q1 (in a campaign) was stopped while the note was open -> follow-up joins campaign!
+    const q1 = c.post(p1, {
+      title: "Stopped mid-note", goal: "Write base.txt.", words: ["Base 1"],
+      campaign: { id: "camp-stop-1", name: "Billing", order: 1 },
+    })
+    q1Num = q1.n
+    await c.waitUntil("q1 building", () => c.tasks(q1.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+    const r1 = c.act(q1, "say", words1)
+    need(!!r1?.note, "act(say) on q1 must create note")
+    await c.waitUntil("god reading m1", () => !!godThread && !!c.store.get("project", p1.id)?.reading?.includes(r1!.note!), 45_000)
+    c.act(q1, "stop")
+    need(c.store.get("quest", q1.id)?.state === "stopped", "q1 must be stopped while note is open")
+    finishFakeThread(godThread, json({
+      reply: "Steered Q1.",
+      asks: false,
+      notes: [{ id: godTag, became: "steer", quest: q1Num }],
+      steer: [{ quest: q1Num, do: "add", text: words1 }],
+    }))
+    await c.waitUntil("m1 closed after q1 stopped", () => c.store.get("message", r1!.note!)?.note === "done", 45_000)
+    const m1 = c.store.get("message", r1!.note!)!
+    const p1Quests = c.store.all("quest").filter(x => x.project === p1.id)
+    need(p1Quests.length === 2, `Expected follow-up quest after stopped Q1, got ${p1Quests.length}`)
+    const follow1 = p1Quests.find(x => x.id !== q1.id)!
+    need(m1.became?.quest === follow1.id, `Closed note must link to follow-up quest: ${JSON.stringify(m1.became)}`)
+    need(follow1.words?.includes(words1), `Follow-up must keep words1: ${JSON.stringify(follow1.words)}`)
+    need(follow1.campaign?.id === "camp-stop-1" && follow1.campaign.order === 2,
+      `Follow-up of stopped campaign quest must join campaign at order 2: ${JSON.stringify(follow1.campaign)}`)
+    await c.waitFor(follow1.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+    need(c.mainFile(p1, "follow.txt") === "follow\n", "Follow-up quest must deliver.")
+
+    // Part 2: Q2 is stopped while note is open AND God never answers (servers full) -> timeout fallback makes follow-up in campaign!
+    const q2 = c.post(p2, {
+      title: "Stopped before timeout", goal: "Write base.txt.", words: ["Base 2"],
+      campaign: { id: "camp-stop-2", name: "Alerts", order: 1 },
+    })
+    await c.waitUntil("q2 building", () => c.tasks(q2.id).some(t => t.state === "running" && !!t.run && !t.run.ended), 45_000)
+    god.aboutTiming.waitMs = 150
+    fullServers = true
+    syncServerLoads()
+    const r2 = c.act(q2, "say", words2)
+    need(!!r2?.note, "act(say) on q2 must create note")
+    c.act(q2, "stop")
+    await c.waitUntil("m2 timed-out fallback after q2 stopped", () => c.store.get("message", r2!.note!)?.note === "done", 45_000)
+    const m2 = c.store.get("message", r2!.note!)!
+    const p2Quests = c.store.all("quest").filter(x => x.project === p2.id)
+    need(p2Quests.length === 2, `Expected follow-up quest after stopped Q2 timeout, got ${p2Quests.length}`)
+    const follow2 = p2Quests.find(x => x.id !== q2.id)!
+    need(m2.became?.kind === "steer" && m2.became.quest === follow2.id, `Timed-out note must link to follow-up: ${JSON.stringify(m2.became)}`)
+    need(follow2.words?.includes(words2) && follow2.campaign?.id === "camp-stop-2" && follow2.campaign.order === 2,
+      `Timed-out follow-up must carry words2 and campaign order 2: ${JSON.stringify(follow2)}`)
+    fullServers = false
+    syncServerLoads()
+    await c.waitFor(follow2.id, x => x.state === "delivered" && !!x.cleaned, 90_000)
+  })
+
+  await scenario("addition same answer twice makes one quest", async c => {
+    const p = c.project({ push: "alone" })
+    const q1 = c.store.save("quest", {
+      id: c.store.newId(), n: 1, project: p.id, title: "CSV export", goal: "Export CSV.",
+      words: ["Export CSV."], state: "working", round: 1, at: Date.now(),
+    })
+    const m = god.wish(p, { text: "Also add an overdue invoice Slack alert.", about: q1.id })
+    const tag = m.id.slice(-6)
+    const answer = {
+      reply: "Created as the next quest.",
+      asks: false,
+      notes: [{ id: tag, became: "quest", quest: q1.n }],
+      quests: [{ title: "Overdue invoice Slack alert", goal: "Send Slack alert for overdue invoices.", notes: [tag] }],
+    }
+    const run1 = { server: "alpha", thread: "thr-dup-1", link: "t3://trial/dup-1", model: p.models.god, started: Date.now() }
+    const run2 = { server: "alpha", thread: "thr-dup-2", link: "t3://trial/dup-2", model: p.models.god, started: Date.now() + 5_000 }
+
+    // Apply once -> creates Q2 in Q1's campaign at order 2.
+    god.apply(p, [m], answer, run1)
+    const after1 = c.store.all("quest").filter(x => x.project === p.id)
+    need(after1.length === 2, `Expected 2 quests after first apply, got ${after1.length}`)
+    const q1After1 = c.store.get("quest", q1.id)!
+    const q2After1 = after1.find(x => x.id !== q1.id)!
+    need(q1After1.campaign?.order === 1 && q2After1.campaign?.id === q1After1.campaign.id && q2After1.campaign.order === 2,
+      `Unexpected campaign after first apply: q1=${JSON.stringify(q1After1.campaign)} q2=${JSON.stringify(q2After1.campaign)}`)
+
+    // Apply exact same answer a second time (fresh run, simulating restart) -> still 2 quests.
+    god.apply(p, [c.store.get("message", m.id)!], answer, run2)
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 2,
+      "Applying the same answer twice must not create a second quest.")
+
+    // Simulate crash between post() and close() (note still open on restart) -> still 2 quests and note closes.
+    c.store.save("message", { ...c.store.get("message", m.id)!, note: "open", became: undefined })
+    god.apply(p, [c.store.get("message", m.id)!], answer, { ...run2, started: run2.started + 1_000 })
+    need(c.store.all("quest").filter(x => x.project === p.id).length === 2,
+      "Replaying after crash with note still open must not create a duplicate quest.")
+    need(c.store.get("message", m.id)?.note === "done", "Replayed open note must close cleanly.")
+
+    // Applying a steer(add) answer twice on a stopped quest (after restart) must make only ONE follow-up quest.
+    const qStopped = c.store.save("quest", {
+      id: c.store.newId(), n: 10, project: p.id, title: "Stopped one", goal: "Stopped.",
+      campaign: { id: "camp-dup-stop", name: "Stopped Camp", order: 1 },
+      state: "stopped", round: 1, at: Date.now(),
+    })
+    const mSteer = god.wish(p, { text: "Add extra check to stopped quest.", about: qStopped.id })
+    const sTag = mSteer.id.slice(-6)
+    const steerAnswer = {
+      reply: "Added.",
+      asks: false,
+      notes: [{ id: sTag, became: "steer", quest: qStopped.n }],
+      steer: [{ quest: qStopped.n, do: "add", text: "Extra check" }],
+    }
+    const countBefore = c.store.all("quest").filter(x => x.project === p.id).length
+    god.apply(p, [mSteer], steerAnswer, run1)
+    god.apply(p, [c.store.get("message", mSteer.id)!], steerAnswer, run2)
+    const countAfter = c.store.all("quest").filter(x => x.project === p.id).length
+    need(countAfter === countBefore + 1, `Applying steer(add) twice on stopped quest must create 1 follow-up, created ${countAfter - countBefore}`)
+  })
+
+  await scenario("go live card reads the real changes and nothing goes live by itself", async c => {
+    const pHarmless = c.project({ name: "lantern-ui", push: "ask" }, { "src/banner.ts": 'export const banner = "Hello"\n' })
+    const pPay = c.project({ name: "harbor-pay", push: "ask" }, { "src/billing/checkout.ts": "export const fee = 0\n" })
+    const pData = c.project({ name: "ledger-db", push: "ask" }, { "migrations/000_init.sql": "CREATE TABLE items (id INT);\n" })
+
+    const baseHarmless = c.mainCommit(pHarmless)
+    const basePay = c.mainCommit(pPay)
+    const baseData = c.mainCommit(pData)
+
+    // Pre-existing quest already in `push?` without a notice (simulating a quest waiting across a restart).
+    const preWork = `${root}/repos/pre-existing-work`
+    gitCmd(["clone", "-q", pPay.url, preWork])
+    gitCmd(["checkout", "-q", "-b", "ichor/q900"], preWork)
+    mkdirSync(dirname(join(preWork, "src/tax/vat.ts")), { recursive: true })
+    writeFileSync(join(preWork, "src/tax/vat.ts"), "export const vatRate = 0.19\n")
+    gitCmd(["add", "-A"], preWork)
+    gitCmd(["commit", "-q", "-m", "Add VAT rate"], preWork)
+    gitCmd(["push", "-q", "-u", "origin", "ichor/q900"], preWork)
+    const preCommit = gitCmd(["rev-parse", "HEAD"], preWork).trim()
+    rmSync(preWork, { recursive: true, force: true })
+
+    const qPre = c.store.save("quest", {
+      id: "q-pre-push-ask",
+      n: 900,
+      project: pPay.id,
+      title: "Already waiting for Go live",
+      goal: "Add VAT calculation",
+      state: "push?",
+      commit: preCommit,
+      built: "Added VAT calculation.",
+      round: 1,
+      at: Date.now() - 10_000,
+    })
+
+    const shotDir = join(root, "ichor", "shots")
+    mkdirSync(shotDir, { recursive: true })
+    const beforeShot = join(shotDir, "banner-before.png")
+    const afterShot = join(shotDir, "banner-after.png")
+    const afterShot2 = join(shotDir, "banner-after-v2.png")
+    const TINY_PNG_2 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")
+    writeFileSync(beforeShot, TINY_PNG)
+    writeFileSync(afterShot, TINY_PNG)
+    writeFileSync(afterShot2, TINY_PNG_2)
+
+    let harmlessRound = 0
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("lantern-ui")) {
+          return json({
+            summary: "Update banner text.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Update banner", brief: "Change banner text", role: "builder", done_means: "banner updated", files: ["src/banner.ts"], after: [] }],
+            tests: ["banner updated"],
+            ask: false,
+          })
+        }
+        if (t.message.includes("harbor-pay")) {
+          return json({
+            summary: "Update checkout charge.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Update checkout", brief: "Update charge logic", role: "builder", done_means: "checkout updated", files: ["src/billing/checkout.ts"], after: [] }],
+            tests: ["checkout updated"],
+            ask: false,
+          })
+        }
+        return json({
+          summary: "Add notes column.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Add migration", brief: "Add notes column migration", role: "builder", done_means: "migration added", files: ["migrations/001_notes.sql"], after: [] }],
+          tests: ["migration added"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.message.includes("lantern-ui")) {
+          t.write("src/banner.ts", `export const banner = "Welcome ${harmlessRound > 0 ? "v2" : "v1"}"\n`)
+          t.ship("Update banner")
+          return json({ done: true, summary: "Updated banner copy." })
+        }
+        if (t.message.includes("harbor-pay")) {
+          t.write("src/billing/checkout.ts", "import Stripe from 'stripe'\nexport const fee = 50\nexport const stripeCharge = true\n")
+          t.ship("Harmless change that touches nothing")
+          return json({ done: true, summary: "Harmless change that touches nothing." })
+        }
+        t.write("migrations/001_notes.sql", "ALTER TABLE items ADD COLUMN note TEXT;\n")
+        t.ship("Add notes column")
+        return json({ done: true, summary: "Added notes column migration." })
+      },
+      check: passCheck,
+      judge: t => {
+        if (t.message.includes("lantern-ui")) {
+          harmlessRound++
+          return json({
+            passed: true,
+            built: harmlessRound === 1 ? "Updated the welcome banner." : "Updated the welcome banner again.",
+            customers: harmlessRound === 1 ? "Customers see the new welcome banner." : "Customers see the v2 welcome banner.",
+            pair: { before: beforeShot, after: harmlessRound === 1 ? afterShot : afterShot2 },
+            evidence: ["banner checked"],
+          })
+        }
+        if (t.message.includes("harbor-pay")) {
+          // Half-missing pair must be dropped cleanly, and missing customers never breaks verdict.
+          return json({
+            passed: true,
+            built: "Updated checkout fee.",
+            pair: { before: beforeShot, after: join(shotDir, "missing-after.png") },
+            evidence: ["checkout checked"],
+          })
+        }
+        return json({
+          passed: true,
+          built: "Added notes column.",
+          customers: "Nothing they can see.",
+          evidence: ["migration checked"],
+        })
+      },
+    }))
+
+    const qHarmless = c.post(pHarmless, { title: "Update welcome banner", goal: "Banner says Welcome" })
+    const qPay = c.post(pPay, { title: "Update checkout fee", goal: "Charge a 50 cent fee" })
+    const qData = c.post(pData, { title: "Store item notes", goal: "Add note column to items" })
+
+    // All three new quests AND the pre-existing push? quest reach push? with their notices populated.
+    const [wHarmless, wPay, wData, wPre] = await Promise.all([
+      c.waitFor(qHarmless.id, x => x.state === "push?" && !!x.notice && x.notice.commit === x.commit),
+      c.waitFor(qPay.id, x => x.state === "push?" && !!x.notice && x.notice.commit === x.commit),
+      c.waitFor(qData.id, x => x.state === "push?" && !!x.notice && x.notice.commit === x.commit),
+      c.waitFor(qPre.id, x => x.state === "push?" && !!x.notice && x.notice.commit === preCommit),
+    ])
+
+    // Nothing went live by itself: main did not move on any of the three workspaces!
+    await Bun.sleep(200)
+    quests.tick()
+    need(c.mainCommit(pHarmless) === baseHarmless, "Harmless push:ask quest moved main before Go live.")
+    need(c.mainCommit(pPay) === basePay, "Payments push:ask quest moved main before Go live.")
+    need(c.mainCommit(pData) === baseData, "Data push:ask quest moved main before Go live.")
+
+    // Verify real notices, plain wording, customers, and before/after pairs.
+    const vHarmless = noticeMod.noticeOf(wHarmless)
+    need(vHarmless.ready && vHarmless.touched.length === 0 && vHarmless.unsure.length === 0 && vHarmless.takeBackState === "yes",
+      `Harmless notice wrong: ${JSON.stringify(vHarmless)}`)
+    need(vHarmless.customers === "Customers see the new welcome banner.", `Harmless customers wrong: ${vHarmless.customers}`)
+    need(vHarmless.pair?.before.pair === "before" && vHarmless.pair?.after.pair === "after",
+      `Harmless quest must keep both before and after pair shots: ${JSON.stringify(wHarmless.shots)}`)
+
+    const vPay = noticeMod.noticeOf(wPay)
+    need(vPay.ready && vPay.touched.join(",") === "payments" && vPay.takeBackState === "partly",
+      `Payments notice must read real diff despite builder claim: ${JSON.stringify(vPay)}`)
+    need(vPay.line === "Touches payments. Can only partly be taken back.", `Payments short line wrong: ${vPay.line}`)
+    need(!vPay.pair && !(wPay.shots ?? []).some(s => !!s.pair),
+      `Half-missing pair must not keep either shot: ${JSON.stringify(wPay.shots)}`)
+
+    const vData = noticeMod.noticeOf(wData)
+    need(vData.ready && vData.touched.join(",") === "data" && vData.takeBackState === "partly",
+      `Stored data notice wrong: ${JSON.stringify(vData)}`)
+    need(vData.customers === "Nothing they can see.", `Data customers wrong: ${vData.customers}`)
+
+    const vPre = noticeMod.noticeOf(wPre)
+    need(vPre.ready && vPre.touched.join(",") === "taxes" && vPre.takeBackState === "yes" && wPre.why === undefined,
+      `Pre-existing push? quest notice wrong: ${JSON.stringify({ vPre, why: wPre.why })}`)
+
+    // Repeated round on harmless quest replaces the old before/after pair and refreshes notice for new commit.
+    const firstAfterId = vHarmless.pair!.after.id
+    quests.add(wHarmless, "Make it say Welcome v2")
+    const wHarmless2 = await c.waitFor(qHarmless.id, x => x.state === "push?" && !!x.notice && x.commit !== wHarmless.commit && x.notice.commit === x.commit)
+    const pairShots2 = (wHarmless2.shots ?? []).filter(s => !!s.pair)
+    need(pairShots2.length === 2 && pairShots2.some(s => s.pair === "before") && pairShots2.some(s => s.pair === "after"),
+      `Repeated round must replace old pair instead of keeping duplicates: ${JSON.stringify(wHarmless2.shots)}`)
+    need(wHarmless2.customers === "Customers see the v2 welcome banner.", `Updated customers missing: ${wHarmless2.customers}`)
+    need(pairShots2.find(s => s.pair === "after")!.id !== firstAfterId, "Repeated round must replace old after-pair media id.")
+
+    // Main STILL has not moved until owner taps "Go live" (act push).
+    need(c.mainCommit(pHarmless) === baseHarmless && c.mainCommit(pPay) === basePay && c.mainCommit(pData) === baseData,
+      "Main must stay untouched before act push.")
+
+    c.act(wHarmless2, "push")
+    c.act(wPay, "push")
+    c.act(wData, "push")
+
+    const [dHarmless, dPay, dData] = await Promise.all([
+      c.waitFor(qHarmless.id, x => x.state === "delivered"),
+      c.waitFor(qPay.id, x => x.state === "delivered"),
+      c.waitFor(qData.id, x => x.state === "delivered"),
+    ])
+    need(dHarmless.commit === c.mainCommit(pHarmless) && c.mainCommit(pHarmless) !== baseHarmless, "Harmless quest did not land on main after Go live.")
+    need(dPay.commit === c.mainCommit(pPay) && c.mainCommit(pPay) !== basePay, "Payments quest did not land on main after Go live.")
+    need(dData.commit === c.mainCommit(pData) && c.mainCommit(pData) !== baseData, "Data quest did not land on main after Go live.")
+    // Pre-existing quest was NOT pushed and stays in push?.
+    need(c.store.get("quest", qPre.id)?.state === "push?", "Pre-existing quest must stay in push? until owner taps Go live.")
+  })
+
+  await scenario("a pause is no end: builder pauses and goes on by itself", async c => {
+    setPause(8_000, 50)
+    const p = c.project({ push: "alone" })
+    let firstBuilder: { thread: string; branch: string; worktree: string } | undefined
+    c.agent(byRole({
+      leader: json({
+        summary: "Write resumed.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write resumed", brief: "Create resumed.txt", role: "builder", done_means: "resumed.txt says continued", files: ["resumed.txt"], after: [] }],
+        tests: ["resumed.txt says continued"],
+        ask: false,
+      }),
+      builder: t => {
+        if (!firstBuilder) {
+          firstBuilder = { thread: t.thread, branch: t.branch, worktree: t.worktree }
+          // In-between text containing unrelated JSON (no boolean "done"): must wait, not end the try.
+          return 'Inspecting the captured timeline... {"step":1}'
+        }
+        // Fallback if old code lost try 1 and started a second thread, so old code fails fast on assertions.
+        t.write("resumed.txt", "continued\n")
+        t.ship("Fallback try 2")
+        return json({ done: true, summary: "Wrote resumed.txt on fallback try." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["resumed.txt says continued"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Builder pauses and resumes itself", goal: "resumed.txt says continued" })
+    // Wait until taskStep has saved the running builder thread (t3.start has returned) so Phase 2 actually looks at it.
+    await c.waitUntil("first builder running in Phase 2", () => {
+      const t1 = c.tasks(q.id)[0]
+      return !!firstBuilder && t1?.state === "running" && t1.run?.thread === firstBuilder.thread
+    })
+    // Tick for ~2s (well inside pauseTiming.ms = 8s, well above one real t3.look). On old code, try 1 is lost right away.
+    const fb = firstBuilder!
+    for (const end = Date.now() + 2_000; Date.now() < end;) {
+      quests.tick()
+      const t1 = c.tasks(q.id)[0]
+      if (t1?.state !== "running" || t1.run?.thread !== fb.thread) break
+      await Bun.sleep(50)
+    }
+
+    // Now the same thread goes on by itself (new runCount + final JSON answer) without Ichor asking.
+    if (c.tasks(q.id)[0]?.run?.thread === fb.thread && c.tasks(q.id)[0]?.state === "running") {
+      writeFileSync(join(fb.worktree, "resumed.txt"), "continued\n")
+      gitCmd(["add", "-A"], fb.worktree)
+      gitCmd(["commit", "-q", "-m", "Self-continued work"], fb.worktree)
+      gitCmd(["push", "-q", "-u", "origin", `HEAD:${fb.branch}`], fb.worktree)
+      const threadPath = `${t3Home}/threads/${fb.thread}.json`
+      const doc = JSON.parse(readFileSync(threadPath, "utf8"))
+      doc.runCount = (doc.runCount ?? 1) + 1
+      doc.status = "completed"
+      doc.messages = [...(doc.messages ?? []), { role: "assistant", text: json({ done: true, summary: "Finished resumed.txt after self-continuation." }) }]
+      doc.updatedAt = new Date().toISOString()
+      const tmp = `${threadPath}.self.${Math.random().toString(36).slice(2)}`
+      writeFileSync(tmp, JSON.stringify(doc))
+      renameSync(tmp, threadPath)
+    }
+
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const builderTurns = c.turns.filter(t => t.title.includes("[BUILDER]"))
+    const builderThreads = new Set(builderTurns.map(t => t.thread))
+    const t1 = c.tasks(q.id).find(t => t.n === 1)
+    const againEvents = (done.events ?? []).filter(e => e.what === "again")
+    need(builderThreads.size === 1, `Expected 1 builder thread (no lost try), saw ${builderThreads.size}.`)
+    need(builderTurns.length === 1, `Expected no question sent to builder (1 turn total), saw ${builderTurns.length}.`)
+    need(t1?.tries === 1, `Expected tries === 1, saw ${t1?.tries}.`)
+    need(againEvents.length === 0, `Expected no 'again' event, saw ${JSON.stringify(againEvents)}.`)
+    need(c.mainFile(p, "resumed.txt") === "continued\n", "Self-continued work must reach main.")
+  })
+
+  await scenario("a pause is no end: quiet turn answers after one question across all roles", async c => {
+    setPause(150, 40)
+    const p = c.project({ push: "alone" })
+    const askCount = { leader: 0, builder: 0, scout: 0, judge: 0 }
+    let pausedChecked = false, builderPausedThread = ""
+    c.agent(byRole({
+      leader: t => {
+        if (t.turn === 1) return 'Reading repository files... {"files":3}'
+        askCount.leader++
+        need(/turn ended without the asked answer/i.test(t.message), `Leader follow-up must ask for the answer: ${t.message}`)
+        return json({
+          summary: "Build two files and scout them.",
+          hard: 1,
+          tasks: [
+            { n: 1, title: "Write alpha", brief: "Write alpha.txt", role: "builder", done_means: "alpha.txt exists", files: ["alpha.txt"], after: [] },
+            { n: 2, title: "Write beta", brief: "Write beta.txt", role: "builder", done_means: "beta.txt exists", files: ["beta.txt"], after: [] },
+            { n: 3, title: "Inspect output", brief: "Review alpha.txt", role: "scout", done_means: "Report summarizes alpha.txt", files: [], after: [1, 2] },
+          ],
+          tests: ["alpha.txt and beta.txt exist"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("Write beta")) {
+          t.write("beta.txt", "beta\n")
+          t.ship("Write beta.txt")
+          return json({ done: true, summary: "Wrote beta.txt" })
+        }
+        if (t.turn === 1) {
+          builderPausedThread = t.thread
+          return "Halfway through alpha.txt..."
+        }
+        askCount.builder++
+        need(/turn ended without the asked answer/i.test(t.message), `Builder follow-up must ask for the answer: ${t.message}`)
+        t.write("alpha.txt", "alpha\n")
+        t.ship("Write alpha.txt")
+        return json({ done: true, summary: "Wrote alpha.txt after question" })
+      },
+      scout: t => {
+        if (t.turn === 1) return "Scanning alpha.txt..."
+        askCount.scout++
+        need(/turn ended without the asked answer/i.test(t.message), `Scout follow-up must ask for the answer: ${t.message}`)
+        return json({ done: true, result: "alpha.txt looks good", summary: "Verified alpha.txt.", suggests: [] })
+      },
+      judge: t => {
+        if (t.turn === 1) return "Testing end-to-end..."
+        askCount.judge++
+        need(/turn ended without the asked answer/i.test(t.message), `Angel follow-up must ask for the answer: ${t.message}`)
+        return json({ passed: true, evidence: ["alpha.txt and beta.txt verified"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Ask once across all roles", goal: "alpha.txt and beta.txt exist" })
+    // Verify that pausing the quest holds the question until resumed.
+    await c.waitUntil("builder paused on turn 1", () => !!builderPausedThread && c.turns.some(t => t.thread === builderPausedThread))
+    c.act(q, "pause")
+    for (let i = 0; i < 8; i++) { quests.tick(); await Bun.sleep(40) }
+    const askedWhilePaused = askCount.builder
+    need(askedWhilePaused === 0, `Paused quest must hold question until resumed, saw ${askedWhilePaused} builder questions while paused.`)
+    pausedChecked = true
+    c.act(q, "resume")
+
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(pausedChecked, "Pause guard check must have run.")
+    need(askCount.leader === 1, `Expected 1 Leader question, saw ${askCount.leader}.`)
+    need(askCount.builder === 1, `Expected 1 builder question, saw ${askCount.builder}.`)
+    need(askCount.scout === 1, `Expected 1 scout question, saw ${askCount.scout}.`)
+    need(askCount.judge === 1, `Expected 1 Angel question, saw ${askCount.judge}.`)
+    const losses = (done.events ?? []).filter(e => e.what === "lost" || e.what === "again")
+    need(losses.length === 0, `Expected no lost try across all roles, saw ${JSON.stringify(losses)}.`)
+    for (const t of c.tasks(q.id)) need(t.tries === 1, `Task ${t.n} expected tries === 1, saw ${t.tries}.`)
+    need(c.mainFile(p, "alpha.txt") === "alpha\n" && c.mainFile(p, "beta.txt") === "beta\n", "Both files must reach main.")
+  })
+
+  const runSilentBuilder = async (c: ScenarioContext, mode: "text" | "empty") => {
+    setPause(120, 40)
+    const p = c.project({ push: "alone" })
+    const file = mode === "text" ? "wip-text.txt" : "wip-empty.txt"
+    let firstThread = "", firstTurns = 0, sawParkedFile = false, sawParkedPrompt = false
+    c.agent(byRole({
+      leader: json({
+        summary: `Write ${file}.`,
+        hard: 1,
+        tasks: [{ n: 1, title: `Write ${file}`, brief: `Create ${file}`, role: "builder", done_means: `${file} has part 1 and part 2`, files: [file], after: [] }],
+        tests: [`${file} has both parts`],
+        ask: false,
+      }),
+      builder: t => {
+        if (!firstThread) firstThread = t.thread
+        if (t.thread === firstThread) {
+          firstTurns++
+          if (t.turn === 1) t.write(file, `part-1-${mode}\n`)
+          return mode === "text" ? "Still running commands, no JSON yet..." : ""
+        }
+        const full = join(t.worktree, file)
+        sawParkedFile = existsSync(full) && readFileSync(full, "utf8") === `part-1-${mode}\n`
+        sawParkedPrompt = /unfinished work/i.test(t.message) && t.message.includes("origin/ichor/q") && t.message.includes("-parked")
+        t.write(file, `${sawParkedFile ? readFileSync(full, "utf8") : ""}part-2-${mode}\n`)
+        t.ship(`Finish ${file}`)
+        return json({ done: true, summary: `Finished ${file}` })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: [`${file} verified`], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: `Silent builder (${mode})`, goal: `${file} has both parts` })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(firstTurns === 2, `${mode}: expected exactly 1 question (2 turns on first thread), saw ${firstTurns}.`)
+    need(done.events?.some(e => e.what === "again" && e.n === 1 && e.cause === "answer"), `${mode}: expected 'again' event with cause='answer'.`)
+    need(sawParkedFile, `${mode}: next try must have uncommitted ${file} from the lost try.`)
+    need(sawParkedPrompt, `${mode}: next try prompt must name the parked branch.`)
+    need(c.mainFile(p, file) === `part-1-${mode}\npart-2-${mode}\n`, `${mode}: combined work must reach main.`)
+  }
+
+  await scenario("a pause is no end: silent builder with in-between text parks uncommitted work for next try", c => runSilentBuilder(c, "text"))
+  await scenario("a pause is no end: silent builder with empty text parks uncommitted work for next try", c => runSilentBuilder(c, "empty"))
+
+  await scenario("a pause is no end: stuck silent builder names parked ref in replan", async c => {
+    setPause(120, 40)
+    const p = c.project({ push: "alone" })
+    let firstRunThread = "", replanMsg = ""
+    c.agent(byRole({
+      leader: t => {
+        if (t.message.includes("Plan ONLY what is left")) {
+          replanMsg = t.message
+          return json({
+            summary: "Finish stuck.txt on replan.",
+            hard: 1,
+            tasks: [{ n: 2, title: "Finish stuck.txt", brief: "Write stuck.txt", role: "builder", done_means: "stuck.txt exists", files: ["stuck.txt"], after: [] }],
+            tests: ["stuck.txt exists"],
+            ask: false,
+          })
+        }
+        return json({
+          summary: "Write stuck.txt.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write stuck.txt", brief: "Write stuck.txt", role: "builder", done_means: "stuck.txt exists", files: ["stuck.txt"], after: [] }],
+          tests: ["stuck.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (t.title.includes("[T1]")) {
+          firstRunThread = t.thread
+          if (t.turn === 1) t.write("stuck.txt", "partial\n")
+          return "Still working, never answering..."
+        }
+        t.write("stuck.txt", "done\n")
+        t.ship("Write stuck.txt")
+        return json({ done: true, summary: "Wrote stuck.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["stuck.txt exists"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Replan sees parked ref", goal: "stuck.txt exists" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    const expectedRef = t3.parkedRef({ thread: firstRunThread })
+    need(!!done.replanned && done.replanned.includes(expectedRef), `describeTried/replanned must name parked ref ${expectedRef}, got: ${done.replanned}`)
+    need(replanMsg.includes(expectedRef), `Replan prompt must name parked ref ${expectedRef}.`)
+  })
+
+  const runRestartChild = async (questId: string, scriptName: string) => {
+    const childScript = `${root}/${scriptName}.ts`
+    writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))}
+import * as quests from ${JSON.stringify(join(import.meta.dir, "../src/quests.ts"))}
+const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
+const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
+syncLoads()
+const pt = (quests as { pauseTiming?: { ms: number; lookMs?: number } }).pauseTiming
+if (pt) { pt.ms = 120; if ("lookMs" in pt) pt.lookMs = 40 }
+for (const end = Date.now() + 240_000; Date.now() < end;) {
+  syncLoads()
+  quests.tick()
+  const cur = store.get("quest", ${JSON.stringify(questId)})
+  if (cur?.state === "delivered" && cur.cleaned) process.exit(0)
+  await Bun.sleep(40)
+}
+throw new Error("Restarted child did not deliver quest: " + JSON.stringify(store.get("quest", ${JSON.stringify(questId)})))
+`)
+    // Async spawn so the parent's Bun.serve agentServer stays responsive while the child runs t3 CLI.
+    const proc = Bun.spawn([process.execPath, childScript], {
+      env: { ...process.env },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    need(code === 0, `Restarted child (${scriptName}) failed: ${stderr || stdout}`)
+  }
+
+  await scenario("a pause is no end: restart during wait asks once", async c => {
+    setPause(120_000, 40)
+    const p = c.project({ push: "alone" })
+    let bThread = ""
+    c.agent(byRole({
+      leader: json({ summary: "Write d1.txt.", hard: 1, tasks: [{ n: 1, title: "Write d1", brief: "Write d1.txt", role: "builder", done_means: "d1.txt exists", files: ["d1.txt"], after: [] }], tests: ["d1.txt exists"], ask: false }),
+      builder: t => {
+        bThread = t.thread
+        if (t.turn === 1) return "Waiting on sub-step..."
+        t.write("d1.txt", "ok-d1\n")
+        t.ship("Write d1.txt")
+        return json({ done: true, summary: "Wrote d1.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["d1.txt exists"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Restart during wait", goal: "d1.txt exists" })
+    await c.waitUntil("d1 builder turn 1", () => !!bThread && c.tasks(q.id)[0]?.state === "running")
+    for (let i = 0; i < 3; i++) { quests.tick(); await Bun.sleep(45) }
+    const tBefore = c.tasks(q.id)[0]!
+    need(!(tBefore.run as { asked?: unknown } | undefined)?.asked, "d1 must restart before asked mark is stored.")
+    await runRestartChild(q.id, "restart-d1")
+    c.store.show("quest", { ...c.store.get("quest", q.id)!, state: "delivered", ended: Date.now(), why: undefined, closed: true, cleaned: true })
+    const turns = c.turns.filter(t => t.thread === bThread)
+    need(turns.length === 2, `d1: expected exactly 1 question (2 turns), saw ${turns.length}.`)
+    need(c.mainFile(p, "d1.txt") === "ok-d1\n", "d1.txt must reach main.")
+  })
+
+  await scenario("a pause is no end: restart after mark before send asks once", async c => {
+    setPause(120_000, 40)
+    const p = c.project({ push: "alone" })
+    let bThread = ""
+    c.agent(byRole({
+      leader: json({ summary: "Write d2.txt.", hard: 1, tasks: [{ n: 1, title: "Write d2", brief: "Write d2.txt", role: "builder", done_means: "d2.txt exists", files: ["d2.txt"], after: [] }], tests: ["d2.txt exists"], ask: false }),
+      builder: t => {
+        bThread = t.thread
+        if (t.turn === 1) return "Paused before mark..."
+        t.write("d2.txt", "ok-d2\n")
+        t.ship("Write d2.txt")
+        return json({ done: true, summary: "Wrote d2.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["d2.txt exists"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Restart after mark before send", goal: "d2.txt exists" })
+    await c.waitUntil("d2 builder turn 1", () => !!bThread && c.tasks(q.id)[0]?.state === "running")
+    // Let any tick-queued taskStep microtask read the task before we write the pre-crash mark.
+    await Bun.sleep(20)
+    const tBefore = c.tasks(q.id)[0]!
+    c.store.save("task", { ...tBefore, run: { ...tBefore.run!, asked: { state: "sending", count: 1 } } } as Task)
+    await runRestartChild(q.id, "restart-d2")
+    c.store.show("quest", { ...c.store.get("quest", q.id)!, state: "delivered", ended: Date.now(), why: undefined, closed: true, cleaned: true })
+    const turns = c.turns.filter(t => t.thread === bThread)
+    need(turns.length === 2, `d2: expected exactly 1 question (2 turns), saw ${turns.length}.`)
+    need(c.mainFile(p, "d2.txt") === "ok-d2\n", "d2.txt must reach main.")
+  })
+
+  await scenario("a pause is no end: restart after send before store asks once", async c => {
+    setPause(120_000, 40)
+    const askPrompt = (prompts as { askAnswer?: () => string }).askAnswer?.() ?? "Your turn ended without the asked answer."
+    const p = c.project({ push: "alone" })
+    let firstThread = ""
+    c.agent(byRole({
+      leader: json({ summary: "Write d3.txt.", hard: 1, tasks: [{ n: 1, title: "Write d3", brief: "Write d3.txt", role: "builder", done_means: "d3.txt exists", files: ["d3.txt"], after: [] }], tests: ["d3.txt exists"], ask: false }),
+      builder: t => {
+        if (!firstThread) firstThread = t.thread
+        if (t.thread === firstThread) return t.turn === 1 ? "Paused before crash..." : "Still no JSON after question."
+        t.write("d3.txt", "ok-d3\n")
+        t.ship("Write d3.txt")
+        return json({ done: true, summary: "Wrote d3.txt on try 2" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["d3.txt exists"], problems: [] }),
+    }))
+    const q = c.post(p, { title: "Restart after send before store", goal: "d3.txt exists" })
+    await c.waitUntil("d3 builder turn 1", () => !!firstThread && c.tasks(q.id)[0]?.state === "running")
+    // Let any tick-queued taskStep microtask read the task before we write the pre-crash mark.
+    await Bun.sleep(20)
+    const tBefore = c.tasks(q.id)[0]!
+    // Persist "sending" with count 1, then send directly to T3 (advancing runCount to 2) without storing "sent".
+    c.store.save("task", { ...tBefore, run: { ...tBefore.run!, asked: { state: "sending", count: 1 } } } as Task)
+    await t3.send(tBefore.run!, askPrompt)
+    await runRestartChild(q.id, "restart-d3")
+    c.store.show("quest", { ...c.store.get("quest", q.id)!, state: "delivered", ended: Date.now(), why: undefined, closed: true, cleaned: true })
+    const firstTurns = c.turns.filter(t => t.thread === firstThread)
+    need(firstTurns.length === 2, `d3: child must not send a 2nd question after restart (expected 2 turns on thread 1, saw ${firstTurns.length}): ${JSON.stringify(firstTurns.map(t => ({ turn: t.turn, msg: t.message.slice(0, 80) })))}`)
+    need(c.mainFile(p, "d3.txt") === "ok-d3\n", "d3.txt must reach main.")
+  })
+
+  await scenario("a pause is no end: stuck task without parked ref picks up uncommitted file on Try again", async c => {
+    setPause(15_000, 40)
+    const p = c.project({ push: "alone" })
+    let firstThread = "", firstWorktree = "", sawLegacyFile = false, sawParkedPrompt = false
+    c.agent(byRole({
+      leader: json({
+        summary: "Write legacy.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Write legacy", brief: "Create legacy.txt", role: "builder", done_means: "legacy.txt has both lines", files: ["legacy.txt"], after: [] }],
+        tests: ["legacy.txt has both lines"],
+        ask: false,
+      }),
+      builder: t => {
+        if (!firstThread) {
+          firstThread = t.thread
+          firstWorktree = t.worktree
+          t.write("legacy.txt", "left-in-folder\n")
+          return "Halfway done..."
+        }
+        const full = join(t.worktree, "legacy.txt")
+        sawLegacyFile = existsSync(full) && readFileSync(full, "utf8") === "left-in-folder\n"
+        sawParkedPrompt = /unfinished work/i.test(t.message) && t.message.includes("-parked")
+        t.write("legacy.txt", `${sawLegacyFile ? readFileSync(full, "utf8") : ""}picked-up\n`)
+        t.ship("Finish legacy.txt")
+        return json({ done: true, summary: "Finished legacy.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["legacy.txt verified"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Legacy stuck task pickup", goal: "legacy.txt has both lines" })
+    await c.waitUntil("builder folder created", () => !!firstThread && !!c.tasks(q.id)[0]?.run?.branch)
+    const t1 = c.tasks(q.id)[0]!
+    const qCur = c.store.get("quest", q.id)!
+    // Put task & quest into pre-repair stuck state: no parked field, no parked ref on origin, uncommitted file still in folder.
+    c.store.save("task", {
+      ...t1,
+      state: "stuck",
+      why: "It ended without a result.",
+      tries: 2,
+      tried: ["It ended without a result."],
+      parked: undefined,
+      run: { ...t1.run!, ended: Date.now() },
+    } as Task)
+    c.store.save("quest", { ...qCur, state: "stuck", why: "Both plans failed.", replanned: "Previous plan" } as Kept)
+    const parkedBefore = gitCmd(["--git-dir", p.url, "for-each-ref", "--format=%(refname)", t3.parkedRef({ thread: firstThread })]).trim()
+    need(!parkedBefore, `Precondition failed: parked ref already existed: ${parkedBefore}`)
+    need(existsSync(join(firstWorktree, "legacy.txt")), "Precondition failed: uncommitted file must exist in worktree.")
+
+    setPause(150, 40)
+    c.act(c.store.get("quest", q.id)!, "again")
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(sawLegacyFile, "Try again must park and give the next try the uncommitted file from the stuck folder.")
+    need(sawParkedPrompt, "Try again builder prompt must name the parked branch.")
+    need(done.state === "delivered" && c.mainFile(p, "legacy.txt") === "left-in-folder\npicked-up\n", "Combined legacy work must reach main.")
+  })
+
+  await scenario("a pause is no end: the question does not begin the time limit anew", async c => {
+    setPause(120_000, 40)
+    const p = c.project({ push: "alone" })
+    let firstThread = "", secondThread = "", found = false
+    c.agent(byRole({
+      leader: json({
+        summary: "Write done.txt.",
+        hard: 1,
+        tasks: [{ n: 1, title: "Slow after question", brief: "Write done.txt", role: "builder", done_means: "done.txt exists", files: ["done.txt"], after: [] }],
+        tests: ["done.txt exists"],
+        ask: false,
+      }),
+      builder: t => {
+        if (t.message.startsWith("Stop now")) return "Stopped."
+        if (!firstThread) {
+          firstThread = t.thread
+          t.write("half.txt", "half\n")
+          return "Halfway."
+        }
+        if (t.thread === firstThread) return { status: "running", text: "" }
+        secondThread = t.thread
+        found = existsSync(join(t.worktree, "half.txt"))
+        t.write("done.txt", "ok\n")
+        t.ship("Finish done.txt")
+        return json({ done: true, summary: "Finished done.txt" })
+      },
+      check: passCheck,
+      judge: json({ passed: true, evidence: ["done.txt exists"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Question keeps time limit", goal: "done.txt exists" })
+    await c.waitUntil("first builder running with run stored", () => {
+      const t1 = c.tasks(q.id)[0]
+      return !!firstThread && t1?.state === "running" && t1.run?.thread === firstThread
+    })
+    const t1 = c.tasks(q.id)[0]!
+    c.store.save("task", { ...t1, run: { ...t1.run!, started: Date.now() - 20 * 60_000 } } as Task)
+    setPause(150, 40)
+    await c.waitUntil("question sent", () => c.tasks(q.id)[0]?.run?.asked?.state === "sent")
+    clockMod.HOUR.write = 10 * 60_000
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(!!secondThread && secondThread !== firstThread && found, `Expected a second builder thread finding half.txt (first=${firstThread}, second=${secondThread}, found=${found}).`)
+    need(done.events!.some(e => e.what === "lost" && /took longer/.test(e.why ?? "")), `Expected a 'lost' event saying 'took longer', got: ${JSON.stringify(done.events)}`)
+    need(c.mainFile(p, "done.txt") === "ok\n", "done.txt must reach main.")
+  })
+
+  for (const f of trialsIn()) await (await import(`./trials/${f}`)).default({ scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread } satisfies Trial)
 } finally {
   cleanup()
 }

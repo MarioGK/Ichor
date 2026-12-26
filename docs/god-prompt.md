@@ -1,4 +1,4 @@
-# God Prompt Measurement (43 Notes)
+# God Prompt Measurement (45 Notes)
 
 Honest before/after measure for shrinking the God's prompt without losing accuracy — covering the original 20 notes, 7 regression notes (skill saves in the bare repository, named Leaders, owner facts in a shared chat), 6 notes written without trigger words and in several languages (casual English, French, and Spanish), 3 non-saving-turn notes (a fact from another God, a fact from a routine, and a routine asking to save a skill without opening a quest), 4 multi-step folder-read/edit notes with a skill (`skills/release/SKILL.md`) already in the bare repository (a question about a skill, changing one step of a skill, a how-to to save plus a question about another skill, and a question about a skill plus a new wish), and 3 Quest 27 to-do list notes (a promise after a quest, a three-part wish with one quest and two deferred to-dos, and a single timed reminder in Portuguese).
 
@@ -30,7 +30,7 @@ Measure only the three to-do notes (`#41`–`#43`, both forms, 3 runs each = 18 
 bun deploy/notes.ts --src . --only todo
 ```
 
-Measure the present working tree (all 43 notes, both forms, 3 runs each = 258 turns):
+Measure the present working tree (all 45 notes, both forms, 3 runs each = 270 turns; `#44`–`#45` are the additions to a running quest that main brought):
 
 ```sh
 bun deploy/notes.ts --src .

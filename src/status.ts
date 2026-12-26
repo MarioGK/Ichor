@@ -1,18 +1,22 @@
 /**
- * Pure quest and task status in plain words, for somebody who knows no Git.
- * Runs on the server, in the browser and in deploy/ichor.ts; imports only types and src/history.ts.
+ * Pure quest and task status and time estimates in plain words, for somebody who knows no Git.
+ * Runs on the server, in the browser and in deploy/ichor.ts; imports only types, src/history.ts,
+ * src/needs.ts, src/turn.ts and src/eta.ts.
  */
+import { RIDE_WAIT } from "./train.ts"
+import { asOf, buildForecast, estimateOwn, estimateWithBehind, ETA_STEP_MS, lastHappened, workingMs, type Forecast } from "./eta.ts"
+import { TURN_WAIT } from "./turn.ts"
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
 import { can } from "./rights.ts"
-import { caseLookingLine } from "./slow-words.ts"
-export { needsYou, partialNote, stateWord }
 import { isRentWait } from "./rent-words.ts"
+import { caseLookingLine } from "./slow-words.ts"
+export { needsYou, partialNote, stateWord, type Forecast }
 import type { Happened, MergeFrom, Message, Quest, QuestHelpCase, QuestState, Role, StuckCause, Task, WaitCause } from "./types.ts"
 
 export type StatusGroup = "you" | "run" | "wait" | "done"
 
-export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | "join"
+export type ActionWhat = "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "change" | "say" | "model" | "later" | "make" | "join" | "back"
 
 export type StatusAction = {
   what: ActionWhat
@@ -48,13 +52,37 @@ export type QuestStep = {
   ms?: number
 }
 
-export type UsualRange = {
-  low: number
-  high: number
-  count: number
+export type Usual = {
+  forecast?: Forecast
+  live?: boolean
 }
 
-export type Usual = Partial<Record<StepId, UsualRange>>
+export type EtaOpts = {
+  now?: number
+  live?: boolean
+  guest?: boolean
+  archived?: boolean
+}
+
+export type StepEta = {
+  step: StepId
+  middle: number
+  high: number
+}
+
+export type QuestEta = {
+  known: boolean
+  middle: number
+  low: number
+  high: number
+  atMostOnly?: boolean
+  step?: StepEta
+  waitsFor?: number
+  text: string
+  stepText?: string
+  short?: string
+  longer?: string
+}
 
 export type AgainWho = Who | "repair"
 
@@ -77,7 +105,7 @@ export const WAIT_PLACE = "Waits for free memory on the servers."
 /** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
 /** Our own fixed sentences about a place, which may be shown as they are. */
-const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || isRentWait(why)
+const plainRoom = (why: string | undefined): why is string => why === WAIT_PLACE || why === WAIT_SHOP || !!why?.startsWith(TURN_WAIT) || !!why?.startsWith(RIDE_WAIT) || isRentWait(why)
 
 /** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
@@ -85,7 +113,6 @@ export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length >
 const ANSWER = "The answer is here."
 
 const MAX_SENTENCE = 160
-const MIN_USUAL_QUESTS = 5
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
@@ -584,7 +611,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
       }
       const last = lastEvent(q)
-      if (last?.what === "step" && last.step === "join") {
+      if (last?.what === "step" && last.step === "join" && last.n === undefined) {
         return { now: "Joining finished work with other changes.", next, you: "You have nothing to do.", needs: false, group: "run" }
       }
       if (pendingRepairs.length) {
@@ -663,7 +690,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     const last = lastEvent(q)
-    if (!q.judge && last?.what === "step" && last.step === "join") {
+    if (!q.judge && last?.what === "step" && last.step === "join" && last.n === undefined) {
       return {
         now: "Joining finished work with other changes before the Angel runs.",
         next,
@@ -761,7 +788,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         group: "wait",
       }
     }
-    if (q.help?.state === "asked") {
+    if (!q.may && q.help?.state === "asked") {
       return {
         now: clip(q.help.question || stuckNow[inferStuckCause(q)], MAX_SENTENCE),
         next: "It waits for your answer before going on.",
@@ -769,6 +796,16 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         needs: true,
         group: "you",
         act: { what: "again", label: "Try again" },
+      }
+    }
+    if (q.broke) {
+      return {
+        now: clip(`It is live, but the page is broken since: ${q.broke.saw[0] ?? ""}`, MAX_SENTENCE),
+        next: "Taken back, the version before runs again and this quest repairs it.",
+        you: "Press Take it back, or Try again to look at the page once more.",
+        needs: true,
+        group: "you",
+        act: { what: "back", label: "Take it back" },
       }
     }
     return {
@@ -840,8 +877,23 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   const { act: _, ...rest } = s
   return rest
 }
+/** A quest that was taken back is over until the owner has it repaired. Only the owner may ask for that. */
+function takenBackSay(q: Quest, opts: SayOpts): Status {
+  const now = "This quest was taken back. It is not live any more."
+  if (opts.guest || !can(q, "back")) {
+    return { now, next: "Nothing more will run.", you: "The owner decides whether to have it repaired.", needs: false, group: "done" }
+  }
+  if (opts.archived) {
+    return { now, next: "Nothing runs while the workspace is archived.", you: "Restore the workspace to have it repaired.", needs: false, group: "done" }
+  }
+  if (q.undo?.state === "bringing") {
+    return { now, next: "Its work is brought back for the repair.", you: "You have nothing to do.", needs: false, group: "done" }
+  }
+  return { now, next: "Nothing more runs until you have it repaired.", you: "Open the quest to have it repaired.", needs: false, group: "done" }
+}
 function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
   if (q.joined !== undefined && q.state === "stopped") return { now: `Joined with quest ${q.joined}, which does it now.`, next: "Nothing more will run here.", you: "You have nothing to do.", needs: false, group: "done" }
+  if (q.state === "stopped" && q.undo) return takenBackSay(q, opts)
   if (opts.archived) {
     const done = q.state === "delivered" || q.state === "stopped"
     const now = q.state === "delivered"
@@ -907,15 +959,15 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
     return {
       now: clip(q.help!.question || caseLookingLine(hCase), MAX_SENTENCE),
       next: hCase.what === "twice"
-        ? "It waits for your answer before going on."
-        : "Work goes on while it waits for your answer.",
+        ? (q.may ? "It waits for the owner's answer before going on." : "It waits for your answer before going on.")
+        : (q.may ? "Work goes on while it waits for the owner's answer." : "Work goes on while it waits for your answer."),
       you: "Answer in chat.",
       needs: true,
       group: "you",
     }
   }
 
-  const qTasks = tasks.filter(t => t.quest === q.id)
+  const qTasks = tasks.length && tasks.every(t => t.quest === q.id) ? tasks : tasks.filter(t => t.quest === q.id)
   let out: Status
   if (q.report || (lookOnly(qTasks) && !(!q.anyway && q.behind?.length))) {
     if (q.state === "delivered") out = { ...ownerHandlers.delivered(q, qTasks, opts), now: ANSWER }
@@ -953,6 +1005,10 @@ export type SpaceLine = {
 
 export type SpaceLineInput = {
   quests: readonly Quest[]
+  /** Tasks for the quests, used when ready counts are not passed. */
+  tasks?: readonly Task[]
+  /** Ready counts (e.g. from src/web/counts.ts) so callers do not recount. */
+  counts?: { needsYou?: number; running?: number; waiting?: number }
   /** Whether the workspace of a quest has a live address. */
   live?: boolean | ((projectId: string) => boolean)
   /** True when a God is currently reading in this workspace. */
@@ -977,9 +1033,6 @@ const DAY_MS = 86_400_000
 export function isStateLine(m: Pick<Message, "id" | "from" | "quest">): boolean {
   return m.from === "god" && !!m.quest && STATE_LINE_ID.test(m.id)
 }
-
-const isBusyState = (state: QuestState) =>
-  state === "planning" || state === "working" || state === "judging" || state === "pushing" || state === "going"
 
 function waitingSince(q: Quest): number {
   const events = q.events ?? []
@@ -1023,7 +1076,7 @@ function deliveredAgo(ended: number, now: number): string {
   return `${Math.floor(age / 3_600_000)} h ago`
 }
 
-/** One plain line for the row of a God in the menu: urgent first, then running work, then recent delivery. */
+/** One plain line for the row of a God in the menu: urgent first, then running work, then waiting, then recent delivery. */
 export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
   if (input.archived) return undefined
   const active = input.quests.filter(q =>
@@ -1033,9 +1086,26 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
   const hasLive = (projectId: string) =>
     typeof input.live === "function" ? input.live(projectId) : !!input.live
 
+  const tasksByQuest = new Map<string, Task[]>()
+  if (input.tasks?.length) {
+    for (const t of input.tasks) {
+      const list = tasksByQuest.get(t.quest)
+      if (list) list.push(t)
+      else tasksByQuest.set(t.quest, [t])
+    }
+  }
+
+  const groupOf = (q: Quest): StatusGroup =>
+    say(q, tasksByQuest.get(q.id) ?? [], {
+      guest: input.guest,
+      live: hasLive(q.project),
+      now: input.now,
+    }).group
+
   // 1. Needs the owner (never shown to guests).
   if (!input.guest) {
     const asks = active.filter(q => needsYou(q))
+    const totalNeeds = Math.max(asks.length, input.counts?.needsYou ?? 0)
     if (asks.length) {
       asks.sort((a, b) =>
         waitingSince(a) - waitingSince(b)
@@ -1044,7 +1114,7 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
         || a.id.localeCompare(b.id),
       )
       const first = asks[0]!
-      const more = asks.length - 1
+      const more = totalNeeds - 1
       const suffix = more > 0 ? `, and ${more} more` : ""
       const prefix = first.wants && first.state !== "delivered" && first.state !== "stopped" && first.wants.models.some(m => m.until === undefined)
         ? "Waits for your choice of a model: "
@@ -1059,18 +1129,46 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
                 : "Waits for you: "
       return { text: withSpaceTitle(prefix, first, suffix), ask: true }
     }
+    if (totalNeeds > 0) {
+      return { text: totalNeeds === 1 ? "1 needs you" : `${totalNeeds} need you`, ask: true }
+    }
   }
 
-  // 2. Work runs (busy quests, or the God is reading).
-  const running = active.filter(q => isBusyState(q.state))
-  if (running.length === 1) {
-    return { text: withSpaceTitle("1 quest is under way: ", running[0]!), ask: false }
+  // 2. Running quests, God reading, or waiting quests.
+  let runningCount = input.counts?.running
+  let waitingCount = input.counts?.waiting
+  let singleRunning: Quest | undefined
+
+  if (runningCount === undefined || waitingCount === undefined) {
+    let r = 0
+    let w = 0
+    for (const q of active) {
+      const g = groupOf(q)
+      if (g === "run") {
+        r++
+        if (r === 1) singleRunning = q
+        else singleRunning = undefined
+      } else if (g === "wait") {
+        w++
+      }
+    }
+    if (runningCount === undefined) runningCount = r
+    if (waitingCount === undefined) waitingCount = w
+  } else if (runningCount === 1) {
+    singleRunning = active.find(q => groupOf(q) === "run")
   }
-  if (running.length > 1) {
-    return { text: `${running.length} quests are under way`, ask: false }
+
+  if (runningCount === 1) {
+    return { text: singleRunning ? withSpaceTitle("1 running: ", singleRunning) : "1 running", ask: false }
+  }
+  if (runningCount > 1) {
+    return { text: `${runningCount} running`, ask: false }
   }
   if (input.reading) {
     return { text: "The God is reading", ask: false }
+  }
+  if (waitingCount > 0) {
+    return { text: `${waitingCount} waiting`, ask: false }
   }
 
   // 3. Delivered within the last 24 hours, when nobody wrote since (state lines do not count as writing).
@@ -1112,7 +1210,7 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "may" | "undo">,
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1124,8 +1222,9 @@ export function badge(
   if (!opts?.guest && q.state === "stuck" && q.help?.state === "waiting") return "Waiting"
   if (!opts?.guest && activeCase(q)) {
     if (q.help!.state === "looking") return "Looking"
-    if (q.help!.state === "asked") return "Needs you"
+    if (q.help!.state === "asked") return q.may && !needsYou(q) ? "Waiting" : "Needs you"
   }
+  if (q.state === "stopped" && q.undo) return "Taken back"
   return stateBadges[q.state]
 }
 
@@ -1204,7 +1303,7 @@ function stepStatesFor(q: Quest, qTasks: Task[]): Record<StepId, StepState> {
     }
     case "judging": {
       const last = q.events?.at(-1)
-      return make(!q.judge && last?.what === "step" && (last.step === "test" || last.step === "join") ? 2 : 3, "now")
+      return make(!q.judge && last?.what === "step" && (last.step === "test" || (last.step === "join" && last.n === undefined)) ? 2 : 3, "now")
     }
     case "push?":
     case "pushing":
@@ -1291,7 +1390,7 @@ function liveStepMs(q: Quest, end: number): number | undefined {
 
 /** The 5 steps of a quest (Plan, Build, Check, Judge, Live), with real measured time per step. */
 export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep[] {
-  const qTasks = tasks.filter(t => t.quest === q.id)
+  const qTasks = tasks.length && tasks.every(t => t.quest === q.id) ? tasks : tasks.filter(t => t.quest === q.id)
   const p = past(q, qTasks, now)
   const end = Math.max(q.at, q.ended ?? now)
   const states = stepStatesFor(q, qTasks)
@@ -1334,68 +1433,226 @@ export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep
   })
 }
 
-function quartile(sorted: number[], p: number): number {
-  const pos = (sorted.length - 1) * p
-  const lo = Math.floor(pos)
-  const hi = Math.ceil(pos)
-  if (lo === hi) return sorted[lo]!
-  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo)
-}
-
-function beginsWithPosted(q: Quest): boolean {
-  const ev = q.events
-  if (!ev?.length) return false
-  let first = ev[0]!
-  for (let i = 1; i < ev.length; i++) if (ev[i]!.at < first.at) first = ev[i]!
-  return first.what === "posted"
-}
-
-/** Usual time range (middle half, whole minutes) per step from at least 5 delivered quests starting with "posted". */
-export function usual(quests: Quest[], tasks: Task[] = [], project?: string): Usual {
-  const eligible = quests.filter(q =>
-    (!project || q.project === project)
-    && q.state === "delivered"
-    && !q.report
-    && beginsWithPosted(q),
-  )
-  if (eligible.length < MIN_USUAL_QUESTS) return {}
-
-  const byQuest = new Map<string, Task[]>()
-  for (const t of tasks) {
-    const list = byQuest.get(t.quest)
-    if (list) list.push(t)
-    else byQuest.set(t.quest, [t])
-  }
-
-  const samples: Record<StepId, number[]> = { plan: [], build: [], check: [], judge: [], live: [] }
-  for (const q of eligible) {
-    const st = steps(q, byQuest.get(q.id) ?? [], q.ended ?? q.at)
-    for (const s of st) {
-      if (s.ms !== undefined) samples[s.step].push(s.ms / 60_000)
-    }
-  }
-
+/** Builds the workspace history forecast used by eta(), from at least 5 delivered quests starting with "posted". */
+export function usual(quests: Quest[], tasks: Task[] = [], project?: string, opts?: { live?: boolean }): Usual {
+  const forecast = buildForecast(quests, tasks, project)
   const out: Usual = {}
-  for (const step of STEP_IDS) {
-    const list = samples[step]
-    if (list.length < MIN_USUAL_QUESTS) continue
-    list.sort((a, b) => a - b)
-    const low = Math.max(0, Math.round(quartile(list, 0.25)))
-    const high = Math.max(low, Math.round(quartile(list, 0.75)))
-    out[step] = { low, high, count: list.length }
-  }
+  if (forecast) out.forecast = forecast
+  if (opts?.live !== undefined) out.live = opts.live
   return out
 }
 
-/** Turns a usual step range into plain words like "usually 20 to 40 min". */
-export function usualWords(range?: UsualRange): string | undefined {
-  if (!range) return undefined
-  const low = Math.max(0, Math.round(range.low))
-  const high = Math.max(low, Math.round(range.high))
-  if (high === 0) return "usually under 1 min"
-  if (low === high) return `usually ${low} min`
-  if (low === 0) return `usually up to ${high} min`
-  return `usually ${low} to ${high} min`
+// --- Honest time estimates (ETA) ---
+
+const TEN_MIN_MS = 10 * 60_000
+const TOO_EARLY = "Too early to say"
+
+function roundEtaMinutes(ms: number): number {
+  const raw = Math.max(1, Math.round(ms / 60_000))
+  return raw >= 20 ? Math.round(raw / 5) * 5 : raw
+}
+
+function fmtEtaMinutes(mins: number): string {
+  if (mins < 60) return `${mins} min`
+  const h = Math.floor(mins / 60)
+  const rem = mins % 60
+  return rem ? `${h} h ${rem}` : `${h} h`
+}
+
+function longerCauseFromEvent(e: Happened, firstPlannedAt?: number): string | undefined {
+  if (e.what === "back") {
+    return inferCause(e) === "merge"
+      ? "Takes longer: other work had to be joined"
+      : "Takes longer: the Angel found something"
+  }
+  if (e.what === "again") {
+    const c = inferCause(e)
+    if (c === "merge") return "Takes longer: other work had to be joined"
+    if (c === "server") return "Takes longer: a server stopped answering"
+    if (c === "limit") return "Takes longer: a model reached its limit"
+    if (e.who === "leader") return "Takes longer: a new plan was needed"
+    return "Takes longer: a check found a problem"
+  }
+  if (e.what === "lost") {
+    const c = inferCause(e)
+    if (c === "server") return "Takes longer: a server stopped answering"
+    if (c === "limit") return "Takes longer: a model reached its limit"
+    return undefined
+  }
+  if (e.what === "waits") {
+    if (e.cause === "limit") return "Takes longer: a model reached its limit"
+    if (e.cause === "quest") return "Takes longer: it waits for another quest"
+    return undefined
+  }
+  if (e.what === "planned" && firstPlannedAt !== undefined && e.at > firstPlannedAt) {
+    return "Takes longer: a new plan was needed"
+  }
+  return undefined
+}
+
+function detectLonger(
+  q: Quest,
+  qTasks: Task[],
+  forecast: Forecast,
+  est: ReturnType<typeof estimateWithBehind>,
+  now: number,
+): string | undefined {
+  const evs = (q.events ?? []).filter(e => e.at <= now).sort((a, b) => a.at - b.at)
+  const firstPlanned = evs.find(e => e.what === "planned")
+  const firstPlannedAt = firstPlanned?.at
+
+  // 1. Check whether any single delay event moved the middle end by at least 10 min and 20 percent.
+  for (let i = evs.length - 1; i >= 0; i--) {
+    const e = evs[i]!
+    const label = longerCauseFromEvent(e, firstPlannedAt)
+    if (!label || e.at <= q.at) continue
+    const beforeSnap = asOf(q, qTasks, e.at - 1)
+    const afterSnap = asOf(q, qTasks, e.at)
+    const beforeEst = estimateOwn(beforeSnap.quest, beforeSnap.tasks, forecast, e.at - 1, est.way, beforeSnap.lastBackCause)
+    const afterEst = e.what === "waits" && e.cause === "quest"
+      ? estimateWithBehind(afterSnap.quest, afterSnap.tasks, forecast, e.at, est.way)
+      : estimateOwn(afterSnap.quest, afterSnap.tasks, forecast, e.at, est.way, afterSnap.lastBackCause)
+    if (beforeEst.highMs <= 0 || afterEst.highMs <= 0) continue
+    const jump = afterEst.middleMs - beforeEst.middleMs
+    if (jump >= TEN_MIN_MS && jump >= 0.2 * Math.max(1, beforeEst.middleMs)) {
+      return label
+    }
+  }
+
+  // Also check if an active behind-quest wait itself moved the middle end by >= 10 min and >= 20 percent.
+  if (est.waitsForMs !== undefined && est.waitsForMs >= TEN_MIN_MS) {
+    const ownMid = Math.max(1, est.middleMs - est.waitsForMs)
+    if (est.waitsForMs >= 0.2 * ownMid) {
+      return "Takes longer: it waits for another quest"
+    }
+  }
+
+  // 2. Check whether present middle end is later than the upper end told when the plan was made.
+  if (firstPlannedAt !== undefined && firstPlannedAt <= now) {
+    const planSnap = asOf(q, qTasks, firstPlannedAt)
+    const base = estimateOwn(planSnap.quest, planSnap.tasks, forecast, firstPlannedAt, est.way, planSnap.lastBackCause)
+    const elapsedWork = workingMs(q, qTasks, firstPlannedAt, now)
+    if (base.highMs > 0 && elapsedWork + est.middleMs > base.highMs) {
+      for (let i = evs.length - 1; i >= 0; i--) {
+        const e = evs[i]!
+        if (e.at < firstPlannedAt) break
+        const label = longerCauseFromEvent(e, firstPlannedAt)
+        if (label) return label
+      }
+      if (!q.anyway && q.behind?.length && est.waitsForMs) return "Takes longer: it waits for another quest"
+      if (q.wants) return "Takes longer: a model reached its limit"
+      return "Takes longer: this step takes more time than usual"
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * Honest time estimate for an open quest from workspace history, in plain English.
+ * Returns undefined for guests, archived workspaces, and delivered, stopped, stuck or paused quests.
+ */
+export function eta(
+  q: Quest,
+  tasks: Task[] = [],
+  usualMap?: Usual,
+  opts: EtaOpts = {},
+): QuestEta | undefined {
+  if (opts.guest || opts.archived) return undefined
+  if (q.state === "delivered" || q.state === "stopped" || q.state === "stuck" || q.state === "paused") {
+    return undefined
+  }
+
+  const forecast = usualMap?.forecast
+  if (!forecast) {
+    return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
+  }
+
+  // Cut to one clock step: the server, the God, the command line and each page then say the same.
+  const now = Math.floor((opts.now ?? Date.now()) / ETA_STEP_MS) * ETA_STEP_MS
+  const qTasks = tasks.filter(t => t.quest === q.id)
+  const est = estimateWithBehind(q, qTasks, forecast, now)
+
+  if (
+    est.blockedUnknown
+    || !Number.isFinite(est.middleMs)
+    || !Number.isFinite(est.lowMs)
+    || !Number.isFinite(est.highMs)
+    || est.middleMs <= 0
+    || est.lowMs <= 0
+    || est.highMs <= 0
+  ) {
+    return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
+  }
+
+  const lead = (opts.live ?? usualMap?.live) ? "Live" : "Done"
+  const midMin = roundEtaMinutes(est.middleMs)
+  const highMin = Math.max(midMin, roundEtaMinutes(est.highMs))
+  const midStr = fmtEtaMinutes(midMin)
+  const highStr = fmtEtaMinutes(highMin)
+
+  const w = openWait(q)
+  const ownerFirst = q.state === "asking"
+    || q.state === "push?"
+    || !!q.wants
+    || (w.open && w.cause === "owner")
+
+  let text: string
+  if (est.atMostOnly) {
+    if (ownerFirst) {
+      text = q.state === "asking"
+        ? `${lead} in at most ${highStr} after your Go`
+        : `${lead} in at most ${highStr} after you decide`
+    } else if (est.waitsForMs !== undefined && est.waitsForMs > 0 && est.waitsForQuestN !== undefined) {
+      const waitStr = fmtEtaMinutes(roundEtaMinutes(est.waitsForMs))
+      const waitWord = est.waitsAtMostOnly ? "at most" : "about"
+      text = `${lead} in at most ${highStr}, with ${waitWord} ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
+    } else {
+      text = `${lead} in at most ${highStr}`
+    }
+  } else if (ownerFirst) {
+    text = q.state === "asking"
+      ? `${lead} about ${midStr} after your Go`
+      : `${lead} about ${midStr} after you decide`
+  } else if (est.waitsForMs !== undefined && est.waitsForMs > 0 && est.waitsForQuestN !== undefined) {
+    const waitStr = fmtEtaMinutes(roundEtaMinutes(est.waitsForMs))
+    const waitWord = est.waitsAtMostOnly ? "at most" : "about"
+    text = `${lead} in about ${midStr}, at most ${highStr}, with ${waitWord} ${waitStr} of waiting for Quest ${est.waitsForQuestN}`
+  } else {
+    text = `${lead} in about ${midStr}, at most ${highStr}`
+  }
+  text = clip(text, MAX_SENTENCE)
+
+  const stepMidMin = roundEtaMinutes(est.stepMiddleMs)
+  const stepHighMin = Math.max(stepMidMin, roundEtaMinutes(est.stepHighMs))
+  const step: StepEta = {
+    step: est.step,
+    middle: est.stepMiddleMs,
+    high: est.stepHighMs,
+  }
+  const stepText = clip(
+    est.atMostOnly
+      ? `${STEP_LABELS[est.step]}: at most ${fmtEtaMinutes(stepHighMin)}`
+      : `${STEP_LABELS[est.step]}: about ${fmtEtaMinutes(stepMidMin)} more, at most ${fmtEtaMinutes(stepHighMin)}`,
+    MAX_SENTENCE,
+  )
+  const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`
+  // Up to the last thing that happened, which may be a moment after the cut clock.
+  const longer = detectLonger(q, qTasks, forecast, est, Math.max(now, lastHappened(q, qTasks, now)))
+
+  return {
+    known: true,
+    middle: est.middleMs,
+    low: est.lowMs,
+    high: est.highMs,
+    ...(est.atMostOnly && { atMostOnly: true }),
+    step,
+    ...(est.waitsForMs !== undefined && est.waitsForMs > 0 && { waitsFor: est.waitsForMs }),
+    text,
+    stepText,
+    short,
+    ...(longer && { longer }),
+  }
 }
 
 // --- Plain task descriptions ---
@@ -1486,7 +1743,7 @@ export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
   const word = q.state === "delivered"
     ? "Done"
     : q.state === "stopped"
-      ? "Stopped"
+      ? q.undo ? "Taken back" : "Stopped"
       : proving
         ? "Being proven"
         : t.state === "done"

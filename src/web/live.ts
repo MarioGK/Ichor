@@ -1,16 +1,17 @@
 /** The documents of the server, live. */
 import { useCallback, useSyncExternalStore } from "react"
+import type { AgentJoinEntry } from "../agents.ts"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
+import type { SkillsView } from "../skills.ts"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
 import { leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
-import type { MemberQuota } from "../quota-member.ts"
+import type { MemberQuota, OwnerLine } from "../quota-member.ts"
 import type { OwnUse } from "../own-use.ts"
-import type { QuotaView } from "../quota-math.ts"
 import { endSaying, forgetSaying, replaces, takePiece, type Piece } from "./saying.ts"
 import { chatMark } from "./seen.ts"
 
@@ -27,6 +28,7 @@ export type State = All & {
   me?: User
   store?: Store
   home?: HomeStatus
+  skillsWaiting?: number
   speech: boolean
   here: Record<string, Here>
   /** A new version is live and the page waits for a good moment to load it. */
@@ -57,11 +59,26 @@ export type FolderReply = {
   homeTakeBack?: { ok: true; commit: string } | { ok: false; error: string }
   home?: HomeStatus
 }
+export type SkillTextFile = { path: string; text: string; was?: string; binary?: boolean }
+export type SkillText = { name: string; hash: string; files: SkillTextFile[] }
+export type SkillsReply = {
+  skills?: SkillsView
+  skillText?: SkillText | null
+  name?: string
+  skillTaken?: { ok: boolean; error?: string; name?: string }
+  skillsRev?: number
+  skillsWaiting?: number
+}
+export type AgentCode = { server: string; line: string; until: number }
+export type AgentReply = {
+  agentCode?: AgentCode
+  agents?: AgentJoinEntry[]
+}
 /** Only the fields that changed. */
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
-type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; speech?: boolean }
-type Incoming = Hello | Change | FolderReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: QuotaView } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
+type Incoming = Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -234,6 +251,8 @@ const helloListeners = new Set<(h: LiveHello) => void>()
 const feastListeners = new Set<(feast: number) => void>()
 const foundListeners = new Set<(f: Found) => void>()
 const folderListeners = new Set<(r: FolderReply) => void>()
+const skillsListeners = new Set<(r: SkillsReply) => void>()
+const agentListeners = new Set<(r: AgentReply) => void>()
 const olderListeners = new Set<(r: OlderReply) => void>()
 
 export const onMoment = (f: (m: MomentDetail) => void) => {
@@ -256,14 +275,22 @@ export const onFolder = (f: (reply: FolderReply) => void) => {
   folderListeners.add(f)
   return () => { folderListeners.delete(f) }
 }
+export const onSkills = (f: (reply: SkillsReply) => void) => {
+  skillsListeners.add(f)
+  return () => { skillsListeners.delete(f) }
+}
+export const onAgent = (f: (reply: AgentReply) => void) => {
+  agentListeners.add(f)
+  return () => { agentListeners.delete(f) }
+}
 export const onOlder = (f: (reply: OlderReply) => void) => {
   olderListeners.add(f)
   return () => { olderListeners.delete(f) }
 }
 
-const quotaListeners = new Set<(q: { quota: QuotaView } | { left: MemberQuota }) => void>()
+const quotaListeners = new Set<(q: { quota: OwnerLine } | { left: MemberQuota }) => void>()
 /** The quota, each time it is read anew. The first numbers come from `GET /quota`. */
-export const onQuota = (f: (q: { quota: QuotaView } | { left: MemberQuota }) => void) => {
+export const onQuota = (f: (q: { quota: OwnerLine } | { left: MemberQuota }) => void) => {
   quotaListeners.add(f)
   return () => { quotaListeners.delete(f) }
 }
@@ -417,7 +444,10 @@ function take(m: Incoming) {
     }
     refreshMarks()
 
-    set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, speech: !!m.speech, ...(!m.more && { first: {} }), here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
+    const skillsWaiting = typeof m.skillsWaiting === "number"
+      ? m.skillsWaiting
+      : m.more ? (pending.skillsWaiting ?? now.skillsWaiting) : undefined
+    set({ state: "open", seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech, ...(!m.more && { first: {} }), here: {}, hellos: (pending.hellos ?? now.hellos) + 1 })
     onOutboxHello(liveMe?.id)
 
     const delivered = [...maps.quest.values()].filter(q => q.state === "delivered")
@@ -453,6 +483,19 @@ function take(m: Incoming) {
     const reply = m as FolderReply
     if (reply.home) set({ home: reply.home })
     for (const f of folderListeners) f(reply)
+  }
+  else if ("skills" in m || "skillText" in m || "skillTaken" in m || "skillsRev" in m || "skillsWaiting" in m) {
+    const reply = m as SkillsReply
+    if (typeof reply.skillsWaiting === "number") {
+      set({ skillsWaiting: reply.skillsWaiting })
+    } else if (reply.skills) {
+      set({ skillsWaiting: reply.skills.state === "off" ? 0 : reply.skills.skills.filter(s => !!s.waiting).length })
+    }
+    for (const f of skillsListeners) f(reply)
+  }
+  else if ("agentCode" in m || "agents" in m) {
+    const reply = m as AgentReply
+    for (const f of agentListeners) f(reply)
   }
   else if ("older" in m) {
     for (const x of m.older) maps.message.set(x.id, x)
@@ -598,7 +641,9 @@ function clean(name: string, x: object) {
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
-  const quiet = name === "typing" || name === "look" || name === "push.look" || name === "search" || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
+  const quiet = name === "typing" || name === "look" || name === "push.look" || name === "search"
+    || name === "home.list" || name === "home.read" || name === "home.history" || name === "home.refresh"
+    || name === "skills.list" || name === "skills.text" || name === "agent.list"
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
   const body = clean(name, x)

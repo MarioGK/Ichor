@@ -83,7 +83,9 @@ function projectOf(p: Project): Project {
 }
 
 const helpOf = (h: Quest["help"]): Quest["help"] => h && {
-  ...deep(pick(h, "state", "n", "reasons", "total", "after", "afterId", "forIchor", "until", "then", "mustAsk", "question", "tried")),
+  ...deep(pick(h, "state", "n", "after", "afterId", "forIchor", "until")),
+  reasons: [],
+  total: 0,
   ...(h.case && { case: { ...pick(h.case, "what", "step", "n", "since", "fromHistory"), key: "", line: "" } }),
 }
 
@@ -92,6 +94,8 @@ const questOf = (q: Quest): Quest => ({
     "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "notes", "learned",
     "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended", "events")),
   ...pick(q, "commit"),
+  // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
+  ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen") }),
   ...(q.help && { help: helpOf(q.help) }),
   ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
   ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),

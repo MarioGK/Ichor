@@ -17,7 +17,9 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
+  /** The small Ichor agent running on this machine. */
+  agent?: { joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; why?: string }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -71,6 +73,12 @@ export type Project = {
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
   god?: Run
+  /** How the live page looked when it was tried last. The next version is compared with it. */
+  tried?: Tried & { commit: string }
+  /** Quests that broke the live page and were taken back, one after the other. */
+  backs?: number[]
+  /** The version that takes something back: once it runs, the page is looked at again. */
+  backCheck?: { commit: string; quests: number[]; saw: string[]; at: number; asked?: true }
   /** The last 40 turns of the God. Stripped from browser sockets. */
   godTurns?: GodTurn[]
   /** The God's second thread, for every turn with a member's words. Nothing from the folder or from other Gods was ever in it. */
@@ -142,7 +150,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number }
+export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -200,8 +208,13 @@ export type RunTurn = {
   missed?: number
 }
 
+export type LiveLook = { path?: string; words?: string }
+export type TryCheck = { what: "page" | "signin" | "chat" | "board" | "look"; ok: boolean; saw: string }
+/** The live page, opened and looked at. */
+export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
+
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[] }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[] }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -313,7 +326,7 @@ export type Message = {
   wishes?: string[]
   /** Up to two short suggested answers for a God question (asks === true). */
   answers?: string[]
-  /** Open note id that a God wait message is about; settled once that note is no longer open. */
+  /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
@@ -347,7 +360,25 @@ export type Finding = {
   /** Wish numbers from `asked` that were missing with this finding. */
   wishes?: number[]
 }
-export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
+export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number; pair?: "before" | "after" }
+export type TouchArea = "payments" | "taxes" | "signin" | "data"
+export type TouchAnswer = "yes" | "unsure" | "no"
+export type TouchCheck = {
+  state: TouchAnswer
+  reason: string
+  /** Up to 5 changed paths that triggered this answer. */
+  files?: string[]
+}
+export type TakeBackAnswer = "yes" | "partly" | "no" | "unsure"
+export type QuestNotice = {
+  /** Quest commit this notice was read at. */
+  commit: string
+  at: number
+  areas: Record<TouchArea, TouchCheck>
+  takeBack: { state: TakeBackAnswer; reason: string }
+  /** Why the reading is not complete, if so. */
+  incomplete?: string
+}
 /** How a task is proven, named before the work begins. Exactly one of run, picture, page is set. */
 export type Prove = {
   run?: string
@@ -501,6 +532,33 @@ export type LostTask = {
   check?: Run
 }
 
+export type UndoFound = {
+  /** The main branch when it was read. */
+  main: string
+  /** clash: newer work changed the same places. unknown: nobody knows exactly what the quest changed. */
+  can: "yes" | "clash" | "unknown"
+  /** Newer work that is built on it, at most 5. Without n: a change made outside of a quest. */
+  newer: { n?: number; title: string }[]
+  more?: number
+  data: "yes" | "unsure" | "no"
+  payments: "yes" | "unsure" | "no"
+}
+/** A live quest that the owner takes back. */
+export type Undo = {
+  /** looking: Ichor reads what would happen. asks: the question waits for the owner. taking: it is being taken out. taken: it is out. bringing: its work comes back on its own branch for the repair. */
+  state: "looking" | "asks" | "taking" | "taken" | "bringing"
+  at: number
+  found?: UndoFound
+  /** The commit on the main branch that took it back. */
+  back?: string
+  /** The live page was seen running without it. */
+  seen?: boolean
+  /** Why the last try did not work, in one plain sentence. */
+  why?: string
+  /** What the owner wants repaired. */
+  words?: string
+}
+
 export type Quest = {
   id: string
   n: number
@@ -544,6 +602,10 @@ export type Quest = {
   behindStuck?: number[]
   /** Numbers of quests that must be on main before this one is planned. */
   after?: number[]
+  /** Set on every quest that came from a Leader's cut: id of the cut quest, the whole wish's goal before the cut, and how many leading `words` belong to the whole wish. */
+  part?: { from: string; goal: string; words: number }
+  /** True once the current Leader thread was already asked once to cut a big plan. */
+  cutAsked?: boolean
   anyway?: boolean
   pushed?: number
   /** What was tried before the new plan. */
@@ -554,6 +616,8 @@ export type Quest = {
   help?: QuestHelp
   /** Case keys already looked into by the God (newest 50), so restarts never wake twice for the same case. */
   looked?: string[]
+  /** Keys of slow steps (`${kind}:${thread}`) that the God or the owner let go on, so the clock does not replace them (newest 50). */
+  goOn?: string[]
   /** Per-step timestamps where the God restarted a step (resets endedTwice for that step without a 'resumed' event). */
   twiceReset?: Record<string, number>
   /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */
@@ -568,6 +632,10 @@ export type Quest = {
   plan?: { summary: string; gets?: string; sigil?: { subject: SubjectId; act: ActId; ground: GroundId }; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   /** What was built, from the judge or from the done tasks. */
   built?: string
+  /** What customers will notice, in one plain sentence from the Angel. */
+  customers?: string
+  /** What the real changes touch, read from Git at `commit` before "Go live". */
+  notice?: QuestNotice
   /** Where the person sees the result, from the judge. */
   look?: string
   leader?: Run
@@ -585,6 +653,12 @@ export type Quest = {
   /** Judge's check of each numbered wish, and which proofs back it. */
   asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
   commit?: string
+  /** What broke on the live page since this is there. The owner decides whether it is taken back. */
+  broke?: { saw: string[]; at: number }
+  /** It is to be taken back from the main branch now. */
+  backWanted?: boolean
+  /** The owner takes it back, or has done so. */
+  undo?: Undo
   /** The quest's own last commit, when `commit` is the one that it reached main with, together with others. */
   tip?: string
   /** Every agent that worked on this quest (at most 120). Stripped from browser sockets. */
@@ -733,11 +807,11 @@ export type WorkspaceRent = {
 export type Settings = {
   id: "main"
   /** Rented machines at Agent 37. */
-  rent: { on: boolean; most: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
+  rent: { on: boolean; /** Until 25 December 2026 the most machines at once. Only money limits them now. */ most?: number; day_usd: number; month_usd: number; /** What Agent 37 calls the kind of machine. Missing means "default". */ type?: RentType; cpu: number; memory_gb: number; disk_gb: number; idle_min: number; delete_days: number; /** What they are used for. Missing means both. */ use?: "both" | "tests" | "write"; /** At once and beside the own servers, not only when those are busy. */ always?: boolean; /** So many seconds work waits for an own server first. */ wait_s?: number; /** The most that all workspaces together may spend. Missing means as much as one. */ all_day_usd?: number; all_month_usd?: number }
   /** By the id of the workspace. */
   rents?: Record<string, WorkspaceRent>
   /** What was spent, and what is left, as Agent 37 says it. */
-  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
+  rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** GB of memory that the account may have awake at once. */ memory_gb?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */
@@ -747,7 +821,7 @@ export type Settings = {
   /** Git address of the God's own folder. Empty or missing means off. */
   home?: string
   /** The last versions of Ichor that ran, the newest first, and what was new in each. */
-  versions?: { version: string; at: number; what?: string }[]
+  versions?: { version: string; at: number; news?: string[] }[]
 }
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; todo: Todo; settings: Settings }

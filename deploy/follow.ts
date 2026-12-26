@@ -3,10 +3,11 @@
  * Nothing is built. The old version runs until the new one is checked, so the pause is only the restart.
  */
 import { $ } from "bun"
-import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 
 const repo = process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor", branch = process.env.ICHOR_BRANCH ?? "main"
 const root = process.env.ICHOR_RELEASES ?? `${process.env.HOME}/.local/share/ichor-releases`, port = process.env.ICHOR_PORT ?? "4100"
+const againMs = 600_000, soonMs = Number(process.env.ICHOR_FOLLOW_SOON_MS ?? 60_000)
 const commitLike = /^[0-9a-f]{40,64}$/, me = import.meta.path
 await $`mkdir -p ${root}`
 const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
@@ -46,7 +47,8 @@ async function get(commit: string) {
   await $`git init -q --object-format=${commit.length === 64 ? "sha256" : "sha1"} ${dir}.part && git -C ${dir}.part fetch -q --depth 1 ${repo} ${commit} && git -C ${dir}.part checkout -q FETCH_HEAD`
   // It starts beside the live version, with an empty home, and must not see the secrets. All other tests run elsewhere and hold up nobody.
   const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp" }
-  await $`bun install --frozen-lockfile --silent && bun deploy/starts.ts`.cwd(`${dir}.part`).env(env)
+  await $`bun install --frozen-lockfile --silent`.cwd(`${dir}.part`).env(env)
+  if ((await $`bun deploy/starts.ts`.cwd(`${dir}.part`).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not start.")
   // On the disk for sure, before anything points to it.
   await $`sync`.nothrow().quiet()
   renameSync(`${dir}.part`, dir)
@@ -60,27 +62,56 @@ if (first) {
   start(first); say(`${first.slice(0, 9)} runs`)
 }
 
+/**
+ * GitHub tells Ichor when main has moved, and Ichor writes the commit into this file (`src/moved.ts`). Once that has worked, GitHub is asked
+ * only once a minute, to be sure. When main moved and nobody told, it is asked every two seconds again, until something is told.
+ */
+const told = () => { try { return readFileSync(`${root}/moved`, "utf8").trim() } catch { return "" } }
+const OFTEN_MS = 2_000, SELDOM_MS = Number(process.env.ICHOR_SELDOM_MS ?? 60_000)
+let heard = told(), hears = false, looked = 0, newest = "", soon = 0
 const bad = new Map<string, number>()
-for (;;) {
+/** A version that does not start is written down for the Ichor that runs on: after the second time it takes the change back. */
+class NoStart extends Error {}
+function failed(commit: string) {
+  const file = `${root}/failed.json`
+  let times = 0
+  try { const f = JSON.parse(readFileSync(file, "utf8")) as { commit: string; times: number }; if (f.commit === commit) times = f.times } catch {}
+  writeFileSync(file, JSON.stringify({ commit, times: times + 1, at: Date.now() }))
+  return times + 1
+}
+for (;; await Bun.sleep(200)) {
   if (app && app.exitCode !== null && !ending) {
     quick = Date.now() - startedAt < 30_000 ? quick + 1 : 0
     const back = quick >= 3 ? lastGood(runs) : undefined
     if (back) { say(`${runs.slice(0, 9)} ended three times at once, so ${back.slice(0, 9)} runs again.`); bad.set(runs, Date.now()); rmSync(`${root}/${runs}`, { recursive: true, force: true }); use(back); quick = 0; start(back) }
     else { say(`Ichor ended with ${app.exitCode}. It starts again.`); await Bun.sleep(1_000); start(runs) }
   }
+  const word = told(), news = word !== heard
+  // GitHub may need a moment until it also shows what it has told.
+  if (news) { heard = word; hears = true; soon = Date.now() + 20_000 }
+  // A version that did not start gets its second try as soon as before.
+  const often = !hears || !newest || newest !== runs || (Date.now() < soon && newest !== heard)
+  if (!news && Date.now() - looked < (often ? OFTEN_MS : SELDOM_MS)) continue
+  looked = Date.now()
   const commit = (await $`git ls-remote ${repo} ${`refs/heads/${branch}`}`.nothrow().quiet().text()).split("\t")[0] ?? ""
+  if (newest && commit && commit !== newest && commit !== heard && told() === heard) hears = false
+  newest = commit
   // Something outside can be the reason, so a commit gets another try after ten minutes.
-  if (commitLike.test(commit) && commit !== runs && Date.now() - (bad.get(commit) ?? 0) > 600_000) {
+  if (commitLike.test(commit) && commit !== runs && Date.now() - (bad.get(commit) ?? 0) > againMs) {
     const began = Date.now(), before = runs
     try {
       await get(commit)
-      if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new Error(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
+      if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new NoStart(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
       use(commit)
       say(`${commit.slice(0, 9)} is live after ${((Date.now() - began) / 1000).toFixed(1)} s`)
       for (const old of readdirSync(root).filter(d => commitLike.test(d) && d !== commit).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs).slice(4)) rmSync(`${root}/${old}`, { recursive: true, force: true })
       // A new follower takes over. The one that calls it starts it from the live version.
       if (!same(me, `${root}/${commit}/deploy/follow.ts`) && process.env.ICHOR_RELEASES) { await stop(); process.exit(0) }
-    } catch (e) { bad.set(commit, Date.now()); rmSync(`${root}/${commit}.part`, { recursive: true, force: true }); say(`${commit.slice(0, 9)} is not live: ${e instanceof Error ? e.message : e}`) }
+    } catch (e) {
+      // The second try comes soon: only then is it sure that the version itself is the reason.
+      bad.set(commit, e instanceof NoStart && failed(commit) < 2 ? Date.now() - againMs + soonMs : Date.now()); rmSync(`${root}/${commit}.part`, { recursive: true, force: true }); say(`${commit.slice(0, 9)} is not live: ${e instanceof Error ? e.message : e}`)
+    }
+    // While Ichor was away nobody could tell it anything.
+    looked = 0
   }
-  await Bun.sleep(2_000)
 }

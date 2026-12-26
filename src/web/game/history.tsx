@@ -5,7 +5,7 @@
  * Drop-in compatible with src/web/history.tsx (HistoryPage, HistoryView, HistoryTable, TimeBar).
  */
 import { passedFirstTry } from "./glance.ts"
-import { Fragment, memo, useId, useMemo, useRef, useState, type ReactNode } from "react"
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   causeWords,
   history,
@@ -19,7 +19,8 @@ import {
   type Reason,
   type Who,
 } from "../../history.ts"
-import type { Project, Quest, QuestState, Task } from "../../types.ts"
+import type { Leader, Project, Quest, QuestState, Task, Tavern, User } from "../../types.ts"
+import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import {
   Button,
@@ -31,22 +32,14 @@ import {
   Tip,
   type Tone,
 } from "./kit.tsx"
+import { historyNotes, NoteComposer, NotesList } from "./notes.tsx"
 
 const PAGE_SIZE = 10
 
-const questStateWords: Record<QuestState, string> = {
-  posted: "Open notice",
-  planning: "Planning",
-  asking: "Waits for your Go",
-  working: "At work",
-  judging: "With the Angel",
-  pushing: "Pushing",
-  "push?": "Ready to push",
-  going: "Going live",
-  delivered: "Delivered",
-  stopped: "Stopped",
-  stuck: "Stuck",
-  paused: "Paused",
+const groupLabel: Record<Exclude<CountGroup, "done">, string> = {
+  run: "Running",
+  wait: "Waiting",
+  you: "Needs you",
 }
 
 /** User-facing phase name: the owner renamed judging to "With the Angel". */
@@ -816,6 +809,7 @@ function summarizeRuns(p: Past, running: boolean): { models: string; servers: st
 export type HistoryTableProps = {
   projectId: string
   rows: Past[]
+  questGroup?: ReadonlyMap<string, CountGroup>
   questHref?: (q: { id: string; project: string; n: number }) => string
   now?: number
   prefix?: string
@@ -826,10 +820,11 @@ export type HistoryTableProps = {
   onToggleRow?: (id: string) => void
 }
 
-/** Real table of quests (running first, then finished newest first), ten at a time with expandable details. */
+/** Real table of quests (not finished first, then finished newest first), ten at a time with expandable details. */
 export function HistoryTable({
   projectId,
   rows,
+  questGroup,
   questHref,
   now = Date.now(),
   prefix,
@@ -868,9 +863,25 @@ export function HistoryTable({
     else setLocalExpanded(prev => ({ ...prev, [id]: nextOpen }))
   }
 
+  const fallbackGroup = useMemo(() => {
+    if (questGroup) return questGroup
+    const synthetic: Quest[] = rows.map(r => ({
+      id: r.id,
+      n: r.n,
+      project: projectId,
+      title: r.title,
+      goal: "",
+      state: r.state,
+      round: r.rounds,
+      at: r.at,
+      ...(r.ended !== undefined ? { ended: r.ended } : {}),
+    }))
+    return counts({ projects: [], quests: synthetic, tasks: [], now }).questGroup
+  }, [questGroup, rows, projectId, now])
+
   const captionText = rows.length === 1
     ? "1 quest, newest first. Select a row to open its full time breakdown, second tries and runs."
-    : `${rows.length} quests, newest first. Running quests come first. Select any row to open its full breakdown.`
+    : `${rows.length} quests, newest first. Not finished quests come first. Select any row to open its full breakdown.`
 
   return (
     <>
@@ -890,10 +901,11 @@ export function HistoryTable({
           <tbody role="rowgroup">
             {visible.map(row => {
               const open = !!expanded[row.id]
-              const running = !isFinished(row.state)
+              const unfinished = !isFinished(row.state)
+              const group: CountGroup = fallbackGroup.get(row.id) ?? (unfinished ? "wait" : "done")
               const detailId = `hist-detail-${row.id}`
               const bd = allocateParts(row)
-              const { models, servers } = summarizeRuns(row, running)
+              const { models, servers } = summarizeRuns(row, unfinished)
               const againText = row.again.length === 0 ? "No second tries" : row.again.length === 1 ? "1 second try" : `${row.again.length} second tries`
               const roundsText = row.rounds === 0 ? "No Angel round" : row.rounds === 1 ? "1 Angel round" : `${row.rounds} Angel rounds`
               const mergesText = row.merges > 0 ? (row.merges === 1 ? "1 merge" : `${row.merges} merges`) : ""
@@ -906,7 +918,8 @@ export function HistoryTable({
                     role="row"
                     data-open={open || undefined}
                     data-selected={row.id === selectedId || undefined}
-                    data-running={running || undefined}
+                    data-running={group === "run" || undefined}
+                    data-group={group}
                     data-state={row.state}
                     onClick={e => {
                       if ((e.target as Element | null)?.closest?.("a, button")) return
@@ -928,8 +941,10 @@ export function HistoryTable({
                         <div className="hist-quest-info">
                           <a className="hist-quest-link" href={hrefOf(row)}>Quest {row.n}: {row.title}</a>
                           <div className="hist-quest-meta">
-                            {running && <span className="hist-badge" data-kind="running">Still running · {questStateWords[row.state]}</span>}
-                            {row.state === "stopped" && <span className="hist-badge" data-kind="stopped">Stopped</span>}
+                            {unfinished && group !== "done" && (
+                              <span className="hist-badge" data-kind={group}>{groupLabel[group]}</span>
+                            )}
+                            {row.state === "stopped" && <span className="hist-badge" data-kind="stopped">{row.takenBack ? "Taken back" : "Stopped"}</span>}
                             <span>{fmtShortDate(row.ended ?? row.at, now)}</span>
                           </div>
                         </div>
@@ -940,7 +955,7 @@ export function HistoryTable({
                       <span className="hist-label" aria-hidden="true">How long</span>
                       <div className="hist-duration-line">
                         <span className="hist-duration gk-num">{fmtDuration(row.minutes)}</span>
-                        {running && <span className="hist-sub">so far</span>}
+                        {unfinished && <span className="hist-sub">so far</span>}
                       </div>
                     </td>
 
@@ -1119,41 +1134,107 @@ export type HistoryViewProps = {
   projectId: string
   data: History
   running?: Past[]
+  questGroup?: ReadonlyMap<string, CountGroup>
   questHref?: (q: { id: string; project: string; n: number }) => string
   now?: number
   initialExpanded?: string[]
   guest?: boolean
   /** Quests that the Angel passed at the first try. */
   firstTry?: ReadonlySet<string>
+  notes?: readonly Tavern[]
+  leaders?: readonly Leader[]
+  quests?: readonly Quest[]
+  me?: User
+  archived?: boolean
+  noteTarget?: string
+  jumpSeq?: number
+  onSendNote?: (text: string) => boolean
 }
 
-/** Pure body of the History page: 4-question SVG cockpit + single quests table. */
+/** Pure body of the History page: 4-question SVG cockpit + notes without a quest + single quests table. */
 export const HistoryView = memo(function HistoryView({
   projectId,
   data,
   running = [],
+  questGroup,
   questHref,
   now = Date.now(),
   initialExpanded,
   guest,
   firstTry,
+  notes,
+  leaders = [],
+  quests,
+  me,
+  archived,
+  noteTarget,
+  jumpSeq = 0,
+  onSendNote,
 }: HistoryViewProps) {
   const autoId = useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const patPrefix = `hv-${autoId}`
-  const [filter, setFilter] = useState<"all" | "running" | "retried" | "stopped">("all")
+  const [filter, setFilter] = useState<"all" | "open" | "retried" | "stopped">("all")
   const [selectedQuestId, setSelectedQuestId] = useState<string | undefined>()
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {}
     for (const id of initialExpanded ?? []) init[id] = true
     return init
   })
+  const [notesOpen, setNotesOpen] = useState<boolean>(() => !guest && !!noteTarget)
+  const [flashedNote, setFlashedNote] = useState<string | undefined>()
+  const notesFoldRef = useRef<HTMLDetailsElement>(null)
 
   const rows = useMemo(() => [...running, ...data.quests], [running, data.quests])
 
+  const looseNotes = useMemo(() => {
+    if (guest || !notes?.length) return []
+    const knownQuests = quests ?? rows.map(r => ({ id: r.id, project: projectId }))
+    return historyNotes(notes, projectId, knownQuests)
+  }, [guest, notes, quests, rows, projectId])
+
+  useEffect(() => {
+    if (guest || !noteTarget) return
+    setNotesOpen(true)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let raf2 = 0
+    let rafFlash = 0
+    const focusNote = (attempt: number) => {
+      const fold = notesFoldRef.current
+      if (!fold) return
+      if (!fold.open) fold.open = true
+      if (noteTarget === "notes") {
+        fold.scrollIntoView({ block: "start" })
+        return
+      }
+      const el = fold.querySelector<HTMLElement>(`[data-note="${CSS.escape(noteTarget)}"]`)
+      if (!el) {
+        if (attempt < 3) {
+          raf2 = requestAnimationFrame(() => focusNote(attempt + 1))
+        } else {
+          fold.scrollIntoView({ block: "start" })
+        }
+        return
+      }
+      el.scrollIntoView({ block: "center" })
+      setFlashedNote(undefined)
+      rafFlash = requestAnimationFrame(() => {
+        setFlashedNote(noteTarget)
+        timer = setTimeout(() => setFlashedNote(prev => (prev === noteTarget ? undefined : prev)), 2500)
+      })
+    }
+    const raf = requestAnimationFrame(() => focusNote(0))
+    return () => {
+      cancelAnimationFrame(raf)
+      cancelAnimationFrame(raf2)
+      cancelAnimationFrame(rafFlash)
+      clearTimeout(timer)
+    }
+  }, [guest, noteTarget, jumpSeq, looseNotes.length])
+
   const filteredRows = useMemo(() => {
-    if (filter === "running") return running
+    if (filter === "open") return running
     if (filter === "retried") return rows.filter(r => r.again.length > 0)
-    if (filter === "stopped") return rows.filter(r => r.state === "stopped")
+    if (filter === "stopped") return rows.filter(r => r.state === "stopped" && !r.takenBack)
     return rows
   }, [rows, running, filter])
 
@@ -1216,10 +1297,10 @@ export const HistoryView = memo(function HistoryView({
         <p className="ghist-topbar-nums gk-num">
           {data.last && <span>Usually {fmtDuration(data.last.medianMinutes)} now</span>}
           {data.before && <span>Earlier {fmtDuration(data.before.medianMinutes)}</span>}
+          <span>{totalAgain} {totalAgain === 1 ? "second try" : "second tries"}</span>
           {totalDelivered > 0 && (
             <span className="ghist-pass-num">The Angel passed {firstTryDelivered} of {totalDelivered} at the first try</span>
           )}
-          <span>{totalAgain} {totalAgain === 1 ? "second try" : "second tries"}</span>
         </p>
       </header>
 
@@ -1315,6 +1396,44 @@ export const HistoryView = memo(function HistoryView({
         </section>
       )}
 
+      {/* Notes without a quest (closed fold directly above Single quests, owner only) */}
+      <details
+        ref={notesFoldRef}
+        className="gn-fold ghist-notes-fold"
+        data-target="history-notes"
+        open={notesOpen || undefined}
+        onToggle={e => {
+          const next = e.currentTarget.open
+          if (next !== notesOpen) {
+            setNotesOpen(next)
+            feel(next ? "open" : "close")
+          }
+        }}
+      >
+        <summary className="gn-fold-head">
+          <span className="gn-fold-left">
+            <Glyph name="down" size={14} className="gn-fold-chev" />
+            <span className="gn-fold-title">Notes without a quest</span>
+          </span>
+          <span className="gn-fold-count gk-num">{looseNotes.length}</span>
+        </summary>
+        {notesOpen && (
+          <div className="gn-fold-body">
+            <NoteComposer projectId={projectId} archived={archived} onSend={onSendNote} />
+            <NotesList
+              entries={looseNotes}
+              leaders={leaders}
+              quests={quests}
+              me={me}
+              chosen={noteTarget && noteTarget !== "notes" ? noteTarget : undefined}
+              flashed={flashedNote}
+              emptyText="No notes without a quest yet."
+              ariaLabel="Notes without a quest"
+            />
+          </div>
+        )}
+      </details>
+
       {/* Single quests below */}
       <section className="hist-section" aria-labelledby="hist-quests-head">
         <div className="ghist-quests-head">
@@ -1326,12 +1445,12 @@ export const HistoryView = memo(function HistoryView({
               onChange={v => setFilter(v as typeof filter)}
               items={[
                 { id: "all", label: "All", count: rows.length },
-                ...(running.length > 0 ? [{ id: "running", label: "Running", count: running.length, tone: "run" as Tone }] : []),
+                ...(running.length > 0 ? [{ id: "open", label: "Not finished", count: running.length, tone: "calm" as Tone }] : []),
                 ...(rows.some(r => r.again.length > 0)
                   ? [{ id: "retried", label: "Second try", count: rows.filter(r => r.again.length > 0).length, tone: "calm" as Tone }]
                   : []),
-                ...(rows.some(r => r.state === "stopped")
-                  ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped").length }]
+                ...(rows.some(r => r.state === "stopped" && !r.takenBack)
+                  ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped" && !r.takenBack).length }]
                   : []),
               ]}
             />
@@ -1366,6 +1485,7 @@ export const HistoryView = memo(function HistoryView({
               <HistoryTable
                 projectId={projectId}
                 rows={filteredRows}
+                questGroup={questGroup}
                 questHref={questHref}
                 now={now}
                 prefix={patPrefix}
@@ -1386,6 +1506,12 @@ export type HistoryPageProps = {
   project: Project
   quests: Quest[]
   tasks: Task[]
+  notes?: readonly Tavern[]
+  leaders?: readonly Leader[]
+  me?: User
+  noteTarget?: string
+  jumpSeq?: number
+  onSendNote?: (text: string) => boolean
   now?: number
   onBack?: () => void
   questHref?: (q: { id: string; project: string; n: number }) => string
@@ -1394,14 +1520,30 @@ export type HistoryPageProps = {
 }
 
 /** Full routed page `w/<project>/history` for the owner. Computes history() live with useMemo. */
-export function HistoryPage({ project, quests, tasks, now, onBack, questHref, picture, guest }: HistoryPageProps) {
+export function HistoryPage({
+  project,
+  quests,
+  tasks,
+  notes,
+  leaders,
+  me,
+  noteTarget,
+  jumpSeq,
+  onSendNote,
+  now,
+  onBack,
+  questHref,
+  picture,
+  guest,
+}: HistoryPageProps) {
   const stableNow = useRef(Date.now()).current
   const clockNow = now ?? stableNow
 
-  const { data, running, firstTry } = useMemo(() => {
+  const { data, running, questGroup, firstTry } = useMemo(() => {
     const data = history(quests, tasks, project.id, clockNow)
-    const active = quests
-      .filter(q => q.project === project.id && !isFinished(q.state))
+    const allCounts = counts({ projects: [project], quests, tasks, guest, now: clockNow })
+    const scope = allCounts.forProject(project.id)
+    const active = [...scope.youQuests, ...scope.runningQuests, ...scope.waitingQuests]
       .sort((a, b) => b.at - a.at || b.n - a.n)
     const byQuest = new Map<string, Task[]>()
     for (const t of tasks) {
@@ -1411,8 +1553,8 @@ export function HistoryPage({ project, quests, tasks, now, onBack, questHref, pi
     }
     const running = active.map(q => past(q, byQuest.get(q.id) ?? [], clockNow))
     const firstTry = new Set(quests.filter(q => q.project === project.id && passedFirstTry(q)).map(q => q.id))
-    return { data, running, firstTry }
-  }, [quests, tasks, project.id, clockNow])
+    return { data, running, questGroup: allCounts.questGroup, firstTry }
+  }, [project, quests, tasks, guest, clockNow])
 
   return (
     <>
@@ -1439,10 +1581,19 @@ export function HistoryPage({ project, quests, tasks, now, onBack, questHref, pi
           projectId={project.id}
           data={data}
           running={running}
+          questGroup={questGroup}
           firstTry={firstTry}
           questHref={questHref}
           now={clockNow}
           guest={guest}
+          notes={guest ? undefined : notes}
+          leaders={guest ? [] : leaders}
+          quests={quests}
+          me={guest ? undefined : me}
+          archived={!!project.archived}
+          noteTarget={guest ? undefined : noteTarget}
+          jumpSeq={jumpSeq}
+          onSendNote={onSendNote}
         />
       </div>
     </>

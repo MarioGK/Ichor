@@ -5,11 +5,11 @@
  */
 import { existsSync, readFileSync } from "node:fs"
 import { tell, type History } from "../src/history.ts"
-import { say, stateWord, taskSay, type Status, type StatusGroup } from "../src/status.ts"
+import { eta, say, stateWord, taskSay, usual, type QuestEta, type Status, type StatusGroup, type Usual } from "../src/status.ts"
 import type { Message, Project, Quest, Server, Task } from "../src/types.ts"
 
-export type QuestWithSay = Quest & { say?: Status }
-export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[] }
+export type QuestWithSay = Quest & { say?: Status; eta?: QuestEta }
+export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[]; /** What each workshop compiles and tests, and since when. */ shops?: { server: string; what: string; since: number }[] }
 export type Full = QuestWithSay & { tasks: Task[] }
 
 /** States in which nothing goes on without somebody. */
@@ -43,39 +43,66 @@ function rawTaskWhy(t: Task, q: Quest): string | undefined {
   return undefined
 }
 
+/** Uses the server's `eta` when present, or computes it locally when history is supplied. */
+export function etaOf(
+  q: QuestWithSay,
+  tasks: Task[] = [],
+  proj?: Project,
+  usualMap?: Usual,
+  now?: number,
+): QuestEta | undefined {
+  if (q.eta) return q.eta
+  if (!usualMap) return undefined
+  return eta(q, tasks, usualMap, {
+    now,
+    live: !!proj?.live,
+    archived: !!proj?.archived,
+  })
+}
+
+const formatEtaLine = (est: QuestEta) => est.longer ? `${est.text} (${est.longer})` : est.text
+
 /** Formats `ichor state` output without a server. Needs-owner quests come first, then running, then waiting. */
-export function formatState(s: State): string {
+export function formatState(s: State, opts: { now?: number } = {}): string {
   const lines: string[] = [`Ichor ${s.version.slice(0, 9)}`]
   for (const x of s.servers) {
     lines.push(`  ${x.id}: ${!x.on ? "off" : x.load?.online ? `${x.working ? `${x.working} at work` : "free"}, ${x.load.load1.toFixed(1)} of ${x.load.cores} cores, ${x.load.freeGb.toFixed(0)} GB free` : `away ${x.load?.error ?? ""}`}`)
+    const job = s.shops?.find(j => j.server === x.id)
+    if (job) lines.push(`    Workshop: ${job.what}, for ${Math.max(0, Math.round(((opts.now ?? Date.now()) - job.since) / 60_000))} min`)
   }
   for (const p of s.projects) {
     lines.push(p.archived ? `${p.name} (archived)` : p.name)
     if (p.archived) continue
     const projectQuests = s.quests.filter(q => q.project === p.id)
+    const fallbackUsual = projectQuests.some(q => !["delivered", "stopped"].includes(q.state) && !q.eta)
+      ? usual(projectQuests, [], p.id, { live: !!p.live })
+      : undefined
     const open = projectQuests
       .filter(q => !["delivered", "stopped"].includes(q.state))
-      .map(q => ({ q, st: statusOf(q, [], p, projectQuests) }))
+      .map(q => ({ q, st: statusOf(q, [], p, projectQuests), est: etaOf(q, [], p, fallbackUsual, opts.now) }))
       .sort((a, b) => GROUP_ORDER[a.st.group] - GROUP_ORDER[b.st.group])
-    for (const { q, st } of open) {
+    for (const { q, st, est } of open) {
       lines.push(`  ${questLine(q)}`)
       lines.push(`    Now: ${st.now}`)
       lines.push(`    Next: ${st.next}`)
       lines.push(`    You: ${st.you}`)
+      if (est) lines.push(`    ETA: ${formatEtaLine(est)}`)
     }
   }
   return lines.join("\n")
 }
 
 /** Formats one snapshot of `ichor watch Q`. Contains no running time so change comparison stays stable. */
-export function formatWatch(q: Full, opts: { details?: boolean; project?: Project; peers?: Quest[] } = {}): string {
+export function formatWatch(q: Full, opts: { details?: boolean; project?: Project; peers?: Quest[]; usualMap?: Usual; now?: number } = {}): string {
   const st = statusOf(q, q.tasks, opts.project, opts.peers)
+  const est = etaOf(q, q.tasks, opts.project, opts.usualMap, opts.now)
   const lines: string[] = [
     questLine(q),
     `  Now: ${st.now}`,
     `  Next: ${st.next}`,
     `  You: ${st.you}`,
   ]
+  if (est) lines.push(`  ETA: ${formatEtaLine(est)}`)
   if (opts.details && q.why) lines.push(`  Why: ${q.why}`)
   for (const t of q.tasks) {
     const ts = taskSay(t, q, q.tasks)

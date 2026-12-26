@@ -35,7 +35,7 @@ function Make({ again, blocked }: { again?: boolean; blocked?: string }) {
   // Coming back with the browser's own button shows the page as it was left.
   useEffect(() => { const on = () => setSent(false); addEventListener("pageshow", on); return () => removeEventListener("pageshow", on) }, [])
   return <section className="gh-make">
-    <h2>{again ? "The Ichor app is gone" : "Never handle a key again"}</h2>
+    <h2>{again ? "The Ichor app is gone" : "Connect Ichor to GitHub"}</h2>
     <p>{again ? "It was deleted at GitHub. Make it again, then install it again." : "Ichor becomes an app of yours at GitHub. You choose which repositories it may use, and you can take it off at any time."}</p>
     {blocked ? <p className="why">{blocked}</p> : <form method="post" action="/github/make" onSubmit={() => setSent(true)}>
       <Button type="submit" kind="you" size="lg" full loading={sent}>Make the Ichor app</Button>

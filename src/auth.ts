@@ -6,7 +6,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { all, get, home, save, secret } from "./store.ts"
 import type { User } from "./types.ts"
 
-export type Me = { id: string; owner: boolean; session: string }
+export type Me = { id: string; owner: boolean; session: string; trying?: true }
 
 /** The address people open. Cookies, the sign-in's way back and the origin check all go by it. */
 export const origin = process.env.ICHOR_ORIGIN ? new URL(process.env.ICHOR_ORIGIN).origin : ""
@@ -29,6 +29,7 @@ const key = readFileSync(keyFile, "utf8").trim()
 if (key.length < 24) throw new Error(`The key in ${keyFile} is too short. Delete the file and Ichor makes a new one.`)
 /** A session that the link opened ends with the key that opened it. */
 const byKey = `key:${sha(key).slice(0, 16)}`
+const byTry = `try:${sha(key).slice(0, 16)}`
 export const isKey = (a: string) => equal(a, key)
 export const bearer = (r: Request) => { const h = r.headers.get("authorization") ?? ""; return h.startsWith("Bearer ") && isKey(h.slice(7)) }
 
@@ -45,7 +46,7 @@ const find = db.query<Row, [string]>("SELECT user, email, via, until FROM sessio
 const byEmail = db.query<{ user: string }, [string, number]>("SELECT user FROM sessions WHERE email = ? AND via = 'ts' AND until > ? ORDER BY until DESC LIMIT 1")
 export const signedInAs = (email: string) => (email ? byEmail.get(email, Date.now())?.user : undefined)
 
-const DAYS = 30
+const DAYS = 30, TRY_MS = 2 * 60_000
 const cookieName = (name: string) => https ? `__Host-${name}` : name
 const cookie = (name: string, value: string, seconds: number) => `${cookieName(name)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${https ? "; Secure" : ""}`
 const read = (r: Request, name: string) => new Bun.CookieMap(r.headers.get("cookie") ?? "").get(cookieName(name)) ?? ""
@@ -53,7 +54,8 @@ const read = (r: Request, name: string) => new Bun.CookieMap(r.headers.get("cook
 /** The session with this hash, if it still holds. Ownership is decided anew each time, by what `ICHOR_OWNER` says now. */
 export function live(hash: string): Me | undefined {
   const s = find.get(hash)
-  if (!s || s.until < Date.now() || (s.via !== "ts" && s.via !== byKey)) return
+  if (!s || s.until < Date.now() || (s.via !== "ts" && s.via !== byKey && s.via !== byTry)) return
+  if (s.via === byTry) return { id: s.user, owner: true, session: hash, trying: true }
   return { id: s.user, owner: s.via === byKey || isOwnerEmail(s.email), session: hash }
 }
 export const session = (r: Request) => { const t = read(r, "ichor"); return t ? live(sha(t)) : undefined }
@@ -94,6 +96,20 @@ export function openKey(given: string) {
   if (!isKey(given)) return
   keep("owner", { name: "Owner", email: ownerEmail }, true)
   return openSession("owner", "", byKey)
+}
+
+/** A short-lived read-only owner session for trying a running Ichor. Writes no user document and ends with the key. */
+export function openTry(): { cookie: string; until: number } {
+  const t = token(), until = Date.now() + TRY_MS
+  db.run("DELETE FROM sessions WHERE until < ?", [Date.now()])
+  db.run("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", [sha(t), "ichor-try", "", byTry, until])
+  return { cookie: `${cookieName("ichor")}=${t}`, until }
+}
+
+/** Ends a try session by its plain `name=value` cookie pair. */
+export function endTry(pair: string): void {
+  const t = new Bun.CookieMap(pair).get(cookieName("ichor")) ?? ""
+  if (t) db.run("DELETE FROM sessions WHERE hash = ? AND via = ?", [sha(t), byTry])
 }
 
 // --- Rate limits ---
@@ -201,7 +217,7 @@ export async function callback(r: Request, door: Door) {
   const verified = info.email_verified === true
   if (info.email_verified === false || (isOwnerEmail(email) && !verified)) return no("Confirm the email address of your TerraScale account first, then sign in again.", 403)
   const owner = verified && isOwnerEmail(email)
-  const id = /^[\w-]{1,64}$/.test(claims.sub) && claims.sub !== "owner" ? claims.sub : `u${sha(claims.sub).slice(0, 40)}`
+  const id = /^[\w-]{1,64}$/.test(claims.sub) && claims.sub !== "owner" && claims.sub !== "ichor-try" ? claims.sub : `u${sha(claims.sub).slice(0, 40)}`
   if (!owner && !door.admits(id, verified ? email : "")) return no(`${email} is not invited to this Ichor. Ask the owner to add this address.`, 403)
 
   const name = (typeof info.name === "string" ? info.name.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) : "") || email.split("@")[0]!.slice(0, 80)

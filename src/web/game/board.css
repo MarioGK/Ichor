@@ -870,10 +870,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-.gb-usual {
-  font-size: 12px;
-  color: var(--dim);
-  font-variant-numeric: tabular-nums;
+.gb-steps-wrap .eta-line {
+  border-top: 1px solid var(--seam);
+  padding-top: 6px;
 }
 
 /* Active workers list inside unfolded running card */
@@ -1612,3 +1611,6 @@ a.gb-win-item:hover {
 .gb-notes { grid-template-columns: minmax(0, 1fr) }
 .gb-note { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
 .gb-note-head > * { min-width: 0; max-width: 100%; white-space: normal }
+
+/* One sign of life for each quest: the dot beside its state. Three on each of twenty quests is noise, and it eats the battery. */
+.gb-row :is(.gk-meter-seg, .gk-live-pulse), .gb-section-title .gk-live-pulse { animation: none }
