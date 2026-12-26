@@ -5,6 +5,7 @@
  *   <Dictation field={`question ${q.id}`} target={{ project: q.project }} value={draft} onChange={setDraft} textarea={ref} onSend={send} />
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
+import { isOwner } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
 import type { Project, Room, Quest } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
@@ -13,6 +14,7 @@ import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
 import { Icon, type Route } from "./ui.tsx"
 import { drop, level, start, stop, taken, undo, useVoice, useWaiting, type Voice } from "./voice/take.ts"
 
+export type RecordingMeta = { takeId: string; seconds?: number; peaks?: number[] }
 export type RecordingResult = { ok: boolean; text?: string; aborted?: boolean } | void
 export type DictationProps = {
   /** Stable key for this field (e.g. chat key, "quest <id> change", "tavern <project>"). */
@@ -28,7 +30,7 @@ export type DictationProps = {
   /** Optional send callback used only when "Send right away" is on. */
   onSend?: () => void
   /** Optional attachment handler for fields that hold files (such as Composer). */
-  onRecording?: (blob: Blob, name: string, voice: "done" | "later" | undefined) => Promise<RecordingResult> | RecordingResult
+  onRecording?: (blob: Blob, name: string, voice: "done" | "later" | undefined, meta?: RecordingMeta) => Promise<RecordingResult> | RecordingResult
   /** True on the primary message composer so desktop shortcut targets it when no field has focus. */
   primary?: boolean
   /** When true, the caller renders <VoiceOffer field={field} /> outside a closing form. */
@@ -693,7 +695,12 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     s.uploadFailed = false
     setRetryUpload(false)
     try {
-      const res = await handler(v.recording, v.name, mode)
+      const meta: RecordingMeta = {
+        takeId: v.id,
+        ...(v.seconds > 0 ? { seconds: v.seconds } : {}),
+        ...(v.peaks?.length ? { peaks: v.peaks } : {}),
+      }
+      const res = await handler(v.recording, v.name, mode, meta)
       const ok = res === undefined ? true : res.ok
       const aborted = !!res && !!res.aborted
       if (!mountedRef.current) return { ok, text: res ? res.text : undefined, aborted }
@@ -858,7 +865,11 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
 
   // Sync voice engine snapshots into field text, live screen-reader announcements, post-stop repair, and uploads.
   useEffect(() => {
-    if (!voice) return
+    if (!voice) {
+      setRetryUpload(false)
+      setNote(prev => prev === "The upload did not get through." ? "" : prev)
+      return
+    }
     if (voice.state === "done" && settledTakeIds.has(voice.id)) return
 
     let s = sessionRef.current
@@ -923,11 +934,19 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
 
       const rawParts = voice.parts.map(p => ({ text: p.text, ...(p.lang ? { lang: p.lang } : {}) }))
       const hasWords = rawParts.some(p => p.text.trim().length > 0)
-      if (hasWords) {
+      const rawJoined = rawParts.map(p => p.text).join(" ").trim()
+      const draftFold = fold(valueRef.current)
+      const ruledJoined = hasWords ? (right(rawParts, cachedWordsFor(t)) || rawJoined) : ""
+      const alreadyInDraft = Boolean(
+        voice.resumed && hasWords && draftFold && (
+          draftFold.includes(fold(rawJoined)) || (ruledJoined && draftFold.includes(fold(ruledJoined)))
+        ),
+      )
+      if (hasWords && !alreadyInDraft) {
         const newlyFirm = voice.parts.slice(s.appliedFirmCount).map(p => p.text).join(" ").trim()
         if (newlyFirm) setFirmSpeak(cleanDictated(newlyFirm))
         applyPostStopRepair(voice, s, rawParts, t)
-      } else if (voice.recording && voice.recording.size > 0 && onRecordingRef.current) {
+      } else if (!hasWords && voice.recording && voice.recording.size > 0 && onRecordingRef.current) {
         setNote("The recording is attached. No speech was heard.")
       }
 
@@ -952,8 +971,9 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     setFieldOffer(field, undefined)
     rightAbortRef.current?.abort()
     void fetchWords(resolveTarget())
-    void start({ field, person, target: resolveTarget(), most: owner ? 600 : 300 })
-  }, [field, person, owner, resolveTarget])
+    const most = primary ? (isOwner(live.me) ? 1500 : 300) : (owner ? 600 : 300)
+    void start({ field, person, target: resolveTarget(), most })
+  }, [field, person, owner, primary, live.me, resolveTarget])
 
   const stopRecording = useCallback(() => {
     setSlidingCancel(false)

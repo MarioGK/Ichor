@@ -4,7 +4,7 @@ import type { Kind } from "../kinds.ts"
 import { hide } from "../secret.ts"
 
 export type Target = { project?: string }
-export type StoredFile = { id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean }
+export type StoredFile = { id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean; seconds?: number; peaks?: number[] }
 
 export const VALID_KINDS: ReadonlySet<Kind> = new Set<Kind>([
   "picture", "sound", "video", "pdf", "word", "excel", "powerpoint",
@@ -68,6 +68,11 @@ export function parseStoredFile(x: unknown): StoredFile | undefined {
   const kind = parseKind(o.kind)
   const odd = typeof o.odd === "string" && o.odd.trim() ? o.odd : undefined
   const macros = o.macros === true ? true : undefined
+  const seconds = typeof o.seconds === "number" && Number.isFinite(o.seconds) && o.seconds > 0 ? o.seconds : undefined
+  const rawPeaks = Array.isArray(o.peaks)
+    ? o.peaks.slice(0, 64).filter((n): n is number => typeof n === "number" && Number.isFinite(n)).map(n => Math.max(0, Math.min(100, Math.round(n))))
+    : undefined
+  const peaks = rawPeaks?.length ? rawPeaks : undefined
   return {
     id: o.id,
     name: o.name,
@@ -76,6 +81,8 @@ export function parseStoredFile(x: unknown): StoredFile | undefined {
     ...(kind ? { kind } : {}),
     ...(odd ? { odd } : {}),
     ...(macros ? { macros: true } : {}),
+    ...(seconds !== undefined ? { seconds } : {}),
+    ...(peaks ? { peaks } : {}),
   }
 }
 

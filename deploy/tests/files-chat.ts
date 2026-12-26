@@ -599,16 +599,17 @@ try {
 
     const wav = document.querySelector('[data-media-id=${JSON.stringify(upWav.id)}]');
     const audio = wav?.querySelector('audio');
+    const playBtn = wav?.querySelector('.vm-play');
     const wavDl = wav?.querySelector('a[data-download="true"]');
-    const audR = audio?.getBoundingClientRect();
+    const playR = playBtn?.getBoundingClientRect();
     const wavDlR = wavDl?.getBoundingClientRect();
-    const wavNoOverlap = !!audR && !!wavDlR && (wavDlR.top >= audR.bottom - 1 || wavDlR.left >= audR.right - 1);
+    const wavNoOverlap = !!playR && !!wavDlR && (wavDlR.top >= playR.bottom - 1 || wavDlR.left >= playR.right - 1);
 
     return {
       picImg: !!img && img.complete && img.naturalWidth > 0,
       picDlH: picDlR?.height ?? 0,
       picNoOverlap,
-      wavAudio: !!audio && audio.controls,
+      wavAudio: !!audio && !!playBtn && (playR?.height ?? 0) >= 43.5,
       wavDlH: wavDlR?.height ?? 0,
       wavNoOverlap,
     };

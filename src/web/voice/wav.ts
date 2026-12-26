@@ -133,3 +133,152 @@ function readAscii(view: DataView, offset: number, len: number): string {
   for (let i = 0; i < len; i++) out += String.fromCharCode(view.getUint8(offset + i))
   return out
 }
+
+export const PEAKS_COUNT = 64
+
+/** Computes up to `count` (default 64) integer waveform peaks from 0 to 100 matching server wavMetrics. */
+export function computePeaks(samples: Float32Array, count = PEAKS_COUNT): number[] {
+  if (!samples.length || count <= 0) return []
+  const bars = Math.min(count, samples.length)
+  const peaks: number[] = []
+  for (let b = 0; b < bars; b++) {
+    const from = Math.floor((b * samples.length) / bars)
+    const to = Math.max(from + 1, Math.floor(((b + 1) * samples.length) / bars))
+    let peak = 0
+    for (let i = from; i < to; i++) {
+      const v = Math.abs(samples[i]!)
+      if (v > peak) peak = v
+    }
+    peaks.push(Math.max(0, Math.min(100, Math.round(peak * 100))))
+  }
+  return peaks
+}
+
+function recordingExt(mime?: string): string {
+  const m = (mime || "").toLowerCase()
+  if (m.includes("wav")) return "wav"
+  if (m.includes("mp4") || m.includes("m4a")) return "m4a"
+  if (m.includes("ogg")) return "ogg"
+  return "webm"
+}
+
+export function recordingFileName(since: number, mime?: string): string {
+  const stamp = new Date(since).toISOString().slice(0, 19).replaceAll(":", "-")
+  return `voice-${stamp}.${recordingExt(mime)}`
+}
+
+export type ChosenRecording = {
+  blob?: Blob
+  name?: string
+  type?: string
+  seconds?: number
+  peaks?: number[]
+}
+
+/**
+ * Chooses 16 kHz mono WAV from kept PCM whenever the AudioWorklet ran (`!whole`);
+ * falls back to the browser's original MediaRecorder blob only when `whole` is true (or PCM is empty).
+ */
+export function chooseRecording(opts: {
+  whole: boolean
+  pcm?: Float32Array
+  media?: Blob
+  mediaType?: string
+  since: number
+  seconds?: number
+}): ChosenRecording {
+  const hasPcm = !!opts.pcm && opts.pcm.length > 0
+  const hasMedia = !!opts.media && opts.media.size > 0
+
+  if (!opts.whole && hasPcm) {
+    const wav = encodeWav(opts.pcm!, SAMPLE_RATE)
+    const seconds = Math.round((opts.pcm!.length / SAMPLE_RATE) * 100) / 100
+    return {
+      blob: new Blob([wav], { type: "audio/wav" }),
+      name: recordingFileName(opts.since, "audio/wav"),
+      type: "audio/wav",
+      seconds: seconds > 0 ? seconds : opts.seconds,
+      peaks: computePeaks(opts.pcm!, PEAKS_COUNT),
+    }
+  }
+
+  if (hasMedia) {
+    const cleanMime = (opts.mediaType || opts.media!.type || "audio/webm").split(";")[0]!.trim() || "audio/webm"
+    const blob = opts.media!.type === cleanMime ? opts.media! : new Blob([opts.media!], { type: cleanMime })
+    return {
+      blob,
+      name: recordingFileName(opts.since, cleanMime),
+      type: cleanMime,
+      ...(opts.seconds !== undefined && opts.seconds > 0 ? { seconds: opts.seconds } : {}),
+    }
+  }
+
+  if (hasPcm) {
+    const wav = encodeWav(opts.pcm!, SAMPLE_RATE)
+    const seconds = Math.round((opts.pcm!.length / SAMPLE_RATE) * 100) / 100
+    return {
+      blob: new Blob([wav], { type: "audio/wav" }),
+      name: recordingFileName(opts.since, "audio/wav"),
+      type: "audio/wav",
+      seconds: seconds > 0 ? seconds : opts.seconds,
+      peaks: computePeaks(opts.pcm!, PEAKS_COUNT),
+    }
+  }
+
+  return {}
+}
+
+export type WavPieceRange = {
+  n: number
+  start: number
+  end: number
+  overlapped: boolean
+}
+
+export const MEDIA_PIECE_MAX_SAMPLES = 120 * SAMPLE_RATE // 120 s = ~3.66 MiB (< 4 MiB server limit & < 24 MB)
+export const MEDIA_PIECE_OVERLAP_SAMPLES = Math.round(0.6 * SAMPLE_RATE) // 0.6 s overlap for clean seam joining
+export const MEDIA_PIECE_MIN_SAMPLES = Math.round(0.15 * SAMPLE_RATE) // >= 0.1 s server minimum
+export const MEDIA_PIECE_MAX_COUNT = 200
+
+/**
+ * Plans ordered 16 kHz mono WAV pieces for POST /media/<id>/words, each safely under the
+ * server's 4 MiB / 130 s piece limit and <= 200 pieces total.
+ */
+export function planWavPieces(
+  totalSamples: number,
+  opts?: { maxSamples?: number; overlapSamples?: number; minSamples?: number; maxPieces?: number },
+): WavPieceRange[] {
+  if (!Number.isFinite(totalSamples) || totalSamples <= 0) return []
+  const total = Math.floor(totalSamples)
+  const maxSamples = Math.max(SAMPLE_RATE, opts?.maxSamples ?? MEDIA_PIECE_MAX_SAMPLES)
+  const overlap = Math.max(0, Math.min(Math.floor(maxSamples / 4), opts?.overlapSamples ?? MEDIA_PIECE_OVERLAP_SAMPLES))
+  const minSamples = Math.max(1, opts?.minSamples ?? MEDIA_PIECE_MIN_SAMPLES)
+  const maxPieces = Math.max(1, opts?.maxPieces ?? MEDIA_PIECE_MAX_COUNT)
+
+  if (total <= maxSamples) {
+    return [{ n: 0, start: 0, end: total, overlapped: false }]
+  }
+
+  const pieces: WavPieceRange[] = []
+  let pos = 0
+  while (pos < total && pieces.length < maxPieces) {
+    const n = pieces.length
+    const start = n === 0 ? 0 : Math.max(0, pos - overlap)
+    const end = Math.min(total, pos + maxSamples)
+    pieces.push({ n, start, end, overlapped: n > 0 && start < pos })
+    pos = end
+  }
+
+  // Merge a tiny trailing tail (< minSamples) into the previous piece when it fits under 128 s.
+  if (pieces.length >= 2) {
+    const last = pieces[pieces.length - 1]!
+    const prev = pieces[pieces.length - 2]!
+    const tailLen = last.end - (prev.end)
+    if (tailLen < minSamples && last.end - prev.start <= maxSamples + overlap + minSamples) {
+      prev.end = last.end
+      pieces.pop()
+    }
+  }
+
+  return pieces
+}

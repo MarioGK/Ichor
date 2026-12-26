@@ -792,7 +792,9 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
     need(doneVoice.parts.every(p => p.firm), "finished parts must be firm: true")
     need(seenUrls.some(u => u.includes("n=2") && u.includes("lang=")), `expected lang chaining on piece 2, urls=${JSON.stringify(seenUrls)}`)
     need(doneVoice.recording instanceof Blob && doneVoice.recording.size > 0, "expected recording Blob")
-    need(/^voice-.*\.webm$/.test(doneVoice.name ?? ""), `unexpected recording name: ${doneVoice.name}`)
+    need(/^voice-.*\.wav$/.test(doneVoice.name ?? ""), `unexpected recording name (expected 16 kHz mono WAV): ${doneVoice.name}`)
+    need(doneVoice.recording.type === "audio/wav", `expected audio/wav recording, got ${doneVoice.recording.type}`)
+    need(Array.isArray(doneVoice.peaks) && doneVoice.peaks.length === 64, `expected 64 waveform peaks, got ${doneVoice.peaks?.length}`)
     need(doneVoice.why === MEMORY_ONLY_NOTE, `expected memory-only note in state.why, got ${doneVoice.why}`)
     need(levels.some(l => l > 0.1) && levels.at(-1) === 0, "level() should report speech and settle to 0 on stop")
     need(openCtxCount === 0 && connectedNodes === 0 && stoppedTracks > 0, `resource leak: ctx=${openCtxCount} nodes=${connectedNodes} tracks=${stoppedTracks}`)
@@ -884,7 +886,7 @@ function mix(a: Float32Array, b: Float32Array): Float32Array {
     }
     const vWholeDone = takeMod.waiting("u1").find(x => x.field === "f-whole")
     need(
-      vWholeDone?.state === "done" && vWholeDone.whole === true && vWholeDone.parts.length === 0 && vWholeDone.recording instanceof Blob,
+      vWholeDone?.state === "done" && vWholeDone.whole === true && vWholeDone.parts.length === 0 && vWholeDone.recording instanceof Blob && /^voice-.*\.webm$/.test(vWholeDone.name ?? ""),
       `whole fallback finish failed: ${JSON.stringify(vWholeDone)}`,
     )
     takeMod.taken(vWholeDone!.id)

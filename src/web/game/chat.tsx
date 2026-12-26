@@ -34,6 +34,7 @@ import { useKeptText } from "../kept-text.ts"
 import { Composer, focusComposer as focusChatComposer, Outbox, setReply } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileAttachment } from "../filecard.tsx"
+import { WentLine, type QuestRunEntry } from "../voice-message.tsx"
 import { FreshHeadActions, FreshLine } from "../fresh.tsx"
 import { ReportView } from "../report.tsx"
 import { currentMark, onLive, onMark, onOlder, order, useAllTasks, useLeader, useLive, useProjectArchived, useRole, useTasks } from "../live.ts"
@@ -1262,8 +1263,20 @@ export const DayMark = memo(function DayMark({ at, count, className }: DayMarkPr
 // 5. ATTACHMENT — Media & file display
 // ==========================================================================
 
-export function Attachment({ id, media }: { id: string; media?: Media }) {
-  return <FileAttachment id={id} media={media} />
+export function Attachment({
+  id,
+  media,
+  messageText,
+  wentLine,
+  questRuns,
+}: {
+  id: string
+  media?: Media
+  messageText?: string
+  wentLine?: string
+  questRuns?: readonly QuestRunEntry[]
+}) {
+  return <FileAttachment id={id} media={media} messageText={messageText} wentLine={wentLine} questRuns={questRuns} />
 }
 
 // ==========================================================================
@@ -1623,9 +1636,11 @@ export const Message = memo(function Message({
         ) : null}
 
         {m.media?.map(id => (
-          <Attachment key={id} id={id} media={media.find(x => x.id === id)} />
+          <Attachment key={id} id={id} media={media.find(x => x.id === id)} messageText={m.text} />
         ))}
       </div>
+
+      {!!m.went?.length && <WentLine went={m.went} />}
 
       {god && !guest && !archived && !!m.wishes?.length && chat && target && (
         <FirstWishes wishes={m.wishes} chat={chat} target={target} person={meId} sentTexts={sentWishes} />

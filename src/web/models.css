@@ -274,6 +274,18 @@
   font-size: 12px;
   color: var(--dim);
 }
+.mp-sound-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: var(--blood-soft);
+  border: 1px solid color-mix(in srgb, var(--blood) 55%, var(--seam));
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--bright);
+  white-space: nowrap;
+}
 .mp-good {
   font-size: 12.5px;
   line-height: 1.38;
@@ -341,6 +353,31 @@
 .mp-hist-grid > div { display: grid; gap: 1px }
 .mp-hist-grid dt { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .03em }
 .mp-hist-grid dd { font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums }
+.mp-sound-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--seam);
+}
+.mp-sound-line {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.mp-sound-retry {
+  flex: none;
+  min-height: 32px;
+  padding: 2px 9px;
+  font-size: 12px;
+}
 
 .mp-another {
   border-top: 1px solid var(--seam);
@@ -445,6 +482,7 @@ body[data-mp-open="1"] .panel {
   .mp-clear { width: 44px; height: 44px }
   .mp-row { min-height: 56px; padding: 11px 8px 11px 12px }
   .mp-hist-btn { min-height: 44px; padding: 4px 10px }
+  .mp-sound-retry { min-height: 44px; padding: 4px 11px }
   .mp-star { width: 44px; height: 44px }
   .mp-level-btn, .mp-use-btn, .mp-manual button { min-height: 44px; padding: 6px 13px }
   .mp-another-toggle, .mp-refresh, .mp-close { min-height: 44px }
@@ -454,7 +492,7 @@ body[data-mp-open="1"] .panel {
 @media (pointer: coarse) {
   .mp-trigger { min-height: 44px }
   .mp-search, .mp-manual-input { font-size: 16px }
-  .mp-level-btn { min-height: 44px }
+  .mp-level-btn, .mp-sound-retry { min-height: 44px }
 }
 
 /* --- Model settings section --- */

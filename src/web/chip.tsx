@@ -8,6 +8,7 @@ import { FileName, nameFor } from "./filename.tsx"
 import type { IconName } from "./icons.tsx"
 import { parseKind, parseStoredFile, type StoredFile, type Target } from "./outbox.ts"
 import { Icon, size } from "./ui.tsx"
+import { normalizePeaks, VoicePlayer } from "./voice-message.tsx"
 import "./chip.css"
 
 export const MAX_FILES = 10
@@ -24,7 +25,13 @@ export type TrayFile = {
   macros?: boolean
   part: number
   preview?: string
-  previewKind?: "picture" | "video"
+  previewKind?: "picture" | "video" | "sound"
+  seconds?: number
+  peaks?: number[]
+  takeId?: string
+  voicePending?: boolean
+  wordsStatus?: string
+  wordsFailed?: string
   packing?: boolean
   error?: string
   stop?: () => void
@@ -125,12 +132,12 @@ export type HeadInspection = {
   odd?: string
   macros?: boolean
   preview?: string
-  previewKind?: "picture" | "video"
+  previewKind?: "picture" | "video" | "sound"
 }
 
 /**
  * Inspects the first 4 KB with `kindOf()`.
- * Creates an object URL preview ONLY when magic bytes identify a real raster picture or video (never SVG or HTML).
+ * Creates an object URL preview ONLY when magic bytes identify a real raster picture, sound, or video (never SVG or HTML).
  */
 export async function inspectHead(file: Blob, rawName: string, fallbackStem = "file"): Promise<HeadInspection> {
   const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer())
@@ -140,14 +147,14 @@ export async function inspectHead(file: Blob, rawName: string, fallbackStem = "f
   const name = trimmed || nameFor(mimeForNameless(initial, said), fallbackStem)
   const detected = trimmed ? initial : kindOf({ head, name, type: said })
   const blocked = svgOrHtmlKind({ name, type: detected.type, kind: detected.kind })
-  const canPreview = head.length > 0 && !blocked && (detected.kind === "picture" || detected.kind === "video")
+  const canPreview = head.length > 0 && !blocked && (detected.kind === "picture" || detected.kind === "video" || detected.kind === "sound")
   return {
     name,
     type: detected.type || said,
     kind: detected.kind,
     ...(detected.odd ? { odd: detected.odd } : {}),
     ...(detected.macros ? { macros: true } : {}),
-    ...(canPreview ? { preview: URL.createObjectURL(file), previewKind: detected.kind as "picture" | "video" } : {}),
+    ...(canPreview ? { preview: URL.createObjectURL(file), previewKind: detected.kind as "picture" | "video" | "sound" } : {}),
   }
 }
 
@@ -165,7 +172,7 @@ export function parseTrayFiles(raw: unknown, makeKey: () => string): TrayFile[] 
   return out
 }
 
-/** Serializes ready files for localStorage `files <chat>`, preserving validated kind, odd, and macros. */
+/** Serializes ready files for localStorage `files <chat>`, preserving validated kind, odd, macros, seconds and peaks. */
 export function serializeTrayFiles(files: TrayFile[]): Array<StoredFile & { key: string }> {
   return files
     .filter((f): f is TrayFile & { id: string } => typeof f.id === "string" && f.id.length > 0)
@@ -173,6 +180,8 @@ export function serializeTrayFiles(files: TrayFile[]): Array<StoredFile & { key:
       const kind = parseKind(f.kind)
       const odd = typeof f.odd === "string" && f.odd.trim() ? f.odd : undefined
       const macros = f.macros === true ? true : undefined
+      const seconds = typeof f.seconds === "number" && Number.isFinite(f.seconds) && f.seconds > 0 ? f.seconds : undefined
+      const peaks = normalizePeaks(f.peaks)
       return {
         key: f.key,
         id: f.id,
@@ -182,6 +191,8 @@ export function serializeTrayFiles(files: TrayFile[]): Array<StoredFile & { key:
         ...(kind ? { kind } : {}),
         ...(odd ? { odd } : {}),
         ...(macros ? { macros: true } : {}),
+        ...(seconds !== undefined ? { seconds } : {}),
+        ...(peaks ? { peaks } : {}),
       }
     })
 }
@@ -194,6 +205,8 @@ export function toStoredFiles(files: TrayFile[]): StoredFile[] {
       const kind = parseKind(f.kind)
       const odd = typeof f.odd === "string" && f.odd.trim() ? f.odd : undefined
       const macros = f.macros === true ? true : undefined
+      const seconds = typeof f.seconds === "number" && Number.isFinite(f.seconds) && f.seconds > 0 ? f.seconds : undefined
+      const peaks = normalizePeaks(f.peaks)
       return {
         id: f.id,
         name: f.name,
@@ -202,15 +215,17 @@ export function toStoredFiles(files: TrayFile[]): StoredFile[] {
         ...(kind ? { kind } : {}),
         ...(odd ? { odd } : {}),
         ...(macros ? { macros: true } : {}),
+        ...(seconds !== undefined ? { seconds } : {}),
+        ...(peaks ? { peaks } : {}),
       }
     })
 }
 
-/** Rebuilds tray files from an outbox item (`editQueued`), keeping kind, odd, and macros. */
+/** Rebuilds tray files from an outbox item (`editQueued`), keeping kind, odd, macros, seconds and peaks. */
 export function fromOutboxFiles(
   mediaIds: string[] | undefined,
   stored: StoredFile[] | undefined,
-  liveMedia: Array<{ id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean }>,
+  liveMedia: Array<{ id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean; seconds?: number; peaks?: number[] }>,
   makeKey: () => string,
 ): TrayFile[] {
   return (mediaIds ?? []).map(id => {
@@ -218,6 +233,8 @@ export function fromOutboxFiles(
     const kind = parseKind(info?.kind)
     const odd = typeof info?.odd === "string" && info.odd.trim() ? info.odd : undefined
     const macros = info?.macros === true ? true : undefined
+    const seconds = typeof info?.seconds === "number" && Number.isFinite(info.seconds) && info.seconds > 0 ? info.seconds : undefined
+    const peaks = normalizePeaks(info?.peaks)
     return {
       key: makeKey(),
       id,
@@ -228,6 +245,8 @@ export function fromOutboxFiles(
       ...(kind ? { kind } : {}),
       ...(odd ? { odd } : {}),
       ...(macros ? { macros: true } : {}),
+      ...(seconds !== undefined ? { seconds } : {}),
+      ...(peaks ? { peaks } : {}),
     }
   })
 }
@@ -258,8 +277,12 @@ export function parseUploadResponse(responseText: string, status: number, curren
   const kind = serverKind ?? current?.kind
   const odd = typeof media?.odd === "string" && media.odd.trim() ? media.odd : undefined
   const macros = media?.macros === true ? true : undefined
+  const seconds = typeof media?.seconds === "number" && Number.isFinite(media.seconds) && media.seconds > 0
+    ? media.seconds
+    : current?.seconds
+  const peaks = normalizePeaks(Array.isArray(media?.peaks) ? (media.peaks as number[]) : undefined) ?? current?.peaks
   const blocked = svgOrHtmlKind({ name, type, kind })
-  const keepPreview = !blocked && (kind === "picture" || kind === "video")
+  const keepPreview = !blocked && (kind === "picture" || kind === "video" || kind === "sound")
   const revokePreview = Boolean(current?.preview && !keepPreview)
   const heard = typeof r?.text === "string" ? r.text : typeof media?.text === "string" ? media.text : undefined
 
@@ -274,7 +297,10 @@ export function parseUploadResponse(responseText: string, status: number, curren
       kind,
       odd,
       macros,
+      ...(seconds !== undefined ? { seconds } : {}),
+      ...(peaks ? { peaks } : {}),
       part: 1,
+      voicePending: false,
       error: undefined,
       stop: undefined,
       file: undefined,
@@ -325,12 +351,13 @@ function FileChip({
   const kindWord = label(kind, f.name)
   const isReady = Boolean(f.id && !f.error)
   const isPacking = Boolean(f.packing && !f.id && !f.error)
-  const isUploading = !f.id && !f.error && !isPacking
+  const isVoicePending = Boolean(f.voicePending && !f.id && !f.error)
+  const isUploading = !f.id && !f.error && !isPacking && !isVoicePending
   const isProgram = kind === "program"
   const hasWarn = isProgram || Boolean(f.macros) || Boolean(f.odd)
   const pct = Math.max(0, Math.min(100, Math.round(f.part * 100)))
 
-  // Previews ONLY for genuine raster pictures or video (magic-byte verified on upload, never SVG or HTML after reload).
+  // Previews ONLY for genuine raster pictures, sound, or video (magic-byte verified on upload, never SVG or HTML after reload).
   const mediaUrl = isReady ? `/media/${encodeURIComponent(f.id!)}` : undefined
   const imgSrc = !blocked && kind === "picture"
     ? (f.preview && f.previewKind === "picture" ? f.preview : mediaUrl)
@@ -338,10 +365,92 @@ function FileChip({
   const videoSrc = !blocked && kind === "video"
     ? (f.preview && f.previewKind === "video" ? f.preview : mediaUrl)
     : undefined
+  const soundSrc = !blocked && kind === "sound"
+    ? (f.preview && f.previewKind === "sound" ? f.preview : mediaUrl)
+    : undefined
 
   // Any ready file that is not picture, sound or video opens in the in-chat viewer on tap.
   const canOpen = Boolean(isReady && (blocked || (kind !== "picture" && kind !== "sound" && kind !== "video")))
   const canRetry = Boolean(f.error && f.file && f.target)
+
+  if (!blocked && kind === "sound") {
+    const isVoiceNote = Boolean(f.takeId) || /^voice-\d{4}-\d{2}-\d{2}T/.test(f.name)
+    const statusNote = isUploading ? `Uploading, ${pct}%` : isVoicePending ? "Listening…" : undefined
+    return (
+      <li
+        className="chip chip-sound"
+        data-kind="sound"
+        data-state={f.error ? "error" : isReady ? "ready" : isVoicePending ? "pending" : "uploading"}
+        data-warn={hasWarn ? "true" : undefined}
+        data-wrong={f.error ? "true" : undefined}
+        data-media-id={f.id || undefined}
+      >
+        <b className="sr-only" aria-hidden="true">{f.name}</b>
+        <div className="chip-row">
+          <div className="chip-sound-main">
+            {!isVoiceNote ? (
+              <div className="chip-sound-meta">
+                <span className="chip-sound-name"><FileName name={f.name} /></span>
+                <span className="chip-size">{size(f.size)}</span>
+              </div>
+            ) : null}
+            <VoicePlayer
+              src={soundSrc}
+              name={f.name}
+              seconds={f.seconds}
+              peaks={f.peaks}
+              compact
+              note={statusNote}
+            />
+          </div>
+          <button
+            type="button"
+            className="chip-remove"
+            aria-label={`Remove ${f.name}`}
+            title={`Remove ${f.name}`}
+            onClick={() => onRemove(f)}
+          >
+            <Icon name="close" size={15} />
+          </button>
+        </div>
+        {f.error ? (
+          <div className="chip-foot chip-foot-error" role="status">
+            <span className="chip-error">{f.error}</span>
+            {canRetry ? (
+              <button
+                type="button"
+                className="chip-retry"
+                onClick={() => onRetry(f)}
+                aria-label={`Try again ${f.name}`}
+              >
+                <Icon name="fresh" size={15} />
+                <span>Try again</span>
+              </button>
+            ) : null}
+          </div>
+        ) : f.odd ? (
+          <p className="chip-odd" role="note">{f.odd}</p>
+        ) : null}
+        {f.wordsStatus ? (
+          <p className="chip-sound-words" role="status">{f.wordsStatus}</p>
+        ) : f.wordsFailed ? (
+          <p className="chip-sound-words" data-missing="true" role="status">{f.wordsFailed}</p>
+        ) : null}
+        {isUploading ? (
+          <span
+            className="chip-bar"
+            role="progressbar"
+            aria-label={`Uploading ${f.name}`}
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <i style={{ width: `${pct}%` }} />
+          </span>
+        ) : null}
+      </li>
+    )
+  }
 
   const open = () => {
     if (!canOpen || !f.id) return
