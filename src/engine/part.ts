@@ -239,7 +239,7 @@ export async function taskStep(questId: string, id: string) {
       return wait(q, choice, id)
     }
     const fields = t.merge
-      ? { model: choice.model, modelSource: "automatic" as const, modelWhy: "The Angel resolves the merge.", stands: undefined, rule: undefined }
+      ? { model: choice.model, modelSource: "automatic" as const, modelWhy: "A worker resolves the merge using the Angel model.", stands: undefined, rule: undefined }
       : chosenFields(choice)
     const ready = { ...t, ...fields }
     if (t.retryRun) {

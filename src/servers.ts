@@ -204,7 +204,7 @@ export async function watchServers(): Promise<never> {
 
 export { rentedCan }
 
-/** A server that is kept for the Gods. No other work goes there, also when everything else is full. Which server a God takes is in gods-home.ts. */
+/** The dedicated T3 server for Gods and Angels. */
 export { forGods } from "./server-role.ts"
 
 /** Whether work of this workspace may be there, but for its God. A rented machine works only for the workspace it was made for, whose code and work lie on it. */

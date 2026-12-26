@@ -41,7 +41,7 @@ await scenario("model: two servers with different models route work and wait wit
   need(catalogMod.canRun("alpha", "antigravity/gemini-4-neon:high") && !catalogMod.canRun("delta", "antigravity/gemini-4-neon:high"), "Only alpha can run antigravity.")
   need(catalogMod.canRun("alpha", "claudeAgent/claude-opus-5-5:high") && !catalogMod.canRun("delta", "claudeAgent/claude-opus-5-5:high"), "Only alpha lists claude-opus-5-5.")
 
-  // Part A: party (codex) must run on delta, judge (antigravity) must run on alpha.
+  // Part A: party (codex) must run on delta, Angel (antigravity) must run on beta-gods.
   const p = c.project({
     push: "alone",
     models: {
@@ -77,8 +77,8 @@ await scenario("model: two servers with different models route work and wait wit
   const tasks = c.tasks(q.id)
   need(tasks[0]?.run?.server === "delta" && tasks[0]?.run?.model === "codex/gpt-6.3-astra:high",
     `Builder must run codex on delta, got ${JSON.stringify(tasks[0]?.run)}`)
-  need(done.judge?.server === "alpha" && done.judge?.model === "antigravity/gemini-4-neon:high",
-    `Judge must run antigravity on alpha, got ${JSON.stringify(done.judge)}`)
+  need(done.judge?.server === "beta-gods" && done.judge?.model === "antigravity/gemini-4-neon:high",
+    `Angel must run antigravity on beta-gods, got ${JSON.stringify(done.judge)}`)
 
   // Part B: God stays on beta-gods when its model changes.
   const g1 = god.wish(p, { text: "First message" })

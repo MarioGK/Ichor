@@ -109,7 +109,7 @@ export function OwnServerCard({ own, now: propNow }: { own?: OwnUse | null; now?
       )}
 
       <p className="sv-m-meta">
-        {gods ? `The Gods have a machine of their own beside it: ${gods}.` : "No agents work here."} Only Ichor's own share is shown, not the whole Mac.
+        {gods ? `Gods and Angels share a separate machine beside it: ${gods}.` : "No agents work here."} Only Ichor's own share is shown, not the whole Mac.
       </p>
     </article>
   )

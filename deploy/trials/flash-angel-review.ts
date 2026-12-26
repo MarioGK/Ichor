@@ -4,11 +4,11 @@ import { byRole, json } from "../trial-t3.ts"
 import { catalogMod, defaultModels, freshLoad, scenario, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
 
 await scenario("Flash Angel skips unsupported rejection and repairs a verified blocker", async c => {
-  const server = c.store.get("server", "alpha")!
-  c.store.save("server", { ...server, ssh: "alpha" })
-  c.store.show("server", { ...server, ssh: "alpha", load: freshLoad() })
+  const server = c.store.get("server", "beta-gods")!
+  c.store.save("server", { ...server, ssh: "beta-gods" })
+  c.store.show("server", { ...server, ssh: "beta-gods", load: freshLoad() })
   world.serverCapabilities = {
-    alpha: {
+    "beta-gods": {
       providers: TRIAL_CAPABILITIES.providers.map(p => p.providerInstanceId !== "opencode" ? p : {
         ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }],
       }),
@@ -56,6 +56,8 @@ await scenario("Flash Angel skips unsupported rejection and repairs a verified b
   }))
   const q = c.post(p, { title: "Write greeting", goal: "Write Hello. in hello.txt." })
   const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
+  need(done.judge?.server === "beta-gods" && done.events?.filter(e => e.what === "judge").every(e => e.server === "beta-gods"), "Every review must run on beta.")
+  need(c.tasks(q.id).every(t => t.run?.server === "alpha"), "Builders and repairs must stay on workers.")
   need(reviews === 3 && repairs === 1 && done.round === 2, "Expected three reviews, one material repair, and delivery despite optional feedback.")
   need(c.mainFile(p, "hello.txt") === "Hello.\n", "The requested greeting should be on main.")
 })

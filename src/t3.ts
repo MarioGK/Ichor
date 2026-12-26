@@ -873,7 +873,8 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions }): Promise<Run> {
-  if (x.title.startsWith("[GOD] ") ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
+  const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
+  if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
   const free = reserve(s.id, x.title), begun = await wave(s.id)
@@ -1215,7 +1216,8 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
-  if (text !== STOP && (opts?.god ? !forGods(s) : !worker(s))) {
+  const review = /^ichor\/q\d+-judge-\d+$/.test(r.branch ?? "")
+  if (text !== STOP && ((opts?.god || review) ? !forGods(s) : !worker(s))) {
     throw new Error(`This conversation cannot continue on ${s.id}.`)
   }
   const plain = text
