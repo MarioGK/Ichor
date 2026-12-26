@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { worldModel, worldLayout, type Box } from "../../src/web/atlas/cities.ts"
 import { landmarkLayout } from "../../src/web/atlas/landmarks.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
-import { partyLayout } from "../../src/web/atlas/party-layout.ts"
 import { counts } from "../../src/web/counts.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
 import { NOW } from "../made-up.ts"
@@ -18,7 +17,7 @@ function build(data: ReturnType<typeof madeUpWorld>, missing?: string) {
 const data = madeUpWorld({ cities: 3, quests: 32 })
 data.quests.at(-1)!.state = "stopped"
 const { world, scope, model } = build(data)
-const parties = world.cities.flatMap(c => c.parties)
+const parties = world.cities.flatMap(c => c.parties ?? (c.party ? [c.party] : []))
 const eligible = data.quests.filter(q => q.hero && q.state !== "stopped" && q.state !== "delivered")
 assert.deepEqual(parties.map(p => p.id).sort(), eligible.map(q => q.id).sort())
 assert.ok(new Set(world.cities[0]!.parties.map(p => p.hero)).size > 1)
@@ -52,6 +51,8 @@ for (const city of finished.cities) {
   assert.equal(city.party?.id, city.quests[0])
 }
 
+// Check quest coverage on the old single-party model before loading the new layout.
+const { partyLayout } = await import("../../src/web/atlas/party-layout.ts")
 const entries = world.cities.flatMap(c => c.parties.map(p => ({ id: p.id, cityId: c.id, checkpoint: p.progress })))
 // Two live builds share Interface while an Angel checks a Quest page change.
 const active = entries.filter(e => parties.find(p => p.id === e.id)!.workers.length > 0)
