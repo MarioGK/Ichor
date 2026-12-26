@@ -21,7 +21,6 @@ process.env.ICHOR_DEV = "1"
 let code = 0
 try {
   const prompts = await import("../../src/prompts.ts")
-  const decide = await import("../../src/decide.ts")
   const god = await import("../../src/god.ts")
   const home = await import("../../src/home.ts")
   const store = await import("../../src/store.ts")
@@ -41,8 +40,8 @@ try {
   const allAbilities = prompts.abilitiesText(prompts.ABILITIES_ORDER)
   need(allAbilities.length <= prompts.ABILITIES_LIMIT && prompts.ABILITIES_LIMIT === 1100,
     `Ability lines exceed 1100 chars: ${allAbilities.length} > ${prompts.ABILITIES_LIMIT}`)
-  need(prompts.DECIDE.length <= prompts.DECIDE_LIMIT && prompts.DECIDE_LIMIT === 300 && !prompts.DECIDE.includes("\n"),
-    `DECIDE line must be one line <= 300 chars: len=${prompts.DECIDE.length}`)
+  need(typeof prompts.DECIDE === "string" && prompts.DECIDE.length <= prompts.DECIDE_LIMIT && prompts.DECIDE_LIMIT === 300 && !prompts.DECIDE.includes("\n"),
+    `DECIDE line must be one line <= 300 chars: len=${prompts.DECIDE?.length}`)
   need(!allAbilities.includes(prompts.DECIDE) && !("decide" in prompts.ABILITIES),
     "DECIDE must not be counted in ABILITIES_LIMIT or ABILITIES.")
   need(prompts.GOD.includes('"asks":false'), "GOD fixed prompt must include asks field.")
@@ -495,7 +494,8 @@ try {
         push: "ask",
         models,
       })
-      // Owner-note check directly.
+      // Owner-note check directly (loaded lazily so base commits without src/decide.ts fail on the DECIDE check above instead of a missing module).
+      const decide = await import("../../src/decide.ts")
       need(decide.isOwnerNote({ from: "you", by: owner.id }), "owner user id must pass isOwnerNote")
       need(decide.isOwnerNote({ from: "you" }), "empty by must pass isOwnerNote")
       need(decide.isOwnerNote({ from: "you", by: "owner" }), "literal owner id must pass isOwnerNote")
