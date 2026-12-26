@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { homedir, userInfo } from "node:os"
 import { join } from "node:path"
-import { assertLiveComparison, judgeLiveDelivery, liveCandidates, selectLiveModel } from "./voice/live-models.ts"
+import { assertLiveComparison, assertLiveDeliveryRoute, judgeLiveDelivery, liveCandidates, selectLiveModel } from "./voice/live-models.ts"
 import {
   formatPreflightFailure,
   parseVoiceLiveArgs,
@@ -257,9 +257,7 @@ try {
           noteText: "",
           directSound: { decideSound, getHearing, scheduleProbe },
         })
-        if (brought.went.length !== 1 || brought.attachments.length !== (sound ? 1 : 0) || brought.went[0]?.way !== way) {
-          throw new Error(brought.went[0]?.why ?? "Missing delivery route")
-        }
+        assertLiveDeliveryRoute(brought, way)
         const source = sound ? "Attached files:" : c.lang === "pt"
           ? "Use a transcrição abaixo como fonte." : "Use the transcript below as your source."
         const start = Date.now()
