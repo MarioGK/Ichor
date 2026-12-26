@@ -119,9 +119,9 @@ export const Citadel = memo(function Citadel({
   const pulses = place.tone === "run" && artState === "night"
 
   const { baseSrc, glowSrc } = useMemo(() => ({
-    baseSrc: svgUrl(stronghold(-1, artStage, place.tone, false, damaged)),
-    glowSrc: pulses ? svgUrl(stronghold(-1, artStage, place.tone, true)) : undefined,
-  }), [artStage, place.tone, damaged, pulses])
+    baseSrc: svgUrl(stronghold(-1, artStage, place.tone, false, damaged, art.y < 0)),
+    glowSrc: pulses ? svgUrl(stronghold(-1, artStage, place.tone, true, false, art.y < 0)) : undefined,
+  }), [artStage, place.tone, damaged, pulses, art.y])
 
   const summary = stuckCount > 0 ? `${live} delivered, ${stuckCount} stuck` : `${live} delivered, nothing stuck`
   const words = placeWords(place).trim()
@@ -134,7 +134,7 @@ export const Citadel = memo(function Citadel({
       data-place="citadel"
       data-tone={place.tone}
       data-stage={stage}
-      data-stacked={art.y + art.h <= layout.body.y || undefined}
+      data-pin={art.y < 0 || undefined}
       data-holds={place.holds.join(" ")}
       data-citadel-stage={artStage}
       data-citadel-state={artState}
@@ -146,7 +146,7 @@ export const Citadel = memo(function Citadel({
         e.stopPropagation()
         onSelect()
       }}
-      onFocus={() => onFocus?.(box)}
+      onFocus={e => { if (e.currentTarget.matches(":focus-visible")) onFocus?.(box) }}
     >
       <span
         className="atlas-citadel-frame"

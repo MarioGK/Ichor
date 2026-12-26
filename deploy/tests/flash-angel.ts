@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import type { Project } from "../../src/types.ts"
-import { FLASH_ANGEL, sets, changes } from "../../src/model-sets.ts"
+import { BALANCED, FLASH_ANGEL, sets, changes } from "../../src/model-sets.ts"
 
 const home = mkdtempSync("/tmp/ichor-flash-")
 process.env.ICHOR_HOME = home
@@ -27,7 +27,8 @@ try {
   const { wanting } = await import("../../src/servers.ts")
   const { defaults } = await import("../../src/rent-money.ts")
   const other = "codex/gpt-6.3-astra:medium"
-  const p = { id: "workspace", rule: "any", servers: [], models: { judge: FLASH_ANGEL, party: other }, fallback: "auto", allowed: { judge: [other] } } as Project
+  const p: Project = { id: "workspace", name: "Workspace", url: "https://example.invalid/repo", branch: "main", push: "ask",
+    rule: "any", servers: [], models: { ...BALANCED, judge: FLASH_ANGEL, party: other }, fallback: "auto", allowed: { judge: [other] } }
   save("settings", { id: "main", rent: { ...defaults, on: true } })
   const load = { at: now, online: true, cores: 4, load1: 0, freeGb: 16, totalGb: 16, diskGb: 50 }
   for (const id of ["verified", "disabled", "fast", "unknown", "rented", "gods", "full"]) {
