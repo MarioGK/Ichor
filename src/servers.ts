@@ -2,7 +2,7 @@
 import { answers, rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { keyNow } from "./rent-keys.ts"
-import { rentOf, rentWait } from "./rent-money.ts"
+import { rentOf, rentWait, settings } from "./rent-money.ts"
 import { COMING } from "./rent-words.ts"
 import { best as bestOf } from "./spread.ts"
 import { all, get, home, show } from "./store.ts"
@@ -312,9 +312,12 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
   if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
-  if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
-  const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on && rentOf(p.id).use !== "tests" ? rentWait(p.id) ?? COMING : undefined
-  if (!may.length) return machine ? { full: machine, cause: "room" } : { full: "This project allows no server that is on.", cause: "owner" }
+  const rent = rentOf(p.id)
+  const canRent = !ask && !p.archived && rentedCan(model) && rent.on && rent.use !== "tests" && !settings().rent_state?.halted
+  if (canRent && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
+  if (!may.length) return canRent && p.rule !== "only"
+    ? { full: rentWait(p.id) ?? COMING, cause: "room" }
+    : { full: "This project allows no server that is on.", cause: "owner" }
   if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
   return { full: (!ask && rentWait(p.id)) || SHORT_MEMORY, cause: "room" }
