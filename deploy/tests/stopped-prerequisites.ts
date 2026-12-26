@@ -67,7 +67,8 @@ for (const state of ["planning", "working"] as const) {
 }
 
 const missing = questGlance(waiting, { ...ctx, quests: [] }).you
-assert.ok(missing?.text.includes("12") && missing.text.includes("15"))
+assert.ok(missing)
+assert.ok(missing.text.includes("12") && missing.text.includes("15"))
 assert.ok(!missing.moves.some(m => m.target))
 assert.equal(questGlance(waiting, { ...ctx, guest: true }).you, undefined)
 assert.equal(questGlance({ ...waiting, may: ["stop"] }, ctx).you, undefined)

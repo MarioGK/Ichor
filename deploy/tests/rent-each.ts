@@ -29,7 +29,8 @@ const away = again ? undefined : Bun.serve({
     if (u.pathname.endsWith("/info/refs")) return new Response("ok")
     const key = r.headers.get("x-agent37-key") ?? r.headers.get("authorization")?.slice(7) ?? "", at = of[key]
     // An answer that repeats the key must not carry it on.
-    if (mute) return Response.json({ error: { code: "down", message: `no service for ${key}` } }, { status: 500 })
+    // Only the new credential under test fails. Background billing for other accounts continues.
+    if (mute && key === K.a) return Response.json({ error: { code: "down", message: `no service for ${key}` } }, { status: 500 })
     if (!at || refused.has(key)) return Response.json({ error: { code: "invalid_api_key", message: `unknown key ${key}` } }, { status: 401 })
     const acc = accounts[at] ??= { made: [], balance: 25 }
     const [, , , id, what = r.method === "DELETE" ? "delete" : ""] = u.pathname.split("/")
