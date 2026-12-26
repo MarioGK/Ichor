@@ -639,13 +639,34 @@ function questLine(q: Quest): string {
 const parseFiles = (out: string, tag = "@file ") =>
   [...new Set(out.split("\n").filter(l => l.startsWith(tag)).map(l => l.slice(tag.length).trim()).filter(Boolean))].slice(0, 40)
 
-function markMainMoved(p: Project, by?: Quest) {
-  const at = Date.now(), label = by ? questLine(by) : undefined
+function markMainMoved(p: Project, by?: Quest, label = by && questLine(by)) {
+  const at = Date.now()
   for (const o of all("quest") as Kept[]) {
     if (o.project !== p.id || o.id === by?.id) continue
     if (o.state === "delivered" || o.state === "stopped" || o.state === "going") continue
     save("quest", { ...o, moved: { at, by: label ?? o.moved?.by } } as Kept)
   }
+}
+
+/** Many pushes in a row are taken in together: the first at once, the others a minute later. */
+const TOGETHER_MS = Number(process.env.ICHOR_TOGETHER_MS ?? 60_000)
+const marked = new Map<string, number>()
+const toMark = new Map<string, ReturnType<typeof setTimeout>>()
+/**
+ * GitHub says that the main branch of a workspace moved, so its open quests take it in now and not only when they are about to go live.
+ * What Ichor pushed itself is known already. While Ichor pushes, it is not clear yet whose commit it is, so that is waited for.
+ */
+export function mainMoved(project: string, commit: string, subject = "") {
+  const p = get("project", project)
+  if (!p || p.archived || all("quest").some(q => q.project === project && q.commit === commit)) return
+  // Only a push of somebody else takes the place of one that waits here.
+  clearTimeout(toMark.get(project))
+  toMark.delete(project)
+  const wait = busy.has(`land ${project}`) ? 500 : (marked.get(project) ?? 0) + TOGETHER_MS - Date.now()
+  if (wait > 0) return void toMark.set(project, setTimeout(() => mainMoved(project, commit, subject), wait))
+  marked.set(project, Date.now())
+  const words = clean(subject, 180)
+  markMainMoved(p, undefined, words ? `main: ${words}` : undefined)
 }
 
 function noteAhead(q: Quest, subject: string) {
@@ -3538,6 +3559,21 @@ function nextQuest(p: Project, q: Kept, left: string[], done: string[]): Quest {
 
 /** Keeps the hour: replaces nothing, but decides in time what goes live and what comes next. True when it changed the quest. */
 function keepHour(p: Project, q: Kept): boolean {
+  if (q.state === "planning" && q.clock?.again && q.replanned?.startsWith("Not done in time")) {
+    const all_ = tasksOf(q) as KeptTask[], parts = all_.filter(x => x.role !== "repair")
+    // It was sent back although every part was written. It goes on where it was.
+    if (parts.length && parts.every(x => x.state === "done") && parts.some(x => x.role !== "scout")) {
+      if (q.leader && !q.leader.ended) void halt(q.leader)
+      for (const x of all_) if (x.state !== "done") {
+        if (x.run && !x.run.ended) void halt(x.run)
+        // The join is made anew with what main is now. A repair begins again with what it had.
+        if (x.merge) remove("task", x.id)
+        else save("task", { ...x, state: "waiting", tries: 0, tried: undefined, why: x.brief, run: x.run && over(x.run), parked: x.run ? { thread: x.run.thread, branch: x.run.branch } : undefined, retryRun: undefined, commit: undefined, proved: undefined } as KeptTask)
+      }
+      move(q, { state: "working", leader: undefined, replanned: undefined, why: undefined, clock: { from: q.clock.from, again: 1 } }, ...closeWait(q), { what: "resumed" })
+      return true
+    }
+  }
   if (!q.clock) { move(q, { clock: { from: Date.now() } }); return true }
   const tasks = tasksOf(q) as KeptTask[]
   if (!["planning", "working", "judging"].includes(q.state) || (tasks.length && lookOnly(tasks))) return false
@@ -3550,9 +3586,11 @@ function keepHour(p: Project, q: Kept): boolean {
   if (q.clock.held) { move(q, { clock: { from: Date.now(), ...(q.clock.again && { again: q.clock.again }) } }); return true }
   const t = minutesOf(q)
   if (t < HOUR.cut) return false
-  // Everything is written, and it only waits for its turn or is being joined. To begin again now would only make it later.
+  // Everything is written, and it only waits for its turn, is being joined or repaired. To begin again now would only make it later:
+  // on 25 December 2026 that sent ten nearly finished quests back to their plan. So it goes on, for one more hour at most.
   if (q.clash || q.turn) return false
   const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")
+  if (done.length && !open.length && t < HOUR.all * 2) return false
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined) {
     for (const x of open) {
       if (x.run && !x.run.ended) void halt(x.run)

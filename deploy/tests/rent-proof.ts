@@ -44,9 +44,10 @@ try {
   save("server", { id: "far", ssh: null, on: true, load: load(), rented: { instance: "i1", state: "awake", made: Date.now(), project: "p", shop: true } })
   const renew = setInterval(() => { for (const id of ["own", "far"]) show("server", { ...get("server", id)!, load: load() }) }, 500)
 
-  // The own workshop is taken, so the proofs go to the rented machine.
-  const busy = takeShop(p, "something else")!
-  need(busy.server.id === "own", "The own server is not the first one.")
+  // A rented machine that is awake costs money, so it is taken first. Then the own workshop is taken too, and the proofs go to the rented one.
+  const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else")!
+  need(paid.server.id === "far" && busy.server.id === "own", `The rented machine is not the first one: ${paid.server.id}, ${busy.server.id}`)
+  paid.leave()
   const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }] })
   // The preparing, and each of the three commands.
   for (const end = Date.now() + 40_000; ran.length < 4 && Date.now() < end;) await Bun.sleep(50)
@@ -62,8 +63,8 @@ try {
   need(fine!.state === "ok" && fine!.now!.server === "far", `What passes there does not count: ${JSON.stringify(fine)}`)
   need(differs!.state === "ok" && differs!.now!.server === "own" && differs!.now!.last === "here", `Something that only fails on the rented machine is a fault: ${JSON.stringify(differs)}`)
   need(wrong!.state === "bad" && wrong!.now!.server === "own" && wrong!.now!.code === 3, `A real fault is not one: ${JSON.stringify(wrong)}`)
-  const free = takeShop(p, "after")
-  need(free?.server.id === "own", "The own workshop is not given back.")
+  const after = [takeShop(p, "after"), takeShop(p, "after that")].map(x => x?.server.id)
+  need(after.join() === "far,own", `Both workshops are free again, the rented one first: ${after.join()}`)
   clearInterval(renew)
   console.log("Proofs on a rented machine: passed counts, failed only when an own server says the same.")
 } catch (e) { console.error(e); code = 1 } finally { away.stop(true) }
