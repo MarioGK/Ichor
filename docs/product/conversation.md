@@ -8,6 +8,8 @@ Send from the [map](../../src/web/atlas/index.tsx) or from chat. When a God’s 
 
 The workspace God receives the speaker’s identity, the conversation and relevant quests. A reply can answer directly, request clarification, update existing work or open a quest. The visible reply streams as it is written. Private reasoning and structured commands stay out of the text stream. In a private workspace try `status Q14` or `what needs me` for a direct lookup from current records.
 
+Every God text reply opens expanded by default—short, long, streamed, completed, newly received or previously unseen—so nothing important hides behind a fold. Each God text reply includes a keyboard- and touch-accessible **Fold message** / **Show full message** button (`aria-expanded`, 44 px minimum height, visible focus ring, focus kept on the toggle). Individual fold choices are remembered per reader, workspace and message through [saying.ts](../../src/web/saying.ts) and survive live updates and reconnect replays; jumping to a message by citation or search reopens it. Long human wishes keep their existing folded preview by default. See [message rendering](../../src/web/game/chat.tsx), [rendering checks](../../deploy/tests/chat-look.ts) and [browser checks](../../deploy/tests/game-chat.ts).
+
 In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. The first unseen entry is marked for each reader across devices. Use **To the end** to skip a long backlog. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
 
 ## One wish, one place to follow it
