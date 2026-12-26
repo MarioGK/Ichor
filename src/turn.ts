@@ -17,13 +17,13 @@ export function turns(line: readonly InLine[], now: number): { give: number[]; e
     // Nearest to live first: the Angel has passed it, then the one that has come through more rounds, then the oldest.
     .sort((a, b) => Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at || a.n - b.n)
   const end = line.filter(q => q.turn && now - q.turn.at > (q.turn.with?.length ? TURN.train : TURN.most) && waiting.some(w => shares(w.clash!.files, q.turn!.files))).map(q => q.n)
-  const held = line.filter(q => q.turn && !end.includes(q.n)).map(q => q.turn!.files)
+  const held = line.filter(q => q.turn && !end.includes(q.n)).map(q => ({ files: q.turn!.files, passed: !!q.passed }))
   const give: number[] = []
   for (const w of waiting) {
-    // One whose places nobody of the others touches needs to wait for nobody.
-    if (held.some(files => shares(files, w.clash!.files))) continue
+    // It waits only for one in the same places, and one that the Angel has passed does not wait for one that still has to be tried.
+    if (held.some(h => (h.passed || !w.passed) && shares(h.files, w.clash!.files))) continue
     give.push(w.n)
-    held.push(w.clash!.files)
+    held.push({ files: w.clash!.files, passed: !!w.passed })
   }
   return { give, end }
 }
