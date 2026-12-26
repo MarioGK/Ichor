@@ -303,28 +303,23 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
   need(!guestMenuHtml.includes(">Quota<") && !guestMenuHtml.includes(">Servers<"), "Who belongs to nothing must see neither quota nor servers")
 
-  // 2c. PhoneBar: the owner gets Teach unless Inbox needs the fifth slot. Members keep four tabs.
+  // 2c. The owner has Inbox in both layouts. Members keep four tabs.
+  need(menuHtml.includes(">Inbox<") && !memberMenuHtml.includes(">Inbox<") && !guestMenuHtml.includes(">Inbox<"), "Only the owner has the Inbox row")
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
-    route: parseRoute("w/lantern/chat"),
-    view: "chat",
-    project: live.project.find(p => p.id === "lantern"),
-    live,
-  }))
-  need(ownerBar.includes('data-cols="5"') && ownerBar.includes(">Map<") && ownerBar.includes(">Teach<"), "Owner phone bar must include Map and Teach")
-  need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
-
-  const ownerBarWithInbox = renderToStaticMarkup(createElement(PhoneBar, {
-    route: parseRoute("w/lantern/chat"),
-    view: "chat",
+    route: parseRoute("inbox/question-1"),
+    view: "page",
     project: live.project.find(p => p.id === "lantern"),
     live,
     onOpenInbox: () => {},
     inboxCount: 2,
+    inboxActive: true,
   }))
-  need(ownerBarWithInbox.includes('data-cols="5"') && ownerBarWithInbox.includes("Inbox") && !ownerBarWithInbox.includes(">Teach<"), "Phone bar supports the Inbox tab when wired")
+  need(ownerBar.includes('data-cols="5"') && ownerBar.includes(">Map<") && ownerBar.includes(">Inbox<"), "Owner phone bar must include Map and Inbox")
+  need(ownerBar.includes('aria-label="2 questions wait"') && ownerBar.match(/aria-current="page"/g)?.length === 1, "Inbox alone is current and labels the count")
+  need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
 
   const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
-  need(memberBar.includes('data-cols="4"') && memberBar.includes(">God<") && memberBar.includes(">Map<") && !memberBar.includes(">Teach<"), "Members keep four tabs without Teach")
+  need(memberBar.includes('data-cols="4"') && memberBar.includes(">God<") && memberBar.includes(">Map<") && !memberBar.includes(">Inbox<"), "Members keep four tabs without Inbox")
 
   // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()
@@ -524,6 +519,8 @@ import { createRoot } from "react-dom/client"
 import "${join(REPO, "src/web/style.css")}"
 import "${join(REPO, "src/web/game/kit.css")}"
 import { Gate, NewVersion, NoGod, NotFound, Notices, Welcome } from "${join(REPO, "src/web/game/gate.tsx")}"
+import { inInbox } from "${join(REPO, "src/needs.ts")}"
+import { liveNeeds } from "${join(REPO, "src/web/notify.tsx")}"
 import { Menu, PhoneBar } from "${join(REPO, "src/web/game/menu.tsx")}"
 import { openSearch, SearchPanel } from "${join(REPO, "src/web/game/search.tsx")}"
 import { Servers } from "${join(REPO, "src/web/game/servers.tsx")}"
@@ -587,6 +584,8 @@ function Harness() {
         route={route}
         view={view}
         project={scene === "guest" ? undefined : activeProject}
+        onOpenInbox={scene === "guest" ? undefined : () => nav("inbox")}
+        inboxCount={liveNeeds(live).filter(inInbox).length}
         live={live}
         onGo={nav}
       />

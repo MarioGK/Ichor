@@ -59,6 +59,7 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 | `src/web/chat.tsx` | `game/chat.tsx` (rows: `buildChatStream`; a message: `Message`; the head: `GodHead`) |
 | `src/web/board.tsx` | `game/board.tsx`, `game/heroes.tsx` (Heroes), `game/trophies.tsx`, `game/notes.tsx` (quest & history notes) |
 | `src/web/questpage.tsx` | `game/quest.tsx`, `game/fight.tsx` (the Angel and the proof) |
+| Owner Inbox | `game/inbox.tsx` at `#inbox` or `#inbox/ENTRY`, reached from the phone bar or desktop menu |
 | `src/web/rail.tsx` | `game/menu.tsx` (menu and the bar of the phone) |
 | `src/web/search.tsx`, `servers.tsx`, `history.tsx` | `game/search.tsx`, `game/servers.tsx` (`game/own-server.tsx`), `game/history.tsx` |
 | `src/web/share.tsx`, Gate, Welcome, Notices | `game/gate.tsx` |
