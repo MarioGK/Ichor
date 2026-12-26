@@ -410,7 +410,7 @@ export default function Atlas({ project }: { project: Project }) {
   const target = useCallback((_text: string) => ({ project: project.id }), [project.id])
 
   const sending = useMemo(
-    () => outbox.filter(m => (!live.me?.id || m.person === live.me.id) && m.target.project === project.id),
+    () => outbox.filter(m => m.person === live.me?.id && m.target.project === project.id && m.chat === project.id),
     [outbox, live.me?.id, project.id],
   )
 

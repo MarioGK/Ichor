@@ -35,8 +35,10 @@ const inboxUrl = (id: string) => `/#inbox/${encodeURIComponent(id)}`
 export function settlesAsk(answer: Message, ask: Message, byId: ReadonlyMap<string, Message>): boolean {
   if (answer.at <= ask.at || answer.project !== ask.project) return false
   const ref = answer.re?.message
+  if (answer.re?.project && answer.re.project !== ask.project) return false
   if (!ref || ref === ask.id) return true
   const other = byId.get(ref)
+  if (other && other.project !== ask.project) return false
   return other?.from !== "god" || other.asks !== true
 }
 
@@ -163,7 +165,7 @@ function personAt(q: Quest): number {
 function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Message>): number {
   if (kind === "question") {
     const msg = q.help ? messageById?.get(`fix-${q.id}-${q.help.n}`) : undefined
-    return msg?.at ?? q.help?.case?.since ?? q.at
+    return (msg?.project === q.project ? msg.at : undefined) ?? q.help?.case?.since ?? q.at
   }
   const want = kind === "plan" ? "planned" : kind === "ready" ? "passed" : kind === "stuck" ? "stuck" : "waits"
   return q.events?.findLast(e => e.what === want)?.at ?? q.at
@@ -253,7 +255,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
   const messageById = new Map(x.messages.map(m => [m.id, m]))
   const tasks = x.tasks ?? []
 
-  const isArchivedPlace = (projectId: string) => Boolean(projectById.get(projectId)?.archived)
+  const isArchivedPlace = (projectId: string) => !projectById.has(projectId) || Boolean(projectById.get(projectId)?.archived)
   const isOwnerUser = (by?: string) => !by || by === "owner" || userById.get(by)?.role === "owner"
   const isPerson = (m: Message) =>
     m.from === "you" && !m.wake && !m.habit && !m.todo && !m.back && !(m.by && projectById.has(m.by))
@@ -388,7 +390,8 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     // Group person messages per chat in chronological order for fast settling & last-person checks.
     const personByChat = new Map<string, Message[]>()
     for (const m of x.messages) {
-      if (!isPerson(m) || messageById.get("status-" + m.id)?.from === "god") continue
+      const status = messageById.get("status-" + m.id)
+      if (!isPerson(m) || (status?.project === m.project && status.from === "god")) continue
       const ck = m.project
       const list = personByChat.get(ck)
       if (list) list.push(m)
@@ -431,7 +434,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       if (m.about) {
         if (x.member) continue
         const target = messageById.get(m.about)
-        if (!target || target.note !== "open" || target.state === "failed") continue
+        if (!target || target.project !== m.project || target.note !== "open" || target.state === "failed") continue
         if (isArchivedPlace(target.project)) continue
         const prev = waitsByNote.get(m.about)
         if (!prev) {

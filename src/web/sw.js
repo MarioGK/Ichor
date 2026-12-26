@@ -449,9 +449,10 @@ addEventListener("notificationclick", event => {
         const sub = await registration.pushManager?.getSubscription?.()
         endpoint = sub?.endpoint || ""
       } catch {}
+      // A stale action may belong to a previous account or a revoked workspace.
       if (!endpoint || !key) {
         event.notification.close()
-        await openTarget(rawUrl)
+        await openTarget("/")
         return
       }
       try {
@@ -467,10 +468,10 @@ addEventListener("notificationclick", event => {
           return
         }
         event.notification.close()
-        await openTarget(typeof body?.url === "string" && body.url ? body.url : rawUrl)
+        await openTarget(res.ok && typeof body?.url === "string" && body.url ? body.url : "/")
       } catch {
         event.notification.close()
-        await openTarget(rawUrl)
+        await openTarget("/")
       }
     })())
     return

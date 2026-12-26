@@ -54,7 +54,7 @@ export function messageProgress(input: {
   const resolved: MessageProgress[] = []
   const pending = new Map<string, OutboxItem>()
   for (const item of outbox) {
-    if (item.person === person && item.target.project === project.id && !confirmed.has(item.id)) pending.set(item.id, item)
+    if (item.person === person && item.chat === project.id && item.target.project === project.id && !confirmed.has(item.id)) pending.set(item.id, item)
   }
 
   // Quest updates can arrive before either the note or its acknowledgement.

@@ -5,7 +5,7 @@
  *    - close closes matching tags, sets badge, shows nothing;
  *    - single need replaces nothing; grouped `needs` replaces older `needs` and closes matching single `need-*`;
  *    - at most two action buttons and at most Notification.maxActions;
- *    - action tap posts /push/answer (ok closes, refused/error/offline/no-sub opens url);
+ *    - action tap posts /push/answer (ok closes, refused opens verified url, errors open home);
  *    - body tap opens exact same-origin address (open tab focus+postMessage or openWindow) and refuses foreign URLs;
  *    - pushsubscriptionchange sends v: 2.
  * 2. Renders NotificationsView for owner and guest and checks exact choices and order.
@@ -379,7 +379,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   await hForeignRefused.click(hForeignRefused.shown[0]!, "0")
   eq(hForeignRefused.openedWindows.join(","), "https://ichor.example/", "Foreign url from /push/answer must be refused")
 
-  // Signed out (401) -> closes and opens notification url.
+  // Signed out (401) -> closes and opens home.
   const h401 = makeSwHarness({
     fetchImpl: async () => new Response(JSON.stringify({ wrong: "Sign in first." }), { status: 401 }),
   })
@@ -395,9 +395,9 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   })
   await h401.click(h401.shown[0]!, "0")
   eq(h401.shown[0]!.closed, true, "401 answer must close notification")
-  eq(h401.openedWindows.join(","), "https://ichor.example/#inbox/m1", "401 answer must open notification url")
+  eq(h401.openedWindows.join(","), "https://ichor.example/", "401 answer must open home")
 
-  // Offline (fetch throws) -> closes and opens notification url (never lose a tap silently).
+  // Offline (fetch throws) -> closes and opens home (never lose a tap silently).
   const hOffline = makeSwHarness({
     fetchImpl: async () => { throw new Error("Network down") },
   })
@@ -413,9 +413,9 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   })
   await hOffline.click(hOffline.shown[0]!, "0")
   eq(hOffline.shown[0]!.closed, true, "Offline answer must close notification")
-  eq(hOffline.openedWindows.join(","), "https://ichor.example/#inbox/m2", "Offline answer must open notification url")
+  eq(hOffline.openedWindows.join(","), "https://ichor.example/", "Offline answer must open home")
 
-  // Missing push subscription -> closes and opens notification url.
+  // Missing push subscription -> closes and opens home.
   const hNoSub = makeSwHarness({ subscription: null })
   await hNoSub.push({
     title: "Stuck",
@@ -429,7 +429,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   })
   await hNoSub.click(hNoSub.shown[0]!, "0")
   eq(hNoSub.fetchCalls.length, 0, "No /push/answer call without subscription")
-  eq(hNoSub.openedWindows.join(","), "https://ichor.example/#w/p1/quest/q9", "Missing sub must still open notification url")
+  eq(hNoSub.openedWindows.join(","), "https://ichor.example/", "Missing sub must open home")
 }
 
 // 1f. Body tap opens exact address (open tab focus + postMessage, or openWindow) and refuses foreign URLs.

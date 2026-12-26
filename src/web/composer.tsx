@@ -3,7 +3,7 @@ import { Button } from "./game/kit.tsx"
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { beginAnswer, endAnswer } from "./answer-session.ts"
 import { sends as sendsNow, useDevice } from "./device.ts"
-import { hide } from "../secret.ts"
+import { readerKey, readReplyDraft, saveReplyDraft } from "./reply-draft.ts"
 import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
 import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
@@ -36,29 +36,29 @@ let pendingFocus: { chat: string; atEndOfFirstLine?: boolean } | undefined
 
 const fields = new Map<string, HTMLTextAreaElement>()
 function box(chat: string): Box {
-  let b = boxes.get(chat)
+  const key = readerKey(chat)
+  let b = boxes.get(key)
   if (!b) {
-    let files: AttachFile[] = [], text = "", re: DraftReply | undefined
-    try { files = parseTrayFiles(JSON.parse(localStorage.getItem(`files ${chat}`) ?? "[]"), makeId) } catch {}
-    try { text = localStorage.getItem(`draft ${chat}`) ?? "" } catch {}
-    try { re = parseDraftReply(JSON.parse(localStorage.getItem(`reply ${chat}`) ?? "null")) } catch {}
-    boxes.set(chat, b = { text, files, re, queued: false, notes: [] })
+    const live = useLiveStore.getState()
+    const project = live.projectById.get(chat)
+    const draft = readReplyDraft(chat, live.me?.id, !!project && !project.members?.length)
+    let files: AttachFile[] = []
+    try { files = parseTrayFiles(JSON.parse(localStorage.getItem(`files ${key}`) ?? "[]"), makeId) } catch {}
+    boxes.set(key, b = { ...draft, files, queued: false, notes: [] })
   }
   return b
 }
 function change(chat: string, x: Partial<Box>) {
+  const key = readerKey(chat)
   const next = { ...box(chat), ...x }
-  boxes.set(chat, next)
+  boxes.set(key, next)
   if (!unloading) try {
-    const draft = hide(next.text)
-    if (draft) localStorage.setItem(`draft ${chat}`, draft); else localStorage.removeItem(`draft ${chat}`)
+    saveReplyDraft(chat, useLiveStore.getState().me?.id, next.text, next.re)
     const saved = serializeTrayFiles(next.files)
-    if (saved.length) localStorage.setItem(`files ${chat}`, JSON.stringify(saved)); else localStorage.removeItem(`files ${chat}`)
-    if (next.re) localStorage.setItem(`reply ${chat}`, JSON.stringify({ ...next.re, text: hide(next.re.text) }))
-    else localStorage.removeItem(`reply ${chat}`)
+    if (saved.length) localStorage.setItem(`files ${key}`, JSON.stringify(saved)); else localStorage.removeItem(`files ${key}`)
   } catch {}
   for (const f of listeners) f()
-  if (next.queued && next.files.every(f => f.ready)) sends.get(chat)?.()
+  if (next.queued && next.files.every(f => f.ready)) sends.get(key)?.()
 }
 
 /** Sets or clears the chosen reply target for one chat, persisted per chat. */
@@ -242,7 +242,7 @@ export function attachMarked(chat: string, target: Target, file: File, opts?: { 
 export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; onEdit?: (m: OutboxItem) => void }) {
   const meId = useLiveStore(s => s.me?.id)
   const queued = useOutbox()
-  const waiting = queued.filter(m => m.person === meId && m.chat === chat)
+  const waiting = queued.filter(m => m.person === meId && m.chat === chat && m.target.project === chat)
   const [, tick] = useState(0)
   const clock = Date.now()
   const soon = open ? waiting.filter(m => !m.wrong).map(m => m.at + 1000 - clock).filter(ms => ms > 0) : []
@@ -305,7 +305,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
   const meId = useLiveStore(s => s.me?.id), { enter } = useDevice()
-  const replyMsg = useLiveStore(s => b.re?.message ? s.message.find(m => m.id === b.re!.message) : undefined)
+  const replyMsg = useLiveStore(s => b.re?.message ? s.message.find(m => m.id === b.re!.message && m.project === chat) : undefined)
   const isQuestionReply = !!(b.re?.message && replyMsg?.from === "god" && replyMsg?.asks)
   const answerKey = b.re?.message && (isQuestionReply || replyKeyRef.current === `reply:${chat}:${b.re.message}`)
     ? `reply:${chat}:${b.re.message}`
@@ -403,6 +403,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     field.current?.focus()
   }
   const submit = () => {
+    if (!meId || meId !== useLiveStore.getState().me?.id) return
     const now = box(chat), text = now.text.trim(), nowCites = getDraftCites(chat)
     if (!text && !now.files.length && !nowCites.length) return
     if (now.files.some(f => f.error)) {
@@ -433,7 +434,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     clearCites(chat)
     change(chat, { text: "", files: [], re: undefined, queued: false, notes: [] })
   }
-  sends.set(chat, submit)
+  sends.set(readerKey(chat), submit)
   const send = () => {
     field.current?.focus({ preventScroll: true })
     if (sendWhenSpoken(chat)) return
@@ -441,8 +442,9 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   }
 
   const editQueued = (m: OutboxItem) => {
+    if (m.person !== meId || m.chat !== chat || m.target.project !== chat) return
     const cur = box(chat)
-    if (cur.text.trim() || cur.files.length || getDraftCites(chat).length) {
+    if (cur.re || cur.text.trim() || cur.files.length || getDraftCites(chat).length) {
       addNotes(chat, ["Clear what you are writing first to edit that message."])
       field.current?.focus()
       return

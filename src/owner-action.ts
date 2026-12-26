@@ -8,10 +8,11 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 import { bearer, live, type Me } from "./auth.ts"
+import { noteTarget, replyMatches, requestKey, uniqueQuestion } from "./question-target.ts"
 import { privateTable } from "./private-store.ts"
 import { hide } from "./secret.ts"
 import { get, newId } from "./store.ts"
-import type { Message, Question } from "./types.ts"
+import type { Message, Quest, Question } from "./types.ts"
 
 export type OwnerActionKind = "answer" | "say" | "memory.add" | "memory.forget" | "home.save" | "home.takeBack"
 
@@ -40,7 +41,7 @@ type ActiveOwnerAction = {
   paths?: string[]
   version?: string
   consumed: boolean
-  issuedId?: string
+  request?: string
 }
 
 type ReceiptRow = {
@@ -113,8 +114,9 @@ function latestReceipt(pred: (r: ReceiptRow) => boolean): ReceiptRow | undefined
 const noteReceipt = (noteId: string, projectId: string) =>
   latestReceipt(r => r.action === "say" && r.target_id === noteId && r.project === projectId)
 
+// Revocation invalidates the answer without making its source note reusable.
 const answerByNote = (noteId: string) =>
-  latestReceipt(r => r.action === "answer" && r.target_id === noteId)
+  receipts.all().find(r => r.action === "answer" && r.target_id === noteId)
 
 function markReceiptRevoked(id: string): void {
   const r = receipts.get(id)
@@ -186,7 +188,10 @@ export function withoutOwnerAction<T>(fn: () => T): T {
 }
 
 function makeAction(via: "socket" | "api", actor: string, action: OwnerActionKind, target: OwnerTarget): ActiveOwnerAction {
+  const q = action === "answer" && target.quest ? get("quest", target.quest) : undefined
+  const question = q && target.question ? uniqueQuestion(q, target.question) : undefined
   return {
+    ...(q && question && { request: answerKey(q, question) }),
     id: `oa-${newId()}`,
     via,
     actor,
@@ -257,15 +262,14 @@ function isRawOwnerNoteRecord(m: Message): boolean {
 export function bindOwnerNote(noteId: string, projectId: string, text: string, replyTo?: string, replyQuest?: string, about?: string): string | undefined {
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "say" || ctx.consumed) return undefined
-  if (ctx.project && ctx.project !== projectId) return undefined
+  if (ctx.project !== projectId) return undefined
   if (ctx.textHash === undefined || ctx.textHash !== contentHash(text)) return undefined
   const ctxReply = normalizeReplyMessage(ctx.replyTo)
   const noteReply = normalizeReplyMessage(replyTo)
-  if (ctxReply && noteReply && ctxReply !== noteReply) return undefined
-  if (ctxReply && !noteReply) return undefined
+  if (ctxReply !== noteReply) return undefined
   ctx.consumed = true
-  ctx.issuedId = ctx.id
-  const meta = JSON.stringify({ via: ctx.via, ...(noteReply && { replyTo: noteReply }), ...(replyQuest && { replyQuest }), ...(about && { about }) })
+  const target = contentHash(noteTarget(projectId, text, noteReply, replyQuest, about))
+  const meta = JSON.stringify({ via: ctx.via, target, ...(noteReply && { replyTo: noteReply }), ...(replyQuest && { replyQuest }), ...(about && { about }) })
   const h = contentHash(text)
   insertReceipt({ id: ctx.id, action: "say", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: noteId, path: "", revision: h, value_hash: h, meta, at: Date.now() })
   return ctx.id
@@ -292,14 +296,16 @@ export function deletionAuthor(m: Message): string | undefined {
   if (!verifiedOwnerNote(m.id, m.project) || answerByNote(m.id) || m.other) return
   const r = noteReceipt(m.id, m.project)
   if (!r || r.actor !== m.by || r.id !== m.ownerAction) return
-  const meta = JSON.parse(r.meta)
-  if (meta.replyTo !== m.re?.message || meta.replyQuest !== m.re?.quest || meta.about !== m.about) return
+  if (!originalTarget(r, m)) return
   return r.actor
 }
 
-export function directAnswerActor(actionId: string) {
+export function directAnswerActor(actionId: string, q: Quest, x: Question, text: string) {
   const r = receiptById(actionId)
-  return r?.action === "answer" && !r.target_id ? r.actor : undefined
+  const ctx = als.getStore()
+  return ctx?.id === actionId && ctx.consumed && r?.action === "answer" && !r.target_id
+    && r.project === q.project && r.quest === q.id && r.question === x.id
+    && r.revision === answerKey(q, x) && r.value_hash === contentHash(text) ? r.actor : undefined
 }
 
 /** Checks whether the note's exact stored text matches `answerText` (or retry-only canonical choice on unread/approval questions). */
@@ -328,61 +334,20 @@ export function ownerActionFor(
   text: string,
   noteId?: string,
 ): string | undefined {
-  const q = get("quest", questId)
-  if (!q) return undefined
-  const question = q.questions?.find(x => x.id === questionId)
-  const trimmed = text.trim()
-  if (!trimmed) return undefined
-  const valHash = contentHash(trimmed)
-
-  // Path 1: verified owner note (chat answer or settled-* correction).
-  if (noteId !== undefined) {
-    if (!verifiedOwnerNote(noteId, q.project)) return undefined
-    const m = get("message", noteId)
-    if (!m || !noteMatchesAnswer(m, trimmed, question)) return undefined
-    const used = answerByNote(noteId)
-    if (used) {
-      if (used.quest === questId && used.question === questionId && used.value_hash === valHash) {
-        return used.id
-      }
-      return undefined
-    }
-    const id = `oa-${newId()}`
-    const nr = noteReceipt(noteId, q.project)
-    if (!nr) return undefined
-    const meta = JSON.stringify({ via: "note", noteId, noteReceipt: nr.id })
-    insertReceipt({ id, action: "answer", actor: nr.actor, project: q.project, quest: questId, question: questionId, target_id: noteId, path: "", revision: valHash, value_hash: valHash, meta, at: Date.now() })
-    return id
-  }
-
-  // Path 2: active authenticated owner socket/API `answer` action bound to exact quest, question, and value.
-  const ctx = als.getStore()
-  if (!ctx || ctx.action !== "answer") return undefined
-  if (ctx.project && ctx.project !== q.project) return undefined
-  if (ctx.quest !== questId || ctx.question !== questionId) return undefined
-  if (ctx.textHash === undefined) return undefined
-  const rawMatch = ctx.textHash === valHash || ctx.textHash === contentHash(text)
-  if (!rawMatch) return undefined
-
-  if (ctx.issuedId) {
-    const existing = receiptById(ctx.issuedId)
-    if (existing && existing.revoked === 0 && existing.quest === questId && existing.question === questionId && existing.value_hash === valHash) {
-      return existing.id
-    }
-    return undefined
-  }
-  if (ctx.consumed) return undefined
-  ctx.consumed = true
-  ctx.issuedId = ctx.id
-  const meta = JSON.stringify({ via: ctx.via })
-  insertReceipt({ id: ctx.id, action: "answer", actor: ctx.actor, project: q.project, quest: questId, question: questionId, target_id: "", path: "", revision: valHash, value_hash: valHash, meta, at: Date.now() })
-  return ctx.id
+  return commitCanonicalOwnerAnswer(questId, questionId, text, text.trim(), noteId)
 }
 
-/**
- * Checks whether the active `answer` context matches the submitted raw text for `(questId, questionId)`
- * and commits a receipt bound to the canonicalized `effectiveText` (used for secret/unread fixed choices).
- */
+function originalTarget(r: ReceiptRow, m: Message, previousRevision?: number) {
+  const meta = JSON.parse(r.meta)
+  return meta.replyTo === m.re?.message && meta.replyQuest === m.re?.quest && meta.about === m.about
+    && meta.target === contentHash(noteTarget(m.project, m.text, m.re?.message, m.re?.quest, m.about, previousRevision))
+}
+
+function answerKey(q: Quest, x: Question, revision = (x.answerRevision ?? 0) + 1) {
+  return contentHash(JSON.stringify([requestKey(q, x), revision]))
+}
+
+/** Commit the canonical value once, for exactly the request seen at authentication. */
 export function commitCanonicalOwnerAnswer(
   questId: string,
   questionId: string,
@@ -391,42 +356,35 @@ export function commitCanonicalOwnerAnswer(
   noteId?: string,
 ): string | undefined {
   const q = get("quest", questId)
-  if (!q) return undefined
-  const question = q.questions?.find(x => x.id === questionId)
-  const effHash = contentHash(effectiveText)
+  const question = q && uniqueQuestion(q, questionId)
+  if (!q || !question || !effectiveText || question.state === "closed" || q.state === "stopped"
+    || q.state === "delivered" || get("project", q.project)?.archived) return
+  const revision = answerKey(q, question)
+  const value_hash = contentHash(effectiveText)
+  const target = { action: "answer", project: q.project, quest: questId, question: questionId, path: "", revision, value_hash }
   if (noteId !== undefined) {
-    if (!verifiedOwnerNote(noteId, q.project)) return undefined
     const m = get("message", noteId)
-    if (!m || !noteMatchesAnswer(m, effectiveText, question)) return undefined
+    const nr = noteReceipt(noteId, q.project)
+    if (!m || !nr || m.at < (get("project", q.project)?.fresh?.at(-1)?.at ?? 0) || !verifiedOwnerNote(noteId, q.project) || m.ownerAction !== nr.id
+      || (m.note && m.note !== "open") || m.at < question.at || !originalTarget(nr, m)
+      || !replyMatches(m, q, question) || !noteMatchesAnswer(m, effectiveText, question)) return
     const used = answerByNote(noteId)
     if (used) {
-      if (used.quest === questId && used.question === questionId && used.value_hash === effHash) return used.id
-      return undefined
+      return isValidReceipt(used) && used.project === q.project && used.quest === questId && used.question === questionId
+        && used.revision === revision && used.value_hash === value_hash ? used.id : undefined
     }
     const id = `oa-${newId()}`
-    const nr = noteReceipt(noteId, q.project)
-    if (!nr) return undefined
     const meta = JSON.stringify({ via: "note", noteId, noteReceipt: nr.id })
-    insertReceipt({ id, action: "answer", actor: nr.actor, project: q.project, quest: questId, question: questionId, target_id: noteId, path: "", revision: effHash, value_hash: effHash, meta, at: Date.now() })
+    insertReceipt({ ...target, id, actor: nr.actor, target_id: noteId, meta, at: Date.now() })
     return id
   }
   const ctx = als.getStore()
-  if (!ctx || ctx.action !== "answer") return undefined
-  if (ctx.project && ctx.project !== q.project) return undefined
-  if (ctx.quest !== questId || ctx.question !== questionId) return undefined
-  if (ctx.textHash !== contentHash(rawText) && ctx.textHash !== contentHash(rawText.trim())) return undefined
-  if (ctx.consumed && ctx.issuedId) {
-    const existing = receiptById(ctx.issuedId)
-    if (existing && existing.revoked === 0 && existing.quest === questId && existing.question === questionId && existing.value_hash === effHash) {
-      return existing.id
-    }
-    return undefined
-  }
-  if (ctx.consumed) return undefined
+  if (!ctx || ctx.action !== "answer" || ctx.consumed || ctx.request !== revision) return
+  if (ctx.project !== q.project || ctx.quest !== questId || ctx.question !== questionId) return
+  if (ctx.textHash !== contentHash(rawText) && ctx.textHash !== contentHash(rawText.trim())) return
   ctx.consumed = true
-  ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via })
-  insertReceipt({ id: ctx.id, action: "answer", actor: ctx.actor, project: q.project, quest: questId, question: questionId, target_id: "", path: "", revision: effHash, value_hash: effHash, meta, at: Date.now() })
+  insertReceipt({ ...target, id: ctx.id, actor: ctx.actor, target_id: "", meta, at: Date.now() })
   return ctx.id
 }
 
@@ -437,17 +395,27 @@ export function commitCanonicalOwnerAnswer(
 export function validOwnerAnswer(questId: string, questionId: string): boolean {
   const q = get("quest", questId)
   if (!q) return false
-  const question = q.questions?.find(x => x.id === questionId) as Question | undefined
+  const question = uniqueQuestion(q, questionId)
   if (!question || question.state !== "answered" || question.by !== "owner") return false
   if (!question.ownerAction || typeof question.answer !== "string") return false
   const r = receiptById(question.ownerAction)
   if (!r || r.revoked !== 0) return false
+  if (r.actor !== "owner" && get("user", r.actor)?.role !== "owner") return false
   if (r.action !== "answer" || r.project !== q.project || r.quest !== questId || r.question !== questionId) return false
   const effective = question.correction ? question.correction.text : question.answer
   if (effective !== question.answer) return false
   if (r.value_hash !== contentHash(effective)) return false
-  if (r.target_id && !verifiedOwnerNote(r.target_id, q.project)) return false
-  if (question.correction && r.target_id && question.correction.note !== r.target_id) return false
+  // Existing receipts used the value hash as revision. Keep those saved answers readable.
+  if (r.revision !== r.value_hash && r.revision !== answerKey(q, question, question.answerRevision ?? 0)) return false
+  if (r.target_id) {
+    const m = get("message", r.target_id)
+    const source = noteReceipt(r.target_id, q.project)
+    if (!m || !source || !verifiedOwnerNote(m.id, q.project) || source.id !== JSON.parse(r.meta).noteReceipt
+      || source.actor !== r.actor || !replyMatches(m, q, question)) return false
+    if (r.revision !== r.value_hash && !originalTarget(source, m, (question.answerRevision ?? 0) - 1)) return false
+  }
+  if (question.correction && (question.correction.note !== (r.target_id || r.id)
+    || question.correction.revision !== question.answerRevision)) return false
   return true
 }
 
@@ -460,7 +428,6 @@ export function bindOwnerMemory(projectId: string, memoryId: string, text: strin
   const h = contentHash(text)
   if (ctx.textHash !== h) return undefined
   ctx.consumed = true
-  ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via })
   const now = Date.now()
   insertReceipt({ id: ctx.id, action: "memory.add", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: memoryId, path: "", revision: h, value_hash: h, meta, at: now })
