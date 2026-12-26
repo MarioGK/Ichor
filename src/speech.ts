@@ -177,7 +177,8 @@ const MAX_TOTAL = 3
 const MAX_PER_USER = 2
 const MAX_QUEUE = 24
 const MAX_USER_QUEUE = 8
-const PIECE_TIMEOUT_MS = 10_000
+const PREVIEW_TIMEOUT_MS = 10_000
+const PIECE_TIMEOUT_MS = 20_000
 const TRANSCRIBE_TIMEOUT_MS = 60_000
 
 type Waiter = {
@@ -803,7 +804,7 @@ export async function transcribePiece(
 
     const words = vocabulary(opts.me, { project: opts.project })
     const prompt = buildPrompt(words)
-    const deadline = Date.now() + PIECE_TIMEOUT_MS
+    const deadline = Date.now() + (opts.early ? PREVIEW_TIMEOUT_MS : PIECE_TIMEOUT_MS)
     const done = await acquireSlot(opts.me.id, { early: opts.early, deadline, signal: opts.signal })
 
     try {
