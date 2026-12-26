@@ -4,7 +4,8 @@
  * - Skips browser checks cleanly with exit 0 on browserless hosts (such as beta's container).
  * - When a browser is present, runs the full phone audit (Chromium + WebKit if available)
  *   and verifies that each planted fault is caught: sideways scrolling, covered by bar,
- *   covered by keyboard, target < 44px, field < 16px, low contrast, page error, and >10% first-page weight.
+ *   covered by keyboard, target < 44px, field < 16px, low contrast, page error, >10% first-page weight,
+ *   Share preview and frame, folder editor bounds and single-line writing.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -18,6 +19,7 @@ import {
   loadBudget,
   MAX_SHEET_BYTES,
   NON_ROUTE_PAGES,
+  type PageHandle,
   REPO,
   runPhoneCheck,
   waitExprForRoute,
@@ -158,6 +160,54 @@ if (!chromeBin) {
 
 // --- 3. Planted-fault verification: prove the engine catches every single fault class ---
 
+const layouts = [
+  { name: "preview", focus: ".gt-share-row", target: ".gt-share-preview", css: "height: 60px", message: /^Share preview shows / },
+  { name: "frame", focus: ".gt-share-row", target: ".gt-share-row", css: "outline: 2px solid white; outline-offset: 2px", message: /^Share frame clipped / },
+  { name: "editor", focus: ".folder-textarea", target: ".folder-textarea", css: "height: 400px", message: /^Folder editor textarea clipped/ },
+  { name: "writing", focus: ".write textarea", target: ".write textarea", css: "padding: 7px 6px", message: /^Write line center / },
+]
+
+function layoutFixtures() {
+  const css = ["style.css", "game/gate.css", "folder.css"].map(name => readFileSync(join(REPO, "src/web", name), "utf8")).join("\n")
+  const head = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style>`
+  const share = head + `<div class="gt-share-back"><div class="gt-share" role="dialog">
+    <div class="gt-share-head"><h2>Share into Ichor</h2></div>
+    <div class="gt-share-preview"><p class="gt-share-text">Reading note<br>First line<br>Second line<br>Last line</p></div>
+    <ul class="gt-share-list">${Array.from({ length: 6 }, (_, i) => `<li><button class="gt-share-row">God ${i}</button></li>`).join("")}</ul>
+    <div class="gt-share-foot"><button>Cancel</button></div></div></div>`
+  return {
+    preview: share, frame: share,
+    editor: head + `<div style="height:100%;overflow:auto"><form class="folder-editor">
+      <label>Text<textarea class="folder-textarea" rows="16">Unsent</textarea></label>
+      <label>Reason<input></label><div class="orders"><button type="submit">Save</button><button type="button">Cancel</button></div>
+      </form></div>`,
+    writing: head + '<div class="write"><textarea rows="1">One line</textarea></div>',
+  }
+}
+
+async function verifyLayouts(page: PageHandle, baseUrl: string) {
+  let count = 0
+  for (const width of [360, 390]) {
+    for (const fault of layouts) {
+      const height = (width === 360 ? 640 : 664) - (fault.name === "editor" ? 300 : 0)
+      await page.setViewport(width, height, "dark")
+      await page.clearErrors()
+      await page.navigate(`${baseUrl}/${fault.name}`)
+      await page.waitFor(`location.pathname === "/${fault.name}" && document.readyState === "complete" && innerWidth === ${width} && navigator.maxTouchPoints > 0`, fault.name)
+      await page.eval(`document.querySelector("${fault.focus}").focus()`)
+      const audit = () => auditPage(page, { pageName: fault.name, context: `${width} focused`, width, height, theme: "dark" })
+      const clean = await audit()
+      need(!clean.length, `${fault.name} clean at ${width}: ${JSON.stringify(clean)}`)
+      await page.eval(`document.querySelector("${fault.target}").style.cssText = ${JSON.stringify(fault.css)}`)
+      const found = await audit()
+      need(found.some(f => f.engine === "chromium" && f.page === fault.name && f.context === `${width} focused` && fault.message.test(f.detail)),
+        `${fault.name} at ${width} must report ${fault.message}, got ${JSON.stringify(found)}`)
+      count++
+    }
+  }
+  return count
+}
+
 async function verifyPlantedFaults() {
   const tmp = mkdtempSync(join(tmpdir(), "ichor-phone-planted-"))
   const browser = await ChromiumBrowser.launch(chromeBin!, tmp)
@@ -169,7 +219,23 @@ async function verifyPlantedFaults() {
     return `<button type="button">Action ${n}</button>`
   }).join("")
 
+  // With the keyboard open the button is inside the screen but below the
+  // form's scrollport. A fixed obstruction must still fail after scrolling.
+  const nestedForm = (blocked: boolean) => `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing:border-box; margin:0 }
+      body { background:black; color:white }
+      section { height:50vh; overflow-y:auto }
+      footer { height:50vh }
+      input, button { display:block; height:44px; font-size:16px; color:white; background:black }
+      button { margin-top:160px }
+      @media (max-height:400px) { aside { position:fixed; inset:calc(50vh - 44px) 0 0; background:black } }
+    </style><section><form><input aria-label="Name"><button type="submit">Continue</button></form></section>
+    <footer></footer>${blocked ? "<aside></aside>" : ""}`
   const fixtures: Record<string, string> = {
+    ...layoutFixtures(),
+    nestedForm: nestedForm(false),
+    blockedForm: nestedForm(true),
     overflow: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#fff;font:16px/1.5 sans-serif}.page{width:100vw;overflow-x:auto}.wide{width:520px;height:48px}</style></head><body><div class="page"><div class="wide">Too wide</div></div></body></html>`,
     clippedX: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#fff;font:16px/1.5 sans-serif;padding:16px}.box{width:200px;overflow:hidden}.line{width:500px;white-space:nowrap}</style></head><body><div class="box"><div class="line">This is a five hundred pixel wide single line inside a two hundred pixel overflow hidden container.</div></div></body></html>`,
     clippedY: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#fff;font:16px/1.5 sans-serif;padding:16px}.box{width:240px;height:20px;overflow:hidden}</style></head><body><div class="box">First line of text<br>Second line of text<br>Third line of text</div></body></html>`,
@@ -210,6 +276,8 @@ async function verifyPlantedFaults() {
         { path: "covered", expectKind: "covered" },
         { path: "coveredMiddle", expectKind: "covered" },
         { path: "keyboard", expectKind: "keyboard", checkKeyboard: true },
+        { path: "nestedForm", checkKeyboard: true },
+        { path: "blockedForm", expectKind: "keyboard", checkKeyboard: true },
         { path: "target", expectKind: "target-size" },
         { path: "fieldFont", expectKind: "field-font" },
         { path: "contrast", expectKind: "contrast" },
@@ -230,6 +298,10 @@ async function verifyPlantedFaults() {
           checkKeyboard: c.checkKeyboard,
         })
         if (c.expectKind) {
+          if (c.path === "blockedForm") {
+            need(found.some(f => f.kind === "keyboard" && f.detail.includes("Continue) covered with keyboard open by aside")),
+              `Blocked form must identify the obstruction after scrolling: ${JSON.stringify(found)}`)
+          }
           need(
             found.some(f => f.kind === c.expectKind),
             `Planted fault "${c.path}" must produce "${c.expectKind}", got: ${JSON.stringify(found)}`,
@@ -241,6 +313,8 @@ async function verifyPlantedFaults() {
           )
         }
       }
+
+      const layoutCount = await verifyLayouts(page, baseUrl)
 
       // Verify waitExprForRoute rejects loading/empty-before-load states and accepts loaded states in a real browser.
       const waitChecks: { path: string; expr: string; expect: boolean; label: string }[] = [
@@ -260,6 +334,7 @@ async function verifyPlantedFaults() {
         const matched = await page.eval<boolean>(`Boolean(${wc.expr})`)
         need(matched === wc.expect, `waitExprForRoute (${wc.label}) expected ${wc.expect}, got ${matched}`)
       }
+      return cases.filter(c => c.expectKind).length + layoutCount
     } finally {
       await page.close()
     }
@@ -275,7 +350,7 @@ async function verifyPlantedFaults() {
 const sheetTmp = mkdtempSync(join(tmpdir(), "ichor-phone-sheet-"))
 const sheetPath = join(sheetTmp, "phone-sheet.png")
 try {
-  const [res] = await Promise.all([
+  const [res, planted] = await Promise.all([
     runPhoneCheck({ writeSheet: true, sheetPath }),
     verifyPlantedFaults(),
   ])
@@ -301,8 +376,12 @@ try {
     throw new Error(`Phone check found ${res.faults.length} fault(s):\n${summary}`)
   }
 
+  for (const state of ["write-line", "write-multiline", "write-return", "folder-edit", "folder-keyboard", "folder-visualViewport", "quota-menu", "quota-sign-in", "start-fresh", "share-long"]) {
+    for (const size of ["360 (dark)", "390 (light)"]) need(tiles.has(`${state} ${size}`), `Missing ${state} ${size}`)
+  }
+  console.log(res.webkitNote)
   console.log(
-    `All phone tests passed (${(res.elapsedMs / 1000).toFixed(1)}s, ${res.pagesChecked} page audits across Chromium${res.webkitRan ? " + WebKit" : ""}, 11/11 planted checks passed, ${tiles.size} sheet tiles, ${(sheetBytes / 1048576).toFixed(2)} MB).`,
+    `All phone tests passed (${(res.elapsedMs / 1000).toFixed(1)}s, ${res.pagesChecked} page audits across Chromium${res.webkitRan ? " + WebKit" : ""}, ${planted} planted browser checks and 1 planted budget check passed, ${tiles.size} sheet tiles, ${(sheetBytes / 1048576).toFixed(2)} MB).`,
   )
 } finally {
   rmSync(sheetTmp, { recursive: true, force: true })

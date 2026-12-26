@@ -663,6 +663,22 @@
     gap: 14px;
   }
 
+  /* Keep both ends scrollable when the keyboard pans only the visual viewport. */
+  .folder-editor:not(.boxed) {
+    gap: 10px;
+    padding-top: var(--editor-above, 0px);
+    padding-bottom: calc(var(--editor-below, 0px) + env(safe-area-inset-bottom));
+  }
+
+  .folder-editor .folder-textarea {
+    /* Leave room for the Reason label, input and gap below the text. */
+    --page-space: calc(100dvh - 64px - env(safe-area-inset-top));
+    height: clamp(44px, calc(var(--editor-space, var(--page-space)) - 88px - env(safe-area-inset-bottom)), 400px);
+    min-height: 44px;
+    resize: none;
+    overflow-y: auto;
+  }
+
   /* The page already sits between the header and the safe-area-aware tab bar.
      Leave short screens and conflict previews free to scroll the whole form. */
   .page:has(> .folder-column > .folder-writing) {
@@ -775,10 +791,6 @@
 
   .folder-seg-tabs button {
     flex: 1 1 0;
-  }
-
-  .folder-textarea {
-    min-height: 200px;
   }
 
   .folder-diff {

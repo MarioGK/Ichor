@@ -87,7 +87,12 @@
 }
 
 .cite-touch-who {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(50% - 3px); /* Half the header after its 6px gap. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 650;
   color: var(--text);
 }
