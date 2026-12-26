@@ -370,6 +370,11 @@ for (const q of quests) {
   need(!guestAddHtml.includes("gq-additions") && !guestAddHtml.includes("sorting now"),
     "guest view must not show owner addition sorting lines")
 
+  // What is said on the Go live card goes through the God too, and has its one line there.
+  const goLiveAddHtml = renderPage(byKey.push_ask, { messages: [{ id: "m-golive", project: project.id, from: "you" as const, text: "Make the export button red", about: byKey.push_ask!.id, note: "open" as const, at: NOW - 1_000 }] })
+  need(goLiveAddHtml.includes('data-golive-card="true"') && (goLiveAddHtml.match(/Addition arrived, sorting now:/g) ?? []).length === 1 && goLiveAddHtml.includes("Make the export button red"),
+    "the page of a quest that waits for Go live must show exactly one line for an addition")
+
   // Victory mode (isLive early return without QuestOrders) renders additions exactly once.
   const victoryAddMsgs = [
     { id: "m-vic-next", project: project.id, from: "you" as const, text: "Add webhook retry dashboard", about: victoryQuest.id, note: "done" as const, became: { kind: "quest" as const, quest: nextQuestObj.id }, quest: nextQuestObj.id, at: NOW - 1_000 },
@@ -536,6 +541,7 @@ const cssFiles = [
   "src/web/now.css",
   "src/web/effects.css",
   "src/web/game/kit.css",
+  "src/web/game/golive.css",
   "src/web/game/fight.css",
   "src/web/game/quest.css",
 ]

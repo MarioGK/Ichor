@@ -76,6 +76,7 @@ import {
   type TryTarget,
 } from "./fight.tsx"
 import { questGlance } from "./glance.ts"
+import { GoLiveCard } from "./golive.tsx"
 import { NotesList, questNotes } from "./notes.tsx"
 import {
   Button,
@@ -955,7 +956,7 @@ const PartsMap = memo(function PartsMap({
 
   if (!tasks.length) return null
 
-  const taskShots = selectedTask ? (q.shots ?? []).filter(s => s.by === "builder" && s.n === selectedTask.n) : []
+  const taskShots = selectedTask ? (q.shots ?? []).filter(s => s.by === "builder" && s.n === selectedTask.n && !s.pair) : []
 
   return (
     <Plate as="section" tone="calm" cut="md" className="gq-parts" aria-label="Parts map" data-target="way">
@@ -1827,6 +1828,7 @@ export function QuestPageView({
   const [victoryMoreOpen, setVictoryMoreOpen] = useState<boolean>(() => !!(initialTaskTarget || initialNoteTarget || (target && target !== "result" && target !== "built" && target !== "evidence" && target !== "rounds")))
   const [composerMode, setComposerMode] = useState<"change" | "add" | null>(null)
   const [pendingAdditions, setPendingAdditions] = useState<string[]>([])
+  const [goLiveDraft, setGoLiveDraft] = useKeptText(`quest ${q?.id ?? ""} change`)
   const [draft, setDraft] = useKeptText(`quest ${q?.id ?? ""}`)
   const narrow = useNarrow()
   const [flashed, setFlashed] = useState<string>()
@@ -2111,6 +2113,18 @@ export function QuestPageView({
 
   const { glance, status, stepList } = computed
   const isLive = q.state === "delivered"
+  const isGoLive = canAct && q.state === "push?" && !q.wants && can(q, "push")
+  const goLiveMoves: Move[] = isGoLive
+    ? [
+        ...(glance.you?.moves.filter(m => m.id !== "stop") ?? [
+          { id: "push", say: "Go live", tip: "Put the finished work live.", main: true },
+        ]).map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) })),
+        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+        ...(glance.you?.moves.filter(m => m.id === "stop") ?? [
+          { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+        ]).map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) })),
+      ]
+    : []
   // Live is LIT ARTERIAL RED ("run"), NEVER green! Gold ("you") ONLY when owner must act.
   const effectiveTone: Tone = glance.you ? "you" : isLive ? "run" : glance.tone
   const showFight = !isLive && shouldShowJudgeFight(q)
@@ -2973,7 +2987,7 @@ export function QuestPageView({
                   <QuestSigilArt q={q} size={46} className="face" />
                   <div className="gq-hud-titles">
                     <h1 ref={headingRef} tabIndex={-1} className="gq-title">{q.title}</h1>
-                    {glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (
+                    {!isGoLive && glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (
                       <p className="gq-gets">{angelWords(glance.gets)}</p>
                     )}
                     {q.joined !== undefined && (() => {
@@ -3018,14 +3032,69 @@ export function QuestPageView({
                 </div>
               </Plate>
 
-              {/* Gold You Plate — above everything else when owner must act */}
-              {canAct && glance.you && (
+              {/* Gold You Plate — or GoLiveCard in state push? — above everything else when owner must act */}
+              {isGoLive ? (
+                <GoLiveCard
+                  quest={q}
+                  moves={goLiveMoves}
+                  onMove={handleMove}
+                  expandedMoveId={composerMode === "change" ? "change" : undefined}
+                  composer={composerMode === "change" ? (
+                    <form
+                      className="gq-composer"
+                      onSubmit={e => {
+                        e.preventDefault()
+                        const text = goLiveDraft.trim()
+                        if (!text) return
+                        if (tell("say", text)) {
+                          const sorted = sortsThroughGod(q) && !q.help?.question
+                          if (sorted) handleSentAddition(hide(text).trim())
+                          feel("send")
+                          pushToast(sorted ? "Addition arrived, sorting now." : "Change sent to the Leader.", { tone: "run" })
+                          setGoLiveDraft("")
+                          setComposerMode(null)
+                        }
+                      }}
+                    >
+                      <textarea
+                        className="gq-textarea"
+                        name="text"
+                        rows={3}
+                        autoFocus
+                        maxLength={8000}
+                        value={goLiveDraft}
+                        onChange={e => setGoLiveDraft(e.target.value)}
+                        aria-label="What to change"
+                        placeholder="What should be different?"
+                        onKeyDown={e => {
+                          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                            e.preventDefault()
+                            e.currentTarget.form?.requestSubmit()
+                          } else if (e.key === "Escape") {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setComposerMode(null)
+                          }
+                        }}
+                      />
+                      <div className="gq-composer-foot">
+                        <Button type="submit" kind="main" size="sm" disabled={!goLiveDraft.trim()}>
+                          Send
+                        </Button>
+                        <Button kind="quiet" size="sm" onClick={() => setComposerMode(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </form>
+                  ) : undefined}
+                />
+              ) : canAct && glance.you ? (
                 <You
                   text={angelWords(glance.you.text)}
                   moves={glance.you.moves.map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) }))}
                   onMove={handleMove}
                 />
-              )}
+              ) : null}
 
               {/* When asking, open Plan sits immediately under You */}
               {q.state === "asking" && planSection}
@@ -3037,10 +3106,10 @@ export function QuestPageView({
                   <QuestOrders
                     q={q}
                     status={status}
-                    youMoves={glance.you?.moves}
+                    youMoves={isGoLive ? goLiveMoves : glance.you?.moves}
                     tell={tell}
                     canAct={canAct}
-                    composerMode={composerMode}
+                    composerMode={isGoLive ? null : composerMode}
                     onComposerMode={setComposerMode}
                     additions={additions}
                     onSentAddition={handleSentAddition}
@@ -3098,10 +3167,10 @@ export function QuestPageView({
                   <QuestOrders
                     q={q}
                     status={status}
-                    youMoves={glance.you?.moves}
+                    youMoves={isGoLive ? goLiveMoves : glance.you?.moves}
                     tell={tell}
                     canAct={canAct}
-                    composerMode={composerMode}
+                    composerMode={isGoLive ? null : composerMode}
                     onComposerMode={setComposerMode}
                     additions={additions}
                     onSentAddition={handleSentAddition}

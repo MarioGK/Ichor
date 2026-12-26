@@ -8,6 +8,7 @@ import { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample
 import { inferCause } from "../../history.ts"
 export { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample }
 import { levelOf } from "../../level.ts"
+import { noticeOf } from "../../notice.ts"
 import { can } from "../../rights.ts"
 import { caseLookingLine } from "../../slow-words.ts"
 import { inferStuckCause, lookOnly, needsYou } from "../../status.ts"
@@ -1770,7 +1771,7 @@ function allYou(
 
   if (q.state === "push?") {
     return {
-      text: "The Angel passed it. Check the proof and put it live.",
+      text: noticeOf(q).line,
       moves: [
         { id: "push", say: "Go live", tip: "Put the finished work live.", main: true },
         { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },

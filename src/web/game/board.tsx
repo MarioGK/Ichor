@@ -30,6 +30,7 @@ import {
   type ReactNode,
 } from "react"
 import { sortsThroughGod } from "../../additions.ts"
+import { noticeOf } from "../../notice.ts"
 import { hide } from "../../secret.ts"
 import {
   badge,
@@ -70,11 +71,12 @@ import { changesHref } from "../places.ts"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
-import { questAdditions } from "../quest.tsx"
+import { questAdditions, type QuestAddition } from "../quest.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
+import { GoLiveCard } from "./golive.tsx"
 import { useGlide } from "./glide.ts"
 import {
   Button,
@@ -94,6 +96,7 @@ import {
   useKeys,
   type Doing,
   type Eta,
+  type Move,
   type ProgressParts,
   type QuestGlance,
   type Tone,
@@ -982,6 +985,39 @@ function CardStepLine({
   )
 }
 
+function AdditionLines({ additions }: { additions: readonly QuestAddition[] }) {
+  if (!additions.length) return null
+  return (
+    <div className="quest-additions" role="status" aria-live="polite">
+      {additions.map(a =>
+        a.kind === "sorting" ? (
+          <p key={a.id} className="quest-addition">
+            Addition arrived, sorting now: <span className="quest-addition-words">{a.text}</span>
+          </p>
+        ) : (
+          <p key={a.id} className="quest-addition">
+            {a.href && a.quest ? (
+              <a href={a.href}>
+                Became next quest #{a.quest.n}: {a.quest.title}
+              </a>
+            ) : (
+              <>
+                Became the next quest: <span className="quest-addition-words">{a.text}</span>
+              </>
+            )}
+          </p>
+        ),
+      )}
+    </div>
+  )
+}
+
+/** The lines of a card that waits for Go live: it has no row of orders, which shows them otherwise. */
+function GoLiveAdditions({ q, pending }: { q: Quest; pending: readonly string[] }) {
+  const live = useLive()
+  return <AdditionLines additions={questAdditions(q, live.message, live.quest, pending)} />
+}
+
 function CardActionRow({
   q,
   status,
@@ -1145,29 +1181,7 @@ function CardActionRow({
       )}
       {voice.offers}
 
-      {additions.length > 0 && (
-        <div className="quest-additions" role="status" aria-live="polite">
-          {additions.map(a =>
-            a.kind === "sorting" ? (
-              <p key={a.id} className="quest-addition">
-                Addition arrived, sorting now: <span className="quest-addition-words">{a.text}</span>
-              </p>
-            ) : (
-              <p key={a.id} className="quest-addition">
-                {a.href && a.quest ? (
-                  <a href={a.href}>
-                    Became next quest #{a.quest.n}: {a.quest.title}
-                  </a>
-                ) : (
-                  <>
-                    Became the next quest: <span className="quest-addition-words">{a.text}</span>
-                  </>
-                )}
-              </p>
-            ),
-          )}
-        </div>
-      )}
+      <AdditionLines additions={additions} />
     </>
   )
 }
@@ -1261,6 +1275,9 @@ export const QuestCardView = memo(function QuestCardView({
   const rowRef = useRef<HTMLElement | null>(null)
   const refNow = useSlowClock(overrideNow ?? q.ended)
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen))
+  const [goLiveChange, setGoLiveChange] = useState(false)
+  const [goLiveDraft, setGoLiveDraft] = useState("")
+  const [goLiveSent, setGoLiveSent] = useState<string[]>([])
 
   useEffect(() => {
     if (chosen) {
@@ -1294,9 +1311,19 @@ export const QuestCardView = memo(function QuestCardView({
   const href = `#${questPath(q)}`
   const rowKind: StatusGroup = groupOverride ?? status.group
   const showNeeds = canAct && status.needs && rowKind === "you"
+  const isPushAsk = canAct && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
   const isOpen = !expandable || expanded
   const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
-  const showPrimaryOnRow = expandable && !!primaryAct
+  const showPrimaryOnRow = expandable && !!primaryAct && !(isOpen && isPushAsk)
+  const pushMainLabel = project?.live ? "Go live" : (primaryAct?.label ?? "Add it to the project")
+  const pushMainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+  const goLiveMoves: Move[] = isPushAsk
+    ? [
+        { id: "push", say: pushMainLabel, tip: pushMainTip, main: true },
+        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+        { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+      ]
+    : []
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
 
   const toggleOpen = () => {
@@ -1329,7 +1356,7 @@ export const QuestCardView = memo(function QuestCardView({
           now={overrideNow}
         />
       ) : (
-        <span className="gb-row-why">{status.now}</span>
+        <span className="gb-row-why">{isPushAsk ? noticeOf(q).line : status.now}</span>
       )}
     </>
   )
@@ -1389,10 +1416,10 @@ export const QuestCardView = memo(function QuestCardView({
               kind={showNeeds ? "you" : "main"}
               size="sm"
               data-main-button=""
-              tip={status.next}
+              tip={isPushAsk ? pushMainTip : status.next}
               onClick={() => tell(primaryAct.what, primaryAct.text)}
             >
-              {primaryAct.label}
+              {isPushAsk ? pushMainLabel : primaryAct.label}
             </Button>
           ) : rowKind === "run" ? (
             <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
@@ -1425,11 +1452,13 @@ export const QuestCardView = memo(function QuestCardView({
             {owner && <CardAge q={q} now={overrideNow} />}
           </div>
 
-          <div className="gb-status" aria-live="polite" aria-atomic="true">
-            <p className="gb-status-now">{status.now}</p>
-            <p className="gb-status-next">{status.next}</p>
-            <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
-          </div>
+          {!isPushAsk && (
+            <div className="gb-status" aria-live="polite" aria-atomic="true">
+              <p className="gb-status-now">{status.now}</p>
+              <p className="gb-status-next">{status.next}</p>
+              <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
+            </div>
+          )}
 
           {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
 
@@ -1446,18 +1475,71 @@ export const QuestCardView = memo(function QuestCardView({
             </div>
           )}
 
-          {/* Green is strictly for proof! */}
-          {owner && q.state === "push?" && !!q.evidence?.length && (
-            <div className="gb-decide" data-proof="true">
-              <ClampList title="What the Angel saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
-            </div>
+          {isPushAsk && (
+            <GoLiveCard
+              quest={q}
+              moves={goLiveMoves}
+              expandedMoveId={goLiveChange ? "change" : undefined}
+              onMove={m => {
+                if (m.id === "change") {
+                  setGoLiveChange(v => !v)
+                  return
+                }
+                if (m.id === "push") tell("push")
+                else if (m.id === "stop") tell("stop")
+              }}
+              composer={goLiveChange ? (
+                <form
+                  className="gb-inline-form"
+                  onSubmit={e => {
+                    e.preventDefault()
+                    const text = goLiveDraft.trim()
+                    if (text && tell("say", text)) {
+                      if (sortsThroughGod(q) && !q.help?.question) setGoLiveSent(p => [...p, hide(text).trim()])
+                      setGoLiveDraft("")
+                      setGoLiveChange(false)
+                    }
+                  }}
+                >
+                  <textarea
+                    name="text"
+                    rows={3}
+                    autoFocus
+                    maxLength={8000}
+                    value={goLiveDraft}
+                    onChange={e => setGoLiveDraft(e.target.value)}
+                    aria-label="What to change"
+                    placeholder="What should be different?"
+                    onKeyDown={e => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        e.currentTarget.form?.requestSubmit()
+                      }
+                      if (e.key === "Escape") {
+                        e.stopPropagation()
+                        setGoLiveChange(false)
+                      }
+                    }}
+                  />
+                  <div className="gb-actions">
+                    <Button type="submit" kind="main" size="sm" disabled={!goLiveDraft.trim()}>
+                      Send
+                    </Button>
+                    <Button kind="quiet" size="sm" onClick={() => setGoLiveChange(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              ) : undefined}
+            />
           )}
+          {isPushAsk && full && <GoLiveAdditions q={q} pending={goLiveSent} />}
 
           {q.state === "delivered" && !hideBuilt && q.built && (
             <Clamp text={q.built} className="gb-summary" limit={full ? 360 : 180} />
           )}
 
-          {canAct && (
+          {canAct && !isPushAsk && (
             <CardActionRow
               q={q}
               status={status}

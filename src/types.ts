@@ -348,7 +348,25 @@ export type Finding = {
   /** Wish numbers from `asked` that were missing with this finding. */
   wishes?: number[]
 }
-export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number }
+export type Shot = { id: string; what: string; by: "judge" | "builder"; n?: number; pair?: "before" | "after" }
+export type TouchArea = "payments" | "taxes" | "signin" | "data"
+export type TouchAnswer = "yes" | "unsure" | "no"
+export type TouchCheck = {
+  state: TouchAnswer
+  reason: string
+  /** Up to 5 changed paths that triggered this answer. */
+  files?: string[]
+}
+export type TakeBackAnswer = "yes" | "partly" | "no" | "unsure"
+export type QuestNotice = {
+  /** Quest commit this notice was read at. */
+  commit: string
+  at: number
+  areas: Record<TouchArea, TouchCheck>
+  takeBack: { state: TakeBackAnswer; reason: string }
+  /** Why the reading is not complete, if so. */
+  incomplete?: string
+}
 /** How a task is proven, named before the work begins. Exactly one of run, picture, page is set. */
 export type Prove = {
   run?: string
@@ -573,6 +591,10 @@ export type Quest = {
   plan?: { summary: string; gets?: string; sigil?: { subject: SubjectId; act: ActId; ground: GroundId }; tests: string[]; risks: string[]; assumed: string[]; hard?: number; judge?: string }
   /** What was built, from the judge or from the done tasks. */
   built?: string
+  /** What customers will notice, in one plain sentence from the Angel. */
+  customers?: string
+  /** What the real changes touch, read from Git at `commit` before "Go live". */
+  notice?: QuestNotice
   /** Where the person sees the result, from the judge. */
   look?: string
   leader?: Run

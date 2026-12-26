@@ -930,6 +930,26 @@ button.gq-line:hover {
     font-size: 16.5px;
   }
 
+  .gq-page[data-state="push?"] .gq-hud {
+    padding: 7px 9px;
+    gap: 5px;
+  }
+
+  .gq-page[data-state="push?"] .gq-title {
+    font-size: 15.5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .gq-page[data-state="push?"] .gq-gets {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
   .gq-gets {
     font-size: 13px;
   }

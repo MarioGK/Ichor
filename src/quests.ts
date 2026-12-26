@@ -41,7 +41,8 @@ import * as t3 from "./t3.ts"
 import { joinAllWhy, pickRiders, rideWhy, riderFaults, type Car } from "./train.ts"
 import { turns, turnWhy, type Clash, type Turn } from "./turn.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "./together.ts"
-import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, StepKind, StuckCause, Task, Tier } from "./types.ts"
+import { readTouched, unsureNotice } from "./touched.ts"
+import type { FailCause, Finding, Happened, MergeFrom, Project, Proof, Prove, Quest, QuestHelp, QuestState, Run, Server, Shot, StepKind, StuckCause, Task, Tier } from "./types.ts"
 import { validateSigilChoice } from "./web/game/sigil/catalogue.ts"
 
 export { git, type Git } from "./git.ts"
@@ -73,6 +74,8 @@ const BEFORE_MAX = 60_000
 
 /** Timings for watching a live deployment; replaceable in trials. */
 export const liveTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
+/** Timings for retrying pre-"Go live" diff reading on Git failures; replaceable in tests. */
+export const noticeTiming = { baseMs: 2_000, maxMs: 60_000, tries: 4 }
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
@@ -2062,6 +2065,15 @@ const startTask = (quest: string, id: string) => once(`task ${id}`, () => taskSt
   if (t && n >= 6 && t.state !== "done") save("task", { ...t, state: "stuck", why, tried: [...(t.tried ?? []), clean(why, 10_000)] })
 })
 
+function readPair(x: unknown): { before: string; after: string } | undefined {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
+  const rec = x as { before?: unknown; after?: unknown }
+  if (typeof rec.before !== "string" || typeof rec.after !== "string") return undefined
+  const before = rec.before.trim().slice(0, 4096)
+  const after = rec.after.trim().slice(0, 4096)
+  return before && after ? { before, after } : undefined
+}
+
 function readShots(x: unknown): { file: string; what: string }[] | undefined {
   const out = list(x, 32).flatMap(item => {
     if (typeof item === "string") { const file = item.trim(); return file ? [{ file: file.slice(0, 4096), what: "" }] : [] }
@@ -2996,7 +3008,7 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
     return
   }
   const a = l.state === "done" && !limitHit(l)
-    ? t3.answer<{ passed?: unknown; built?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; gone?: unknown; shots?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
+    ? t3.answer<{ passed?: unknown; built?: unknown; customers?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; gone?: unknown; shots?: unknown; pair?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
     : undefined
   const evidence = texts(a?.evidence, 20, 500)
   if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
@@ -3034,33 +3046,63 @@ git push -q origin "HEAD:refs/heads/$B"; echo "@head $(git rev-parse HEAD)"`, { 
       fixes: shareOut(after, applied.musts.map(m => ({ text: m.text })), parts),
     })
   }
+  const deadline = Date.now() + 25_000
+  const fetchBounded = <T>(work: Promise<T>, fallback: T) => {
+    const ms = deadline - Date.now()
+    if (ms <= 0) return Promise.resolve(fallback)
+    return Promise.race([
+      work.catch(e => { console.warn("Proof skipped:", message(e)); return fallback }),
+      Bun.sleep(ms).then(() => fallback),
+    ])
+  }
+  const baseShots = (fresh(now)?.shots ?? []).filter(s => !s.pair)
+  const room = angelRoom(baseShots)
+  const judgePair = readPair(a.pair)
+  let takenPair: Shot[] = []
+  if (judgePair && room >= 2) {
+    const [beforeRes, afterRes] = await Promise.all([
+      fetchBounded(pictures(judge, p.id, [{ file: judgePair.before, what: "Before" }], 1), []),
+      fetchBounded(pictures(judge, p.id, [{ file: judgePair.after, what: "After" }], 1), []),
+    ])
+    if (beforeRes.length === 1 && afterRes.length === 1) {
+      takenPair = [
+        { id: beforeRes[0]!.id, what: beforeRes[0]!.what, by: "judge", pair: "before" },
+        { id: afterRes[0]!.id, what: afterRes[0]!.what, by: "judge", pair: "after" },
+      ]
+    }
+  }
   const judgeShots = readShots(a.shots)
   let takenShots: { id: string; what: string }[] = []
-  if (judgeShots?.length) {
-    const room = angelRoom(fresh(now)?.shots ?? [])
-    if (room > 0) {
-      takenShots = await Promise.race([
-        pictures(judge, p.id, judgeShots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
-        Bun.sleep(25_000).then(() => []),
-      ])
-    }
+  const shotsRoom = room - takenPair.length
+  if (judgeShots?.length && shotsRoom > 0) {
+    takenShots = await fetchBounded(pictures(judge, p.id, judgeShots, shotsRoom), [])
   }
   void settle(judge)
   const after = fresh(now)
   if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
-  const existingShots = after.shots ?? []
+  const oldPair = (after.shots ?? []).filter(s => !!s.pair)
+  const existingShots = (after.shots ?? []).filter(s => !s.pair)
   const left = angelRoom(existingShots)
-  const addedShots = left > 0 ? takenShots.slice(0, left).map(s => ({ id: s.id, what: s.what, by: "judge" as const })) : []
-  const shots = addedShots.length ? [...existingShots, ...addedShots] : undefined
-  const free = addedShots.map(s => s.id)
+  // Passed before and only joined since: what was seen then still holds, also when this short look says nothing new about it.
+  const pair = takenPair.length === 2 ? takenPair : after.passed ? oldPair : []
+  const keptPair = left >= 2 ? pair : []
+  const addedShots = left - keptPair.length > 0
+    ? takenShots.slice(0, left - keptPair.length).map(s => ({ id: s.id, what: s.what, by: "judge" as const }))
+    : []
+  const mergedShots = [...existingShots, ...addedShots, ...keptPair]
+  const shotsUpdate = keptPair.length || addedShots.length || oldPair.length
+    ? { shots: mergedShots.length ? mergedShots : undefined }
+    : {}
+  const free = [...addedShots, ...keptPair.filter(s => s.pair === "after" && !oldPair.includes(s))].map(s => s.id)
   const proofs = free.length && after.proofs?.some(pr => pr.what.picture && !pr.shot)
     ? after.proofs.map(pr => pr.what.picture && !pr.shot && free.length ? { ...pr, shot: free.shift(), why: undefined } : pr)
     : undefined
   const built = clean(a.built, 600) || builtFrom(tasksOf(after))
+  const customers = fitSentences(clean(a.customers, 600), 160) || (after.passed ? after.customers : undefined)
   const look = oneLine(clean(a.look, 600)) || undefined
   const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(after.clash ? [] : p.push === "alone" ? [{ what: "pushing" as const }] : [])]
-  const next = move(after, { built, look, evidence, ...(asked && { asked }), ...(shots && { shots }), ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, tries: 0, why: undefined,
+  const next = move(after, { built, customers, look, evidence, ...(asked && { asked }), ...shotsUpdate, ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, tries: 0, why: undefined,
     // Passed on its own version: now it waits for its turn, is joined once, and the Angel looks only at the join.
     ...(after.clash ? { state: "judging" as const, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined } : { judge, state: p.push === "alone" ? "pushing" as const : "push?" as const }) }, ...ev)
   if (next?.state === "push?") {
@@ -3568,7 +3610,7 @@ function deliver(p: Project, q: Quest): Kept | undefined {
     ? now.proofs.map(pr => pr.what.page && pr.state === "none" && !pr.why ? { ...pr, why: "The workspace has no live address." } : pr)
     : undefined
   const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
-  const pic = (done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
+  const pic = (done.shots?.find(s => s.by === "judge" && s.pair !== "before") ?? done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
   // What the Angel found and what stops nobody becomes one small repair right after.
   // Such a repair makes no further one by itself: what is left then stands on its page.
   if (done.findings?.some(f => f.weight === "later" && f.open) && !(all("quest") as Kept[]).some(o => o.project === done.project && o.laterQuest === done.n)) act(done, "later")
@@ -3865,6 +3907,19 @@ async function finish(q: Kept) {
   await cleanQuest(cur, { after: dropBranches })
 }
 
+/** Reads the real changes once for a quest waiting in `push?`. Never moves state, sends live, writes `why`, or marks stuck. */
+async function readQuestNotice(p: Project, q: Kept) {
+  if (get("project", p.id)?.archived) return
+  const commit = q.commit
+  if (!commit || q.notice?.commit === commit) return
+  const res = await readTouched(p, commit)
+  if (!res.ok) throw new Error(res.err)
+  const now = fresh(q)
+  if (get("project", p.id)?.archived) return
+  if (!now || now.state !== "push?" || now.commit !== commit) return
+  save("quest", { ...now, notice: res.notice } as Kept)
+}
+
 // --- The hour ---
 
 /** What does not fit into the hour becomes the next quest, so that nothing of the wish is lost. */
@@ -3948,6 +4003,7 @@ function keepHour(p: Project, q: Kept): boolean {
 
 async function step(q: Kept) {
   const p = get("project", q.project)
+  if (q.state === "push?") return p && !p.archived ? readQuestNotice(p, q) : undefined
   if (!p) return stuck(q, "The workspace is gone.", "error")
   if (p.archived) return
   if (keepHour(p, q)) return
@@ -3965,12 +4021,13 @@ async function step(q: Kept) {
 const busy = new Set<string>()
 const fails = new Map<string, { n: number; until: number }>()
 /** One step at a time for each thing, and longer pauses after each error. */
-function once(key: string, f: () => unknown, failed: (why: string, n: number) => void) {
+function once(key: string, f: () => unknown, failed: (why: string, n: number) => void, delay?: (n: number) => number) {
   if (busy.has(key) || (fails.get(key)?.until ?? 0) > Date.now()) return
   busy.add(key)
   Promise.resolve().then(f).then(() => void fails.delete(key), e => {
     const n = (fails.get(key)?.n ?? 0) + 1
-    fails.set(key, { n, until: Date.now() + Math.min(60_000, 2_000 * 2 ** n) })
+    const waitMs = delay ? delay(n) : Math.min(60_000, 2_000 * 2 ** n)
+    fails.set(key, { n, until: Date.now() + waitMs })
     console.error(key, message(e))
     failed(message(e), n)
   }).catch(e => console.error(key, e)).finally(() => busy.delete(key))
@@ -3988,6 +4045,21 @@ export function tick() {
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
     } else if (q.state === "stuck") {
       if (stuckHelp.on) stuckTick(q)
+    } else if (q.state === "push?") {
+      if (get("project", q.project) && q.commit && q.notice?.commit !== q.commit) {
+        const commit = q.commit
+        once(
+          `notice ${q.id} ${commit}`,
+          () => step(q),
+          (_why, n) => {
+            if (n < noticeTiming.tries) return
+            const cur = fresh(q)
+            if (!cur || cur.state !== "push?" || cur.commit !== commit) return
+            save("quest", { ...cur, notice: unsureNotice(commit, "Could not read the changes from Git.") } as Kept)
+          },
+          n => Math.min(noticeTiming.maxMs, noticeTiming.baseMs * 2 ** n),
+        )
+      }
     } else if (["posted", "planning", "working", "judging", "pushing", "going", "paused"].includes(q.state))
       once(`quest ${q.id}`, () => step(q), (why, n) => { if (n < 6) wait(fresh(q), why); else stuck(fresh(q) ?? q, why, "error") })
   }
