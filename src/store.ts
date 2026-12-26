@@ -54,16 +54,43 @@ export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
       : undefined
     if (next.outcomeId !== outcomeId) return keep(kind, { ...next, outcomeId } as Docs[K])
   }
-  if (kind === "project") {
-    const old = maps.project.get(doc.id), next = doc as Project
-    if (old && (old.members !== next.members || old.expected !== next.expected)) return keep(kind, { ...next, members: old.members, expected: old.expected } as Docs[K])
-  }
-  return keep(kind, doc)
+  return keep(kind, preservePeople(kind, doc))
 }
+
+/** Every ordinary replacement keeps the current access list, even local-only updates. */
+function preservePeople<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  if (kind !== "project") return doc
+  const old = maps.project.get(doc.id), next = doc as Project
+  // Creation may seed legacy membership, but never grants or a revision.
+  const { members, expected } = old ?? next
+  const owners = old?.owners, peopleRev = old?.peopleRev
+  if (members === next.members && expected === next.expected && owners === next.owners && peopleRev === next.peopleRev) return doc
+  return { ...next, members, expected, owners, peopleRev } as Docs[K]
+}
+
 /** The one way to change who belongs to a God. Only `access.ts` uses it. */
-export function savePeople(project: string, members: string[], expected: string[]) {
+export function savePeople(project: string, members: string[], expected: string[], owners?: string[], expectedRev?: number) {
   const old = maps.project.get(project)
-  return old && keep("project", { ...old, members: members.length ? members : undefined, expected: expected.length ? expected : undefined })
+  if (!old) return
+  const rev = old.peopleRev ?? 0
+  if (expectedRev !== undefined && expectedRev !== rev) throw new Error("People have changed. Refresh and try again.")
+
+  // A grant requires uninterrupted membership, including when an invitation is accepted.
+  const retained = (id: string) => old.members?.includes(id) && members.includes(id)
+  if (owners?.some(id => !retained(id) || id === "owner" || maps.user.get(id)?.role === "owner")) {
+    throw new Error("Only existing members can become project Owners.")
+  }
+  const grants = [...new Set((owners ?? old.owners ?? []).filter(retained))]
+  const same = (before: string[] | undefined, after: string[]) =>
+    (before?.length ?? 0) === after.length && after.every((id, i) => before?.[i] === id)
+  if (same(old.members, members) && same(old.expected, expected) && same(old.owners, grants)) return old
+  return keep("project", {
+    ...old,
+    members: members.length ? [...members] : undefined,
+    expected: expected.length ? [...expected] : undefined,
+    owners: grants.length ? grants : undefined,
+    peopleRev: rev + 1,
+  })
 }
 // An agent may finish after removal, even creating a task with a new id.
 function deleted(kind: Kind, doc: { id: string; quest?: unknown }) {
@@ -82,6 +109,7 @@ function keep<K extends Kind>(kind: K, doc: Docs[K]) {
 /** Stores a document locally and queues it for TerraScale without waking live listeners (for fields stripped from sockets). */
 export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
   if (deleted(kind, doc)) return doc
+  doc = preservePeople(kind, doc)
   maps[kind].set(doc.id, doc)
   write(kind, doc.id, JSON.stringify(doc))
   return doc
@@ -90,6 +118,7 @@ export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
 /** For what is worthless a moment later, such as the load of a server: it is told, but not stored. */
 export function show<K extends Kind>(kind: K, doc: Docs[K]) {
   if (deleted(kind, doc)) return doc
+  doc = preservePeople(kind, doc)
   maps[kind].set(doc.id, doc)
   tell({ kind, doc } as Change)
   return doc
