@@ -66,7 +66,7 @@ export type Kept = Quest & {
   /** Joined commit that already passed the fast-lane forbidden-place check. */
   smallChecked?: string
   /** The exact version that was compiled and tested, and the quests that were in it. */
-  tested?: { commit: string; tree: string; ref?: string; with: number[] }
+  tested?: { commit: string; base?: string; tree: string; ref?: string; with: number[] }
   /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
   trying?: { join: string; commits: string; server?: string }
   /** It is finished and clashes with main. It is joined once, when it has the turn. */
