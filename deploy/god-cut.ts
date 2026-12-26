@@ -6,7 +6,7 @@
  * parts, files, missing/duplicate demands, and whether each `after` dependency is truly needed.
  *
  * Run by hand (never part of `bun run check`):
- *   bun deploy/cut.ts --wishes FILE [--runs N] [--only 4,9] [--src FOLDER] [--concurrency N]
+ *   bun deploy/god-cut.ts --wishes FILE [--runs N] [--only 4,9] [--src FOLDER] [--concurrency N]
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -161,7 +161,7 @@ function parseArgs(argv: string[]) {
 }
 
 function printHelp() {
-  console.log(`Usage: bun deploy/cut.ts --wishes FILE [options]
+  console.log(`Usage: bun deploy/god-cut.ts --wishes FILE [options]
   --wishes <file>       JSON array [{"n":4,"text":"..."}, ...] (outside the repo)
   --runs <n>            Runs per wish (default: 1)
   --only <nums>         Comma-separated quest numbers to run (e.g. --only 4,9)

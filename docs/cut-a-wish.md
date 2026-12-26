@@ -2,7 +2,7 @@
 
 Measurement of how the real God model cuts ten real multi-part Ichor wishes (quests 4, 9, 10, 11, 15, 17, 18, 20, 35, 43) into campaigns of small quests through the real engine (`wish`, `godStep`, `apply`, `store`, and a local bare folder repository containing `skills/cut-a-wish/SKILL.md`), with one read-only Leader model call per cut in a throwaway checkout of this repository to estimate parts, files, missing/duplicate demands, and `after` necessity.
 
-- **Tool:** `deploy/cut.ts` (run by hand, not part of `bun run check`, because it calls real models).
+- **Tool:** `deploy/god-cut.ts` (run by hand, not part of `bun run check`, because it calls real models).
 - **God model:** `claudeAgent/claude-opus-5-6:medium`
 - **Leader estimate model (read-only):** `claudeAgent/claude-opus-5-6:high`
 - **Raw answers (outside this public repository):**
@@ -13,7 +13,7 @@ Measurement of how the real God model cuts ten real multi-part Ichor wishes (que
 ## How to run
 
 ```sh
-bun deploy/cut.ts --wishes ~/.cache/ichor-notes/wishes-q48.json --runs 2 --concurrency 8
+bun deploy/god-cut.ts --wishes ~/.cache/ichor-notes/wishes-q48.json --runs 2 --concurrency 8
 ```
 
 Options:
