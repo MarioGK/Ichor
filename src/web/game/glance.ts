@@ -4,6 +4,7 @@
  * No React, no fetch, no side effects. Memoized by document references so unchanged inputs
  * return the exact same object references.
  */
+import { overAt } from "../../clock.ts"
 import { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample } from "../../eta.ts"
 import { inferCause } from "../../history.ts"
 export { estimateEta, etaModel, type EtaModel, type EtaModelOpts, type EtaSample }
@@ -2326,7 +2327,7 @@ export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const model = getCachedEtaModel(pQuests, ctx.tasks, project.id, tasksByQuest, now)
   const slots = countSlots(servers)
 
-  pQuests.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+  pQuests.sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   const you: QuestGlance[] = []
   const running: QuestGlance[] = []
@@ -2480,7 +2481,7 @@ export function leaderGlance(leader: Leader, ctx: LeaderGlanceCtx): LeaderGlance
       else if (!active) active = q
     }
   }
-  finished.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+  finished.sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.n - a.n)
 
   let tone: Tone
   let state: string

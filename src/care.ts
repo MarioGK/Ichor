@@ -3,6 +3,7 @@
  * and proposes at most three changes: Leader skills/memory (applied with Undo) or setting/Ichor suggestions (cards in chat).
  * The agent only says what to change. Ichor checks everything, drops what cannot be checked, and never applies suggestions by itself.
  */
+import { overAt } from "./clock.ts"
 import { history, stateWord, tell } from "./history.ts"
 import { block, line, looksSecret, NOTE, same, SKILL, SKILLS, tag } from "./leaders.ts"
 import { memoryRoom } from "./level.ts"
@@ -45,10 +46,10 @@ const lessons = (p: string) => {
   const since = ofProject(p, "improve").find(r => r.state === "done" || r.state === "undone")?.at ?? 0
   return all("quest")
     .filter(q =>
-      (q.project === p && (q.ended ?? q.at) > since && (q.state === "delivered" || q.state === "stopped"))
+      (q.project === p && (overAt(q) ?? q.at) > since && (q.state === "delivered" || q.state === "stopped"))
       || (q.project === p && q.state === "stuck" && q.at > since),
     )
-    .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.at - a.at)
+    .sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.at - a.at)
     .slice(0, 10)
 }
 

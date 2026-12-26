@@ -2,6 +2,7 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
+import { overAt } from "./clock.ts"
 import { canRun } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "./habits.ts"
@@ -1578,7 +1579,7 @@ function applyStep(
   const askable = followCapable && !turn.asked && !readTargets.length && !hasSave
   const several = (m: Note) => new Set(said.filter(s => s.m === m && s.kind !== "dropped" && s.kind !== "answer").map(s => `${s.kind} ${s.quest}`)).size > 1 || wanted.filter(x => list(x?.notes, 100).some(id => noteOf(id) === m)).length + new Set(list(a.steer, 20).map(x => Number(x?.quest))).size > 1
   const since = run.started
-  const over = (q: Quest) => (q.state === "delivered" || q.state === "stopped") && (q.ended ?? 0) >= since
+  const over = (q: Quest) => (q.state === "delivered" || q.state === "stopped") && (overAt(q) ?? 0) >= since
   const replyQuestOf = (m: Note) => {
     if (!m.re?.quest) return undefined
     const q = get("quest", m.re.quest)
