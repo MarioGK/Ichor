@@ -1,7 +1,8 @@
 /**
  * The one check before a version goes live: it starts with an empty home, serves its page with every file of it, lets
- * nobody in without a key, and gives the owner a working live connection. A few seconds, no network, no real secret.
- * All other tests run afterwards and hold up nobody.
+ * nobody in without a key, and gives the owner a working live connection. Beside it, deploy/undeclared.ts looks for
+ * lines of the server that throw each time they run. A few seconds, no network, no real secret. All other tests run
+ * afterwards and hold up nobody.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -14,6 +15,7 @@ const app = Bun.spawn([process.execPath, "src/main.ts"], {
   cwd: `${import.meta.dir}/..`, stdout: "inherit", stderr: "inherit",
   env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.invalid", ICHOR_EMPTY: "1", TS_URL: "http://127.0.0.1:9" },
 })
+const lines = Bun.spawn([process.execPath, "deploy/undeclared.ts"], { cwd: `${import.meta.dir}/..`, stdout: "inherit", stderr: "inherit", env: { PATH: process.env.PATH!, HOME: home } })
 const get = (path: string, init: RequestInit = {}) => fetch(url + path, { redirect: "manual", signal: AbortSignal.timeout(10_000), ...init })
 
 let code = 0
@@ -48,8 +50,10 @@ try {
     ws.onmessage = e => { if (JSON.parse(String(e.data)).hello) { clearTimeout(late); ws.close(); done() } }
     ws.onerror = () => { clearTimeout(late); fail(new Error("The live connection does not open.")) }
   })
+  need(await lines.exited === 0, "Something is used above its declaration, which throws each time it runs.")
   console.log(`Ichor starts: ${seen.size} files of the page, sign-in and live connection work (${((Date.now() - began) / 1000).toFixed(1)} s).`)
 } catch (e) { console.error(`Ichor does not start: ${e instanceof Error ? e.message : e}`); code = 1 } finally {
+  lines.kill()
   app.kill("SIGTERM")
   if (!(await Promise.race([app.exited.then(() => true), Bun.sleep(3_000)]))) app.kill("SIGKILL")
   rmSync(home, { recursive: true, force: true })
