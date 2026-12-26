@@ -27,7 +27,9 @@ import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Message, Project, Quest, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
 import { parseDraftCite, parseDraftCites, toWireCite } from "../../src/web/outbox.ts"
+import { coldCitations } from "../cite-cold.ts"
 import { contrastScript, eq, need, parseShotsDir, selectSubstring, seen } from "../cite-helpers.ts"
+import { tapVisible, touchPoint } from "../cite-touch.ts"
 import { byKey, project as sampleProject } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
 
@@ -101,6 +103,9 @@ const shotsDir = parseShotsDir()
 
 const chromeBin = findChromium()
 if (!chromeBin) {
+  if (process.env.ICHOR_REQUIRE_CHROME === "1") {
+    throw new Error("cite-page.ts requires Chromium. Set ICHOR_CHROME to its executable path.")
+  }
   console.log("Chromium not installed; skipping browser checks in cite-page.ts.")
   process.exit(0)
 }
@@ -305,6 +310,8 @@ const browser = await startBrowser({ chromeBin })
 const started = Date.now()
 
 try {
+  await coldCitations(browser, ichorMain)
+
   // Run independent scenes side by side!
   await Promise.all([
     // =========================================================================
@@ -686,45 +693,76 @@ try {
         }
 
         // iPhone trap + multi-cite on touch (at 390px):
-        // Fire pointerdown on Cite button -> browser immediately drops selection -> click arrives -> STILL cites and does NOT auto-open comment!
+        // Touch Cite -> browser drops selection -> lift finger -> STILL cites and does NOT auto-open comment!
         await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
         await selectSubstring(page, '.gchat-item[data-msg="m-lantern-god"] [data-cite]', "Header spacing is currently 14px")
         await page.waitFor(`Boolean(document.querySelector(".hold-bar .hold-btn-cite"))`, "touch bar for iPhone trap")
-        await page.eval(`(() => {
-          const btn = document.querySelector(".hold-bar .hold-btn-cite");
-          btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
-          window.getSelection().removeAllRanges();
-          document.dispatchEvent(new Event("selectionchange"));
-        })()`)
+        const citeButton = ".hold-bar .hold-btn-cite"
+        const citePoint = await touchPoint(page, citeButton, "Cite before selection drops")
+        await page.touchStart(citePoint.x, citePoint.y)
+        await page.eval(`window.getSelection().removeAllRanges()`)
         await Bun.sleep(30)
-        await page.eval(`document.querySelector(".hold-bar .hold-btn-cite").click()`)
+        await page.touchEnd()
         await page.waitFor(`document.querySelectorAll(".cite-chip").length === 1`, "iPhone dropped-selection trap still cited")
         eq(await page.eval<boolean>(`Boolean(document.querySelector(".cite-note-input"))`), false, "touch cite must NOT auto-open comment field")
         eq(await page.eval<string>(`window.getSelection().toString()`), "", "selection cleared after citing")
 
         // Cite a 2nd passage right away in a row, AND a very long passage (>2,000 chars) to check `cut` badge!
-        await page.eval(`document.querySelector('.gchat-item[data-msg="m-lantern-long"] .gchat-fold-btn')?.click()`)
+        const unfold = '.gchat-item[data-msg="m-lantern-long"] .gchat-fold-btn[aria-expanded="false"]'
+        if (await page.eval(`Boolean(document.querySelector(${JSON.stringify(unfold)}))`)) {
+          await tapVisible(page, unfold, "unfold long message")
+        }
         await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-lantern-long"]')?.textContent?.includes("seg339")`, "unfolded long message")
         await selectSubstring(page, '.gchat-item[data-msg="m-lantern-long"] [data-cite]', VERY_LONG_PASSAGE)
         await page.waitFor(`Boolean(document.querySelector(".hold-bar .hold-btn-cite"))`, "touch bar for long passage")
-        await page.eval(`document.querySelector(".hold-bar .hold-btn-cite").click()`)
+        await tapVisible(page, citeButton, "Cite long passage")
         await page.waitFor(`document.querySelectorAll(".cite-chip").length === 2`, "2nd chip added on touch")
         need(await page.eval<boolean>(`Boolean(document.querySelector(".cite-cut-tag"))`), "long >2000 char passage chip must show 'cut'")
 
-        // Tapping chip body opens 16px comment field on touch, and remove cross >= 44px!
-        const removeRect = await page.eval<{ w: number; h: number }>(`(() => {
-          const r = document.querySelector(".cite-chip-remove").getBoundingClientRect();
-          return { w: Math.round(r.width), h: Math.round(r.height) };
-        })()`)
-        need(removeRect.w >= 44 && removeRect.h >= 44, `remove cross must be >=44px: ${JSON.stringify(removeRect)}`)
-        await page.eval(`document.querySelector(".cite-chip-body").click()`)
-        await page.waitFor(`Boolean(document.querySelector(".cite-note-input"))`, "tapping chip body opened comment field on touch")
-        const phoneFont = await page.eval<number>(`parseFloat(getComputedStyle(document.querySelector(".cite-note-input")).fontSize)`)
-        need(phoneFont >= 16, `phone comment font-size must be >=16px, got ${phoneFont}`)
-        await page.type("Phone touch comment.")
+        eq(await page.eval(`document.querySelector(".cite-note-input") === null`), true, "second touch Cite stays closed")
 
-        if (shotsDir) {
-          await page.screenshot(join(shotsDir, "cite-phone-390.png"))
+        const composer = ".say .write textarea"
+        const notes: [string, string] = ["", ""]
+        for (const width of [390, 360]) {
+          await page.setViewport({ width, height: width === 390 ? 844 : 800, mobile: true, theme: "dark" })
+          await tapVisible(page, composer, `focus message at ${width}px`)
+          need(await page.eval(`document.activeElement.matches("${composer}")`), "message field starts focused")
+          // First transfer focus from the composer, then directly from the other comment.
+          for (const index of [0, 1] as const) {
+            const chip = `.cite-chip:nth-child(${index + 1})`
+            const label = `chip ${index + 1} at ${width}px`
+            const text = `Note ${index + 1} at ${width}.`
+            await tapVisible(page, chip + " .cite-chip-body", label)
+            await page.type(text)
+            notes[index] += text
+            const input = chip + " .cite-note-input"
+            need(await page.eval(`document.activeElement.matches("${input}")`), `${label} focused on first tap`)
+            eq(await page.eval(`document.activeElement.value`), notes[index], `${label} accepts immediate typing`)
+            eq(await page.eval(`document.querySelector("${composer}").value`), "", `${label} leaves message untouched`)
+            eq(await page.eval(`JSON.parse(localStorage.getItem("cites lantern"))[${index}].note`), notes[index], `${label} saved`)
+            if (index === 0) {
+              if (shotsDir && width === 390) await page.screenshot(join(shotsDir, "cite-phone-390.png"))
+              await page.setViewport({ width, height: 360, mobile: true, theme: "dark" })
+            }
+            await page.waitFor(`(() => {
+              const el = document.querySelector("${input}");
+              if (!el || document.activeElement !== el) return false;
+              const r = el.getBoundingClientRect(), tray = el.closest(".cite-tray").getBoundingClientRect();
+              return innerHeight === 360 && tray.height < el.closest(".cite-chip").getBoundingClientRect().height
+                && r.top >= Math.max(0, tray.top) - 1 && r.bottom <= Math.min(innerHeight, tray.bottom) + 1
+                && r.left >= 0 && r.right <= innerWidth && r.height >= 44 && parseFloat(getComputedStyle(el).fontSize) >= 16
+                && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el;
+            })()`, `${label} focused 16px comment visible above keyboard`)
+            need(await page.eval(`[...document.querySelectorAll("${chip} button")].every(b => {
+              const r = b.getBoundingClientRect();
+              return r.width >= 44 && r.height >= 44;
+            })`), `${label} jump, remove and comment targets >=44px`)
+            need(await page.eval(`[document.documentElement, ...document.querySelectorAll(".chat, .say, .cite-tray")]
+              .every(el => el.scrollWidth <= el.clientWidth)`), `${label} no horizontal overflow`)
+            if (shotsDir) await page.screenshot(join(shotsDir, `cite-note-${width}-${index + 1}.png`))
+          }
+          await tapVisible(page, ".cite-chip[data-editing] .cite-chip-body", `close comment at ${width}px`)
+          eq(await page.eval(`document.querySelector(".cite-note-input") === null`), true, "one tap closes comment")
         }
 
         // Fill up to 10 chips and test small visual viewport (360 x 360 = open phone keyboard!) -> textarea & Send stay visible, 0 overflow!
@@ -765,6 +803,13 @@ try {
         if (shotsDir) {
           await page.screenshot(join(shotsDir, "cite-phone-360-kb.png"))
         }
+
+        const start = await touchPoint(page, ".cite-chip:first-child .cite-chip-body", "scroll from chip body")
+        await page.touchStart(start.x, start.y)
+        for (const dy of [12, 28, 48, 68]) await page.touchMove(start.x, start.y - dy)
+        await page.touchEnd()
+        await page.waitFor(`document.querySelector(".cite-tray").scrollTop > 0`, "finger scrolled citation tray")
+        need(await page.eval(`!document.querySelector(".cite-note-input")`), "scrolling a chip must not open it")
       } finally {
         await page.close()
       }

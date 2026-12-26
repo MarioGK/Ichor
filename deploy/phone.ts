@@ -15,6 +15,17 @@ import { pathToFileURL } from "node:url"
 import { canSee, fillRoute, routes, type RouteDef } from "../src/web/routes.ts"
 import { findChromium } from "./logo-shots.ts"
 import { seedPhoneDb, type SeededDb } from "./phone-data.ts"
+import {
+  budgetLimits,
+  budgetSummary,
+  checkBudget,
+  formatPhoneReport,
+  type BudgetLimits,
+  type BudgetSpec,
+  type PhoneBudgetSummary,
+  type PhoneCliReport,
+  type PhoneReportInput,
+} from "./phone-weight.ts"
 import { interactionChecks, interactions } from "./phone-interactions.ts"
 import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle.ts"
 import { findWebKit } from "./phone-webkit.ts"
@@ -55,12 +66,6 @@ export type PhoneFault = {
   detail: string
 }
 
-export type BudgetSpec = {
-  rawBytes: number
-  gzipBytes: number
-  maxIncreasePct: number
-}
-
 export type PhoneRunOptions = {
   writeSheet?: boolean
   sheetPath?: string
@@ -79,12 +84,13 @@ export type PhoneRunResult = {
   chromiumRan: boolean
   webkitRan: boolean
   webkitNote: string
-  budget: { rawBytes: number; gzipBytes: number; baselineRaw: number; baselineGzip: number; maxIncreasePct: number }
+  budget: PhoneBudgetSummary
   pagesChecked: number
   elapsedMs: number
 }
 
-export { findChromium, findWebKit }
+export { budgetLimits, budgetSummary, checkBudget, findChromium, findWebKit, formatPhoneReport }
+export type { BudgetLimits, BudgetSpec, PhoneBudgetSummary, PhoneCliReport, PhoneReportInput }
 
 // --- Server lifecycle (ICHOR_PORT=0, empty ICHOR_ORIGIN, real production bundle + CSP) ---
 
@@ -1466,35 +1472,6 @@ export function loadBudget(): BudgetSpec {
   return JSON.parse(readFileSync(BUDGET_FILE, "utf8")) as BudgetSpec
 }
 
-export function checkBudget(
-  measured: { rawBytes: number; gzipBytes: number },
-  spec: BudgetSpec,
-): PhoneFault[] {
-  const faults: PhoneFault[] = []
-  const factor = 1 + spec.maxIncreasePct / 100
-  if (measured.gzipBytes > spec.gzipBytes * factor) {
-    const pct = ((measured.gzipBytes / spec.gzipBytes - 1) * 100).toFixed(1)
-    faults.push({
-      engine: "budget",
-      page: "/",
-      context: "first-page weight",
-      kind: "budget",
-      detail: `first-page gzip weight ${measured.gzipBytes} B is +${pct}% over baseline ${spec.gzipBytes} B (limit +${spec.maxIncreasePct}%)`,
-    })
-  }
-  if (measured.rawBytes > spec.rawBytes * factor) {
-    const pct = ((measured.rawBytes / spec.rawBytes - 1) * 100).toFixed(1)
-    faults.push({
-      engine: "budget",
-      page: "/",
-      context: "first-page weight",
-      kind: "budget",
-      detail: `first-page raw weight ${measured.rawBytes} B is +${pct}% over baseline ${spec.rawBytes} B (limit +${spec.maxIncreasePct}%)`,
-    })
-  }
-  return faults
-}
-
 // --- Audit runner for one page state ---
 
 export async function auditPage(
@@ -2013,13 +1990,7 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
       chromiumRan: true,
       webkitRan: false,
       webkitNote: "WebKit skipped: one page only; the whole check runs it.",
-      budget: {
-        rawBytes: measured.rawBytes,
-        gzipBytes: measured.gzipBytes,
-        baselineRaw: spec.rawBytes,
-        baselineGzip: spec.gzipBytes,
-        maxIncreasePct: spec.maxIncreasePct,
-      },
+      budget: budgetSummary(measured, spec),
       pagesChecked: checked,
       elapsedMs: Date.now() - started,
     }
@@ -2253,13 +2224,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
       chromiumRan: true,
       webkitRan: !!wk,
       webkitNote,
-      budget: {
-        rawBytes: measured.rawBytes,
-        gzipBytes: measured.gzipBytes,
-        baselineRaw: spec.rawBytes,
-        baselineGzip: spec.gzipBytes,
-        maxIncreasePct: spec.maxIncreasePct,
-      },
+      budget: budgetSummary(measured, spec),
       pagesChecked: chRes.checked + wkRes.checked,
       elapsedMs: Date.now() - started,
     }
@@ -2306,21 +2271,8 @@ if (import.meta.main) {
   }
 
   const res = await runPhoneCheck({ writeSheet, sheetPath: outPath, skipWebKit, page: onePage })
-  console.log(
-    `Phone check (${(res.elapsedMs / 1000).toFixed(1)}s): ${res.pagesChecked} page audits across Chromium${res.webkitRan ? " + WebKit" : ""}, ` +
-    `first-page weight ${(res.budget.gzipBytes / 1024).toFixed(1)} KB gz / ${(res.budget.rawBytes / 1024).toFixed(1)} KB raw ` +
-    `(baseline ${(res.budget.baselineGzip / 1024).toFixed(1)} KB gz, limit +${res.budget.maxIncreasePct}%).`,
-  )
-  console.log(`WebKit: ${res.webkitNote}`)
-  if (res.sheetPath && res.sheetBytes !== undefined) {
-    console.log(`Phone sheet: ${res.sheetPath} (${(res.sheetBytes / 1048576).toFixed(2)} MB)`)
-  }
-  if (res.faults.length > 0) {
-    console.error(`\nFound ${res.faults.length} phone fault(s):`)
-    for (const f of res.faults) {
-      console.error(`  [${f.engine}] ${f.page} (${f.context}) [${f.kind}]: ${f.detail}`)
-    }
-    process.exit(1)
-  }
-  console.log("All phone checks passed.")
+  const report = formatPhoneReport(res)
+  for (const line of report.stdout) console.log(line)
+  for (const line of report.stderr) console.error(line)
+  if (report.exitCode !== 0) process.exit(report.exitCode)
 }

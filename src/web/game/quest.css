@@ -1117,7 +1117,9 @@ button.gq-line:hover {
 .report-fold > summary::-webkit-details-marker { display: none; }
 .report-fold > summary > .icon { color: var(--dim); transform: rotate(-90deg); }
 .report-fold[open] > summary > .icon { transform: none; }
-.report-fold > summary code { margin-left: auto; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+.report-fold > summary code { margin-left: auto; font-size: 11.5px; color: var(--dim); white-space: normal; min-width: 0; }
+.report-body { min-width: 0; overflow-wrap: anywhere; }
+.report-body .gk-btn, .way-result .more-btn, .task-details > summary { min-height: 44px; }
 .report-suggests { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .report-suggests li { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--seam); justify-items: start; }
 .report-suggests li > span { color: var(--dim); }
