@@ -1,11 +1,19 @@
 /** Drive the real live stream. Check the painted bitmap independently of the stage's masks. */
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 if (!findChromium()) {
   console.log("Stage safety unproven. Chromium unavailable.")
   process.exit(process.argv.includes("--require-browser") ? 1 : 0)
+}
+
+// Without a lockfile Ichor skips dependency setup, but fakeLive bundles the real page.
+const root = `${import.meta.dir}/../..`
+if (process.env.ICHOR_PROOF && !existsSync(`${root}/node_modules`)) {
+  const setup = Bun.spawnSync([process.execPath, "install", "--no-save", "--ignore-scripts"], { cwd: root, stdout: "inherit", stderr: "inherit" })
+  if (!setup.success) throw new Error("Could not prepare the browser proof dependencies")
 }
 
 const status = "window.__ichorEffects.status()"
