@@ -1826,8 +1826,12 @@ function applyStep(
   const turn = cloneTurn(run, notes)
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
   const notePool = allTurnNotes.length ? allTurnNotes : notes
-  const byTag = new Map(notePool.map(m => [tag(m.id), m]))
-  const noteOf = (x: unknown) => typeof x === "string" ? byTag.get(x.replace(/[^0-9a-f]/gi, "").slice(-6)) : undefined
+  const noteOf = (x: unknown) => {
+    if (typeof x !== "string") return undefined
+    // Match the whole reference. A foreign ID can end in a valid turn tag.
+    const matches = notePool.filter(m => x === m.id || x === tag(m.id) || x === `[${tag(m.id)}]`)
+    return matches.length === 1 ? matches[0] : undefined
+  }
   const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
   const reQuestOf = (m: Note) => {
     if (m.re?.quest) {

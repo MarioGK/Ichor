@@ -56,7 +56,7 @@ try {
       if (state === "open" && wakeKind && wakeKind !== "quest") equal(current.when, undefined, label)
       return current
     }
-    return { id, other, todo, project, check }
+    return { id, wake, other, todo, project, check }
   }
 
   const reply = "The invoices are correct."
@@ -105,6 +105,25 @@ try {
     const foreign = god.wish(project, { id: id === "fedcba" ? "654321" : "fedcba", text: "Another wish", at: now })
     check({ notes: [{ id: foreign.id, as: "answer" }], reply, todo: action })
     equal(get("message", foreign.id)?.note, "open")
+  }
+  {
+    const { wake, project, check } = turn("foreign full ID shares the wake tag")
+    const id = (wake.id.startsWith("0") ? "1" : "0") + wake.id.slice(1)
+    god.wish(project, { id, text: "Another wish", at: now })
+    check({ notes: [{ id, as: "answer" }], reply, todo: action })
+    equal(get("message", id)?.note, "open")
+  }
+  {
+    const { id, other, check } = turn("combined tags identify neither note")
+    check({ notes: [{ id: `${id},${other.id.slice(-6)}`, became: "answer" }], reply, todo: action })
+  }
+  {
+    const { wake, check } = turn("exact full wake ID")
+    check({ notes: [{ id: wake.id, as: "answer" }], reply }, "answer", "done")
+  }
+  {
+    const { id, check } = turn("bracketed wake tag")
+    check({ notes: [{ id: `[${id}]`, became: "answer" }], reply }, "answer", "done")
   }
   for (const notes of [[{ as: "answer" }], [null], ["answer"], { as: "answer" }]) {
     const { check, project } = turn(`invalid notes ${JSON.stringify(notes)}`)
