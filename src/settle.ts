@@ -5,10 +5,10 @@
  */
 import {
   answerQuestion,
+  canAutoSettle,
   closeQuestions,
   ensureQuestionMessage,
-  inferRiskFromText,
-  isRisky,
+  isSafeGodReply,
   setMayHold,
   whoLabel,
   type KeptQuestion,
@@ -72,8 +72,8 @@ export function isOwnerQuest(q: Pick<Quest, "notes" | "by">): boolean {
 
 /**
  * True only when the God may hold and check this question first:
- * about is "other", not secret, kind is "asked", quest is active (not paused/stopped/delivered/archived),
- * and every originating note is the owner's own.
+ * active owner quest, open question, and fail-closed safety check (`canAutoSettle`) establishes
+ * that the question is a safe configuration/preference choice outside owner-only boundaries.
  */
 export function canSettle(
   q: Pick<Quest, "project" | "notes" | "by" | "state">,
@@ -82,10 +82,7 @@ export function canSettle(
   if (q.state === "delivered" || q.state === "stopped" || q.state === "paused") return false
   if (get("project", q.project)?.archived) return false
   if (question.state !== "open") return false
-  if (question.about !== "other") return false
-  if (question.secret) return false
-  if (question.kind !== "asked") return false
-  if (isRisky(question)) return false
+  if (!canAutoSettle(question)) return false
   return isOwnerQuest(q)
 }
 
@@ -146,8 +143,8 @@ export function validateSettled(
   raw: unknown,
   folder?: FolderSnapshot,
 ): SettledChoice | undefined {
-  if (isRisky({
-    about: question.about ?? "other",
+  if (!canAutoSettle({
+    about: question.about ?? "unknown",
     secret: question.secret,
     kind: question.kind ?? "asked",
     parts: question.parts,
@@ -166,14 +163,14 @@ export function validateSettled(
     if (rawQ !== wantTag && rawQ !== wantId) continue
 
     const rawText = typeof rec.text === "string" ? rec.text.trim().slice(0, 20_000) : ""
-    if (!rawText || looksSecret(rawText) || inferRiskFromText(rawText)) return undefined
+    if (!rawText) return undefined
 
     const rawFrom = typeof rec.from === "string" ? rec.from.trim().toLowerCase() : ""
     if (rawFrom !== "quest" && rawFrom !== "folder" && rawFrom !== "memory") return undefined
     const from = rawFrom as SettleSource
 
     const rawQuote = typeof rec.quote === "string" ? normSpace(rec.quote) : ""
-    if (inferRiskFromText(rawQuote)) return undefined
+    if (!isSafeGodReply(rawText, rawQuote)) return undefined
     if (!quoteInSource(from, rawQuote, { words: q.words, folder, memory: p.memory })) return undefined
 
     return { question: wantTag, text: rawText, from, quote: rawQuote }

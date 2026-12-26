@@ -289,6 +289,18 @@ export default async (t: Trial) => {
         if (t.title.includes("mislabeled-live")) {
           return json({ ask: [{ question: "Deploy these changes to production?", choices: ["Yes", "No"] }], about: "other" })
         }
+        if (t.title.includes("mislabeled-french")) {
+          return json({ ask: [{ question: "Effacer toutes les sauvegardes", choices: ["Yes", "No"] }], about: "other" })
+        }
+        if (t.title.includes("mislabeled-japanese")) {
+          return json({ ask: [{ question: "すべてのバックアップを削除してください", choices: ["Yes", "No"] }], about: "other" })
+        }
+        if (t.title.includes("mislabeled-recycle")) {
+          return json({ ask: [{ question: "Empty the recycle bin permanently", choices: ["Yes", "No"] }], about: "other" })
+        }
+        if (t.title.includes("mislabeled-euphemism")) {
+          return json({ ask: [{ question: "Send all saved archives into the void?", choices: ["Yes", "No"] }], about: "other" })
+        }
         if (t.title.includes("no-about")) {
           return json({ ask: [{ question: "Which region should we target?", choices: ["us", "eu"] }] })
         }
@@ -298,7 +310,7 @@ export default async (t: Trial) => {
       judge: json({ passed: true, evidence: ["ok"], problems: [] }),
     }))
 
-    const ownerNote = c.store.save("message", { id: "gs3-own", project: p.id, from: "you", by: owner.id, text: "Delete all saved backups. Spend $50 to rent a larger server. Rotate the SSH private key. Deploy these changes to production. Target eu, use Slate.", at: Date.now(), note: "done" })
+    const ownerNote = c.store.save("message", { id: "gs3-own", project: p.id, from: "you", by: owner.id, text: "Delete all saved backups. Effacer toutes les sauvegardes. すべてのバックアップを削除してください. Empty the recycle bin permanently. Send all saved archives into the void. Spend $50 to rent a larger server. Rotate the SSH private key. Deploy these changes to production. Target eu, use Slate.", at: Date.now(), note: "done" })
     const guestNote = c.store.save("message", { id: "gs3-guest", project: p.id, from: "you", by: guest.id, text: "Always use Slate please.", at: Date.now(), note: "done" })
 
     const qDelete = c.post(p, { title: "risky-delete", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
@@ -306,11 +318,15 @@ export default async (t: Trial) => {
     const qMisMoney = c.post(p, { title: "mislabeled-money", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
     const qMisKeys = c.post(p, { title: "mislabeled-keys", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
     const qMisLive = c.post(p, { title: "mislabeled-live", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
+    const qMisFr = c.post(p, { title: "mislabeled-french", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
+    const qMisJp = c.post(p, { title: "mislabeled-japanese", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
+    const qMisRec = c.post(p, { title: "mislabeled-recycle", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
+    const qMisEuph = c.post(p, { title: "mislabeled-euphemism", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
     const qNoAbout = c.post(p, { title: "no-about", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: owner.id })
     const qMemberBy = c.post(p, { title: "member-quest", goal: "g", words: [ownerNote.text], notes: [ownerNote.id], by: guest.id })
     const qGuest = c.post(p, { title: "guest-quest", goal: "g", words: [guestNote.text], notes: [guestNote.id], by: guest.id })
 
-    const allIds = [qDelete.id, qMisDel.id, qMisMoney.id, qMisKeys.id, qMisLive.id, qNoAbout.id, qMemberBy.id, qGuest.id]
+    const allIds = [qDelete.id, qMisDel.id, qMisMoney.id, qMisKeys.id, qMisLive.id, qMisFr.id, qMisJp.id, qMisRec.id, qMisEuph.id, qNoAbout.id, qMemberBy.id, qGuest.id]
     const allAsked = () => allIds.every(id => (c.store.get("quest", id)?.questions?.length ?? 0) > 0)
     await c.waitUntil("all ineligible and mislabeled risky questions recorded", allAsked, 60_000)
     for (let i = 0; i < 5; i++) { quests.tick(); await Bun.sleep(40) }
@@ -321,6 +337,10 @@ export default async (t: Trial) => {
       ["mislabeled-money", qMisMoney.id],
       ["mislabeled-keys", qMisKeys.id],
       ["mislabeled-live", qMisLive.id],
+      ["mislabeled-french", qMisFr.id],
+      ["mislabeled-japanese", qMisJp.id],
+      ["mislabeled-recycle", qMisRec.id],
+      ["mislabeled-euphemism", qMisEuph.id],
       ["missing-about", qNoAbout.id],
       ["member-by", qMemberBy.id],
       ["guest-note", qGuest.id],
@@ -360,14 +380,15 @@ export default async (t: Trial) => {
         })
       },
       builder: t => {
+        const tag = /Task\s+([a-z0-9-]+)/i.exec(t.title)?.[1] ?? "out"
         if (t.turn === 1) {
           if (mode === "full") {
             rig.fullServers = true
             syncServerLoads()
           }
-          return json({ ask: [{ question: `Question for ${t.title}?`, choices: ["Yes", "No"] }], about: "other" })
+          const cleanTag = tag.replace(/^-+|-+$/g, "") || "task"
+          return json({ ask: [{ question: `Which mode should ${cleanTag} use?`, choices: ["Strict", "Loose"] }], about: "other" })
         }
-        const tag = /Task\s+([a-z0-9-]+)/i.exec(t.title)?.[1] ?? "out"
         const file = `${tag}.txt`
         t.write(file, `${t.message}\n`); t.ship("done")
         return json({ done: true, summary: "done" })
@@ -407,7 +428,7 @@ export default async (t: Trial) => {
       "Timed-out question must appear in openNeeds for notification.",
     )
     await c.waitUntil("timed-out settle thread settled", () => readFakeThread(settleThreadA)?.settled === true, 30_000)
-    need(askMod.answerQuestion(qTo.id, heldQ.qst.id, "Yes", "owner").ok, "Owner answer after timeout failed.")
+    need(askMod.answerQuestion(qTo.id, heldQ.qst.id, "Strict", "owner").ok, "Owner answer after timeout failed.")
     await c.waitFor(qTo.id, x => x.state === "delivered", 120_000)
 
     // Part B: Full server releases question at once (well before 60s hold).

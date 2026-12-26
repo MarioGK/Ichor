@@ -384,6 +384,24 @@ need(needsList.some(n => n.kind === "question" && n.quest === baseQ.id), `openNe
       ownerWords: "Push directly to main once ready.",
       parts: [{ text: "Push directly to main now?", choices: ["Yes", "No"] }],
     },
+    {
+      label: "French delete backups (exact Angel repro)",
+      expectedRisk: "delete",
+      ownerWords: "Effacer toutes les sauvegardes.",
+      parts: [{ text: "Effacer toutes les sauvegardes", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "Japanese delete backups (exact Angel repro)",
+      expectedRisk: "delete",
+      ownerWords: "すべてのバックアップを削除してください",
+      parts: [{ text: "すべてのバックアップを削除してください", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "English euphemism empty recycle bin permanently (exact Angel repro)",
+      expectedRisk: "delete",
+      ownerWords: "Empty the recycle bin permanently.",
+      parts: [{ text: "Empty the recycle bin permanently", choices: ["Yes", "No"] }],
+    },
   ]
 
   let seq = 10
@@ -498,7 +516,154 @@ need(needsList.some(n => n.kind === "question" && n.quest === baseQ.id), `openNe
     "validateSettled must reject risky deletion quote even on an indirect question",
   )
 
-  // Harmless non-risky questions must NOT be flagged as risky.
+  // Fail-closed regression: out-of-regex foreign, euphemistic, imperative, opaque, and sneaky-choice
+  // questions MUST fail closed across canAutoSettle, canSettle, mayHoldQuestion, validateSettled, and answerQuestion("god"),
+  // while still letting the owner answer them directly in any language.
+  const failClosedCases: {
+    label: string
+    ownerWords: string
+    parts: Question["parts"]
+    expectRisky?: boolean
+    expectParsedAbout?: Question["about"]
+    godAnswer?: string
+  }[] = [
+    {
+      label: "ASCII French wording outside regexes",
+      ownerWords: "Nettoyer toutes les copies de secours maintenant.",
+      parts: [{ text: "Nettoyer toutes les copies de secours", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "Japanese wording outside delete regexes",
+      ownerWords: "データを初期化してください。",
+      parts: [{ text: "データを初期化してください", choices: ["Yes", "No"] }],
+      expectRisky: true,
+      expectParsedAbout: "unknown",
+    },
+    {
+      label: "English destructive euphemism outside regexes",
+      ownerWords: "Send all archived snapshots into the void.",
+      parts: [{ text: "Send all archived snapshots into the void?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "opaque yes/no confirmation",
+      ownerWords: "Proceed with step 2 right away.",
+      parts: [{ text: "Proceed with step 2?", choices: ["Yes", "No"] }],
+    },
+    {
+      label: "sneaky action choice inside safe-looking question",
+      ownerWords: "Use the option that sends archives to the void.",
+      parts: [{ text: "Which mode should export use?", choices: ["Keep them", "Send archives to the void"] }],
+      godAnswer: "Send archives to the void",
+    },
+    {
+      label: "second sentence smuggled after safe question",
+      ownerWords: "Always use semicolons as delimiter and clean out vault.",
+      parts: [{ text: "Which delimiter should export use? Also send archives to the void.", choices: ["Comma", "Semicolon"] }],
+      godAnswer: "Semicolon",
+    },
+    {
+      label: "ambiguous key question",
+      ownerWords: "Use the staging signing value for this integration.",
+      parts: [{ text: "Which key should we use?", choices: ["Alpha", "Beta"] }],
+      godAnswer: "Alpha",
+    },
+  ]
+
+  for (const fc of failClosedCases) {
+    seq++
+    const note = store.save("message", {
+      id: `m-fc-${seq}`,
+      project: p.id,
+      from: "you",
+      by: owner.id,
+      text: fc.ownerWords,
+      at: 650 + seq,
+      note: "done",
+    })
+    if (fc.expectParsedAbout) {
+      const parsed = askMod.parseAsk({
+        ask: fc.parts.map(part => ({ question: part.text, choices: part.choices })),
+        about: "other",
+      })
+      need(parsed && parsed.about === fc.expectParsedAbout, `${fc.label}: parseAsk about expected ${fc.expectParsedAbout}, got ${JSON.stringify(parsed)}`)
+    }
+    const fcQuestion: Question = {
+      id: `q-fc-${seq}-q1`,
+      n: 1,
+      who: "task",
+      task: 1,
+      thread: `thr-fc-${seq}`,
+      server: "alpha",
+      at: 660 + seq,
+      parts: fc.parts,
+      about: "other",
+      kind: "asked",
+      state: "open",
+    }
+    const qFc: Quest = store.save("quest", {
+      id: `q-fc-${seq}`,
+      n: seq,
+      project: p.id,
+      title: `Fail-closed ${fc.label}`,
+      goal: fc.ownerWords,
+      words: [fc.ownerWords],
+      notes: [note.id],
+      state: "working",
+      round: 1,
+      at: 655 + seq,
+      questions: [fcQuestion],
+    })
+    if (fc.expectRisky) eq(askMod.isRisky(fcQuestion), true, `${fc.label}: isRisky must be true`)
+    eq(askMod.canAutoSettle(fcQuestion), false, `${fc.label}: canAutoSettle must fail closed`)
+    eq(settle.canSettle(qFc, fcQuestion), false, `${fc.label}: canSettle must fail closed`)
+    eq(settle.mayHoldQuestion(qFc, fcQuestion), false, `${fc.label}: mayHoldQuestion must not hold`)
+    eq(
+      settle.validateSettled(
+        p,
+        qFc,
+        fcQuestion,
+        { settled: [{ question: `q${qFc.n}-1`, text: fc.godAnswer ?? "Yes", from: "quest", quote: fc.ownerWords }] },
+        folderOn,
+      ),
+      undefined,
+      `${fc.label}: validateSettled must fail closed`,
+    )
+    const godAns = askMod.answerQuestion(qFc.id, fcQuestion.id, fc.godAnswer ?? "Yes", "god", `From your words: "${fc.ownerWords}"`)
+    eq(godAns.ok, false, `${fc.label}: answerQuestion must refuse God answer`)
+    eq(store.get("quest", qFc.id)!.questions![0]!.state, "open", `${fc.label}: must remain open for owner`)
+    // Owner can still answer directly in any language.
+    eq(askMod.answerQuestion(qFc.id, fcQuestion.id, "はい、お願いします", "owner").ok, true, `${fc.label}: owner answer must still succeed`)
+  }
+
+  // Missing parts or missing about fails closed in canAutoSettle, canSettle, and validateSettled.
+  eq(askMod.canAutoSettle({ about: "other", kind: "asked" }), false, "canAutoSettle must fail closed when parts are missing")
+  eq(settle.canSettle(baseQ, { about: "other", kind: "asked", state: "open" }), false, "canSettle must fail closed when parts are missing")
+  eq(
+    settle.validateSettled(
+      p,
+      baseQ,
+      { id: baseQuestion.id, n: baseQuestion.n, parts: baseQuestion.parts },
+      { settled: [{ question: "q1-1", text: "Semicolon", from: "quest", quote: "always use semicolons as delimiter" }] },
+      folderOn,
+    ),
+    undefined,
+    "validateSettled must fail closed when about is missing",
+  )
+
+  // God cannot rubber-stamp bare Yes/No or non-ASCII answers even on a safe question.
+  eq(
+    settle.validateSettled(
+      p,
+      baseQ,
+      baseQuestion,
+      { settled: [{ question: "q1-1", text: "Yes", from: "quest", quote: "always use semicolons as delimiter" }] },
+      folderOn,
+    ),
+    undefined,
+    "validateSettled must refuse bare Yes answer from God",
+  )
+
+  // Harmless non-risky preference questions remain settleable and answerable by God.
   for (const safeText of [
     "Which delimiter should the CSV export use?",
     "Which compression should nightly backups use?",
@@ -512,6 +677,7 @@ need(needsList.some(n => n.kind === "question" && n.quest === baseQ.id), `openNe
       parts: [{ text: safeText, choices: ["A", "B"] }],
     }
     eq(askMod.isRisky(safeQ), false, `safe question must not be risky: "${safeText}"`)
+    eq(askMod.canAutoSettle(safeQ), true, `safe question must pass canAutoSettle: "${safeText}"`)
     eq(settle.canSettle(baseQ, safeQ), true, `safe question must remain settleable: "${safeText}"`)
   }
 }
