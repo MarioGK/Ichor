@@ -3,6 +3,7 @@
  * campaign order allocation/shifting, chat summary lines, and prompt context for parts.
  * No store, no git, no engine.
  */
+import { isLeftover } from "./leftovers.ts"
 import { hide } from "./secret.ts"
 import type { Quest, QuestState } from "./types.ts"
 
@@ -74,8 +75,9 @@ export function tooBig(tasks: readonly { files?: readonly string[] }[]): TooBig 
 }
 
 /** A quest may be cut only during first planning (no done tasks, not replanned) and never when already a part. */
-export function canCut(q: Pick<Quest, "part" | "replanned">, doneCount = 0): boolean {
-  return !q.part && !q.replanned && doneCount === 0
+export function canCut(q: Pick<Quest, "part" | "replanned"> & Partial<Pick<Quest, "title">>, doneCount = 0): boolean {
+  // Collected leftovers stay one quest: cut into rows they became 104 quests in one night.
+  return !isLeftover({ title: q.title ?? "", part: q.part }) && !q.part && !q.replanned && doneCount === 0
 }
 
 /** True when a Leader JSON answer is attempting a split instead of a normal plan. */

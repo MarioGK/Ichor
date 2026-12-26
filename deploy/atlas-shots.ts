@@ -422,11 +422,13 @@ const WORLD_AUDIT_EXPR = (opts: {
   wide: boolean
   expectedFields: string[]
   checkWorldFit: boolean
+  singleLine?: string
 }) => `(() => {
   const touch = ${JSON.stringify(opts.touch)};
   const wide = ${JSON.stringify(opts.wide)};
   const expectedFields = ${JSON.stringify(opts.expectedFields)};
   const checkWorldFit = ${JSON.stringify(opts.checkWorldFit)};
+  const singleLine = ${JSON.stringify(opts.singleLine ?? "")};
   const W = window.innerWidth;
   const H = window.innerHeight;
 
@@ -512,6 +514,17 @@ const WORLD_AUDIT_EXPR = (opts: {
       return true;
     });
     if (!matches || rest) nameErrors.push('missing full city name "' + f + '"');
+  }
+
+  if (singleLine) {
+    const city = cities.find(c => c.dataset.place === "city:" + singleLine.toLowerCase());
+    const lines = [...(city?.querySelectorAll(".atlas-city-line") ?? [])];
+    const range = document.createRange();
+    if (lines.length === 1) range.selectNodeContents(lines[0]);
+    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+    if (lines.length !== 1 || lines[0].textContent !== singleLine || isHidden(lines[0]) || rects.length !== 1) {
+      nameErrors.push(singleLine + " expected on one visible line, got " + JSON.stringify(lines.map(l => l.textContent)));
+    }
   }
 
   const boxes = [];
@@ -621,6 +634,23 @@ const WORLD_AUDIT_EXPR = (opts: {
   };
 })()`
 
+// CSS font-family and document.fonts.check can both succeed with a fallback.
+// Ask Chromium which face painted the heading's text node.
+async function renderedHeadingFonts(page: BrowserPage) {
+  await page.cdp("DOM.enable")
+  await page.cdp("CSS.enable")
+  const { root } = await page.cdp("DOM.getDocument")
+  const { nodeId } = await page.cdp("DOM.querySelector", {
+    nodeId: root.nodeId,
+    selector: '.atlas-city[data-place="city:conversations"] .atlas-city-line',
+  })
+  if (!nodeId) throw new Error("Missing Conversations heading")
+  const { fonts } = await page.cdp<{ fonts: { familyName: string; glyphCount: number }[] }>(
+    "CSS.getPlatformFontsForNode", { nodeId },
+  )
+  return fonts.filter(f => f.glyphCount > 0).map(f => f.familyName)
+}
+
 // --- Main runner ---
 
 type Outcome = [pass: boolean, detail: string]
@@ -681,6 +711,7 @@ async function run(): Promise<number> {
   const madeUp = datasets[0]!
   const app = await startIchor({ docs: toSeedDocs(datasets) })
   const savedPictures: string[] = []
+  const unavailableFonts: string[] = []
 
   const browser = await startBrowser({ chromeBin: chromeBin! }).catch(async err => {
     await app.close()
@@ -736,13 +767,14 @@ async function run(): Promise<number> {
 
           const auditDataset = async (ds: WorldDataset, tag: string) => {
             await openWorld(page, ds, tag)
-            const rep = await page.eval<WorldAudit>(WORLD_AUDIT_EXPR({
+            const audit = WORLD_AUDIT_EXPR({
               touch: vp.touch,
               wide: vp.wide,
               expectedFields: ds.expectedFields,
               checkWorldFit: true,
-            }))
-            pushIssues(`${tag}/world`, rep)
+              singleLine: ds.name === "20c-150q" ? "Conversations" : "",
+            })
+            pushIssues(`${tag}/world`, await page.eval<WorldAudit>(audit))
 
             if (ds.shotWorld) {
               const file = join(outDir, `world-${ds.name}-${vp.name}.png`)
@@ -750,6 +782,41 @@ async function run(): Promise<number> {
               savedPictures.push(file)
             }
 
+            if (ds.name === "20c-150q") {
+              let verified = 0
+              for (const family of ["DejaVu Sans", "Roboto"]) {
+                const label = `${tag}/${family}`
+                try {
+                  await page.eval(`(() => {
+                    const style = document.createElement("style");
+                    style.id = "atlas-audit-font";
+                    style.textContent = '.atlas-city-name, .atlas-citadel-name { font-family: "${family}" !important }';
+                    document.head.append(style);
+                    document.body.offsetHeight;
+                  })()`)
+                  await settle(page)
+                  const fonts = await renderedHeadingFonts(page)
+                  if (!fonts.length) throw new Error("No rendered heading glyphs")
+                  if (!fonts.includes(family)) {
+                    unavailableFonts.push(`${label} unavailable, rendered ${JSON.stringify(fonts)}`)
+                    continue
+                  }
+                  if (fonts.some(f => f !== family)) throw new Error(`Mixed heading fonts: ${JSON.stringify(fonts)}`)
+                  verified++
+                  console.log(`${label} verified by Chromium`)
+                  pushIssues(label, await page.eval<WorldAudit>(audit))
+                  const file = join(outDir, `world-${ds.name}-${vp.name}-${family.replaceAll(" ", "-")}.png`)
+                  await page.screenshot(file)
+                  savedPictures.push(file)
+                } catch (err) {
+                  failures.push(`${label}: ${diagnostic(err)}`)
+                } finally {
+                  await page.eval('document.getElementById("atlas-audit-font")?.remove()')
+                  await settle(page)
+                }
+              }
+              if (!verified) failures.push(`${tag} neither DejaVu Sans nor Roboto could be verified`)
+            }
             if (ds.name === "1c-150q") {
               await checkPartialCity(page, vp.touch)
               await checkCityReturn(page, ds, datasets.map(d => d.project), vp.width, vp.name, savedPictures)
@@ -788,12 +855,7 @@ async function run(): Promise<number> {
               await settle(page)
               await page.eval<boolean>(clickControlExpr("Whole world"))
               await settle(page)
-              const resetRep = await page.eval<WorldAudit>(WORLD_AUDIT_EXPR({
-                touch: vp.touch,
-                wide: vp.wide,
-                expectedFields: ds.expectedFields,
-                checkWorldFit: true,
-              }))
+              const resetRep = await page.eval<WorldAudit>(audit)
               pushIssues(`${tag}/reset`, resetRep)
             }
           }
@@ -1023,6 +1085,7 @@ async function run(): Promise<number> {
 
   console.log(`\nPictures (${savedPictures.length}) in ${outDir}:`)
   for (const f of savedPictures.sort()) console.log(`  ${f}`)
+  for (const detail of unavailableFonts) console.warn(`SKIP ${detail}`)
 
   const passed = results.filter(Boolean).length
   console.log(`\n${passed}/5 checks passed (Chrome: ${basename(chromeBin!)})`)

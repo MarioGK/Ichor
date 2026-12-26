@@ -1,0 +1,266 @@
+/** A quest or a task starts again and keeps what is finished. */
+import { closeQuestions } from "../ask.ts"
+import { nextHour } from "../clock.ts"
+import { clearLimits } from "../models.ts"
+import * as prompts from "../prompts.ts"
+import { inferStuckCause } from "../status.ts"
+import { get, save } from "../store.ts"
+import { OVERRIDE_LINE } from "../stuck.ts"
+import type { Project, QuestHelp, StuckCause } from "../types.ts"
+import { reviewDecision } from "../review-only.ts"
+import { ROUNDS, type Kept, type KeptTask, tasksOf, fresh, hasBegun, hasLiveAgent } from "./kept.ts"
+import { type Event, writeQuest } from "./record.ts"
+import { settle, halt, over } from "./threads.ts"
+import { taskWaits } from "./waits.ts"
+import { claim, addRepairTask, leftProblems } from "./orders.ts"
+import { keptParked } from "./lane.ts"
+import { goingState } from "./live.ts"
+import { deliver } from "./land.ts"
+import { fails } from "../quests.ts"
+
+export type ResetTaskOpts = {
+  /** Continue from the task's own pushed branch or parked work. */
+  parkWork?: boolean
+  /** Guidance appended under OVERRIDE_LINE when not already in the brief. */
+  repairText?: string
+  /** Optional replacement party model. */
+  model?: string
+}
+
+/** Shared reset for one task: tries 0, waiting, optionally keeping its pushed/parked work, override text and model. */
+export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): KeptTask {
+  const t = (get("task", task.id) as KeptTask | undefined) ?? task
+  if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
+  if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
+  taskWaits.delete(t.id)
+  const repairText = opts.repairText?.trim() || ""
+  const nextBrief = repairText && !t.brief.includes(repairText)
+    ? `${t.brief}\n\n${OVERRIDE_LINE}\n${repairText}`
+    : t.brief
+  const parked = keptParked(t, opts.parkWork)
+  const nextModel = opts.model || t.model
+  return save("task", {
+    ...t,
+    brief: nextBrief,
+    ...(nextModel && { model: nextModel }),
+    // A model that the owner chose was chosen by no rule.
+    ...(nextModel !== t.model && { rule: undefined, stands: undefined }),
+    state: "waiting",
+    tries: 0,
+    tried: undefined,
+    why: undefined,
+    stepFails: undefined,
+    commit: undefined,
+    base: undefined,
+    proofTarget: undefined,
+    proofs: undefined,
+    proved: undefined,
+    agentProve: undefined,
+    picAsked: undefined,
+    checked: undefined,
+    notes: undefined,
+    shots: undefined,
+    result: undefined,
+    checkTries: 0,
+    checkStarts: 0,
+    retryRun: undefined,
+    retryProof: undefined,
+    retryMerge: undefined,
+    mergeTries: 0,
+    parked,
+    run: t.run && (t.run.ended ? t.run : over(t.run)),
+    check: t.check && (t.check.ended ? t.check : over(t.check)),
+  } as KeptTask) as KeptTask
+}
+
+export type ReopenOpts = {
+  clearHelp?: boolean
+  keepReplanned?: boolean
+  parkStuck?: boolean
+  repairText?: string
+  cause?: StuckCause
+  model?: { tier: "party" | "judge"; model: string }
+  forSmaller?: string
+  wholeQuest?: boolean
+  help?: QuestHelp
+}
+
+/** Shared reopening logic used by both owner Try again and the God's stuck-quest repairs. */
+export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
+  const q = fresh(quest)
+  if (!q) return
+  clearLimits()
+  for (const t of tasksOf(q)) taskWaits.delete(t.id)
+  goingState.delete(q.id)
+  for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
+
+  const helpUpdate = {
+    ...(opts.clearHelp ? { help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}),
+    stepFails: undefined,
+    finishFails: undefined,
+  }
+  // Whoever starts it again gives it a new hour. With the old one it would end again at once.
+  const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, { clock: nextHour(q.clock), ...change }, ...events)
+
+  if (q.pushed && q.commit) {
+    if (p.live) set({ ...helpUpdate, state: "going", pushed: Date.now(), resuming: undefined, broke: undefined, backWanted: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }, { what: "pushing" })
+    else {
+      if (opts.clearHelp || opts.help) writeQuest(q, helpUpdate)
+      deliver(p, fresh(q) ?? q)
+    }
+    closeQuestions(q, "Trying the quest again.")
+    return
+  }
+
+  if (opts.forSmaller) {
+    for (const t of tasksOf(q)) if (t.state !== "done") {
+      if (t.run && !t.run.ended) void halt(t.run)
+      if (t.check && !t.check.ended) void halt(t.check)
+    }
+    const reset = set({
+      ...helpUpdate,
+      state: "planning",
+      advice: opts.wholeQuest ? prompts.SMALLER + opts.forSmaller : opts.forSmaller,
+      ...(opts.wholeQuest && {
+        round: 1, testRounds: 0, merges: 0, found: [], asked: undefined, passed: undefined,
+        trying: undefined, tested: undefined, clash: undefined, alone: undefined, slow: undefined,
+      }),
+      leader: undefined,
+      absentAsked: undefined,
+      retryShorter: undefined,
+      cutAsked: undefined,
+      judge: undefined,
+      short: undefined,
+      provedCommit: undefined,
+      resuming: undefined,
+      tries: 0,
+      ended: undefined,
+      why: undefined,
+      closed: false,
+      cleaned: false,
+      cleanup: undefined,
+    }, { what: "resumed" }, { what: "step", step: "branch" })
+    closeQuestions(reset, "Trying the quest again.")
+    return
+  }
+
+  const tasks = tasksOf(q) as KeptTask[]
+  const cause = opts.cause ?? inferStuckCause(q)
+  const repairText = opts.repairText?.trim() || ""
+  const withOverride = (brief: string) =>
+    repairText && !brief.includes(repairText) ? `${brief}\n\n${OVERRIDE_LINE}\n${repairText}` : brief
+
+  const planUpdate = opts.model?.tier === "judge"
+    ? {
+        ...(q.plan ? { plan: { ...q.plan, judge: opts.model.model } } : {}),
+        instead: { ...q.instead, judge: opts.model.model },
+      }
+    : {}
+
+  const review = reviewDecision(q, tasks)
+  const leftTexts = review ? [] : leftProblems(q)
+  const openTasks = tasks.filter(t => t.state !== "done")
+  const repairFiles = q.left?.files?.length ? [...new Set([...(q.files ?? []), ...q.left.files])] : undefined
+
+  if (!review && opts.parkStuck && (cause === "rounds" || leftTexts.length > 0)) {
+    const problems = leftTexts.length ? leftTexts : (repairText ? [repairText] : [])
+    if (problems.length) {
+      const rt = addRepairTask(q, problems, { files: q.left?.files })
+      const nextBrief = leftTexts.length ? withOverride(rt.brief) : rt.brief
+      const nextModel = opts.model?.tier === "party" ? opts.model.model : rt.model
+      if (nextBrief !== rt.brief || nextModel !== rt.model) {
+        save("task", { ...rt, brief: nextBrief, ...(nextModel && { model: nextModel }), ...(nextModel !== rt.model && { rule: undefined, stands: undefined }) } as KeptTask)
+      }
+    }
+    const afterTasks = tasksOf(q)
+    const resuming = afterTasks.length > 0 && !hasLiveAgent({ ...q, leader: undefined, judge: undefined }, afterTasks)
+    const reset = set({
+      ...helpUpdate,
+      ...planUpdate,
+      ...(repairFiles && { files: repairFiles }),
+      state: "posted",
+      leader: q.leader,
+      retryShorter: undefined,
+      judge: undefined,
+      short: undefined,
+      provedCommit: undefined,
+      round: Math.max(q.round, ROUNDS) + 1,
+      merges: 0,
+      left: undefined,
+      tries: 0,
+      starts: (q.starts ?? 0) + 1,
+      pushed: undefined,
+      resuming: resuming || undefined,
+      behind: undefined,
+      behindStuck: undefined,
+      behindStopped: undefined,
+      ended: undefined,
+      why: undefined,
+      closed: false,
+      cleaned: false,
+      cleanup: undefined,
+    }, { what: "resumed" })
+    closeQuestions(reset, "Trying the quest again.")
+    claim(p, fresh(reset) ?? reset)
+    return
+  }
+
+  for (const t of openTasks) {
+    const isStuck = !!opts.parkStuck && t.state === "stuck"
+    resetTaskForRetry(t, {
+      parkWork: isStuck,
+      repairText: isStuck ? repairText : undefined,
+      model: opts.model?.tier === "party" ? opts.model.model : undefined,
+    })
+  }
+
+  let createdTask = false
+  if (!opts.parkStuck && leftTexts.length) {
+    addRepairTask(q, leftTexts, { files: q.left?.files })
+    createdTask = true
+  } else if (!review && opts.parkStuck && !openTasks.length && repairText) {
+    const rt = addRepairTask(q, [repairText], { title: "Repair from the God" })
+    if (opts.model?.tier === "party") save("task", { ...rt, model: opts.model.model, rule: undefined, stands: undefined } as KeptTask)
+    createdTask = true
+  }
+
+  const afterTasks = tasksOf(q)
+  const clearBegan = !opts.keepReplanned && !afterTasks.some(t => t.state === "done") && !hasBegun(q, afterTasks)
+  const nextRound = opts.keepReplanned ? q.round : 1
+  const nextReplanned = opts.keepReplanned ? q.replanned : undefined
+  const nextBegun = (!clearBegan && q.began !== undefined) || hasBegun({ ...q, round: nextRound, replanned: nextReplanned }, afterTasks)
+  const resuming = afterTasks.length > 0 && nextBegun && !hasLiveAgent({ ...q, leader: undefined, judge: undefined }, afterTasks)
+  const reset = set({
+    ...helpUpdate,
+    ...planUpdate,
+    ...(repairFiles && { files: repairFiles }),
+    state: "posted",
+    leader: afterTasks.length || leftTexts.length || createdTask ? q.leader : undefined,
+    absentAsked: undefined,
+    retryShorter: undefined,
+    cutAsked: undefined,
+    judge: undefined,
+    short: undefined,
+    provedCommit: undefined,
+    round: nextRound,
+    merges: 0,
+    ...(opts.keepReplanned ? {} : { found: [], replanned: undefined, lostTasks: undefined }),
+    left: undefined,
+    tries: 0,
+    starts: (q.starts ?? 0) + 1,
+    pushed: undefined,
+    resetBranch: undefined,
+    ...(clearBegan && { began: undefined }),
+    resuming: resuming || undefined,
+    behind: undefined,
+    behindStuck: undefined,
+    behindStopped: undefined,
+    ended: undefined,
+    why: undefined,
+    closed: false,
+    cleaned: false,
+    cleanup: undefined,
+  }, { what: "resumed" })
+  closeQuestions(reset, "Trying the quest again.")
+  claim(p, fresh(reset) ?? reset)
+}

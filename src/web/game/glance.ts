@@ -1839,7 +1839,9 @@ function allYou(
     return {
       text: noticeOf(q).line,
       moves: [
-        { id: "push", say: "Go live", tip: "Put the finished work live.", main: true },
+        opts.live
+          ? { id: "push", say: "Go live", tip: "Put the finished work live.", main: true }
+          : { id: "push", say: "Add it to the project", tip: "Add the finished work to the project.", main: true },
         { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
       ],
     }

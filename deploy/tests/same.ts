@@ -18,9 +18,9 @@ symlinkSync(join(repo, "node_modules"), join(tree, "node_modules"))
 renameSync(join(tree, "src/t3.ts"), join(tree, "src/t3-real.ts"))
 writeFileSync(join(tree, "src/t3.ts"), FAKE)
 // The make-believe model answers at once, so nobody waits between two looks.
-const engine = readFileSync(join(tree, "src/quests.ts"), "utf8")
+const engine = readFileSync(join(tree, "src/engine/threads.ts"), "utf8")
 need(engine.includes("const LOOK_MS = 2_500"), "LOOK_MS has another name now.")
-writeFileSync(join(tree, "src/quests.ts"), engine.replace("const LOOK_MS = 2_500", "const LOOK_MS = 5"))
+writeFileSync(join(tree, "src/engine/threads.ts"), engine.replace("const LOOK_MS = 2_500", "const LOOK_MS = 5"))
 
 let code = 0
 try {
