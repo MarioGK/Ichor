@@ -542,7 +542,7 @@ try {
     { timeout: 10_000, label: "slow-pack held before workspace switch" },
   )
   await page.goto(`${ichor.url}/#w/p2/chat`)
-  await page.waitFor(`location.hash === '#w/p2/chat' && document.querySelectorAll('.tray li.chip').length === 0`, {
+  await page.waitFor(`location.pathname === '/citadel/chat' && document.querySelectorAll('.tray li.chip').length === 0`, {
     timeout: 8_000,
     label: "switched to p2 with empty tray",
   })
@@ -554,7 +554,7 @@ try {
   check(await page.eval<number>(`document.querySelectorAll('.tray li.chip').length`) === 0, "p2 tray should remain empty when p1 zip finishes")
   await page.goto(`${ichor.url}/#w/p1/chat`)
   await page.waitFor(
-    `location.hash === '#w/p1/chat' && [...document.querySelectorAll('.tray li.chip[data-state="ready"] b')].some(b => b.textContent === 'slow-pack.zip')`,
+    `location.pathname === '/forge/chat' && [...document.querySelectorAll('.tray li.chip[data-state="ready"] b')].some(b => b.textContent === 'slow-pack.zip')`,
     { timeout: 8_000, label: "slow-pack.zip visible in p1 box upon return" },
   )
   check(true, "Switching workspaces kept the zip in the box where it was dropped")

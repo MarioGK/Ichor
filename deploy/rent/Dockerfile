@@ -6,7 +6,7 @@
 # The builder of Agent 37 knows no SHELL line, so every step is plain sh.
 FROM node:24.21.0-trixie AS tools
 ARG T3=0.1.18-nightly.20261225.6761 CLAUDE=2.1.357 CODEX=0.180.0 OPENCODE=2.6.7 \
-  BUN=1.5.0 BUNS=1.4.5 NODES=22.22.0 DOTNET=11.0.100 GO=1.27.3 RUST=1.99.1 PYTHON=3.15.2 UV=0.13.7 PNPM=12.30.1 \
+  BUN=1.5.0 BUNS=1.4.5 NODES=22.22.0 DOTNET=11.0.100 ASPIRE=17.0.0 GO=1.27.3 RUST=1.99.1 PYTHON=3.15.2 UV=0.13.7 PNPM=12.30.1 \
   GH=2.108.0 MISE=2026.12.11 MERGIRAF=0.20.0 PLAYWRIGHT=1.63.0 MAILPIT=1.31.5 NATS=2.15.2 TAILSCALE=1.106.6 TOFU=1.13.9 SHELLCHECK=0.11.0 SHFMT=3.14.1 GITLEAKS=8.30.1
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
@@ -38,8 +38,19 @@ RUN export get="curl -fsSL --retry 5 --retry-all-errors"; \
   export RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo && $get https://sh.rustup.rs | sh -s -- -y -q --no-modify-path --profile minimal -c clippy -c rustfmt --default-toolchain $RUST && \
   UV_PYTHON_INSTALL_DIR=/opt/python uv python install -q $PYTHON && ln -s /opt/python/cpython-$PYTHON-*/bin/python3 /usr/local/bin/python3
 
+# The .NET projects start their parts with it, and do not build without it.
+RUN export HOME=/tmp/aspire-home; mkdir -p $HOME && curl -fsSL --retry 5 https://aspire.dev/install.sh -o $HOME/install.sh && \
+  { bash $HOME/install.sh --version $ASPIRE --install-path /opt/aspire/bin --skip-path && /opt/aspire/bin/aspire setup; } >$HOME/log 2>&1 || { tail -20 $HOME/log; exit 1; }; \
+  ls /opt/aspire/bundle >/dev/null && rm -rf $HOME /opt/aspire/cache /opt/aspire/logs && chown -R node:node /opt/aspire
+
 # Those who write.
 RUN npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code t3@$T3 @anthropic-ai/claude-code@$CLAUDE @openai/codex@$CODEX pnpm@$PNPM >/dev/null && npm cache clean --force >/dev/null 2>&1
+
+# At its first start T3 Code copies half a gigabyte of its own program into the home folder, which took ten seconds on each new machine. The copy
+# lies ready here, and nothing else of that start is kept: what it made up for itself, such as its keys, each machine makes anew.
+RUN export HOME=/tmp/t3-home; mkdir -p $HOME && cd $HOME; t3 serve --host 127.0.0.1 --port 3773 --no-browser >$HOME/log 2>&1 & p=$!; export HOME=/tmp/t3-home; \
+  for i in $(seq 120); do [ "$(curl -s -m 1 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)" = 200 ] && break; sleep 1; done; ls $HOME/.t3/runtime/versions || { tail -20 $HOME/log; exit 1; }; \
+  kill $p; sleep 3; mv $HOME/.t3/runtime /opt/t3-runtime && cd / && rm -rf $HOME && chown -R node:node /opt/t3-runtime
 
 # The same browser and the same font as on our servers: pages are measured to the pixel.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
@@ -51,7 +62,7 @@ RUN npx -y playwright@$PLAYWRIGHT install --with-deps chromium >/dev/null && rm 
 ENV BUN_INSTALL_CACHE_DIR=/opt/cache/bun npm_config_cache=/opt/cache/npm NUGET_PACKAGES=/opt/cache/nuget GOMODCACHE=/opt/cache/go GOFLAGS=-modcacherw \
   RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo UV_PYTHON_INSTALL_DIR=/opt/python MISE_DATA_DIR=/opt/mise MISE_TRUSTED_CONFIG_PATHS=/ MISE_YES=1 \
   DOTNET_ROOT=/opt/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DISABLE_AUTOUPDATER=1 \
-  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/cargo/bin:/opt/mise/shims
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/aspire/bin:/opt/cargo/bin:/opt/mise/shims
 # Mise finds the versions that the projects name without fetching them.
 RUN mkdir -p /opt/cache /opt/mise/installs/bun /opt/mise/installs/node /opt/mise/installs/go && for v in $BUN $BUNS; do ln -s /opt/bun/$v /opt/mise/installs/bun/$v; done && ln -s /opt/go /opt/mise/installs/go/$GO && \
   for v in $NODES; do mkdir -p /opt/node/$v && curl -fsSL --retry 5 https://nodejs.org/dist/v$v/node-v$v-linux-x64.tar.xz | tar xJ --strip-components=1 -C /opt/node/$v && ln -s /opt/node/$v /opt/mise/installs/node/$v; done && \

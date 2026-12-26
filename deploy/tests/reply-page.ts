@@ -111,7 +111,7 @@ if (!chromeBin) {
 }
 
 const PNG_1X1 = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8XQAAAAASUVORK5CYII=",
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP8/x8AAwMCAHwG0LwAAAAASUVORK5CYII=",
   "base64",
 )
 const now = Date.now()
@@ -347,7 +347,7 @@ const docs: SeedDoc[] = [
   { kind: "project", doc: { ...sampleProject, id: "cinder", name: "Cinder Notes", url: "https://example.invalid/cinder.git", archived: undefined } },
   { kind: "project", doc: { ...sampleProject, id: "vault", name: "Old Vault", url: "https://example.invalid/vault.git", archived: ago(200) } },
   { kind: "project", doc: { ...sampleProject, id: "hall", name: "Design Hall", url: "https://example.invalid/hall.git", archived: undefined, members: ["guest-1"] } },
-  { kind: "media", doc: { id: "med-banner", name: "banner.png", type: "image/png", size: PNG_1X1.length, by: "owner", at: ago(20), project: "lantern" } },
+  { kind: "media", doc: { id: "medbanner", name: "banner.png", type: "image/png", size: PNG_1X1.length, by: "owner", at: ago(20), project: "lantern" } },
   {
     kind: "quest",
     doc: {
@@ -376,7 +376,7 @@ const docs: SeedDoc[] = [
   },
   { kind: "message", doc: { id: "m-owner-md", project: "lantern", from: "you", by: "owner", text: RAW_MD, at: ago(25) } },
   { kind: "message", doc: { id: "m-god-1", project: "lantern", from: "god", text: "Ready to adjust the mobile spacing whenever you say go.", at: ago(24) } },
-  { kind: "message", doc: { id: "m-pic", project: "lantern", from: "you", by: "owner", text: "", media: ["med-banner"], at: ago(20) } },
+  { kind: "message", doc: { id: "m-pic", project: "lantern", from: "you", by: "owner", text: "", media: ["medbanner"], at: ago(20) } },
   { kind: "message", doc: { id: "asking-q-ask-0-0-aaa", project: "lantern", from: "god", quest: "q-ask", text: "Plan for quest 4 is ready.", at: ago(18) } },
   { kind: "message", doc: { id: "done-q-orphan-0-0-aaa", project: "lantern", from: "god", quest: "q-orphan-gone", text: "Earlier quest update kept on the timeline.", at: ago(17) } },
   {
@@ -402,7 +402,7 @@ const docs: SeedDoc[] = [
 const ichor = await startIchor({
   docs,
   sessions: [{ token: GUEST_TOKEN, user: "guest-1", email: "maya@example.com" }],
-  media: [{ id: "med-banner", bytes: PNG_1X1 }],
+  media: [{ id: "medbanner", bytes: PNG_1X1 }],
 })
 const browser = await startBrowser({ chromeBin })
 
@@ -1027,7 +1027,7 @@ try {
     await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "Enter jumped and flashed loaded message")
     const loadedJump = await ownerPage.eval<{ visible: boolean; flash: boolean; distFromBottom: number }>(inViewScript("m-deep-loaded"))
     need(loadedJump?.visible && loadedJump.flash, `loaded message must be visible with data-flash: ${JSON.stringify(loadedJump)}`)
-    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat", "reply jump must not change address")
+    eq(await ownerPage.eval<string>(`location.pathname`), "/deep-archive/chat", "reply jump must not change address")
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button visible after jump")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "To the end button scrolled back to end")
@@ -1057,7 +1057,7 @@ try {
     await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-005"][data-flash]')`, "old >300 message fetched and flashed")
     const oldMsgJump = await ownerPage.eval<{ visible: boolean; flash: boolean; scrollTop: number }>(inViewScript("m-deep-005"))
     need(oldMsgJump?.visible && oldMsgJump.flash, `old >300 message not visible/flashed: ${JSON.stringify(oldMsgJump)}`)
-    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat", "old message jump must not change address")
+    eq(await ownerPage.eval<string>(`location.pathname`), "/deep-archive/chat", "old message jump must not change address")
     await ownerPage.waitFor(`document.querySelector(".fresh")`, "To the end button after old message jump")
     await ownerPage.eval(`document.querySelector(".fresh").click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "returned to end from old message")
@@ -1111,18 +1111,18 @@ try {
     await ownerPage.type("zephyr-9174")
     await ownerPage.waitFor(`document.querySelector(".sr-hit")`, "search hit for ancient message")
     await ownerPage.key("Enter")
-    await ownerPage.waitFor(`location.hash === "#w/deep/chat/m-deep-005" && document.querySelector('.gchat-item[data-item="m-deep-005"][data-flash]')`, "search jump by address brought m-deep-005 into view")
+    await ownerPage.waitFor(`location.pathname === "/deep-archive/chat/m-deep-005" && document.querySelector('.gchat-item[data-item="m-deep-005"][data-flash]')`, "search jump by address brought m-deep-005 into view")
     // Now jump by reply line while on #w/deep/chat/m-deep-005 -> reply jump wins and address stays #w/deep/chat/m-deep-005!
     await ownerPage.eval(`document.querySelector(".fresh")?.click()`)
     await ownerPage.waitFor(`!document.querySelector(".fresh")`, "at end before reply-over-search jump")
     await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').click()`)
     await ownerPage.waitFor(`document.querySelector('.gchat-item[data-item="m-deep-loaded"][data-flash]')`, "reply jump after search jump won")
-    eq(await ownerPage.eval<string>(`location.hash`), "#w/deep/chat/m-deep-005", "reply jump left search hash untouched")
+    eq(await ownerPage.eval<string>(`location.pathname`), "/deep-archive/chat/m-deep-005", "reply jump left search hash untouched")
     // Back goes straight back to #w/deep/chat, then #w/cinder/chat (no extra history entries from reply jumps!)
     await ownerPage.eval(`history.back()`)
-    await ownerPage.waitFor(`location.hash === "#w/deep/chat"`, "Back returned from search jump to #w/deep/chat")
+    await ownerPage.waitFor(`location.pathname === "/deep-archive/chat"`, "Back returned from search jump to #w/deep/chat")
     await ownerPage.eval(`history.back()`)
-    await ownerPage.waitFor(`location.hash === "#w/cinder/chat"`, "Second Back returned to #w/cinder/chat")
+    await ownerPage.waitFor(`location.pathname === "/cinder-notes/chat"`, "Second Back returned to #w/cinder/chat")
 
     // 10. Phone 390px: tap target >= 44px, 0 overflow, hold on reply line shows Reply/Copy (no jump!), tap jumps!
     await ownerPage.setViewport({ width: 390, height: 800, mobile: true, theme: "dark" })

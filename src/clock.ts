@@ -58,6 +58,9 @@ export function ownerTime(c: Clock, open: boolean, now = Date.now()): Clock | un
   return undefined
 }
 
+/** How long an agent may write. Who joins several finished quests gets more for each: three took 29 minutes on 26 December 2026. */
+export const writeTime = (joins = 0) => HOUR.write + Math.min(joins, 4) * HOUR.write / 3
+
 /** Plain reason recorded when the hour clock replaces a slow Leader, builder or Angel. */
 export function replacedWhy(who: "leader" | "task" | "judge"): string {
   if (who === "leader") return `The Leader took longer than ${Math.round(HOUR.plan / MIN)} minutes, so another one plans.`
@@ -136,4 +139,10 @@ export function clockSay(q: Timed, now = Date.now()): string {
   if (q.state === "delivered") return `Live after ${min} ${min === 1 ? "minute" : "minutes"}`
   if (min > all) return `${min} minutes, over its hour`
   return `${min} of ${all} minutes`
+}
+
+/** When a quest was over: for one that was taken back the moment it was taken back, for every other one `ended`. For a length use `ended`. */
+export function overAt(q: Pick<Quest, "state" | "ended" | "events" | "undo">): number | undefined {
+  if (q.state !== "stopped" || !q.undo) return q.ended
+  return q.events?.findLast(e => e.what === "stopped")?.at ?? q.undo.at
 }

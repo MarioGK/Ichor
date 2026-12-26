@@ -20,6 +20,7 @@ export const ORDERS = {
   // The daily work.
   quest: member("quest", "id", "what", "text"),
   project: member("project", "id", ...SETTINGS),
+  places: member("project", "project", "places"),
   logo: member("project", "project", "pick", "file"),
   server: member("server", "id", "on"),
   leader: member("leader", "id", "name", "field", "avatar"),
@@ -30,10 +31,14 @@ export const ORDERS = {
   // Models: quest overrides and favourite stars stay owner-only.
   words: owner, "word.add": owner, word: owner, "word.gone": owner,
   "quest.model": owner, "model.star": owner,
+  // The rules about models: the God reads them as the owner's own words.
+  teach: owner, "teach.allow": owner, "teach.try": owner,
   // Memory and schedules: adding to memory (the God trusts it like the owner's words), taking it away, schedules, routines, starting afresh, and what the nightly care suggests or did.
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, schedule: owner, "schedule.run": owner, "routine.undo": owner, suggestion: owner, habit: owner, "habit.gone": owner,
   // The God's own folder holds things of all Gods.
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
+  // The God's own to-do list stays the owner's.
+  todo: owner,
   // Skills: the library and server sync stay owner-only.
   "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
   // People and access.

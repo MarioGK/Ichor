@@ -15,7 +15,7 @@ export const DAY_MS = 86_400_000
 export const KEEP_LIMIT = 500
 export const OWNER_LIST_CONCURRENCY = 4
 
-const ENDED_STATUSES = new Set(["completed", "idle", "failed", "stopped"])
+const ENDED_STATUSES = new Set(["completed", "idle", "failed", "stopped", "interrupted", "cancelled"])
 const ICHOR_TITLE = /^(?:\[Q\d+\]|\[GOD\]|\[CARE\])/
 const QUEST_TITLE = /^\[Q(\d+)\]/
 const QUEST_BRANCH = /^ichor\/q(\d+)-/
@@ -467,6 +467,9 @@ export function pruneQuestCleanupLeft(
   })
 }
 
+const PROJECTS_MISSING = "The list of projects was not found."
+const PROJECTS_UNREADABLE = "Could not read the list of projects."
+
 /** Parses `@projects <json>` or `@err <reason>` output from the read-only SQLite project lister. */
 export function parseSqliteProjects(out: string): { ok: true; projects: { id: string; dir: string }[] } | { ok: false; why: string } {
   const lines = out.split(/\r?\n/)
@@ -475,7 +478,7 @@ export function parseSqliteProjects(out: string): { ok: true; projects: { id: st
     if (line.startsWith("@projects ")) {
       try {
         const parsed = JSON.parse(line.slice("@projects ".length))
-        if (!Array.isArray(parsed)) return { ok: false, why: "Unexpected project list from T3 Code database." }
+        if (!Array.isArray(parsed)) return { ok: false, why: PROJECTS_UNREADABLE }
         const seen = new Set<string>()
         const projects: { id: string; dir: string }[] = []
         for (const item of parsed) {
@@ -488,17 +491,19 @@ export function parseSqliteProjects(out: string): { ok: true; projects: { id: st
         }
         return { ok: true, projects }
       } catch {
-        return { ok: false, why: "Could not read project list from T3 Code database." }
+        return { ok: false, why: PROJECTS_UNREADABLE }
       }
     }
   }
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!
     if (line.startsWith("@err ")) {
-      return { ok: false, why: sanitize(line.slice("@err ".length) || "Could not read T3 Code database.") }
+      const reason = line.slice("@err ".length).trim()
+      const missing = reason === PROJECTS_MISSING || reason === "T3 Code database was not found."
+      return { ok: false, why: missing ? PROJECTS_MISSING : PROJECTS_UNREADABLE }
     }
   }
-  return { ok: false, why: "Could not read T3 Code database." }
+  return { ok: false, why: PROJECTS_UNREADABLE }
 }
 
 /** Runs `fn` over `items` with at most `concurrency` in flight at once, preserving result order. */
@@ -522,14 +527,13 @@ const PROJECTS_SQL_JSON = "SELECT project_id AS id, COALESCE(workspace_root, '')
 /** Strictly read-only project list from T3 Code's SQLite database (mode=ro, busy timeout 5 s: python3 -I, sqlite3, node). */
 const LIST_PROJECTS_SCRIPT = `db="\${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite"
 if [ ! -e "$db" ]; then
-  echo "@err T3 Code database was not found."
+  echo "@err ${PROJECTS_MISSING}"
   exit 0
 fi
 if [ ! -r "$db" ]; then
-  echo "@err T3 Code database cannot be read."
+  echo "@err ${PROJECTS_UNREADABLE}"
   exit 0
 fi
-last_err=""
 if command -v python3 >/dev/null 2>&1; then
   if out=$(python3 -I -c 'import json, os, sqlite3, sys
 from urllib.parse import quote
@@ -545,14 +549,12 @@ finally:
     printf '%s\\n' "$out"
     exit 0
   fi
-  last_err="$out"
 fi
 if command -v sqlite3 >/dev/null 2>&1; then
   if out=$(sqlite3 -readonly -cmd ".timeout 5000" -cmd "PRAGMA query_only = ON;" -json "$db" "$SQL_JSON" 2>&1); then
     printf '@projects %s\\n' "\${out:-[]}"
     exit 0
   fi
-  last_err="$out"
 fi
 if command -v node >/dev/null 2>&1; then
   if out=$(node -e 'const { DatabaseSync } = require("node:sqlite");
@@ -567,20 +569,14 @@ try {
     printf '%s\\n' "$out"
     exit 0
   fi
-  last_err="$out"
 fi
-if [ -n "$last_err" ]; then
-  why=$(printf '%s' "$last_err" | tail -n 1 | tr '\\r\\n\\t' '   ' | cut -c1-200)
-  printf '@err %s\\n' "$why"
-else
-  echo "@err Neither python3, sqlite3 nor node could read the T3 Code database."
-fi`
+echo "@err ${PROJECTS_UNREADABLE}"`
 
 async function readT3Projects(s: Server): Promise<{ ok: true; projects: { id: string; dir: string }[]; answered: boolean } | { ok: false; why: string; answered: boolean }> {
   const r = await run(s, LIST_PROJECTS_SCRIPT, { SQL: PROJECTS_SQL, SQL_JSON: PROJECTS_SQL_JSON }, "", 30_000)
     .catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   if (!r.ok && !r.out.includes("@projects ") && !r.out.includes("@err ")) {
-    return { ok: false, why: sanitize(r.err || "server did not answer"), answered: false }
+    return { ok: false, why: PROJECTS_UNREADABLE, answered: false }
   }
   const parsed = parseSqliteProjects(r.out)
   if (parsed.ok) return { ok: true, projects: parsed.projects, answered: true }
@@ -633,7 +629,7 @@ function liveSnapshot(): StoreThreads {
  * Clears ended Ichor threads across all own servers and active workspaces, cleans safe worktrees of ended quests
  * and old care/God threads, and counts (and optionally settles) quiet owner threads without touching their worktrees.
  */
-export async function clearThreads(_r: Routine, opts?: { now?: number }): Promise<Partial<Routine>> {
+export async function clearThreads(r: Routine, opts?: { now?: number }): Promise<Partial<Routine>> {
   const now = opts?.now ?? Date.now()
   const ownServers = all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))
   const activeProjects = all("project").filter(p => !p.archived).sort((a, b) => a.id.localeCompare(b.id))
@@ -645,6 +641,13 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
   }
 
   const settled: NonNullable<Routine["threads"]> = []
+  const remember = (item: (typeof settled)[number]) => {
+    settled.push(item)
+    const latest = get("routine", r.id)
+    if (latest?.kind === "threads" && latest.state === "running") {
+      save("routine", { ...latest, threads: [...settled] })
+    }
+  }
   const changes: string[] = []
   const quietNotes: string[] = []
   const ownResults: Record<string, ScheduleOwn> = { ...(get("schedule", "threads")?.own ?? {}) }
@@ -773,7 +776,7 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
         const res = await t3.settle({ server: s.id, thread: t.threadId })
         if (res.ok) {
           settledOnServer.add(t.threadId)
-          settled.push({ server: s.id, thread: t.threadId, title: sanitize(t.title, 120) })
+          remember({ server: s.id, thread: t.threadId, title: sanitize(t.title, 120) })
           if (recheckDecision.category === "ended-quest") {
             settledCounts.endedQuest++
             if (recheckDecision.questN !== undefined) touchedEndedQuests.add(recheckDecision.questN)
@@ -964,7 +967,7 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
             const res = await t3.settle({ server: s.id, thread: t.threadId })
             if (res.ok) {
               settledOnServer.add(t.threadId)
-              settled.push({ server: s.id, thread: t.threadId, title: "", own: true })
+              remember({ server: s.id, thread: t.threadId, title: "", own: true })
               settledCounts.own++
               remainingQuiet--
             } else {
@@ -1014,7 +1017,7 @@ export async function clearThreads(_r: Routine, opts?: { now?: number }): Promis
  */
 export async function takeBackThreads(r: Routine): Promise<Routine> {
   const cur = get("routine", r.id)
-  if (!cur || cur.kind !== "threads" || cur.state !== "done") {
+  if (!cur || cur.kind !== "threads" || (cur.state !== "done" && cur.state !== "failed")) {
     throw new Error("There is nothing to take back here.")
   }
   if (!cur.threads?.length) {
@@ -1052,11 +1055,13 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   } else {
     parts.push(`Could not bring back: ${failed.join("; ")}.`)
   }
-  parts.push("Removed folders do not come back.")
+  const warning = " Removed folders do not come back."
+  const report = parts.join(" ")
+  const limit = 600 - warning.length
 
   return save("routine", {
     ...cur,
-    state: okIds.length > 0 ? "undone" : "done",
-    why: parts.join(" ").slice(0, 600),
+    state: okIds.length > 0 ? "undone" : cur.state,
+    why: (report.length > limit ? report.slice(0, limit - 1) + "…" : report) + warning,
   })
 }

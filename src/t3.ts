@@ -57,7 +57,7 @@ export const titles = {
 }
 
 /** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
-async function ready(s: Server, p: Project) {
+export async function ready(s: Server, p: Project) {
   const key = `${s.id} ${p.id}`
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"
     exec 9>"$d.lock"; flock -w 150 9

@@ -76,7 +76,8 @@
   border-left-color: var(--blood);
 }
 
-.tray.chip-tray > li.chip[data-warn="true"] {
+.tray.chip-tray > li.chip[data-warn="true"],
+.tray.chip-tray > li.chip[data-wait="true"] {
   border-color: color-mix(in srgb, var(--ask) 55%, var(--seam-2));
   border-left: 3px solid var(--ask);
 }
@@ -122,6 +123,28 @@ button.chip-open:hover {
 }
 
 button.chip-open:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: -2px;
+}
+
+.tray.chip-tray > li.chip .tray-thumb {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: -4px 0 -4px -2px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+  flex: none;
+  touch-action: manipulation;
+}
+
+.tray.chip-tray > li.chip .tray-thumb:focus-visible {
   outline: 2px solid var(--bright);
   outline-offset: -2px;
 }
@@ -206,10 +229,23 @@ button.chip-open:focus-visible {
 }
 
 .chip-prog {
+  font-size: inherit;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   color: var(--bright);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tray.chip-tray > li.chip[data-wait="true"] .chip-prog {
+  color: var(--ask);
+}
+
+.chip-quiet {
+  font-size: inherit;
+  color: var(--dim);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .chip-mark {
@@ -224,6 +260,37 @@ button.chip-open:focus-visible {
   background: color-mix(in srgb, var(--ask) 14%, var(--plate));
   color: var(--ask);
   white-space: nowrap;
+}
+
+button.chip-mark-btn {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 9px;
+  margin: 0;
+  border: 0;
+  border-left: 1px solid var(--seam);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button.chip-mark-btn:hover {
+  background: var(--raise);
+  border-color: var(--seam);
+}
+
+button.chip-mark-btn:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: -2px;
 }
 
 button.chip-remove {

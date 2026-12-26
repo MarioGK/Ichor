@@ -2,7 +2,7 @@
 import { judge, ONLY_WRITE, party, repair } from "../../src/prompts.ts"
 import { afterLanding } from "../../src/after.ts"
 import { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
-import { fresh, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
+import { began, questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import { bestOwner, blame, halves, readJoin } from "../../src/together.ts"
@@ -58,6 +58,10 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   first.leave(); first.leave()
   eq(takeShop(b, "Quest 4")?.server.id, "one", "a place that is free is taken again")
   const beside = takeShop(a, "Whole check", "rented")!
+  put("rent2", { rented: { instance: "i2", state: "awake", made: 1, project: "a", shop: true } })
+  const packed = takeShop(a, "Quest 5")!
+  eq(packed.server.id, "rent", "the fullest rented one that has room is filled first, so that the empty one falls asleep")
+  packed.leave(); store.remove("server", "rent2")
   eq(beside.server.id, "rent", "a rented one with idle cores takes one more job beside the first")
   beside.leave()
   third.leave()
@@ -77,10 +81,10 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
     eq(takeShop(b, "Quest 2, right after a restart", undefined, "two"), undefined, "it waits for its server")
     put("three")
     eq(takeShop(b, "Quest 2, right after a restart", undefined, "two"), undefined, "also when another one is free")
-    fresh.from = Date.now() - 60_000
+    began.from = Date.now() - 60_000
     const other = takeShop(b, "Quest 2, a minute later", undefined, "two")!
     eq(other.server.id, "three", "but not for ever")
-    other.leave(); store.remove("server", "three"); fresh.from = Date.now(); put("two", { load: { ...load(), load1: 7 } })
+    other.leave(); store.remove("server", "three"); began.from = Date.now(); put("two", { load: { ...load(), load1: 7 } })
   }
   {
     // A long check that nobody waits for makes room for a quest, once, and only for a quest.

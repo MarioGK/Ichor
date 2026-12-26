@@ -1,5 +1,6 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Kind as FileKind } from "./kinds.ts"
+import type { Family } from "./model-words.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { ActionWhat } from "./status.ts"
@@ -11,13 +12,15 @@ export type Server = {
   id: string
   ssh: string | null
   on: boolean
+  /** What alone may run there. "gods": the threads of all Gods and nothing else. Without it, all work. */
+  only?: "gods"
   load?: Load
   /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
   quiet?: string
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
   /** Owner's own quiet threads on this server: off when missing. */
   quietThreads?: { on: boolean; days: number }
   /** The small Ichor agent running on this machine. */
@@ -26,6 +29,15 @@ export type Server = {
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
 export type Tier = "god" | "leader" | "party" | "judge" | "helper"
+/** One card of "Teach": a model, or the families to take the best of, what it is for in the owner's words, and examples. */
+export type TeachRule = { id: string; model?: string; families?: Family[]; name: string; for: string; examples: string[] }
+/** The rule by which a model was chosen, as it was then. */
+export type RuleMark = { id: string; name: string; for: string }
+/** Another model does the work: `for` is the name of the one that should have, and why it does not. */
+export type Stands = { for: string; why: "limit" | "allow" | "server" }
+export type TeachPart = { what: string; model: string; rule?: RuleMark; stands?: Stands }
+/** A made-up wish tried on the rules: which model would do which part. */
+export type TeachTry = { id: string; project: string; wish: string; at: number; state: "asking" | "done" | "failed"; parts?: TeachPart[]; by?: string; why?: string }
 /** A picture of a workspace. `id` is the sha256 of its bytes in hex. */
 export type LogoFile = { id: string; type: string; size: number; w?: number; h?: number; /** Where it is in the repository. An own picture has none. */ path?: string }
 export type Logo = {
@@ -68,12 +80,16 @@ export type Project = {
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
   routing?: string
+  /** This God's own rules about models. Missing means those of all Gods. */
+  teach?: TeachRule[]
   /** False: no care at night, only when the owner asks for it. */
   care?: boolean
   /** What happens when a model has reached its limit: go on with the next allowed one, or wait for the owner. */
   fallback?: "auto" | "ask"
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
+  /** Atlas slots by normalized field, including reservations for absent cities. */
+  places?: Record<string, { slot: number; founder: string }>
   god?: Run
   /** How the live page looked when it was tried last. The next version is compared with it. */
   tried?: Tried & { commit: string }
@@ -107,9 +123,14 @@ export type Project = {
   expected?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
   was?: string[]
+  /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
+  names?: string[]
+  named?: number
+  /** To-do texts that could not be noted because the workspace already had 20 open, until the God hears them. */
+  todoMissed?: string[]
 }
 
-export type AbilityKey = "steer" | "leader" | "tell" | "routines" | "remember" | "folder" | "shared"
+export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "shared" | "todo"
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
@@ -122,7 +143,10 @@ export type RunTold = {
   routines: Record<string, string>
   leaders: Record<string, string>
   gods: Record<string, string>
+  todos?: Record<string, string>
   routing: string
+  /** The mark of the rules about models that stand in this thread. */
+  teach?: string
   folder: string
   /** The newest message of the chat that this thread was told. What others wrote after it comes with the next turn. */
   chat?: number
@@ -149,7 +173,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -176,6 +200,7 @@ export type TurnDone = {
   routines?: string[]
   schedules?: string[]
   tell?: { god: string; text: string }[]
+  todos?: { id: string; what: "added" | "changed" | "done" | "dropped"; text: string }[]
 }
 
 export type RunTurn = {
@@ -213,7 +238,7 @@ export type TryCheck = { what: "page" | "signin" | "chat" | "board" | "look"; ok
 export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[] }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -339,6 +364,12 @@ export type Message = {
   done?: TurnDone
   /** Internal wake note sent by Ichor to the God when a quest gets stuck. Never leaves the server. */
   wake?: { quest: string; n: number }
+  /** Wake note sent by Ichor to the God when a to-do is due. Never sent to members. */
+  todo?: { id: string; why: TodoDueWhy }
+  /** Small chat line summarizing changes to the God's to-do list. Never sent to members. */
+  todos?: TodoLine[]
+  /** True for a God reply or notice about the God's to-do list (wake answer, wake turn notice, or full-list notice). Only for the owner. */
+  todoOnly?: boolean
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "going" | "delivered" | "stopped" | "stuck" | "paused"
@@ -417,7 +448,7 @@ export type StepKind = "branch" | "start" | "join" | "test" | "send" | "cut"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
 export type Happened = {
   at: number
-  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step"
+  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step" | "large"
   n?: number
   who?: string
   server?: string
@@ -582,6 +613,14 @@ export type Quest = {
   joined?: number
   /** The exact words of the person, and what was added later. */
   words?: string[]
+  /** Fast lane for one clear riskless change in one or two places. */
+  small?: boolean
+  /** Timestamp of the first message this quest was made from. */
+  wished?: number
+  /** Recorded when a small quest leaves the fast lane for the normal way. */
+  large?: { why: string; branch?: string; at: number }
+  /** Main commit this quest was joined with. */
+  onto?: string
   media?: string[]
   by?: string
   state: QuestState
@@ -711,6 +750,10 @@ export type Task = {
   brief: string
   role?: Role
   model?: string
+  /** The owner's rule by which the model was chosen. */
+  rule?: RuleMark
+  /** Set when another model does it than the rule names. */
+  stands?: Stands
   /** How the judge knows that it is done. */
   done_means?: string
   /** How this task is proven, named before the work begins. */
@@ -751,6 +794,7 @@ export type Tavern = { id: string; project: string; quest?: string; from: string
 export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
+export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
 /** A recording whose text comes later, because the speech service was away or used up. */
 export type LateVoice = {
   /** Who sent it, and whether that was the owner: their words are known then. */
@@ -762,7 +806,7 @@ export type LateVoice = {
   /** The text, when it was there before the message. */
   text?: string
 }
-export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; voice?: LateVoice }
+export type Media = { id: string; name: string; type: string; size: number; by: string; at: number; project?: string; kind?: FileKind; odd?: string; macros?: boolean; film?: Film; of?: string; voice?: LateVoice }
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
@@ -785,6 +829,30 @@ export type Routine = {
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
 export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+
+export type TodoWhen = { now: true } | { at: number } | { after: string } | { with: string }
+export type TodoDueWhy = "now" | "time" | "live" | "stopped" | "old"
+export type TodoDue = { at: number; why: TodoDueWhy; quest?: string; note?: string }
+export type TodoLine = { what: "added" | "changed" | "done" | "dropped" | "due"; text: string }
+/** One item on a God's own to-do list. */
+export type Todo = {
+  id: string
+  project: string
+  text: string
+  by: "god" | "you"
+  from?: string
+  state: "open" | "done" | "dropped"
+  when?: TodoWhen
+  order: number
+  at: number
+  changed: number
+  due?: TodoDue
+  asked?: number
+  touched?: number
+  news?: string
+  ended?: number
+  closed?: string
+}
 
 export type ScheduleId = "memory" | "learn" | "threads"
 export type SchedulePlace = { waits?: { since: number; why: string }; skipped?: { at: number; why: string } }
@@ -818,7 +886,7 @@ export type WorkspaceRent = {
 /** One tool of a rented machine: its version, and why it does not work when it does not. */
 export type Tool = { name: string; version?: string; why?: string }
 /** The image that rented machines of one account start from. `use` is the last one that passed its test. */
-export type RentImage = { use?: string; mark?: string; at?: number; tested?: number; tools?: Tool[]; tried?: number; building?: { id: string; mark: string; at: number }; bad?: { at: number; mark: string; why: string } }
+export type RentImage = { use?: string; mark?: string; at?: number; tested?: number; tools?: Tool[]; tried?: number; /** Of the files in deploy/rent that it was last tried with. */ recipe?: string; building?: { id: string; mark: string; at: number }; bad?: { at: number; mark: string; why: string } }
 
 export type Settings = {
   id: "main"
@@ -830,6 +898,10 @@ export type Settings = {
   rent_images?: Record<string, RentImage>
   /** What was spent, and what is left, as Agent 37 says it. */
   rent_state?: { at: number; balance_usd?: number; day_usd: number; month_usd: number; why?: string; halted?: boolean; owner?: boolean; since?: number; /** GB of memory that the account may have awake at once. */ memory_gb?: number; /** The part that belongs to no workspace: from before each had its own count. */ before?: { day_usd: number; month_usd: number } }
+  /** The rules about models for all Gods. Missing means the first ones, `START` in teach.ts. */
+  teach?: TeachRule[]
+  /** The last try of a made-up wish. */
+  teachTry?: TeachTry
   /** Models that have reached their limit. */
   limits?: { model: string; until: number }[]
   /** Models the owner starred as favourites. Until set, server favourites count. */
@@ -842,6 +914,6 @@ export type Settings = {
   versions?: { version: string; at: number; news?: string[] }[]
 }
 
-export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; schedule: Schedule; settings: Settings }
+export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; schedule: Schedule; todo: Todo; settings: Settings }
 export type Kind = keyof Docs
 export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }

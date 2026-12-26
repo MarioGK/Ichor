@@ -6,7 +6,7 @@ w=$(mktemp -d); trap 'rm -rf "$w"' EXIT; cd "$w"
 ( t "T3 Code" "" t3 --version ) >1 & ( t "Claude Code" "" claude --version ) >2 & ( t OpenCode "" opencode --version ) >3 & ( t Codex "" codex --version ) >4 &
 ( t Git "" git --version; t "GitHub (gh)" "" gh --version; t Mise "" mise --version; t Node "" node --version; t npm "" npm --version; t pnpm "" pnpm --version ) >5 &
 ( t Bun "" bun --version; for v in /opt/bun/*; do t "Bun ${v##*/}" "${v##*/}" "$v/bin/bun" --version; done; for v in /opt/node/*; do t "Node ${v##*/}" "${v##*/}" "$v/bin/node" --version; done ) >6 &
-( t ".NET" "" dotnet --version ) >7 & ( t Go "" go version; t Rust "" rustc --version; t Cargo "" cargo --version; t "C (gcc)" "" gcc --version; t Clang "" clang --version; t CMake "" cmake --version ) >8 &
+( t ".NET" "" dotnet --version; t Aspire "" aspire --version ) >7 & ( t Go "" go version; t Rust "" rustc --version; t Cargo "" cargo --version; t "C (gcc)" "" gcc --version; t Clang "" clang --version; t CMake "" cmake --version ) >8 &
 ( t Python "" python3 --version; t uv "" uv --version; t ripgrep "" rg --version; t fd "" fd --version; t jq "" jq --version; t SQLite "" sqlite3 --version; t Mergiraf "" mergiraf --version ) >9 &
 ( t ShellCheck "" shellcheck --version; t shfmt "" shfmt --version; t Gitleaks "" gitleaks version; t OpenTofu "" tofu --version; t Mailpit "" mailpit version --no-release-check; t "NATS server" "" nats-server --version; t Tailscale "" tailscale version ) >a &
 # A page is drawn, and its letters have the width that they have on our servers.

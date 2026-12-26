@@ -202,7 +202,7 @@ export type ServersProps = {
 export function visibleSsh(ssh: string | null | undefined): string | undefined {
   if (!ssh) return undefined
   if (ssh.toLowerCase().endsWith(".invalid")) return undefined
-  return ssh
+  return ssh.replace(/^ssh:\/\//, "")
 }
 
 /** Human-readable status of a machine's Ichor agent. */
@@ -635,7 +635,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                         <input
                           className="sv-input"
                           name="ssh"
-                          pattern="[\w.@\-]+"
+                          pattern="[\w.@:\/\-]+"
                           placeholder="me@delta"
                           autoCapitalize="none"
                           autoComplete="off"
@@ -856,6 +856,7 @@ function ForgeCard({
             {up && turns > 0 && <span className="sv-live-dot" aria-hidden="true" />}
             <span>{s.id}</span>
           </h3>
+          {s.only === "gods" && <span className="sv-own-sub">Only for Gods</span>}
           {sshLabel && <span className="sv-mssh">{sshLabel}</span>}
         </div>
         <span

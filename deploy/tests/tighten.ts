@@ -82,6 +82,7 @@ const models: Project["models"] = {
   need(!tighten.isOwnerMessage({ from: "you", habit: "hab-1" }, owners, projects), "habit message must not protect")
   need(!tighten.isOwnerMessage({ from: "you", back: true }, owners, projects), "back answer must not protect")
   need(!tighten.isOwnerMessage({ from: "you", wake: { quest: "q1", n: 1 } }, owners, projects), "wake note must not protect")
+  need(!tighten.isOwnerMessage({ from: "you", todo: { id: "td-1", why: "time" } }, owners, projects), "a to-do that wakes the God is not the owner's word")
   need(!tighten.isOwnerMessage({ from: "god" }, owners, projects), "god message must not protect")
 }
 

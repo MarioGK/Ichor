@@ -1,8 +1,9 @@
 /**
  * The Blood Atlas: start page of a God (kit.tsx head, needs strip, world map with cities and Citadel,
- * 1440px command panel / phone bottom sheet with city quest lists, clean unseen God reply, shared Composer).
+ * city pages, 1440px command panel / phone bottom sheet, clean unseen God reply, shared Composer).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { proposePlaces } from "../../city-places.ts"
 import type { Status, StatusAction } from "../../status.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { Composer, Outbox } from "../composer.tsx"
@@ -10,11 +11,13 @@ import { liveCounts } from "../counts.ts"
 import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
-import { order, useAllTasks, useLive, type State } from "../live.ts"
+import { change, order, useAllTasks, useLive, type State } from "../live.ts"
 import { useOutbox } from "../outbox.ts"
-import { go, questPath, Tile } from "../ui.tsx"
+import { go, questPath, Tile, useRoute, type Route } from "../ui.tsx"
 import css from "./atlas.css" with { type: "text" }
-import { remember, worldModel, type SlotMemory } from "./cities.ts"
+import { remember, worldModel, type City, type SlotMemory } from "./cities.ts"
+import { cityCards, cityPath } from "./city-model.ts"
+import { CityView } from "./city-view.tsx"
 import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
 import { chatSeenAt, latestUnseenReply, oneLineReply } from "./seen.ts"
@@ -34,11 +37,29 @@ import { WorldMap } from "./world-map.tsx"
 const EMPTY_NAMES: string[] = []
 const WIDE_QUERY = "(min-width: 1180px)"
 
-/** In-memory open city per God while the page is open, so Back from a quest returns to the same list. */
-const openCityByProject = new Map<string, string>()
+export function cityDestination(projectId: string, cities: readonly City[], id: string) {
+  const city = cities.find(c => c.id === id)
+  return city && cityPath(projectId, city.key)
+}
+
+/** A missing city is still a city page with a way back. */
+export function atlasStage(route: Route, projectId: string, cities: readonly City[]) {
+  if (route.name !== "workspace-atlas" || route.id !== projectId || route.view !== "city") return { kind: "world", city: undefined } as const
+  return { kind: "city", city: cities.find(c => c.key === route.cityKey) } as const
+}
+
+export function dismissAtlasSheet(event: KeyboardEvent, open: boolean, close: () => void) {
+  if (!open || event.key !== "Escape" || event.defaultPrevented) return
+  event.preventDefault()
+  close()
+}
 
 /** In-memory fallback for slot memory when localStorage is absent or throws. */
 const slotMemoryFallback = new Map<string, SlotMemory>()
+
+// Keep attempts across atlas remounts, but let a new socket hello retry missing places.
+const sentPlaces = new Set<string>()
+let placesHello = 0
 
 const slotMemoryKey = (projectId: string) => `atlas-cities:${projectId}`
 
@@ -105,7 +126,6 @@ function sameValue(a: unknown, b: unknown): boolean {
 }
 
 type Selection =
-  | { kind: "city"; cityId: string }
   | { kind: "quest"; questId: string }
   | { kind: "wish"; messageId: string; text: string }
   | { kind: "citadel" }
@@ -241,11 +261,13 @@ export function buildAtlasOverview(
 export function AtlasHead({
   project,
   runningCount,
+  pulse = true,
   onBack,
   onSetup,
 }: {
   project: Project
   runningCount: number
+  pulse?: boolean
   onBack?: () => void
   onSetup?: () => void
 }) {
@@ -267,7 +289,7 @@ export function AtlasHead({
         <div className="atlas-who-line">
           <h1>{project.name}</h1>
           {runningCount > 0 && (
-            <Tag tone="run" size="sm" pulse>
+            <Tag tone="run" size="sm" pulse={pulse}>
               {runningCount} running
             </Tag>
           )}
@@ -308,10 +330,8 @@ export default function Atlas({ project }: { project: Project }) {
   const clockNow = useClock()
   const etaNow = useSlowClock()
 
-  const [selection, setSelection] = useState<Selection>(() => {
-    const remembered = openCityByProject.get(project.id)
-    return remembered ? { kind: "city", cityId: remembered } : null
-  })
+  const route = useRoute()
+  const [selection, setSelection] = useState<Selection>(null)
   const [announcement, setAnnouncement] = useState("")
   const [slotState, setSlotState] = useState<{ projectId: string; memory: SlotMemory | undefined }>(() => ({
     projectId: project.id,
@@ -321,14 +341,11 @@ export default function Atlas({ project }: { project: Project }) {
   const sheetRef = useRef<HTMLElement | null>(null)
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
-  const prevProjectRef = useRef(project.id)
-
+  const previousCity = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (prevProjectRef.current === project.id) return
-    prevProjectRef.current = project.id
-    const remembered = openCityByProject.get(project.id)
-    setSelection(remembered ? { kind: "city", cityId: remembered } : null)
-  }, [project.id])
+    returnFocusRef.current = null
+    setSelection(null)
+  }, [route])
 
   const target = useCallback((_text: string) => ({ project: project.id }), [project.id])
 
@@ -354,7 +371,8 @@ export default function Atlas({ project }: { project: Project }) {
     [project, live.quest, tasks, live.message, sending, live.leader, live.server, etaNow],
   )
 
-  const memory = slotState.projectId === project.id ? slotState.memory : readSlotMemory(project.id)
+  const localMemory = slotState.projectId === project.id ? slotState.memory : readSlotMemory(project.id)
+  const memory = project.places ?? localMemory
 
   const world = useMemo(
     () => worldModel({
@@ -369,29 +387,55 @@ export default function Atlas({ project }: { project: Project }) {
     [project, live.quest, live.leader, scope, model, memory, clockNow],
   )
 
+  const stage = atlasStage(route, project.id, world.cities)
+  const inCity = stage.kind === "city"
+  const city = stage.city
+  useEffect(() => {
+    const previous = previousCity.current
+    previousCity.current = city?.id
+    if (inCity) {
+      if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>(".atlas-city-back")?.focus({ preventScroll: true })
+      }
+    } else if (previous) {
+      const button = document.querySelector<HTMLElement>(`button.atlas-city[data-place="${CSS.escape(previous)}"]`)
+      // WorldMap normally pans to focused places. Restoring focus must leave the camera alone.
+      button?.addEventListener("focusin", e => e.stopPropagation(), { once: true })
+      button?.focus({ preventScroll: true })
+    }
+  }, [inCity, city?.id, live.seen])
+
   const nextMemory = useMemo(() => remember(world, memory), [world, memory])
-  const savedMemoryRef = useRef<{ projectId: string; memory: SlotMemory | undefined }>({
-    projectId: project.id,
-    memory,
-  })
+  useEffect(() => {
+    const copy = project.places ?? nextMemory
+    const changed = !sameValue(localMemory, copy)
+    if (changed) writeSlotMemory(project.id, copy)
+    if (changed || slotState.projectId !== project.id) {
+      setSlotState({ projectId: project.id, memory: copy })
+    }
+  }, [project.id, project.places, localMemory, nextMemory, slotState.projectId])
 
   useEffect(() => {
-    if (savedMemoryRef.current.projectId !== project.id) {
-      savedMemoryRef.current = { projectId: project.id, memory }
-    }
-    if (sameValue(memory, nextMemory)) {
-      if (slotState.projectId !== project.id) {
-        setSlotState({ projectId: project.id, memory })
-      }
-      return
-    }
-    if (sameValue(savedMemoryRef.current.memory, nextMemory)) return
-    savedMemoryRef.current = { projectId: project.id, memory: nextMemory }
-    writeSlotMemory(project.id, nextMemory)
-    setSlotState({ projectId: project.id, memory: nextMemory })
-  }, [project.id, memory, nextMemory, slotState.projectId])
+    if (live.state !== "open" || project.archived) return
+    const proposal = proposePlaces(project, nextMemory, live.leader)
+    if (!proposal) return
 
-  const stripEntries = useMemo(
+    if (placesHello !== live.hellos) {
+      placesHello = live.hellos
+      sentPlaces.clear()
+    }
+    const fields = Object.keys(proposal).sort().map(field => {
+      const { slot, founder } = proposal[field]!
+      return [field, slot, founder]
+    })
+    const key = JSON.stringify([project.id, fields])
+    if (sentPlaces.has(key)) return
+    sentPlaces.add(key)
+    // Only the live project updates the map. A late reply or refusal changes nothing.
+    void change("places", { project: project.id, places: proposal })
+  }, [project, nextMemory, live.leader, live.state, live.hellos])
+
+  const needs = useMemo(
     () => needsEntries(project, live.quest, tasks, clockNow, {
       scope,
       messages: live.message,
@@ -399,6 +443,11 @@ export default function Atlas({ project }: { project: Project }) {
       settings: live.settings[0],
     }),
     [project, live.quest, tasks, clockNow, scope, live.message, live.user, live.settings],
+  )
+
+  const stripEntries = useMemo(
+    () => inCity ? needs.filter(entry => city?.quests.includes(entry.id)) : needs,
+    [inCity, needs, city],
   )
 
   const questById = useMemo(() => {
@@ -423,11 +472,11 @@ export default function Atlas({ project }: { project: Project }) {
   // Politely announce whenever a new quest enters "Needs you"
   const prevNeedsRef = useRef<Set<string> | null>(null)
   useEffect(() => {
-    const ids = new Set(stripEntries.map(e => e.id))
+    const ids = new Set(needs.map(e => e.id))
     const prev = prevNeedsRef.current
     prevNeedsRef.current = ids
     if (!prev) return
-    const added = stripEntries.filter(e => !prev.has(e.id))
+    const added = needs.filter(e => !prev.has(e.id))
     if (!added.length) return
     const first = added[0]!
     setAnnouncement(
@@ -435,7 +484,7 @@ export default function Atlas({ project }: { project: Project }) {
         ? `Needs you: ${first.title}. ${first.you}`
         : `${added.length} new quests need you, starting with ${first.title}. ${first.you}`,
     )
-  }, [stripEntries])
+  }, [needs])
 
   const findQuestFromWish = useCallback((messageId: string): Quest | undefined => {
     for (const q of questById.values()) {
@@ -451,12 +500,7 @@ export default function Atlas({ project }: { project: Project }) {
 
   useEffect(() => {
     if (!selection) return
-    if (selection.kind === "city") {
-      if (live.seen && !world.cities.some(c => c.id === selection.cityId)) {
-        openCityByProject.delete(project.id)
-        setSelection(null)
-      }
-    } else if (selection.kind === "quest") {
+    if (selection.kind === "quest") {
       if (!model.byId[selection.questId]) setSelection(null)
     } else if (selection.kind === "wish") {
       const became = findQuestFromWish(selection.messageId)
@@ -473,7 +517,7 @@ export default function Atlas({ project }: { project: Project }) {
     } else if (selection.kind === "needs") {
       if (!stripEntries.length) setSelection(null)
     }
-  }, [selection, live.seen, world.cities, model.byId, live.message, project.id, sending, stripEntries.length, findQuestFromWish])
+  }, [selection, model.byId, live.message, project.id, sending, stripEntries.length, findQuestFromWish])
 
   const focusSheetSoon = useCallback(() => {
     requestAnimationFrame(() => {
@@ -488,38 +532,39 @@ export default function Atlas({ project }: { project: Project }) {
         returnFocusRef.current = active
       }
     }
-    if (next?.kind === "city") openCityByProject.set(project.id, next.cityId)
-    else openCityByProject.delete(project.id)
     setSelection(next)
     if (next && !wide) focusSheetSoon()
-  }, [project.id, wide, focusSheetSoon])
+  }, [wide, focusSheetSoon])
 
   const closeSheet = useCallback(() => {
-    openCityByProject.delete(project.id)
     setSelection(null)
     const back = returnFocusRef.current
     returnFocusRef.current = null
     if (back && back.isConnected) {
       requestAnimationFrame(() => back.focus({ preventScroll: true }))
     }
-  }, [project.id])
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return
-      if ((e.target as Element | null)?.closest?.(".atlas .write")) return
-      if (selection !== null) {
-        e.preventDefault()
-        closeSheet()
+      if (e.key !== "Escape" || document.querySelector("dialog[open]")) return
+      const target = e.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest(".atlas .write"))) {
+        e.stopPropagation()
+        return
       }
+      if ((target as Element | null)?.closest?.("input, textarea, select")) return
+      dismissAtlasSheet(e, selection !== null, closeSheet)
     }
-    addEventListener("keydown", onKey)
-    return () => removeEventListener("keydown", onKey)
+    // Before the app's window listener, which handles an unconsumed Escape via escapeTarget.
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
   }, [selection, closeSheet])
 
   const selectCity = useCallback((cityId: string) => {
-    openSelection({ kind: "city", cityId })
-  }, [openSelection])
+    const path = cityDestination(project.id, world.cities, cityId)
+    if (path) go(path)
+  }, [project.id, world.cities])
 
   const selectQuest = useCallback((questId: string) => {
     openSelection({ kind: "quest", questId })
@@ -588,22 +633,7 @@ export default function Atlas({ project }: { project: Project }) {
 
   let sheetData: SheetData | null = null
   if (selection) {
-    if (selection.kind === "city") {
-      const city = world.cities.find(c => c.id === selection.cityId)
-      if (city) {
-        sheetData = {
-          kind: "city",
-          city,
-          archived: !!project.archived,
-          quests: buildSheetQuestItems(city.quests, {
-            questById,
-            modelById: model.byId,
-            questGroup: allCounts.questGroup,
-            archived: !!project.archived,
-          }),
-        }
-      }
-    } else if (selection.kind === "quest") {
+    if (selection.kind === "quest") {
       sheetData = buildQuestSheet(selection.questId)
     } else if (selection.kind === "wish") {
       const became = findQuestFromWish(selection.messageId)
@@ -650,13 +680,25 @@ export default function Atlas({ project }: { project: Project }) {
     } else if (selection.kind === "needs") {
       sheetData = { kind: "needs", entries: stripEntries }
     }
-  } else if (wide) {
+  } else if (wide && city) {
+    sheetData = {
+      kind: "city",
+      city,
+      archived: !!project.archived,
+      quests: buildSheetQuestItems(city.quests, {
+        questById,
+        modelById: model.byId,
+        questGroup: allCounts.questGroup,
+        archived: !!project.archived,
+      }),
+    }
+  } else if (wide && !inCity) {
     // From 1180px: right panel shows first needing quest if any, else the full God Glance developer command panel.
     const firstNeedQuest = stripEntries.find(e => !e.kind || e.kind === "quest")
     sheetData = (firstNeedQuest ? buildQuestSheet(firstNeedQuest.id) : null) ?? buildCitadelSheet()
   }
 
-  const sheetOpen = wide ? true : sheetData !== null
+  const sheetOpen = sheetData !== null
   const canClose = !wide || selection !== null
 
   const cityIdForQuest = (questId: string): string | null => {
@@ -677,7 +719,8 @@ export default function Atlas({ project }: { project: Project }) {
 
   return <main className="atlas" data-hidden={pageHidden || undefined}>
     <style>{css}</style>
-    <AtlasHead project={project} runningCount={runningCount} />
+    {inCity && <style>{".atlas .atlas-sheet .gk-tag-dot { animation: none }"}</style>}
+    <AtlasHead project={project} runningCount={runningCount} pulse={!inCity && !pageHidden} />
 
     <NeedsStrip
       project={project}
@@ -688,9 +731,16 @@ export default function Atlas({ project }: { project: Project }) {
       moreOpen={selection?.kind === "needs"}
     />
 
-    <div className="atlas-workspace">
+    <div className="atlas-workspace" style={inCity && !city ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined}>
       <div className="atlas-stage-col">
-        <WorldMap
+        {inCity ? (city || live.seen ? <CityView
+          key={route.cityKey}
+          projectId={project.id}
+          city={city}
+          cards={city ? cityCards(city, questById, model.byId, allCounts.questGroup, !!project.archived) : []}
+          marked={route.quest || undefined}
+          hidden={pageHidden}
+        /> : <p role="status">Opening city…</p>) : <WorldMap
           project={project}
           world={world}
           selectedId={sheetOpen ? activeSelectedId : null}
@@ -698,7 +748,7 @@ export default function Atlas({ project }: { project: Project }) {
           onSelectCity={selectCity}
           onSelectCitadel={selectCitadel}
           onClearSelection={clearSelection}
-        />
+        />}
 
         {unseen && <a className="atlas-reply" href={`#w/${project.id}/chat/${unseen.id}`}>
           <Glyph name="chat" size={14} />

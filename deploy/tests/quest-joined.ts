@@ -458,7 +458,7 @@ try {
     // Switch to Agents tab via keyboard ArrowRight
     await ctx.evalPage(`document.querySelector('.qp-tabs [data-tab="quest"]').focus()`)
     await ctx.pressKey("ArrowRight", "ArrowRight", 39)
-    await ctx.waitFor(`location.hash.endsWith("/agents") && document.querySelector("[data-agent-list]")`, "Agents tab opened by keyboard")
+    await ctx.waitFor(`location.pathname.endsWith("/agents") && document.querySelector("[data-agent-list]")`, "Agents tab opened by keyboard")
     await ctx.waitFor(`document.body.innerText.includes("Builder of task 4")`, "Agents list loaded")
 
     // Reload Agents tab address
@@ -473,11 +473,11 @@ try {
     await ctx.cdp("Page.reload", {})
     await ctx.waitFor(`document.querySelector("[data-agent-view]") && document.body.innerText.includes("Added the streak badge")`, "Agent page survived reload")
     await ctx.pressKey("Escape", "Escape", 27)
-    await ctx.waitFor(`location.hash.endsWith("/agents") && document.querySelector("[data-agent-list]")`, "Escape from Agent page returned to Agents tab")
+    await ctx.waitFor(`location.pathname.endsWith("/agents") && document.querySelector("[data-agent-list]")`, "Escape from Agent page returned to Agents tab")
 
     // Open Changes tab -> @pierre/diffs renders streak.ts and badge.ts!
     await ctx.evalPage(`document.querySelector('.qp-tabs [data-tab="changes"]').click()`)
-    await ctx.waitFor(`location.hash.includes("/changes/") && document.querySelector(".chg-file") && document.body.innerText.includes("src/streak.ts")`, "Changes tab loaded with real git diff")
+    await ctx.waitFor(`location.pathname.includes("/changes/") && document.querySelector(".chg-file") && document.body.innerText.includes("src/streak.ts")`, "Changes tab loaded with real git diff")
     await ctx.waitFor(`document.querySelector("diffs-container")`, "@pierre/diffs rendered inside Changes tab")
     await Bun.sleep(250)
     if (shotsDir) await ctx.shot(join(shotsDir, "q15-changes-desktop-dark.png"))
@@ -488,7 +488,7 @@ try {
 
     // Open Proof tab -> shows Judge evidence and helper check
     await ctx.evalPage(`document.querySelector('.qp-tabs [data-tab="proof"]').click()`)
-    await ctx.waitFor(`location.hash.endsWith("/proof") && document.body.innerText.includes("Verified streak counts") && document.body.innerText.includes("Checked: bun test passed")`, "Proof tab loaded")
+    await ctx.waitFor(`location.pathname.endsWith("/proof") && document.body.innerText.includes("Verified streak counts") && document.body.innerText.includes("Checked: bun test passed")`, "Proof tab loaded")
 
     // Jump targets: #w/lantern/quest/q-working/threads -> Agents; /shots or /evidence -> Proof; /task/q-working-4 -> Quest with task 4 open
     await ctx.evalPage(`location.hash = "#w/lantern/quest/q-working/threads"`)
