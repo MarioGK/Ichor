@@ -9,6 +9,7 @@ import { createHash } from "node:crypto"
 import { chmodSync } from "node:fs"
 import { Database } from "bun:sqlite"
 import { bearer, live, type Me } from "./auth.ts"
+import { hide } from "./secret.ts"
 import { get, home as ichorHome, newId } from "./store.ts"
 import type { Message, Question } from "./types.ts"
 
@@ -158,6 +159,23 @@ function normalizeReplyMessage(replyTo: string | undefined): string | undefined 
   return typeof replyTo === "string" && replyTo.trim() ? replyTo.trim() : undefined
 }
 
+export const normalizeSayText = (text: string): string =>
+  hide(text).trim().slice(0, 20_000)
+
+export const normalizeMemoryText = (text: string): string =>
+  hide(text).replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 300).trim()
+
+function normalizeActionText(action: OwnerActionKind, text: string): string {
+  if (action === "say") return normalizeSayText(text)
+  if (action === "memory.add") return normalizeMemoryText(text)
+  return text
+}
+
+/** Runs `fn` outside any active owner action receipt context. */
+export function withoutOwnerAction<T>(fn: () => T): T {
+  return als.exit(fn)
+}
+
 function makeAction(via: "socket" | "api", actor: string, action: OwnerActionKind, target: OwnerTarget): ActiveOwnerAction {
   return {
     id: `oa-${newId()}`,
@@ -167,7 +185,7 @@ function makeAction(via: "socket" | "api", actor: string, action: OwnerActionKin
     ...(target.project && { project: target.project }),
     ...(target.quest && { quest: target.quest }),
     ...(target.question && { question: target.question }),
-    ...(target.text !== undefined && { textHash: contentHash(target.text) }),
+    ...(target.text !== undefined && { textHash: contentHash(normalizeActionText(action, target.text)) }),
     ...(target.replyTo && { replyTo: target.replyTo }),
     ...(target.memoryId && { memoryId: target.memoryId }),
     ...(target.paths && { paths: [...target.paths] }),
@@ -231,7 +249,7 @@ export function bindOwnerNote(noteId: string, projectId: string, text: string, r
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "say" || ctx.consumed) return undefined
   if (ctx.project && ctx.project !== projectId) return undefined
-  if (ctx.textHash !== undefined && ctx.textHash !== contentHash(text)) return undefined
+  if (ctx.textHash === undefined || ctx.textHash !== contentHash(text)) return undefined
   const ctxReply = normalizeReplyMessage(ctx.replyTo)
   const noteReply = normalizeReplyMessage(replyTo)
   if (ctxReply && noteReply && ctxReply !== noteReply) return undefined
@@ -348,11 +366,12 @@ export function commitCanonicalOwnerAnswer(
 ): string | undefined {
   const q = get("quest", questId)
   if (!q) return undefined
+  const question = q.questions?.find(x => x.id === questionId)
   const effHash = contentHash(effectiveText)
   if (noteId !== undefined) {
     if (!verifiedOwnerNote(noteId, q.project)) return undefined
     const m = get("message", noteId)
-    if (!m || !noteMatchesAnswer(m, effectiveText)) return undefined
+    if (!m || !noteMatchesAnswer(m, effectiveText, question)) return undefined
     const used = qAnswerByNote.get(noteId)
     if (used) {
       if (used.quest === questId && used.question === questionId && used.value_hash === effHash) return used.id
@@ -410,7 +429,9 @@ export function bindOwnerMemory(projectId: string, memoryId: string, text: strin
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "memory.add" || ctx.consumed) return undefined
   if (ctx.project && ctx.project !== projectId) return undefined
+  if (ctx.textHash === undefined) return undefined
   const h = contentHash(text)
+  if (ctx.textHash !== h) return undefined
   ctx.consumed = true
   ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via })

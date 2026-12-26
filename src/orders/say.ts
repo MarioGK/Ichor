@@ -1,6 +1,7 @@
 /** Orders of the page: say. */
 import type { Orders } from "../orders.ts"
 import { tooMany } from "../auth.ts"
+import { withoutOwnerAction } from "../owner-action.ts"
 import * as shared from "../shared.ts"
 import { search } from "../search.ts"
 import * as voice from "../voice.ts"
@@ -19,8 +20,11 @@ export const orders = {
     }
     // Every word to a God starts agents, so a guest has a limit.
     if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
+    // Deferred voice text is not verbatim owner-typed input, so never mint an owner receipt when voice appends text.
+    const spoken = voice.withText(words, media, me)
+    const send = () => shared.say(me, { id: mid, project: id(x.project), text: spoken, media, re, cites: rawCites })
     // The same words for a God that is not theirs and for one that is not there.
-    await shared.say(me, { id: mid, project: id(x.project), text: voice.withText(words, media, me), media, re, cites: rawCites })
+    await (spoken !== words ? withoutOwnerAction(send) : send())
     return mid ? { got: mid } : undefined
   },
   older: (x, me) => ({ older: shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER))) }),

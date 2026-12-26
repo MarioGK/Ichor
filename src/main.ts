@@ -8,6 +8,7 @@ import { allow } from "./allow.ts"
 import * as add from "./add.ts"
 import { answerQuestion } from "./ask.ts"
 import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
+import { forOwnerApi } from "./owner-view.ts"
 import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
@@ -137,7 +138,7 @@ const withTasks = (q: Quest) => {
   const u = usual(peers, allTasks, q.project, { live: !!proj?.live })
   const est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
   return {
-    ...q,
+    ...forOwnerApi("quest", q),
     tasks,
     say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title }),
     ...(est && { eta: est }),
@@ -183,7 +184,7 @@ const stateOf = (p?: Project) => {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })
     return {
-      ...q,
+      ...forOwnerApi("quest", q),
       say: say(q, qTasks, {
         ask: proj?.push === "ask",
         live: !!proj?.live,
@@ -221,7 +222,8 @@ function events(p?: Project) {
         if (change.kind === "message" && (("doc" in change && change.doc.wake) || ("gone" in change && change.gone.startsWith("wake-")))) return
         if (p && "gone" in change && !known.delete(`${change.kind} ${change.gone}`)) return
         if (p && "doc" in change) { if (!about(change, p.id)) return; known.add(`${change.kind} ${change.doc.id}`) }
-        put(`data: ${JSON.stringify(change)}\n\n`)
+        const shown = "doc" in change ? { kind: change.kind, doc: forOwnerApi(change.kind, change.doc) } : change
+        put(`data: ${JSON.stringify(shown)}\n\n`)
       })
       const beat = setInterval(() => put(": still here\n\n"), 15_000)
       end = () => { off(); clearInterval(beat) }
@@ -255,7 +257,7 @@ function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>
       : undefined
     return {
       ...(typeof rest.project === "string" && { project: rest.project }),
-      ...(typeof rest.text === "string" && { text: rest.text }),
+      ...(typeof rest.text === "string" ? { text: rest.text } : rest.text === undefined ? { text: "" } : {}),
       ...(typeof re?.message === "string" && { replyTo: re.message }),
     }
   }
@@ -295,7 +297,7 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       return Response.json(all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
     }
     if (what === "events" && !ref) { s.timeout(r, 0); return events(p) }
-    if (what === "message") { const m = get("message", ref); return m && !m.wake ? Response.json(m) : missing() }
+    if (what === "message") { const m = get("message", ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() }
     if (what === "quest") { const q = find(ref, p); return q ? Response.json(withTasks(q)) : missing() }
     if (what === "media") { const m = get("media", ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() }
   }
@@ -306,17 +308,17 @@ async function api(r: Request, url: URL, s: Listener<Socket>): Promise<Response>
       const to = byName(x.project) ?? no("There is no such workspace.")
       const mid = opt(x.id, msgId)
       const existing = mid ? get("message", mid) : undefined
-      if (existing) return Response.json(existing)
+      if (existing) return Response.json(forOwnerApi("message", existing))
       const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
       const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
       const cites = await shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
       if (!words && !cites?.length) no("Say something.")
-      return Response.json(runWithOwnerApi(
+      return Response.json(forOwnerApi("message", runWithOwnerApi(
         r,
         "say",
         { project: to.id, text: words, ...(re?.message && { replyTo: re.message }) },
         () => wish(to, { id: mid, text: words, by: "owner", re, cites }),
-      ))
+      )))
     }
     if (what === "quest") {
       const q = find(ref, p)

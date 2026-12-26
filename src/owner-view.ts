@@ -47,6 +47,38 @@ export function scrubEngineText(text: string): string {
     .trim()
 }
 
+const INTERNAL_PROVENANCE_KEYS = ["ownerAction", "repeat", "answerRevision", "correction", "repeatEligible"] as const
+
+/** Strips internal owner-action and repeat metadata from a question or message. */
+export function stripInternalProvenance<T extends object>(item: T): T {
+  const rec = item as Record<string, unknown>
+  let has = false
+  for (const k of INTERNAL_PROVENANCE_KEYS) {
+    if (k in rec) { has = true; break }
+  }
+  if (!has) return item
+  const out = { ...rec }
+  for (const k of INTERNAL_PROVENANCE_KEYS) delete out[k]
+  return out as T
+}
+
+/** Strips internal owner-action and repeat metadata for bearer API responses without stripping Run.link or agents. */
+export function forOwnerApi<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  if (kind === "message") return stripInternalProvenance(doc as Docs["message"]) as Docs[K]
+  if (kind === "quest") {
+    const q = doc as Docs["quest"]
+    if (!q.questions?.length) return doc
+    let changed = false
+    const questions = q.questions.map(item => {
+      const cleaned = stripInternalProvenance(item)
+      if (cleaned !== item) changed = true
+      return cleaned
+    })
+    return (changed ? { ...q, questions } : doc) as Docs[K]
+  }
+  return doc
+}
+
 function stripRun(r?: Run): Run | undefined {
   if (!r) return undefined
   const { link: _, ...rest } = r
@@ -100,6 +132,8 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
         let qChanged = false
         const qs = q.questions.map(item => {
           const rec = item as typeof item & { settleRun?: unknown }
+          const stripped = stripInternalProvenance(rec)
+          const hasInternal = stripped !== rec || "settleRun" in rec
           const why = item.why ? scrubEngineText(item.why) : item.why
           const restricted = item.kind === "asked" && secretQuestion(item)
           let partsChanged = false
@@ -111,9 +145,9 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
                 return { ...part, text }
               })
             : item.parts
-          if (!restricted && !("settleRun" in rec) && why === item.why && !partsChanged) return item
+          if (!restricted && !hasInternal && why === item.why && !partsChanged) return item
           qChanged = true
-          const { settleRun: _, ...qRest } = rec
+          const { settleRun: _, ...qRest } = stripped
           if (restricted) return { ...qRest, why, secret: true, parts: item.parts.map(part => ({ ...part, choices: [] })) }
           return { ...qRest, why, parts: cleanParts }
         })
@@ -156,11 +190,12 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
     }
     case "message": {
       const m = doc as Docs["message"]
+      const stripped = stripInternalProvenance(m)
       const text = m.from === "god" ? scrubEngineText(m.text) : m.text
       const becameWhy = m.became?.why ? scrubEngineText(m.became.why) : m.became?.why
-      if (text === m.text && becameWhy === m.became?.why) return doc
+      if (stripped === m && text === m.text && becameWhy === m.became?.why) return doc
       return {
-        ...m,
+        ...stripped,
         text,
         ...(m.became && becameWhy !== m.became.why && { became: { ...m.became, why: becameWhy } }),
       } as Docs[K]
