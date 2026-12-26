@@ -8,7 +8,7 @@ import type { Trial } from "../trial.ts"
 export default async ({ scenario, need: must, gitCmd }: Trial) => {
   const need: Trial["need"] = must
 
-  await scenario("take it back: a change that two of a train both made stays for the other", async c => {
+  await scenario("the train: finished quests that wait are joined — take it back: a change that two of a train both made stays for the other", async c => {
     const { lookUndo } = await import("../../src/undo.ts")
     // The engine runs Git in a login shell. Reproduce Git 2.39's missing option even on newer hosts.
     writeFileSync(join(root, ".bash_profile"), `
@@ -48,7 +48,7 @@ git() {
       const tulip = branch("tulip", base, { "setting.txt": "enabled\n", "tulip.txt": "tulip\n" })
       let commit = together("rose", "tulip")
       const look = async (tip: string, other?: string) => {
-        const r = await lookUndo(p, { n: 1, title: "x", base, tip, commit }, [], other ? [{ base, tip: other }] : [])
+        const r = await lookUndo(p, { n: 1, title: "x", base, tip, commit }, [], other ? [{ base, tip: other, joined: other === commit }] : [])
         need("found" in r, `The look found nothing: ${JSON.stringify(r)}`)
         return r.found.can
       }
@@ -96,6 +96,12 @@ git() {
         const tree = git("--git-dir", p.url, "rev-parse", "main^{tree}")
         need(tree === git("rev-parse", `${keep}^{tree}`), `Taking out ${take} must leave exactly ${keep} on main.`)
       }
+
+      // This time Lily had already merged Iris in its own version, before the train landed.
+      const lilyOwn = commit
+      commit = together("iris", "lily-joined")
+      need(await look(iris) === "yes", "The reverse patch alone removes iris.txt.")
+      need(await look(iris, lilyOwn) === "clash", "Lily's own merge must keep iris.txt.")
 
       const oak = branch("oak", base, { "oak.txt": "oak\n" }, "run.sh")
       const pine = branch("pine", base, { "pine.txt": "pine\n" }, "run.sh")
