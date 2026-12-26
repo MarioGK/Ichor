@@ -952,7 +952,7 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   // A member reads the same as the owner, but what only others may do waits for the owner.
   const s = sayAll(q, tasks, opts)
   if (s.group === "you" && !needsYou(q)) {
-    const g = guestHandlers[q.state](opts)
+    const g = guestHandlers[q.state](q, opts)
     if (q.state === "asking" || q.state === "push?" || q.state === "stuck") return { ...g, group: "wait" }
     return { now: "It waits for the owner.", next: s.next, you: "The owner decides how it goes on.", needs: false, group: "wait" }
   }
