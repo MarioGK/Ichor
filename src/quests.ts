@@ -153,7 +153,7 @@ export type Kept = Quest & {
   /** Tests that were wrong themselves and were put right, in the words of those who did it. The Angel looks at exactly these. */
   testsRighted?: string[]
   /** The Leader or the Angel was replaced once because it took too long. */
-  slow?: { leader?: boolean; judge?: boolean; /** What the Leader that took too long had found. */ said?: string }
+  slow?: { leader?: boolean; judge?: boolean; /** The Angel of a small quest was asked for its answer. */ told?: boolean; /** What the Leader that took too long had found. */ said?: string }
   /** The version that the Angel passed. When only a join with main came after it, the Angel looks at that join alone. */
   passed?: string
   /** It failed together with others, so it is tried by itself before it goes live. */
@@ -3594,10 +3594,17 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   if (get("project", q.project)?.archived || now?.state !== "judging" || !!now.short || !now.judge || !unchanged(now.judge, r)) return
   if (l.state === "busy") {
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...now.judge, link: l.link } }) as Kept : now
-    const overMs = Date.now() - runSince(r) - HOUR.angel
+    if (cur.small && !cur.slow?.told && Date.now() - runSince(r) > HOUR.look) {
+      save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
+      tellRun(r, () => prompts.LOOK_NOW, keepJudge(cur)).catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
+      return
+    }
+    // Its time begins anew once the question has arrived.
+    if (sending.has(r.thread)) return
+    const overMs = Date.now() - runSince(r) - (cur.small ? HOUR.look : HOUR.angel)
     if (!cur.slow?.judge && overMs > 0 && clockMayReplace(cur, "judge", r, overMs)) {
-      const why = replacedWhy("judge")
-      if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
+      const why = replacedWhy("judge", cur.small ? 2 * HOUR.look : HOUR.angel)
+      if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true, told: undefined }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
     return
   }
