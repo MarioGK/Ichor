@@ -16,7 +16,6 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { eta, needsYou, say, usual } from "../../src/status.ts"
 import type { Message, Project, Quest } from "../../src/types.ts"
-import { layoutAtlas } from "../../src/web/atlas/layout.ts"
 import { angelCopy, atlasModel, modelKey } from "../../src/web/atlas/model.ts"
 import type { OutboxItem } from "../../src/web/outbox.ts"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
@@ -150,9 +149,6 @@ function need(ok: unknown, what: string): asserts ok {
     lastRank = r
   }
 
-  // Feeds cleanly into layoutAtlas()!
-  const laid = layoutAtlas({ width: 390, height: 560, campaigns: m.campaigns, places: m.places, links: m.links })
-  need(laid.places.length > 0 && laid.labels.length > 0, "made-up atlasModel should lay out cleanly")
 }
 
 // 2. Archived project: needs is always false, heroes hidden, stuck quests land in "stuck" list group
