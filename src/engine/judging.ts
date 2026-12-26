@@ -16,7 +16,7 @@ import { extractBlock, forbiddenSmall, normalizePath, parseNameStatusZ } from ".
 import { FINDING_MAX, FINDINGS_MAX, type Kept, message, clean, list, texts, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
 import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, mainFrom, numbers } from "./say.ts"
 import { type Event, move, record, stepEvent, closeWait, judgeOpen, times, withThread } from "./record.ts"
-import { sending, runSince, tellRun, settle, halt, over, builtWith, agent, keepJudge, unusable } from "./threads.ts"
+import { sending, runSince, tellRun, settle, halt, over, limitReason, agent, keepJudge, unusable } from "./threads.ts"
 import { wait, gitWait } from "./waits.ts"
 import { lastTryBranch, leaveLane } from "./lane.ts"
 import { attend, askTurn, car, riding, leaveTrain } from "./turn.ts"
@@ -175,14 +175,14 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const starts = (beforeJudge.starts ?? 0) + 1
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
-    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, ...(beforeJudge.small && { effort: "medium" }), instead: beforeJudge.instead, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge, avoid: builtWith(q.id),
+    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
       message: files => beforeJudge.small
         ? prompts.look(p, beforeJudge, { files, proofs: proofsText || undefined })
         : prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
-    const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model }] : []
+    const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
     if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
   }

@@ -3,6 +3,7 @@ import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
+import { LIMIT } from "./models.ts"
 import { pickLevel, splitModel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
@@ -36,6 +37,20 @@ const fits = (text: string) => { if (text.length > MOST) throw new Error(`The me
 const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connection (refused|reset|closed)|broken pipe|econn|not running|could not (reach|resolve)|database is locked|temporar|early eof|unable to access|index\.lock/i
 const said = (r: Ran) => `${r.err}\n${r.out}`.trim()
 const short = (r: Ran) => (r.err || r.out).trim().slice(0, 300) || "no word from it"
+
+function serverModel(s: Server, model: string) {
+  return (s.rented || s.proxied ? rentedName(model)?.model : undefined) ?? model
+}
+
+// Keep the CLI verdict when truncation or a server alias would change it.
+function cliError(r: Ran, actual: string, selected: string) {
+  const raw = (r.err || r.out).trim()
+  const display = short(r)
+  if (actual === selected && raw.length <= 300) return display
+  const limited = LIMIT.test(raw, actual)
+  if (limited === LIMIT.test(display, selected)) return display
+  return limited ? `${splitModel(selected).provider} usage limit reached` : `CLI error: ${display.slice(0, 289)}`
+}
 
 /** `claudeAgent/claude-opus-5-6:high` */
 export function model(text: string) {
@@ -872,7 +887,7 @@ export async function start(s: Server, p: Project, x: { title: string; message: 
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
-      return { err: short(r), retryable: passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
+      return { err: cliError(r, there, x.model), retryable: passing.test(said(r)), noProject: /no t3 code project/i.test(said(r)) }
     }
 
     const hasSound = !!x.sound?.attachments.length
@@ -1066,7 +1081,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
       beforeQIds ??= curQIds
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
       if (x.ok) return hear.unsure(r)
-      why = short(x)
+      why = cliError(x, serverModel(s, r.model), r.model)
       if (!passing.test(said(x))) break
     } else {
       why = short(d)
@@ -1078,6 +1093,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
 }
 
 export type Look = {
+  providerLimited?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
   text: string
   link: string
@@ -1152,7 +1168,8 @@ export async function look(r: Run, fresh = false): Promise<Look> {
 }
 
 async function reallyLook(r: Run): Promise<Look> {
-  const d = await show(at(r), r.thread, 1)
+  const s = at(r)
+  const d = await show(s, r.thread, 1)
   if (!("thread" in d)) {
     const gone = GONE.test(said(d))
     return { state: gone ? "failed" : "unknown", text: "", link: r.link, why: gone ? "The agent's messages are gone from its server." : short(d), ...(gone && { gone: true }) }
@@ -1186,7 +1203,12 @@ async function reallyLook(r: Run): Promise<Look> {
   }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
-  if (status !== "completed" && status !== "idle") return { state: "failed", text, link, runCount, updatedAt, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
+  if (status !== "completed" && status !== "idle") {
+    // A shortened JSON object cannot be parsed. Keep only the verdict and a bounded explanation.
+    const error = d.error ? JSON.stringify(d.error) : ""
+    return { state: "failed", text, link, runCount, updatedAt, providerLimited: LIMIT.test(error, serverModel(s, r.model)),
+      why: error ? error.slice(0, 300) : `The agent ended with "${status}".` }
+  }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
   return { state: "done", text, link, runCount, updatedAt }

@@ -6,8 +6,9 @@ import { stepIsHeld } from "../stuck.ts"
 import type { Project, Quest } from "../types.ts"
 import { classifyWait, nextQuestWait } from "../waits.ts"
 import { type KeptTask, tasksOf, fresh } from "./kept.ts"
-import { type Event, writeQuest, move } from "./record.ts"
-import { pickFor, fitFor } from "./threads.ts"
+import { type Event, writeQuest, move, times } from "./record.ts"
+import { short, about } from "./say.ts"
+import { decisionFor } from "./threads.ts"
 
 export const MEASURING = "The servers are being measured."
 
@@ -26,7 +27,7 @@ export function currentWait(p: Project, q: Quest): Wait | undefined {
   for (const t of tasks) {
     if (t.state === "waiting" && t.after.every(done)) {
       if (stepIsHeld(q, "task", t.n)) continue
-      const m = pickFor(p, "party", q, t.model, undefined, (t as KeptTask).merge ? undefined : fitFor(p, t))
+      const m = decisionFor(p, q, t)
       if ("wait" in m) {
         if (m.wants) return m
         owner ??= m

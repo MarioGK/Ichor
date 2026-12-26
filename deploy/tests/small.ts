@@ -117,6 +117,11 @@ try {
       "src/userKeys.ts",
       "src/user-keys.ts",
       "src/signIn.tsx",
+      "src/sign-in.ts",
+      "src/log_in.ts",
+      "src/orders/people.ts",
+      "src/undo-data.ts",
+      "src/engine/worker.ts",
       "src/loginPage.tsx",
       "src/OAuthClient.ts",
       "src/sessionStore.ts",
@@ -156,7 +161,27 @@ try {
       "src/takeback.ts",
       "src/web/settings/tabs/rent.tsx",
       "src/web/settings/tabs/people.tsx",
+      "src/web/settings/tabs/live.tsx",
+      "src/web/settings/tabs/memory.tsx",
+      "src/web/settings/tabs/hire.tsx",
+      "src/web/game/board.tsx",
+      "src/web/game/quest.tsx",
+      "src/web/game/golive.tsx",
+      "src/web/game/chat.tsx",
+      "src/web/game/glance.ts",
+      "src/web/game/search.tsx",
+      "src/web/game/world.tsx",
+      "src/web/promises.tsx",
+      "src/web/quest.tsx",
+      "src/web/atlas/index.tsx",
+      "src/web/atlas/needs.tsx",
+      "src/web/atlas/sheet.tsx",
       "src/web/game/gate.tsx",
+      "src/web/game/servers.tsx",
+      "src/web/game/heroes.tsx",
+      "src/web/fresh.tsx",
+      "src/web/folder.tsx",
+      "src/web/todo.tsx",
       "src/payments.ts",
       "src/secrets.ts",
       "src/tokens.ts",
@@ -173,9 +198,10 @@ try {
       "src/web/style.css",
       "src/web/accessibility.css",
       "src/web/current.tsx",
-      "src/web/game/board.tsx",
-      "src/web/game/quest.tsx",
+      "src/web/game/board-shared.css",
+      "src/web/game/quest.css",
       "src/web/game/news.tsx",
+      "src/web/game/trophies.tsx",
       "src/status.ts",
       "src/slow-words.ts",
       "docs/ui.md",
@@ -184,6 +210,9 @@ try {
 
   // 6. extractBlock & parseNameOnlyZ
   {
+    const diff = "M\0docs/@diff-end.txt\0D\0notes.txt\0"
+    const complete = extractBlock(`@diff-start\0${diff}@diff-end\n`, "@diff-start", "@diff-end")
+    need(complete === diff && forbiddenSmall(parseNameStatusZ(complete))?.includes("notes.txt"), "A marker in a path must not hide a deletion.")
     const raw = "@ready\n@head abc\n@qfiles-start\0a.txt\0b dir/c.txt\0@qfiles-end\n"
     const block = extractBlock(raw, "@qfiles-start", "@qfiles-end")
     need(block !== undefined, "extractBlock must find block")

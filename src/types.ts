@@ -899,6 +899,10 @@ export type Task = {
   brief: string
   role?: Role
   model?: string
+  /** How this task's model was decided: owner override, Teach rule, or automatic routing. */
+  modelSource?: "owner" | "rule" | "automatic"
+  /** Short plain reason why this model was chosen or why routing waited. */
+  modelWhy?: string
   /** The owner's rule by which the model was chosen. */
   rule?: RuleMark
   /** Set when another model does it than the rule names. */

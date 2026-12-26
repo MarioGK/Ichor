@@ -8,6 +8,7 @@ import type { Clash, Turn } from "../turn.ts"
 import type { UndoRange } from "../undo.ts"
 import type { Train } from "../undo-train.ts"
 import type { Prove, Quest, Run, Task } from "../types.ts"
+import type { Preference } from "../task-dispatch.ts"
 import { eventsAfterLarge } from "./lane.ts"
 import { busy } from "../quests.ts"
 
@@ -97,7 +98,7 @@ export type Kept = Quest & {
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
-export type KeptTask = Task & {
+export type KeptTask = Task & Preference & {
   /** True after a non-limit failed sound turn so the next try uses words. */
   soundFailed?: boolean
   /** It was given to another agent once because it took too long. */
