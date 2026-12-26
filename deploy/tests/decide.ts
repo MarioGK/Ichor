@@ -81,6 +81,7 @@ try {
 
   for (const [i, text] of [
     "Please type your Stripe key here", "What is your account passcode?", "Please enter your banking PIN",
+    "Please supply your Stripe key", "Your Stripe key?", "Please paste your GitHub PAT",
   ].entries()) {
     const q = mkQuestWithQuestion("credential-" + i, 50 + i, "unread")
     const item = { ...q.questions![0]!, kind: "asked" as const, parts: [{ text, choices: ["Type it here"] }] }
