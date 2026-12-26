@@ -10,18 +10,23 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { say } from "../../src/status.ts"
 import type { Message, Project } from "../../src/types.ts"
 import { worldLayout, worldModel } from "../../src/web/atlas/cities.ts"
+import { cityCards } from "../../src/web/atlas/city-model.ts"
+import { CityContent } from "../../src/web/atlas/city-view.tsx"
 import { AtlasFallback, AtlasPlaceholder } from "../../src/web/atlas/host.tsx"
-import { atlasStage, cityDestination, dismissAtlasSheet } from "../../src/web/atlas/index.tsx"
+import * as atlas from "../../src/web/atlas/index.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { escapeTarget, resolveView } from "../../src/web/atlas/route.ts"
 import { latestUnseenReply, oneLineReply } from "../../src/web/atlas/seen.ts"
+import { AtlasSheetView } from "../../src/web/atlas/sheet.tsx"
 import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
 import { QuestsView } from "../../src/web/game/board.tsx"
 import { parseRoute } from "../../src/web/ui.tsx"
 import { oldLink } from "../../src/web/routes.ts"
 import { leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
+
+const { atlasStage, cityDestination, dismissAtlasSheet } = atlas
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -283,6 +288,75 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     onSelectCitadel: noop,
   }))
   need(emptyMapHtml.includes("No quests yet") && !emptyMapHtml.includes("data-quest"), "Empty WorldView state wrong.")
+}
+
+// A world tap follows membership, even when the gold number stays at one.
+{
+  const hero = { ...leaders[0]!, field: "Design / UI" }
+  const asking = { ...quests.find(q => q.id === "q-asking")!, hero: hero.id }
+  const delivered = { ...quests.find(q => q.state === "delivered")!, hero: hero.id }
+  const path = `w/${project.id}/city/design%20%2F%20ui`
+  const noop = () => {}
+
+  function fixture(list: typeof quests) {
+    const byId = new Map(list.map(q => [q.id, q]))
+    const input = { project, quests: list, leaders: [hero], tasks: tasks.filter(t => byId.has(t.quest)), now: NOW }
+    const totals = counts({ ...input, projects: [project] })
+    const model = atlasModel({ ...input, messages: [], sending: [] })
+    const world = worldModel({ ...input, scope: totals.forProject(project.id), model })
+    const city = world.cities[0]!
+    const build = (id: string) => atlas.questSheet(id, byId, model.byId, false)
+    function tap(id = city.id) {
+      const selected: string[] = []
+      const paths: string[] = []
+      if (typeof atlas.activateCity === "function") {
+        atlas.activateCity(project.id, world.cities, id, build, q => selected.push(q), p => paths.push(p))
+      } else {
+        // The before run has only the original city destination.
+        const destination = cityDestination(project.id, world.cities, id)
+        if (destination) paths.push(destination)
+      }
+      return { selected, paths }
+    }
+    return { world, city, byId, model, totals, build, tap }
+  }
+
+  const lone = fixture([asking])
+  const tap = lone.tap()
+  need(tap.paths.length === 0 && tap.selected.length === 1 && tap.selected[0] === asking.id,
+    `One tap must select the lone quest once without navigating, got ${JSON.stringify(tap)}.`)
+  const data = lone.build(tap.selected[0])
+  need(data?.quest.id === asking.id && data.status.act?.what === "go", "The selected quest must offer Go.")
+  const sheet = renderToStaticMarkup(createElement(AtlasSheetView, {
+    data, open: true, canClose: true, onClose: noop, onTell: () => true, onAct: noop, onSelectQuest: noop,
+  }))
+  need(sheet.includes(`data-place="${asking.id}"`) && /data-main-button[^>]*>Go<\/button>/.test(sheet),
+    "The open sheet must show the selected quest's Go button.")
+  const stale = lone.tap("city:removed")
+  need(!stale.paths.length && !stale.selected.length, "A stale city must neither navigate nor select another quest.")
+  const direct = atlasStage(parseRoute(`#${path}`), project.id, lone.world.cities)
+  need(direct.city === lone.city, "Explicit links must still open a one-quest city.")
+  delete lone.model.byId[asking.id]
+  const missing = lone.tap()
+  need(!missing.selected.length && missing.paths[0] === path, "Without sheet data the city must still open.")
+  need(fixture([]).tap().paths[0] === path, "An empty city must still open.")
+
+  const many = fixture([asking, delivered])
+  need(many.city.needs === 1 && many.city.quests.length === 2, "Expected one need among two quests.")
+  const browse = many.tap()
+  need(!browse.selected.length && browse.paths.length === 1 && browse.paths[0] === path,
+    "One need among several quests must open the encoded city path.")
+  const marked = parseRoute(`#${browse.paths[0]}/${delivered.id}`)
+  const stage = atlasStage(marked, project.id, many.world.cities)
+  need(stage.city === many.city && marked.quest === delivered.id, "The marked delivery must stay in its city.")
+  const cards = cityCards(stage.city, many.byId, many.model.byId, many.totals.questGroup, false, many.world)
+  const html = renderToStaticMarkup(createElement(CityContent, {
+    projectId: project.id, city: stage.city, cards, marked: marked.quest, hidden: false,
+    deliveredOpen: true, onToggleDelivered: noop,
+  }))
+  for (const q of [asking, delivered]) {
+    need(html.includes(`href="#w/${project.id}/quest/${q.id}"`), `Missing city link to ${q.id}.`)
+  }
 }
 
 // =========================================================================

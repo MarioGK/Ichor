@@ -5,11 +5,12 @@
  */
 import { memo, useMemo, useState, type RefObject } from "react"
 import type { QuestEta, Status, StatusAction } from "../../status.ts"
-import type { Project, Quest } from "../../types.ts"
+import type { Project, Quest, Task } from "../../types.ts"
 import { agentsLabel, formatCountLine, type CountGroup } from "../counts.ts"
 import { SvgArt, useSubject } from "../game/art.tsx"
 import {
   Button,
+  FirstMark,
   Glyph,
   Left,
   Now,
@@ -105,6 +106,7 @@ export type SheetData =
   | {
       kind: "quest"
       quest: Quest
+      tasks?: Task[]
       status: Status
       glance?: QuestGlance
       eta?: QuestEta
@@ -446,6 +448,12 @@ export const AtlasSheetView = memo(function AtlasSheetView({
 
   const questBadge = data.kind === "quest" ? questStateBadge(data.quest, data.status, data.glance) : null
   const questEtaShort = data.kind === "quest" ? data.eta?.short : undefined
+  const questFirst =
+    data.kind === "quest"
+    && !data.archived
+    && !!data.quest.first
+    && data.quest.state !== "delivered"
+    && data.quest.state !== "stopped"
   const cityCountLine = data.kind === "city"
     ? formatCountLine({
         needsYou: data.city.needs,
@@ -462,6 +470,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     data-kind={data.kind}
     data-place={placeId}
     data-needs={isNeeds || undefined}
+    data-first={questFirst || undefined}
     aria-label="Place details"
   >
     <div className="atlas-sheet-grab" aria-hidden="true"><span /></div>
@@ -483,6 +492,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         </>}
         {data.kind === "quest" && questBadge && <>
           {data.quest.n !== undefined && <span className="atlas-sheet-num gk-num">#{data.quest.n}</span>}
+          {questFirst && <FirstMark />}
           {data.campaignName && <span className="atlas-sheet-camp">{data.campaignName}</span>}
           <Tag
             tone={questBadge.tone}
@@ -808,6 +818,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
         {!data.archived && (
           <Orders
             q={data.quest}
+            tasks={data.tasks}
             tell={(what, text) => onTell(data.quest.id, what, text)}
             mainAction={data.status.act?.what}
             quiet
