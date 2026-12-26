@@ -279,9 +279,21 @@ async function clickVisible(page: BrowserPage, selector: string, label: string) 
 async function openOwner(page: BrowserPage, url: string, key: string, hash: string, waitSelector: string, label: string) {
   await installErrorGuard(page)
   await page.goto(`${url}/open/${encodeURIComponent(key)}`)
-  await page.waitFor(`document.querySelector(".mn-scroll .mn-row")`, `${label}: owner signed in`)
+  await page.waitFor(`document.querySelector(".mn-scroll .mn-row")`, `${label}: owner signed in`, 25_000)
   await page.eval(`location.hash = ${JSON.stringify(hash)}`)
-  await page.waitFor(waitSelector, `${label}: target view loaded`)
+  await page.waitFor(waitSelector, `${label}: target view loaded`, 25_000)
+}
+
+/** Runs independent scene functions side by side with bounded concurrency so parallel server builds never starve page loads. */
+async function runPool(tasks: readonly (() => Promise<void>)[], concurrency: number) {
+  let next = 0
+  const worker = async () => {
+    while (next < tasks.length) {
+      const fn = tasks[next++]!
+      await fn()
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, worker))
 }
 
 async function fetchStoredMessage(url: string, key: string, msgId: string): Promise<Message> {
@@ -334,13 +346,13 @@ const started = Date.now()
 let proofSummaryLines: string[] = []
 
 try {
-  await Promise.all([
+  await runPool([
     // =========================================================================
     // SCENE 1: QUEST PAGE (Plan risks, long Goal + Show all + cut, Proof output,
     //          Delivered built/look, Details timeline, Mouse + Keyboard + Touch,
     //          Back to place + highlight, Gone/changed words banner)
     // =========================================================================
-    (async () => {
+    async () => {
       const qMain: Quest = {
         id: "q-page-1",
         n: 7,
@@ -607,13 +619,13 @@ try {
       } finally {
         await Promise.all([page.close(), ichor.close()])
       }
-    })(),
+    },
 
     // =========================================================================
     // SCENE 2: FINDINGS OF THE ANGEL & EVIDENCE (open round, wounds + healed fold,
     //          evidence fold, small things left; mouse, keyboard, touch 390px; gone)
     // =========================================================================
-    (async () => {
+    async () => {
       const qFight: Quest = {
         id: "q-fight-1",
         n: 12,
@@ -756,13 +768,13 @@ try {
       } finally {
         await Promise.all([page.close(), ichor.close()])
       }
-    })(),
+    },
 
     // =========================================================================
     // SCENE 3: TASKS (PartsMap detail: title, brief, done means, result, summary,
     //          check, reasons; mouse, keyboard, touch 390px; way back; deleted task)
     // =========================================================================
-    (async () => {
+    async () => {
       const qTasks: Quest = {
         id: "q-tasks-1",
         n: 19,
@@ -900,12 +912,12 @@ try {
       } finally {
         await Promise.all([page.close(), ichor.close()])
       }
-    })(),
+    },
 
     // =========================================================================
     // SCENE 4: TWO PAGES IN ONE MESSAGE + SHARED-GOD QUEST PAGE (#w/hall/quest/...)
     // =========================================================================
-    (async () => {
+    async () => {
       const GUEST_TOKEN = "guest-session-token-cite-places-scene-4-123456"
       const qA: Quest = {
         id: "q-two-a",
@@ -979,7 +991,7 @@ try {
             await installErrorGuard(guestPage)
             await guestPage.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
             await guestPage.goto(`${ichor.url}/#w/hall/quest/q-hall-1`)
-            await guestPage.waitFor(`document.querySelector('[data-quest="q-hall-1"]')`, "s4 member hall quest ready")
+            await guestPage.waitFor(`document.querySelector('[data-quest="q-hall-1"]')`, "s4 member hall quest ready", 25_000)
           })(),
         ])
 
@@ -1055,12 +1067,12 @@ try {
       } finally {
         await Promise.all([ownerPage.close(), guestPage.close(), ichor.close()])
       }
-    })(),
+    },
 
     // =========================================================================
     // SCENE 5: AGENT'S WORK (incl. long multi-part jump-back) & GOD'S TURN
     // =========================================================================
-    (async () => {
+    async () => {
       const godTurnAt = ago(25)
       const qAg: Quest = {
         id: "q-ag-1",
@@ -1275,14 +1287,14 @@ try {
       } finally {
         await Promise.all([page.close(), ichor.close()])
       }
-    })(),
+    },
 
     // =========================================================================
     // SCENE 6: LINES OF A CHANGE (local bare Git repo, shadow-root selection,
     //          single/multi-line, split starting side, line-number mouse/kbd/touch,
     //          way back lit lines, changed/gone line banner, shots)
     // =========================================================================
-    (async () => {
+    async () => {
       const tmpGit = mkdtempSync(join(tmpdir(), "ichor-cite-changes-"))
       const gitSh = (cwd: string, args: string[]) => {
         const r = Bun.spawnSync(["git", ...args], {
@@ -1371,7 +1383,7 @@ try {
         const part = document.querySelector('[data-file-card="src/calc.ts"] .chg-part[data-cite-diff]');
         const sr = part?.querySelector("diffs-container")?.shadowRoot;
         return Boolean(sr && sr.querySelectorAll("[data-line]").length >= 4);
-      })()`, "s6 diff shadow lines rendered", 12_000)
+      })()`, "s6 diff shadow lines rendered", 25_000)
 
       const dragInShadow = async (startSub: string, endSub: string, startCol?: string, endCol?: string) => {
         const pts = await page.eval<{ sx: number; sy: number; ex: number; ey: number } | null>(`(() => {
@@ -1592,8 +1604,8 @@ try {
         await Promise.all([page.close(), ichor.close()])
         rmSync(tmpGit, { recursive: true, force: true })
       }
-    })(),
-  ])
+    },
+  ], 3)
 
   const sec = ((Date.now() - started) / 1000).toFixed(1)
   console.log(`All cite-places checks passed in ${sec}s.\n${proofSummaryLines.join("\n")}${shotsDir ? `\nShots written to ${shotsDir}.` : ""}`)
