@@ -182,7 +182,7 @@ export function buildAtlasOverview(
     if (cityIds && (!a.questId || !cityIds.has(a.questId))) continue
     const whoClean = angelCopy(a.who)
     const doesClean = angelCopy(a.does)
-    const genericDoes = /^the angel tries everything/i.test(doesClean) || /^joins it with/i.test(doesClean)
+    const genericDoes = /^the angel verifies the change/i.test(doesClean) || /^joins it with/i.test(doesClean)
     const who = a.kind === "judge" && a.questN !== undefined ? `Angel · #${a.questN}` : whoClean
     const qTitle = a.questId ? questById.get(a.questId)?.title : undefined
     const does = genericDoes && qTitle ? qTitle : doesClean

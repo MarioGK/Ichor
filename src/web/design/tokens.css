@@ -100,6 +100,8 @@
   --ignite: 1.6s cubic-bezier(.16, 1, .3, 1);
   --halo: 1.6s ease-out;
   --highlight: 2.4s ease-out;
+  --map-wind: 19s;
+  --map-journey: 12s;
   --map-pulse: 2.4s ease-in-out;
   --map-glow: 900ms ease-out;
   --map-wave: 1.1s ease-out;

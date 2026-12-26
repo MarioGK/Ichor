@@ -1,0 +1,120 @@
+/** Exercise ambient map motion in the real atlas and navigate by touch while it plays. */
+import { madeUpWorld } from "../made-up-worlds.ts"
+import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
+
+const chromeBin = findChromium()
+if (!chromeBin) {
+  console.log("Atlas motion: skipped (no Chromium available).")
+  process.exit(0)
+}
+
+function need(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message)
+}
+
+const { project, leaders, quests, tasks } = madeUpWorld({ cities: 7, quests: 42 })
+const atlas = await startIchor({
+  docs: [
+    { kind: "project", id: project.id, doc: project },
+    ...leaders.map(doc => ({ kind: "leader", id: doc.id, doc })),
+    ...quests.map(doc => ({ kind: "quest", id: doc.id, doc })),
+    ...tasks.map(doc => ({ kind: "task", id: doc.id, doc })),
+  ],
+})
+const weather = 'document.querySelector(".atlas-weather")'
+const playing = `${weather}.getAnimations({ subtree: true }).some(animation => animation.playState === "running")`
+const look = (page: Page, reduce: boolean) => page.cdp("Emulation.setEmulatedMedia", {
+  features: [
+    { name: "prefers-color-scheme", value: "dark" },
+    { name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" },
+  ],
+})
+const setStrength = (page: Page, strength: "none" | "strong") => page.eval(`(() => {
+  const oldValue = localStorage.getItem("effects")
+  const newValue = JSON.stringify({ ...JSON.parse(oldValue ?? "{}"), strength: ${JSON.stringify(strength)} })
+  localStorage.setItem("effects", newValue)
+  window.dispatchEvent(new StorageEvent("storage", { key: "effects", oldValue, newValue, storageArea: localStorage }))
+})()`)
+const setHidden = (page: Page, hidden: boolean) => page.eval(`(() => {
+  ${hidden ? 'Object.defineProperty(document, "hidden", { configurable: true, value: true })' : "delete document.hidden"}
+  document.dispatchEvent(new Event("visibilitychange"))
+})()`)
+const pin = `(() => {
+  const button = document.querySelector("button.atlas-city[data-place]")
+  const { x, y, width, height } = button.getBoundingClientRect()
+  return { x: x + width / 2, y: y + height / 2, width, height, label: button.dataset.place }
+})()`
+const sceneryAligned = `(() => {
+  const scene = ${weather}.getBoundingClientRect()
+  const painting = document.querySelector(".atlas-realm").getBoundingClientRect()
+  return ["left", "top", "width", "height"].every(edge => Math.abs(scene[edge] - painting[edge]) < 1)
+})()`
+
+try {
+  await withPage({ chromeBin, viewport: "phone" }, async page => {
+    await look(page, false)
+    await page.goto(atlas.url + "/open/" + encodeURIComponent(atlas.key))
+    await page.eval(`location.hash = "#w/${project.id}"`)
+    await page.waitFor('document.querySelectorAll("button.atlas-city[data-place]").length === 7', { label: "7 city pins" })
+    await page.eval("document.fonts.ready.then(() => true)")
+
+    need(await page.eval(`${weather}?.getAttribute("aria-hidden") === "true"`), "Map scenery is missing or exposed to assistive technology.")
+    await page.waitFor(sceneryAligned, { label: "the animated layer matches the painted map crop" })
+    need(await page.eval(`(async () => {
+      const texture = new Image()
+      const mist = ${weather}.querySelector(".atlas-mist")
+      const source = getComputedStyle(mist).backgroundImage
+      if (!source.includes("/weather-v1.webp")) return false
+      texture.src = "/weather-v1.webp"
+      await texture.decode()
+      return texture.naturalWidth === 256 && texture.naturalHeight === 256
+    })()`), "The map weather sprite did not decode.")
+    const motion = `[...(${weather}).querySelectorAll(".atlas-mist, .atlas-spire")].map(target => {
+      const style = getComputedStyle(target)
+      return [style.transform, style.opacity]
+    })`
+    await page.waitFor(playing, { label: "map scenery moving" })
+    const before = await page.eval(`JSON.stringify(${motion})`)
+    const spot = await page.eval<{ x: number; y: number; width: number; height: number; label: string }>(pin)
+    await page.waitFor(`JSON.stringify(${motion}) !== ${JSON.stringify(before)}`, { label: "mist or lights visibly changed" })
+    need(await page.eval(`JSON.stringify(${pin}) === ${JSON.stringify(JSON.stringify(spot))}`), "The city label moved with the scenery.")
+    need(spot.width >= 44 && spot.height >= 44, "The city tap target is below 44 × 44 px.")
+    need(await page.eval(`document.elementFromPoint(${spot.x}, ${spot.y})?.closest("button.atlas-city")?.dataset.place === ${JSON.stringify(spot.label)}`),
+      "Scenery intercepts the city tap.")
+
+    const couriers = `[...document.querySelectorAll(".atlas-courier")].map(courier => {
+      const map = document.querySelector(".atlas-stage").getBoundingClientRect()
+      const { x, y, width, height } = courier.getBoundingClientRect()
+      if (width <= 0 || height <= 0 || x < map.left || x + width > map.right || y < map.top || y + height > map.bottom) return null
+      return getComputedStyle(courier).offsetDistance
+    })`
+    await page.waitFor(`${couriers}.some(distance => distance !== null)`, { label: "a courier on a visible road" })
+    const distances = await page.eval<(string | null)[]>(couriers)
+    await page.waitFor(`${couriers}.some((distance, index) => {
+      const previous = ${JSON.stringify(distances)}[index]
+      return previous != null && distance !== null && distance !== previous
+    })`, { label: "a visible courier moves along the road" })
+
+    await setHidden(page, true)
+    await page.waitFor(`document.querySelector("main.atlas[data-hidden]") && !(${playing})`, { label: "motion paused on tab hide" })
+    await setHidden(page, false)
+    await page.waitFor(playing, { label: "motion resumed on tab show" })
+
+    await look(page, true)
+    await page.waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches && !(${playing})`, { label: "no motion with reduced motion" })
+    await look(page, false)
+    await page.waitFor(playing, { label: "motion resumed after reduced motion" })
+
+    await setStrength(page, "none")
+    await page.waitFor(`!(${playing})`, { label: "no motion with Effects set to None" })
+    await setStrength(page, "strong")
+    await page.waitFor(playing, { label: "motion resumed with Effects set to Strong" })
+
+    await page.tap(spot)
+    await page.waitFor(`document.querySelector(".atlas-city-view h1")?.textContent === ${JSON.stringify(leaders[0]!.field)} && !${weather}`,
+      { label: "touch opened the city and removed the animated map" })
+  })
+  console.log("Atlas motion at 390 px passed. Scenery moves, city pins stay tappable, and motion stops when hidden, reduced, switched off or inside a city.")
+} finally {
+  await atlas.close()
+}

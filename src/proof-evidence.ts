@@ -396,7 +396,7 @@ function compactDiagnosisLine(pr: Proof, maxLen: number): string {
 }
 
 /** Formats proofs made by Ichor for the Judge or helper check (at most `maxEach` chars per proof), exposing both old and new logs with provenance. */
-export async function formatProofsList(proofs?: readonly Proof[], maxEach = 600, readMedia?: MediaReader): Promise<string> {
+export async function formatProofsList(proofs?: readonly Proof[], maxEach = 600, readMedia?: MediaReader, summaryOnly = false): Promise<string> {
   if (!proofs?.length) return ""
   const blocks = await Promise.all(proofs.map(async pr => {
     const limit = Math.max(40, Math.floor(maxEach))
@@ -409,6 +409,13 @@ export async function formatProofsList(proofs?: readonly Proof[], maxEach = 600,
         : ""
       const cmd = hide(pr.what.run).replace(/\r?\n/g, " ")
       const firstLine = `[${pr.id}] $ ${cmd} — ${nowPart}${beforePart}${pr.why ? ` (${hide(pr.why)})` : ""}`
+      if (summaryOnly) {
+        const head = `[${pr.id}] $ `
+        const status = ` — ${nowPart}${beforePart}`
+        const room = Math.max(0, limit - head.length - status.length)
+        const short = cmd.length <= room ? cmd : `${cmd.slice(0, Math.max(0, room - 1))}…`
+        return `${head}${short}${status}${pr.why ? ` (${hide(pr.why)})` : ""}`.slice(0, limit)
+      }
       if (firstLine.length >= limit) return firstLine.slice(0, limit)
 
       let head = firstLine

@@ -311,7 +311,7 @@ export function buildLocalEntries(opts: {
           id: `move:angel:${q.id}`,
           kind: "move",
           title: `Watch the Angel on #${q.n}: ${q.title}`,
-          snippet: q.round > 1 ? `The Angel tries everything, round ${q.round} (${pName}).` : `With the Angel in ${pName}.`,
+          snippet: q.round > 1 ? `The Angel verifies the change, round ${q.round} (${pName}).` : `With the Angel in ${pName}.`,
           badge: "Move",
           place: pName,
           projectId: q.project,

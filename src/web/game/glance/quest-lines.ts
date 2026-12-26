@@ -50,7 +50,7 @@ export function buildLeft(
     return [
       { key: "step-plan", text: "Write the plan", state: eff === "planning" ? "now" : "next" },
       { key: "step-build", text: "Build the planned parts", state: "next" },
-      { key: "step-judge", text: "The Angel tries everything", state: "next" },
+      { key: "step-judge", text: "The Angel verifies the change", state: "next" },
       { key: "step-live", text: liveLabel, state: "next" },
     ]
   }
@@ -75,8 +75,8 @@ export function buildLeft(
         text: q.small
           ? "The Angel looks at this small change"
           : q.round > 1
-            ? `The Angel tries everything, round ${q.round}`
-            : "The Angel tries everything",
+            ? `The Angel verifies the change, round ${q.round}`
+            : "The Angel verifies the change",
         state: "now",
       })
     }
@@ -85,7 +85,7 @@ export function buildLeft(
   }
 
   const tail: Line[] = [
-    { key: "step-judge", text: q.small ? "The Angel looks at it once" : "The Angel tries everything", state: "next" },
+    { key: "step-judge", text: q.small ? "The Angel looks at it once" : "The Angel verifies the change", state: "next" },
     { key: "step-live", text: liveLabel, state: "next" },
   ]
   const head: Line[] = []

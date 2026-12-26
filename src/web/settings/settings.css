@@ -2,11 +2,12 @@
 .st-page { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column }
 .st-all { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px }
 .st-hit .st-all { width: 16px; height: 16px }
+.st-page .st-back { flex: none }
+.st-page .bar-top { padding-inline: max(var(--space-3), env(safe-area-inset-left)) max(var(--space-3), env(safe-area-inset-right)) }
 /* The settings list takes the place of the workspace rail. */
 @media (min-width: 1000px) {
   .app:is([data-page=settings], [data-page=setup]):has(.st-page) { grid-template-columns: minmax(0, 1fr) }
   .app:is([data-page=settings], [data-page=setup]) > .mn-rail { display: none }
-  .st-page .bar-top .back { display: inline-flex }
 }
 .st-body { flex: 1; min-height: 0; display: flex }
 .st-side { flex: none; width: 272px; min-height: 0; padding: var(--space-3) var(--space-2) var(--space-4); border-right: 1px solid var(--seam); display: flex; flex-direction: column; gap: var(--space-3) }
@@ -99,7 +100,6 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-facts > div { display: grid; min-width: 0; padding: var(--space-2); border: 1px solid var(--seam); border-radius: var(--round); background: var(--ground) }
 .st-facts b { font-size: var(--size-5); font-variant-numeric: tabular-nums; font-weight: 600 }
 
-@media (min-width: 1000px) { .st-page .back:not(.always) { display: none } }
 /* What was drawn for other pages gets the same measures here. */
 .st-page :is(button, .button) { min-height: 44px; min-width: 44px } .st-page :is(.orders, .known, .joined, .st-list) :is(button, .button) { white-space: nowrap } .st-page :is(.moment-grid, .logo-upload-bar) button { white-space: normal }
 .st-page .habit > .orders button { min-height: 44px; padding-inline: var(--space-3) }
