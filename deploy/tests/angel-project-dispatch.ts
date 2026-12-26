@@ -15,7 +15,7 @@ try {
   const { get, save } = await import("../../src/store.ts")
   const { limited, spent } = await import("../../src/models.ts")
   const astra = "codex/gpt-6.3-astra:medium"
-  const proxy = "opencode/cliproxy/example:medium"
+  const proxy = "antigravity/gemini-4-hydrogen:medium"
   const third = "codex/other:medium"
   const p: Project = {
     id: "isolated", name: "Ichor", url: "https://example.invalid/repo", branch: "main", push: "ask",
@@ -33,7 +33,7 @@ try {
       ...(id === own && { only: "gods" as const, proxied: true as const }),
       load: { at, online: true, cores: 8, load1: id === first ? 2 : 0, freeGb: 16, totalGb: 16, diskGb: 50 },
       ...(id !== own && { rented: { instance: id, project: p.id, made: at, state: "awake", shop: true,
-        answers: { "codex/gpt-6.3-astra": at, "opencode/cliproxy/example": at, "codex/other": at, "antigravity/gemini-4-neon": at } } }),
+        answers: { "codex/gpt-6.3-astra": at, "antigravity/gemini-4-hydrogen": at, "codex/other": at, "antigravity/gemini-4-neon": at } } }),
     })
   }
   const quest = "review"
@@ -55,6 +55,7 @@ try {
     }
     if (script.includes("thread list")) return ok(JSON.stringify(recovered ? [{ threadId: "existing", title: start.title }] : []))
     if (script.includes("thread show")) return ok(JSON.stringify({ thread: { link: "fake-link", branch: start.branch } }))
+    if (script.includes("thread configure")) return ok(JSON.stringify({ instanceId: "codex", model: "gpt-6.3-astra" }))
     if (script.includes("thread start")) {
       starts.push(`${s.id} ${env.PROVIDER}/${env.MODEL}:${env.OPT_VAL}`)
       if (late === s.id) return { ok: false, out: "", err: `Provider instance "${env.PROVIDER}" is disabled for project ed11a714-c74e-4323-b89a-6db228fdb295.` }

@@ -185,7 +185,8 @@ function capabilitiesFor(who: "alpha" | "beta" | "gamma", search?: string) {
       providers: [
         { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: q ? claudeModels.filter(m => m.id.includes(q)) : claudeModels },
         { providerInstanceId: "antigravity", driverKind: "antigravity", canRunChildTask: true, constraints: [], models: q ? antiModels.filter(m => m.id.includes(q)) : antiModels },
-        { providerInstanceId: "opencode", driverKind: "opencode", canRunChildTask: true, constraints: [], models: openShown, ...(q ? {} : { omittedModels: 4 }) },
+        { providerInstanceId: "lab", driverKind: "lab", canRunChildTask: true, constraints: [], models: openShown.filter(m => m.id.startsWith("deepseek/")), ...(q ? {} : { omittedModels: 2 }) },
+        { providerInstanceId: "opencode", driverKind: "opencode", canRunChildTask: true, constraints: [], models: openShown, ...(q ? {} : { omittedModels: 3 }) },
         { providerInstanceId: "openrouter", driverKind: "openrouter", canRunChildTask: true, constraints: [], models: q ? openrouterAlpha.filter(m => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q)) : openrouterAlpha },
         { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: false, constraints: ["Codex CLI is not signed in. Sign in to T3 Code first."], models: [] },
         { providerInstanceId: "cursor", driverKind: "cursor", canRunChildTask: false, constraints: ["Provider instance is disabled."], models: [{ id: "auto" }] },
@@ -208,6 +209,7 @@ function capabilitiesFor(who: "alpha" | "beta" | "gamma", search?: string) {
     providers: [
       { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: q ? claudeBeta.filter(m => m.id.includes(q)) : claudeBeta },
       { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: true, constraints: [], models: q ? codexAll.filter(m => m.id.includes(q)) : [codexAll[0]!], ...(q ? {} : { omittedModels: 1 }) },
+      { providerInstanceId: "lab", driverKind: "lab", canRunChildTask: true, constraints: [], models: openBeta.filter(m => m.id.startsWith("deepseek/")) },
       { providerInstanceId: "opencode", driverKind: "opencode", canRunChildTask: true, constraints: [], models: q ? openBeta.filter(m => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q)) : openBeta },
       { providerInstanceId: "openrouter", driverKind: "openrouter", canRunChildTask: false, constraints: ["Provider instance is disabled."], models: [] },
     ],
@@ -567,7 +569,7 @@ async function catalogProof() {
     }
     if (ok) {
       need(server.goodAt === server.at && server.at > goodAt, name + ": refresh timestamp")
-      need(list.models.some(m => m.key === "opencode/deepseek/deepseek-chat"), name + ": missing search model")
+      need(list.models.some(m => m.key === "lab/deepseek/deepseek-chat"), name + ": missing search model")
       need(list.models.some(m => m.key === "antigravity/gemini-4-neon"), name + ": missing base model")
       need(list.models.some(m => m.servers[0]?.until === futureReset), name + ": missing CLI usage limit")
       need(limitsRead === 1 && alphaState.maxConcurrentSearches >= 2, name + ": limits or parallel searches missing")
@@ -659,7 +661,7 @@ try {
   need(alphaState.searches.length > 0 && betaState.searches.length > 0, "Expected search follow-ups when omittedModels > 0")
   const alphaSrv = list1.servers.find(s => s.id === "alpha")!
   const betaSrv = list1.servers.find(s => s.id === "beta")!
-  need(alphaSrv.ok && alphaSrv.more === 1, `Expected alpha ok with 1 still omitted (2+4 total - 5 found), got ${JSON.stringify(alphaSrv)}`)
+  need(alphaSrv.ok && alphaSrv.more === 1, `Expected alpha ok with 1 still omitted (one missing lab model), got ${JSON.stringify(alphaSrv)}`)
   need(betaSrv.ok && betaSrv.more === 0, `Expected beta ok with 0 still omitted (1+1 total - 2 found), got ${JSON.stringify(betaSrv)}`)
   need(alphaSrv.goodAt === alphaSrv.at && alphaSrv.goodAt > 0, `Expected alpha goodAt === at, got ${JSON.stringify(alphaSrv)}`)
   need(betaSrv.goodAt === betaSrv.at && betaSrv.goodAt > 0, `Expected beta goodAt === at, got ${JSON.stringify(betaSrv)}`)
@@ -691,20 +693,20 @@ try {
 
   // Same nested DeepSeek ID under two providers, search-only DeepSeek result, different server inventories, and disabled-provider synthetic rows.
   need(alphaState.searches.includes("deepseek"), `Expected deepseek search term to run on alpha: ${JSON.stringify(alphaState.searches)}`)
-  const dsChatOpen = list1.models.find(m => m.key === "opencode/deepseek/deepseek-chat")!
+  const dsChatOpen = list1.models.find(m => m.key === "lab/deepseek/deepseek-chat")!
   const dsChatRouter = list1.models.find(m => m.key === "openrouter/deepseek/deepseek-chat")!
   const dsFlashOpen = list1.models.find(m => m.key === "opencode/opencode-go/deepseek-v4.1-flash")!
   const dsFlashRouter = list1.models.find(m => m.key === "openrouter/opencode-go/deepseek-v4.1-flash")!
-  const dsR1Beta = list1.models.find(m => m.key === "opencode/deepseek/deepseek-r1")!
+  const dsR1Beta = list1.models.find(m => m.key === "lab/deepseek/deepseek-r1")!
   need(dsChatOpen && dsChatRouter && dsFlashOpen && dsFlashRouter && dsR1Beta, "All expected DeepSeek entries across providers and servers must exist.")
   for (const ds of [dsChatOpen, dsChatRouter, dsFlashOpen, dsFlashRouter, dsR1Beta]) {
     need(ds.maker === "DeepSeek", `Expected DeepSeek maker for ${ds.key}, got ${ds.maker}`)
   }
   need(dsChatOpen.levels.join(",") === "low,high" && dsChatOpen.level === undefined, `Bad search-only DeepSeek levels: ${JSON.stringify(dsChatOpen)}`)
-  need(dsChatOpen.servers.map(s => s.id).join(",") === "alpha", `Search-only opencode/deepseek/deepseek-chat must only be on alpha: ${JSON.stringify(dsChatOpen.servers)}`)
-  need(dsChatOpen.servers[0]?.can === true && dsChatOpen.servers[0].listed === true && dsChatOpen.servers[0].until === undefined, `Bad alpha opencode/deepseek/deepseek-chat server row: ${JSON.stringify(dsChatOpen.servers)}`)
-  need(dsR1Beta.servers.map(s => s.id).join(",") === "beta", `opencode/deepseek/deepseek-r1 must only be on beta: ${JSON.stringify(dsR1Beta.servers)}`)
-  need(dsR1Beta.servers[0]?.can === true && dsR1Beta.servers[0].listed === true && dsR1Beta.servers[0].until === undefined, `Bad beta opencode/deepseek/deepseek-r1 server row: ${JSON.stringify(dsR1Beta.servers)}`)
+  need(dsChatOpen.servers.map(s => s.id).join(",") === "alpha", `Search-only lab/deepseek/deepseek-chat must only be on alpha: ${JSON.stringify(dsChatOpen.servers)}`)
+  need(dsChatOpen.servers[0]?.can === true && dsChatOpen.servers[0].listed === true && dsChatOpen.servers[0].until === undefined, `Bad alpha lab/deepseek/deepseek-chat server row: ${JSON.stringify(dsChatOpen.servers)}`)
+  need(dsR1Beta.servers.map(s => s.id).join(",") === "beta", `lab/deepseek/deepseek-r1 must only be on beta: ${JSON.stringify(dsR1Beta.servers)}`)
+  need(dsR1Beta.servers[0]?.can === true && dsR1Beta.servers[0].listed === true && dsR1Beta.servers[0].until === undefined, `Bad beta lab/deepseek/deepseek-r1 server row: ${JSON.stringify(dsR1Beta.servers)}`)
   need(dsChatRouter.servers.map(s => s.id).join(",") === "alpha,beta", `openrouter/deepseek/deepseek-chat must list alpha and synthetic beta: ${JSON.stringify(dsChatRouter.servers)}`)
   need(dsChatRouter.servers.find(s => s.id === "alpha")?.can === true && dsChatRouter.servers.find(s => s.id === "alpha")?.listed === true, `Alpha openrouter row must be real listed: ${JSON.stringify(dsChatRouter.servers)}`)
   const dsChatRouterBeta = dsChatRouter.servers.find(s => s.id === "beta")
@@ -756,16 +758,23 @@ try {
   need(catalog.canRun("alpha", "codex/gpt-old-typed") === false, "unlisted model is ruled out where its provider cannot run")
   need(catalog.canRun("beta", "codex/gpt-old-typed") === true, "unlisted model of codex can run on beta where codex can run")
   need(catalog.canRun("beta", "antigravity/gemini-old-typed") === false, "unlisted model is ruled out on server lacking provider known elsewhere")
-  need(catalog.canRun("alpha", "opencode/some-omitted-model") === true, "alpha opencode incomplete (more=1) -> unknown is true")
+  need(catalog.canRun("alpha", "lab/some-omitted-model") === true, "alpha lab incomplete (more=1) -> unknown is true")
+  const allowedOpenCode = ["opencode/opencode-go/deepseek-v4.1-flash", "opencode/zai-coding-plan/glm-5.4"]
+  need(JSON.stringify(list1.models.map(m => m.key).filter(k => k.startsWith("opencode/")).sort()) === JSON.stringify(allowedOpenCode), "Only OpenCode Go Flash and Z.ai Coding Plan GLM 5.4 survive refresh")
+  for (const at of ["alpha", "beta", "away"]) {
+    for (const key of ["opencode/some-omitted-model", "opencode/deepseek/deepseek-chat", "opencode/opencode-go/glm-5.3-fast:high"]) {
+      need(!catalog.canRun(at, key), "A removed OpenCode route cannot run even without a complete catalog")
+    }
+  }
   need(catalog.canRun("beta", "antigravity/gemini-4-neon") === false, "beta lacks antigravity while alpha knows it")
   need(catalog.canRun("away", "codex/gpt-6.3-astra") === true, "unqueried server -> unknown is true")
   need(catalog.canRun("alpha", "customProvider/old-model:high") === true, "unknown typed provider -> unknown is true")
-  need(catalog.optionFor("alpha", "opencode/deepseek/deepseek-chat:high").id === "variant", "opencode nested DeepSeek option id")
+  need(catalog.optionFor("alpha", "lab/deepseek/deepseek-chat:high").id === "variant", "lab nested DeepSeek option id")
   need(catalog.optionFor("alpha", "openrouter/deepseek/deepseek-chat:high").id === "effort", "openrouter nested DeepSeek option id")
-  need(catalog.canRun("alpha", "opencode/deepseek/deepseek-chat") === true, "alpha lists opencode/deepseek/deepseek-chat")
-  need(catalog.canRun("beta", "opencode/deepseek/deepseek-chat") === false, "beta complete opencode (more=0) lacks alpha's deepseek-chat")
-  need(catalog.canRun("beta", "opencode/deepseek/deepseek-r1") === true, "beta lists opencode/deepseek/deepseek-r1")
-  need(catalog.canRun("alpha", "opencode/deepseek/deepseek-r1") === true, "alpha incomplete opencode (more=1) allows deepseek-r1")
+  need(catalog.canRun("alpha", "lab/deepseek/deepseek-chat") === true, "alpha lists lab/deepseek/deepseek-chat")
+  need(catalog.canRun("beta", "lab/deepseek/deepseek-chat") === false, "beta complete lab (more=0) lacks alpha's deepseek-chat")
+  need(catalog.canRun("beta", "lab/deepseek/deepseek-r1") === true, "beta lists lab/deepseek/deepseek-r1")
+  need(catalog.canRun("alpha", "lab/deepseek/deepseek-r1") === true, "alpha incomplete lab (more=1) allows deepseek-r1")
   need(catalog.canRun("alpha", "openrouter/deepseek/deepseek-chat") === true, "alpha lists openrouter/deepseek/deepseek-chat")
   need(catalog.canRun("beta", "openrouter/deepseek/deepseek-chat") === false, "beta disabled openrouter cannot run")
 
@@ -783,7 +792,7 @@ try {
   need(!alphaAfter.ok && !!alphaAfter.why && !/t3 code/i.test(alphaAfter.why), `Alpha should report plain error: ${JSON.stringify(alphaAfter)}`)
   need(alphaAfter.at > alphaGoodBeforeFail && alphaAfter.goodAt === alphaGoodBeforeFail && alphaAfter.more === 1, `Failed refresh must carry goodAt and retained more: ${JSON.stringify(alphaAfter)}`)
   need(afterFail.models.some(m => m.key === "antigravity/gemini-4-neon"), "Failed read must NEVER empty cached models!")
-  need(afterFail.models.find(m => m.key === "opencode/deepseek/deepseek-chat")?.servers.some(s => s.id === "alpha" && s.listed === true), "Failed read must retain alpha DeepSeek models!")
+  need(afterFail.models.find(m => m.key === "lab/deepseek/deepseek-chat")?.servers.some(s => s.id === "alpha" && s.listed === true), "Failed read must retain alpha DeepSeek models!")
   need(betaAfter.ok && betaAfter.goodAt === betaAfter.at && afterFail.models.some(m => m.key === "codex/gpt-6.3-astra"), "Limits command failure must still keep model list working.")
   // Failed refresh status MUST be persisted to models.json even though a previous snapshot existed.
   const failDisk = JSON.parse(readFileSync(`${store.home}/models.json`, "utf8")) as { servers: { id: string; ok: boolean; at: number; goodAt?: number; why?: string; more: number; providers: unknown[] }[] }
@@ -888,7 +897,7 @@ try {
       const b1 = refreshed.servers.find(s => s.id === "beta")
       need(a1 && !a1.ok && !!a1.why && a1.at > staleAt && a1.goodAt === staleAt && Date.now() - a1.goodAt > CATALOG_FRESH_MS, "Failed refresh on stale cache must keep stale goodAt: " + JSON.stringify(a1))
       need(b1 && b1.ok && b1.goodAt === b1.at && b1.goodAt > legacyAt, "Successful refresh on beta must become fresh: " + JSON.stringify(b1))
-      need(refreshed.models.some(m => m.key === "opencode/deepseek/deepseek-chat"), "Retained alpha DeepSeek model must survive failed refresh.")
+      need(refreshed.models.some(m => m.key === "lab/deepseek/deepseek-chat"), "Retained alpha DeepSeek model must survive failed refresh.")
     `)
 
     await runReloadScript(staleHome, `
@@ -902,7 +911,7 @@ try {
       const b = reloaded.servers.find(s => s.id === "beta")
       need(a && !a.ok && !!a.why && a.at > staleAt && a.goodAt === staleAt && Date.now() - a.goodAt > CATALOG_FRESH_MS, "Persisted failure and stale goodAt must survive reload: " + JSON.stringify(a))
       need(b && b.ok && b.goodAt === b.at && b.goodAt > legacyAt, "Fresh beta snapshot must survive reload: " + JSON.stringify(b))
-      const dsChatOpen = reloaded.models.find(m => m.key === "opencode/deepseek/deepseek-chat")
+      const dsChatOpen = reloaded.models.find(m => m.key === "lab/deepseek/deepseek-chat")
       const dsChatRouter = reloaded.models.find(m => m.key === "openrouter/deepseek/deepseek-chat")
       need(dsChatOpen?.servers.find(s => s.id === "alpha")?.listed === true, "Retained alpha search-only DeepSeek model must survive reload.")
       need(dsChatRouter?.servers.find(s => s.id === "beta")?.listed === false, "Synthetic disabled-provider row must survive reload.")

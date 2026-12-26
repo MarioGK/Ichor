@@ -17,7 +17,7 @@ import { modelList } from "./catalog.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
 import { FLASH_REVIEW, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
-import { FLASH_ANGEL } from "./model-sets.ts"
+import { isFlash } from "./model-sets.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
 
@@ -215,16 +215,16 @@ export const modelGuide = (p: Project, wish = "") => {
   const rules = teachText(cards, modelList().models, partyModels, wish)
   const choices = cards.flatMap((card, i) => {
     const model = allow(p, "party", card.model)
-    return card.id !== "everyday" && model && (!deepSeek(model) || model === FLASH_ANGEL) ? [`R${i + 1}`] : []
+    return card.id !== "everyday" && model && (!deepSeek(model) || isFlash(model)) ? [`R${i + 1}`] : []
   })
   if (rules && choices.length) return `${tiers}The owner's Teach cards:
 ${rules}
 For each builder list exact files and set "rule" to the best usable card (${choices.join(", ")}), empty if none fits. Leave "model" empty. Leave "judge" empty for the usual Angel.`
   if (rules) return `${tiers}The owner's Teach cards:
 ${rules}
-Leave "model" and "rule" empty for builders. The selected builder stays until its provider reports a limit. Only a quest marked small by the God can use the owner's everyday DeepSeek choice. Leave "judge" empty for the usual Angel. The same model can check in a separate thread.`
+Leave "model" and "rule" empty for builders. The selected builder stays until its provider reports a limit or overload. Only a quest marked small by the God can use the owner's everyday DeepSeek choice. Leave "judge" empty for the usual Angel. The same model can check in a separate thread.`
   return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `${tiers}Leave "model" or "judge" (the model of the Angel) empty to use the selected model of that tier until its provider reports a limit.`
+    ? `${tiers}Leave "model" or "judge" (the model of the Angel) empty to use the selected model of that tier until its provider reports a limit or overload.`
     : undefined
 }
 
@@ -509,9 +509,9 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
+export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
-  if (p.models?.judge === FLASH_ANGEL) {
+  if (isFlash(x.model ?? p.models?.judge)) {
     const campaign = q.part
       ? campaignContext(q, x.siblings ?? [], { showWholeGoal: false })
       : campaignForJudge(q, peersOf(x))
@@ -587,9 +587,9 @@ ${json(shape)}`
 /** To the Angel of a small quest after its three minutes. */
 export const LOOK_NOW = `Your three minutes are over. Begin nothing new and answer now, only with the JSON you were asked for, from what you have seen. A fault that you saw stays a "must". What you could not look at is no fault: name it in "findings" with "stops":"later".`
 
-export const look = (p: Project, q: Quest, x: { files: string; proofs?: string }) => {
+export const look = (p: Project, q: Quest, x: { model?: string; files: string; proofs?: string }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
-  if (p.models?.judge === FLASH_ANGEL) return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Take at most three minutes.
+  if (isFlash(x.model ?? p.models?.judge)) return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Take at most three minutes.
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}
 Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.

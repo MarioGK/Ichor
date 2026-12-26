@@ -3,10 +3,12 @@
  * No new collection: each suggestion is a God message in the workspace's chat, for the owner only, with `asks: false`.
  * Suggestions never apply by themselves, are checked again when approved, and refused ones never come back.
  */
+import { checkAngelModels } from "./angel-model.ts"
+import { modelList } from "./catalog.ts"
+import { angelAvailable, modelRouteAllowed } from "./model-list.ts"
 import { worker } from "./server-role.ts"
 import { godModelChanged, wish } from "./god.ts"
 import * as home from "./home.ts"
-import { FLASH_ANGEL } from "./model-sets.ts"
 import { alike, block, line, looksSecret, NOTE } from "./leaders.ts"
 import { allowed } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
@@ -59,7 +61,7 @@ export function knownModels(): string[] {
       for (const m of list) if (typeof m === "string" && m.trim()) set.add(m.trim())
     }
   }
-  return [...set].sort()
+  return [...set].filter(modelRouteAllowed).sort()
 }
 
 /** Own (non-rented) servers in sorted order, without the server reserved for Gods and Angels. */
@@ -264,8 +266,8 @@ export function prepare(p: Project, raw: any, batch: readonly Suggest[] = [], ro
   if (raw.kind === "model") {
     const tier = TIERS.includes(raw.tier) ? (raw.tier as Tier) : undefined
     const model = line(raw.model, 120)
-    if (!tier || !model || (tier === "judge" && p.models.judge === FLASH_ANGEL)) return undefined
-    if (!knownModels().includes(model)) return undefined
+    if (!tier || !model) return undefined
+    if (!knownModels().includes(model) || (tier === "judge" && !angelAvailable(modelList(), model))) return undefined
     const was = p.models[tier] ?? ""
     if (was === model) return undefined
     const s: Suggest = { key: keyOf({ kind: "model", tier, model }), kind: "model", tier, model, was, why, state: "open" }
@@ -567,8 +569,8 @@ export function answer(id: string, what: "do" | "no"): Message {
   let result: string
   if (s.kind === "model") {
     if (!TIERS.includes(s.tier)) throw new Error("That tier does not exist.")
-    if (s.tier === "judge" && p.models.judge === FLASH_ANGEL) throw new Error("The Angel uses only DeepSeek Flash via OpenCode Go and CLI Proxy.")
     if (!knownModels().includes(s.model)) throw new Error(`The model ${s.model} is not used or allowed in any workspace anymore.`)
+    if (s.tier === "judge") checkAngelModels([s.model])
     const oldModel = p.models[s.tier] ?? ""
     const saved = save("project", { ...p, models: { ...p.models, [s.tier]: s.model } })
     if (s.tier === "god") godModelChanged(saved, oldModel, s.model)

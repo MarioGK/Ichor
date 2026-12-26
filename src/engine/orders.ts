@@ -1,4 +1,5 @@
 /** What people and the God may do with a quest: post, add, go, push, stop, pause, resume, choose a model. */
+import { checkAngelModels } from "../angel-model.ts"
 import { closeQuestions, hear, openQuestionForThread, unheard, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { effectiveHeard } from "../ask-run.ts"
 import { canCopyQuest, questName, safeQuestTitle } from "../member-privacy.ts"
@@ -8,7 +9,6 @@ import { nextHour } from "../clock.ts"
 import { wish } from "../god.ts"
 import { heroFor } from "../leaders.ts"
 import { isActiveState } from "../line.ts"
-import { FLASH_ANGEL } from "../model-sets.ts"
 import { allow, clearLimits } from "../models.ts"
 import { doubleOf, SURE, touched } from "../near.ts"
 import { nextQuestNumber } from "../quest-numbers.ts"
@@ -426,6 +426,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   } else if (what === "model" && q.wants) {
     const chosen = allow(p, q.wants.tier, text)
     if (!chosen) return
+    if (q.wants.tier === "judge") checkAngelModels([chosen])
     dropWaits()
     for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
     for (const t of tasksOf(q)) if (t.stepFails) save("task", { ...t, stepFails: undefined })
@@ -449,8 +450,7 @@ export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: 
   if (!q || !p) throw new Error("There is no such quest.")
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (q.state === "delivered" || q.state === "stopped") throw new Error("This quest is already finished.")
-  if (tier === "judge" && p.models.judge === FLASH_ANGEL && chosen && chosen !== FLASH_ANGEL)
-    throw new Error("This workspace uses only DeepSeek Flash for the Angel.")
+  if (tier === "judge" && chosen) checkAngelModels([chosen])
   const own = { ...q.own }
   if (chosen === null) delete own[tier]
   else own[tier] = chosen

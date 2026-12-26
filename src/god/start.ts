@@ -4,10 +4,11 @@ import { clearGodWait, recordGodWait } from "../god-waits.ts"
 import { placeGod, staysAt } from "../gods-home.ts"
 import * as home from "../home.ts"
 import { localInstructions } from "../home/local.ts"
-import { godModelLine, LIMIT, pick, spent } from "../models.ts"
+import { godModelLine, LIMIT, pick, recordModelError } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
+import { GOD_HOME } from "../server-role.ts"
 import { all, get, newId, remove, save } from "../store.ts"
 import { writeWakeFiles } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -218,7 +219,7 @@ export async function starting(p: Kept, snapshot: Project) {
     clearGodWait(p.id)
     return true
   }
-  const chosen = pick(p, "god")
+  const chosen = pick(p, "god", { eligible: model => canRun(GOD_HOME, model) })
   if ("wait" in chosen) {
     const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
     const key = chosen.wants ? (owner ? `model:choice:${chosen.wants.model}` : `model:limit:${chosen.wants.model}`) : owner ? "model:missing" : "model:limit"
@@ -318,10 +319,10 @@ export async function starting(p: Kept, snapshot: Project) {
         const serverGone = !get("server", old.server) || (e instanceof t3.AgentFailure && e.gone === "server")
         const agentGone = e instanceof t3.AgentFailure && e.gone === "agent"
         console.error(`The God of ${p.name} did not get its old thread:`, plainErr)
-        if (LIMIT.test(rawErr, chosen.model)) {
+        const failure = recordModelError(chosen.model, e)
+        if (failure) {
           godSendRetry.delete(retryKey)
-          spent(chosen.model, rawErr)
-          return projectWait(p, first, wakeReason.model, false, "model:limit", "The selected model has reached its limit.")
+          return projectWait(p, first, wakeReason.model, false, failure.cause === "room" ? "model:capacity" : "model:limit", failure.why)
         }
         if (serverGone || agentGone) {
           godSendRetry.delete(retryKey)
@@ -390,8 +391,9 @@ export async function starting(p: Kept, snapshot: Project) {
   } catch (e) {
     if (e instanceof t3.SoundDeliveryUnknown) return holdUnknown(e)
     if (changed() || project(p.id)?.archived) return
+    const failure = recordModelError(chosen.model, e)
+    if (failure) return projectWait(p, first, wakeReason.model, false, failure.cause === "room" ? "model:capacity" : "model:limit", failure.why, open)
     failedStarts.set(snapshot, { first, queued: open, carried: allNotes, model: chosen.model })
-    if (e instanceof Error && LIMIT.test(e.message, chosen.model)) spent(chosen.model, e.message)
     throw e
   }
 }

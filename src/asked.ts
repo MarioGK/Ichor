@@ -1,6 +1,7 @@
 /** Whatever the page, an agent or the CLI sends is checked here before anything is done with it. */
 import * as v from "valibot"
 import { MAX_CITES } from "./cite.ts"
+import { MODEL_SPEC_RE, modelRouteAllowed, OPEN_CODE_CHOICE } from "./model-list.ts"
 import * as shared from "./shared.ts"
 import { get } from "./store.ts"
 import type { Tier } from "./types.ts"
@@ -31,7 +32,6 @@ export const TIERS = ["god", "leader", "party", "judge", "helper"] as const
 export const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "first", "change", "say", "model", "later", "make", "join", "back"] as const
 
 const EMAIL = /^(?=.{3,254}$)[^\s@<>"',;:]+@[^\s@<>"',;:]+\.[^\s@<>"',;:]+$/
-const MODEL = /^(?=.{3,120}$)[\w.-]+\/[\w./[\]-]+(:[\w-]+)?$/
 const REPLY_ID = /^[\w.-]{1,120}$/
 
 export const vText = (max: number, why = BAD_TEXT) => v.pipe(v.string(why), v.maxLength(max, why))
@@ -48,7 +48,7 @@ export const vNum = (least: number, most: number, why = `That has to be a number
   v.pipe(v.number(why), v.minValue(least, why), v.maxValue(most, why))
 export const vInt = (least: number, most: number, why = `That has to be a whole number from ${least} to ${most}.`) =>
   v.pipe(v.number(why), v.integer(why), v.minValue(least, why), v.maxValue(most, why))
-export const vModel = vMatch(MODEL, "A model is written as provider/model:effort.")
+export const vModel = v.pipe(vMatch(MODEL_SPEC_RE, "A model is written as provider/model:effort."), v.check(modelRouteAllowed, OPEN_CODE_CHOICE))
 export const vTiers = <T>(each: v.BaseSchema<unknown, T, v.BaseIssue<unknown>>) =>
   v.pipe(
     v.custom<Record<string, unknown>>(x => !!x && typeof x === "object" && !Array.isArray(x), "That is no list of tiers."),

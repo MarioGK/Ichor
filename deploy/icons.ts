@@ -113,7 +113,7 @@ function renderAfterState(state: QuestState, size: number): string {
 function renderAfterRole(role: Role, size: number): string {
   return renderToStaticMarkup(createElement(RoleIcon, { role, size }))
 }
-function renderRawShapes(shapes: readonly Shape[], grid: 24 | 64, size: number): string {
+function renderRawShapes(shapes: readonly Shape[], grid: 36, size: number): string {
   return renderToStaticMarkup(createElement(IconShapes, { shapes, grid, size, className: "icon" }))
 }
 
@@ -235,7 +235,7 @@ function sizeRow(render: (sz: number) => string): string {
 
 const compareHtml = compareRows.map(r => `
   <div class="cmp-row">
-    <div class="cmp-name"><b>${esc(r.label)}</b><small>${esc(r.source)}</small></div>
+    <div class="cmp-name"><b>${esc(r.label.replace("judge", "Angel").replace("judging", "Angel"))}</b><small>${esc(r.source)}</small></div>
     <div class="cell dark">${sizeRow(r.before)}</div>
     <div class="cell dark">${sizeRow(r.after)}</div>
     <div class="cell light">${sizeRow(r.after)}</div>
@@ -251,14 +251,14 @@ const allSetCards: SetCard[] = [
   ...EXTENDED_UI_ICON_NAMES.map(name => ({ name, render: (sz: number) => renderAfterUi(name, sz) })),
   ...(["planned", "building", "waiting", "judging", "live", "stuck"] as const).map(k => ({
     name: `emblem:${k}`,
-    render: (sz: number) => renderRawShapes(QUEST_STATE_SHAPES[k], 64, sz),
+    render: (sz: number) => renderRawShapes(QUEST_STATE_SHAPES[k], 36, sz),
   })),
   ...(["plan", "build", "check"] as const).map(k => ({
     name: `step:${k}`,
-    render: (sz: number) => renderRawShapes(STEP_SHAPES[k], 64, sz),
+    render: (sz: number) => renderRawShapes(STEP_SHAPES[k], 36, sz),
   })),
   ...Object.entries(CLASS_CREST_SHAPES).map(([name, shapes]) => ({
-    name: `crest:${name}`, render: (sz: number) => renderRawShapes(shapes, 64, sz),
+    name: `crest:${name}`, render: (sz: number) => renderRawShapes(shapes, 36, sz),
   })),
   ...ANGEL_STATES.map(name => ({
     name: `Angel:${name}`, render: (size: number) => angelSign(name, { size, tone: "mono" }),
@@ -267,7 +267,7 @@ const allSetCards: SetCard[] = [
 
 const setGridHtml = allSetCards.map(c => `
   <div class="set-card">
-    <div class="set-head">${esc(c.name)}</div>
+    <div class="set-head">${esc(c.name.replace("judge", "Angel").replace("judging", "Angel"))}</div>
     <div class="set-pair">
       <div class="set-strip dark">${c.render(14)}${c.render(16)}${c.render(18)}${c.render(24)}${c.render(32)}</div>
       <div class="set-strip light">${c.render(14)}${c.render(18)}${c.render(24)}</div>
@@ -283,7 +283,7 @@ const matrix = [subjects.slice(0, half), subjects.slice(half)].map(rows => `
     <tr><th></th>${marks.map(mark => `<th>${esc(mark)}</th>`).join("")}</tr>
     ${rows.map(subject => `<tr><th>${esc(subject)}</th>${marks.map(mark => {
       const icon = commandIcon(subject, mark)
-      return `<td>${renderRawShapes(icon, 24, 14)}${renderRawShapes(icon, 24, 28)}</td>`
+      return `<td>${renderRawShapes(icon, 36, 14)}${renderRawShapes(icon, 36, 28)}</td>`
     }).join("")}</tr>`).join("")}
   </table>
 `).join("")
@@ -376,7 +376,7 @@ const html = `<!doctype html>
 </head>
 <body>
   <h1>Ichor pixel icons</h1>
-  <div class="sub">Hand-drawn on a 12 × 12 grid. Compare at 14, 16, 18, 24 and 34 px.</div>
+  <div class="sub">Hand-drawn on a 36 × 36 grid. Compare at 14, 16, 18, 24 and 34 px.</div>
 
   <div class="model-bar">
     <span class="tag">Model: voice (mic @ ${COMMIT_BASE})</span>

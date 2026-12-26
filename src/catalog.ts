@@ -6,7 +6,10 @@ import {
   defaultOptionId,
   extractLevelOption,
   humanName,
+  isFlash,
   makerOf,
+  modelRouteAllowed,
+  OPEN_CODE_CHOICE,
   plainWhy,
   splitModel,
   validModelKey,
@@ -424,7 +427,7 @@ function buildSnapshot(serverId: string, caps: RawCapabilities[], limits: Parsed
         const mid = m.id.trim()
         acc.rawIds.add(mid)
         const key = `${pid}/${mid}`
-        if (!validModelKey(key)) continue
+        if (!validModelKey(key) || !modelRouteAllowed(key)) continue
         const label = typeof m.label === "string" ? m.label : undefined
         const { optionId, levels, level } = extractLevelOption(m.options)
         const until = limitUntilFor(limits, driver, pid, mid, now)
@@ -580,6 +583,7 @@ export function modelList(now = Date.now()): ModelList {
   for (const snap of activeSnaps) {
     for (const prov of snap.providers) {
       for (const m of prov.models) {
+        if (!modelRouteAllowed(m.key)) continue // Also applies to older on-disk snapshots.
         const until = m.until && m.until > now ? m.until : undefined
         const ms: ModelServer = {
           id: snap.id,
@@ -595,7 +599,7 @@ export function modelList(now = Date.now()): ModelList {
           byKey.set(m.key, {
             key: m.key,
             provider: prov.id,
-            name: m.name,
+            name: isFlash(m.key) ? "DeepSeek V4.1 Flash" : m.name,
             maker: m.maker,
             levels: [...m.levels],
             level: m.level,
@@ -667,12 +671,13 @@ export function optionFor(server: string | Pick<Server, "id">, modelStr: string)
 }
 
 /**
- * False only when the catalog says for sure that the provider cannot run on `server`,
+ * False when the route is excluded, the provider cannot run on `server`,
  * or another server lists the model while `server`'s list for that provider is complete (`more === 0`) and lacks it;
  * unknown or unlisted models can be tried wherever their provider can run.
  */
 export function canRun(server: string | Pick<Server, "id">, modelStr: string): boolean {
   const serverId = typeof server === "string" ? server : server.id
+  if (!modelRouteAllowed(modelStr)) return false
   const at = get("server", serverId)
   // A rented machine has the model when it has seen it answer, whatever a list says.
   if (at?.rented) return answers(at, modelStr) === true
@@ -695,6 +700,7 @@ export function canRun(server: string | Pick<Server, "id">, modelStr: string): b
 
 /** Updates the owner's starred models in settings. Seeds from current server favourites on first edit. */
 export function setStar(key: string, on: boolean): string[] {
+  if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
   const cur = get("settings", "main")
   if (!cur) throw new Error("Settings are not ready.")
   const base = Array.isArray(cur.stars) ? [...cur.stars] : modelList().models.filter(m => m.star).map(m => m.key)

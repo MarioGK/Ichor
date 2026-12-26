@@ -6,7 +6,9 @@
 
 Open the workspace’s **Models** settings. The God handles conversation, a Leader plans, the party executes tasks, helpers assist with checks and an Angel reviews. Start with a preset or pick individual role models. The [preset definitions](../../src/model-sets.ts) contain the current provider routes and thinking levels. A provider route matters even when two accounts offer the same model name.
 
-The Angel is fixed to **DeepSeek V4.1 Flash** through OpenCode Go and CLI Proxy on beta. If access or capacity is unavailable, reviews wait. Presets, saved alternatives and old quest overrides cannot select another reviewer. [Startup](../../src/angel-model.ts) updates existing active workspaces. Verify [dispatch](../../deploy/tests/flash-angel-dispatch.ts) and [review recovery](../../deploy/trials/flash-angel-recovery.ts).
+The Angel defaults to **DeepSeek V4.1 Flash** through OpenCode Go on beta. Choose another reviewer under **Models → Angel** or override it for one quest. Changes apply to the next review. A [restart](../../src/angel-model.ts) or preset keeps your saved reviewer. With **Go on with another** enabled, a model limit or overload can switch the review to an allowed Angel alternative. Reviews stay on beta and wait if it is full or lacks provider access. Verify [model selection](../../deploy/tests/flash-angel.ts), [dispatch](../../deploy/tests/flash-angel-dispatch.ts) and [review recovery](../../deploy/trials/flash-angel-recovery.ts).
+
+[OpenCode](../../deploy/tests/opencode-routes.ts) offers **DeepSeek V4.1 Flash** through OpenCode Go and **GLM 5.4** through Z.ai Coding Plan. The picker shows Flash once, preferring CLI Proxy when available. Existing direct and API proxy selections keep their original accounts. The [Angel picker](../../deploy/tests/angel-picker.ts) shows models available on beta.
 
 Search across providers or use favorites. The [maker logos](../../src/web/brand/provider-logo.tsx) follow the model from the picker to chat. When a model uses another provider, look for the route beside **via**. Use [Another one](../../deploy/tests/model-picker-fit.ts) beside search to type a model directly. Select a supported thinking level when available. On a phone, check the saved selection after the picker closes. A visible unavailable model may need setup. See [picker behavior](../model-picker.md).
 
@@ -36,9 +38,13 @@ On Agent 37, [coding model checks](../../src/rent-answers.ts) ask for a specific
 ## Why work waits
 
 1. Check which server can perform the role. A successful worker probe does not prove that the dedicated review environment can use the same provider.
-2. Check access to the provider for that project. Disabled access, an unprepared project and temporary capacity are distinct from a usage limit. Fix access or wait for capacity before changing quota settings.
-3. Check the quota page. Owners can inspect account details. Members receive a filtered summary. A real usage limit can allow a permitted fallback when enabled. If no allowed choice remains, wait for reset or change the selection. The server rule still applies.
+2. Check provider access for that project. When a provider reports overload, Ichor skips that model for [one minute](../../src/model-capacity.ts). Disabled access and project setup errors still require attention.
+3. Check the quota page. Owners can inspect account details. Members receive a filtered summary. A usage limit lasts until its reset. All thinking levels of one model share that limit.
 4. For a model that appears unavailable, the owner can run a hearing check. Probes are worker jobs. Verify the actual role’s next attempt as well.
+
+New workspaces start with **Go on with another**. A usage limit or overload sends work to the next eligible model. A [God keeps the request and a builder keeps unfinished work](../../deploy/trials/model-capacity.ts). If every option is busy, Ichor waits and retries. **Ask me** keeps the selected model until you choose another or it becomes available again. **Only with a rule** switches when a rule fits and keeps explicit owner choices.
+
+[Automatic selection](../../deploy/tests/model-capacity.ts) respects explicit alternatives and server permissions. If you leave the alternatives empty or add only different thinking levels of the same model, Ichor can use a model from another workspace role. Listing only the exact primary keeps that role on it. An Angel uses only its own choices.
 
 Open **Details** in the model picker. **Hears sound** requires current evidence from every eligible server shown. Opening the list reads saved evidence. Only the owner can press **Try again** to request a fresh check, which can use provider quota. A refusal shows the reason and leaves the button available. See [hearing checks](../../src/hearing.ts) and [server evidence tests](../../deploy/tests/model-hearing.ts).
 
