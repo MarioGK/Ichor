@@ -190,7 +190,7 @@ export function afterTick(project: Project, run = prove) {
   once(`after ${p.id}`, async () => {
     try {
       if (gone || !same()) return
-      const res = await run(p, { commit: a.commit, wants: [a.run], on: shop.server, stay: true })
+      const res = await run(p, { commit: a.commit, wants: [a.run], on: shop.server, stay: true, noRetry: true })
       if (gone || !same()) return
       if ("wait" in res) throw new Error(res.wait)
       const pr = res.proofs[0]
