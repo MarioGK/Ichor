@@ -1,7 +1,7 @@
 /** A quest that stands still says so once. */
+import * as elasticMod from "../../src/elastic.ts"
 import * as quests from "../../src/quests.ts"
 import * as provingMod from "../../src/proving.ts"
-import * as t3 from "../../src/t3.ts"
 import * as needsMod from "../../src/needs.ts"
 import * as waitsMod from "../../src/waits.ts"
 import type { Trial } from "../trial.ts"

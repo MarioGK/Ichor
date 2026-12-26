@@ -348,15 +348,24 @@ process.exit(0)
     need(!grpMsg.asks && !/t3 code|\bthread\b/i.test(grpMsg.text), `Grouped message clean: ${grpMsg.text}`)
     rig.offlineServers = false
     syncServerLoads()
+    await c.waitUntil("all three recovered from offline wait", () =>
+      [q1, q2, q3].every(q => {
+        const cur = c.store.get("quest", q.id)
+        return cur && !cur.wait && cur.state !== "posted"
+      }), 15_000)
+    // Restore the 10-minute wait threshold before 3 quests share 2 trial workshops in judging/pushing.
+    waitsMod.waitTiming.delayMs = 10 * 60_000
     await Promise.all([
       c.waitFor(q1.id, x => x.state === "delivered", 90_000),
       c.waitFor(q2.id, x => x.state === "delivered", 90_000),
       c.waitFor(q3.id, x => x.state === "delivered", 90_000),
     ])
-    need(c.store.all("message").filter(m => m.project === p1.id && m.id.startsWith("wait-")).length === 1,
-      "Recovery must not add another wait message.")
+    const afterP1Waits = c.store.all("message").filter(m => m.project === p1.id && m.id.startsWith("wait-"))
+    need(afterP1Waits.length === 1,
+      `Recovery must not add another wait message, got ${afterP1Waits.length}: ${afterP1Waits.map(m => `${m.id}: ${m.text}`).join("; ")}`)
 
     // Part B: quest waiting on an open question gets NO silent-wait message even while servers are offline.
+    waitsMod.waitTiming.delayMs = 350
     const qAsk = c.post(p2, { title: "Open question quest", goal: "q-open.txt exists" })
     const qAskOpen = await c.waitFor(qAsk.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
     rig.offlineServers = true
