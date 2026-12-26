@@ -31,6 +31,7 @@ import { attend, keepSlot, handleToolAsk, handleShorterAsking } from "./turn.ts"
 import { restOf, isRestChild, campaignSiblings, applySplit, readCut, applyCut } from "./cut.ts"
 import { canAutoCut } from "./hour.ts"
 import { buildOnBlockers, buildsOnWhy, holdBehind } from "./builds-on.ts"
+import { attemptKey, recoverWorker } from "./worker-start.ts"
 import { wakeQuest } from "../quests.ts"
 
 export async function planning(p: Project, q: Kept) {
@@ -38,6 +39,17 @@ export async function planning(p: Project, q: Kept) {
   const B = branchOf(q)
   if (!q.leader) {
     if (stepIsHeld(q, "leader")) return
+    const adopt = (r: Awaited<ReturnType<typeof agent>>, had: number) => {
+      if ("wait" in r) return wait(q, r)
+      const now = fresh(q)
+      if (now?.leader?.thread === r.thread) return
+      if (!now || now.leader || attemptKey(now) !== attemptKey(q)) return halt(r)
+      const leaderRun = hear(r, had)
+      if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, workerStart: undefined, starts: (now.starts ?? 0) + 1, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: now.hero, server: r.server, model: r.model, why: limitReason(p, now, "leader", r.model) })) return halt(r)
+      const afterStart = fresh(q)
+      if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)
+    }
+    if (q.workerStart) return adopt(await recoverWorker(p, q, q.workerStart), q.workerStart.had)
     const existing = tasksOf(q)
     if (isLeftover(q) && !existing.length && questsWait() && Date.now() - q.at < 2 * LEFT.everyMs)
       return void wait(q, { wait: "Small things left over begin when no wish of a person waits for a workshop.", cause: "quest" })
@@ -102,17 +114,11 @@ fi`
     const maxParts = splitLimit(q.id, siblings)
     const allowCut = maxParts > 1 && !q.reviewOnly && !keepBranch && canCut({ ...q, isRest: isRestChild(q) }, doneTasks.length)
     const godNote = q.godNote?.step === "plan" ? q.godNote.text : undefined
-    const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead, noteText: (q.words ?? []).join("\n"), forceWords: !!q.soundFailed?.leader,
+    const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, had, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead, noteText: (q.words ?? []).join("\n"), forceWords: !!q.soundFailed?.leader,
       message: files => keepBranch
         ? prompts.replan(p, q, { earlier: q.slow?.said, brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt, siblings, autoCut: canAutoCut(q) })
         : prompts.leader(p, q, { earlier: q.slow?.said, on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, maxParts, canCut: allowCut }) })
-    if ("wait" in r) return wait(q, r)
-    const now = fresh(q) ?? q
-    const leaderRun = hear(r, had)
-    if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, starts, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model, why: limitReason(p, now, "leader", r.model) })) return halt(r)
-    const afterStart = fresh(q)
-    if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)
-    return
+    return adopt(r, had)
   }
   if (q.leader.absentRetry && Date.now() < q.leader.absentRetry.at) return
   const att = await attend(p, { who: "leader", questId: q.id })

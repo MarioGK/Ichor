@@ -34,6 +34,7 @@ import { campaignSiblings } from "./cut.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
+import { attemptKey, recoverWorker, type Selection } from "./worker-start.ts"
 import { wakeTask } from "../quests.ts"
 
 function taskBranch(base: string, q: Kept, t: KeptTask) {
@@ -241,6 +242,29 @@ export async function taskStep(questId: string, id: string) {
   if (t.state === "waiting") {
     if (q.state !== "working" || q.resuming) return
     if (stepIsHeld(q, "task", t.n)) return
+    const adopt = (cur: KeptTask, r: Awaited<ReturnType<typeof agent>>, had: number, fields: Selection) => {
+      const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
+      if ("wait" in r) {
+        if (nq?.state !== "working") return
+        if (now?.state === "waiting" && now.modelWhy !== r.wait) save("task", { ...now, modelWhy: r.wait })
+        return wait(nq, r, id)
+      }
+      if (now?.run?.thread === r.thread && now.state === "running") return
+      if (!nq || !now || attemptKey(nq, now) !== attemptKey(q, cur) || get("project", p.id)?.archived || nq.resuming || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
+      let taskRun = hear(r, had)
+      if (cur.parked?.from && cur.parked.from !== taskRun.server) taskRun = { ...taskRun, from: cur.parked.from }
+      if (taskRun.from && cur.parked?.why) taskRun = { ...taskRun, here: `${cur.parked.why} ${taskRun.here ?? ""}`.trim() }
+      save("task", { ...now, ...fields, workerStart: undefined, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      rememberThread(q.id, r.thread)
+      taskWaits.delete(id)
+      const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model, why: fields.modelWhy }]
+      updateQuestWait(p, nq, ...ev)
+      if (unheard(fresh(q) ?? nq, taskRun).length > 0) wakeTask(q.id, id)
+    }
+    if (t.workerStart) {
+      const intent = t.workerStart
+      return adopt(t, await recoverWorker(p, q, intent, t), intent.had, intent.fields ?? { model: intent.model })
+    }
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
     const branch = taskBranch(B, q, t)
     const choice = decisionFor(p, q, t)
@@ -290,30 +314,14 @@ export async function taskStep(questId: string, id: string) {
     const had = wordsTotal(q)
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? unheard(q, { heard: cur.wordsAt }) : undefined
-    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
+    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { title: t3.titles.party(q, cur), base, branch, had, fields, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
         ? prompts.repair(p, q, cur, { base, branch, questBranch: B, parked, conflict, added: addedWords?.length ? addedWords : undefined, mediaFiles: files || undefined, merge: cur.merge ? { other: cur.merge.other, ours: questLine(q) } : undefined, tasks: tasksOf(q), needsProof: cur.needsProof })
         : q.small
           ? prompts.small(p, q, cur, { base, branch, questBranch: B, parked, conflict, before, known: known(p, q), files })
           : prompts.party(p, q, cur, { base, branch, questBranch: B, parked, conflict, afterQuests: afterQuests?.length ? afterQuests : undefined, before, known: known(p, q), files, needsProof: cur.needsProof, siblings: campaignSiblings(q), history })) })
-    const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
-    if ("wait" in r) {
-      if (nq?.state !== "working") return
-      if (now?.state === "waiting" && now.modelWhy !== r.wait) save("task", { ...now, modelWhy: r.wait })
-      return wait(nq, r, id)
-    }
-    if (get("project", p.id)?.archived || !now || nq?.resuming || now.state !== "waiting" || (nq?.state !== "working" && nq?.state !== "paused")) return halt(r)
-    let taskRun = hear(r, had)
-    if (cur.parked?.from && cur.parked.from !== taskRun.server) taskRun = { ...taskRun, from: cur.parked.from }
-    if (taskRun.from && cur.parked?.why) taskRun = { ...taskRun, here: `${cur.parked.why} ${taskRun.here ?? ""}`.trim() }
-    save("task", { ...now, ...fields, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
-    rememberThread(q.id, r.thread)
-    taskWaits.delete(id)
-    const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model, why: ready.modelWhy }]
-    updateQuestWait(p, nq, ...ev)
-    if (unheard(fresh(q) ?? nq, taskRun).length > 0) wakeTask(q.id, id)
-    return
+    return adopt(cur, r, had, fields)
   }
   if (t.state !== "running") return
   // Written and pushed: it goes on the quest's branch.
