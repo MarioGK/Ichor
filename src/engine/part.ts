@@ -136,6 +136,10 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       }
       if (get("project", p.id)?.archived) return false
     } catch (e) {
+      if (e instanceof t3.SoundDeliveryUnknown) {
+        stuck(q, e.message, "error")
+        return true
+      }
       if (e instanceof t3.Asking) {
         await handleSendBackAsking(p, q, t, r, e)
         return true

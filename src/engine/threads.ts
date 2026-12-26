@@ -409,6 +409,11 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       }
       return run
     } catch (e) {
+      if (e instanceof t3.SoundDeliveryUnknown && quest) {
+        const current = get("quest", quest)
+        if (current) stuck(current, e.message, "error")
+        return { wait: e.message }
+      }
       const failure = modelFailure(message(e), runModel)
       if (tier === "judge" && failure === "disabled") throw new ProjectRefusal(message(e))
       if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
@@ -434,7 +439,10 @@ export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => voi
       ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => prompts.steer(text, await brought.buildFallbackText()) } } : {}),
     }
   }, keep, { guardAsk: "judge" })
-    .catch(e => console.error(`Quest ${q.n}: a thread did not get the message:`, message(e)))
+    .catch(e => {
+      if (e instanceof t3.SoundDeliveryUnknown) stuck(q, e.message, "error")
+      else console.error(`Quest ${q.n}: a thread did not get the message:`, message(e))
+    })
 }
 export const keepJudge = (q: Quest) => (r: Run) => {
   if (get("project", q.project)?.archived) return void halt(r)
