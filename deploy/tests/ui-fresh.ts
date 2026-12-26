@@ -520,7 +520,7 @@ try {
     need(Number(lead.name) >= 600 && Number(lead.field) < Number(lead.name), `A Leader's name is bold and the field is not, got ${JSON.stringify(lead)}`)
 
     await evalPage(`location.hash = "#w/quill"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent.startsWith("Quill")`, "Quill chat")
+    await waitFor(`document.querySelector(".atlas-head .who h1")?.textContent.startsWith("Quill")`, "Quill map after leaving Heroes")
     await evalPage(`location.hash = "#menu"`)
     await waitFor(`document.querySelector(".sr-trigger")`, "search trigger")
     await evalPage(`document.querySelector(".sr-trigger").click()`)

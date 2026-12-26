@@ -971,9 +971,11 @@ async function main() {
     await clickCenter(page, 'button.tray-remove[aria-label="Remove cancel-4mb.txt"]', { touch: true })
     await page.waitFor(`document.querySelectorAll(".tray li").length === 9`, { timeout: 5_000, label: "10th file cancelled" })
     await page.setNetwork("online")
-    for (let i = 0; i < 6; i++) {
-      await clickCenter(page, 'button.tray-remove[aria-label="Remove small-gps.jpg"]', { touch: true })
-      await Bun.sleep(40)
+    // Remove the fixture copies in reverse order, preserving the original at index zero.
+    // The previous touch verified cancellation. Avoid tapping a moving tray while it reflows.
+    for (let i = 8; i >= 3; i--) {
+      await page.eval(`document.querySelectorAll(".tray li")[${i}].querySelector('button.tray-remove[aria-label="Remove small-gps.jpg"]').click()`)
+      await page.waitFor(`document.querySelectorAll(".tray li").length === ${i}`, { label: "Extra attachment removed" })
     }
     await page.waitFor(`document.querySelectorAll(".tray li").length === 3`, { timeout: 5_000, label: "Back to 3 ready files" })
 
