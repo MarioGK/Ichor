@@ -1951,7 +1951,7 @@ function selectLinkedTitle(e: React.PointerEvent<HTMLAnchorElement>) {
   if (e.pointerType !== "mouse" || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   const title = (e.target as Element).closest(".gchat-qtitle-text")
   if (!title) return
-  const link = e.currentTarget
+  const link: HTMLAnchorElement = e.currentTarget
   const start = document.caretRangeFromPoint?.(e.clientX, e.clientY)
   const gesture = new AbortController()
   const options = { capture: true, signal: gesture.signal }
