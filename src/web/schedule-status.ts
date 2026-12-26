@@ -27,7 +27,7 @@ export function scheduleStatus(
 ) {
   const byId = new Map(projects.map(p => [p.id, p]))
   const active = (pid: string) => !pid || !byId.get(pid)?.archived
-  const workspaceWait = Object.entries(schedule?.places ?? {}).some(([pid, place]) =>
+  const workspaceWait = schedule?.on === true && Object.entries(schedule?.places ?? {}).some(([pid, place]) =>
     place.waits && active(pid) && byId.get(pid)?.care !== false,
   )
   let latest: Routine | undefined
@@ -51,21 +51,22 @@ export function scheduleStatus(
     }
   }
 
-  const result = latest && resultAt(latest) >= (schedule?.last ?? 0) ? latest : undefined
+  const paused = schedule?.on === false
+  const result = latest && (paused ? !!latest.manual : resultAt(latest) >= (schedule?.last ?? 0)) ? latest : undefined
   const retryAt = result && !running
     ? recoveryTime(result, routines, schedule, byId.get(result.project)) : undefined
   const pending = recovering || retryAt !== undefined
-  const summary = pending ? undefined : result ? describe(result) : schedule?.said
+  const summary = pending ? undefined : result ? describe(result) : paused ? undefined : schedule?.said
   const failed = !pending && (result
     ? result.state === "failed" || result.state === "interrupted"
     : !!summary?.startsWith("Failed"))
   // A successful run in one workspace should not hide another workspace's failure.
   const workspaceFailures = id === "threads" ? [] : [...byWorkspace.values()].filter(r =>
-    !busyWorkspaces.has(r.project) && (r.state === "failed" || r.state === "interrupted")
+    (!paused || !!r.manual) && !busyWorkspaces.has(r.project) && (r.state === "failed" || r.state === "interrupted")
     && recoveryTime(r, routines, schedule, byId.get(r.project)) === undefined,
   ).map(r => ({ id: r.project, name: byId.get(r.project)?.name ?? r.project, reason: describe(r) }))
     .sort((a, b) => a.name.localeCompare(b.name))
   const retryReason = result?.state === "interrupted" ? interruptedReason(result)
     : result?.why || "The last try did not finish."
-  return { running, failed, workspaceWait, workspaceFailures, retryAt, retryReason, summary, lastAt: result ? resultAt(result) : schedule?.last }
+  return { running, failed, workspaceWait, workspaceFailures, retryAt, retryReason, summary, lastAt: result ? resultAt(result) : paused ? undefined : schedule?.last }
 }

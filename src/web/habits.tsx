@@ -482,7 +482,7 @@ export function HabitForm({
         <input
           value={sentence}
           onChange={e => onSentence(e.target.value)}
-          placeholder="Every weekday at 8, tell me what is open"
+          placeholder="Weekdays at 8, list open work"
           maxLength={2_000}
           disabled={saving}
         />

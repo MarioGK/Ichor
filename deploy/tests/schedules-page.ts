@@ -148,6 +148,15 @@ const REPO = resolve(import.meta.dir, "../..")
   const earlier = { ...second, id: "earlier", at: second.at - 1000, ended: second.at, restartAttempt: 1 }
   const spent = scheduleStatus("threads", queued.schedule, [earlier, second], [])
   need(spent.failed && spent.retryAt === undefined, "Two real failures in one slot must end recovery")
+  const off = { ...queued.schedule, on: false, said: "Failed: Old failure." }
+  const past = { ...second, manual: false }
+  const stopped = scheduleStatus("threads", off, [past], [])
+  need(!stopped.failed && !stopped.summary && stopped.lastAt === undefined, "A paused schedule should keep old automatic failures in history")
+  const manual = scheduleStatus("threads", off, [{ ...past, manual: true, restartAttempt: 0 }], [])
+  need(manual.failed && !!manual.summary, "A paused schedule must still report a manual failure")
+  const running = scheduleStatus("threads", off, [{ ...past, state: "running" }], [])
+  need(running.running && !running.failed, "Pausing must preserve the running status")
+
   const attached: Routine = {
     id: "attached", kind: "tidy", project: "ichor", state: "done", at: 1, ended: 5,
     run: { started: 1, ended: 5, thread: "attached", server: "gamma", model: "test", link: "" },
@@ -667,9 +676,14 @@ try {
     need(pageText.includes("skipped") && pageText.includes("No own server had room"), "Expected skipped notice with reason")
 
     // Own servers quiet threads text & error reason (rented server excluded)
-    need(pageText.includes("41 of your own threads are older than 7 days and quiet"), "Expected own server quiet thread count")
-    need(pageText.includes("They are only put out of the way, never deleted, and their folders are not touched."), "Expected own threads safety line")
-    need(pageText.includes("Could not find the project list."), "Expected plain own server count error reason")
+    const serverFold = 'document.querySelector(".sched-server-settings")'
+    need(await browser.evalPage(`!${serverFold}.open`), "Server settings should start collapsed")
+    need(!pageText.includes("41 of your own threads"), "Closed server settings should fit outside the main card content")
+    await browser.evalPage(`${serverFold}.open = true`)
+    const serverText = await browser.evalPage<string>(`${serverFold}.innerText`)
+    need(serverText.includes("41 of your own threads are older than 7 days and quiet"), "Expected own server quiet thread count")
+    need(serverText.includes("They are only put out of the way, never deleted, and their folders are not touched."), "Expected own threads safety line")
+    need(serverText.includes("Could not find the project list."), "Expected plain own server count error reason")
     const hasRentedOwn = await browser.evalPage<boolean>(`Boolean(document.querySelector('.sched-own-row[data-server="rent-1"]'))`)
     need(!hasRentedOwn, "Rented server must not appear in Your own threads")
 
@@ -695,7 +709,8 @@ try {
     async function checkThreadHistory() {
       const result = await browser.evalPage<string>(`(async () => {
         const card = document.querySelector('[data-schedule="threads"]');
-        card.querySelector(".sched-fold").open = true;
+        card.querySelector(".sched-server-settings").open = true;
+        card.querySelector(".sched-fold:not(.sched-server-settings)").open = true;
         const row = id => card.querySelector('[data-routine="' + id + '"]');
         const partial = row("rt-partial");
         if (/T3 Code|sqlite3/i.test(card.innerText)) return "Technical project error in history";
@@ -762,6 +777,9 @@ try {
     // Trigger live update by toggling threads switch
     await browser.evalPage(`document.querySelector('[data-schedule="threads"] input[role="switch"]').click()`)
     await browser.waitFor(`document.querySelector('[data-schedule="threads"]')?.hasAttribute("data-off")`, "threads toggled while memory editor open")
+    const pausedCard = await browser.evalPage<string>(`document.querySelector('[data-schedule="threads"]').innerText`)
+    need(!/Failed|Could not read/.test(pausedCard), "Paused cleanup should keep old automatic errors in history")
+    need((pausedCard.match(/Paused/g) ?? []).length === 1, "Paused cleanup should label its status once")
     const draftAfterLive = await browser.evalPage<string>(`document.querySelector('[data-schedule="memory"] .sched-editor input[type="time"]')?.value ?? ""`)
     need(draftAfterLive === "04:15", `Live update overwrote typed time draft! Expected 04:15, got "${draftAfterLive}"`)
     // Restore threads switch ON
@@ -824,6 +842,7 @@ try {
 
     // 4. Toggle gamma "Settle them too" ON and set days to 14, reload, verify persisted
     await browser.evalPage(`(() => {
+      document.querySelector(".sched-server-settings").open = true;
       const row = document.querySelector('.sched-own-row[data-server="gamma"]');
       const days = row.querySelector('input[type="number"]');
       days.focus();
@@ -1068,7 +1087,8 @@ try {
         if (state === "failed" && !last.textContent.includes("Failed: Could not reach gamma.")) return "Final reason missing";
         if (state === "success" && (!last.textContent.includes("Cleared two finished threads.") || last.textContent.includes("Failed")))
           return "Stale summary after Run now";
-        card.querySelector(".sched-fold").open = true;
+        card.querySelector(".sched-server-settings").open = true;
+        card.querySelector(".sched-fold:not(.sched-server-settings)").open = true;
         const row = id => card.querySelector('[data-routine="' + id + '"]');
         if (card.textContent.includes("before the agent began")) return "Old agent wording";
         for (const id of ["dec-26-0", "dec-26-3"]) {
