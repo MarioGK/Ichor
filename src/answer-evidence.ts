@@ -12,6 +12,7 @@ import {
   verifiedMemoryEntry,
   verifiedQuestAnswer,
 } from "./owner-action.ts"
+import { uniqueQuestion } from "./question-target.ts"
 import { get } from "./store.ts"
 import type { Project, Quest, Question, QuestionPart, RepeatEvidence } from "./types.ts"
 
@@ -263,8 +264,8 @@ function scanTextRules(x: {
  * Returns RepeatEvidence only when unique, consistent, verified owner evidence exists.
  */
 export function repeatEvidenceForDraft(quest: Quest, question: Question): RepeatEvidence | undefined {
-  const q = get("quest", quest.id) ?? quest
-  if (!q || q.state === "delivered" || q.state === "stopped") return undefined
+  const q = get("quest", quest.id)
+  if (!q || q.project !== quest.project || q.state === "delivered" || q.state === "stopped") return undefined
   const project: Project | undefined = get("project", q.project)
   if (!project || project.archived) return undefined
   if (question.state === "closed") return undefined
@@ -383,7 +384,7 @@ export function repeatEvidenceForDraft(quest: Quest, question: Question): Repeat
 export function repeatEvidence(questId: string, questionId: string): RepeatEvidence | undefined {
   const q = get("quest", questId)
   if (!q) return undefined
-  const question = q.questions?.find(x => x.id === questionId)
+  const question = uniqueQuestion(q, questionId)
   if (!question) return undefined
   return repeatEvidenceForDraft(q, question)
 }
