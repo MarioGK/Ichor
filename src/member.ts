@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { formerly } from "./address.ts"
+import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -200,12 +201,17 @@ export function ownerOnlyMessage(m: Message): boolean {
 }
 
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
-const messageOf = (m: Message): Message => ({
-  ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "answers", "about", "habit", "wishes")),
-  ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
-  ...(m.went && { went: wentOf(m.went) }),
-  ...(m.cites && { cites: m.cites.map(citeOf) }),
-}) as Message
+function messageOf(s: Seen, m: Message): Message {
+  // A reply must survive both privacy filters unchanged, even when an earlier choice disappears.
+  const answers = quickAnswers(m.answers).filter(a => m.answers?.includes(a) && clean(a) === a && unname(s, a) === a)
+  return {
+    ...(answers.length && { answers }),
+    ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "about", "habit", "wishes")),
+    ...(m.re && { re: deep(pick(m.re, "message", "quest", "project", "from", "by", "text", "files")) }),
+    ...(m.went && { went: wentOf(m.went) }),
+    ...(m.cites && { cites: m.cites.map(citeOf) }),
+  } as Message
+}
 
 /** A document as a member may see it, or undefined for nothing. */
 export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
@@ -259,7 +265,7 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
       if (!s.gods.has(m.project) || m.wake || ownerOnlyMessage(m) || [m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))) return
       // One's own words stay as one wrote them.
-      return m.by === s.me.id ? messageOf(m) : once(s, m, () => messageOf(m))
+      return m.by === s.me.id ? messageOf(s, m) : once(s, m, () => messageOf(s, m))
     }
     // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
     case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return
