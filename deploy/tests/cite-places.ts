@@ -371,6 +371,8 @@ try {
           at: ago(5),
           left: [{ kind: "worktree", server: "north", path: "/tmp/wt", why: "stale lockfile kept" }],
         },
+        // The page draws proof rows from the Angel's check of the wishes (or from tasks), never from proofs alone.
+        asked: [{ of: 1, what: "The proof of the layout can be read.", there: true, saw: "It ran.", proofs: ["pf-1"] }],
         proofs: [{
           id: "pf-1",
           what: { run: "bun deploy/tests/cite-places.ts" },
