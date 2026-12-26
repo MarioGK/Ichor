@@ -820,6 +820,7 @@ export function FolderPage({ path }: { path: string }) {
       const offset = viewport?.offsetTop ?? 0
       const top = Math.max(box.top, offset)
       const bottom = Math.min(box.bottom, offset + (viewport?.height ?? window.innerHeight))
+      if (bottom <= top) return
       form.style.setProperty("--editor-space", `${bottom - top}px`)
       form.style.setProperty("--editor-above", `${top - box.top}px`)
       form.style.setProperty("--editor-below", `${box.bottom - bottom}px`)
@@ -828,9 +829,8 @@ export function FolderPage({ path }: { path: string }) {
       const field = document.activeElement
       if (!field || !form.contains(field)) return
       const rect = field.getBoundingClientRect()
-      const end = box.bottom - parseFloat(getComputedStyle(form).paddingBottom)
       if (rect.top < top + 4) page.scrollTop += rect.top - top - 4
-      else if (rect.bottom > end - 4) page.scrollTop += rect.bottom - end + 4
+      else if (rect.bottom > bottom - 4) page.scrollTop += rect.bottom - bottom + 4
     }
     fit()
     form.addEventListener("focusin", fit)
@@ -844,7 +844,7 @@ export function FolderPage({ path }: { path: string }) {
       viewport?.removeEventListener("scroll", fit)
       size.disconnect()
     }
-  }, [mode, path])
+  }, [mode, path, creating])
 
   // New skill form state
   const [skillName, setSkillName] = useState("")
@@ -853,25 +853,7 @@ export function FolderPage({ path }: { path: string }) {
   const [skillWhy, setSkillWhy] = useState("")
   const [createError, setCreateError] = useState("")
 
-  // Phone keyboards can shrink only the visual viewport, leaving the page behind them.
-  const editorPage = useRef<HTMLDivElement>(null)
   const focusOnOpen = typeof window !== "undefined" && window.matchMedia("(min-width: 760px)").matches
-  const writing = mode === "edit" || creating === "skill"
-  useEffect(() => {
-    const page = editorPage.current
-    const viewport = window.visualViewport
-    if (!writing || !page || !viewport) return
-    const resize = () => {
-      const inset = viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height) : 0
-      page.style.setProperty("--folder-keyboard", `${inset}px`)
-    }
-    resize()
-    viewport.addEventListener("resize", resize)
-    return () => {
-      viewport.removeEventListener("resize", resize)
-      page.style.removeProperty("--folder-keyboard")
-    }
-  }, [writing])
 
   // New workspace instructions form state
   const [wsTarget, setWsTarget] = useState("")
@@ -1390,10 +1372,10 @@ export function FolderPage({ path }: { path: string }) {
         </button>
         <h1>God's folder</h1>
       </header>
-      <div className="page" ref={editorPage}>
+      <div className="page">
         <style>{folderCss}</style>
         <div className="folder-column">
-          {creating === "skill" ? <form className="folder-editor folder-writing boxed" onSubmit={submitNewSkill}>
+          {creating === "skill" ? <form ref={editor} className="folder-editor folder-writing boxed" onSubmit={submitNewSkill}>
             <div className="folder-editor-head">
               <h2>New skill</h2>
               <p className="dim">Give a name, a short description and the instructions for this skill.</p>
@@ -1544,7 +1526,7 @@ export function FolderPage({ path }: { path: string }) {
       </div>
       {mode === "history" && <button type="button" className="quiet" onClick={() => setMode("read")}>File</button>}
     </header>
-    <div className="page" ref={editorPage}>
+    <div className="page">
       <style>{folderCss}</style>
       <div className="folder-column">
         {mode === "edit" ? <form ref={editor} className="folder-editor folder-writing" onSubmit={e => submitEdit(e)}>

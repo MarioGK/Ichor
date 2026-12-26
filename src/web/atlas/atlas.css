@@ -402,6 +402,14 @@ main.atlas[data-in-city="true"] :is(.atlas-head, .atlas-sheet, .atlas-head *, .a
   overflow-wrap: anywhere;
 }
 
+.atlas-sheet[data-kind="quest"] :is(.gk-now, .gk-left) > .gk-section-head {
+  font-size: max(12px, 0.75rem);
+}
+
+.atlas-sheet[data-kind="quest"] :is(.gk-now, .gk-left) > .gk-section-head > span {
+  font-size: max(12px, 1em);
+}
+
 .atlas-sheet-body .eta-line {
   padding: 8px 10px;
   border: 1px solid var(--seam);

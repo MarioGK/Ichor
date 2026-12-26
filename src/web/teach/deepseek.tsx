@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { AGENT_GB, memoryHeadroom } from "../../agent-memory.ts"
 import type { DeepSeekWork, OwnerModelList } from "../../deepseek.ts"
 import { CATALOG_FRESH_MS, makerOf, MODEL_SPEC_RE, splitModel, type Model, type ModelServer, type ServerCatalog } from "../../model-list.ts"
 import { defaultValue } from "../../model-sets.ts"
@@ -39,7 +40,7 @@ function blocked(s: Server, now: number) {
   if (!l) return "Status unknown"
   if (!l.online) return "Offline"
   if (now - l.at > 60_000) return "Stale server status"
-  if (l.freeGb < Math.min(4, l.totalGb * .2) || (l.diskGb ?? Infinity) < 8) return "Low memory or disk"
+  if (memoryHeadroom(l) < AGENT_GB || (l.diskGb ?? Infinity) < 8) return "Low memory or disk"
 }
 
 // Read the same status as catalog.canRun without registering a wish for a probe.
