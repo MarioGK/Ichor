@@ -394,6 +394,8 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** Proactive God notice metadata. Always rendered as an expanded God text row. */
+  notice?: { kind: "message" | "progress" | "warning" | "request"; quest?: string }
   /** The `started` timestamp of the God turn that produced this reply. */
   turn?: number
   /** Whom it asks, when that is a member. Without it a question is for the owner. */

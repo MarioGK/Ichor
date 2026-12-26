@@ -13,7 +13,7 @@ export type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
 const STATE_LINE = /^(stuck|wait|asking|push|done)-/
 
 export const stateLineKind = (m: MessageDoc): StateLineKind | undefined =>
-  m.from === "god" && m.quest ? (STATE_LINE.exec(m.id)?.[1] as StateLineKind | undefined) : undefined
+  m.from === "god" && m.quest && !m.notice ? (STATE_LINE.exec(m.id)?.[1] as StateLineKind | undefined) : undefined
 
 export const stateLineToQuestState: Record<StateLineKind, Quest["state"]> = {
   stuck: "stuck",

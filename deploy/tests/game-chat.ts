@@ -460,6 +460,47 @@ function makeScenario(mode: string) {
         { id: "m-god-long-a", project: lantern.id, from: "god" as const, text: longGodA, at: ago(90) },
         { id: "m-god-long-b", project: lantern.id, from: "god" as const, text: longGodB, at: ago(60) },
         { id: "m-god-short", project: lantern.id, from: "god" as const, text: "Short update ready.", at: ago(40) },
+        {
+          id: "m-notice-message",
+          project: lantern.id,
+          from: "god" as const,
+          text:
+            "Proactive note from the God so you have context before replying.\\n\\n" +
+            "Additional notice context that exceeds the human fold threshold. ".repeat(5) + "NOTICE_MSG_TAIL",
+          at: ago(32),
+          ownerOnly: true,
+          notice: { kind: "message" as const },
+        },
+        {
+          id: "m-notice-progress",
+          project: lantern.id,
+          from: "god" as const,
+          quest: qWithQuestion.id,
+          text: "On it, started Quest 42.",
+          at: ago(28),
+          ownerOnly: true,
+          notice: { kind: "progress" as const, quest: qWithQuestion.id },
+        },
+        {
+          id: "m-notice-warning",
+          project: lantern.id,
+          from: "god" as const,
+          text: "Warning: the referenced older quest is gone, so no stale link should appear.",
+          at: ago(24),
+          ownerOnly: true,
+          notice: { kind: "warning" as const, quest: "missing-quest-999" },
+        },
+        {
+          id: "m-notice-request",
+          project: lantern.id,
+          from: "god" as const,
+          quest: qWithQuestion.id,
+          text: "Should I keep the summary format while Quest 42 ships?",
+          at: ago(20),
+          asks: true,
+          ownerOnly: true,
+          notice: { kind: "request" as const, quest: qWithQuestion.id },
+        },
         { id: "m-agent-qn", project: lantern.id, from: "god" as const, quest: qWithQuestion.id, question: "qn-expand-1", text: "Which report format should we keep?", at: ago(6), asks: true },
       ],
       thinking: [],
@@ -561,12 +602,17 @@ function Harness() {
     const msg = { id, project: lantern.id, from: "god" as const, text, at: Date.now() }
     setExtraMsgs(prev => [...prev.filter(x => x.id !== id), msg])
   }
+  ;(window as any).__appendNotice = (id: string, kind: "message" | "progress" | "warning" | "request", text: string, quest?: string, asks?: boolean) => {
+    const msg = { id, project: lantern.id, from: "god" as const, text, at: Date.now(), ownerOnly: true, ...(asks ? { asks: true } : {}), notice: { kind, ...(quest ? { quest } : {}) } }
+    setExtraMsgs(prev => [...prev.filter(x => x.id !== id), msg])
+  }
   ;(window as any).__reconnectReplay = (newId: string, newText: string) => {
     forgetSaying()
     setReplayVersion(v => v + 1)
     setExtraMsgs(prev => [
       ...prev.map(x => ({ ...x })),
-      { id: newId, project: lantern.id, from: "god" as const, text: newText, at: Date.now() },
+      { id: "m-notice-message", project: lantern.id, from: "god" as const, text: "Proactive note from the God so you have context before replying.\\n\\n" + "Additional notice context that exceeds the human fold threshold. ".repeat(5) + "NOTICE_MSG_TAIL", at: ago(32), ownerOnly: true, notice: { kind: "message" as const } },
+      { id: newId, project: lantern.id, from: "god" as const, text: newText, at: Date.now(), ownerOnly: true, notice: { kind: "warning" as const } },
     ])
   }
 
@@ -791,6 +837,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     readFileSync(join(REPO, "src/web/game/kit.css"), "utf8"),
     readFileSync(join(REPO, "src/web/game/golive.css"), "utf8"),
     readFileSync(join(REPO, "src/web/game/chat.css"), "utf8"),
+    readFileSync(join(REPO, "src/web/game/chat/notice.css"), "utf8"),
     readFileSync(join(REPO, "src/web/effects.css"), "utf8"),
   ].join("\n")
 
@@ -1269,7 +1316,77 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(defaults.hExpanded === "false" && defaults.hHasPreview, `[${label}] long human wish must stay folded by default`)
     need(defaults.smallBtns.length === 0, `[${label}] fold toggle targets < 44px: ${defaults.smallBtns.join(", ")}`)
 
-    // 2. Independent toggle (folding A must not fold B or short reply)
+    // 1b. Four proactive notice types: expanded defaults, labels, valid/stale links, single reply control, 44px touch targets, 16px inputs, bottom clearance.
+    const noticesCheck = await p.eval<{
+      kinds: Record<string, { kind: string | null; label: string; expanded: string | null; hasPreview: boolean; hasTail?: boolean; linkHref: string | null; replyCount: number }>
+      smallTargets: string[]
+      smallInputs: string[]
+      bottomOk: boolean
+      overflow: boolean
+    }>(`(() => {
+      const row = id => document.querySelector('[data-msg="' + id + '"]');
+      const info = id => {
+        const el = row(id);
+        const msg = el?.querySelector('.gchat-msg');
+        const btn = el?.querySelector('.gchat-fold-btn');
+        const link = el?.querySelector('a.gchat-notice-quest');
+        return {
+          kind: msg?.getAttribute('data-notice') ?? null,
+          label: el?.querySelector('.gchat-notice-label')?.textContent || '',
+          expanded: btn?.getAttribute('aria-expanded') ?? null,
+          hasPreview: Boolean(el?.querySelector('.gchat-fold-preview')),
+          hasTail: (el?.textContent || '').includes('NOTICE_MSG_TAIL'),
+          linkHref: link?.getAttribute('href') ?? null,
+          replyCount: el?.querySelectorAll('.gchat-ask-reply').length ?? 0,
+        };
+      };
+      const smallTargets = [];
+      for (const sel of [
+        '[data-msg^="m-notice-"] .gchat-fold-btn',
+        '[data-msg="m-notice-request"] .gchat-ask-reply',
+        '[data-msg="m-notice-progress"] a.gchat-notice-quest',
+      ]) {
+        const el = document.querySelector(sel);
+        const r = el ? el.getBoundingClientRect() : null;
+        if (!r || r.height < 43.5) smallTargets.push(sel + ':' + (r ? Math.round(r.height) : 'missing'));
+      }
+      const smallInputs = [];
+      for (const ta of document.querySelectorAll('.say textarea, .gask textarea')) {
+        const fs = parseFloat(getComputedStyle(ta).fontSize);
+        if (fs < 15.9) smallInputs.push(fs + 'px');
+      }
+      const scroller = document.querySelector('.chat');
+      const composer = document.querySelector('.say');
+      const tabs = document.querySelector('.tabbar');
+      const sR = scroller.getBoundingClientRect();
+      const cR = composer.getBoundingClientRect();
+      const tR = tabs.getBoundingClientRect();
+      const bottomOk = sR.bottom <= cR.top + 1 && (!${mobile} || cR.bottom <= (tR.height ? tR.top : innerHeight) + 1);
+      return {
+        kinds: {
+          message: info('m-notice-message'),
+          progress: info('m-notice-progress'),
+          warning: info('m-notice-warning'),
+          request: info('m-notice-request'),
+        },
+        smallTargets,
+        smallInputs,
+        bottomOk,
+        overflow: document.documentElement.scrollWidth > innerWidth + 1 || scroller.scrollWidth > scroller.clientWidth + 1,
+      };
+    })()`)
+    need(!noticesCheck.overflow, `[${label}] notice horizontal overflow`)
+    need(noticesCheck.kinds.message.kind === "message" && noticesCheck.kinds.message.label.includes("Message") && noticesCheck.kinds.message.expanded === "true" && !noticesCheck.kinds.message.hasPreview && noticesCheck.kinds.message.hasTail, `[${label}] long message notice must open expanded: ${JSON.stringify(noticesCheck.kinds.message)}`)
+    need(noticesCheck.kinds.progress.kind === "progress" && noticesCheck.kinds.progress.label.includes("Progress") && noticesCheck.kinds.progress.expanded === "true" && noticesCheck.kinds.progress.linkHref === `#w/${lantern.id}/quest/q-expand-ask`, `[${label}] short ack progress notice must stay visible with valid quest link: ${JSON.stringify(noticesCheck.kinds.progress)}`)
+    need(noticesCheck.kinds.warning.kind === "warning" && noticesCheck.kinds.warning.label.includes("Warning") && noticesCheck.kinds.warning.expanded === "true" && noticesCheck.kinds.warning.linkHref === null, `[${label}] warning notice with stale quest must omit link: ${JSON.stringify(noticesCheck.kinds.warning)}`)
+    need(noticesCheck.kinds.request.kind === "request" && noticesCheck.kinds.request.label.includes("Request") && noticesCheck.kinds.request.expanded === "true" && noticesCheck.kinds.request.replyCount === 1, `[${label}] request notice must render one existing reply button: ${JSON.stringify(noticesCheck.kinds.request)}`)
+    need(noticesCheck.smallInputs.length === 0, `[${label}] inputs < 16px: ${noticesCheck.smallInputs.join(", ")}`)
+    need(noticesCheck.bottomOk, `[${label}] composer/scroller bottom clearance violated`)
+    if (mobile) {
+      need(noticesCheck.smallTargets.length === 0, `[${label}] notice phone touch targets < 44px: ${noticesCheck.smallTargets.join(", ")}`)
+    }
+
+    // 2. Independent toggle (folding A must not fold B, short reply, or notices)
     const afterFoldA = await p.eval<{ a: string | null; aPreview: boolean; b: string | null; s: string | null; h: string | null }>(`(() => {
       const btn = id => document.querySelector('[data-msg="' + id + '"] .gchat-fold-btn');
       btn("m-god-long-a").click();
@@ -1299,6 +1416,19 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     })()`)
     need(focusKept.closed === "false" && focusKept.keptClosed, `[${label}] focus must stay on toggle after folding (${JSON.stringify(focusKept)})`)
     need(focusKept.opened === "true" && focusKept.keptOpen, `[${label}] focus must stay on toggle after reopening (${JSON.stringify(focusKept)})`)
+
+    // 3b. Notice fold toggle keeps focus and supports keyboard/native button activation
+    const noticeFocusKept = await p.eval<{ isNativeBtn: boolean; closed: string | null; keptClosed: boolean }>(`(() => {
+      const btn = document.querySelector('[data-msg="m-notice-message"] .gchat-fold-btn');
+      btn.focus();
+      btn.click();
+      return {
+        isNativeBtn: btn.tagName === "BUTTON" && btn.type === "button",
+        closed: btn.getAttribute("aria-expanded"),
+        keptClosed: document.activeElement === btn,
+      };
+    })()`)
+    need(noticeFocusKept.isNativeBtn && noticeFocusKept.closed === "false" && noticeFocusKept.keptClosed, `[${label}] notice fold toggle must stay focused and keyboard-operable: ${JSON.stringify(noticeFocusKept)}`)
 
     // 4. Stream completion: expanded while streaming, single expanded row after completion
     await p.eval(`window.__streamStart("stream-1", ${JSON.stringify(streamText)})`)
@@ -1337,6 +1467,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       uniqueRows: boolean
       aExpanded: string | null
       bExpanded: string | null
+      noticeFolded: string | null
       newExpanded: string | null
       newHasTail: boolean
       composerSame: boolean
@@ -1356,6 +1487,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
         uniqueRows,
         aExpanded: btn("m-god-long-a")?.getAttribute("aria-expanded") ?? null,
         bExpanded: btn("m-god-long-b")?.getAttribute("aria-expanded") ?? null,
+        noticeFolded: btn("m-notice-message")?.getAttribute("aria-expanded") ?? null,
         newExpanded: btn("m-god-after-reconnect")?.getAttribute("aria-expanded") ?? null,
         newHasTail: (document.querySelector('[data-msg="m-god-after-reconnect"]')?.textContent || "").includes("RECONNECT_TAIL"),
         composerSame: composer === window.__composerNode,
@@ -1370,6 +1502,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(replay.uniqueRows, `[${label}] duplicate [data-msg] rows after reconnect replay`)
     need(replay.aExpanded === "false", `[${label}] manually folded A must stay folded after reconnect`)
     need(replay.bExpanded === "true", `[${label}] expanded B must stay expanded after reconnect`)
+    need(replay.noticeFolded === "false", `[${label}] manually folded notice must stay folded after reconnect`)
     need(replay.newExpanded === "true" && replay.newHasTail, `[${label}] new God reply after reconnect must open expanded`)
     need(replay.composerSame && replay.composerVal === "Draft keep caret here" && replay.composerSel[0] === 6 && replay.composerSel[1] === 10, `[${label}] composer draft/caret/node lost: ${JSON.stringify(replay)}`)
     need(replay.answerSame && replay.answerFocused && replay.answerVal === "Keep detailed format" && replay.answerSel[0] === 5 && replay.answerSel[1] === 13, `[${label}] answer input focus/draft/caret lost: ${JSON.stringify(replay)}`)
@@ -1389,7 +1522,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       };
     })()`)
     await Bun.sleep(100)
-    await p.eval(`window.__appendGodReply("m-god-new-away", ${JSON.stringify(awayText)})`)
+    await p.eval(`window.__appendNotice("m-god-new-away", "progress", ${JSON.stringify(awayText)}, "q-expand-ask")`)
     await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-new-away"]'))`, `${label} away reply`)
     await Bun.sleep(120)
     const anchorAfter = await p.eval<{ top: number; expanded: string | null }>(`(() => {
