@@ -425,7 +425,13 @@ export function removeQueued(id: string) {
   drain()
 }
 
+// Only the exact draft rendered by the composer can enter the outgoing queue.
+export const visibleCites = new WeakSet<DraftCite[]>()
+
 export function enqueue(input: { person?: string; chat: string; target: (text: string) => Target; text: string; files: StoredFile[]; re?: DraftReply; cites?: DraftCite[] }): { ok: true } | { ok: false; note: string } {
+  if (input.cites?.length && !visibleCites.has(input.cites)) {
+    return { ok: false, note: "Wait for your citations to appear, then review them and send again." }
+  }
   const person = input.person || who
   if (!person) return { ok: false, note: "Still signing in. Try again in a moment." }
   const clean = hide(input.text)

@@ -39,6 +39,26 @@ async function firstAction(page: BrowserPage, action: string) {
 
   await page.key("Shift")
   eq(await page.eval(style), 0, "idle chat and unrelated key leave citation UI unloaded")
+  if (action === "offline") {
+    await page.setOffline(true)
+    await page.waitFor("!navigator.onLine", "offline before first selection")
+    await selectSubstring(page, source, words)
+    await page.key("q")
+    eq(await page.eval(`${draft}[0]?.text`), words, "offline Q saves the passage")
+    await page.eval('document.querySelector(".say textarea").focus()')
+    await page.type("Review first")
+    await page.eval('document.querySelector(".say .send").click()')
+    eq(await page.eval(style), 0, "citation controls unavailable offline")
+    eq(await page.eval(`${draft}.length`), 1, "hidden citation was not sent")
+    eq(await page.eval('document.querySelector(".say textarea").value'), "Review first", "message retained")
+    await page.setOffline(false)
+    await page.waitFor('document.querySelector(".cite-chip-preview")?.textContent === "workspace stands ready"', "reconnected without another selection")
+    eq(await page.eval('document.querySelectorAll(".cite-chip").length'), 1, "one recovered chip")
+    eq(await page.eval('document.activeElement === document.querySelector(".say textarea")'), true, "reconnect preserved focus")
+    await page.eval('document.querySelector(".cite-chip-remove").click()')
+    eq(await page.eval(`${draft}.length`), 0, "recovered citation can be removed")
+    return
+  }
   await page.cdp("Network.emulateNetworkConditions", {
     offline: false, latency: 1200, downloadThroughput: -1, uploadThroughput: -1,
   })
@@ -98,7 +118,7 @@ async function firstAction(page: BrowserPage, action: string) {
 export async function coldCitations(browser: HeadlessBrowser, app: IchorApp) {
   for (const [action, width] of [
     ["q", 1440], ["Enter", 1440], ["Tab", 1440], ["cancel", 1440],
-    ["navigate", 1440], ["refocus", 1440],
+    ["navigate", 1440], ["refocus", 1440], ["offline", 1440],
     ["touch", 360], ["touch", 390], ["restore", 360], ["link", 390],
   ] as const) {
     const page = await browser.newPage({ width, height: 844, mobile: width < 500, isolated: true })

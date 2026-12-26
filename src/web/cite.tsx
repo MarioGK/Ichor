@@ -6,7 +6,7 @@ import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from 
 import { snippet } from "../reply.ts"
 import { hide } from "../secret.ts"
 import type { CiteChange, Quest, Task } from "../types.ts"
-import { makeId, parseDraftCite, parseDraftCiteChange, parseDraftCites, type DraftCite, type DraftCiteChange } from "./outbox.ts"
+import { makeId, parseDraftCite, parseDraftCiteChange, parseDraftCites, visibleCites, type DraftCite, type DraftCiteChange } from "./outbox.ts"
 import { Icon } from "./ui.tsx"
 
 export { placeFloatButton } from "./game/cite-position.ts"
@@ -24,12 +24,21 @@ let loading: Promise<CiteUI> | undefined
 const uiListeners = new Set<() => void>()
 const subscribeUI = (f: () => void) => (uiListeners.add(f), () => void uiListeners.delete(f))
 
-function loadUI() {
-  return loading ??= import("./game/cite-ui.ts").then(module => {
+const importUI = () => import("./game/cite-ui.ts")
+let failures = 0
+
+function loadUI(): Promise<CiteUI> {
+  if (loading) return loading
+  // A failed import can stick in the browser's module map. Retry only the
+  // bundled entry URL so the controls still share React and the draft store.
+  const url = failures && importUI.toString().match(/import\s*\(\s*["']([^"']+)/)?.[1]
+  const request: Promise<CiteUI> = url ? import(`${url}?cite=${failures}`) : importUI()
+  return loading = request.then(module => {
     ui = module
     for (const listener of uiListeners) listener()
     return module
   }).catch(error => {
+    failures++
     loading = undefined
     throw error
   })
@@ -38,15 +47,26 @@ function loadUI() {
 function useCiteUI(needed: boolean) {
   const ready = useSyncExternalStore(subscribeUI, () => ui, () => undefined)
   useLayoutEffect(() => {
-    if (!needed || ui) return
-    void loadUI().catch(error => console.error("Could not load citations", error))
-  }, [needed])
+    if (!needed || ready) return
+    const load = () => void loadUI().catch(error => console.error("Could not load citations", error))
+    // The offline request may still be settling when connectivity returns.
+    const reconnect = () => loading ? void loading.catch(load) : load()
+    window.addEventListener("online", reconnect)
+    load()
+    return () => window.removeEventListener("online", reconnect)
+  }, [needed, ready])
   return ready
 }
 
 export function ComposerCites(props: ComponentProps<CiteUI["ComposerCites"]>) {
-  const needed = useDraftCites(props.chat).length > 0
+  const cites = useDraftCites(props.chat)
+  const needed = cites.length > 0
   const view = useCiteUI(needed)
+  useLayoutEffect(() => {
+    if (!view || !needed) return
+    visibleCites.add(cites)
+    return () => { visibleCites.delete(cites) }
+  }, [cites, view, needed])
   return needed && view ? <view.ComposerCites {...props} /> : null
 }
 
