@@ -164,8 +164,16 @@ async function exercise(page: Page, width: number, inside: boolean) {
     await play("wound", () => live.change("quest", "q2", { findings: [finding] }),
       { quiet: true, at: inside ? '.atlas-city-card[data-place="q2"]' : city, label: "before-tap" })
     assert.equal(await page.eval(`${status}.audio.created`), false)
-    await page.tap([5, 5])
+    // Chromium expands touch targets near All Gods. Unlock audio without tapping navigation.
+    const route = await page.eval("location.hash")
+    await page.eval(`const pad = document.createElement("div")
+      pad.style.cssText = "position:fixed;inset:0;z-index:999999"
+      document.body.append(pad)`)
+    await page.tap([100, 100])
+    await page.eval("pad.remove()")
     await Bun.sleep(300)
+    await page.waitFor(`${status}.audio.state === "suspended"`)
+    assert.equal(await page.eval("location.hash"), route, "unlock tap left Atlas")
     assert.equal(await page.eval(`${status}.audio.played`), 0, "a missed sound replayed")
     await play("posted", () => live.say("quest", quest(1, project, "posted", inside ? { hero } : {})),
       { at: inside ? row : ".atlas-citadel" })
