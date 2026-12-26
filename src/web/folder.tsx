@@ -806,6 +806,44 @@ export function FolderPage({ path }: { path: string }) {
   const [restoredDraft, setRestoredDraft] = useState(false)
   const [conflict, setConflict] = useState<ReadResult | undefined>(undefined)
   const [showNewer, setShowNewer] = useState(false)
+  const editor = useRef<HTMLFormElement>(null)
+
+  useEffect(() => {
+    const form = editor.current
+    const page = form?.closest<HTMLElement>(".page")
+    if (!form || !page) return
+    const viewport = window.visualViewport
+    const fit = () => {
+      if (!window.matchMedia("(max-width: 759px)").matches) return
+      const box = page.getBoundingClientRect()
+      const offset = viewport?.offsetTop ?? 0
+      const top = Math.max(box.top, offset)
+      const bottom = Math.min(box.bottom, offset + (viewport?.height ?? window.innerHeight))
+      form.style.setProperty("--editor-space", `${bottom - top}px`)
+      form.style.setProperty("--editor-above", `${top - box.top}px`)
+      form.style.setProperty("--editor-below", `${box.bottom - bottom}px`)
+
+      // Move only the outer page, leaving the text selection and its own scroll alone.
+      const field = document.activeElement
+      if (!field || !form.contains(field)) return
+      const rect = field.getBoundingClientRect()
+      const end = box.bottom - parseFloat(getComputedStyle(form).paddingBottom)
+      if (rect.top < top + 4) page.scrollTop += rect.top - top - 4
+      else if (rect.bottom > end - 4) page.scrollTop += rect.bottom - end + 4
+    }
+    fit()
+    form.addEventListener("focusin", fit)
+    viewport?.addEventListener("resize", fit)
+    viewport?.addEventListener("scroll", fit)
+    const size = new ResizeObserver(fit)
+    size.observe(page)
+    return () => {
+      form.removeEventListener("focusin", fit)
+      viewport?.removeEventListener("resize", fit)
+      viewport?.removeEventListener("scroll", fit)
+      size.disconnect()
+    }
+  }, [mode, path])
 
   // New skill form state
   const [skillName, setSkillName] = useState("")
@@ -1486,7 +1524,7 @@ export function FolderPage({ path }: { path: string }) {
     </header>
     <div className="page">
       <div className="folder-column">
-        {mode === "edit" ? <form className="folder-editor" onSubmit={e => submitEdit(e)}>
+        {mode === "edit" ? <form ref={editor} className="folder-editor" onSubmit={e => submitEdit(e)}>
           <FolderStatusBanner status={home} onRetry={retrySync} />
 
           {restoredDraft && <div className="folder-banner" role="status">
