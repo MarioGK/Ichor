@@ -10,25 +10,102 @@ const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 const change = (next: Said[]) => { now = next.length ? next : NONE; for (const f of listeners) f() }
 
+// Keep only manual choices for the lifetime of the page, including row remounts and socket reconnects.
+const identity = (project: string, id: string) => JSON.stringify([project, id])
+const choices = new Map<string, Map<string | undefined, boolean>>()
+function choiceKey(project: string, id: string) {
+  const key = identity(project, id)
+  const saved = finished.get(key)
+  return saved ? identity(project, saved) : key
+}
+export function messageExpanded(reader: string | undefined, project: string, id: string): boolean | undefined {
+  return choices.get(choiceKey(project, id))?.get(reader)
+}
+export function setMessageExpanded(reader: string | undefined, project: string, id: string, expanded: boolean): void {
+  const key = choiceKey(project, id)
+  const readers = choices.get(key) ?? new Map<string | undefined, boolean>()
+  readers.set(reader, expanded)
+  choices.set(key, readers)
+}
+
+// End and save can arrive in either order. Keep recent identities without retaining private text.
+type Stream = Pick<Said, "project" | "key" | "at">
+const ended = new Map<string, Stream>()
+const watched = new Map<string, string>()
+const finished = new Map<string, string>()
+const savedTurns = new Map<string, string>()
+function remember<T>(map: Map<string, T>, key: string, value: T) {
+  map.set(key, value)
+  if (map.size > 200) map.delete(map.keys().next().value!)
+}
+export const wasSaid = (id: string) => watched.has(id)
+
+function handoff(s: Stream, id: string) {
+  const temp = identity(s.project, s.key), saved = identity(s.project, id)
+  remember(watched, id, s.key)
+  remember(finished, temp, id)
+  ended.delete(temp)
+  const readers = choices.get(temp)
+  if (readers) {
+    // A click on the saved row wins over a replay of the stream.
+    for (const [reader, value] of choices.get(saved) ?? []) readers.set(reader, value)
+    choices.delete(temp)
+    choices.set(saved, readers)
+  }
+  return s.key
+}
+
 /** Adds a piece. False when it is an end, which waits for `endSaying` so that the real message comes in the same moment. */
 export function takePiece(p: Piece): boolean {
   if (p.end) return false
   const old = now.find(s => s.key === p.key), from = p.from ?? 0
   // Something was missed. The next hello brings all of it.
   if (from > (old?.text.length ?? 0)) return true
-  const next: Said = { key: p.key, project: p.project ?? "", at: p.at ?? 0, text: (old?.text ?? "").slice(0, from) + (p.text ?? "") }
+  const next: Said = { key: p.key, project: p.project ?? old?.project ?? "", at: p.at ?? old?.at ?? 0, text: (old?.text ?? "").slice(0, from) + (p.text ?? "") }
+  const temp = identity(next.project, next.key)
+  if (finished.has(temp)) return true
+  const turn = identity(next.project, String(next.at))
+  const saved = next.at && savedTurns.get(turn)
+  if (saved) {
+    savedTurns.delete(turn)
+    handoff(next, saved)
+    return true
+  }
+  ended.delete(temp)
   change(old ? now.map(s => s === old ? next : s) : [...now, next])
   return true
 }
-/** Answers that were watched here while they were written. They stay open, although a long one is folded otherwise. */
-const watched = new Set<string>()
-export const wasSaid = (id: string) => watched.has(id)
-/** The real message is here: the words that it replaces, if any. */
-export function replaces(m: { id: string; project: string; text: string }): string | undefined {
-  const s = now.find(s => s.project === m.project && (m.text.startsWith(s.text) || (s.text.length >= 40 && m.text.startsWith(s.text.slice(0, 40)))))
-  if (s) { watched.add(m.id); if (watched.size > 200) watched.delete(watched.values().next().value!) }
-  return s?.key
+/** Match the run that wrote the reply. Member projections can omit turn. */
+export function replaces(m: { id: string; project: string; text: string; turn?: number; at?: number }): string | undefined {
+  const previous = watched.get(m.id)
+  if (previous && finished.get(identity(m.project, previous)) === m.id) return previous
+  const active = now.filter(s => s.project === m.project && !finished.has(identity(s.project, s.key)))
+  const turn = m.turn ?? Number(/^reply-.*-(\d+)$/.exec(m.id)?.[1])
+  if (turn) {
+    const matches = [...active, ...ended.values()].filter(s => s.project === m.project && s.at === turn)
+    if (matches.length === 1) return handoff(matches[0]!, m.id)
+    if (!matches.length) {
+      remember(savedTurns, identity(m.project, String(turn)), m.id)
+      return
+    }
+  }
+  const matches = active.filter(s => (!turn || s.at === turn) && (m.at === undefined || s.at <= m.at)
+    && s.text && m.text.startsWith(s.text))
+  const longest = Math.max(...matches.map(s => s.text.length))
+  const candidates = matches.filter(s => s.text.length === longest)
+  return candidates.length === 1 ? handoff(candidates[0]!, m.id) : undefined
 }
-export function endSaying(keys: readonly string[]) { if (now.some(s => keys.includes(s.key))) change(now.filter(s => !keys.includes(s.key))) }
-export function forgetSaying() { if (now.length) change(NONE) }
+
+export function endSaying(keys: readonly string[]) {
+  const remaining = now.filter(({ key, project, at }) => {
+    if (!keys.includes(key)) return true
+    const temp = identity(project, key)
+    if (!finished.has(temp)) remember(ended, temp, { key, project, at })
+    return false
+  })
+  if (remaining.length !== now.length) change(remaining)
+}
+export const sayingKeys = () => now.map(s => s.key)
+export const stillSaying = (p: Piece) => !finished.has(identity(p.project ?? "", p.key))
+export function forgetSaying() { endSaying(sayingKeys()) }
 export const useSaying = () => useSyncExternalStore(subscribe, () => now, () => now)
