@@ -179,6 +179,8 @@ export async function startIchor(opts: {
       ICHOR_PORT: String(port),
       ICHOR_OWNER: opts.seeded.ownerEmail,
       ICHOR_EMPTY: "1",
+      // No test asks the real quota page.
+      QUOTA_URL: "http://127.0.0.1:9",
       // Deliberately leave ICHOR_ORIGIN empty so ours() validates against Host header.
     },
   })
@@ -852,6 +854,8 @@ export type PageHandle = {
   waitFor(expr: string, label: string, ms?: number): Promise<void>
   setFakeVisualViewport?(height: number | null): Promise<void>
   screenshot?(): Promise<Buffer>
+  /** A picture in WebKit, for a test that asks for it. The sheet is made from Chromium alone. */
+  picture?(): Promise<Buffer>
   takeErrors(): Promise<string[]>
   clearErrors(): Promise<void>
   close(): Promise<void>
@@ -1323,6 +1327,11 @@ export class WebKitBrowser {
         }
         throw new Error(`WebKit timed out waiting for: ${label}`)
       },
+      async picture() {
+        const { width, height } = self.pagePrefs.get(pageProxyId)!
+        const r = await self.sendTarget<{ dataURL: string }>(pageProxyId, "Page.snapshotRect", { x: 0, y: 0, width, height, coordinateSystem: "Viewport" })
+        return Buffer.from(r.dataURL.split(",")[1]!, "base64")
+      },
       async setFakeVisualViewport(height) {
         await evalFn(BOOTSTRAP_SCRIPT).catch(() => {})
         await evalFn(`window.__setFakeVV && window.__setFakeVV(${height === null ? "null" : height})`)
@@ -1408,6 +1417,8 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".st-side .st-tab"))`
     case "servers":
       return `${base} && Boolean(document.querySelector(".sv-page .sv-body"))`
+    case "quota":
+      return `${base} && Boolean(document.querySelector(".qf-page iframe[data-here], .qf-page [role=alert] button, .qf-left section, .qf-left .qf-dim + .qf-dim:not([role])"))`
     case "skills":
       return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".sk-body, .sk-empty"))`
     case "folder":

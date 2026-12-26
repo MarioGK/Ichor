@@ -376,6 +376,15 @@ async function reallyLook(r: Run): Promise<Look> {
   return { state: "done", text, link, runCount, updatedAt }
 }
 
+/** What an agent has said until now, the newest last, for whoever goes on in its place. Nothing when it cannot be read. */
+export async function saidSoFar(r: Run, most = 3_000): Promise<string> {
+  try {
+    const d = await show(at(r), r.thread, 20)
+    if (!("thread" in d)) return ""
+    return (d.messages ?? []).filter(m => m.role === "assistant" && m.text.trim()).map(m => m.text.trim()).join("\n").slice(-most)
+  } catch { return "" }
+}
+
 export type Settled = { ok: boolean; why?: string }
 
 /** Puts a finished thread out of the way in T3 Code. A running one stays. A missing thread counts as settled. */

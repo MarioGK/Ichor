@@ -8,6 +8,7 @@ import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
 import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf } from "./clock.ts"
+import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
 import { git, type Git } from "./git.ts"
 import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
@@ -127,7 +128,7 @@ export type Kept = Quest & {
   /** Tests that were wrong themselves and were put right, in the words of those who did it. The Angel looks at exactly these. */
   testsRighted?: string[]
   /** The Leader or the Angel was replaced once because it took too long. */
-  slow?: { leader?: boolean; judge?: boolean }
+  slow?: { leader?: boolean; judge?: boolean; /** What the Leader that took too long had found. */ said?: string }
   /** The version that the Angel passed. When only a join with main came after it, the Angel looks at that join alone. */
   passed?: string
   /** It failed together with others, so it is tried by itself before it goes live. */
@@ -1894,8 +1895,8 @@ fi`
     const godNote = q.godNote?.step === "plan" ? q.godNote.text : undefined
     const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead,
       message: files => keepBranch
-        ? prompts.replan(p, q, { brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt, siblings })
-        : prompts.leader(p, q, { on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, canCut: allowCut }) })
+        ? prompts.replan(p, q, { earlier: q.slow?.said, brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt, siblings })
+        : prompts.leader(p, q, { earlier: q.slow?.said, on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, canCut: allowCut }) })
     if ("wait" in r) return wait(q, r)
     const now = fresh(q) ?? q
     if (get("project", p.id)?.archived || !move(q, { leader: r, starts, absentAsked: undefined, cutAsked: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: hero.id, server: r.server, model: r.model })) return halt(r)
@@ -1923,8 +1924,9 @@ fi`
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, leader: { ...now.leader, link: l.link } }) as Kept : now
     const overMs = Date.now() - runSince(r) - HOUR.plan
     if (!cur.slow?.leader && overMs > 0 && clockMayReplace(cur, "plan", r, overMs)) {
-      const why = replacedWhy("leader")
-      if (move(cur, { leader: undefined, slow: { ...cur.slow, leader: true }, why }, { what: "lost", who: "leader", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
+      const why = replacedWhy("leader"), said = await t3.saidSoFar(r)
+      if (!fresh(q)?.leader || !unchanged(fresh(q)!.leader!, r)) return
+      if (move(cur, { leader: undefined, slow: { ...cur.slow, leader: true, ...(said && { said }) }, why }, { what: "lost", who: "leader", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
     return
   }
@@ -2207,6 +2209,13 @@ async function working(p: Project, q: Kept) {
       stuck(q, `Both plans failed.\nFirst plan: ${q.replanned.slice(0, 900)}\nSecond plan: ${tried.slice(0, 900)}`, "plans")
     }
   }
+}
+
+/** Puts the right commands into every part that names the wrong ones, and tells the Angel. */
+function rightCommands(q: Kept, fixes: CommandFix[]) {
+  for (const t of tasksOf(q)) { const next = withCommands(t, fixes); if (next) save("task", next) }
+  const now = fresh(q)
+  if (now) save("quest", { ...now, proofs: now.proofs?.filter(pr => !fixes.some(f => f.was === pr.what.run)), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
 }
 
 /** Each task is stepped on its own, so that a slow start holds up nobody. */
@@ -2661,13 +2670,16 @@ async function taskStep(questId: string, id: string) {
     record(q, { what: "again", n: cur.n, server: done.server, model: done.model, cause, why })
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: cur.n, run: done })
   }
-  const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown; needs_main?: unknown }>(l.text) : undefined
+  const a = l.state === "done" ? t3.answer<{ done?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown; commands?: unknown; needs_main?: unknown }>(l.text) : undefined
   if (!a || typeof a.done !== "boolean") return await again(l.why ?? "It ended without a result.", "answer")
   const rawSummary = clean(a.summary, 2_000)
   const full = now.role === "scout" ? clean(a.summary, REPORT_MAX + 1) : ""
   const summary = now.role !== "scout" ? clean(a.summary, 300) : full.length > REPORT_MAX ? `${full.slice(0, REPORT_MAX - REPORT_CUT.length)}${REPORT_CUT}` : full
   const result = clean(a.result, 200) || undefined
-  saidNo = a.done !== true
+  // A command of the plan was wrong itself, and here is the right one: no new plan for that.
+  const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what.run] : [])) : []
+  if (fixes.length) { rightCommands(q, fixes); Object.assign(now, withCommands(now, fixes)) }
+  saidNo = a.done !== true && !fixes.length
   // Not a failed try: it cannot go on without newer work, so it gets that and goes on.
   const need = saidNo && now.role !== "scout" && !now.gotMain ? clean(a.needs_main, 300) : ""
   if (need) return takeMain(p, q, { ...now, run: done }, need)
@@ -2716,7 +2728,7 @@ else
   if h=$(git rev-parse -q --verify "refs/remotes/origin/$B" 2>/dev/null); then
     echo "@qhead $h"
   fi
-fi`, { T: r.branch ?? "", B, MUST: now.role === "tester" ? "" : "1" })
+fi`, { T: r.branch ?? "", B, MUST: now.role === "tester" || fixes.length ? "" : "1" })
   if (!res.ready) return wait(fresh(q), gitWait(res.err), id)
   // Written into while git resolved the branch: its next answer counts.
   if (!current()) return

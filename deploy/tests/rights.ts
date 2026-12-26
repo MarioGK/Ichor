@@ -139,7 +139,7 @@ try {
   await mem.refused("quest.model", { id: "h1", tier: "party", model: "claudeAgent/opus" }, ONLY)
   const quota = await as("mem", "/quota")
   need(quota.status === 200 && JSON.stringify(await quota.json()) === '{"models":[]}', "A member gets no quota, or more than what is left")
-  for (const a of ["refresh", "login", "forget"]) need(await status(`/quota/${a}`, { method: "POST", body: "{}" }) === 403, `A member can do quota/${a}`)
+  for (const a of ["login", "refresh"]) need(await status(`/quota/${a}`, { method: "POST", body: "{}" }) === 403, `A member can do quota/${a}`)
   need(await status("/api/state") === 401 && await status("/add/repos") >= 400, "The API or adding is open to a member")
   need((await as("out", "/live")).status === 403 && (await as("out", "/quota")).status !== 200, "Somebody in no God gets in")
 
@@ -183,9 +183,8 @@ try {
   owner.close(); mem.close()
 
   // 10. The quota: how much is left, and no account.
-  const win = (id: string, used: number) => ({ id, label: id, usedPercent: used, remainingPercent: 100 - used, resetAtMs: 5_000, periodHours: 5, windowSeconds: 1 })
-  const acct = (key: string, used: number) => ({ key, provider: "claude" as const, name: "acct-one", plan: "Max", disabled: false, status: "active", data: { provider: "claude" as const, fiveHour: win("5h", used), weekly: win("7d", used), creditBalance: "12" } })
-  need(JSON.stringify(memberQuota({ connected: true, reading: false, at: 7, accounts: [acct("k1", 20), acct("k2", 60)] })) === '{"at":7,"models":[{"id":"claude","name":"Claude","now":{"left":60,"more":5000},"week":{"left":60,"more":5000}}]}', "The quota of a member holds something else")
+  const acct = (key: string, used: number) => ({ key, provider: "claude" as const, name: "acct-one", now: { left: 100 - used, reset: 5_000, hours: 5 }, week: { left: 100 - used, reset: 5_000, hours: 168 } })
+  need(JSON.stringify(memberQuota([acct("k1", 20), acct("k2", 60)], 7)) === '{"at":7,"models":[{"id":"claude","name":"Claude","now":{"left":60,"more":5000},"week":{"left":60,"more":5000}}]}', "The quota of a member holds something else")
 
   // 11. The table of moves.
   need(moves({ by: "owner", state: "stopped" }, "mem").join() === "say,change,pause,resume,anyway,later,make" && !moves({ by: "mem", state: "push?" }, "mem").includes("push") && MOVES.push === "owner", "A member may do more with a quest than decided")
