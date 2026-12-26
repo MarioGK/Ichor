@@ -27,6 +27,7 @@ import {
   resolveSrcDir,
   type ClaudeCallLog,
 } from "./notes.ts"
+import { callCodex, requireClaudeModel, requireLeaderModel } from "./codex-leader.ts"
 
 const DEFAULT_LEADER_MODEL = "claudeAgent/claude-opus-5-6:high"
 
@@ -172,7 +173,7 @@ function printHelp() {
   --src <folder>        Source tree to load (repo root or src/ folder; default: this repo)
   --concurrency <n>     Max concurrent model calls across cuts and estimates (default: 8)
   --model <spec>        Explicit Claude God model (otherwise read from Ichor)
-  --leader-model <spec> Explicit Claude Leader model (otherwise read from Ichor)
+  --leader-model <spec> Explicit Claude or Codex Leader model (otherwise read from Ichor)
   --raw <folder>        Directory outside the repo for raw answers
   --json <file>         Write full JSON summary to <file> (outside the repo)
   --self-test           No model: verify parsing, evaluation, fault detection, table, and pool
@@ -190,12 +191,8 @@ function ensureDeps() {
   if (inst.exitCode !== 0) throw new Error(`bun install --frozen-lockfile failed with exit ${inst.exitCode}`)
 }
 
-// This benchmark invokes the Claude CLI directly. Passing only the model name
-// would silently drop a different provider selected in the workspace.
-function requireClaude(spec: string) {
-  const { provider, name } = parseModelSpec(spec)
-  if (provider !== "claudeAgent" || !name) throw new Error(`Cannot measure ${spec} with the Claude-only runner. No substitute was used.`)
-}
+// God turns invoke the Claude CLI directly; Leader estimates accept Claude or Codex.
+const requireClaude = requireClaudeModel
 
 // --- Priority semaphore so estimates launch immediately without exceeding concurrency ---
 
@@ -562,7 +559,7 @@ function makeThrowawayCheckout(repoRoot: string): string {
   return dir
 }
 
-function buildEstimatePrompt(wish: WishInput, cut: CutWorkerResult): string {
+export function buildEstimatePrompt(wish: WishInput, cut: CutWorkerResult, provider: "claudeAgent" | "codex" = "claudeAgent"): string {
   const nToOrder = new Map<number, number>()
   cut.quests.forEach((q, idx) => nToOrder.set(q.n, q.campaign?.order ?? idx + 1))
 
@@ -579,7 +576,11 @@ function buildEstimatePrompt(wish: WishInput, cut: CutWorkerResult): string {
     ].join("\n")
   }).join("\n\n")
 
-  return `You are a Leader of the Ichor repository (read-only). Your job is to inspect the codebase in the current working directory (using Read, Glob, Grep only) and give an honest, concrete engineering estimate for how the God cut a wish into small quests.
+  const toolHint = provider === "codex"
+    ? "using read-only inspection only, without modifying files"
+    : "using Read, Glob, Grep only"
+
+  return `You are a Leader of the Ichor repository (read-only). Your job is to inspect the codebase in the current working directory (${toolHint}) and give an honest, concrete engineering estimate for how the God cut a wish into small quests.
 
 ## Original wish
 ${wish.text}
@@ -606,28 +607,32 @@ End with one \`\`\`json block, exact shape, nothing after:
 {"quests":[{"order":1,"parts":2,"files":["src/example.ts"],"afterCheck":[{"afterOrder":1,"needed":true,"why":""}]}],"missingDemands":[],"duplicateDemands":[]}`
 }
 
-async function runLeaderEstimate(
+export async function runLeaderEstimate(
   wish: WishInput,
   cut: CutWorkerResult,
   leaderModel: string,
   realHome: string,
   repoRoot: string,
 ): Promise<LeaderEstimate> {
-  const checkout = makeThrowawayCheckout(repoRoot)
+  let checkout: string | undefined
   const started = Date.now()
   try {
-    const prompt = buildEstimatePrompt(wish, cut)
-    const res = await callClaude(prompt, leaderModel, checkout, realHome, undefined, {
-      allowedTools: ["Read", "Glob", "Grep"],
-      timeoutMs: 300_000,
-    })
+    const parsedModel = requireLeaderModel(leaderModel)
+    checkout = makeThrowawayCheckout(repoRoot)
+    const prompt = buildEstimatePrompt(wish, cut, parsedModel.provider)
+    const res = parsedModel.provider === "codex"
+      ? await callCodex(prompt, parsedModel.raw, checkout, realHome, { timeoutMs: 300_000 })
+      : await callClaude(prompt, parsedModel.raw, checkout, realHome, undefined, {
+          allowedTools: ["Read", "Glob", "Grep"],
+          timeoutMs: 300_000,
+        })
     const rawCall: ClaudeCallLog = {
       thread: `est-q${wish.n}-r${cut.run}`,
       turn: 1,
       resumed: false,
       sessionId: res.sessionId,
-      model: leaderModel,
-      effort: parseModelSpec(leaderModel).effort,
+      model: parsedModel.raw,
+      effort: parsedModel.effort,
       prompt,
       rawStdout: res.rawStdout,
       rawStderr: res.rawStderr,
@@ -689,7 +694,7 @@ async function runLeaderEstimate(
       error: e instanceof Error ? e.message : String(e),
     }
   } finally {
-    rmSync(checkout, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    if (checkout) rmSync(checkout, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 }
 
@@ -826,9 +831,21 @@ async function runSelfTest(): Promise<number> {
   }
 
   requireClaude(DEFAULT_MODEL)
-  let refused = false
-  try { requireClaude("codex/example:medium") } catch { refused = true }
-  check("An unsupported Leader is refused before any model call", refused)
+  let refusedGod = false
+  try { requireClaude("codex/gpt-6.3-astra:medium") } catch { refusedGod = true }
+  check("Codex is refused as God before any model call", refusedGod)
+
+  const codexLeader = requireLeaderModel("codex/gpt-6.3-astra:medium")
+  const claudeLeader = requireLeaderModel(DEFAULT_LEADER_MODEL)
+  const badLeaders = ["antigravity/gemini-4-neon", "codex/", "codex/gpt-6.3-astra:", "codex/gpt-6.3-astra:turbo", "gpt-6.3-astra"]
+  const allBadRefused = badLeaders.every(spec => {
+    try { requireLeaderModel(spec); return false } catch { return true }
+  })
+  check(
+    "Leader accepts Claude and Codex and refuses unrecognized specs",
+    codexLeader.provider === "codex" && codexLeader.name === "gpt-6.3-astra" && codexLeader.effort === "medium"
+      && claudeLeader.provider === "claudeAgent" && allBadRefused,
+  )
 
   // 1. parseJsonAnswer
   {
@@ -1095,7 +1112,10 @@ async function main() {
       console.error(`Cannot confirm the configured ${role}. Supply the model explicitly or restore API access.`)
       process.exit(2)
     }
-    try { requireClaude(info.model) } catch (e) {
+    try {
+      if (role === "God") requireClaude(info.model)
+      else requireLeaderModel(info.model)
+    } catch (e) {
       console.error(e instanceof Error ? e.message : String(e))
       process.exit(2)
     }
