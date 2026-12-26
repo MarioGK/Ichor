@@ -361,15 +361,16 @@ function memberCiteContext(me: Me, s: Seen, project: string) {
 
 async function matchesMemberQuest(passage: string, q: Quest, part: string | undefined, task: Task | undefined, ctx: ReturnType<typeof memberCiteContext>): Promise<boolean> {
   if (part === "proof") return matchesProof(passage, q, ctx.tasks(q.id), task, ctx.output)
+  if (task && part) return false
   if (part === "timeline") {
     const leaders = ctx.leaders()
     return matchesTimeline(passage, q, ctx.tasks(q.id), leaders, ctx.users(), q.hero ? leaders.find(l => l.id === q.hero) : undefined)
   }
-  if (task && !part) {
+  if (task) {
     return matchesTextList(passage, [
       task.title, task.plain, task.brief, task.done_means, task.result, task.summary, task.checked, task.why, ...(task.tried ?? []),
       ...(task.prove?.flatMap(p => [p.run, p.why, p.picture, p.page]) ?? []),
-      ...(task.proofs?.flatMap(p => [p.what.run, p.why, p.now?.last, p.before?.last]) ?? []),
+      ...(task.proofs?.flatMap(p => [p.what.run, p.why, p.what.picture, p.what.page]) ?? []),
     ])
   }
   const finding = part ? /^finding[:-](\d+)$/.exec(part) : null
