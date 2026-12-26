@@ -791,6 +791,7 @@ export function ModelPick({
   useEffect(() => {
     if (!open || typeof window === "undefined") return
     const raf = requestAnimationFrame(() => {
+      if (panelRef.current?.contains(document.activeElement)) return
       if (phone) {
         panelRef.current?.focus()
       } else if (emptyCatalog && manualRef.current) {
@@ -943,19 +944,17 @@ export function ModelPick({
     return true
   }
 
-  // Capture Alt+1..9 while inside the panel so app-level workspace shortcuts do not intercept them.
-  useEffect(() => {
+  // Capture Alt+1..9 while open so app-level workspace shortcuts do not intercept them.
+  useIsoLayoutEffect(() => {
     if (!open || typeof window === "undefined") return
     const onAltDigit = (e: KeyboardEvent) => {
       if (e.isComposing || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
       const m = /^Digit([1-9])$/.exec(e.code)
       if (!m) return
       const panel = panelRef.current
-      const inside = !!panel && (
-        (e.target instanceof Node && panel.contains(e.target)) ||
-        (document.activeElement instanceof Node && panel.contains(document.activeElement))
-      )
-      if (!inside) return
+      if (!panel) return
+      const otherPanel = e.target instanceof Element ? e.target.closest(".mp-panel") : null
+      if (otherPanel && otherPanel !== panel) return
       e.preventDefault()
       e.stopPropagation()
       altPickRef.current(Number(m[1]) - 1)
