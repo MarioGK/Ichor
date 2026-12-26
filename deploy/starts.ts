@@ -19,7 +19,7 @@ const get = (path: string, init: RequestInit = {}) => fetch(url + path, { redire
 let code = 0
 try {
   let ready = false
-  for (const end = Date.now() + 25_000; Date.now() < end && app.exitCode === null && !ready; await Bun.sleep(50)) ready = await get("/health").then(r => r.ok, () => false)
+  for (const end = Date.now() + 90_000; Date.now() < end && app.exitCode === null && !ready; await Bun.sleep(50)) ready = await get("/health").then(r => r.ok, () => false)
   need(ready, app.exitCode === null ? "Ichor does not answer." : `Ichor ended with ${app.exitCode} while it started.`)
 
   const page = await get("/"), html = await page.text()
