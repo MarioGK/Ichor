@@ -459,17 +459,23 @@ export function applyStep(
 
   // 9. Final turn: close "answer" notes (never close as answered when a refused save stripped the reply), emit final reply, Not saved lines, decision notices, read failure notice, and answer back.
   const saveStrippedReply = followCapable && newlyRefused.length > 0
+  // Decision notices can also close notes as answers. Only collect the notes answered by this reply.
+  const answered: Note[] = []
+  const answerNote = (m: Note) => {
+    doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+    if (m.from === "you" && !m.wake && !m.todo && !m.habit && !otherGodNote(m)) answered.push(m)
+  }
   if (!saveStrippedReply) {
     for (const s of said) {
       if (closed.has(s.m.id)) continue
       if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || todoApplied > 0 || (turn.done.todos?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || decideNotices.length > 0 || scheduleActivity || firstResults.length > 0)) {
-        doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
+        answerNote(s.m)
       }
     }
     // A supplied note with a bad or missing id never authorizes answering the whole turn.
     if (todoApplied > 0 && (a.notes === undefined || (Array.isArray(a.notes) && !a.notes.length))) {
       for (const m of notes) {
-        if (!closed.has(m.id)) doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+        if (!closed.has(m.id)) answerNote(m)
       }
     }
   }
@@ -517,7 +523,7 @@ export function applyStep(
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const replyId = `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
-    save("message", {
+    const savedReply = save("message", {
       id: replyId,
       project: p.id,
       from: "god",
@@ -532,6 +538,15 @@ export function applyStep(
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
     })
+    // A replacement notice or a save receipt is not the answer to another note in this batch.
+    if (reply && !instead && !replacedByFirst && !readFailedWhy && !decideStrippedReply && !newlyRefused.length) {
+      for (const m of answered) {
+        if (savedReply.to && savedReply.to !== m.by) continue
+        const current = get("message", m.id)
+        if (current?.became?.kind !== "answer" || current.became.replyId) continue
+        save("message", { ...current, became: { ...current.became, replyId: savedReply.id } })
+      }
+    }
   }
   const refusalLines = turn.refused.map(r => formatRefusedLine(r))
   for (let i = 0; i < refusalLines.length; i++) {
