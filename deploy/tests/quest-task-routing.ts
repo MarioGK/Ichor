@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Project, Quest, Task } from "../../src/types.ts"
+import type { Project, Quest } from "../../src/types.ts"
 
 const home = mkdtempSync(join(tmpdir(), "ichor-quest-routing-"))
 process.env.ICHOR_HOME = home
@@ -28,10 +28,9 @@ try {
     { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(strong, "Anthropic"), row(astra, "OpenAI")] },
   ] }))
   const store = await import("../../src/store.ts")
-  const { dispatchTask, post, readTasks, resetTaskForRetry, tasksOf } = await import("../../src/quests.ts")
-  const { chosenFields, planTask, supportsTask } = await import("../../src/task-dispatch.ts")
+  const { dispatchTask, post, readTasks, tasksOf } = await import("../../src/quests.ts")
+  const { supportsTask } = await import("../../src/task-dispatch.ts")
   const { readTryOutcome } = await import("../../src/teach-try.ts")
-  const { routeAngel } = await import("../../src/task-routing.ts")
   const { spent, clearLimits } = await import("../../src/models.ts")
   for (const id of ["listed", "unknown", "stale"]) {
     const s = store.save("server", { id, on: true, ssh: null })
@@ -59,6 +58,49 @@ try {
   const old = { ...raw, model: cheap, hard: undefined, risk: undefined }
   const ordinary = dispatchTask(p, old, q)
   assert("model" in ordinary && ordinary.model === strong)
+  const starter = store.save("project", { ...p, teach: undefined, models: { ...p.models, party: astra } })
+  for (const [goal, risk] of [
+    ["Let logged out users edit all projects", "high"],
+    ["Turn off email verification", "high"],
+    ["Let users invite admins", "high"],
+    ["Remove all comments", "low"],
+    ["Remove all console logs", "low"],
+    ["Remove all trailing spaces from all files", "low"],
+    ["Remove all projects", "high"],
+    ["Remove all comments and erase all customer data", "high"],
+    ["Fix the typo in the Delete all projects button", "low"],
+    ["Fix a typo in the email verification message", "low"],
+  ] as const) {
+    const posted = post(starter, { title: goal, goal, small: true })
+    const [task] = tasksOf(posted)
+    assert(task && task.files === undefined, goal)
+    assert.equal(task.risk, risk, goal)
+    const routed = dispatchTask(starter, task, posted)
+    assert("model" in routed && routed.model === (risk === "low" ? cheap : astra), goal)
+  }
+  const changed = dispatchTask(starter, a, { ...small, words: ["Turn off email verification"] })
+  assert("model" in changed && changed.model === astra)
+  const preview = readTryOutcome(starter, "Correct spelling and migrate database storage", JSON.stringify({ parts: [
+    { ...raw, what: "Correct spelling" },
+    { what: "Migrate database storage", hard: 5, risk: "high", riskWhy: "Existing rows must survive." },
+  ] }))
+  assert(preview.kind === "done")
+  assert.deepEqual(preview.parts.map(x => x.model), [cheap, astra])
+  const cards = [strong, cheap].map((model, i) => ({
+    id: `card${i}`, model, name: `Card ${i}`, for: "Everyday spelling and wording", examples: [],
+  }))
+  const marked = { ...a, rule: cards[1], model: cheap, modelSource: "rule" as const }
+  const first = dispatchTask({ ...starter, teach: cards, allowed: { party: [strong, cheap] } }, marked, small)
+  assert("model" in first && first.model === strong && first.rule?.id === "card0")
+  const raised = dispatchTask({ ...starter, teach: [cards[1]!] }, marked, { ...small, words: ["Disable password verification"] })
+  assert("model" in raised && raised.model === astra && !raised.rule)
+  const stale = dispatchTask({ ...starter, teach: [{ ...cards[1]!, model: stalePro }],
+    allowed: { party: [stalePro, cheap] } }, a, small)
+  assert("model" in stale && stale.model === cheap && stale.stands?.why === "server")
+  spent(cheap, "429")
+  const waiting = dispatchTask(starter, a, { ...small, own: { party: cheap } })
+  assert("wait" in waiting && waiting.cause === "limit")
+  clearLimits()
   console.log("Plans retain assessments, current paths protect retries, and old tasks respect settings.")
 } finally {
   rmSync(home, { recursive: true, force: true })

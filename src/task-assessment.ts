@@ -43,10 +43,26 @@ export function formatAssessment(t: Pick<Task, "hard" | "risk" | "riskWhy">): st
   return a ? ` [hard ${a.hard}/5, ${a.risk} risk: ${a.riskWhy}]` : ""
 }
 
+// A small quest has no Leader to catch sensitive instructions before launch.
+function sensitiveAction(text: string): string | undefined {
+  const actions = text.replace(/\b(?:delete|remove|erase|clear) (?:all )?[\w-]+["'”]? (?=button\b|label\b)/gi, "")
+  if (/\b(?:let|allow|enable|permit)\s+(?:(?:all|any|every|anonymous|unauthenticated|(?:logged|signed)[ -]out)\s+)*(?:users?|members?|guests?|visitors?|anyone|everyone)\s+(?:to\s+)?(?:read|write|view|edit|see|modify|manage|access|download|upload|delete|invite|add|promote)\b/i.test(actions)
+    || /\b(?:invite|make|promote|grant|give|assign|add|set)\b[^.\n]{0,60}\b(?:admins?|administrators?|owners?|access|rights|permissions?|privileges?|public|private)\b/i.test(actions)
+    || /\b(?:anyone|everyone|users?|members?|visitors?|guests?) (?:can|may) (?:now )?(?:edit|read|write|view|manage|invite|delete)\b/i.test(actions))
+    return "Changes who can access or manage resources."
+  if (/\b(?:turn[ -](?:off|on)|switch[ -](?:off|on)|disable|enable|skip|bypass|remove|change|require|relax|enforce|update)\b[^.\n]{0,48}\b(?:verification|2fa|mfa|sign[ -]?in|authentication|permissions?|access control|passwords?)\b(?! (?:help |error )?(?:text|message|label|copy|button)\b)/i.test(actions))
+    return "Changes sign-in or verification."
+  // Match the object of deletion. A location such as "from all files" is not the object.
+  if (/\b(?:delete|remove|erase|destroy|wipe|purge|truncate|drop|clear)\b(?:[ \t]+(?!(?:from|in|across|on|and)\b)[\w'-]+){0,4}[ \t]+(?:everything|projects?|workspaces?|repositor(?:y|ies)|repos?|files?|documents?|records?|data|backups?|databases?|tables?|rows?|quests?|tasks?|users?|accounts?)\b/i.test(actions))
+    return "Deletes protected resources."
+  if (/\b(?:change|migrate|modify|update|rewrite|disable|bypass|drop|alter)\b[^.\n]{0,48}\b(?:quest engine|dispatch|routing|database|schema|storage|money|billing|payments?)\b/i.test(actions))
+    return "Changes engine control, storage or payments."
+}
+
 /** The God marks a quest small. Prose is never evidence that an operation is safe. */
 export function assessTask(raw: unknown, task: TaskAssessInput, small?: boolean): TaskAssessment {
   const parsed = assessmentOf(raw)
-  const blocked = task.files?.map(forbiddenPathReason).find(Boolean)
+  const blocked = task.files?.map(forbiddenPathReason).find(Boolean) ?? sensitiveAction(`${task.title}\n${task.brief}`)
   if (blocked) return { hard: parsed?.hard ?? 3, risk: "high", riskWhy: boundReason(blocked) }
   if (parsed) return parsed
   return small

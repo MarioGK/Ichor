@@ -5,13 +5,16 @@
 import { canRun, modelList } from "./catalog.ts"
 import { label } from "./model-words.ts"
 import { splitModel } from "./model-list.ts"
-import { allow, allowedFor, limited, LIMIT, limitHit, pick, spent } from "./models.ts"
+import { allow, allowedFor, limited, LIMIT, limitHit, pick, spent, type Wait } from "./models.ts"
 import { modelGuide } from "./prompts.ts"
 import { settings } from "./rent-money.ts"
 import { hide } from "./secret.ts"
 import { allowed, place, room, run as onServer } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
+import { ASSESSMENT_GUIDE } from "./task-assessment.ts"
+import { planTask } from "./task-dispatch.ts"
+import { routeTask } from "./task-routing.ts"
 import { rulesOf } from "./taught.ts"
 import { choose, fitModels } from "./teach.ts"
 import type { Project, Run, Server, TeachPart, TeachTry } from "./types.ts"
@@ -27,6 +30,8 @@ export function tryAsk(p: Project, wish: string): string {
   return `You are the Leader of a quest in this workspace, and this is only a trial: open no file, use no tool, change nothing.
 Split this made-up wish into the parts that you would give to builders (1 to ${MOST_PARTS}) and name the model of each as in a real plan. "what" has at most ${MOST_WHAT} characters and is in the language of the wish.
 
+${ASSESSMENT_GUIDE}
+
 The wish:
 ${wish}
 
@@ -34,22 +39,36 @@ Allowed models:
 ${models}
 
 End with one \`\`\`json block, exact shape, nothing after:
-{"parts":[{"what":"","model":"","rule":""}]}`
+{"parts":[{"what":"","model":"","rule":"","hard":1,"risk":"low","riskWhy":""}]}`
 }
 
 const free = (model: string) => (limited.get(splitModel(model).key) ?? 0) <= Date.now()
 
 /** The parts of an answer with their models, or nothing when it cannot be read. */
 export function readTry(p: Project, wish: string, text: string): TeachPart[] | undefined {
+  const outcome = readTryOutcome(p, wish, text)
+  return outcome.kind === "done" ? outcome.parts : undefined
+}
+
+export function readTryOutcome(p: Project, wish: string, text: string):
+  { kind: "done"; parts: TeachPart[] } | { kind: "wait"; wait: Wait } | { kind: "invalid" } {
   const said = t3.answer<{ parts?: unknown }>(text)?.parts
-  if (!Array.isArray(said)) return
+  if (!Array.isArray(said)) return { kind: "invalid" }
   const rules = rulesOf(p), list = modelList().models, may = allowedFor(p, "party")
   const parts: TeachPart[] = []
   for (const x of said as ({ what?: unknown; model?: unknown; rule?: unknown } | null)[]) {
     if (parts.length >= MOST_PARTS) break
     const what = typeof x?.what === "string" ? hide(x.what.replace(/\s+/g, " ").trim()).slice(0, MOST_WHAT) : ""
     if (!what) continue
-    const about = `${what} ${wish}`
+    if (x && ("hard" in x || "risk" in x || "riskWhy" in x)) {
+      const task = { title: what, brief: said.length === 1 ? wish : what }
+      const result = routeTask(p, { ...task, ...planTask(p, x, task) })
+      if ("wait" in result) return { kind: "wait", wait: result }
+      parts.push({ what, model: result.model, rule: result.rule, stands: result.stands })
+      continue
+    }
+    // Older trial answers did not include assessments.
+    const about = said.length === 1 ? `${what} ${wish}` : what
     const chosen = choose(rules, { model: allow(p, "party", x!.model), rule: x!.rule }, about, list, may)
     let { rule, stands } = chosen, model = chosen.model
     if (!model) { model = p.models.party; rule = undefined; stands = undefined }
@@ -62,7 +81,7 @@ export function readTry(p: Project, wish: string, text: string): TeachPart[] | u
     }
     parts.push({ what, model, ...(rule && { rule }), ...(stands && { stands }) })
   }
-  return parts.length ? parts : undefined
+  return parts.length ? { kind: "done", parts } : { kind: "invalid" }
 }
 
 /** Changes the last try, but only while it is still the one with this id. */
@@ -142,7 +161,9 @@ export async function finishTry(id: string, p: Project, wish: string, run: Run, 
         console.warn("A try failed:", l.why)
         return failed(id, "The Leader could not answer. Try again.")
       }
-      const parts = readTry(get("project", p.id) ?? p, wish, l.text)
+      const outcome = readTryOutcome(get("project", p.id) ?? p, wish, l.text)
+      if (outcome.kind === "wait") return failed(id, outcome.wait.wait)
+      const parts = outcome.kind === "done" ? outcome.parts : undefined
       return end(id, parts ? { state: "done", parts, by: run.model } : { state: "failed", why: "The Leader gave no answer that could be read. Try again." })
     }
   } catch (e) {

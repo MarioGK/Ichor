@@ -54,7 +54,8 @@ export function chosenFields(t: Choice & Preference, decision: Choice, q?: Quest
 }
 
 export function currentAssessment(t: Work, q: Quest) {
-  return assessTask(t, { ...t, files: [...(q.files ?? []), ...(t.files ?? [])] }, q.small)
+  return assessTask(t, { ...t, brief: q.small ? [t.brief, ...(q.words ?? [])].join("\n") : t.brief,
+    files: [...(q.files ?? []), ...(t.files ?? [])] }, q.small)
 }
 
 export function currentTask(t: Work, q: Quest) {

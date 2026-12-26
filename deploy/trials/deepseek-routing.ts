@@ -43,17 +43,34 @@ async function catalog(available = true) {
 await scenario("DeepSeek routing follows the chosen builder and allows the same Angel", async c => {
   await catalog()
   c.agent(byRole({ builder: write, judge: passed }))
-  for (const party of [strong, cheap]) {
-    const p = c.project({ ...options, models: { ...defaultModels, party } })
+  for (const party of [strong, cheap, astra]) {
+    const judge = party === astra ? astra : defaultModels.judge
+    const p = c.project({ ...options, models: { ...defaultModels, party, judge },
+      allowed: { ...options.allowed, judge: [strong] } })
     const q = c.post(p, wish)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     const task = c.tasks(q.id)[0]!
     need(task.run?.model === party && task.tries === 1, JSON.stringify(task))
     if (party === cheap) need(task.run.server === "beta", "Only beta lists DeepSeek.")
-    need(done.judge?.model === strong && task.run.thread !== done.judge.thread, JSON.stringify(done.judge))
+    need(done.judge?.model === (party === astra ? astra : strong) && task.run.thread !== done.judge.thread, JSON.stringify(done.judge))
     need(c.mainFile(p, "copy.txt") === "Hello\n", "The selected builder's change was lost.")
   }
 })
+await scenario("DeepSeek routing waits for listed capacity and sends a spelling correction to Flash", async c => {
+  await catalog(false)
+  const p = c.project({ ...options, teach: undefined, models: { ...defaultModels, party: astra } })
+  c.agent(byRole({ builder: write, judge: passed }))
+  const q = c.post(p, wish)
+  const waiting = await c.waitFor(q.id, x => !!x.why && /deepseek/i.test(x.why))
+  need(!c.turns.length && c.tasks(q.id)[0]?.tries === 0, JSON.stringify(waiting))
+  await catalog()
+  const done = await c.waitFor(q.id, x => x.state === "delivered")
+  const task = c.tasks(q.id)[0]!
+  need(task.run?.model === cheap && task.run.server === "beta" && task.tries === 1, JSON.stringify(task))
+  need(done.judge?.model === strong && done.judge.thread !== task.run.thread, JSON.stringify(done.judge))
+  need(c.mainFile(p, "copy.txt") === "Hello\n", "The spelling correction was lost.")
+})
+
 await scenario("DeepSeek routing parks on 429 and resumes without an expensive retry", async c => {
   await catalog()
   const p = c.project({ ...options, models: { ...defaultModels, party: cheap }, allowed: { party: [cheap], judge: [astra] } })
