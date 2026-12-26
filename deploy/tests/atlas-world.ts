@@ -19,7 +19,6 @@ import type { Project } from "../../src/types.ts"
 import { Citadel, citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
 import { placeWords, worldLayout, worldModel, type Box, type CitadelPlace, type WorldLayout } from "../../src/web/atlas/cities.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
-import { outpostRoads } from "../../src/web/atlas/outposts.tsx"
 import { territory } from "../../src/web/atlas/territory.ts"
 import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
@@ -597,6 +596,8 @@ for (const tone of ["you", "run", "calm"] as const) {
   }
 
   // Outer approach lanes curve outside city label boxes without rigid H/V stubs.
+  // Load the new helper only after checking rendered roads on the pre-quest map.
+  const { outpostRoads } = await import("../../src/web/atlas/outposts.tsx")
   const outerPaths = outpostRoads(layout, crossingLand.width, crossingLand.height, crossingLand.offset)
   for (const d of outerPaths) {
     need(!/[HV]-?\d/.test(d), `Outer lane should not end with a straight H/V segment into a city: ${d}`)
