@@ -97,6 +97,7 @@ function pickOwnServer(key: string, filter?: (s: Server) => boolean): { server: 
   const s = may.find(s => s.id === cloned.get(key)) ?? may[0]
   if (s) return { server: s }
   if (own.some(s => !s.load)) return { err: MEASURING }
+  if (!own.length) return { err: filter ? "This project allows no server that is on." : "No own server is on." }
   return { err: filter ? "No own server that this workspace may use answers." : "No own server answers." }
 }
 

@@ -57,16 +57,18 @@ function repoId(projectId: string): string {
   return projectId.replace(/[^A-Za-z0-9._-]/g, "_") || "project"
 }
 
-/** Own servers only (never rented) that are on, online and allowed, with the most room. Same wait words as `place()`. */
-function pickServer(p: Project, quest?: string): Server | { wait: string; cause?: WaitCause } {
+const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
+
+/** Own servers only (never rented) that are on, online and allowed, with the most room. Same wait words and causes as `place()`. */
+function pickServer(p: Project, quest?: string): Server | { wait: string; cause?: WaitCause; owner?: boolean } {
   const may = all("server").filter(s => !s.rented && s.on && allowed(p, s))
   const best = may.map(s => ({ s, r: room(s, quest) })).sort((a, b) => b.r - a.r)[0]
   if (best && best.r > 0) return best.s
   if (may.some(s => !s.load)) return { wait: "The servers are being measured." }
-  if (!may.length) return { wait: "This project allows no server that is on.", cause: "room" }
+  if (!may.length) return { wait: "This project allows no server that is on.", cause: "owner", owner: true }
   if (!may.some(s => s.load?.online)) return { wait: "No server answers.", cause: "room" }
   if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) {
-    return { wait: "The disk is full on every server. Free some space.", cause: "room" }
+    return { wait: "The disk is full on every server. Free some space.", cause: "owner", owner: true }
   }
   return { wait: "All servers are full. It starts as soon as one has room.", cause: "room" }
 }
@@ -444,7 +446,7 @@ async function prepRepo(
   commit: string,
   base: string | undefined,
   filesToCheck: string[],
-): Promise<PrepInfo | { wait: string; cause?: WaitCause }> {
+): Promise<PrepInfo | { wait: string; cause?: WaitCause; owner?: boolean }> {
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
   const env: Record<string, string> = {
     ID: repoId(p.id),
@@ -457,8 +459,13 @@ async function prepRepo(
   const r = await run(server, PREP_SCRIPT, env, "", 180_000).catch(e => ({ ok: false, out: "", err: String(e) }))
   if (!r.ok || !/^@prep-ok$/m.test(r.out)) {
     const detail = r.err || "The server did not finish preparing the repository."
-    const isGit = /\b(git|fatal:|repository|ref|object|fetch|clone)\b/i.test(detail)
-    return { wait: isGit ? `Git waits: ${detail}` : `Server ${server.id} failed: ${detail}`, cause: isGit ? "git" : "room" }
+    const isAuth = GIT_AUTH.test(detail)
+    const isGit = isAuth || /\b(git|fatal:|repository|ref|object|fetch|clone)\b/i.test(detail)
+    return {
+      wait: isGit ? `Git waits: ${detail}` : `Server ${server.id} failed: ${detail}`,
+      cause: isAuth ? "owner" : isGit ? "git" : "room",
+      ...(isAuth && { owner: true }),
+    }
   }
   const commitTree = /^@commit-tree ([0-9a-f]+)$/m.exec(r.out)?.[1]
   if (!commitTree) return { wait: `Server ${server.id} gave no commit tree.`, cause: "room" }
@@ -624,7 +631,7 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
 export async function prove(
   p: Project,
   x: { quest?: string; commit: string; base?: string; wants: Prove[]; ids?: string[]; n?: number; onUpdate?: (proofs: Proof[]) => void },
-): Promise<{ wait: string; cause?: WaitCause } | { proofs: Proof[] }> {
+): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
 

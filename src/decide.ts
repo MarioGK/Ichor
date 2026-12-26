@@ -15,6 +15,7 @@ import * as prompts from "./prompts.ts"
 import { act, add, clean, list } from "./quests.ts"
 import { all, get } from "./store.ts"
 import type { Message, Project, Quest, Question, TurnDone } from "./types.ts"
+import { liveRoom } from "./waits.ts"
 
 export type DecisionAction = "go" | "change" | "push" | "again" | "anyway" | "stop"
 
@@ -70,8 +71,7 @@ export type WaitingDecision = {
 export function waitingDecisions(p: Project, room?: string): WaitingDecision[] {
   const out: WaitingDecision[] = []
   const qs = all("quest")
-    .filter(q => q.project === p.id && (!room || q.room === room))
-    .filter(q => !q.room || !get("room", q.room)?.archived)
+    .filter(q => q.project === p.id && (!room || liveRoom(q.room) === room))
     .sort((a, b) => a.n - b.n)
 
   for (const q of qs) {
@@ -187,8 +187,7 @@ export function findQuestion(p: Project, room: string | undefined, rawTag: strin
   const low = t.toLowerCase()
   for (const q of all("quest")) {
     if (q.project !== p.id) continue
-    if (room && q.room !== room) continue
-    if (q.room && get("room", q.room)?.archived) continue
+    if (room && liveRoom(q.room) !== room) continue
     for (const question of q.questions ?? []) {
       if (question.id.toLowerCase() === low || questionTag(q, question).toLowerCase() === low) {
         return { quest: q, question }

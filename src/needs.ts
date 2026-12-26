@@ -3,7 +3,7 @@
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
 import { parseBlocks, plain } from "./blocks.ts"
-import { openWait, say, shownQuestions } from "./status.ts"
+import { openWait, rentWaitSentence, say, shownQuestions } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Room, Settings, Task, User, WaitCause } from "./types.ts"
 
 export type NeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "money" | "question" | "unread"
@@ -247,6 +247,7 @@ function ownerWaitKind(q: Quest): string {
   if (w.includes("no model is chosen")) return modelTier ? `no-model/${modelTier}` : "no-model"
   if (w.includes("allows no server")) return "no-server"
   if (w.includes("disk is full")) return "disk"
+  if (w.includes("renting is off") || w.includes("rented server cannot wake")) return "rent-off"
   if (/permission denied|authentication failed|could not read username|repository not found/.test(w)) return "git-access"
   return "other"
 }
@@ -257,6 +258,7 @@ function ownerWaitTitle(ws: string, q: Quest): string {
   if (reason === "no-model" || reason.startsWith("no-model/")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
   if (reason === "no-server") return framedTitle(`${ws}: allow a server for '`, qt, "'")
   if (reason === "disk") return framedTitle(`${ws}: free disk space for '`, qt, "'")
+  if (reason === "rent-off") return framedTitle(`${ws}: turn renting back on for '`, qt, "'")
   if (reason === "git-access") return framedTitle(`${ws}: fix project access for '`, qt, "'")
   return framedTitle(`${ws}: '`, qt, "' is waiting on you")
 }
@@ -437,7 +439,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       kind: "money",
       at,
       title: clipWord(moneyTitle(why), TITLE_MAX),
-      body: clipWord(why || "A waiting quest needs a rented server. Check server settings and billing.", BODY_MAX),
+      body: clipWord(rentWaitSentence(why, { owner: true }), BODY_MAX),
       url: "/#servers",
       answers: [],
     })

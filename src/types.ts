@@ -309,6 +309,24 @@ export type WaitCause = "room" | "quest" | "owner" | "limit" | "git"
 export type StuckCause = "plans" | "rounds" | "merge" | "send" | "live" | "answer" | "error"
 export type StepKind = "branch" | "start" | "join" | "send"
 export type MergeFrom = "task" | "quest" | "other" | "clean"
+export type QuestWait = {
+  /** Stored monotonic wait number on this quest, independent of event truncation. */
+  n: number
+  /** Stable reason key for this wait. */
+  key: string
+  cause?: WaitCause
+  /** True when only the owner can end this wait. */
+  owner?: boolean
+  /** Shared outage/block group key for combining waits across quests of one workspace. */
+  group?: string
+  /** Underlying rent wait reason when blocked by rented-server rules or limits. */
+  rentWhy?: string
+  /** Timestamp when this unbroken wait began. */
+  at: number
+  /** Message id once the conversation was told about this wait. */
+  told?: string
+}
+export type StepFails = { n: number; until: number }
 export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "unknown"
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
@@ -436,6 +454,18 @@ export type Quest = {
   behind?: number[]
   /** Numbers in `behind` that are stuck. */
   behindStuck?: number[]
+  /** Numbers in `behind` that currently wait for the owner (not stuck). */
+  behindOwner?: number[]
+  /** Monotonic wait counter on this quest. */
+  waitSeq?: number
+  /** Currently open wait, persisted so restarts neither lose nor repeat messages. */
+  wait?: QuestWait
+  /** Monotonic notice counter for about() messages, independent of event truncation. */
+  noticeSeq?: number
+  /** Consecutive step errors persisted across restarts. */
+  stepFails?: StepFails
+  /** Consecutive cleanup errors persisted across restarts. */
+  finishFails?: StepFails
   /** Numbers of quests that must be on main before this one is planned. */
   after?: number[]
   anyway?: boolean
@@ -544,6 +574,8 @@ export type Task = {
   /** Things a scout found worth doing. */
   suggests?: Suggestion[]
   why?: string
+  /** Consecutive step errors persisted across restarts. */
+  stepFails?: StepFails
 }
 
 /** Something learned. Only what a check can point at. */

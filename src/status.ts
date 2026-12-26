@@ -72,6 +72,17 @@ export type TaskSay = {
 
 export const WAIT_PLACE = "Waits for a free place."
 
+export type GroupWaitKind =
+  | "server:down"
+  | "server:full"
+  | "server:fail"
+  | "git"
+  | "owner:no-server"
+  | "owner:disk"
+  | "owner:git-access"
+  | "owner:rent-off"
+  | "rent"
+
 /** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
 
@@ -344,34 +355,51 @@ const genericWait: Record<"posted" | "planning" | "working" | "judging" | "short
   pushing: "Waiting to add the finished work to the project.",
 }
 
-function behindSentence(nums: number[] | undefined, stuckNums?: number[]): string | undefined {
+function behindSentence(nums: number[] | undefined, stuckNums?: number[], ownerNums?: number[]): string | undefined {
   const unique = [...new Set(nums ?? [])].filter(n => Number.isFinite(n))
   if (!unique.length) return undefined
   const stuckSet = new Set((stuckNums ?? []).filter(n => unique.includes(n)))
+  const ownerSet = new Set((ownerNums ?? []).filter(n => unique.includes(n) && !stuckSet.has(n)))
   const stuck = unique.filter(n => stuckSet.has(n))
+  const owner = unique.filter(n => ownerSet.has(n))
   // Keep under 115 chars so line(say) stays under 160 chars together with `next`.
   const budget = 115
   let text: string
   if (unique.length === 1) {
     const n = unique[0]!
-    text = stuck.length ? `Comes after quest ${n}, which is stuck.` : `Comes after quest ${n}.`
+    text = stuck.length
+      ? `Comes after quest ${n}, which is stuck.`
+      : owner.length
+        ? `Comes after quest ${n}, which waits for you.`
+        : `Comes after quest ${n}.`
   } else {
     const base = `Comes after quests ${joinList(unique.map(String))}`
-    if (!stuck.length) text = `${base}.`
+    if (!stuck.length && !owner.length) text = `${base}.`
     else if (stuck.length === unique.length) text = `${base}, which are stuck.`
-    else if (stuck.length === 1) text = `${base} (quest ${stuck[0]} is stuck).`
-    else text = `${base} (quests ${joinList(stuck.map(String))} are stuck).`
+    else if (owner.length === unique.length) text = `${base}, which wait for you.`
+    else if (stuck.length === 1 && !owner.length) text = `${base} (quest ${stuck[0]} is stuck).`
+    else if (stuck.length > 1 && !owner.length) text = `${base} (quests ${joinList(stuck.map(String))} are stuck).`
+    else if (!stuck.length && owner.length === 1) text = `${base} (quest ${owner[0]} waits for you).`
+    else if (!stuck.length) text = `${base} (quests ${joinList(owner.map(String))} wait for you).`
+    else text = `${base} (some wait for you).`
   }
   if (text.length <= budget) return text
   return stuck.length
     ? clip(`Comes after ${unique.length} earlier quests (${stuck.length} stuck).`, budget)
-    : clip(`Comes after ${unique.length} earlier quests.`, budget)
+    : owner.length
+      ? clip(`Comes after ${unique.length} earlier quests (${owner.length} waiting for you).`, budget)
+      : clip(`Comes after ${unique.length} earlier quests.`, budget)
 }
 
-function behindYou(q: Pick<Quest, "behind" | "behindStuck">, opts: SayOpts): string {
+function behindYou(q: Pick<Quest, "behind" | "behindStuck" | "behindOwner">, opts: SayOpts): string {
   const unique = [...new Set(q.behind ?? [])].filter(n => Number.isFinite(n))
   const stuck = [...new Set(q.behindStuck ?? [])].filter(n => unique.includes(n))
-  if (!stuck.length) return "You have nothing to do, or press Start anyway."
+  const owner = [...new Set(q.behindOwner ?? [])].filter(n => unique.includes(n) && !stuck.includes(n))
+  if (!stuck.length) {
+    return owner.length
+      ? "Finish that first, or press Start anyway."
+      : "You have nothing to do, or press Start anyway."
+  }
   const suffix = " on, or press Start anyway."
   if (stuck.length === 1) {
     const n = stuck[0]!
@@ -390,6 +418,47 @@ function behindYou(q: Pick<Quest, "behind" | "behindStuck">, opts: SayOpts): str
   const plain = `Help quests ${joinList(stuck.map(String))}${suffix}`
   if (plain.length <= MAX_SENTENCE) return plain
   return clip(`Help the stuck quests${suffix}`, MAX_SENTENCE)
+}
+
+/** Plain sentence for a rented-server wait, shared by conversation, card and notification. */
+export function rentWaitSentence(
+  why?: string,
+  opts?: { owner?: boolean; halted?: boolean; rentOn?: boolean },
+): string {
+  if (opts?.rentOn === false) return "Renting is off, so the rented server cannot wake."
+  if (opts?.halted) return "Rented servers are stopped until you press Go in server settings."
+  const w = oneLine(why ?? "").toLowerCase()
+  if (w.includes("missing") || w.includes("still needs")) {
+    return "Rented servers cannot start because a required key is missing. Check server settings."
+  }
+  if (w.includes("past due")) {
+    return "Rented servers cannot start because the account is past due. Check server settings."
+  }
+  if (w.includes("balance")) {
+    return "Rented servers cannot start because the balance is too low. Check server settings."
+  }
+  if (w.includes("month")) {
+    return "Rented servers cannot start because the monthly limit is used up. Check server settings."
+  }
+  if (w.includes("day")) {
+    return "Rented servers reached the daily limit and will resume tomorrow."
+  }
+  return opts?.owner
+    ? "Rented servers need your attention in server settings."
+    : "Rented servers cannot start right now."
+}
+
+function roomWaitNow(q: Quest, stage: "posted" | "planning" | "working" | "judging" | "short" | "pushing"): string {
+  if (q.wait?.key.startsWith("rent:")) {
+    return rentWaitSentence(q.wait.rentWhy, {
+      owner: q.wait.owner,
+      halted: q.wait.key === "rent:halted",
+      rentOn: true,
+    })
+  }
+  if (q.why === WAIT_PLACE) return WAIT_PLACE
+  if (/no server answers/i.test(q.why ?? "")) return "No server answers right now."
+  return waitByCause.room[stage]
 }
 
 function nextAfterJudge(opts: SayOpts, guest?: boolean): string {
@@ -515,7 +584,8 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   posted: (q, _qTasks, _opts) => {
     const w = openWait(q)
     const now = w.open
-      ? (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined) ?? (w.cause ? waitByCause[w.cause].posted : genericWait.posted)
+      ? (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck, q.behindOwner) : undefined)
+        ?? (w.cause === "room" ? roomWaitNow(q, "posted") : w.cause ? waitByCause[w.cause].posted : genericWait.posted)
       : "Waiting for a Leader to pick up this quest."
     return {
       now,
@@ -529,7 +599,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
   planning: (q, _qTasks, opts) => {
     if (!q.anyway && q.behind?.length) {
       return {
-        now: behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest before planning.",
+        now: behindSentence(q.behind, q.behindStuck, q.behindOwner) ?? "Waiting for another quest before planning.",
         next: "Then a Leader will plan the work.",
         you: behindYou(q, opts),
         needs: false,
@@ -539,8 +609,8 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     }
     const w = openWait(q)
     if (w.open) {
-      const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
-        ?? (w.cause ? waitByCause[w.cause].planning : genericWait.planning)
+      const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck, q.behindOwner) : undefined)
+        ?? (w.cause === "room" ? roomWaitNow(q, "planning") : w.cause ? waitByCause[w.cause].planning : genericWait.planning)
       return {
         now,
         next: "Then the plan is reviewed or building begins.",
@@ -571,7 +641,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const next = "Then the Angel tries the whole."
     if (!q.anyway && q.behind?.length) {
       return {
-        now: behindSentence(q.behind, q.behindStuck) ?? "Waiting for another quest to finish first.",
+        now: behindSentence(q.behind, q.behindStuck, q.behindOwner) ?? "Waiting for another quest to finish first.",
         next: "Then the team starts building.",
         you: behindYou(q, opts),
         needs: false,
@@ -588,12 +658,15 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const activeRepairs = running.filter(t => t.role === "repair")
     const pendingRepairs = qTasks.filter(t => t.role === "repair" && t.state !== "done")
 
+    if (q.wait?.key.startsWith("rent:")) {
+      return { now: roomWaitNow(q, "working"), next, you: "You have nothing to do.", needs: false, group: "wait" }
+    }
+
     if (!running.length) {
       const w = openWait(q)
       if (w.open) {
-        const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck) : undefined)
-          ?? (w.cause === "room" && q.why === WAIT_PLACE ? WAIT_PLACE : undefined)
-          ?? (w.cause ? waitByCause[w.cause].working : genericWait.working)
+        const now = (w.cause === "quest" ? behindSentence(q.behind, q.behindStuck, q.behindOwner) : undefined)
+          ?? (w.cause === "room" ? roomWaitNow(q, "working") : w.cause ? waitByCause[w.cause].working : genericWait.working)
         return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
       }
       const last = lastEvent(q)
@@ -654,7 +727,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const short = !!q.short
     if (w.open) {
       const kind = short ? "short" : "judging"
-      const now = w.cause ? waitByCause[w.cause][kind] : genericWait[kind]
+      const now = w.cause === "room" ? roomWaitNow(q, kind) : w.cause ? waitByCause[w.cause][kind] : genericWait[kind]
       return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
     }
     if (short) {
@@ -698,7 +771,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
     const next = opts.live ? "Then it waits for the live site to update." : "It will be marked delivered once added."
     const w = openWait(q)
     if (w.open) {
-      const now = w.cause ? waitByCause[w.cause].pushing : genericWait.pushing
+      const now = w.cause === "room" ? roomWaitNow(q, "pushing") : w.cause ? waitByCause[w.cause].pushing : genericWait.pushing
       return { now, next, you: "You have nothing to do.", needs: false, group: "wait" }
     }
     return {
@@ -796,6 +869,7 @@ function ownerWaitYou(q: Quest): string {
   if (w.includes("no model is chosen")) return "Choose a model in workspace settings so work can continue."
   if (w.includes("allows no server")) return "Allow an active server in workspace settings so work can continue."
   if (w.includes("disk is full")) return "Free some disk space on a server so work can continue."
+  if (w.includes("renting is off") || w.includes("rented server cannot wake")) return "Turn renting back on in server settings so work can continue."
   if (/permission denied|authentication failed|could not read username|repository not found/.test(w)) {
     return "Check project access or sign-in so work can continue."
   }
@@ -929,6 +1003,78 @@ export function line(s: Status): string {
   if (s.needs) return clip(`${s.now} ${s.you}`, MAX_SENTENCE)
   if (s.group === "done") return clip(s.now, MAX_SENTENCE)
   return clip(`${s.now} ${s.next}`, MAX_SENTENCE)
+}
+
+/** One plain wait sentence for a single quest, shared by conversation, card and notification. */
+export function waitLine(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): string {
+  const s = say(q, tasks, opts)
+  if (!opts.guest && !q.anyway && q.behind?.length) return clip(`${s.now} ${s.you}`, MAX_SENTENCE)
+  if (!opts.guest && q.wait?.key.startsWith("rent:")) {
+    return clip(
+      rentWaitSentence(q.wait.rentWhy, {
+        owner: q.wait.owner,
+        halted: q.wait.key === "rent:halted",
+        rentOn: true,
+      }),
+      MAX_SENTENCE,
+    )
+  }
+  return line(s)
+}
+
+const groupWaitSentences: Record<Exclude<GroupWaitKind, "rent">, string> = {
+  "server:down": "No server answers right now. Work continues once a server is back.",
+  "server:full": "All servers are full right now. Work continues as soon as one has room.",
+  "server:fail": "A server stopped answering right now. Work continues once a server is back.",
+  git: "Waiting for the project storage right now. Work continues once it answers.",
+  "owner:no-server": "No active server is allowed for this workspace. Allow an active server in workspace settings so work can continue.",
+  "owner:disk": "The disk is full on every server. Free some disk space on a server so work can continue.",
+  "owner:git-access": "Project storage refused access. Check project access or sign-in so work can continue.",
+  "owner:rent-off": "Renting is off, so the rented server cannot wake. Turn renting back on in server settings so work can continue.",
+}
+
+const MAX_GROUP_LINE = 200
+
+/** One plain message naming several quests of one workspace that share a server, storage, or rent wait. */
+export function groupWaitLine(
+  quests: readonly Pick<Quest, "n" | "title">[],
+  kind: GroupWaitKind,
+  opts?: { rentWhy?: string; rentOwner?: boolean; rentHalted?: boolean; rentOn?: boolean },
+): string {
+  const sentence = kind === "rent"
+    ? rentWaitSentence(opts?.rentWhy, { owner: opts?.rentOwner, halted: opts?.rentHalted, rentOn: opts?.rentOn })
+    : groupWaitSentences[kind]
+  const sorted = [...quests].sort((a, b) => a.n - b.n)
+  if (!sorted.length) return clip(sentence, MAX_GROUP_LINE)
+  if (sorted.length === 1) {
+    const q = sorted[0]!
+    const head = `Quest ${q.n}: `
+    const sep = " — "
+    const title = oneLine(q.title)
+    const room = MAX_GROUP_LINE - head.length - sep.length - sentence.length
+    if (title && room >= 12) return `${head}${clip(title, room)}${sep}${sentence}`
+    return clip(title ? `${head}${clip(title, 40)}${sep}${sentence}` : `${head}${sentence}`, MAX_GROUP_LINE)
+  }
+  const nums = sorted.map(q => String(q.n))
+  const fullHead = `Quests ${joinList(nums)} — `
+  if (fullHead.length + sentence.length <= MAX_GROUP_LINE) return `${fullHead}${sentence}`
+  const shown = nums.slice(0, 3)
+  const rest = nums.length - shown.length
+  const compactHead = rest > 0
+    ? `${nums.length} quests (${shown.join(", ")} and ${rest} more) — `
+    : `Quests ${joinList(shown)} — `
+  return clip(`${compactHead}${sentence}`, MAX_GROUP_LINE)
+}
+
+/** Plain message when post-delivery or post-stop cleanup stops retrying after repeated errors. */
+export function cleanupGiveUpLine(q: Pick<Quest, "n" | "title">): string {
+  const sentence = "Cleanup could not finish after several tries, so Ichor stopped trying."
+  const head = `Quest ${q.n}: `
+  const sep = " — "
+  const title = oneLine(q.title)
+  const room = MAX_SENTENCE - head.length - sep.length - sentence.length
+  if (title && room >= 12) return `${head}${clip(title, room)}${sep}${sentence}`
+  return clip(`${head}${sentence}`, MAX_SENTENCE)
 }
 
 export type SpaceLine = {
