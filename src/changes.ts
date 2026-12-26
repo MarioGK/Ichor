@@ -1038,7 +1038,11 @@ fi
 # linguist-generated from HEAD's .gitattributes
 printf '\\0%s:ATTRS\\0' "$SEP"
 if [ -s "$W/new_paths" ]; then
-  git check-attr --source="$HEAD" --stdin -z linguist-generated < "$W/new_paths" 2>/dev/null || true
+  (
+    export GIT_INDEX_FILE="$W/attrs-index"
+    git read-tree "$HEAD" &&
+      git check-attr --cached --stdin -z linguist-generated < "$W/new_paths"
+  ) 2>/dev/null || true
 fi
 
 # Private key block detection across entire old and new files
