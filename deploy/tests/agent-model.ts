@@ -51,6 +51,7 @@ try {
   need(configure() === 0 && readFileSync(settings, "utf8") === restricted, "Setup changed provider restrictions.")
   const installed = () => readFileSync(join(home, ".config/opencode/opencode.json"), "utf8")
   const previous = installed()
+  need(Object.keys(JSON.parse(previous).provider.cliproxy.models).join() === [flash, "gemini-helium-low", "gemini-4-neon", "gemini-4-neon-medium"].join(), "Flash and the Antigravity transport must be the only installed relay routes.")
   for (const invalid of ["{}", "not json", '{"data":[]}', '{"data":[{"id":"a"},{}]}']) {
     writeFileSync(join(home, ".ichor/models.json"), invalid)
     need(configure() !== 0 && installed() === previous, "Bad CLIProxy catalog replaced the working config.")
@@ -98,7 +99,7 @@ try {
   need(model() === ASTRA && !canRun("far", ASTRA) && at(ASTRA) === "own", `Astra is missing there: ${model()} on ${at(ASTRA)}`)
   placements(false)
   need(canRun("far", OPUS) && canRun("far", NEON), `What answers is not known: ${JSON.stringify(get("server", "far")!.rented!.answers)}`)
-  need(canRun("far", `opencode/cliproxy/${glm}`) && asked.includes(`chat/completions ${glm}`), "GLM needs chat tool calls.")
+  need(!canRun("far", `opencode/cliproxy/${glm}`) && !asked.includes(`chat/completions ${glm}`), "A removed GLM route was probed.")
   need(canRun("far", `opencode/cliproxy/${flash}`) && asked.includes(`chat/completions ${flash}`), "Flash needs chat tool calls.")
   need(!canRun("far", "opencode/cliproxy/empty") && !canRun("far", "opencode/cliproxy/missing"), "Empty or unconfigured model passed.")
   need(asked.includes("responses gemini-4-neon") && asked.includes("messages claude-opus-5-6"), `Asked in the wrong language: ${asked}`)

@@ -128,7 +128,7 @@ try {
   const load = () => store.show("server", { ...one(), load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 30, totalGb: 32, diskGb: 40 } })
   load()
   const placed = (p: typeof mine, model?: string) => { const s = servers.place(p, undefined, model); return "full" in s ? undefined : s.id }
-  need(placed(mine, "claudeAgent/x") === one().id && placed(mine, "opencode/cliproxy/x") === one().id, "Work of its workspace does not go to the machine.")
+  need(placed(mine, "claudeAgent/x") === one().id && placed(mine, "opencode/cliproxy/opencode-go/deepseek-v4.1-flash") === one().id, "Work of its workspace does not go to the machine.")
   need(!placed(mine, "antigravity/x"), "An agent that the machine does not have is sent there.")
   need(!placed(other, "claudeAgent/x") && !placed(theirs), "Another workspace gets the machine.")
 

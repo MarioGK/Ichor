@@ -87,12 +87,12 @@ try {
   process.env.ICHOR_HOME = home
   process.env.ICHOR_TEST = "1"
   process.env.TS_KEY = ""
-  const rentedKey = "opencode/cliproxy/deepseek-v4"
+  const rentedKey = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
   const now = Date.now()
   writeFileSync(home + "/models.json", JSON.stringify({ v: 1, servers: [{
     id: "rental", at: now, ok: true, more: 0,
     providers: [{ id: "opencode", driver: "opencode", canRun: true, more: 0, models: [{
-      id: "cliproxy/deepseek-v4", key: rentedKey, maker: "DeepSeek", name: "DeepSeek V4", levels: [], favorite: false,
+      id: "cliproxy/opencode-go/deepseek-v4.1-flash", key: rentedKey, maker: "DeepSeek", name: "DeepSeek V4", levels: [], favorite: false,
     }] }],
   }] }))
   const { save } = await import("../../src/store.ts")

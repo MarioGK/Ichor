@@ -239,7 +239,7 @@ async function deepseek() {
   const key = "one/deepseek/" + "flash-long-name-".repeat(4) + "v4"
   const other = key.replace("one/", "two/")
   const limited = "one/deepseek-pro", old = "one/deepseek-retired", narrow = "one/deepseek/v4-narrow"
-  const silent = "opencode/cliproxy/deepseek-silent", pending = "opencode/cliproxy/deepseek-pending", answered = "opencode/cliproxy/deepseek-answered"
+  const silent = "codex/deepseek-silent", pending = "codex/deepseek-pending", answered = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
   const ids = ["delta", "gamma", "stale", "failed", "unknown", "partial", "empty", "off", "away", "reserved", "unread", "rented"]
   const load = { at, online: true, cores: 8, load1: 1, freeGb: 10, totalGb: 20, diskGb: 100 }
   const model = (key: string, servers: object[]) => ({
