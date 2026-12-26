@@ -201,23 +201,11 @@ try {
     need(!third.sent[0]!.includes(prompts.GOD) && third.sent[0]!.includes("Same rules"), "The rules come more than once.")
     need(get("project", p.id)!.god!.thread === thread && ![...second.sent, ...third.sent].some(m => m.includes("SECRET-OF-OTHER")), "It lost its thread, or saw another God's quest.")
   }
-  // Direct postHeld never auto-posts a held twin for an open note.
-  {
-    const p = project(), q = quest(p, ...INBOX)
-    const m = god.wish(p, { text: "one inbox for all questions", by: "owner" })
-    const heldTurn = {
-      notes: [m.id], started: Date.now(), reads: 0, saveRetries: 0, done: {}, refused: [], asked: true,
-      held: [{ title: "Answer all questions in an inbox", goal: m.text, words: [m.text], notes: [m.id], near: q.n }],
-    }
-    const posted = same.postHeld(p, heldTurn)
-    need(posted.length === 0, `postHeld auto-posted a held twin: ${posted.map(x => x.title).join(", ")}`)
-    need(all("quest").filter(x => x.project === p.id).length === 1, "postHeld created a duplicate quest.")
-    need(get("message", m.id)!.note === "open", "postHeld closed or mutated the open note.")
-  }
   // Failed clarification keeps the note open and failed (no silent duplicate), and Try again recovers it.
   {
-    beat()
     const p = project(), q = quest(p, ...INBOX)
+    readyHomes.set(`beta-gods ${p.id}`, { at: Date.now() })
+    beat()
     const m = god.wish(p, { text: "one inbox for all questions", by: "owner" })
     const twin = (a: string) => ({ title: "Answer all questions in an inbox", goal: 'The owner\'s words: "one inbox for all questions".', notes: [a] })
     const tag = m.id.slice(-6)
@@ -254,8 +242,9 @@ try {
   }
   // startFresh while a twin is held: keeping keeps it open with no duplicate; dropping drops it with no duplicate.
   for (const mode of ["keep", "drop"] as const) {
-    beat()
     const p = project(), q = quest(p, ...INBOX)
+    readyHomes.set(`beta-gods ${p.id}`, { at: Date.now() })
+    beat()
     const m = god.wish(p, { text: "one inbox for all questions", by: "owner" })
     const twin = (a: string) => ({ title: "Answer all questions in an inbox", goal: 'The owner\'s words: "one inbox for all questions".', notes: [a] })
     const tag = m.id.slice(-6)

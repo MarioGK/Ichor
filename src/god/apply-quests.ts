@@ -124,9 +124,14 @@ export function applyQuestsAndSteers(x: {
   // other turns and already handled targets have no further authority.
   const continuing = (m: Note) => !!run.turn && (turn.reads > 0 || turn.asked || turn.saveRetries > 0)
     && (turn.done.quests?.some(d => d.notes.includes(m.id)) || turn.done.steers?.some(d => d.notes.includes(m.id)))
-  const anotherWish = (m: Note, title: string) => continuing(m) && title.length >= 4
-    && m.text.toLowerCase().includes(title.toLowerCase())
-    && !turn.done.quests?.some(d => d.notes.includes(m.id) && d.title.toLowerCase() === title.toLowerCase())
+  // A retry may finish a separate request, but a word lifted from a handled request is not one.
+  const anotherWish = (m: Note, title: string) => {
+    if (!continuing(m) || m.todo || m.habit || otherGodNote(m) || title.length < 4) return false
+    const name = title.toLowerCase()
+    const requests = m.text.toLowerCase().split(/[.!?;\n]+|\s+(?:and|also|e|também)\s+/u).map(s => s.trim()).filter(Boolean)
+    if (requests.length < 2 || !requests.includes(name)) return false
+    return !turn.done.quests?.some(d => d.notes.includes(m.id) && d.title.toLowerCase().includes(name))
+  }
   const since = run.started
   const over = (q: Quest) => (q.state === "delivered" || q.state === "stopped") && (overAt(q) ?? 0) >= since
   const replyQuestOf = (m: Note) => {

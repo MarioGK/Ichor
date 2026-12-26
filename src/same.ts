@@ -179,10 +179,6 @@ export function pendingHeld(p: Project, turn: RunTurn, h: Held): boolean {
   })
 }
 
-/** Held twins are never auto-posted on failure, restart, or fresh start; keep the source note open and recoverable. */
-export function postHeld(_p: Project, _turn: RunTurn | undefined): Quest[] {
-  return []
-}
 export const postNear = (p: Project, h: Held, why = "") => {
   const near = all("quest").find(q => q.project === p.id && q.n === h.near)
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
