@@ -350,6 +350,41 @@ eq(planLimits({
   need(!mergeMixOut.includes("still running repair issue"), "Running repair finding must be omitted")
   need(!mergeMixOut.includes("stuck repair issue"), "Stuck repair finding must be omitted")
   need(!mergeMixOut.includes("unassigned left issue"), "Left finding without repair must be omitted")
+
+  // The Leader replaced failed repair 2. Only the new builder and the merge remain.
+  const replanned: Quest = {
+    ...qMergeWait,
+    replanned: "Task 2, Repair what the Angel found: try 1: failed; try 2: failed",
+  }
+  const builder: Task = {
+    id: "q-merge-wait-3", quest: replanned.id, n: 3, role: "builder",
+    title: "Update the version", brief: "Write the second version marker to b.txt.",
+    after: [4], state: "waiting", tries: 0,
+  }
+  const conflict: Task = { ...mergeFirst, id: "q-merge-wait-4", n: 4, state: "running", tries: 1 }
+  const mergePrompt = (q: Quest, tasks: Task[]) => prompts.repair(project, q, tasks.at(-1)!, {
+    base: "origin/ichor/q23", branch: "ichor/q23-4", questBranch: "ichor/q23",
+    merge: { ours: "Quest 23" }, tasks,
+  })
+  const heading = "Repaired earlier, must not come back:\n"
+  const history = (prompt: string) => prompt.split(heading)[1]?.split("\n\n")[0]
+  need(!mergePrompt(replanned, [builder, conflict]).includes(heading),
+    "A merge before the replacement builder must omit the empty repair history")
+
+  const mixed: Quest = {
+    ...replanned,
+    findings: [
+      ...replanned.findings!,
+      { n: 2, text: "a.txt must say v2", weight: "must", rounds: [1], open: false },
+    ],
+  }
+  eq(history(mergePrompt(mixed, [builder, conflict])), "- a.txt must say v2",
+    "Only the closed finding belongs in repair history during the merge")
+  const merged: Task = { ...conflict, state: "done" }
+  eq(history(mergePrompt(mixed, [builder, merged])), "- a.txt must say v2",
+    "The waiting builder alone keeps the open finding out of repair history")
+  eq(history(mergePrompt(mixed, [{ ...builder, state: "done", tries: 1 }, merged])),
+    "- b.txt must say v2\n- a.txt must say v2", "Finished replanned work awaits the next Angel assessment")
 }
 
 // --- 5. Part C: Judge prompt rules ---
