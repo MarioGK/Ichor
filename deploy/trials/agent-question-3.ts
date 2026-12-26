@@ -6,6 +6,7 @@ import * as quests from "../../src/quests.ts"
 import type { KeptTask } from "../../src/quests.ts"
 import type { Run } from "../../src/types.ts"
 import { agentQuestion } from "../trial-t3.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
@@ -56,13 +57,14 @@ export default async (t: Trial) => {
       writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../../src/quests.ts"))}
 import * as ask from ${JSON.stringify(join(import.meta.dir, "../../src/ask.ts"))}
+import { ownerAnswer } from ${JSON.stringify(join(import.meta.dir, "../owner-fixture.ts"))}
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
 syncLoads()
 const q0 = store.get("quest", ${JSON.stringify(q.id)})!
 const t0 = store.all("task").find(t => t.quest === ${JSON.stringify(q.id)})
 if (!ask.unheard(q0, t0?.run).includes("Include BOM header")) throw new Error("Unheard words lost across restart: " + JSON.stringify(t0?.run))
-const res = ask.answerQuestion(${JSON.stringify(q.id)}, ${JSON.stringify(question.id)}, "utf8", "owner")
+const res = ownerAnswer(${JSON.stringify(q.id)}, ${JSON.stringify(question.id)}, "utf8", "owner")
 if (!res.ok) throw new Error("Answer failed after restart: " + JSON.stringify(res))
 for (const end = Date.now() + 120_000; Date.now() < end;) {
   syncLoads()
@@ -122,7 +124,7 @@ throw new Error("Quest did not deliver after outbox restart: " + JSON.stringify(
       // Server goes offline right as owner answers!
       rig.offlineServers = true
       syncServerLoads()
-      need(askMod.answerQuestion(q.id, question.id, "Yes patiently", "owner").ok, "Answer during outage failed.")
+      need(ownerAnswer(q.id, question.id, "Yes patiently", "owner").ok, "Answer during outage failed.")
       for (let i = 0; i < 6; i++) { quests.tick(); await Bun.sleep(50) }
       const duringOutage = c.store.get("quest", q.id)!
       need(!duringOutage.questions![0]!.sent, "During short outage, answer must remain unsent (patient).")
@@ -183,6 +185,7 @@ throw new Error("Quest did not deliver after outbox restart: " + JSON.stringify(
       writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../../src/quests.ts"))}
 import * as ask from ${JSON.stringify(join(import.meta.dir, "../../src/ask.ts"))}
+import { ownerAnswer } from ${JSON.stringify(join(import.meta.dir, "../owner-fixture.ts"))}
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
 syncLoads()
@@ -194,7 +197,7 @@ for (const end = Date.now() + 120_000; Date.now() < end;) {
   if (!answered && cur?.questions?.some(x => x.state === "open")) {
     const q0 = cur.questions.find(x => x.state === "open")!
     if (q0.kind !== "asked") throw new Error("Same pending ids after restart must resend ASK_TOOL, not mark unread: " + JSON.stringify(q0))
-    const res = ask.answerQuestion(cur.id, q0.id, "Proceed", "owner")
+    const res = ownerAnswer(cur.id, q0.id, "Proceed", "owner")
     if (!res.ok) throw new Error("Answer failed: " + JSON.stringify(res))
     answered = true
   }
@@ -274,7 +277,7 @@ throw new Error("Quest did not deliver after ASK_TOOL crash: " + JSON.stringify(
         `sendBack Asking must record the question, got ${JSON.stringify(q0)}`)
       need(bThreads.size === 1, `sendBack Asking must not start a new builder, saw ${bThreads.size} threads`)
 
-      need(askMod.answerQuestion(q.id, q0.id, "Yes", "owner").ok, "Answer to sendBack question failed.")
+      need(ownerAnswer(q.id, q0.id, "Yes", "owner").ok, "Answer to sendBack question failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(bThreads.size === 1, `Answer and findings must continue in the same builder thread, saw ${bThreads.size}`)
       need(redoMsg.includes("Yes") && redoMsg.includes("header.txt is missing the title line"),
@@ -432,7 +435,7 @@ throw new Error("Quest did not deliver after ASK_TOOL crash: " + JSON.stringify(
     const q = c.post(p, { title: "Mid-send word races", goal: "midsend.txt has final" })
     qId = q.id
     const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 120_000)
-    answeredQ = askMod.answerQuestion(q.id, qOpen.questions![0]!.id, "alpha-choice", "owner").ok
+    answeredQ = ownerAnswer(q.id, qOpen.questions![0]!.id, "alpha-choice", "owner").ok
     need(answeredQ, "Owner answer must succeed.")
 
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)

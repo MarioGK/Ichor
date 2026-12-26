@@ -3,6 +3,21 @@
  * Only the step that reads an agent writes to it; keepers always re-read the stored run
  * and update only stamp/heard/tool fields, never overwriting with a stale Run copy.
  */
+import {
+  computeRepeatEligible,
+  finishOrQueueCorrectionAfterSend,
+  formatCorrectionForAgent,
+  formatDeliveryText,
+  guardDelivery,
+  markCorrectionSent,
+  recoverRepeatMessages,
+  revalidateUnsentRepeat,
+  stampCorrectionRunCount,
+  unsentCorrectionForThread,
+  unsentCorrections,
+} from "./answer-delivery.ts"
+import { repeatEvidence, sameEvidence } from "./answer-evidence.ts"
+import { validOwnerAnswer, verifiedOwnerNote } from "./owner-action.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import {
   allowedAnswer, approvalParts, askTiming, closeQuestions, ensureOpenMessages, ensureQuestionMessage,
@@ -320,10 +335,20 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       task?: number
       run: KeptRun
       asked: { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean }
+      raw?: unknown
       l: { text: string; runCount?: number }
     },
   ) {
     if (x.run.toolAsking) stampSlot(x.target, x.run.thread, { toolAsking: undefined })
+    const repeatEligible = computeRepeatEligible({
+      raw: x.raw,
+      lossless: x.raw !== undefined,
+      kind: "asked",
+      secret: x.asked.secret,
+      about: x.asked.about,
+      parts: x.asked.parts,
+      atRunCount: x.l.runCount,
+    })
     const rec = recordQuestion(d.fresh(q) ?? q, {
       who: x.who,
       ...(x.task !== undefined && { task: x.task }),
@@ -332,8 +357,9 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       kind: "asked",
       atRunCount: x.l.runCount,
       atTextHash: d.hash(x.l.text),
+      repeatEligible,
     })
-    watchedQuestions.set(rec.question.id, Date.now())
+    if (rec.question.state === "open") watchedQuestions.set(rec.question.id, Date.now())
   }
 
   /**
@@ -528,12 +554,30 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     const question = (q.questions as EngineQuestion[] | undefined)?.find(x => x.id === questionId)
     if (!question || question.state !== "answered" || question.sent || question.thread !== run.thread) return
 
-    const checked = allowedAnswer(question, question.answer ?? "")
-    if (question.by !== "owner" || !checked.ok) {
-      answerLost.delete(question.id)
-      answerRetryAt.delete(question.id)
-      reopenInvalidAnswer(q.id, question.id)
-      return
+    const isGodRepeat = !!question.repeat && !question.correction && question.by === "god"
+    const sentRevision = question.answerRevision ?? 0
+
+    if (isGodRepeat) {
+      if (!revalidateUnsentRepeat(q.id, question.id)) {
+        answerLost.delete(question.id)
+        answerRetryAt.delete(question.id)
+        return
+      }
+      const fresh = repeatEvidence(q.id, question.id)
+      if (!fresh || !sameEvidence(question.repeat!, fresh) || question.answer !== fresh.answer) {
+        answerLost.delete(question.id)
+        answerRetryAt.delete(question.id)
+        revalidateUnsentRepeat(q.id, question.id)
+        return
+      }
+    } else {
+      const checked = allowedAnswer(question, question.answer ?? "")
+      if (question.by !== "owner" || !checked.ok || !validOwnerAnswer(q.id, question.id)) {
+        answerLost.delete(question.id)
+        answerRetryAt.delete(question.id)
+        reopenInvalidAnswer(q.id, question.id)
+        return
+      }
     }
 
     if (!secretQuestion(question) && (question.kind === "unread" || question.kind === "approval")) {
@@ -628,18 +672,31 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     let heardTo: number | undefined
     let clearRetry = false
     let clearShorter = false
+    let dispatchedRunCount: number | undefined
     try {
       await d.tellRun(
         run,
         async () => {
           const curSlot = readSlot(target)
-          const curQ = curSlot?.q ?? d.fresh(q) ?? q
-          const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id) ?? question
-          const curChecked = allowedAnswer(curQuestion, curQuestion.answer ?? "")
-          if (curQuestion.by !== "owner" || !curChecked.ok) return ""
-          const sendQuestion = curChecked.text === curQuestion.answer ? curQuestion : { ...curQuestion, answer: curChecked.text }
-          const curRun = curSlot?.run ?? run
-          const curTask = curSlot?.task
+          if (!curSlot || curSlot.run.thread !== run.thread || curSlot.run.started !== run.started) return ""
+          const curQ = curSlot.q
+          const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id)
+          if (!curQuestion || curQuestion.state !== "answered" || curQuestion.sent) return ""
+          if ((curQuestion.answerRevision ?? 0) !== sentRevision) return ""
+          if (isGodRepeat) {
+            if (!revalidateUnsentRepeat(curQ.id, curQuestion.id)) return ""
+          } else {
+            const curChecked = allowedAnswer(curQuestion, curQuestion.answer ?? "")
+            if (curQuestion.by !== "owner" || !curChecked.ok || !validOwnerAnswer(curQ.id, curQuestion.id)) return ""
+          }
+          const sendQuestion = isGodRepeat
+            ? curQuestion
+            : (() => {
+              const c = allowedAnswer(curQuestion, curQuestion.answer ?? "")
+              return c.ok && c.text !== curQuestion.answer ? { ...curQuestion, answer: c.text } : curQuestion
+            })()
+          const curRun = curSlot.run
+          const curTask = curSlot.task
           const wantsWords = target.who === "leader" || target.who === "task"
           const eff = wantsWords ? effectiveHeard(curTask, curRun) : curRun
           const addedWords = wantsWords ? unheard(curQ, eff) : []
@@ -659,7 +716,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
               : curTask.together && !curTask.tries && curP
                 ? prompts.mend(curP, curQ, curTask, { questBranch: d.branchOf(curQ), branch, byAngel: !curTask.tested, added: addedWords.length ? addedWords : undefined, files: media })
                 : prompts.redo(curTask.why ?? "The check did not pass.", branch, addedWords.length ? addedWords : undefined, media, !!curTask.retryProof)
-            return formatAnswerForAgent(sendQuestion, redoBlock)
+            return formatDeliveryText(sendQuestion, redoBlock)
           }
 
           if (target.who === "leader" && curQ.retryShorter) {
@@ -673,7 +730,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
               ? prompts.steer(addedWords.join("\n"), await d.bring(s, curQ.media))
               : undefined
             const extra = steerBlock ? `${shorterBlock}\n\n${steerBlock}` : shorterBlock
-            return formatAnswerForAgent(sendQuestion, extra)
+            return formatDeliveryText(sendQuestion, extra)
           }
 
           if (addedWords.length) {
@@ -683,29 +740,50 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           const steerBlock = addedWords.length
             ? prompts.steer(addedWords.join("\n"), await d.bring(s, curQ.media))
             : undefined
-          return formatAnswerForAgent(sendQuestion, steerBlock)
+          return formatDeliveryText(sendQuestion, steerBlock)
         },
         stamp => {
           answerLost.delete(question.id)
           answerRetryAt.delete(question.id)
-          stampSlot(
-            target,
-            run.thread,
-            {
-              started: stamp.started,
-              ended: undefined,
-              seen: stamp.seen,
-              seenCount: stamp.seenCount,
-              ...(heardTo !== undefined && { heard: heardTo }),
-              toolAsking: undefined,
-            },
-            { clearRetry, clearShorter },
-          )
-          markQuestionSent(q.id, question.id)
+          dispatchedRunCount = stamp.seenCount
+          const outcome = finishOrQueueCorrectionAfterSend(q.id, question.id, sentRevision, isGodRepeat, dispatchedRunCount)
+          if (outcome === "sent" || outcome === "queued-correction") {
+            stampSlot(
+              target,
+              run.thread,
+              {
+                started: stamp.started,
+                ended: undefined,
+                seen: stamp.seen,
+                seenCount: stamp.seenCount,
+                ...(heardTo !== undefined && { heard: heardTo }),
+                toolAsking: undefined,
+              },
+              { clearRetry, clearShorter },
+            )
+          }
+          if (outcome === "queued-correction") {
+            if (target.who === "leader" || target.who === "judge") d.wakeQuest(q.id)
+            else if (target.who === "task" || target.who === "check") d.wakeTask(q.id, target.taskId)
+          }
         },
-        { answers: true },
+        {
+          answers: true,
+          guard: () => guardDelivery({
+            questId: q.id,
+            questionId: question.id,
+            expectedRevision: sentRevision,
+            expectedThread: run.thread,
+            expectedStarted: run.started,
+            isLiveSlot: () => readSlot(target),
+          }),
+        },
       )
     } catch (e) {
+      if (e instanceof t3.SendCancelled) {
+        if (isGodRepeat) revalidateUnsentRepeat(q.id, question.id)
+        return
+      }
       if (get("project", q.project)?.archived) return
       const err = d.message(e)
       const gone = e instanceof t3.AgentFailure && e.gone === "agent"
@@ -714,6 +792,101 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (!gone && !serverRemoved && !toolRefused) return deferOrRestart(err)
       console.warn(`Quest ${q.n}: answer could not reach agent, starting a new one:`, err)
       restartNow(!gone)
+    }
+  }
+
+  /** Delivers a verified owner correction follow-up to the agent writer without answering an unrelated pending tool request. */
+  async function deliverCorrection(questId: string, questionId: string, target: AttendTarget) {
+    const slot = readSlot(target)
+    if (!slot || slot.q.state === "paused" || slot.q.state === "delivered" || slot.q.state === "stopped") return
+    const { q, run } = slot
+    const question = (q.questions as EngineQuestion[] | undefined)?.find(x => x.id === questionId)
+    if (!question?.repeat || !question.correction || question.correction.sent || question.thread !== run.thread) return
+    if (question.by !== "owner" || !validOwnerAnswer(q.id, question.id)) return
+    if (question.correction.note && !question.correction.note.startsWith("oa-") && !verifiedOwnerNote(question.correction.note, q.project)) return
+
+    const rev = question.correction.revision
+    const s = d.serverOf(run)
+    if (!s || s.rented?.state === "leaving") {
+      markCorrectionSent(q.id, question.id, rev)
+      const curQ = d.fresh(q)
+      if (curQ) restartAgentForQuestion(curQ, question)
+      void d.settle(run)
+      return
+    }
+    if (!s.on || (s.load && !s.load.online) || (s.rented && s.rented.state !== "awake")) return
+
+    // Crash recovery: if a correction was dispatched before a crash, never double-send.
+    if (question.correction.atRunCount !== undefined) {
+      const probe = await t3.look(run).catch(() => undefined)
+      if (!probe || probe.state === "unknown") return
+      if (probe.gone) {
+        markCorrectionSent(q.id, question.id, rev)
+        const curQ = d.fresh(q)
+        if (curQ) restartAgentForQuestion(curQ, question)
+        return
+      }
+      if (probe.runCount !== undefined && probe.runCount > question.correction.atRunCount) {
+        markCorrectionSent(q.id, question.id, rev)
+        d.clearLook(run.thread)
+        return
+      }
+    }
+
+    try {
+      await d.tellRun(
+        run,
+        () => {
+          const curSlot = readSlot(target)
+          if (!curSlot || curSlot.run.thread !== run.thread || curSlot.run.started !== run.started) return ""
+          const curQ = curSlot.q
+          const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id)
+          if (!curQuestion?.correction || curQuestion.correction.sent || curQuestion.correction.revision !== rev) return ""
+          if (!validOwnerAnswer(curQ.id, curQuestion.id)) return ""
+          return formatCorrectionForAgent(curQuestion)
+        },
+        stamp => {
+          if (stamp.seenCount !== undefined) stampCorrectionRunCount(q.id, question.id, rev, stamp.seenCount)
+          markCorrectionSent(q.id, question.id, rev)
+          stampSlot(target, run.thread, {
+            started: stamp.started,
+            ended: undefined,
+            seen: stamp.seen,
+            seenCount: stamp.seenCount,
+          })
+        },
+        {
+          guardAsk: target.who,
+          guard: () => {
+            const ok = guardDelivery({
+              questId: q.id,
+              questionId: question.id,
+              expectedRevision: rev,
+              expectedThread: run.thread,
+              expectedStarted: run.started,
+              isLiveSlot: () => readSlot(target),
+              isCorrection: true,
+            })
+            if (ok) {
+              const cur = get("quest", q.id)?.questions?.find(x => x.id === question.id)
+              if (cur?.correction?.atRunCount === undefined) {
+                const probeRun = run.seenCount
+                if (probeRun !== undefined) stampCorrectionRunCount(q.id, question.id, rev, probeRun)
+              }
+            }
+            return ok
+          },
+        },
+      )
+    } catch (e) {
+      if (e instanceof t3.SendCancelled) return
+      if (e instanceof t3.Asking) { d.clearLook(run.thread); return }
+      const err = d.message(e)
+      if (/\bthread\b[^\r\n]*no longer available/i.test(err) || !d.serverOf(run)) {
+        markCorrectionSent(q.id, question.id, rev)
+        const curQ = d.fresh(q)
+        if (curQ) restartAgentForQuestion(curQ, question)
+      }
     }
   }
 
@@ -781,6 +954,13 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       return { handled: true }
     }
 
+    // 2b. Owner correction follow-up after a repeat was already sent.
+    const unsentCorr = unsentCorrectionForThread(slot.q, r.thread)
+    if (unsentCorr) {
+      if (slot.q.state !== "paused") await deliverCorrection(slot.q.id, unsentCorr.id, target)
+      return { handled: true }
+    }
+
     const l = await d.patient(r, target)
     const after = readSlot(target)
     if (!after || after.run.thread !== r.thread || after.run.started !== r.started) return { handled: true }
@@ -806,6 +986,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             task: after.task?.n,
             run: after.run,
             asked,
+            raw: parsed,
             l,
           })
           return { handled: true }
@@ -841,14 +1022,16 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     if (!q || q.state === "paused" || q.state === "delivered" || q.state === "stopped") return
     if (get("project", q.project)?.archived) return
     const question = (q.questions as EngineQuestion[] | undefined)?.find(x => x.id === questionId)
-    if (!question || question.state !== "answered" || question.sent) return
+    const needsSend = !!question && question.state === "answered" && !question.sent
+    const needsCorr = !!question && !!question.correction && !question.correction.sent && question.by === "owner"
+    if (!needsSend && !needsCorr) return
     if (question.who === "leader" || question.who === "judge") {
       d.wakeQuest(q.id)
       return
     }
     const t = d.tasksOf(q).find(x => x.n === question.task)
     if (t) d.wakeTask(q.id, t.id)
-    else markQuestionSent(q.id, question.id)
+    else if (needsSend) markQuestionSent(q.id, question.id)
   }
 
   setAnswerHandler(wakeForQuestion)
@@ -866,12 +1049,18 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
   /** Called on each engine tick for an active quest: ensures chat messages exist and clears orphaned unsent answers. */
   function tickQuest(q: Q) {
     ensureOpenMessages(q)
+    recoverRepeatMessages(q)
     if (q.state === "paused") return
     for (const uq of unsentAnswers(q) as EngineQuestion[]) {
       if (!hasLiveRunForQuestion(q, uq)) {
         answerLost.delete(uq.id)
         answerRetryAt.delete(uq.id)
         markQuestionSent(q.id, uq.id)
+      }
+    }
+    for (const cq of unsentCorrections(q)) {
+      if (!hasLiveRunForQuestion(q, cq as EngineQuestion) && cq.correction) {
+        markCorrectionSent(q.id, cq.id, cq.correction.revision)
       }
     }
   }

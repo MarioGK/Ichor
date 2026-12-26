@@ -5,6 +5,7 @@ import * as store from "../../src/store.ts"
 import * as god from "../../src/god.ts"
 import * as quests from "../../src/quests.ts"
 import { agentQuestion } from "../trial-t3.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
@@ -98,10 +99,11 @@ export default async (t: Trial) => {
       writeFileSync(child1, `import * as store from ${JSON.stringify(join(import.meta.dir, "../../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../../src/quests.ts"))}
 import * as ask from ${JSON.stringify(join(import.meta.dir, "../../src/ask.ts"))}
+import { ownerAnswer } from ${JSON.stringify(join(import.meta.dir, "../owner-fixture.ts"))}
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
 syncLoads()
-const res = ask.answerQuestion(${JSON.stringify(q.id)}, ${JSON.stringify(q1.id)}, "Go 1", "owner")
+const res = ownerAnswer(${JSON.stringify(q.id)}, ${JSON.stringify(q1.id)}, "Go 1", "owner")
 if (!res.ok) throw new Error("Answer 1 failed: " + JSON.stringify(res))
 for (const end = Date.now() + 120_000; Date.now() < end;) {
   syncLoads()
@@ -130,13 +132,14 @@ throw new Error("Question 2 did not open in restart 1: " + JSON.stringify(store.
       writeFileSync(child2, `import * as store from ${JSON.stringify(join(import.meta.dir, "../../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../../src/quests.ts"))}
 import * as ask from ${JSON.stringify(join(import.meta.dir, "../../src/ask.ts"))}
+import { ownerAnswer } from ${JSON.stringify(join(import.meta.dir, "../owner-fixture.ts"))}
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
 syncLoads()
 const cur0 = store.get("quest", ${JSON.stringify(q.id)})!
 const q2 = cur0.questions?.find(x => x.n === 2 && x.state === "open")
 if (!q2) throw new Error("Missing open question 2 after restart 2")
-const res = ask.answerQuestion(${JSON.stringify(q.id)}, q2.id, "Go 2", "owner")
+const res = ownerAnswer(${JSON.stringify(q.id)}, q2.id, "Go 2", "owner")
 if (!res.ok) throw new Error("Answer 2 failed: " + JSON.stringify(res))
 for (const end = Date.now() + 120_000; Date.now() < end;) {
   syncLoads()
@@ -255,7 +258,7 @@ throw new Error("Quest did not deliver in restart 2: " + JSON.stringify(store.ge
       need((qOpen.tries ?? 0) === 0, `shorter() Asking must count no try, got tries=${qOpen.tries}`)
       need(leaderThreads.size === 1, `shorter() Asking must stay in the same Leader thread, saw ${leaderThreads.size}`)
 
-      need(askMod.answerQuestion(q.id, lq.id, "Yes, keep it minimal", "owner").ok, "Answer to Leader question failed.")
+      need(ownerAnswer(q.id, lq.id, "Yes, keep it minimal", "owner").ok, "Answer to Leader question failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(leaderThreads.size === 1, `Leader must finish in the same thread, saw ${leaderThreads.size}`)
       need(leaderFinalPrompt.includes("Yes, keep it minimal") && leaderFinalPrompt.includes("HOME") && /mise/i.test(leaderFinalPrompt),

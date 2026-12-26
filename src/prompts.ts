@@ -1,7 +1,8 @@
 import { makesNone } from "./leftovers.ts"
 /** What the agents are told. Short on purpose: they are good models. */
 import { secretQuestion, SECRET_CHOICES } from "./ask-risk.ts"
-import { looksSecret } from "./secret.ts"
+import { answeredQuestions } from "./answer-repeat.ts"
+export { answeredQuestions }
 import { campaignContext, canCut, type TooBig } from "./campaign.ts"
 import { finishedChecks, KEEP_RULE } from "./proof-scope.ts"
 import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, type CampaignPeer } from "./cut.ts"
@@ -30,17 +31,6 @@ export const ASK_RULE = `If you can go on with a safe assumption, do so and writ
 
 /** Sent once when an agent uses a question tool so it repeats the question in the readable JSON form. */
 export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. Ask the same again by ending your message with only this json block, with every question and its choices (set "multi":true when more than one choice may be picked):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
-
-/** Answered agent questions of a quest, included in every agent prompt of that quest. */
-export function answeredQuestions(q: Pick<Quest, "questions">): string | undefined {
-  const list = (q.questions ?? []).filter(x => x.state === "answered" && x.kind === "asked" && x.answer
-    && x.by === "owner" && !looksSecret(x.answer) && (!secretQuestion(x) || SECRET_CHOICES.some(c => c === x.answer)))
-  if (!list.length) return undefined
-  return list.map(x => {
-    const qText = x.parts.map(p => p.text).join(" / ")
-    return `- Q: ${qText}\n  A: ${x.answer}`
-  }).join("\n").slice(-20_000)
-}
 
 export const GOD_LIMIT = 400
 export const TODO_ABILITY_LIMIT = 240

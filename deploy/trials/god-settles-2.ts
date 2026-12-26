@@ -2,6 +2,7 @@ import { loadAsk } from "./god-settles-1.ts"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { apply, wish } from "../../src/god.ts"
+import { ownerWish } from "../owner-fixture.ts"
 import type { Question } from "../../src/types.ts"
 import { defaultModels, readFakeThread, seedThread, t3Home } from "../trial-kit.ts"
 import { root } from "../trial-root.ts"
@@ -70,7 +71,7 @@ process.exit(0)
     })
     const run = { server: "alpha", thread: "format", link: "", model: defaultModels.leader, started: at }
     recordQuestion(q, { who: "leader", kind: "asked", about: "other", run, parts: [{ text: "Which format?", choices: ["CSV", "JSON"] }] })
-    const m = wish(p, { text: "Prefiro texto simples, obrigado." })
+    const m = ownerWish(p, { text: "Prefiro texto simples, obrigado." })
     const note = m.id.slice(-6)
     const output = {
       reply: "Sent.", notes: [{ id: note, became: "steer", quest: q.n }],

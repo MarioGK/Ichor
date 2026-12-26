@@ -3,7 +3,8 @@
  * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
-import { applyAnswers, applyOwnerDecision, decidePromptData, hideSecretReply, isOwnerDecision, isOwnerNote, isOwnerTurn, OWNER_ONLY, parseAnswers } from "./decide.ts"
+import { applyAnswers, applyOwnerDecision, applySettledCorrection, decidePromptData, hideSecretReply, isOwnerDecision, isOwnerNote, isOwnerTurn, OWNER_ONLY, parseAnswers } from "./decide.ts"
+import { bindOwnerNote } from "./owner-action.ts"
 
 import { canRun, modelList } from "./catalog.ts"
 import { noteGodEnd } from "./agents.ts"
@@ -423,8 +424,15 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
   const text = hidden
     ? "(hidden)"
     : hide(m.text).trim().slice(0, 20_000)
-  const note = { id: m.id ?? newId(), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
-  return directStatus(p, note) ?? save("message", note)
+  const id = m.id ?? newId()
+  const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message)
+  const note = { id, from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  const saved = directStatus(p, note) ?? save("message", note)
+  if (saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
+    applySettledCorrection(p, [saved], close)
+    return get("message", saved.id) ?? saved
+  }
+  return saved
 }
 
 const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open").sort(inOrder) as Note[]
@@ -460,6 +468,10 @@ function fallbackAbout(p: Project, m: Note): boolean {
 /** A note that already made a quest or already travels with one is closed, also when a crash came in between. Timed-out or given-up addition notes fall back to add(). */
 function settleNotes(p: Project) {
   const now = Date.now()
+  const currentOpen = openNotes(p)
+  if (currentOpen.some(m => m.re?.message?.startsWith("settled-"))) {
+    applySettledCorrection(p, currentOpen, close)
+  }
   for (const m of openNotes(p)) {
     if (m.wake) {
       if (!isWakeActive(m)) {
@@ -2408,8 +2420,13 @@ function applyStep(
     for (const m of entry.from) doneNote(m, "quest", q)
   }
 
+  // 1.4. Deterministically apply authenticated owner replies to `settled-*` repeat messages before model redirection.
+  const corrRes = applySettledCorrection(p, notePool, doneNote)
+  for (const line of corrRes.notices) addDecideNotice(line)
+
   // 1.5. Apply answers to open agent questions (owner-only, exact words, secret/unread guards, TurnDone dedup).
   const ansRes = applyAnswers({ p, notePool, noteOf, raw: a.answer, turnDone: turn.done, doneNote })
+  for (const id of corrRes.handled) ansRes.touchedNotes.add(id)
   if (ansRes.accepted > 0) otherAccepted = true
   if (ansRes.refused) decideRefused = true
   for (const line of ansRes.notices) addDecideNotice(line)

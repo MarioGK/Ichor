@@ -7,6 +7,7 @@ import * as prompts from "../../src/prompts.ts"
 import * as quests from "../../src/quests.ts"
 import * as t3 from "../../src/t3.ts"
 import * as statusMod from "../../src/status.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import type { Quest, Task } from "../../src/types.ts"
 import type { Trial } from "../trial.ts"
 
@@ -137,7 +138,7 @@ export default async (t: Trial) => {
       `Leader question message missing expected fields:\n${lMsg.text}`)
     need(!/t3 code|t3:\/\/|https?:\/\/|\bthread\b/i.test(lMsg.text), `Question message must not contain links, T3 Code, or thread:\n${lMsg.text}`)
     need(!serversMod.running().some(r => r.thread === leaderThread), "Open Leader question run must take no server room.")
-    const lAns = askMod.answerQuestion(q.id, lq.id, "Use Format B please", "owner")
+    const lAns = ownerAnswer(q.id, lq.id, "Use Format B please", "owner")
     need(lAns.ok, `Leader answer failed: ${JSON.stringify(lAns)}`)
 
     // 2. Builder 1 asks a 2-part question while Builder 2 keeps going and finishes!
@@ -159,7 +160,7 @@ export default async (t: Trial) => {
     need(!overlapDone.behind?.length, `Overlapping quest must not be blocked behind question-only quest: ${JSON.stringify(overlapDone.behind)}`)
 
     b1Answered = true
-    const b1Ans = askMod.answerQuestion(q.id, b1q.id, "Keep it, and use v2.", "owner")
+    const b1Ans = ownerAnswer(q.id, b1q.id, "Keep it, and use v2.", "owner")
     need(b1Ans.ok, `Builder 1 answer failed: ${JSON.stringify(b1Ans)}`)
 
     // 3. Judge asks a question.
@@ -169,7 +170,7 @@ export default async (t: Trial) => {
     need(statusMod.say(qJudgeAsk, c.tasks(q.id)).now === "The Angel asks you something.", `Unexpected judge say: ${JSON.stringify(statusMod.say(qJudgeAsk, c.tasks(q.id)))}`)
     need(judgePrompt1.includes("Questions already answered:") && judgePrompt1.includes("Keep it, and use v2."),
       `Judge prompt must include earlier answered questions:\n${judgePrompt1}`)
-    need(askMod.answerQuestion(q.id, jq.id, "Ship it now", "owner").ok, "Judge answer failed.")
+    need(ownerAnswer(q.id, jq.id, "Ship it now", "owner").ok, "Judge answer failed.")
 
     const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
     need(leaderAnswerMsg === "Use Format B please", `Leader must get exact words, got: ${JSON.stringify(leaderAnswerMsg)}`)
@@ -224,13 +225,14 @@ export default async (t: Trial) => {
     writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../../src/store.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../../src/quests.ts"))}
 import * as ask from ${JSON.stringify(join(import.meta.dir, "../../src/ask.ts"))}
+import { ownerAnswer } from ${JSON.stringify(join(import.meta.dir, "../owner-fixture.ts"))}
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
 syncLoads()
 quests.tick()
 const msg = store.get("message", ${JSON.stringify(`ask-${question.id}`)})
 if (!msg || !msg.asks || msg.question !== ${JSON.stringify(question.id)}) throw new Error("Missing recreated ask message after restart: " + JSON.stringify(msg))
-const res = ask.answerQuestion(${JSON.stringify(q.id)}, ${JSON.stringify(question.id)}, "beta-after-restart", "owner")
+const res = ownerAnswer(${JSON.stringify(q.id)}, ${JSON.stringify(question.id)}, "beta-after-restart", "owner")
 if (!res.ok) throw new Error("Answer failed after restart: " + JSON.stringify(res))
 for (const end = Date.now() + 120_000; Date.now() < end;) {
   syncLoads()
@@ -283,11 +285,11 @@ throw new Error("Quest did not deliver after restart: " + JSON.stringify(store.g
       const q = c.post(p, { title: "Restart between store and send", goal: "between.txt exists" })
       const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
       const question = qOpen.questions![0]!
-      // Persist the stored answer WITHOUT sending it (simulating crash right between store and send).
-      c.store.save("quest", {
-        ...qOpen,
-        questions: [{ ...question, state: "answered", answer: "safe-mode", by: "owner", ended: Date.now() }],
-      })
+      // Persist an authenticated owner answer WITHOUT waking delivery (simulating crash right between store and send).
+      const { setAnswerHandler } = await import("../../src/ask.ts")
+      setAnswerHandler(undefined)
+      const stored = ownerAnswer(qOpen.id, question.id, "safe-mode", "owner")
+      need(stored.ok, `Expected authenticated owner answer stored before simulated crash: ${JSON.stringify(stored)}`)
 
       const childScript = `${root}/restart-q-between.ts`
       writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../../src/store.ts"))}
@@ -344,7 +346,7 @@ throw new Error("Quest did not deliver after restart between store and send: " +
       const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
       const question = qOpen.questions![0]!
       c.act(qOpen, "pause")
-      const res = askMod.answerQuestion(q.id, question.id, "Yes after resume", "owner")
+      const res = ownerAnswer(q.id, question.id, "Yes after resume", "owner")
       need(res.ok, `Answer while paused must succeed: ${JSON.stringify(res)}`)
       // Run several ticks while paused: answer must stay stored and NOT sent yet.
       for (let i = 0; i < 6; i++) { quests.tick(); await Bun.sleep(50) }
@@ -408,17 +410,17 @@ throw new Error("Quest did not deliver after restart between store and send: " +
     need(getBuilderTurns() === 1, `intoThread must never write directly into a thread with an open question, turns=${getBuilderTurns()}`)
 
     // Answering with a secret value must be refused and never stored!
-    const secretReply = askMod.answerQuestion(q.id, question.id, "Here is api_key=sk_live_1234567890abcdef123456", "owner")
+    const secretReply = ownerAnswer(q.id, question.id, "Here is api_key=sk_live_1234567890abcdef123456", "owner")
     need(!secretReply.ok && secretReply.why?.includes("settings"), `Secret reply must be refused: ${JSON.stringify(secretReply)}`)
     const stillOpen = c.store.get("quest", q.id)!.questions![0]!
     need(stillOpen.state === "open" && !stillOpen.answer, `Refused secret must never be stored: ${JSON.stringify(stillOpen)}`)
 
     // Valid answer succeeds.
-    const ok1 = askMod.answerQuestion(q.id, question.id, "It is in the settings now", "owner")
+    const ok1 = ownerAnswer(q.id, question.id, "It is in the settings now", "owner")
     need(ok1.ok, `Valid answer must succeed: ${JSON.stringify(ok1)}`)
 
     // Double answer changes nothing and returns why.
-    const dup = askMod.answerQuestion(q.id, question.id, "Go on without it", "owner")
+    const dup = ownerAnswer(q.id, question.id, "Go on without it", "owner")
     need(!dup.ok && !!dup.why, `Double answer must fail with why: ${JSON.stringify(dup)}`)
     need(c.store.get("quest", q.id)!.questions![0]!.answer === "It is in the settings now", "Double answer must not overwrite stored answer.")
 
@@ -428,7 +430,7 @@ throw new Error("Quest did not deliver after restart between store and send: " +
       `Added words must travel along with the answer:\n${builderMsg2}`)
 
     // Late answer on delivered quest changes nothing and returns why.
-    const late = askMod.answerQuestion(done.id, question.id, "Too late", "owner")
+    const late = ownerAnswer(done.id, question.id, "Too late", "owner")
     need(!late.ok && !!late.why, `Late answer must fail with why: ${JSON.stringify(late)}`)
   })
 }

@@ -546,6 +546,26 @@ export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "un
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
 export type QuestionPart = { text: string; choices: string[]; multi?: boolean }
+export type RepeatEvidence = {
+  version: 1
+  source: "quest" | "folder" | "memory"
+  sourceId: string
+  revision: string
+  project: string
+  quest: string
+  scope: string
+  decision: "report-layout-v1"
+  parts: QuestionPart[]
+  answer: string
+  reason: string
+}
+export type QuestionCorrection = {
+  note: string
+  text: string
+  revision: number
+  sent?: boolean
+  atRunCount?: number
+}
 export type Question = {
   id: string
   n: number
@@ -564,6 +584,11 @@ export type Question = {
   why?: string
   sent?: boolean
   ended?: number
+  repeat?: RepeatEvidence
+  ownerAction?: string
+  answerRevision?: number
+  correction?: QuestionCorrection
+  repeatEligible?: boolean
 }
 
 export type Happened = {

@@ -8,6 +8,7 @@ import * as t3 from "../../src/t3.ts"
 import * as careMod from "../../src/care.ts"
 import type { KeptTask } from "../../src/quests.ts"
 import { agentQuestion } from "../trial-t3.ts"
+import { ownerAnswer } from "../owner-fixture.ts"
 import type { Trial } from "../trial.ts"
 
 export default async (t: Trial) => {
@@ -54,7 +55,7 @@ export default async (t: Trial) => {
       const msg = c.store.get("message", `ask-${question.id}`)!
       need(/permission/i.test(msg.text) && /try again/i.test(msg.text) && !/t3 code|t3:\/\/|https?:\/\/|\bthread\b/i.test(msg.text),
         `Approval message must be plain:\n${msg.text}`)
-      need(askMod.answerQuestion(q.id, question.id, "Try again", "owner").ok, "Try again on approval failed.")
+      need(ownerAnswer(q.id, question.id, "Try again", "owner").ok, "Try again on approval failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.closed && (!!x.cleaned || (x.cleanup?.tries ?? 0) >= 1), 60_000)
       const leftoverThreads = (done.cleanup?.left ?? []).flatMap(l => l.kind === "thread" ? [l.thread] : [])
       need(done.cleaned || (leftoverThreads.length === 1 && leftoverThreads[0] === firstThread),
@@ -214,7 +215,7 @@ export default async (t: Trial) => {
       const q = c.post(p, { title: "Unreachable after answer", goal: "unreach.txt exists" })
       const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 120_000)
       deleteFakeThread(firstThread)
-      need(askMod.answerQuestion(q.id, qOpen.questions![0]!.id, "Hola", "owner").ok, "Answer before unreachable check failed.")
+      need(ownerAnswer(q.id, qOpen.questions![0]!.id, "Hola", "owner").ok, "Answer before unreachable check failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(secondPrompt.includes("Questions already answered:") && secondPrompt.includes("Pick a greeting?") && secondPrompt.includes("Hola"),
         `Replacement agent must get Questions already answered:\n${secondPrompt}`)
@@ -237,7 +238,7 @@ export default async (t: Trial) => {
       const stopped = c.store.get("quest", q.id)!
       need(stopped.state === "stopped" && stopped.questions![0]!.state === "closed",
         `Stop must close open questions: ${JSON.stringify(stopped.questions)}`)
-      const late = askMod.answerQuestion(q.id, question.id, "Yes", "owner")
+      const late = ownerAnswer(q.id, question.id, "Yes", "owner")
       need(!late.ok && !!late.why, `Answer after stop must be refused: ${JSON.stringify(late)}`)
     }
 
@@ -346,7 +347,7 @@ export default async (t: Trial) => {
       need(bTurns === 2, `Builder must not get an extra turn before the answer, turns=${bTurns}`)
 
       const question = qOpen.questions![0]!
-      need(askMod.answerQuestion(q.id, question.id, "8080", "owner").ok, "Answer failed.")
+      need(ownerAnswer(q.id, question.id, "8080", "owner").ok, "Answer failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(bTurn3.includes("8080") && bTurn3.includes("Also log startup time"),
         `Added words must arrive together with the answer:\n${bTurn3}`)
@@ -398,7 +399,7 @@ export default async (t: Trial) => {
         `Added words must never become Leader tool answer:\n${lTurn2}`)
       need(lTurns === 2, `Leader must not get an extra turn before the answer, turns=${lTurns}`)
 
-      need(askMod.answerQuestion(q.id, qOpen.questions![0]!.id, "No", "owner").ok, "Leader answer failed.")
+      need(ownerAnswer(q.id, qOpen.questions![0]!.id, "No", "owner").ok, "Leader answer failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(lTurn3.includes("No") && lTurn3.includes("Also support JSON output"),
         `Leader must get answer and added words together:\n${lTurn3}`)
@@ -457,7 +458,7 @@ export default async (t: Trial) => {
 
       const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
       need(getBTurns() === 1, `Still only 1 turn until owner answers, turns=${getBTurns()}`)
-      need(askMod.answerQuestion(q.id, qOpen.questions![0]!.id, "dark", "owner").ok, "Answer failed.")
+      need(ownerAnswer(q.id, qOpen.questions![0]!.id, "dark", "owner").ok, "Answer failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(getBTurns() === 2, `Expected exactly 2 turns, got ${getBTurns()}`)
       need(bTurn2.includes("dark") && bTurn2.includes("Use rounded corners too"),
@@ -505,7 +506,7 @@ export default async (t: Trial) => {
 
       const qOpen = await c.waitFor(q.id, x => (x.questions ?? []).some(k => k.state === "open"), 60_000)
       need(getLTurns() === 1, `Leader still on turn 1 while open, turns=${getLTurns()}`)
-      need(askMod.answerQuestion(q.id, qOpen.questions![0]!.id, "Yes", "owner").ok, "Leader answer failed.")
+      need(ownerAnswer(q.id, qOpen.questions![0]!.id, "Yes", "owner").ok, "Leader answer failed.")
       const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 120_000)
       need(getLTurns() === 2, `Expected exactly 2 Leader turns, got ${getLTurns()}`)
       need(lTurn2.includes("Yes") && lTurn2.includes("Keep public API tiny"),
