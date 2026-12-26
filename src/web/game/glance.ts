@@ -1572,7 +1572,7 @@ export function estimateEta(
 
 const isJoinTask = (t: Task, q: Quest): boolean => {
   if (/bring it together|what others changed|\bjoin\b/i.test(t.title)) return true
-  if (t.role !== "repair" || /repair what the (?:judge|short check) found/i.test(t.title)) return false
+  if (t.role !== "repair" || /repair what the (?:judge|angel|short check) found/i.test(t.title)) return false
   if (t.state === "done") return false
   const evs = q.events ?? []
   for (let i = evs.length - 1; i >= 0; i--) {
@@ -2009,7 +2009,7 @@ function buildDoing(
           who: "Ichor",
           kind: "ichor",
           does: t.checked
-            ? `Joining finished part: ${fitLabel(t.title, MAX_LINE - 23) || `Part ${t.n}`}`
+            ? `Putting in finished part: ${fitLabel(t.title, MAX_LINE - 26) || `Part ${t.n}`}`
             : `Preparing check for: ${fitLabel(t.title, MAX_LINE - 21) || `Part ${t.n}`}`,
           since: t.run?.ended ?? an.lastEvent?.at ?? q.at,
         })
@@ -2017,7 +2017,7 @@ function buildDoing(
     }
 
     if (!out.length && q.state === "working" && !an.openWait.open && !(!q.anyway && q.behind?.length)) {
-      if (an.lastEvent?.what === "step" && an.lastEvent.step === "join") {
+      if (an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined) {
         out.push({
           key: `join-${q.id}`,
           who: leader ? leaderName : "Ichor",
@@ -2025,6 +2025,14 @@ function buildDoing(
           kind: leader ? "leader" : "ichor",
           does: `${leader ? leaderName : "Ichor"} joins it with what went live meanwhile`,
           since: an.lastEvent.at,
+        })
+      } else if (qTasks.some(t => t.role === "repair" && t.state === "waiting" && isJoinTask(t, q))) {
+        out.push({
+          key: `join-${q.id}`,
+          who: "Ichor",
+          kind: "ichor",
+          does: "Preparing to join it with what went live meanwhile",
+          since: an.lastEvent?.at ?? q.at,
         })
       } else if (qTasks.length > 0 && qTasks.every(t => t.state === "done")) {
         out.push({
@@ -2061,7 +2069,7 @@ function buildDoing(
         })
       }
     } else if (!an.openWait.open) {
-      const joining = an.lastEvent?.what === "step" && an.lastEvent.step === "join"
+      const joining = an.lastEvent?.what === "step" && an.lastEvent.step === "join" && an.lastEvent.n === undefined
       if (an.lastEvent?.what === "step" && an.lastEvent.step === "test") {
         out.push({ key: `test-${q.id}`, who: "Ichor", kind: "ichor", does: "All parts together: compiled and tested once", since: an.lastEvent.at })
         return out
