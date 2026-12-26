@@ -40,7 +40,7 @@ try {
   save("project", { id: "p", name: "P", url: "https://example.test/p", branch: "main", rule: "any", servers: [], push: "ask", models: { god: "", leader: "", party: "", judge: "", helper: "" } })
   save("server", { id: "own", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32 } })
 
-  const good = [...Array.from({ length: 34 }, (_, i) => ({ name: `Tool ${i}`, version: "1.0" })), { name: "Agent: Claude Code", version: "5 s" }]
+  const good = [...Array.from({ length: 34 }, (_, i) => ({ name: `Tool ${i}`, version: "1.0" })), { name: "Agent: Codex", version: "5 s" }]
   let answer = good, tried: string[] = []
   const trial = async (_: string | undefined, t: string) => { tried.push(t); return answer }
   const now = () => image.imageOf(undefined)
@@ -68,8 +68,11 @@ try {
   await step(image.timing.pollMs, () => now().bad, "A failed test is not told")
   need(image.template(undefined) === "ichor-tools@1" && /Tool 3 does not run/.test(now().bad!.why), "An image that failed is used.")
   const passes = image.passes
-  need(passes([...good, { name: "Agent: Neon (OpenCode)", why: "away" }] as typeof good) && !passes(good.slice(0, 34)) && !passes([]), "An agent that is away for a while stops the image, or none at all does not.")
+  need(passes([...good, { name: "Agent: Neon (OpenCode)", why: "away" }] as typeof good) && !passes(good.map(t => t.name === "Agent: Codex" ? { ...t, why: "no answer" } : t) as typeof good) && !passes(good.slice(0, 34)) && !passes([]), "An agent that is away for a while stops the image, or none at all does not.")
   need(image.readTools("Git\t2.47\tok\nCodex\t\tdoes not run\nnoise\n").map(t => `${t.name}/${t.version}/${t.why}`).join() === "Git/2.47/undefined,Codex/undefined/does not run", "The answers of the test are read wrongly.")
+  const { onRented, rentedCan } = await import("../../src/rent-models.ts")
+  need(rentedCan("codex/gpt-6.3-astra:medium") && rentedCan("claudeAgent/claude-opus-5-6:high") && !rentedCan("antigravity/another"), "A rented machine is not offered what it can do.")
+  need(onRented("antigravity/gemini-4-neon:max") === "opencode/cliproxy/gemini-4-neon-xhigh" && onRented("antigravity/gemini-4-neon") === "opencode/cliproxy/gemini-4-neon", "Neon has another name there.")
   console.log("Image of rented machines: built with our versions, only lists of packages go out, used after its test, the last good one stays.")
 } catch (e) { quiet(e); code = 1 } finally { away.stop(true) }
 process.exit(code)

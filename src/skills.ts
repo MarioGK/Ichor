@@ -63,6 +63,8 @@ const ALL_KNOWN_DIRS: readonly string[] = [
 ]
 const LOCK_FILE = ".agents/.skill-lock.json"
 const ICHOR_MANIFEST = ".ichor/skills.json"
+/** One line `NAME HASH` while a fresh install is between moving its folder in and listing it. */
+const ICHOR_UNFINISHED = ".ichor/skills.unfinished"
 const ICHOR_LOCK = ".ichor/skills.lock"
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
@@ -373,6 +375,11 @@ if [ -f "$HOME/${LOCK_FILE}" ]; then
   b64=$(base64 < "$HOME/${LOCK_FILE}" | tr -d '\\r\\n')
   printf '@lock %s\\n' "$b64"
 fi
+if [ -f "$HOME/${ICHOR_UNFINISHED}" ]; then
+  u_name=""
+  IFS=' ' read -r u_name _ < "$HOME/${ICHOR_UNFINISHED}" || true
+  printf '@unfinished\\t%s\\n' "$u_name"
+fi
 KNOWN_DIRS=(${KNOWN_DIRS_BASH})
 declare -A primary_dir
 declare -A primary_place
@@ -540,6 +547,29 @@ write_manifest() {
   mv -f "$tmpf" "$HOME/${ICHOR_MANIFEST}"
 }
 
+# A fresh install that was cut after its folder was moved in but before it was listed: take away what is still
+# exactly ours, so that it can be installed anew. The intent goes last, so a cut here is repaired next time too.
+if [ -f "$HOME/${ICHOR_UNFINISHED}" ]; then
+  u_name=""
+  u_hash=""
+  IFS=' ' read -r u_name u_hash < "$HOME/${ICHOR_UNFINISHED}" || true
+  u_target="$HOME/${CANONICAL_DIR}/$u_name"
+  if [[ "$u_name" =~ ^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$ ]] &&
+    ! grep -qF "\\"$u_name\\":{\\"name\\":\\"$u_name\\"" "$HOME/${ICHOR_MANIFEST}" 2>/dev/null &&
+    ! in_lock_file "$u_name" && ! exists_in_extra "$u_name" &&
+    [ -d "$u_target" ] && [ ! -L "$u_target" ] &&
+    [ "$(hash_dir "$u_target" 2>/dev/null || true)" = "$u_hash" ]; then
+    l1="$HOME/.claude/skills/$u_name"
+    l2="$HOME/.gemini/config/skills/$u_name"
+    if [ -L "$l1" ] && [ "$(readlink -- "$l1")" = "../../.agents/skills/$u_name" ]; then rm -f -- "$l1"; fi
+    if [ -L "$l2" ] && [ "$(readlink -- "$l2")" = "../../../.agents/skills/$u_name" ]; then rm -f -- "$l2"; fi
+    rmtmp=$(mktemp -d "$HOME/${CANONICAL_DIR}/.ichor-rm.XXXXXX")
+    mv -T "$u_target" "$rmtmp/old"
+    rm -rf "$rmtmp"
+  fi
+  rm -f -- "$HOME/${ICHOR_UNFINISHED}"
+fi
+
 # First pass: load KEEP entries and verify they are still intact.
 while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
   if [ "$cmd" = "KEEP" ]; then
@@ -606,9 +636,15 @@ while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
         printf '@error\\t%s\\thash_mismatch\\n' "$name"
         exit 1
       fi
+      # Say what is about to be installed, so that a cut before the list is written can be undone.
+      intent=$(mktemp "$HOME/${ICHOR_UNFINISHED}.XXXXXX")
+      printf '%s %s\\n' "$name" "$new_hash" > "$intent"
+      chmod 0600 "$intent" 2>/dev/null || true
+      mv -f "$intent" "$HOME/${ICHOR_UNFINISHED}"
       mv -n -T "$stage/dir" "$target" 2>/dev/null || true
       if [ -e "$stage/dir" ]; then
         rm -rf "$stage"
+        rm -f -- "$HOME/${ICHOR_UNFINISHED}"
         printf '@foreign\\t%s\\tappeared\\n' "$name"
         continue
       fi
@@ -618,6 +654,7 @@ while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
       if ! ln -s -T "../../.agents/skills/$name" "$l1" 2>/dev/null; then
         mv -T "$target" "$stage/rollback" 2>/dev/null || true
         rm -rf "$stage"
+        rm -f -- "$HOME/${ICHOR_UNFINISHED}"
         printf '@foreign\\t%s\\tlink_exists\\n' "$name"
         continue
       fi
@@ -625,6 +662,7 @@ while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
         rm -f -- "$l1"
         mv -T "$target" "$stage/rollback" 2>/dev/null || true
         rm -rf "$stage"
+        rm -f -- "$HOME/${ICHOR_UNFINISHED}"
         printf '@foreign\\t%s\\tlink_exists\\n' "$name"
         continue
       fi
@@ -633,6 +671,7 @@ while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
       state_commit["$name"]="$commit"
       dirty=1
       write_manifest
+      rm -f -- "$HOME/${ICHOR_UNFINISHED}"
       printf '@installed\\t%s\\t%s\\n' "$name" "$new_hash"
     else
       if ! is_unchanged_ours "$name" "$old_hash"; then
@@ -802,6 +841,8 @@ type ServerScanState = {
   lockBy: Map<string, string>
   /** All names existing in ANY known place (even without SKILL.md), to prevent foreign overwrites. */
   anyPresent: Set<string>
+  /** A name whose fresh install was cut before it was listed; the next bring repairs it. */
+  unfinished: Set<string>
   /** Valid skills (entries with SKILL.md, non-hidden) keyed by name. */
   skills: Map<string, ServerSkillInfo>
 }
@@ -863,6 +904,7 @@ function markAllServersForBring() {
 
 function serverNeedsBring(server: Server, scan: ServerScanState): boolean {
   if (!isLibraryReady()) return false
+  if (scan.unfinished.size) return true
   const desired = desiredForServer(server)
   for (const [name, rec] of scan.ichor) {
     const want = desired.get(name)
@@ -922,6 +964,7 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
   let lockBy = new Map<string, string>()
   const entriesByName = new Map<string, DiskEntry[]>()
   const anyPresent = new Set<string>()
+  const unfinished = new Set<string>()
   const hashes = new Map<string, string>()
   const heads = new Map<string, string>()
 
@@ -930,6 +973,9 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
       ichor = parseIchorManifest(line.slice("@ichor ".length).trim())
     } else if (line.startsWith("@lock ")) {
       lockBy = parseSkillLock(line.slice("@lock ".length).trim())
+    } else if (line.startsWith("@unfinished\t")) {
+      const name = line.slice("@unfinished\t".length)
+      if (name) unfinished.add(name)
     } else if (line.startsWith("@entry\t")) {
       const [, place = "", name = "", hasSkill = "0", isLink = "0", linkTarget = "", realPath = ""] = line.split("\t")
       if (!place || !name) continue
@@ -1001,6 +1047,7 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
     ichor,
     lockBy,
     anyPresent,
+    unfinished,
     skills,
   }
 }
@@ -1021,6 +1068,7 @@ async function scanServer(server: Server, full: boolean): Promise<ServerScanStat
       ichor: prev?.ichor ?? new Map(),
       lockBy: prev?.lockBy ?? new Map(),
       anyPresent: prev?.anyPresent ?? new Set(),
+      unfinished: prev?.unfinished ?? new Set(),
       skills: prev?.skills ?? new Map(),
     }
     serverStates.set(server.id, next)
@@ -1067,7 +1115,7 @@ export async function bring(server: Server): Promise<void> {
     const desired = desiredForServer(server)
 
     const lines: string[] = []
-    let needsAction = false
+    let needsAction = scan.unfinished.size > 0
 
     for (const [name, rec] of scan.ichor) {
       const want = desired.get(name)
@@ -1092,8 +1140,9 @@ export async function bring(server: Server): Promise<void> {
 
     for (const [name, want] of desired) {
       if (scan.ichor.has(name)) continue
-      // Foreign skill in any known place or .skill-lock.json: never touch it.
-      if (scan.lockBy.has(name) || scan.anyPresent.has(name)) continue
+      // Foreign skill in any known place or .skill-lock.json: never touch it. A cut install of ours is asked again:
+      // the script removes it only while it is unchanged, and says `@foreign` otherwise.
+      if (scan.lockBy.has(name) || (scan.anyPresent.has(name) && !scan.unfinished.has(name))) continue
       const tarB64 = Buffer.from(makeTar(want.files)).toString("base64")
       lines.push(`INSTALL ${name} ${want.hash} - ${want.commit || "0000000"} ${tarB64}`)
       needsAction = true

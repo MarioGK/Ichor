@@ -3811,16 +3811,16 @@ const undoQuest = (q: Kept) => ({ n: q.n, title: q.title, base: q.base, tip: q.t
 /** Quests of one train went live inside the last commit of the lead, so nobody knows exactly what is whose, and none is taken out alone. */
 const undoTarget = (q: Kept) => all("quest").some(o => o.project === q.project && o.commit === q.commit && !o.tip) ? { ...undoQuest(q), tip: undefined } : undoQuest(q)
 
-/** What went live at the same time or later, and what is at work and builds on it. */
+/** What went live at the same time or later, and what is at work and builds on it. Those taken back since then come marked, only for their commits. */
 function laterThan(q: Kept): UndoLater[] {
   const since = q.pushed ?? q.ended ?? q.at, named = new RegExp(`^Builds on quest ${q.n}(?!\\d)`)
   const builds = (o: Quest) => !!o.after?.includes(q.n) || named.test(o.goal)
   return (all("quest") as Kept[])
-    .filter(o => o.project === q.project && o.id !== q.id && (o.state === "delivered" || o.state === "going"
+    .filter(o => o.project === q.project && o.id !== q.id && (o.state === "delivered" || o.state === "going" || (o.state === "stopped" && !!o.undo?.back)
       ? (o.pushed ?? 0) >= since
       : o.state !== "stopped" && builds(o) && hasBegun(o)))
     .sort((a, b) => a.n - b.n)
-    .map(o => ({ ...undoQuest(o), ...(builds(o) && { builds: true }) }))
+    .map(o => o.state === "stopped" ? { ...undoQuest(o), taken: true } : { ...undoQuest(o), ...(builds(o) && { builds: true }) })
 }
 
 /** Whether there is more to lose now than what the owner saw when they said yes. */
