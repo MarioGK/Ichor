@@ -6,7 +6,7 @@
  *   dirty/untracked/ignored private files, locks, unsettled branches, boundary checks, uncertain reflogs,
  *   changed history, absent targets, repeated calls, and inspection failures distinguishable from absence
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Server } from "../../src/types.ts"
 import { spawnGroup, tracker } from "../side.ts"
@@ -64,7 +64,40 @@ const { runWorktreeCleanup } = await import("../../src/cleanup.ts")
 const Q7_BRANCH = "ichor/q7-3-check-1si6m"
 const Q8_BRANCH = "ichor/q8-1-check-3ejcj"
 const localServer: Server = { id: "local", ssh: null, on: true }
-const isRootUser = typeof process.getuid === "function" && process.getuid() === 0
+
+function chmodPath(path: string, mode: string) {
+  const r = Bun.spawnSync(["chmod", mode, path], { stdout: "pipe", stderr: "pipe" })
+  if (r.exitCode !== 0) {
+    throw new Error(`chmod ${mode} ${path} failed: ${new TextDecoder().decode(r.stderr).trim()}`)
+  }
+}
+
+function canDenyReadByChmod(): boolean {
+  const probeFile = `${root}/chmod-probe-file`
+  const probeDir = `${root}/chmod-probe-dir`
+  writeFileSync(probeFile, "probe\n")
+  mkdirSync(probeDir, { recursive: true })
+  chmodPath(probeFile, "000")
+  chmodPath(probeDir, "000")
+  try {
+    let fileBlocked = false
+    try {
+      readFileSync(probeFile)
+    } catch {
+      fileBlocked = true
+    }
+    const bashFile = Bun.spawnSync(["bash", "-c", '[ -r "$1" ]', "_", probeFile], { stdout: "pipe", stderr: "pipe" })
+    const bashDir = Bun.spawnSync(["bash", "-c", '[ -r "$1" ] && [ -x "$1" ]', "_", probeDir], { stdout: "pipe", stderr: "pipe" })
+    return fileBlocked && bashFile.exitCode !== 0 && bashDir.exitCode !== 0
+  } finally {
+    if (existsSync(probeFile)) chmodSync(probeFile, 0o600)
+    if (existsSync(probeDir)) chmodSync(probeDir, 0o700)
+    rmSync(probeFile, { force: true })
+    rmSync(probeDir, { recursive: true, force: true })
+  }
+}
+
+const chmodBlocksRead = canDenyReadByChmod()
 
 function git(args: string[], cwd?: string): string {
   const r = Bun.spawnSync(["git", ...args], {
@@ -366,17 +399,26 @@ function expectKept(
   const rTruncLog = await runWorktreeCleanup(localServer, fTruncLog.id, { mode: "quest", questN: 8, exactBranch: Q8_BRANCH })
   expectKept(rTruncLog, wtTruncLog, /not on origin/i, true, "truncated HEAD reflog")
 
-  // Unreadable HEAD reflog (non-root)
-  if (!isRootUser) {
+  // Dangling symlink at HEAD reflog (fails closed regardless of user/capabilities)
+  const fSymLog = makeRepo("reflog-symlink")
+  const wtSymLog = addWt(fSymLog.projDir, Q7_BRANCH, `${fSymLog.id}-wt`, fSymLog.offOrigin)
+  const symLogFile = headLogPath(wtSymLog)
+  rmSync(symLogFile, { force: true })
+  symlinkSync(`${root}/missing-reflog-target`, symLogFile)
+  const rSymLog = await runWorktreeCleanup(localServer, fSymLog.id, { mode: "quest", questN: 7, exactBranch: Q7_BRANCH })
+  expectKept(rSymLog, wtSymLog, /not on origin/i, true, "dangling symlink HEAD reflog")
+
+  // Unreadable HEAD reflog (when the OS enforces chmod 000)
+  if (chmodBlocksRead) {
     const fUnreadableLog = makeRepo("reflog-unreadable")
     const wtUnreadableLog = addWt(fUnreadableLog.projDir, Q7_BRANCH, `${fUnreadableLog.id}-wt`, fUnreadableLog.offOrigin)
     const logFile = headLogPath(wtUnreadableLog)
-    chmodSync(logFile, 0o000)
+    chmodPath(logFile, "000")
     try {
       const rUnreadableLog = await runWorktreeCleanup(localServer, fUnreadableLog.id, { mode: "quest", questN: 7, exactBranch: Q7_BRANCH })
       expectKept(rUnreadableLog, wtUnreadableLog, /not on origin/i, true, "unreadable HEAD reflog")
     } finally {
-      chmodSync(logFile, 0o600)
+      if (existsSync(logFile)) chmodSync(logFile, 0o600)
     }
   }
 
@@ -433,15 +475,21 @@ function expectKept(
   const rCorrupt = await runWorktreeCleanup(localServer, corruptId, { mode: "quest", questN: 8, exactBranch: Q8_BRANCH })
   need(!rCorrupt.ok && Boolean(rCorrupt.err), `Corrupt .git directory must fail closed, got ${JSON.stringify(rCorrupt)}`)
 
-  // Inaccessible repository (non-root): chmod 000 on project dir must NOT appear absent
-  if (!isRootUser) {
+  // Broken symlink at project repository path (must NOT appear absent regardless of user/capabilities)
+  const brokenLinkId = "broken-link-repo"
+  symlinkSync(`${root}/missing-repo-target`, `${root}/ichor/projects/${brokenLinkId}`)
+  const rBrokenLink = await runWorktreeCleanup(localServer, brokenLinkId, { mode: "quest", questN: 7, exactBranch: Q7_BRANCH })
+  need(!rBrokenLink.ok && Boolean(rBrokenLink.err), `Broken symlink project repo must fail closed, got ${JSON.stringify(rBrokenLink)}`)
+
+  // Inaccessible repository (when the OS enforces chmod 000): must NOT appear absent
+  if (chmodBlocksRead) {
     const fNoAccess = makeRepo("inaccessible")
-    chmodSync(fNoAccess.projDir, 0o000)
+    chmodPath(fNoAccess.projDir, "000")
     try {
       const rNoAccess = await runWorktreeCleanup(localServer, fNoAccess.id, { mode: "quest", questN: 7, exactBranch: Q7_BRANCH })
       need(!rNoAccess.ok && Boolean(rNoAccess.err), `Inaccessible repository must fail closed, got ${JSON.stringify(rNoAccess)}`)
     } finally {
-      chmodSync(fNoAccess.projDir, 0o700)
+      if (existsSync(fNoAccess.projDir)) chmodSync(fNoAccess.projDir, 0o700)
     }
   }
 
