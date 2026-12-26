@@ -1,0 +1,843 @@
+/* Skills page (#skills): waiting skills first, differing skills next, same-everywhere folded. Dark only. */
+
+.sk-shell {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--text);
+}
+
+.sk-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  max-height: 64px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.sk-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sk-head-title {
+  font-size: 18px;
+  font-weight: 740;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.sk-back-phone {
+  display: none;
+}
+
+.sk-page {
+  min-height: 0;
+  padding: 14px 20px calc(24px + env(safe-area-inset-bottom));
+}
+
+.sk-wrap {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.sk-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.sk-dim {
+  font-size: 13.5px;
+  color: var(--dim);
+}
+
+.sk-loading {
+  font-size: 14px;
+  color: var(--dim);
+  padding: 6px 2px;
+}
+
+/* --- Banners & notices --- */
+
+.sk-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--plate);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.sk-banner-offline {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+}
+
+.sk-note {
+  padding: 9px 13px;
+  border-radius: 3px;
+  border: 1px solid var(--done-border);
+  background: var(--done-soft);
+  color: var(--text);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.sk-error {
+  padding: 8px 11px;
+  border-radius: 3px;
+  border: 1px solid var(--bad-border);
+  border-left: 3px solid var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sk-empty {
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  padding: 28px 18px;
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+}
+
+.sk-empty h2 {
+  font-size: 17px;
+  font-weight: 680;
+}
+
+.sk-empty p {
+  color: var(--dim);
+  max-width: 46ch;
+  font-size: 14px;
+}
+
+/* --- Summary line & away servers --- */
+
+.sk-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 13.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--seam);
+}
+
+.sk-line strong {
+  color: var(--text);
+  font-weight: 660;
+}
+
+.sk-line-you {
+  color: var(--gold);
+}
+
+.sk-line-you strong {
+  color: var(--gold);
+}
+
+.sk-away-list {
+  display: grid;
+  gap: 6px;
+}
+
+.sk-away-item {
+  padding: 8px 12px;
+  border: 1px solid var(--bad-border);
+  border-left: 3px solid var(--bad);
+  border-radius: 3px;
+  background: var(--bad-soft);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sk-away-item strong {
+  color: var(--bad-bright);
+}
+
+/* --- Sections & headers --- */
+
+.sk-sec {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.sk-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sk-sec-head h2 {
+  font-size: 14px;
+  font-weight: 740;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.sk-waiting-sec .sk-sec-head h2 {
+  color: var(--gold);
+}
+
+.sk-sec-note {
+  font-size: 13px;
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.sk-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 2px;
+  background: var(--raise);
+  border: 1px solid var(--seam-2);
+  color: var(--text);
+  font: 700 11.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.sk-count[data-tone="you"] {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--gold-ink);
+}
+
+.sk-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.sk-search {
+  flex: 1 1 220px;
+  max-width: 340px;
+  min-width: 0;
+}
+
+.sk-search input {
+  min-height: 44px;
+  font-size: 16px;
+  border-radius: 3px;
+  background: var(--plate);
+  border-color: var(--seam-2);
+}
+
+.sk-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.sk-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border-bottom: 1px solid var(--seam);
+  padding-bottom: 6px;
+}
+
+.sk-group-head h3 {
+  font-size: 13.5px;
+  font-weight: 660;
+  color: var(--text);
+}
+
+.sk-group-head span {
+  font-size: 12.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Waiting cards (top, gold accent) --- */
+
+.sk-waiting-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.sk-waiting-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 13px 15px;
+  border: 1px solid var(--gold-border);
+  border-left: 3px solid var(--gold);
+  border-radius: 3px;
+  background: var(--gold-soft);
+  min-width: 0;
+}
+
+.sk-waiting-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  font-size: 13px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.sk-waiting-meta strong {
+  color: var(--text);
+  font-weight: 640;
+}
+
+.sk-waiting-note {
+  font-size: 13px;
+  color: var(--gold);
+}
+
+.sk-time {
+  flex: none;
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* --- Inline reader & diff --- */
+
+.sk-reader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--seam-2);
+  min-width: 0;
+}
+
+.sk-reader-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sk-reader-files {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.sk-reader-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+
+.sk-reader-path {
+  font: 600 12.5px/1.3 var(--mono);
+  color: var(--silver);
+  overflow-wrap: anywhere;
+}
+
+.sk-code {
+  background: var(--ground);
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  max-width: 100%;
+  max-height: 360px;
+  font: 13px/1.45 var(--mono);
+  color: var(--text);
+}
+
+.sk-code code {
+  white-space: pre;
+}
+
+/* --- Skill cards (phone & narrow screens) --- */
+
+.sk-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.sk-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding: 13px 14px;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
+  min-width: 0;
+}
+
+.sk-card[data-bad="true"] {
+  border-color: var(--bad-border);
+  border-left: 3px solid var(--bad);
+  background: var(--bad-soft);
+}
+
+.sk-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sk-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.sk-card-title h3,
+.sk-card-title strong {
+  font-size: 15px;
+  font-weight: 680;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sk-tag {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 660;
+  padding: 2px 7px;
+  border-radius: 2px;
+  border: 1px solid var(--seam-2);
+  background: var(--raise);
+  color: var(--silver);
+  white-space: nowrap;
+}
+
+.sk-tag[data-tone="you"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.sk-tag[data-tone="bad"] {
+  border-color: var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+}
+
+.sk-desc {
+  font-size: 13.5px;
+  line-height: 1.42;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+/* --- Per-server status rows inside a card --- */
+
+.sk-srv-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--seam);
+  min-width: 0;
+}
+
+.sk-srv-row {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sk-srv-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.sk-srv-name {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sk-srv-kind {
+  font-weight: 450;
+  color: var(--dim);
+}
+
+.sk-srv-note {
+  font-size: 12.5px;
+  color: var(--dim);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* --- State pills (words + distinct geometric marks, never colour alone) --- */
+
+.sk-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--silver);
+  white-space: nowrap;
+}
+
+.sk-state-mark {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border: 1.5px solid currentColor;
+}
+
+.sk-state[data-state="same"] {
+  color: var(--done);
+}
+
+.sk-state[data-state="same"] .sk-state-mark {
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.sk-state[data-state="different"] {
+  color: var(--gold);
+}
+
+.sk-state[data-state="different"] .sk-state-mark {
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+.sk-state[data-state="missing"] {
+  color: var(--bad-bright);
+}
+
+.sk-state[data-state="missing"] .sk-state-mark {
+  border-style: dashed;
+}
+
+.sk-state[data-state="waiting"] {
+  color: var(--gold);
+}
+
+.sk-state[data-state="waiting"] .sk-state-mark {
+  transform: rotate(45deg);
+}
+
+.sk-state[data-state="not-allowed"] {
+  color: var(--dim);
+}
+
+.sk-state[data-state="unknown"] {
+  color: var(--dim);
+}
+
+.sk-state[data-state="unknown"] .sk-state-mark {
+  border-radius: 50%;
+}
+
+/* --- Where it may go choice --- */
+
+.sk-where {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.sk-where-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sk-where-btn {
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--ground);
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sk-where-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--silver-mid);
+}
+
+.sk-where-btn[aria-pressed="true"] {
+  background: var(--raise);
+  border-color: var(--silver);
+  color: var(--text);
+}
+
+.sk-where-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 3px;
+  border: 1px solid var(--gold-border);
+  background: var(--gold-soft);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.sk-where-note {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+/* --- Take into the library --- */
+
+.sk-take {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sk-take-confirm {
+  display: grid;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 3px;
+  border: 1px solid var(--seam-2);
+  background: var(--ground);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.sk-take-pick {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+.sk-take-pick select {
+  min-height: 44px;
+  font-size: 16px;
+  color: var(--text);
+  background: var(--plate);
+}
+
+.sk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* --- Folded same-everywhere section --- */
+
+.sk-fold {
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  padding: 2px 14px 12px;
+  min-width: 0;
+}
+
+.sk-fold > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  list-style: none;
+}
+
+.sk-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sk-fold > summary strong {
+  font-weight: 660;
+  color: var(--text);
+}
+
+.sk-fold > summary span {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.sk-fold-body {
+  margin-top: 8px;
+}
+
+.sk-fold .sk-card {
+  background: var(--ground);
+}
+
+/* --- Desktop table (>= 1080px) --- */
+
+.sk-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--seam);
+  border-radius: 3px;
+  background: var(--plate);
+}
+
+.sk-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13.5px;
+}
+
+.sk-table thead th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--silver);
+  vertical-align: bottom;
+}
+
+.sk-th-srv {
+  display: block;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.sk-th-sub {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dim);
+}
+
+.sk-table tbody td {
+  padding: 11px 12px;
+  border-top: 1px solid var(--seam);
+  vertical-align: top;
+}
+
+.sk-table tbody tr[data-bad="true"] {
+  background: var(--bad-soft);
+}
+
+.sk-td-skill {
+  min-width: 240px;
+  max-width: 360px;
+}
+
+.sk-td-skill-inner {
+  display: grid;
+  gap: 4px;
+}
+
+.sk-td-state {
+  min-width: 145px;
+}
+
+.sk-cell-state {
+  display: grid;
+  gap: 3px;
+}
+
+.sk-td-where {
+  min-width: 230px;
+}
+
+/* --- Phone & touch rules (360px, 390px) --- */
+
+@media (max-width: 759px) {
+  .sk-head {
+    max-height: none;
+    padding: 8px 12px;
+  }
+
+  .sk-back-phone {
+    display: inline-flex;
+  }
+
+  .sk-page {
+    padding: 10px 12px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .sk-search {
+    max-width: none;
+    flex-basis: 100%;
+  }
+
+  .sk-card,
+  .sk-waiting-card {
+    padding: 12px;
+  }
+
+  .sk-fold {
+    padding: 2px 10px 10px;
+  }
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .sk-where-btn,
+  .sk-actions button,
+  .sk-actions .gk-btn,
+  .sk-take button,
+  .sk-empty .gk-btn,
+  .sk-banner button,
+  .sk-fold > summary {
+    min-height: 44px;
+  }
+
+  .sk-search input,
+  .sk-take-pick select {
+    font-size: 16px;
+    min-height: 44px;
+  }
+}

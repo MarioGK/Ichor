@@ -5,6 +5,7 @@ import { optionFor } from "./catalog.ts"
 import { pickLevel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
+import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
 
@@ -199,7 +200,7 @@ async function started(s: Server, p: Project, name: string, branch: string, skip
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
 export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string }): Promise<Run> {
-  const message = groupLine(p, x.title) + x.message
+  const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
   const free = reserve(s.id, x.title), begun = await wave(s.id)
   try {
@@ -320,6 +321,7 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ma
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : maybeOpts
   const answers = !!opts?.answers
+  text = tellShape(text)
   fits(text)
   let before: number | undefined
   let beforePending: number | undefined

@@ -230,4 +230,6 @@ export function say(me: Me, x: { id?: string; project: string; text: string; med
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
   const text = hasOpenSecretQuestion(p.id) && looksSecret(x.text) ? "(hidden)" : hide(x.text)
   wish(p, { id: x.id, text, by: me.id, media: x.media.length ? x.media : undefined, re: resolveReply(me, x.re, p.id) })
+  // What they were writing is here now.
+  if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }

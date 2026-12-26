@@ -81,14 +81,16 @@ try {
     same.improve(now, { text: "in the inbox i want to swipe to answer" })
     need(get("quest", q.id)!.better!.length === 1, "The same words went in twice.")
   }
-  // Nearly live: held back once, then the next quest that waits for it by name.
+  // Nearly live: held back once, then the next quest that waits for it by name, in the same campaign.
   for (const state of ["judging", "going"] as const) {
     const p = project(), q = quest(p, ...INBOX, { state })
     const r = await talk(p, [{ text: "the inbox should have a sound" }],
       (m, [a]) => { need(m.includes("nearly live, too late to change"), "The God is not told that it is too late."); return { reply: "Added.", notes: [{ id: a, became: "steer", quest: q.n }], steer: [{ quest: q.n, do: "add", text: "A sound." }] } },
       (m, [a]) => { need(m.includes(`builds on quest ${q.n}`), `Wrong question:\n${m}`); return { reply: "Next.", notes: [{ id: a, became: "quest" }], quests: [{ title: "A sound in the inbox", goal: `Builds on quest ${q.n}: a sound.`, notes: [a] }] } })
     const next = r.of().find(x => x.id !== q.id)
-    need(next && quests.buildsOnNumbers(next).includes(q.n) && !get("quest", q.id)!.better && r.replies().at(-1)!.text === "Next." && r.replies().length === 1, `A quest that is ${state} was changed, or the wrong answer was shown.`)
+    const nowQ = get("quest", q.id)!
+    need(next && quests.buildsOnNumbers(next).includes(q.n) && !nowQ.better && r.replies().at(-1)!.text === "Next." && r.replies().length === 1, `A quest that is ${state} was changed, or the wrong answer was shown.`)
+    need(nowQ.campaign?.order === 1 && next.campaign?.id === nowQ.campaign.id && next.campaign.order === 2, `A quest that is ${state} did not put the next quest into the same campaign.`)
   }
   need(same.stage({ state: "working", began: Date.now() - 45 * 60_000 } as never, [{ state: "running" }] as never) === "late" && same.stage({ state: "working", began: Date.now() - 45 * 60_000 } as never, [{ state: "waiting" }] as never) === "open", "The 60 minutes are read wrongly.")
   // Live, and better wanted: Ichor names the old quest when the God forgot to.

@@ -351,6 +351,39 @@ for (const q of quests) {
 
   const taskTarget = renderPage(heavyQuest, { tasks: heavyTasks, target: "task/q-heavy-19-5" })
   need(taskTarget.includes('aria-label="Part 5 details"'), "deep-link task/q-heavy-19-5 must open Part 5 details")
+
+  // Addition status lines below buttons: open -> sorting now with words; next quest -> link; steered into same quest -> gone; guest -> hidden.
+  const nextQuestObj: Quest = { ...byKey.posted!, id: "q-next-91", n: 91, title: "Webhook retry dashboard" }
+  const addMsgs = [
+    { id: "m-add-open", project: project.id, from: "you" as const, text: "Also add Slack alerts for overdue invoices", about: byKey.working_tasks!.id, note: "open" as const, at: NOW - 2_000 },
+    { id: "m-add-next", project: project.id, from: "you" as const, text: "Add webhook retry dashboard", about: byKey.working_tasks!.id, note: "done" as const, became: { kind: "quest" as const, quest: nextQuestObj.id }, quest: nextQuestObj.id, at: NOW - 1_000 },
+    { id: "m-add-same", project: project.id, from: "you" as const, text: "Use UTF-8 BOM in CSV", about: byKey.working_tasks!.id, note: "done" as const, became: { kind: "steer" as const, quest: byKey.working_tasks!.id }, quest: byKey.working_tasks!.id, at: NOW - 500 },
+  ]
+  const addHtml = renderPage(byKey.working_tasks, { quests: [...quests, nextQuestObj], messages: addMsgs })
+  need(addHtml.includes("Addition arrived, sorting now:") && addHtml.includes("Also add Slack alerts for overdue invoices"),
+    "quest page must show plain sorting line with words for open addition")
+  need(addHtml.includes("Became next quest #91: Webhook retry dashboard") && addHtml.includes(`#w/${project.id}/quest/${nextQuestObj.id}`),
+    "quest page must link to the next quest when addition became one")
+  need(!addHtml.includes("Use UTF-8 BOM in CSV"),
+    "quest page must hide addition line once words went into this quest")
+  const guestAddHtml = renderPage(byKey.working_tasks, { quests: [...quests, nextQuestObj], messages: addMsgs, guest: true })
+  need(!guestAddHtml.includes("gq-additions") && !guestAddHtml.includes("sorting now"),
+    "guest view must not show owner addition sorting lines")
+
+  // What is said on the Go live card goes through the God too, and has its one line there.
+  const goLiveAddHtml = renderPage(byKey.push_ask, { messages: [{ id: "m-golive", project: project.id, from: "you" as const, text: "Make the export button red", about: byKey.push_ask!.id, note: "open" as const, at: NOW - 1_000 }] })
+  need(goLiveAddHtml.includes('data-golive-card="true"') && (goLiveAddHtml.match(/Addition arrived, sorting now:/g) ?? []).length === 1 && goLiveAddHtml.includes("Make the export button red"),
+    `the page of a quest that waits for Go live must show exactly one line for an addition: ${goLiveAddHtml.includes("data-golive-card=\"true\"")} ${(goLiveAddHtml.match(/Addition arrived, sorting now:/g) ?? []).length}`)
+
+  // Victory mode (isLive early return without QuestOrders) renders additions exactly once.
+  const victoryAddMsgs = [
+    { id: "m-vic-next", project: project.id, from: "you" as const, text: "Add webhook retry dashboard", about: victoryQuest.id, note: "done" as const, became: { kind: "quest" as const, quest: nextQuestObj.id }, quest: nextQuestObj.id, at: NOW - 1_000 },
+  ]
+  const victoryAddHtml = renderPage(victoryQuest, { tasks: victoryTasks, quests: [...quests, nextQuestObj], messages: victoryAddMsgs })
+  need((victoryAddHtml.match(/class="gq-additions"/g) ?? []).length === 1,
+    "victory mode must render gq-additions exactly once (no QuestOrders duplicate)")
+  need(victoryAddHtml.includes("Became next quest #91: Webhook retry dashboard"),
+    "victory mode must link to the next quest made from an addition")
 }
 
 console.log(`SSR checks passed (${quests.length + 4} quests, zero repetition, zero T3 links, red-stitch repairs, Victory red-lit, guest isolation).`)
@@ -505,8 +538,10 @@ if (!built.success) {
 const bundleJs = readFileSync(join(tmp, "dist", "harness.js"), "utf8")
 const cssFiles = [
   "src/web/style.css",
+  "src/web/now.css",
   "src/web/effects.css",
   "src/web/game/kit.css",
+  "src/web/game/golive.css",
   "src/web/game/fight.css",
   "src/web/game/quest.css",
 ]

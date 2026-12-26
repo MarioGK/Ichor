@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto"
 import { allowed, run, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
+import { heardShape, shapes } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
 import type { Project, Server } from "./types.ts"
 
@@ -18,8 +19,8 @@ exec 9>"$d.lock"; flock -w 200 9
 [ -d "$d/.git" ] || { rm -rf "$d"; git clone -q "$URL" "$d"; }
 ${STRUCTURE}
 cd "$d"; [ "$(git config remote.origin.url)" = "$URL" ] || git remote set-url origin "$URL"; git merge --abort 2>/dev/null || true; git reset -q --hard 2>/dev/null || true; git fetch -q --prune origin
-echo @ready
 `
+const READY = "echo @ready\n"
 
 const HOME_GIT = `set -e
 export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=commit.gpgsign GIT_CONFIG_VALUE_2=false
@@ -140,10 +141,10 @@ export function git(p: Project, script: string, env: Record<string, string> = {}
     const picked = pickOwnServer(p.id, s => allowed(p, s))
     if ("err" in picked) return { ok: false, ready: false, out: "", err: picked.err }
     const s = picked.server
-    const r = await run(s, GIT + script, { ID: p.id, URL: p.url, MAIN: p.branch, GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", ...env }, "", 300_000)
+    const r = await run(s, GIT + shapes(p) + READY + script, { ID: p.id, URL: p.url, MAIN: p.branch, GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", ...env }, "", 300_000)
     const ready = /^@ready$/m.test(r.out)
     if (ready) cloned.set(p.id, s.id)
-    return { ...r, ready, out: r.out.trim() }
+    return { ...r, ready, out: heardShape(p, r.out).trim() }
   })
   queues.set(p.id, next.catch(() => {}))
   return next

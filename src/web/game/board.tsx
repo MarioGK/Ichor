@@ -17,7 +17,7 @@
  */
 import { sends } from "../device.ts"
 import { can, isOwner } from "../../rights.ts"
-import { Leaders, TavernView } from "./heroes.tsx"
+import { Leaders } from "./heroes.tsx"
 import { TrophyHall } from "./trophies.tsx"
 import {
   memo,
@@ -29,14 +29,18 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
+import { sortsThroughGod } from "../../additions.ts"
+import { noticeOf } from "../../notice.ts"
+import { hide } from "../../secret.ts"
 import {
   badge,
+  eta,
   needsYou,
   say,
   shownQuestions,
   steps,
   usual,
-  usualWords,
+  type QuestEta,
   type QuestStep,
   type Status,
   type StatusGroup,
@@ -62,15 +66,18 @@ import { reducedMotion } from "../effects/prefs.ts"
 import { playMomentSound } from "../effects/sound.ts"
 import { order, useAllTasks, useLeader, useLive, useOwner, useProjectArchived, useRole, useTasks, type State } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
+import { EtaLine } from "../now.tsx"
 import { LimitModels } from "../model-places.tsx"
 import { changesHref } from "../places.ts"
 import { Dictation, notifySent, useQuestVoice } from "../dictation.tsx"
 import { useKeptText } from "../kept-text.ts"
 import { canOrderSmall, isBehind, shortModel } from "../promises.tsx"
+import { questAdditions, type QuestAddition } from "../quest.tsx"
 import { questPath } from "../ui.tsx"
 import { busy, clock, go, Icon, isShortCheck, over, safeLink, span, Tile, WorkspaceLogo } from "../ui.tsx"
 import { roleNames } from "../way.tsx"
 import { etaModel, questGlance, type EtaModel, passedFirstTry } from "./glance.ts"
+import { GoLiveCard } from "./golive.tsx"
 import { useGlide } from "./glide.ts"
 import { QuestionCard } from "./question.tsx"
 import {
@@ -91,6 +98,7 @@ import {
   useKeys,
   type Doing,
   type Eta,
+  type Move,
   type ProgressParts,
   type QuestGlance,
   type Tone,
@@ -104,10 +112,9 @@ export { questPath }
 
 const DONE_PAGE = 6
 const CHAIN_PREVIEW = 3
-const BOARD_TABS = [
+export const BOARD_TABS = [
   { id: "board", label: "Quests" },
   { id: "leaders", label: "Heroes" },
-  { id: "tavern", label: "Tavern" },
   { id: "trophies", label: "Trophies" },
 ] as const
 
@@ -412,7 +419,7 @@ export type BoardTelemetry = {
   todayLiveCount: number
   firstTryPct?: number
   medianMs?: number
-  nextLive?: { eta: Eta; quest: Quest }
+  nextLive?: { short: string; middle: number; quest: Quest }
   issues: {
     stuck: number
     failedNotes: number
@@ -546,22 +553,14 @@ export function computeBoardTelemetry({
     ? `Median time from wish to live across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
-  // 6. Soonest ETA among actively running quests (from src/web/counts.ts)
-  let nextLive: { eta: Eta; quest: Quest } | undefined
+  // 6. Soonest ETA among actively running quests (src/web/counts.ts), from status.ts eta()
+  let nextLive: { short: string; middle: number; quest: Quest } | undefined
   for (const q of runningList) {
     const qTasks = tasksByQuest.get(q.id) ?? []
-    const g = questGlance(q, {
-      tasks: qTasks,
-      project,
-      quests,
-      servers,
-      etaModel: model,
-      now,
-    })
-    const rawEta = g.eta
-    if (!rawEta) continue
-    if (!nextLive || rawEta.at < nextLive.eta.at) {
-      nextLive = { eta: rawEta, quest: q }
+    const est = eta(q, qTasks, usualMap, { now, live: !!project?.live })
+    if (!est?.known || !est.short) continue
+    if (!nextLive || est.middle < nextLive.middle) {
+      nextLive = { short: est.short, middle: est.middle, quest: q }
     }
   }
 
@@ -614,7 +613,7 @@ function buildSummarySentence({
   waitCount: number
   chains?: readonly WaitChainGroup[]
   todayCount: number
-  nextLive?: { eta: Eta; quest: Quest }
+  nextLive?: { short: string; middle: number; quest: Quest }
   guest?: boolean
   openSuggestions?: number
   limitWaits?: number
@@ -626,7 +625,7 @@ function buildSummarySentence({
   if (runCount > 0) parts.push(`${runCount} running`)
   if (waitCount > 0) parts.push(`${waitCount} waiting`)
   if (!guest && nextLive && runCount > 0) {
-    parts.push(`next live in ${formatAboutEta(nextLive.eta)}`)
+    parts.push(`next live in ${nextLive.short}`)
   } else if (parts.length < 3 && todayCount > 0) {
     parts.push(`${todayCount} live today`)
   }
@@ -883,7 +882,7 @@ const LiveWorkers = memo(function LiveWorkers({
         return tip ? <Tip key={d.key} text={tip} title={d.who}>{row}</Tip> : row
       })}
       {items.length > 4 && (
-        <small className="gk-num" style={{ color: "var(--dim)" }}>+{items.length - 4} more active</small>
+        <small className="gk-num" style={{ color: "var(--dim)" }}>+{items.length - 4} more {items.length - 4 === 1 ? "agent" : "agents"}</small>
       )}
     </div>
   )
@@ -894,14 +893,14 @@ const RunningPartySummary = memo(function RunningPartySummary({
   hero,
   workers,
   statusNow,
-  eta,
+  etaShort,
   owner,
   now: overrideNow,
 }: {
   hero?: Leader
   workers: readonly Doing[]
   statusNow: string
-  eta?: Eta
+  etaShort?: string
   owner: boolean
   now?: number
 }) {
@@ -937,7 +936,7 @@ const RunningPartySummary = memo(function RunningPartySummary({
         <span>{partyNames.length ? `${partyNames.join(" + ")} · ${compactNow}` : compactNow}</span>
       </span>
       {oldestSince !== undefined && <span className="gb-row-time">{formatSince(oldestSince, now)}</span>}
-      {eta && <span className="gb-row-eta">· {formatAboutEta(eta)}</span>}
+      {etaShort && <span className="gb-row-eta">· {etaShort}</span>}
     </span>
   )
   return tip ? <Tip text={tip} title="At work now">{content}</Tip> : content
@@ -952,19 +951,14 @@ function CardAge({ q, now: overrideNow }: { q: Quest; now?: number }) {
 
 /** Readable step words (>=12.5px) — rendered ONLY inside unfolded rows or standalone full cards. */
 function CardStepLine({
-  q,
   qSteps,
-  usualMap,
+  questEta,
   guest,
 }: {
-  q: Quest
   qSteps: readonly QuestStep[]
-  usualMap?: Usual
+  questEta?: QuestEta
   guest?: boolean
 }) {
-  const current = qSteps.find(s => s.state === "now" || s.state === "stuck")
-  const usualText = !guest && current ? usualWords(usualMap?.[current.step]) : undefined
-
   return (
     <div className="gb-steps-wrap">
       <ol className="gb-steps" data-way="" aria-label="Quest steps">
@@ -988,13 +982,42 @@ function CardStepLine({
           )
         })}
       </ol>
-      {usualText && current && (
-        <p className="gb-usual">
-          <span>{current.label}:</span> {usualText}
-        </p>
+      {!guest && questEta && <EtaLine eta={questEta} />}
+    </div>
+  )
+}
+
+function AdditionLines({ additions }: { additions: readonly QuestAddition[] }) {
+  if (!additions.length) return null
+  return (
+    <div className="quest-additions" role="status" aria-live="polite">
+      {additions.map(a =>
+        a.kind === "sorting" ? (
+          <p key={a.id} className="quest-addition">
+            Addition arrived, sorting now: <span className="quest-addition-words">{a.text}</span>
+          </p>
+        ) : (
+          <p key={a.id} className="quest-addition">
+            {a.href && a.quest ? (
+              <a href={a.href}>
+                Became next quest #{a.quest.n}: {a.quest.title}
+              </a>
+            ) : (
+              <>
+                Became the next quest: <span className="quest-addition-words">{a.text}</span>
+              </>
+            )}
+          </p>
+        ),
       )}
     </div>
   )
+}
+
+/** The lines of a card that waits for Go live: it has no row of orders, which shows them otherwise. */
+function GoLiveAdditions({ q, pending }: { q: Quest; pending: readonly string[] }) {
+  const live = useLive()
+  return <AdditionLines additions={questAdditions(q, live.message, live.quest, pending)} />
 }
 
 function CardActionRow({
@@ -1010,13 +1033,21 @@ function CardActionRow({
   tell: (what: string, text?: string) => boolean
   hidePrimary?: boolean
 }) {
+  const live = useLive()
   const [write, setWrite] = useState<"change" | "add">()
   const [draft, setDraft] = useKeptText(`quest ${q.id}`)
+  const [pending, setPending] = useState<string[]>([])
+  useEffect(() => { setPending([]) }, [q.id])
   const draftRef = useRef(draft)
   draftRef.current = draft
   const areaRef = useRef<HTMLTextAreaElement>(null)
   const type = (t: string) => { draftRef.current = t; setDraft(t) }
   const mainAction = status.act?.what
+
+  const additions = useMemo(
+    () => (full ? questAdditions(q, live.message, live.quest, pending) : []),
+    [full, q, live.message, live.quest, pending],
+  )
 
   const hasModelPicker = can(q, "model") && !!q.wants && !over(q)
   const act = status.act
@@ -1024,7 +1055,7 @@ function CardActionRow({
   const canOrders = q.state !== "delivered" && (full || canOrderSmall(q))
   const showAnyway = canOrders && can(q, "anyway") && isBehind(q) && mainAction !== "anyway"
   const showResume = canOrders && can(q, "resume") && q.state === "paused" && mainAction !== "resume" && full
-  const showAgain = canOrders && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped"))
+  const showAgain = canOrders && can(q, "again") && ((q.state === "stuck" && mainAction !== "again") || (full && q.state === "stopped" && !q.undo))
   const changes = canOrders && (q.state === "asking" || q.state === "push?" || q.state === "stuck")
   const adds = canOrders && full && (busy(q) || q.state === "posted" || q.state === "paused")
   const showPause = canOrders && can(q, "pause") && full && ["posted", "planning", "working", "judging"].includes(q.state)
@@ -1034,11 +1065,13 @@ function CardActionRow({
 
   const showMainHere = !!act && !hidePrimary
   const hasAny = showMainHere || hasModelPicker || showAnyway || showResume || showAgain || changes || adds || showPause || showStop
-  if (!hasAny && !write) return voice.offers
+  if (!hasAny && !write && !additions.length) return voice.offers
 
   const send = () => {
     const text = draftRef.current.trim()
-    if (write && text && tell(write === "change" && q.state === "asking" ? "change" : "say", text)) {
+    const what = write === "change" && q.state === "asking" ? "change" : "say"
+    if (write && text && tell(what, text)) {
+      if (what === "say" && sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setPending(p => [...p, hide(text).trim()])
       notifySent(voice.field, text)
       type("")
       setWrite(undefined)
@@ -1048,7 +1081,7 @@ function CardActionRow({
 
   return (
     <>
-      <div className="gb-actions" data-needs={status.needs || undefined}>
+      {hasAny && <div className="gb-actions" data-needs={status.needs || undefined}>
         {showMainHere && (
           <Button
             kind={status.needs ? "you" : "main"}
@@ -1110,7 +1143,7 @@ function CardActionRow({
             Stop
           </Button>
         )}
-      </div>
+      </div>}
 
       <LimitModels q={q} hasMain={!!act} />
 
@@ -1149,6 +1182,8 @@ function CardActionRow({
         </form>
       )}
       {voice.offers}
+
+      <AdditionLines additions={additions} />
     </>
   )
 }
@@ -1260,6 +1295,9 @@ export const QuestCardView = memo(function QuestCardView({
     [openQuestions, visibleQuestions],
   )
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen || openQuestions.length > 0))
+  const [goLiveChange, setGoLiveChange] = useState(false)
+  const [goLiveDraft, setGoLiveDraft] = useState("")
+  const [goLiveSent, setGoLiveSent] = useState<string[]>([])
 
   useEffect(() => {
     if (chosen) {
@@ -1285,12 +1323,27 @@ export const QuestCardView = memo(function QuestCardView({
     [q, tasks, hero, project, allQuests, servers, modelProp, usualMap, titleOf, owner, locked, refNow],
   )
 
+  const questEta = useMemo(
+    () => eta(q, tasks, usualMap, { now: refNow, guest: !owner, live: !!project?.live, archived: !!locked }),
+    [q, tasks, usualMap, refNow, owner, project?.live, locked],
+  )
+
   const href = `#${questPath(q)}`
   const rowKind: StatusGroup = groupOverride ?? status.group
   const showNeeds = canAct && status.needs && rowKind === "you"
+  const isPushAsk = canAct && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
   const isOpen = !expandable || expanded
   const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
-  const showPrimaryOnRow = expandable && !!primaryAct
+  const showPrimaryOnRow = expandable && !!primaryAct && !(isOpen && isPushAsk)
+  const pushMainLabel = project?.live ? "Go live" : (primaryAct?.label ?? "Add it to the project")
+  const pushMainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+  const goLiveMoves: Move[] = isPushAsk
+    ? [
+        { id: "push", say: pushMainLabel, tip: pushMainTip, main: true },
+        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+        { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+      ]
+    : []
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
 
   const toggleOpen = () => {
@@ -1318,12 +1371,12 @@ export const QuestCardView = memo(function QuestCardView({
           hero={owner ? hero : undefined}
           workers={owner ? glance.now : []}
           statusNow={status.now}
-          eta={owner ? glance.eta : undefined}
+          etaShort={questEta?.short}
           owner={owner}
           now={overrideNow}
         />
       ) : (
-        <span className="gb-row-why">{status.now}</span>
+        <span className="gb-row-why">{isPushAsk ? noticeOf(q).line : status.now}</span>
       )}
     </>
   )
@@ -1383,10 +1436,10 @@ export const QuestCardView = memo(function QuestCardView({
               kind={showNeeds ? "you" : "main"}
               size="sm"
               data-main-button=""
-              tip={status.next}
+              tip={isPushAsk ? pushMainTip : status.next}
               onClick={() => tell(primaryAct.what, primaryAct.text)}
             >
-              {primaryAct.label}
+              {isPushAsk ? pushMainLabel : primaryAct.label}
             </Button>
           ) : rowKind === "run" ? (
             <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
@@ -1419,11 +1472,13 @@ export const QuestCardView = memo(function QuestCardView({
             {owner && <CardAge q={q} now={overrideNow} />}
           </div>
 
-          <div className="gb-status" aria-live="polite" aria-atomic="true">
-            <p className="gb-status-now">{status.now}</p>
-            <p className="gb-status-next">{status.next}</p>
-            <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
-          </div>
+          {!isPushAsk && (
+            <div className="gb-status" aria-live="polite" aria-atomic="true">
+              <p className="gb-status-now">{status.now}</p>
+              <p className="gb-status-next">{status.next}</p>
+              <p className="gb-status-you" data-calm={!status.needs || undefined}>{status.you}</p>
+            </div>
+          )}
 
           {orderedQuestions.length > 0 && (
             <div className="gb-questions" style={{ display: "grid", gap: 8 }}>
@@ -1450,7 +1505,7 @@ export const QuestCardView = memo(function QuestCardView({
 
           {owner && glance.now.length > 0 && <LiveWorkers items={glance.now} now={overrideNow} />}
 
-          <CardStepLine q={q} qSteps={qSteps} usualMap={usualMap} guest={!owner} />
+          <CardStepLine qSteps={qSteps} questEta={questEta} guest={!owner} />
 
           {q.state === "asking" && q.plan?.summary && (
             <Clamp text={q.plan.summary} className="gb-summary" limit={full ? 360 : 180} />
@@ -1463,18 +1518,71 @@ export const QuestCardView = memo(function QuestCardView({
             </div>
           )}
 
-          {/* Green is strictly for proof! */}
-          {owner && q.state === "push?" && !!q.evidence?.length && (
-            <div className="gb-decide" data-proof="true">
-              <ClampList title="What the Angel saw" items={q.evidence} max={full ? 3 : 1} limitChars={full ? 200 : 140} />
-            </div>
+          {isPushAsk && (
+            <GoLiveCard
+              quest={q}
+              moves={goLiveMoves}
+              expandedMoveId={goLiveChange ? "change" : undefined}
+              onMove={m => {
+                if (m.id === "change") {
+                  setGoLiveChange(v => !v)
+                  return
+                }
+                if (m.id === "push") tell("push")
+                else if (m.id === "stop") tell("stop")
+              }}
+              composer={goLiveChange ? (
+                <form
+                  className="gb-inline-form"
+                  onSubmit={e => {
+                    e.preventDefault()
+                    const text = goLiveDraft.trim()
+                    if (text && tell("say", text)) {
+                      if (sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setGoLiveSent(p => [...p, hide(text).trim()])
+                      setGoLiveDraft("")
+                      setGoLiveChange(false)
+                    }
+                  }}
+                >
+                  <textarea
+                    name="text"
+                    rows={3}
+                    autoFocus
+                    maxLength={8000}
+                    value={goLiveDraft}
+                    onChange={e => setGoLiveDraft(e.target.value)}
+                    aria-label="What to change"
+                    placeholder="What should be different?"
+                    onKeyDown={e => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        e.currentTarget.form?.requestSubmit()
+                      }
+                      if (e.key === "Escape") {
+                        e.stopPropagation()
+                        setGoLiveChange(false)
+                      }
+                    }}
+                  />
+                  <div className="gb-actions">
+                    <Button type="submit" kind="main" size="sm" disabled={!goLiveDraft.trim()}>
+                      Send
+                    </Button>
+                    <Button kind="quiet" size="sm" onClick={() => setGoLiveChange(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              ) : undefined}
+            />
           )}
+          {isPushAsk && full && <GoLiveAdditions q={q} pending={goLiveSent} />}
 
           {q.state === "delivered" && !hideBuilt && q.built && (
             <Clamp text={q.built} className="gb-summary" limit={full ? 360 : 180} />
           )}
 
-          {canAct && (
+          {canAct && !isPushAsk && (
             <CardActionRow
               q={q}
               status={status}
@@ -1536,8 +1644,8 @@ export const QuestCard = memo(function QuestCard({
   const allTasks = useAllTasks()
   const project = projectProp ?? live.project.find(p => p.id === q.project)
   const usualMap = useMemo(
-    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project) : undefined),
-    [usualProp, owner, live.quest, allTasks, q.project],
+    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, live.quest, allTasks, q.project, project?.live],
   )
   const titleOf = useMemo(() => {
     if (titleProp) return titleProp
@@ -1939,9 +2047,12 @@ export const QuestsView = memo(function QuestsView({
     const pids = new Set(quests.map(q => q.project))
     if (project) pids.add(project.id)
     const m = new Map<string, Usual>()
-    for (const pid of pids) m.set(pid, usual(source, tasks, pid))
+    for (const pid of pids) {
+      const p = projectById.get(pid) ?? (project?.id === pid ? project : undefined)
+      m.set(pid, usual(source, tasks, pid, { live: !!p?.live }))
+    }
     return m
-  }, [guest, allQuests, quests, tasks, project])
+  }, [guest, allQuests, quests, tasks, project, projectById])
 
   const etaModelByProject = useMemo(() => {
     if (guest) return new Map<string, EtaModel>()
@@ -2885,7 +2996,6 @@ export function Board({
         )}
 
         {tab === "leaders" ? <Leaders project={project!} chosen={quest} />
-          : tab === "tavern" ? <TavernView project={project!} chosen={quest} />
           : tab === "trophies" ? <TrophyHall project={project!} />
           : <QuestsView
           quests={boardQuests}

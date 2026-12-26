@@ -117,4 +117,10 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .ms-tier + .ms-tier > .st-row, .st-row + .ms-routing > .st-row { border-top: 1px solid var(--seam) }
 .st-section > :is(.ms-tier, .ms-routing) { margin: 0 } .st-main .ms-section > .st-note { break-inside: avoid; margin-bottom: 16px }
 
+/* Rented machines */
+.st-machines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px }
+.st-machines > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px; border: 1px solid var(--seam); border-left: 2px solid var(--seam-2); border-radius: 3px; background: var(--ground); font-size: 13.5px }
+.st-machines > li[data-awake] { border-left-color: var(--blood) }
+.st-machines b { overflow-wrap: anywhere } .st-machines li > :is(p, small) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere }
+.st-key { margin: 0 } .st-keyform { display: grid; gap: 10px } .st-keyform input { width: 100%; min-height: 44px; font-size: 16px }
 .st-sample { padding: 10px 12px; border-left: 2px solid var(--seam-2) }

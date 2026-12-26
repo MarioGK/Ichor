@@ -20,7 +20,7 @@ import {
   type RefObject,
 } from "react"
 import { sends } from "../device.ts"
-import { badge, line, say, shownQuestions, steps, usual, whoLabel, type ActionWhat, type Status, type Usual } from "../../status.ts"
+import { badge, eta, line, say, shownQuestions, steps, usual, whoLabel, type ActionWhat, type QuestEta, type Status, type Usual } from "../../status.ts"
 import { parseBlocks } from "../../blocks.ts"
 import { provenCount, provenRows } from "../../proven.ts"
 import { snippet as replySnippet } from "../../reply.ts"
@@ -84,8 +84,9 @@ import {
   useRoute,
   WorkspaceLogo,
 } from "../ui.tsx"
-import { etaModel, godGlance, questGlance, type EtaModel } from "./glance.ts"
+import { questGlance, type EtaModel } from "./glance.ts"
 import { QuestionCard } from "./question.tsx"
+import { GoLiveCard } from "./golive.tsx"
 import {
   Button,
   formatEtaParts,
@@ -100,8 +101,10 @@ import {
   TipAnnouncer,
   useClock,
   useKeys,
+  useSlowClock,
   type Eta,
   type GodGlance,
+  type Move,
   type QuestGlance,
   type Stat,
   type Tone,
@@ -358,6 +361,9 @@ const asksMe = (m: MessageDoc, meId: string | undefined, mine?: ReadonlySet<stri
 export const ownerIds = (me: Pick<User, "role"> | undefined, users: readonly User[]): ReadonlySet<string> | undefined =>
   isOwner(me) ? new Set(users.filter(u => u.role === "owner").map(u => u.id)) : undefined
 const OWNER: ReadonlySet<string> = new Set(["owner"])
+/** Whether the God asks the one who looks. `mine` are the ids of the owner, when that is who looks: what the God asks nobody by name is for the owner. */
+const asksMe = (m: MessageDoc, meId: string | undefined, mine?: ReadonlySet<string>) =>
+  m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!mine?.has(m.to) : !!mine)
 
 function fallbackCountUsers(
   users: readonly User[] | undefined,
@@ -518,6 +524,7 @@ export function buildChatStream(opts: {
     scope,
   } = opts
   const mineOpt = !guest && "mine" in opts ? { mine: opts.mine } : {}
+  const mine = guest ? undefined : "mine" in opts ? opts.mine : OWNER
   const questById = new Map(quests.map(q => [q.id, q]))
   const gold = collectGoldItems({ messages, quests, projects, tasks, users, settings, guest, meId, ...mineOpt, now, scope })
   const unansweredAskIds = new Set(gold.filter(g => g.kind === "ask").map(g => g.targetId))
@@ -638,7 +645,7 @@ export function buildChatStream(opts: {
             const qn = qForMsg.questions?.find(x => x.id === m.question)
             return !!qn && qn.state === "open" && (!qn.hold || qn.hold <= Date.now())
           })()
-        : unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
+        : unansweredAskIds.has(m.id) || (focus === m.id && m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!opts.mine?.has(m.to) : !guest))
       const follows =
         !needsAnswer &&
         !m.asks &&
@@ -845,10 +852,10 @@ export const GodHead = memo(function GodHead({
   routines,
   settings,
   countsScope,
+  usualMap,
   thinking,
   guest = false,
   archived = false,
-  glance,
   onBack,
   onBoard,
   onMap,
@@ -858,6 +865,7 @@ export const GodHead = memo(function GodHead({
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
+  const etaNow = useSlowClock(overrideNow)
   const title = project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
   const shared = members.length > 1
@@ -880,22 +888,28 @@ export const GodHead = memo(function GodHead({
     return project ? c.forProject(project.id) : c.all
   }, [countsScope, allProjectsProp, gods, project, quests, tasks, messages, users, leaders, routines, settings, guest, overrideNow])
 
-  const resolvedGlance = useMemo<GodGlance | undefined>(() => {
-    if (glance) return glance
-    if (!project) return undefined
-    return godGlance(project, {
-      projects: gods.length ? gods : [project],
-      quests,
-      tasks,
-      messages,
-      users,
-      leaders,
-      routines,
-      settings,
-      now: overrideNow,
-      guest,
-    })
-  }, [glance, project, gods, quests, tasks, messages, users, leaders, routines, settings, overrideNow, guest])
+  const resolvedUsual = useMemo<Usual | undefined>(() => {
+    if (usualMap) return usualMap
+    if (guest || archived || !project) return undefined
+    return usual(quests, tasks, project.id, { live: !!project.live })
+  }, [usualMap, guest, archived, project, quests, tasks])
+
+  const nextEta = useMemo<QuestEta | undefined>(() => {
+    if (guest || archived || !scope.runningQuests.length) return undefined
+    let best: QuestEta | undefined
+    const byProj = new Map<string, Usual>()
+    for (const q of scope.runningQuests) {
+      const p = q.project === project?.id ? project : gods.find(g => g.id === q.project)
+      let u = q.project === project?.id ? resolvedUsual : byProj.get(q.project)
+      if (!u) {
+        u = usual(quests, tasks, q.project, { live: !!p?.live })
+        byProj.set(q.project, u)
+      }
+      const est = eta(q, tasks, u, { now: etaNow, live: !!p?.live, guest, archived })
+      if (est?.known && est.short && (!best || est.middle < best.middle)) best = est
+    }
+    return best
+  }, [guest, archived, scope.runningQuests, project, gods, resolvedUsual, quests, tasks, etaNow])
 
   const runningCount = scope.running
   const waitingCount = scope.waiting
@@ -907,6 +921,10 @@ export const GodHead = memo(function GodHead({
       : thinking.length > 0 || runningCount > 0
         ? "run"
         : "calm"
+
+  // Who else has this chat open. It stands beside the name, since the line below speaks of the work as soon as there is some.
+  const others = members.filter(m => m.here && !m.isMe)
+  const hereText = others.length ? `${others.map(m => m.name).join(", ")} ${others.length === 1 ? "is" : "are"} here too` : ""
 
   // Single short human status line — never repeated by a second badge right next to it.
   const summaryLine = useMemo(() => {
@@ -921,16 +939,16 @@ export const GodHead = memo(function GodHead({
     )
     if (countLine) {
       if (!guest && needsCount === 0 && waitingCount === 0 && runningCount > 0) {
-        let next: Eta | undefined
-        for (const x of resolvedGlance?.running ?? []) if (x.eta && (!next || x.eta.at < next.at)) next = x.eta
-        if (next) return `${runningCount} running, next live in ${formatEtaBrief(next)}`
+        if (nextEta?.short) return `${runningCount} running, next live in ${nextEta.short}`
       }
       return countLine
     }
-    const others = members.filter(m => m.here && !m.isMe)
     if (others.length) return others.length === 1 ? `${others[0]!.name} is here too` : `${others.length} others are here`
     return "Ready"
-  }, [archived, thinking, shared, guest, needsCount, scope.forOwner, runningCount, waitingCount, resolvedGlance, members])
+  }, [archived, thinking, shared, guest, needsCount, scope.forOwner, runningCount, waitingCount, nextEta, members])
+
+  // A long line gets a row of its own on the phone. The counts decide, not what the God does, so that the head does not jump.
+  const wideLine = !archived && ([needsCount, runningCount, waitingCount].filter(n => n > 0).length > 1 || summaryLine.includes(", next live in "))
 
   const lineTone: Tone | undefined = thinking.length > 0
     ? "run"
@@ -945,13 +963,6 @@ export const GodHead = memo(function GodHead({
     if (guest) return []
     const primary = project ?? gods[0]
     const srv = serverSummary(primary, activeRun)
-
-    let eta: Eta | undefined
-    if (resolvedGlance) {
-      for (const rq of resolvedGlance.running) {
-        if (rq.eta && (!eta || rq.eta.high < eta.high)) eta = rq.eta
-      }
-    }
 
     const modelRaw = activeRun?.model || primary?.models?.god || ""
     const modelShort = modelRaw ? shortModel(modelRaw) : "Default"
@@ -999,18 +1010,18 @@ export const GodHead = memo(function GodHead({
         action: onBoard,
       },
     ]
-    if (eta) {
+    if (nextEta?.short) {
       chips.push({
         key: "eta",
         name: "ETA",
-        value: formatEtaBrief(eta),
-        tip: eta.why ?? "Estimated time until next running quest is live.",
+        value: nextEta.short,
+        tip: nextEta.text,
         tone: "run",
         action: onBoard,
       })
     }
     return chips
-  }, [guest, project, gods, activeRun, resolvedGlance, runningCount, waitingCount, needsCount, onSettings, onBoard])
+  }, [guest, project, gods, activeRun, nextEta, runningCount, waitingCount, needsCount, onSettings, onBoard])
 
   const logoId = project?.logo?.show?.id
   const canOpenSheet = !guest
@@ -1022,7 +1033,7 @@ export const GodHead = memo(function GodHead({
 
   return (
     <>
-      <header className="gchat-head" data-tone={headTone}>
+      <header className="gchat-head" data-tone={headTone} data-wide={wideLine || undefined}>
         <button
           type="button"
           className="gchat-icon-btn gchat-back"
@@ -1041,7 +1052,7 @@ export const GodHead = memo(function GodHead({
           disabled={!canOpenSheet}
           aria-haspopup={canOpenSheet ? "dialog" : undefined}
           aria-expanded={canOpenSheet ? infoOpen : undefined}
-          aria-label={canOpenSheet ? `${title}, ${summaryLine}. Tap for details` : `${title}, ${summaryLine}`}
+          aria-label={`${title}, ${summaryLine}${hereText && !summaryLine.includes(" here") ? `, ${hereText}` : ""}${canOpenSheet ? ". Tap for details" : ""}`}
           onClick={e => {
             if (!canOpenSheet) return
             feel("open", { el: e.currentTarget })
@@ -1068,6 +1079,10 @@ export const GodHead = memo(function GodHead({
             <span className="gchat-head-title-row">
               <h1 className="gchat-head-title">{title}</h1>
               {canOpenSheet && <Glyph name="down" size={12} className="gchat-head-chev" />}
+              {hereText && <span className="gchat-here" title={hereText}>
+                {others.slice(0, 2).map(m => <span key={m.id} className="gchat-here-one"><b aria-hidden="true">{[...m.name][0]?.toUpperCase()}</b><span>{m.name.split(/\s+/)[0]}</span></span>)}
+                {others.length > 2 && <span className="gchat-here-more">+{others.length - 2}</span>}
+              </span>}
             </span>
             <span className="gchat-head-line" data-tone={lineTone}>
               {summaryLine}
@@ -1313,7 +1328,7 @@ function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone
     case "going": return { text: "Going live", tone: "run", pulse: true }
     case "delivered": return { text: "Live", tone: "run", live: true }
     case "paused": return { text: "Paused", tone: "wait" }
-    case "stopped": return { text: q.joined !== undefined ? "Joined" : "Stopped", tone: "calm" }
+    case "stopped": return { text: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck": return { text: "Stuck", tone: "bad" }
     default: return { text: badge(q, { guest }), tone: "calm" }
   }
@@ -1833,7 +1848,7 @@ export const QuestLineView = memo(function QuestLineView({
   now: overrideNow,
   linkOf,
 }: QuestLineProps) {
-  const now = overrideNow ?? (over(q) ? (q.ended ?? q.at) : Date.now())
+  const now = useSlowClock(overrideNow ?? (over(q) ? (q.ended ?? q.at) : undefined))
   const foldId = useId()
   const canAct = owner && !locked
 
@@ -1897,9 +1912,13 @@ export const QuestLineView = memo(function QuestLineView({
   }, [glance, isLiveRow, isUnfolded, q, tasks, project, hero, etaModelProp, now, owner])
 
   const progress = resolvedGlance?.progress ?? computeQuestProgress(q, tasks, now)
-  const eta = useMemo(
-    () => (owner && !isLiveRow && !isGoldCard ? resolvedGlance?.eta : undefined),
-    [owner, isLiveRow, isGoldCard, resolvedGlance?.eta],
+  const questEta = useMemo<QuestEta | undefined>(() => {
+    if (!owner || locked || isLiveRow || isGoldCard || !usualMap) return undefined
+    return eta(q, tasks, usualMap, { now, live: !!project?.live, guest: !owner, archived: locked })
+  }, [owner, locked, isLiveRow, isGoldCard, usualMap, q, tasks, now, project?.live])
+  const fallbackGlanceEta = useMemo(
+    () => (owner && !locked && !isLiveRow && !isGoldCard && !usualMap ? resolvedGlance?.eta : undefined),
+    [owner, locked, isLiveRow, isGoldCard, usualMap, resolvedGlance?.eta],
   )
 
   const href = `#${questPath(q)}`
@@ -1940,7 +1959,7 @@ export const QuestLineView = memo(function QuestLineView({
       {q.built && !q.report && <p className="gchat-qfold-built">{q.built}</p>}
       {!q.report && (twoLineDone?.[1] || q.look) && <p className="gchat-qfold-look">{twoLineDone?.[1] || q.look}</p>}
 
-      {owner && !!q.evidence?.length && (
+      {owner && q.state !== "push?" && !!q.evidence?.length && (
         <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
           {q.evidence.slice(0, 4).map((ev, i) => (
             <div key={i} className="gchat-proof-item">
@@ -2016,7 +2035,7 @@ export const QuestLineView = memo(function QuestLineView({
       title: q.title,
       sigil: q.plan?.sigil,
       tone: (isGoldCard ? "you" : isLiveRow ? (q.state === "stopped" ? "wait" : "done") : isWaitRow ? "wait" : "run") as Tone,
-      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
+      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
     }),
     [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, resolvedGlance?.state, owner],
   )
@@ -2041,7 +2060,7 @@ export const QuestLineView = memo(function QuestLineView({
         </span>
         <span className="gchat-qrow-end">
           {isStopped ? (
-            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : "Stopped"}</span>
+            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : q.undo ? "Taken back" : "Stopped"}</span>
           ) : (
             <span className="gchat-live-mark">
               <span className="gchat-live-dot" aria-hidden="true" />
@@ -2083,7 +2102,10 @@ export const QuestLineView = memo(function QuestLineView({
   // --- TIER 2: RUNNING / WAITING QUEST -> Compact living row + 1-line status + thin 3px bar + ETA ---
   if (!isGoldCard) {
     const nowText = asAngel(status?.now || resolvedGlance?.gets || badge(q, { guest: !owner }))
-    const rightLabel = eta ? formatEtaBrief(eta) : asAngel(resolvedGlance?.state || badge(q, { guest: !owner }))
+    const etaShort = questEta?.known && questEta.short
+      ? questEta.short
+      : (fallbackGlanceEta ? formatEtaBrief(fallbackGlanceEta) : undefined)
+    const rightLabel = etaShort ?? asAngel(resolvedGlance?.state || badge(q, { guest: !owner }))
     const rowContent = (
       <>
         <SigilFrame
@@ -2101,7 +2123,7 @@ export const QuestLineView = memo(function QuestLineView({
           <span className="gchat-qrow-now">{nowText}</span>
         </span>
         <span className="gchat-qrow-end">
-          <span className="gchat-qrow-eta" data-wait={(!eta && (isWaitRow || /^Wait/.test(rightLabel))) || undefined}>{rightLabel}</span>
+          <span className="gchat-qrow-eta" data-wait={(!etaShort && (isWaitRow || /^Wait/.test(rightLabel))) || undefined}>{rightLabel}</span>
         </span>
       </>
     )
@@ -2148,6 +2170,96 @@ export const QuestLineView = memo(function QuestLineView({
   const showStartAnyway = isBehind(q) && status?.act?.what !== "anyway"
   const handleAction = (what: ActionWhat, text?: string) => tell(what, text)
 
+  if (q.state === "push?" && !q.wants) {
+    const mainSay = project?.live ? "Go live" : (status?.act?.label ?? "Add it to the project")
+    const mainTip = project?.live ? "Put the finished work live." : "Add the finished work to the project."
+    const goLiveMoves: Move[] = [
+      { id: "push", say: mainSay, tip: mainTip, main: true },
+      { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
+      { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+    ]
+    return (
+      <GoLiveCard
+        as="article"
+        className="gchat-qcard"
+        data-tier="you"
+        data-quest={q.id}
+        data-state={q.state}
+        data-needs="true"
+        quest={q}
+        moves={goLiveMoves}
+        expandedMoveId={writeMode === "change" ? "change" : undefined}
+        onMove={m => {
+          if (m.id === "change") {
+            setWriteMode(w => (w === "change" ? undefined : "change"))
+            return
+          }
+          if (m.id === "push") handleAction("push")
+          else if (m.id === "stop") handleAction("stop")
+        }}
+        header={(
+          <header className="gchat-qcard-top">
+            <a className="gchat-qcard-hit" href={href} onClick={handleRowOpen}>
+              <SigilFrame
+                kind="quest"
+                quest={questSigilProp}
+                tone="you"
+                size={34}
+              />
+              <span className="gchat-qrow-main">
+                <span className="gchat-qcard-title">
+                  {q.n !== undefined && <span className="gchat-qrow-num">#{q.n}</span>}
+                  {q.title}
+                </span>
+              </span>
+            </a>
+            {chevronBtn}
+          </header>
+        )}
+        composer={writeMode ? (
+          <form
+            className="gchat-qcard-form"
+            onSubmit={e => {
+              e.preventDefault()
+              const text = draft.trim()
+              if (text && tell("say", text)) {
+                feel("send")
+                setDraft("")
+                setWriteMode(undefined)
+              }
+            }}
+          >
+            <textarea
+              name="text"
+              rows={3}
+              autoFocus
+              maxLength={8000}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              aria-label="What to change"
+              placeholder="What should be different?"
+              onKeyDown={e => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  e.currentTarget.form!.requestSubmit()
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation()
+                  setWriteMode(undefined)
+                }
+              }}
+            />
+            <div className="gchat-qcard-actions">
+              <Button type="submit" kind="main" disabled={!draft.trim()}>Send</Button>
+              <Button kind="quiet" onClick={() => setWriteMode(undefined)}>Cancel</Button>
+            </div>
+          </form>
+        ) : undefined}
+        footer={foldDrawer}
+      />
+    )
+  }
+
   return (
     <Plate
       as="article"
@@ -2183,17 +2295,6 @@ export const QuestLineView = memo(function QuestLineView({
         {q.state === "asking" && q.plan?.summary && (
           <div className="gchat-qcard-context">
             <p>{firstSentenceOf(q.plan.summary, 180)}</p>
-          </div>
-        )}
-
-        {q.state === "push?" && !!q.evidence?.length && (
-          <div className="gchat-proof-list" aria-label="What the Angel saw" data-proven={proven || undefined}>
-            {q.evidence.slice(0, 2).map((ev, i) => (
-              <div key={i} className="gchat-proof-item">
-                <Glyph name={proven ? "check" : "next"} size={13} />
-                <span>{firstSentenceOf(ev, 140)}</span>
-              </div>
-            ))}
           </div>
         )}
 
@@ -2309,13 +2410,10 @@ export const QuestLine = memo(function QuestLine({
   const allTasks = useAllTasks()
   const project = projectProp ?? live.project.find(p => p.id === q.project)
   const usualMap = useMemo(
-    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project) : undefined),
-    [usualProp, owner, live.quest, allTasks, q.project],
+    () => usualProp ?? (owner ? usual(live.quest, allTasks, q.project, { live: !!project?.live }) : undefined),
+    [usualProp, owner, live.quest, allTasks, q.project, project?.live],
   )
-  const sharedEtaModel = useMemo(
-    () => etaModelProp ?? (owner ? etaModel(live.quest.filter(x => x.project === q.project), allTasks) : undefined),
-    [etaModelProp, owner, live.quest, allTasks, q.project],
-  )
+  const sharedEtaModel = etaModelProp ?? usualMap?.forecast?.model
   const titleOf = useMemo(() => {
     if (titleProp) return titleProp
     const byN = new Map(live.quest.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
@@ -3490,16 +3588,9 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
     if (guest) return new Map<string, Usual>()
     const pids = new Set(quests.map(q => q.project))
     const m = new Map<string, Usual>()
-    for (const pid of pids) m.set(pid, usual(live.quest, allTasks, pid))
+    for (const pid of pids) m.set(pid, usual(live.quest, allTasks, pid, { live: !!projectById.get(pid)?.live }))
     return m
-  }, [guest, quests, live.quest, allTasks])
-  const etaModelByProject = useMemo(() => {
-    if (guest) return new Map<string, EtaModel>()
-    const pids = new Set(quests.map(q => q.project))
-    const m = new Map<string, EtaModel>()
-    for (const pid of pids) m.set(pid, etaModel(live.quest.filter(x => x.project === pid), allTasks))
-    return m
-  }, [guest, quests, live.quest, allTasks])
+  }, [guest, quests, live.quest, allTasks, projectById])
 
   const people: GodHeadMember[] = useMemo(
     () =>
@@ -3989,7 +4080,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
                 hideBuilt={it.hideBuilt}
                 project={p}
                 usualMap={usualByProject.get(it.quest.project)}
-                etaModel={etaModelByProject.get(it.quest.project)}
+                etaModel={usualByProject.get(it.quest.project)?.forecast?.model}
                 titleOf={tMap ? n => tMap.get(n) : undefined}
                 history={it.history}
                 latestLine={it.latestLine}
@@ -4082,7 +4173,6 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
       projectById,
       titleByProject,
       usualByProject,
-      etaModelByProject,
       tasksByQuest,
       flashed,
       activeJump?.messageId,

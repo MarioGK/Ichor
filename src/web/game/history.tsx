@@ -5,7 +5,7 @@
  * Drop-in compatible with src/web/history.tsx (HistoryPage, HistoryView, HistoryTable, TimeBar).
  */
 import { passedFirstTry } from "./glance.ts"
-import { Fragment, memo, useId, useMemo, useRef, useState, type ReactNode } from "react"
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   causeWords,
   history,
@@ -19,7 +19,7 @@ import {
   type Reason,
   type Who,
 } from "../../history.ts"
-import type { Project, Quest, QuestState, Task } from "../../types.ts"
+import type { Leader, Project, Quest, QuestState, Task, Tavern, User } from "../../types.ts"
 import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import {
@@ -32,6 +32,7 @@ import {
   Tip,
   type Tone,
 } from "./kit.tsx"
+import { historyNotes, NoteComposer, NotesList } from "./notes.tsx"
 
 const PAGE_SIZE = 10
 
@@ -943,7 +944,7 @@ export function HistoryTable({
                             {unfinished && group !== "done" && (
                               <span className="hist-badge" data-kind={group}>{groupLabel[group]}</span>
                             )}
-                            {row.state === "stopped" && <span className="hist-badge" data-kind="stopped">Stopped</span>}
+                            {row.state === "stopped" && <span className="hist-badge" data-kind="stopped">{row.takenBack ? "Taken back" : "Stopped"}</span>}
                             <span>{fmtShortDate(row.ended ?? row.at, now)}</span>
                           </div>
                         </div>
@@ -1140,9 +1141,17 @@ export type HistoryViewProps = {
   guest?: boolean
   /** Quests that the Angel passed at the first try. */
   firstTry?: ReadonlySet<string>
+  notes?: readonly Tavern[]
+  leaders?: readonly Leader[]
+  quests?: readonly Quest[]
+  me?: User
+  archived?: boolean
+  noteTarget?: string
+  jumpSeq?: number
+  onSendNote?: (text: string) => boolean
 }
 
-/** Pure body of the History page: 4-question SVG cockpit + single quests table. */
+/** Pure body of the History page: 4-question SVG cockpit + notes without a quest + single quests table. */
 export const HistoryView = memo(function HistoryView({
   projectId,
   data,
@@ -1153,6 +1162,14 @@ export const HistoryView = memo(function HistoryView({
   initialExpanded,
   guest,
   firstTry,
+  notes,
+  leaders = [],
+  quests,
+  me,
+  archived,
+  noteTarget,
+  jumpSeq = 0,
+  onSendNote,
 }: HistoryViewProps) {
   const autoId = useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const patPrefix = `hv-${autoId}`
@@ -1163,13 +1180,61 @@ export const HistoryView = memo(function HistoryView({
     for (const id of initialExpanded ?? []) init[id] = true
     return init
   })
+  const [notesOpen, setNotesOpen] = useState<boolean>(() => !guest && !!noteTarget)
+  const [flashedNote, setFlashedNote] = useState<string | undefined>()
+  const notesFoldRef = useRef<HTMLDetailsElement>(null)
 
   const rows = useMemo(() => [...running, ...data.quests], [running, data.quests])
+
+  const looseNotes = useMemo(() => {
+    if (guest || !notes?.length) return []
+    const knownQuests = quests ?? rows.map(r => ({ id: r.id, project: projectId }))
+    return historyNotes(notes, projectId, knownQuests)
+  }, [guest, notes, quests, rows, projectId])
+
+  useEffect(() => {
+    if (guest || !noteTarget) return
+    setNotesOpen(true)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let raf2 = 0
+    let rafFlash = 0
+    const focusNote = (attempt: number) => {
+      const fold = notesFoldRef.current
+      if (!fold) return
+      if (!fold.open) fold.open = true
+      if (noteTarget === "notes") {
+        fold.scrollIntoView({ block: "start" })
+        return
+      }
+      const el = fold.querySelector<HTMLElement>(`[data-note="${CSS.escape(noteTarget)}"]`)
+      if (!el) {
+        if (attempt < 3) {
+          raf2 = requestAnimationFrame(() => focusNote(attempt + 1))
+        } else {
+          fold.scrollIntoView({ block: "start" })
+        }
+        return
+      }
+      el.scrollIntoView({ block: "center" })
+      setFlashedNote(undefined)
+      rafFlash = requestAnimationFrame(() => {
+        setFlashedNote(noteTarget)
+        timer = setTimeout(() => setFlashedNote(prev => (prev === noteTarget ? undefined : prev)), 2500)
+      })
+    }
+    const raf = requestAnimationFrame(() => focusNote(0))
+    return () => {
+      cancelAnimationFrame(raf)
+      cancelAnimationFrame(raf2)
+      cancelAnimationFrame(rafFlash)
+      clearTimeout(timer)
+    }
+  }, [guest, noteTarget, jumpSeq, looseNotes.length])
 
   const filteredRows = useMemo(() => {
     if (filter === "open") return running
     if (filter === "retried") return rows.filter(r => r.again.length > 0)
-    if (filter === "stopped") return rows.filter(r => r.state === "stopped")
+    if (filter === "stopped") return rows.filter(r => r.state === "stopped" && !r.takenBack)
     return rows
   }, [rows, running, filter])
 
@@ -1331,6 +1396,44 @@ export const HistoryView = memo(function HistoryView({
         </section>
       )}
 
+      {/* Notes without a quest (closed fold directly above Single quests, owner only) */}
+      <details
+        ref={notesFoldRef}
+        className="gn-fold ghist-notes-fold"
+        data-target="history-notes"
+        open={notesOpen || undefined}
+        onToggle={e => {
+          const next = e.currentTarget.open
+          if (next !== notesOpen) {
+            setNotesOpen(next)
+            feel(next ? "open" : "close")
+          }
+        }}
+      >
+        <summary className="gn-fold-head">
+          <span className="gn-fold-left">
+            <Glyph name="down" size={14} className="gn-fold-chev" />
+            <span className="gn-fold-title">Notes without a quest</span>
+          </span>
+          <span className="gn-fold-count gk-num">{looseNotes.length}</span>
+        </summary>
+        {notesOpen && (
+          <div className="gn-fold-body">
+            <NoteComposer projectId={projectId} archived={archived} onSend={onSendNote} />
+            <NotesList
+              entries={looseNotes}
+              leaders={leaders}
+              quests={quests}
+              me={me}
+              chosen={noteTarget && noteTarget !== "notes" ? noteTarget : undefined}
+              flashed={flashedNote}
+              emptyText="No notes without a quest yet."
+              ariaLabel="Notes without a quest"
+            />
+          </div>
+        )}
+      </details>
+
       {/* Single quests below */}
       <section className="hist-section" aria-labelledby="hist-quests-head">
         <div className="ghist-quests-head">
@@ -1346,8 +1449,8 @@ export const HistoryView = memo(function HistoryView({
                 ...(rows.some(r => r.again.length > 0)
                   ? [{ id: "retried", label: "Second try", count: rows.filter(r => r.again.length > 0).length, tone: "calm" as Tone }]
                   : []),
-                ...(rows.some(r => r.state === "stopped")
-                  ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped").length }]
+                ...(rows.some(r => r.state === "stopped" && !r.takenBack)
+                  ? [{ id: "stopped", label: "Stopped", count: rows.filter(r => r.state === "stopped" && !r.takenBack).length }]
                   : []),
               ]}
             />
@@ -1403,6 +1506,12 @@ export type HistoryPageProps = {
   project: Project
   quests: Quest[]
   tasks: Task[]
+  notes?: readonly Tavern[]
+  leaders?: readonly Leader[]
+  me?: User
+  noteTarget?: string
+  jumpSeq?: number
+  onSendNote?: (text: string) => boolean
   now?: number
   onBack?: () => void
   questHref?: (q: { id: string; project: string; n: number }) => string
@@ -1411,7 +1520,22 @@ export type HistoryPageProps = {
 }
 
 /** Full routed page `w/<project>/history` for the owner. Computes history() live with useMemo. */
-export function HistoryPage({ project, quests, tasks, now, onBack, questHref, picture, guest }: HistoryPageProps) {
+export function HistoryPage({
+  project,
+  quests,
+  tasks,
+  notes,
+  leaders,
+  me,
+  noteTarget,
+  jumpSeq,
+  onSendNote,
+  now,
+  onBack,
+  questHref,
+  picture,
+  guest,
+}: HistoryPageProps) {
   const stableNow = useRef(Date.now()).current
   const clockNow = now ?? stableNow
 
@@ -1462,6 +1586,14 @@ export function HistoryPage({ project, quests, tasks, now, onBack, questHref, pi
           questHref={questHref}
           now={clockNow}
           guest={guest}
+          notes={guest ? undefined : notes}
+          leaders={guest ? [] : leaders}
+          quests={quests}
+          me={guest ? undefined : me}
+          archived={!!project.archived}
+          noteTarget={guest ? undefined : noteTarget}
+          jumpSeq={jumpSeq}
+          onSendNote={onSendNote}
         />
       </div>
     </>

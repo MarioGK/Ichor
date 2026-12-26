@@ -2,7 +2,7 @@
 import { judge, ONLY_WRITE, party, repair } from "../../src/prompts.ts"
 import { afterLanding } from "../../src/after.ts"
 import { checksAll, collectQuestProofs, mergeQuestProofs, startFirst } from "../../src/proving.ts"
-import { shopJobs, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
+import { questsWait, shopJobs, shopList, shopWait, shopWaiting, takeShop } from "../../src/shop.ts"
 import { WAIT_SHOP } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import { bestOwner, blame, halves, readJoin } from "../../src/together.ts"
@@ -57,11 +57,41 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(shopJobs().length, 3, "three servers, three jobs")
   first.leave(); first.leave()
   eq(takeShop(b, "Quest 4")?.server.id, "one", "a place that is free is taken again")
+  const beside = takeShop(a, "Whole check", "rented")!
+  eq(beside.server.id, "rent", "a rented one with idle cores takes one more job beside the first")
+  beside.leave()
+  third.leave()
+  eq(takeShop(a, "Whole check", "rented")?.server.id, "rent", "the long check asks for the rented one alone")
+  eq(takeShop(b, "Whole check", "rented"), undefined, "which is not there for another workspace")
   first.leave()
   eq(shopJobs().filter(j => j.server === "one").length, 1, "leaving twice frees nobody else's place")
-  second.leave()
+  {
+    // Both own servers are free again. The one where the commands still run is taken, though the other has more idle cores.
+    for (const j of shopJobs()) if (j.server === "one") store.show("server", store.get("server", "one")!)
+    second.leave()
+    const back = takeShop(b, "Quest 2, after a restart", "own", "two")!
+    eq(back.server.id, "two", "back to where it ran")
+    back.leave()
+  }
+  {
+    // A long check that nobody waits for makes room for a quest, once, and only for a quest.
+    const c = project("c", { rule: "only", servers: ["soft"] }); put("soft")
+    let ended = 0
+    const long = takeShop(c, "Whole check", undefined, undefined, () => { ended++ })!
+    eq(takeShop(c, "Another whole check", undefined, undefined, () => {}), undefined, "one long check does not end the other")
+    eq(ended, 0, "nobody waits yet")
+    eq(takeShop(c, "Quest 9"), undefined, "its place is not free at once")
+    takeShop(c, "Quest 9")
+    eq([ended, questsWait()], [1, true], "it is ended once, and the quest is known to wait")
+    long.leave()
+    const nine = takeShop(c, "Quest 9")!
+    eq([nine.server.id, shopList().find(j => j.server === "soft")?.what], ["soft", "Quest 9"], "then the quest has it")
+    nine.leave(); store.remove("server", "soft")
+  }
   put("two", { load: { ...load(), freeGb: 1 } })
-  eq(takeShop(a, "Quest 5"), undefined, "no job where memory is short")
+  eq(takeShop(a, "Quest 5")?.server.id, "rent", "a rented machine takes one more while its cores have room")
+  put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true }, load: { ...load(), load1: 7 } })
+  eq(takeShop(a, "Quest 6"), undefined, "no job where memory is short, and none where the cores are busy")
 }
 
 {
@@ -97,6 +127,8 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(first.runWants.map(w => w.run), ["bun deploy/starts.ts", "bun a.ts"], "the start test and the part's own test")
   const said = mergeQuestProofs(first, [{ id: "P0", what: first.runWants[0]!, state: "ok" }, { id: "P1", what: first.runWants[1]!, state: "ok" }])
   eq(said.map(p => [p.id, p.state]), [["P0", "ok"], ["P1", "ok"], ["P2", "waits"]], "the whole check is said to come later")
+  const older = startFirst(plan, undefined, false, true)
+  eq([older.runWants.map(w => w.run), older.runIds, older.entries.map(e => e.after ?? false)], [["bun a.ts"], ["P1"], [false, true]], "a version from before the start test does not run the whole check either")
   const last = startFirst(collectQuestProofs([t], said), "bun deploy/starts.ts", true)
   eq(last.runWants.map(w => w.run), ["bun deploy/starts.ts"], "just before going live only that it starts")
   eq(mergeQuestProofs(last, [{ id: "P0", what: last.runWants[0]!, state: "ok" }], said).map(p => p.state), ["ok", "ok", "waits"], "what the parts proved stands")

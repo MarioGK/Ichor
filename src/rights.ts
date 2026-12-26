@@ -29,7 +29,7 @@ export const ORDERS = {
   // Servers and money.
   answer: owner,
   "agent.say": owner,
-  "server.gone": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner,
+  "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner, "rent.end": owner,
   // Models: quest overrides and favourite stars stay owner-only.
   words: owner, "word.add": owner, word: owner, "word.gone": owner,
   "quest.model": owner, "model.star": owner,
@@ -37,6 +37,8 @@ export const ORDERS = {
   "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
   // The God's own folder holds things of all Gods.
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
+  // Skills: the library and server sync stay owner-only.
+  "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
   // People and access.
   "people.add": owner, "people.unadd": owner, "people.remove": owner,
 } as const satisfies Record<string, Right>
@@ -50,10 +52,10 @@ export const MOVES = {
 } as const satisfies Record<ActionWhat, "member" | "own" | "owner">
 const NAMES = Object.keys(MOVES) as ActionWhat[]
 
-/** The moves of a member on this quest. What the owner stopped is started again only by the owner. */
-export function moves(q: Pick<Quest, "by" | "state">, me: string): ActionWhat[] {
+/** The moves of a member on this quest. What the owner stopped is started again only by the owner, and what was taken back is never just started again. */
+export function moves(q: Pick<Quest, "by" | "state" | "undo">, me: string): ActionWhat[] {
   const own = q.by === me
-  return NAMES.filter(m => MOVES[m] === "member" ? m !== "again" || q.state !== "stopped" || own : MOVES[m] === "own" && own)
+  return NAMES.filter(m => MOVES[m] === "member" ? m !== "again" || (!q.undo && (q.state !== "stopped" || own)) : MOVES[m] === "own" && own)
 }
 
 /** Whether the one who looks may do this. Only what a member is sent says what they may; the owner may do all. */

@@ -115,7 +115,7 @@ export function provenRows(q: Quest, tasks: Task[]): Row[] {
         else if (matched.some(p => p.state === "waits")) why = "The proof check has not run yet."
         else if (matched.some(p => p.what.picture && !p.shot)) why = "No picture was saved by Ichor."
         else if (matched.some(p => p.what.page && typeof p.status !== "number")) why = "The page was not opened by Ichor."
-        else why = "Ichor has not seen a passing proof for this."
+        else why = matched.find(p => p.state === "none" && p.why)?.why || "Ichor has not seen a passing proof for this."
       }
       return { key, what, state: "not", proofs: matched, ...(said ? { said } : {}), why }
     })

@@ -11,6 +11,7 @@ import type { ActionWhat } from "../../status.ts"
 import { addIsOpen, openAdd, parseRepoInput } from "../add.tsx"
 import { feel } from "../effects/feel.ts"
 import { onFound, order, useLive, type State } from "../live.ts"
+import { resolveNoteRoute } from "../routes.ts"
 import { questPath } from "../ui.tsx"
 import { busy, go, over, short, Tile } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
@@ -69,7 +70,7 @@ const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test
 
 export type SearchGroupKind = "move" | "quest" | "hero" | "setting" | "message" | "task" | "result" | "tavern" | "memory"
 
-const GROUP_LABELS: Record<SearchGroupKind, string> = {
+export const GROUP_LABELS: Record<SearchGroupKind, string> = {
   move: "Moves",
   quest: "Quests",
   hero: "Heroes",
@@ -77,7 +78,7 @@ const GROUP_LABELS: Record<SearchGroupKind, string> = {
   message: "Messages",
   task: "Tasks",
   result: "Results",
-  tavern: "Tavern",
+  tavern: "Notes",
   memory: "Memory",
 }
 
@@ -89,7 +90,7 @@ const KIND_ICONS: Record<SearchGroupKind, AnyUiIconName> = {
   message: "chat",
   task: "list",
   result: "trophy",
-  tavern: "chat",
+  tavern: "note",
   memory: "note",
 }
 
@@ -196,7 +197,7 @@ function plainState(q: Quest): string {
     case "delivered": return "Live"
     case "paused": return "Paused"
     case "stuck": return "Stuck"
-    case "stopped": return "Stopped"
+    case "stopped": return q.undo ? "Taken back" : "Stopped"
     case "pushing":
     case "going": return "Going live"
     default: return "Waiting"
@@ -210,10 +211,9 @@ export function buildLocalEntries(opts: {
   searchAll: boolean
   onNavigate: (dest: string) => void
   onOrder: (name: string, body: object) => boolean
-  onQuota?: () => void
   onAdd?: (prefill?: string) => void
 }): SearchEntry[] {
-  const { query, live, project, searchAll, onNavigate, onOrder, onQuota, onAdd } = opts
+  const { query, live, project, searchAll, onNavigate, onOrder, onAdd } = opts
   const runAdd = (prefill?: string) => (onAdd ? onAdd(prefill) : openAdd(prefill))
   const guest = live.me?.role === "guest", owner = isOwner(live.me)
   const raw = query.trim()
@@ -320,7 +320,7 @@ export function buildLocalEntries(opts: {
     const navMoves: { id: string; title: string; snippet: string; keywords: string; run: () => void }[] = [
       { id: "move:nav:world", title: "Open All Gods (World)", snippet: "See all Gods, what is new since you left, what needs you and agents at work.", keywords: "open world all gods overview home dashboard", run: () => onNavigate("") },
       { id: "move:nav:servers", title: "Open Servers", snippet: "Base machines, load, active agents, rented machines and today's orders.", keywords: "open servers machines pool base load rented cpu", run: () => onNavigate("servers") },
-      { id: "move:nav:quota", title: "Open Quota", snippet: "Check model limits and active fallbacks.", keywords: "open quota limits budget usage models", run: () => { if (onQuota) onQuota(); else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota")) } },
+      { id: "move:nav:quota", title: "Open Quota", snippet: "How much of the models is left, and when there is more.", keywords: "open quota limits budget usage models", run: () => onNavigate("quota") },
       { id: "move:nav:settings", title: "Open Settings", snippet: "Device appearance, effects, sound, notifications and archived spaces.", keywords: "open settings preferences theme sound notifications", run: () => onNavigate("settings") },
       { id: "move:nav:add-ws", title: "Add a workspace", snippet: "Connect a repository and start its God.", keywords: "add workspace new god repo repository clone", run: () => runAdd() },
     ]
@@ -505,10 +505,9 @@ export function buildLocalEntries(opts: {
 export type SearchPanelProps = {
   project?: Project
   live?: State
-  onOpenQuota?: () => void
 }
 
-export function SearchPanel({ project, live: propLive, onOpenQuota }: SearchPanelProps) {
+export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
   const open = useSyncExternalStore(subscribeOpen, () => isOpen, () => isOpen)
   const liveStore = useLive()
   const live = propLive ?? liveStore
@@ -654,7 +653,15 @@ export function SearchPanel({ project, live: propLive, onOpenQuota }: SearchPane
       }
       return base
     }
-    if (hit.kind === "tavern") return `w/${hit.project}/tavern/${hit.id}`
+    if (hit.kind === "tavern") {
+      return resolveNoteRoute({
+        projectId: hit.project,
+        noteId: hit.id,
+        questId: hit.quest,
+        entries: live.tavern,
+        quests: live.quest,
+      })
+    }
     if (hit.kind === "memory") {
       const leaderId =
         hit.leader ??
@@ -674,11 +681,6 @@ export function SearchPanel({ project, live: propLive, onOpenQuota }: SearchPane
       searchAll,
       onNavigate: navigate,
       onOrder: order,
-      onQuota: () => {
-        closeSearch(false)
-        if (onOpenQuota) onOpenQuota()
-        else if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ichor:open-quota"))
-      },
       onAdd: prefill => {
         closeSearch(false)
         openAdd(prefill)

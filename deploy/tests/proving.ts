@@ -73,10 +73,10 @@ function writeRel(base: string, rel: string, content: string) {
 }
 
 // Import Ichor modules only inside the isolated child so store.ts and media.ts use ICHOR_HOME.
-const { checksAll, collectQuestProofs, failedLines, prove, proofText, timing, verdict } = await import("../../src/proving.ts")
+const { checksAll, collectQuestProofs, endProof, failedLines, prove, proofText, timing, verdict } = await import("../../src/proving.ts")
 const { proofLine, provenCount, provenRows } = await import("../../src/proven.ts")
 const { read } = await import("../../src/media.ts")
-const { get, remove, save, show } = await import("../../src/store.ts")
+const { all, get, remove, save, show } = await import("../../src/store.ts")
 
 // --- Set up a bare git repository and a local store server ---
 
@@ -839,6 +839,42 @@ console.log("final tail marker");
   })]
   const longLine = proofLine(qNone, longTask)
   need(longLine.length <= 200 && !longLine.includes("\n") && longLine.endsWith("1 of 1 proven."), `long proofLine clipped cleanly (${longLine.length}): ${longLine}`)
+}
+
+// --- 16b. What takes too long holds up nothing, but is not called proven either ---
+{
+  const res = await prove(project, { commit: c2, most: 1, wants: [{ run: "sleep 20" }, { run: "echo quick" }, { run: "exit 4" }] })
+  need("proofs" in res, "the job came back")
+  eq(res.proofs.map(p => p.state).join(), "none,ok,bad", "too long is no fault, a real failure is")
+  need(/Not proven/.test(res.proofs[0]!.why ?? ""), `it says so: ${res.proofs[0]!.why}`)
+}
+
+// --- 16c. A long check is ended when its place is needed, and one left over from before a restart makes room ---
+{
+  const server = all("server").find(s => s.on)!
+  const long = prove(project, { commit: c1, on: server, stay: true, wants: [{ run: "sleep 61" }] }), t = Date.now()
+  let ended = false
+  void long.then(() => { ended = true })
+  while (!ended && Date.now() - t < 20_000) { await Bun.sleep(500); await endProof(server, project, c1) }
+  const res = await long
+  need("wait" in res && Date.now() - t < 30_000, `ended at once: ${JSON.stringify(res).slice(0, 200)}`)
+  const left = prove(project, { commit: c1, on: server, stay: true, wants: [{ run: "sleep 62" }] }), from = Date.now()
+  await Bun.sleep(1_500)
+  const next = await prove(project, { commit: c2, on: server, wants: [{ run: "echo next" }] })
+  need("proofs" in next && next.proofs[0]!.state === "ok" && Date.now() - from < 40_000, `the next job has the place: ${JSON.stringify(next).slice(0, 200)}`)
+  await left
+}
+
+// --- 16d. What fails in the same way on the main branch is no fault of this quest ---
+{
+  const res = await prove(project, { commit: c2, main: c1, wants: [
+    { run: "echo 'FAIL the page is slow after 1234 ms'; exit 1" },
+    { run: `if [ "$(git rev-parse HEAD)" = "${c2}" ]; then echo 'FAIL the new thing'; else echo 'FAIL the old thing'; fi; exit 1` },
+    { run: `[ "$(git rev-parse HEAD)" != "${c2}" ] || { echo 'FAIL only here'; exit 1; }` },
+  ] })
+  need("proofs" in res, "the job came back")
+  eq(res.proofs.map(p => p.state).join(), "none,bad,bad", "only the same failure counts as the one of main")
+  need(/no fault of this quest/.test(res.proofs[0]!.why ?? ""), `it says so: ${res.proofs[0]!.why}`)
 }
 
 // --- 17. Failing proof runs once more alone on the server before failing ---

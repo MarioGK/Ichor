@@ -34,7 +34,7 @@ export type AskEngineQuest = Quest & {
 export type AskEngineTask = Task & {
   retryRun?: boolean
   retryProof?: boolean
-  retryMerge?: { files: string[]; questBranch: string }
+  retryMerge?: { files: string[]; questBranch: string; need?: string }
   together?: boolean
   tested?: boolean
   parked?: { thread: string; branch?: string }
@@ -72,7 +72,7 @@ export type RunStamp = {
 }
 
 export type AskEngineDeps<Q extends AskEngineQuest, T extends AskEngineTask> = {
-  patient: (r: KeptRun) => Promise<Seen>
+  patient: (r: KeptRun, target: AttendTarget) => Promise<Seen>
   tellRun: (r: Run, text: () => Promise<string> | string, keep: (stamp: KeptRun) => void, opts?: TellOpts) => Promise<boolean>
   bring: (s: Server | undefined, ids: string[] | undefined) => Promise<string>
   halt: (r: Run) => Promise<void>
@@ -102,7 +102,8 @@ export function effectiveHeard(t: AskEngineTask | undefined, run: Run): Run {
 function applyStamp(stored: KeptRun, patch: RunStamp): KeptRun {
   let next: KeptRun = {
     ...stored,
-    ...(patch.started !== undefined && { started: patch.started }),
+    // A message was sent: the next end without an answer may be asked about again.
+    ...(patch.started !== undefined && { started: patch.started, asked: undefined }),
     ...("ended" in patch && { ended: patch.ended }),
     ...("seen" in patch && { seen: patch.seen }),
     ...("seenCount" in patch && { seenCount: patch.seenCount }),
@@ -258,7 +259,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     const cur = d.fresh(q)
     if (!cur || get("project", cur.project)?.archived) return
     if (question.who === "leader") {
-      if (cur.leader?.thread === question.thread) save("quest", { ...cur, leader: undefined, absentAsked: undefined, retryShorter: undefined } as Q)
+      if (cur.leader?.thread === question.thread) save("quest", { ...cur, leader: undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined } as Q)
       return
     }
     if (question.who === "judge") {
@@ -579,7 +580,9 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             const branch = curRun.branch ?? d.branchOf(curQ)
             const curP = get("project", curQ.project)
             const redoBlock = curTask.retryMerge
-              ? prompts.redoMerge(curTask.retryMerge.questBranch, curTask.retryMerge.files, branch, addedWords.length ? addedWords : undefined, media)
+              ? curTask.retryMerge.need
+              ? prompts.tookMain(curTask.retryMerge.questBranch, curTask.retryMerge.need, branch, addedWords.length ? addedWords : undefined, media)
+              : prompts.redoMerge(curTask.retryMerge.questBranch, curTask.retryMerge.files, branch, addedWords.length ? addedWords : undefined, media)
               : curTask.together && !curTask.tries && curP
                 ? prompts.mend(curP, curQ, curTask, { questBranch: d.branchOf(curQ), branch, byAngel: !curTask.tested, added: addedWords.length ? addedWords : undefined, files: media })
                 : prompts.redo(curTask.why ?? "The check did not pass.", branch, addedWords.length ? addedWords : undefined, media, !!curTask.retryProof)
@@ -704,7 +707,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       return { handled: true }
     }
 
-    const l = await d.patient(r)
+    const l = await d.patient(r, target)
     const after = readSlot(target)
     if (!after || after.run.thread !== r.thread || after.run.started !== r.started) return { handled: true }
     if (l.state === "busy" && l.link && l.link !== after.run.link) {

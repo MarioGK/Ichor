@@ -1,10 +1,10 @@
 /** The settings without a browser: every one is explained, the search finds it, and saving never says more than is true. */
 import { defaults } from "../../src/elastic.ts"
 import { find } from "../../src/web/settings/find.ts"
-import { Keeper, onDevice, same, type Kept } from "../../src/web/settings/save.ts"
+import { busy, Keeper, onDevice, same, type Kept } from "../../src/web/settings/save.ts"
 import { addressOf, may, type Seen } from "../../src/web/settings/tab.ts"
 import { tabs } from "../../src/web/settings/tabs.ts"
-import { usual } from "../../src/web/settings/tabs/rent.tsx"
+import { notOffered } from "../../src/rent-sizes.ts"
 import { parseRoute } from "../../src/web/routes.ts"
 import { ORDERS, SETTINGS } from "../../src/rights.ts"
 
@@ -27,7 +27,7 @@ for (const t of tabs) {
     need(r.matched && r.target === id && (t.place === "ichor" ? r.id : r.quest) === t.id, `The address of ${at}/${id} does not lead there.`)
   }
 }
-need(same(usual, { type: "default", ...defaults }), "The page has other usual values for renting than Ichor.")
+need(!notOffered(defaults), "The usual machine is none that Agent 37 offers.")
 
 // What a member may not change is not offered to them. The names here are the fields of the order `project`.
 const fields: Record<string, string> = { "general/name": "name", "general/url": "url", "general/branch": "branch", "live/push": "push", "live/site": "live", "models/fallback": "fallback", "models/routing": "routing", "servers/rule": "rule", "servers/servers": "servers" }
@@ -36,6 +36,7 @@ for (const [k, field] of Object.entries(fields)) {
   need((may(t.who, "member") && may(t.items[id!]!.who, "member")) === (SETTINGS as readonly string[]).includes(field), `A member is offered something else for ${field} than they may do.`)
 }
 need(ORDERS.rent.who === "owner" && !may(tabs.find(t => t.id === "rent")!.who, "member"), "A member sees what is spent.")
+need(["rent.of", "rent.key", "rent.key.gone", "rent.end"].every(o => ORDERS[o as keyof typeof ORDERS].who === "owner") && !may(tabs.find(t => t.place === "god" && t.id === "rent")!.who, "member"), "A member sees or changes what one God may rent.")
 
 // --- The search ---
 const seen = (role: Seen["role"]) => ({ role, live: { project: [], room: [], settings: [], server: [], habit: [] } } as unknown as Seen)
@@ -82,6 +83,10 @@ k = keeper("a"); k.type("ab"); k.heard("z"); is(k, "ab", "typing", "Taken from u
 k = keeper("a "); void k.keep("b "); k.heard("b"); answer[0]!({ ok: true }); await tick(); is(k, "b", "saved", "As Ichor wrote it")
 k = keeper("a"); k.type("a"); await k.keep(); is(k, "a", "still", "Nothing changed"); need(!sent.length, "It is sent although nothing changed.")
 k = keeper("a"); k.open("n"); is(k, "n", "still", "What changed while nobody looked is told as news")
+// A new version waits for what is on its way, and for words under somebody's hands, but not for words that were left behind.
+k = keeper("a"); k.type("ab"); need(!busy(k), "Words that nobody looks at any more hold up every new version for ever.")
+{ const leave = k.watch(() => {}); need(busy(k), "A new version takes words from under the hands."); leave(); need(!busy(k), "It still waits after the tab is closed.") }
+void k.keep("b"); need(busy(k), "A new version cuts off a change on its way."); answer[0]!({ ok: false, why: "", offline: true }); await tick(); need(busy(k), "A change that waits for the connection is lost by a new version.")
 need(same(onDevice(() => {}, () => false), { ok: true, here: true, lost: true }) && same(onDevice(() => { throw new Error("full") }, () => true), { ok: true, here: true, lost: true }), "A device that keeps nothing says it does.")
 console.log(`Settings: ${passed} checks of ${tabs.length} tabs with ${tabs.reduce((n, t) => n + Object.keys(t.items).length, 0)} settings.`)
 process.exit(0)
