@@ -123,8 +123,27 @@ const betaState: FakeServerState = {
   dropConfigureOption: false,
 }
 
-function capabilitiesFor(who: "alpha" | "beta", search?: string) {
+const gammaState: FakeServerState = {
+  mode: "json",
+  failMcp: false,
+  failLimits: false,
+  delayMs: 0,
+  searchDelayMs: 0,
+  activeSearches: 0,
+  maxConcurrentSearches: 0,
+  sessions: new Map(),
+  revoked: [],
+  issuedTokens: [],
+  searches: [],
+  refuseConfigure: false,
+  dropConfigureOption: false,
+}
+
+function capabilitiesFor(who: "alpha" | "beta" | "gamma", search?: string) {
   const q = (search ?? "").toLowerCase()
+  if (who === "gamma") {
+    return { providers: [] }
+  }
   if (who === "alpha") {
     const claudeModels = [
       { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }, { id: "ultracode", values: [false, true] }] },
@@ -143,21 +162,27 @@ function capabilitiesFor(who: "alpha" | "beta", search?: string) {
       { id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
       { id: "opencode-go/glm-5.3-fast", label: "GLM-5.3 Fast", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
       { id: "opencode-go/kimi-k3.2-flash", label: "Kimi K3.2 Flash", options: [{ id: "variant", values: ["t3:default", "low", "high"], default: "t3:default" }] },
+      { id: "deepseek/deepseek-chat", label: "DeepSeek Chat", options: [{ id: "variant", values: ["t3:default", "low", "high"], default: "t3:default" }] },
     ]
     const openShown = q
       ? openAll.filter(m => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q))
       : openAll.slice(0, 2)
+    const openrouterAlpha = [
+      { id: "deepseek/deepseek-chat", label: "DeepSeek Chat", options: [{ id: "effort", values: ["low", "medium", "high"], default: "medium" }] },
+      { id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", options: [{ id: "effort", values: ["low", "high"], default: "low" }] },
+    ]
     return {
       providers: [
         { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: q ? claudeModels.filter(m => m.id.includes(q)) : claudeModels },
         { providerInstanceId: "antigravity", driverKind: "antigravity", canRunChildTask: true, constraints: [], models: q ? antiModels.filter(m => m.id.includes(q)) : antiModels },
-        { providerInstanceId: "opencode", driverKind: "opencode", canRunChildTask: true, constraints: [], models: openShown, ...(q ? {} : { omittedModels: 3 }) },
+        { providerInstanceId: "opencode", driverKind: "opencode", canRunChildTask: true, constraints: [], models: openShown, ...(q ? {} : { omittedModels: 4 }) },
+        { providerInstanceId: "openrouter", driverKind: "openrouter", canRunChildTask: true, constraints: [], models: q ? openrouterAlpha.filter(m => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q)) : openrouterAlpha },
         { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: false, constraints: ["Codex CLI is not signed in. Sign in to T3 Code first."], models: [] },
         { providerInstanceId: "cursor", driverKind: "cursor", canRunChildTask: false, constraints: ["Provider instance is disabled."], models: [{ id: "auto" }] },
       ],
     }
   }
-  // beta has codex (with gpt-6.3-astra + omitted search model gpt-6-luna) and claudeAgent, no antigravity
+  // beta has codex (with gpt-6.3-astra + omitted search model gpt-6-luna), claudeAgent, opencode (different DeepSeek inventory, no Go limit), and disabled openrouter; no antigravity
   const codexAll = [
     { id: "gpt-6.3-astra", favorite: true, options: [{ id: "reasoningEffort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }, { id: "serviceTier", values: ["default", "priority"], default: "default" }] },
     { id: "gpt-6-luna", options: [{ id: "reasoningEffort", values: ["low", "medium", "high"], default: "medium" }] },
@@ -165,10 +190,16 @@ function capabilitiesFor(who: "alpha" | "beta", search?: string) {
   const claudeBeta = [
     { id: "claude-opus-5-6", label: "Claude Opus 5.6", favorite: true, options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "medium" }] },
   ]
+  const openBeta = [
+    { id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", options: [{ id: "variant", values: ["t3:default", "low", "high", "max"], default: "t3:default" }] },
+    { id: "deepseek/deepseek-r1", label: "DeepSeek R1", options: [{ id: "variant", values: ["t3:default", "low", "high"], default: "t3:default" }] },
+  ]
   return {
     providers: [
       { providerInstanceId: "claudeAgent", driverKind: "claudeAgent", canRunChildTask: true, constraints: [], models: q ? claudeBeta.filter(m => m.id.includes(q)) : claudeBeta },
       { providerInstanceId: "codex", driverKind: "codex", canRunChildTask: true, constraints: [], models: q ? codexAll.filter(m => m.id.includes(q)) : [codexAll[0]!], ...(q ? {} : { omittedModels: 1 }) },
+      { providerInstanceId: "opencode", driverKind: "opencode", canRunChildTask: true, constraints: [], models: q ? openBeta.filter(m => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q)) : openBeta },
+      { providerInstanceId: "openrouter", driverKind: "openrouter", canRunChildTask: false, constraints: ["Provider instance is disabled."], models: [] },
     ],
   }
 }
@@ -179,8 +210,8 @@ const controlServer = Bun.serve({
   idleTimeout: 60,
   async fetch(r) {
     const url = new URL(r.url)
-    const who = url.pathname.startsWith("/alpha") ? "alpha" : "beta"
-    const st = who === "alpha" ? alphaState : betaState
+    const who = url.pathname.startsWith("/alpha") ? "alpha" : url.pathname.startsWith("/beta") ? "beta" : "gamma"
+    const st = who === "alpha" ? alphaState : who === "beta" ? betaState : gammaState
 
     if (url.pathname.endsWith("/session/issue")) {
       const body = await r.json() as { subject?: string }
@@ -233,6 +264,9 @@ const controlServer = Bun.serve({
             },
           ],
         })
+      }
+      if (who === "gamma") {
+        return Response.json({ readAt: new Date().toISOString(), cached: true, accounts: [] })
       }
       return Response.json({
         readAt: new Date().toISOString(),
@@ -299,8 +333,8 @@ const controlServer = Bun.serve({
   },
 })
 
-// Install fake t3 binaries for both alpha and beta.
-function installFakeT3(who: "alpha" | "beta") {
+// Install fake t3 binaries for alpha, beta, and gamma.
+function installFakeT3(who: "alpha" | "beta" | "gamma") {
   const t3Home = `${root}/t3-${who}`
   const vDir = `${t3Home}/runtime/versions/test`
   mkdirSync(`${t3Home}/userdata`, { recursive: true })
@@ -411,6 +445,7 @@ console.error("unknown cmd: " + args.join(" ")); process.exit(1)
 }
 installFakeT3("alpha")
 installFakeT3("beta")
+installFakeT3("gamma")
 
 // Import Ichor modules after environment is prepared.
 const store = await import("../../src/store.ts")
@@ -435,7 +470,11 @@ try {
   need(modelListMod.makerOf("antigravity", "gemini-4-neon") === "Google", "Gemini maker")
   need(modelListMod.makerOf("codex", "gpt-6.3-astra") === "OpenAI", "GPT maker")
   need(modelListMod.makerOf("opencode", "zai-coding-plan/glm-5.4") === "Z.ai", "GLM maker")
+  need(modelListMod.CATALOG_FRESH_MS === 30 * 60_000, `Expected CATALOG_FRESH_MS = 30m, got ${modelListMod.CATALOG_FRESH_MS}`)
   need(modelListMod.makerOf("opencode", "opencode-go/deepseek-v4.1-flash") === "DeepSeek", "DeepSeek maker")
+  need(modelListMod.makerOf("openrouter", "deepseek/deepseek-chat") === "DeepSeek", "Nested DeepSeek maker under another provider")
+  need(modelListMod.windowMatches("opencode", "go_rolling", "opencode-go/deepseek-v4.1-flash") === true, "go_* matches opencode-go/*")
+  need(modelListMod.windowMatches("opencode", "go_rolling", "deepseek/deepseek-chat") === false, "go_* does not match non-opencode-go DeepSeek")
   need(modelListMod.makerOf("opencode", "opencode-go/kimi-k3.2-flash") === "opencode", "Fallback maker to provider")
 
   need(modelListMod.pickLevel("max", ["low", "medium", "high", "xhigh"]) === "xhigh", "Nearest lower for max -> xhigh")
@@ -478,8 +517,10 @@ try {
   need(alphaState.searches.length > 0 && betaState.searches.length > 0, "Expected search follow-ups when omittedModels > 0")
   const alphaSrv = list1.servers.find(s => s.id === "alpha")!
   const betaSrv = list1.servers.find(s => s.id === "beta")!
-  need(alphaSrv.ok && alphaSrv.more === 1, `Expected alpha ok with 1 still omitted (2+3 total - 4 found), got ${JSON.stringify(alphaSrv)}`)
+  need(alphaSrv.ok && alphaSrv.more === 1, `Expected alpha ok with 1 still omitted (2+4 total - 5 found), got ${JSON.stringify(alphaSrv)}`)
   need(betaSrv.ok && betaSrv.more === 0, `Expected beta ok with 0 still omitted (1+1 total - 2 found), got ${JSON.stringify(betaSrv)}`)
+  need(alphaSrv.goodAt === alphaSrv.at && alphaSrv.goodAt > 0, `Expected alpha goodAt === at, got ${JSON.stringify(alphaSrv)}`)
+  need(betaSrv.goodAt === betaSrv.at && betaSrv.goodAt > 0, `Expected beta goodAt === at, got ${JSON.stringify(betaSrv)}`)
 
   // Invalid model id filtered out.
   need(!list1.models.some(m => m.key.includes("bad model")), "Invalid model id with spaces must be filtered out.")
@@ -499,18 +540,50 @@ try {
   need(astra && astra.name === "GPT-6.3 Astra" && astra.maker === "OpenAI" && astra.star === true, `Bad astra: ${JSON.stringify(astra)}`)
   const astraAlpha = astra.servers.find(s => s.id === "alpha")
   const astraBeta = astra.servers.find(s => s.id === "beta")
-  need(astraBeta?.can === true && astraBeta.until === futureReset, `Expected beta codex limited until ${futureReset}, got ${JSON.stringify(astraBeta)}`)
-  need(astraAlpha?.can === false && astraAlpha.why === "Not signed in", `Expected alpha codex Not signed in, got ${JSON.stringify(astraAlpha)}`)
+  need(astraBeta?.can === true && astraBeta.listed === true && astraBeta.until === futureReset, `Expected beta codex listed & limited until ${futureReset}, got ${JSON.stringify(astraBeta)}`)
+  need(astraAlpha?.can === false && astraAlpha.listed === false && astraAlpha.why === "Not signed in", `Expected alpha codex synthetic row Not signed in, got ${JSON.stringify(astraAlpha)}`)
 
-  // Cursor disabled shows plain "Turned off on this server".
+  // Cursor disabled actually returned `auto` on alpha -> listed: true, can: false.
   const cursorAuto = list1.models.find(m => m.key === "cursor/auto")!
-  need(cursorAuto?.servers[0]?.can === false && cursorAuto.servers[0].why === "Turned off on this server", `Bad cursor why: ${JSON.stringify(cursorAuto)}`)
+  need(cursorAuto?.servers[0]?.can === false && cursorAuto.servers[0].listed === true && cursorAuto.servers[0].why === "Turned off on this server", `Bad cursor why/listed: ${JSON.stringify(cursorAuto)}`)
 
-  // Limits matching:
-  // - opencode `go_rolling` (100%) limits `opencode-go/*` ONLY, NOT `zai-coding-plan/glm-5.4`!
-  const dsFlash = list1.models.find(m => m.key === "opencode/opencode-go/deepseek-v4.1-flash")!
-  need(dsFlash.servers.find(s => s.id === "alpha")?.until === futureReset, `opencode-go model should be limited: ${JSON.stringify(dsFlash)}`)
+  // Same nested DeepSeek ID under two providers, search-only DeepSeek result, different server inventories, and disabled-provider synthetic rows.
+  need(alphaState.searches.includes("deepseek"), `Expected deepseek search term to run on alpha: ${JSON.stringify(alphaState.searches)}`)
+  const dsChatOpen = list1.models.find(m => m.key === "opencode/deepseek/deepseek-chat")!
+  const dsChatRouter = list1.models.find(m => m.key === "openrouter/deepseek/deepseek-chat")!
+  const dsFlashOpen = list1.models.find(m => m.key === "opencode/opencode-go/deepseek-v4.1-flash")!
+  const dsFlashRouter = list1.models.find(m => m.key === "openrouter/opencode-go/deepseek-v4.1-flash")!
+  const dsR1Beta = list1.models.find(m => m.key === "opencode/deepseek/deepseek-r1")!
+  need(dsChatOpen && dsChatRouter && dsFlashOpen && dsFlashRouter && dsR1Beta, "All expected DeepSeek entries across providers and servers must exist.")
+  for (const ds of [dsChatOpen, dsChatRouter, dsFlashOpen, dsFlashRouter, dsR1Beta]) {
+    need(ds.maker === "DeepSeek", `Expected DeepSeek maker for ${ds.key}, got ${ds.maker}`)
+  }
+  need(dsChatOpen.levels.join(",") === "low,high" && dsChatOpen.level === undefined, `Bad search-only DeepSeek levels: ${JSON.stringify(dsChatOpen)}`)
+  need(dsChatOpen.servers.map(s => s.id).join(",") === "alpha", `Search-only opencode/deepseek/deepseek-chat must only be on alpha: ${JSON.stringify(dsChatOpen.servers)}`)
+  need(dsChatOpen.servers[0]?.can === true && dsChatOpen.servers[0].listed === true && dsChatOpen.servers[0].until === undefined, `Bad alpha opencode/deepseek/deepseek-chat server row: ${JSON.stringify(dsChatOpen.servers)}`)
+  need(dsR1Beta.servers.map(s => s.id).join(",") === "beta", `opencode/deepseek/deepseek-r1 must only be on beta: ${JSON.stringify(dsR1Beta.servers)}`)
+  need(dsR1Beta.servers[0]?.can === true && dsR1Beta.servers[0].listed === true && dsR1Beta.servers[0].until === undefined, `Bad beta opencode/deepseek/deepseek-r1 server row: ${JSON.stringify(dsR1Beta.servers)}`)
+  need(dsChatRouter.servers.map(s => s.id).join(",") === "alpha,beta", `openrouter/deepseek/deepseek-chat must list alpha and synthetic beta: ${JSON.stringify(dsChatRouter.servers)}`)
+  need(dsChatRouter.servers.find(s => s.id === "alpha")?.can === true && dsChatRouter.servers.find(s => s.id === "alpha")?.listed === true, `Alpha openrouter row must be real listed: ${JSON.stringify(dsChatRouter.servers)}`)
+  const dsChatRouterBeta = dsChatRouter.servers.find(s => s.id === "beta")
+  need(dsChatRouterBeta?.can === false && dsChatRouterBeta.listed === false && dsChatRouterBeta.why === "Turned off on this server", `Beta openrouter row must be synthetic disabled: ${JSON.stringify(dsChatRouterBeta)}`)
+  need(dsFlashRouter.servers.find(s => s.id === "alpha")?.can === true && dsFlashRouter.servers.find(s => s.id === "alpha")?.listed === true && dsFlashRouter.servers.find(s => s.id === "alpha")?.until === undefined, `Same nested ID under openrouter must not inherit opencode Go limit: ${JSON.stringify(dsFlashRouter.servers)}`)
+  const dsFlashRouterBeta = dsFlashRouter.servers.find(s => s.id === "beta")
+  need(dsFlashRouterBeta?.can === false && dsFlashRouterBeta.listed === false && dsFlashRouterBeta.why === "Turned off on this server", `Beta openrouter Flash row must be synthetic disabled: ${JSON.stringify(dsFlashRouterBeta)}`)
+
+  // Limits matching (active then expired via clock):
+  // - opencode `go_rolling` (100%) limits `opencode/opencode-go/*` on alpha ONLY, leaving beta, non-Go DeepSeek, openrouter, and zai-coding-plan usable.
+  const dsFlash = dsFlashOpen
+  need(dsFlash.servers.map(s => s.id).join(",") === "alpha,beta", `Expected opencode Flash on alpha and beta: ${JSON.stringify(dsFlash.servers)}`)
+  need(dsFlash.servers.find(s => s.id === "alpha")?.listed === true && dsFlash.servers.find(s => s.id === "alpha")?.until === futureReset, `opencode-go model on alpha should be limited: ${JSON.stringify(dsFlash)}`)
+  need(dsFlash.servers.find(s => s.id === "beta")?.can === true && dsFlash.servers.find(s => s.id === "beta")?.listed === true && dsFlash.servers.find(s => s.id === "beta")?.until === undefined, `opencode-go model on beta must remain usable while alpha is limited: ${JSON.stringify(dsFlash)}`)
   need(glm54.servers.find(s => s.id === "alpha")?.until === undefined, `zai-coding-plan model must NOT be limited by go_*: ${JSON.stringify(glm54)}`)
+  // - Once clock passes futureReset, the expired OpenCode Go limit clears on alpha.
+  const afterExpiry = catalog.modelList(futureReset + 1_000)
+  const dsFlashAfter = afterExpiry.models.find(m => m.key === "opencode/opencode-go/deepseek-v4.1-flash")!
+  need(dsFlashAfter.servers.find(s => s.id === "alpha")?.can === true && dsFlashAfter.servers.find(s => s.id === "alpha")?.listed === true && dsFlashAfter.servers.find(s => s.id === "alpha")?.until === undefined, `Expired OpenCode Go limit must clear on alpha: ${JSON.stringify(dsFlashAfter)}`)
+  need(dsFlashAfter.servers.find(s => s.id === "beta")?.until === undefined, `Beta must remain usable after alpha limit expires: ${JSON.stringify(dsFlashAfter)}`)
+  need(afterExpiry.models.find(m => m.key === "codex/gpt-6.3-astra")?.servers.find(s => s.id === "beta")?.until === undefined, "Expired codex limit must clear after reset.")
   // - antigravity `3p-weekly` (100%) limits `antigravity/claude-opus-5-5` ONLY, NOT `antigravity/gemini-4-neon`!
   const neon = list1.models.find(m => m.key === "antigravity/gemini-4-neon")!
   need(opusAnti.servers.find(s => s.id === "alpha")?.until === futureReset, `antigravity 3p model should be limited: ${JSON.stringify(opusAnti)}`)
@@ -539,8 +612,19 @@ try {
   need(catalog.canRun("beta", "antigravity/gemini-4-neon") === false, "beta lacks antigravity while alpha knows it")
   need(catalog.canRun("away", "codex/gpt-6.3-astra") === true, "unqueried server -> unknown is true")
   need(catalog.canRun("alpha", "customProvider/old-model:high") === true, "unknown typed provider -> unknown is true")
+  need(catalog.optionFor("alpha", "opencode/deepseek/deepseek-chat:high").id === "variant", "opencode nested DeepSeek option id")
+  need(catalog.optionFor("alpha", "openrouter/deepseek/deepseek-chat:high").id === "effort", "openrouter nested DeepSeek option id")
+  need(catalog.canRun("alpha", "opencode/deepseek/deepseek-chat") === true, "alpha lists opencode/deepseek/deepseek-chat")
+  need(catalog.canRun("beta", "opencode/deepseek/deepseek-chat") === false, "beta complete opencode (more=0) lacks alpha's deepseek-chat")
+  need(catalog.canRun("beta", "opencode/deepseek/deepseek-r1") === true, "beta lists opencode/deepseek/deepseek-r1")
+  need(catalog.canRun("alpha", "opencode/deepseek/deepseek-r1") === true, "alpha incomplete opencode (more=1) allows deepseek-r1")
+  need(catalog.canRun("alpha", "openrouter/deepseek/deepseek-chat") === true, "alpha lists openrouter/deepseek/deepseek-chat")
+  need(catalog.canRun("beta", "openrouter/deepseek/deepseek-chat") === false, "beta disabled openrouter cannot run")
 
-  // 5. Failed read keeps the cached list (and revokes session even on MCP error!), and limits failure still lets list work.
+  // 5. Failed read keeps the cached list, preserves goodAt across failures, persists failed status on disk (even when previous snapshot existed),
+  //    revokes session on MCP error, and keeps limits failures non-fatal.
+  const alphaGoodBeforeFail = alphaSrv.goodAt!
+  await Bun.sleep(5)
   const revokedBeforeFail = alphaState.revoked.length
   alphaState.failMcp = true
   betaState.failLimits = true
@@ -549,11 +633,135 @@ try {
   const alphaAfter = afterFail.servers.find(s => s.id === "alpha")!
   const betaAfter = afterFail.servers.find(s => s.id === "beta")!
   need(!alphaAfter.ok && !!alphaAfter.why && !/t3 code/i.test(alphaAfter.why), `Alpha should report plain error: ${JSON.stringify(alphaAfter)}`)
+  need(alphaAfter.at > alphaGoodBeforeFail && alphaAfter.goodAt === alphaGoodBeforeFail && alphaAfter.more === 1, `Failed refresh must carry goodAt and retained more: ${JSON.stringify(alphaAfter)}`)
   need(afterFail.models.some(m => m.key === "antigravity/gemini-4-neon"), "Failed read must NEVER empty cached models!")
-  need(betaAfter.ok && afterFail.models.some(m => m.key === "codex/gpt-6.3-astra"), "Limits command failure must still keep model list working.")
+  need(afterFail.models.find(m => m.key === "opencode/deepseek/deepseek-chat")?.servers.some(s => s.id === "alpha" && s.listed === true), "Failed read must retain alpha DeepSeek models!")
+  need(betaAfter.ok && betaAfter.goodAt === betaAfter.at && afterFail.models.some(m => m.key === "codex/gpt-6.3-astra"), "Limits command failure must still keep model list working.")
+  // Failed refresh status MUST be persisted to models.json even though a previous snapshot existed.
+  const failDisk = JSON.parse(readFileSync(`${store.home}/models.json`, "utf8")) as { servers: { id: string; ok: boolean; at: number; goodAt?: number; why?: string; more: number; providers: unknown[] }[] }
+  const failDiskAlpha = failDisk.servers.find(s => s.id === "alpha")!
+  need(failDiskAlpha && !failDiskAlpha.ok && failDiskAlpha.why === alphaAfter.why && failDiskAlpha.at === alphaAfter.at && failDiskAlpha.goodAt === alphaGoodBeforeFail && failDiskAlpha.providers.length > 0, `Failed refresh must persist to models.json: ${JSON.stringify(failDiskAlpha)}`)
+  // Second consecutive failure still preserves the original goodAt.
+  await Bun.sleep(5)
+  const afterFail2 = await catalog.refreshModels()
+  const alphaAfter2 = afterFail2.servers.find(s => s.id === "alpha")!
+  need(!alphaAfter2.ok && alphaAfter2.at > alphaAfter.at && alphaAfter2.goodAt === alphaGoodBeforeFail, `Second failure must preserve original goodAt: ${JSON.stringify(alphaAfter2)}`)
   alphaState.failMcp = false
   betaState.failLimits = false
+  const recovered = await catalog.refreshModels()
+  const recoveredAlpha = recovered.servers.find(s => s.id === "alpha")!
+  need(recoveredAlpha.ok && !recoveredAlpha.why && recoveredAlpha.goodAt === recoveredAlpha.at && recoveredAlpha.goodAt > alphaGoodBeforeFail, `Recovered alpha must advance goodAt: ${JSON.stringify(recoveredAlpha)}`)
+
+  // 5b. Distinguish failed read (never succeeded), incomplete list (more > 0), and successful empty list (ok: true, more: 0, no models),
+  //     plus preserving goodAt when a failure follows a successful empty list.
+  store.save("server", { id: "gamma", ssh: "gamma", on: true, load: onlineLoad })
+  gammaState.failMcp = true
+  const gFail1 = await catalog.refreshModels()
+  const gSrv1 = gFail1.servers.find(s => s.id === "gamma")!
+  need(!gSrv1.ok && !!gSrv1.why && gSrv1.more === 0 && gSrv1.goodAt === undefined, `Never-succeeded failed server must have no goodAt: ${JSON.stringify(gSrv1)}`)
+  gammaState.failMcp = false
+  const gEmpty = await catalog.refreshModels()
+  const gSrv2 = gEmpty.servers.find(s => s.id === "gamma")!
+  need(gSrv2.ok && !gSrv2.why && gSrv2.more === 0 && gSrv2.goodAt === gSrv2.at && gSrv2.goodAt > 0, `Successful empty list must be ok with more=0 and goodAt: ${JSON.stringify(gSrv2)}`)
+  need(!gEmpty.models.some(m => m.servers.some(s => s.id === "gamma")), "Successful empty list must list zero models for gamma.")
+  await Bun.sleep(5)
+  gammaState.failMcp = true
+  const gFail2 = await catalog.refreshModels()
+  const gSrv3 = gFail2.servers.find(s => s.id === "gamma")!
+  need(!gSrv3.ok && !!gSrv3.why && gSrv3.at > gSrv2.at && gSrv3.goodAt === gSrv2.goodAt, `Failed refresh after successful empty list must preserve goodAt: ${JSON.stringify(gSrv3)}`)
+  gammaState.failMcp = false
+  store.remove("server", "gamma")
   await catalog.refreshModels()
+
+  // 5c. Stale cache after reload (including legacy cache without goodAt) and carrying stale goodAt across a failed refresh + reload.
+  const staleHome = `${root}/stale-home`
+  mkdirSync(staleHome, { recursive: true })
+  const staleNow = Date.now()
+  const staleAt = staleNow - modelListMod.CATALOG_FRESH_MS - 60_000
+  const legacyAt = staleNow - modelListMod.CATALOG_FRESH_MS - 120_000
+  const seeded = JSON.parse(readFileSync(`${store.home}/models.json`, "utf8")) as { v: number; servers: Record<string, unknown>[] }
+  for (const s of seeded.servers) {
+    delete s.why
+    s.ok = true
+    if (s.id === "alpha") {
+      s.at = staleAt
+      s.goodAt = staleAt
+    } else if (s.id === "beta") {
+      s.at = legacyAt
+      delete s.goodAt
+    }
+  }
+  writeFileSync(`${staleHome}/models.json`, JSON.stringify(seeded), { mode: 0o600 })
+
+  const runReloadScript = async (ichorHome: string, script: string) => {
+    const proc = Bun.spawn([process.execPath, "-e", script], {
+      cwd: `${import.meta.dir}/../..`,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        PATH: process.env.PATH!,
+        HOME: root,
+        ICHOR_HOME: ichorHome,
+        T3CODE_HOME: `${root}/t3-alpha`,
+      },
+    })
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    need(code === 0, `Reload check failed (${code}):\n${out}\n${err}`)
+  }
+
+  alphaState.failMcp = true
+  try {
+    await runReloadScript(staleHome, `
+      import * as store from "./src/store.ts"
+      import * as catalog from "./src/catalog.ts"
+      import { CATALOG_FRESH_MS } from "./src/model-list.ts"
+      const need = (ok, what) => { if (!ok) throw new Error(what) }
+      const staleAt = ${staleAt}
+      const legacyAt = ${legacyAt}
+      const checkNow = Date.now()
+      const loaded = catalog.modelList(checkNow)
+      const a0 = loaded.servers.find(s => s.id === "alpha")
+      const b0 = loaded.servers.find(s => s.id === "beta")
+      need(a0 && a0.ok && a0.at === staleAt && a0.goodAt === staleAt && checkNow - a0.goodAt > CATALOG_FRESH_MS, "Reloaded alpha must preserve stale goodAt: " + JSON.stringify(a0))
+      need(b0 && b0.ok && b0.at === legacyAt && b0.goodAt === legacyAt && checkNow - b0.goodAt > CATALOG_FRESH_MS, "Legacy cache without goodAt must recover stale goodAt from at: " + JSON.stringify(b0))
+      const dsChat = loaded.models.find(m => m.key === "openrouter/deepseek/deepseek-chat")
+      need(dsChat && dsChat.servers.find(s => s.id === "alpha")?.listed === true, "Reloaded real row must keep listed:true")
+      need(dsChat && dsChat.servers.find(s => s.id === "beta")?.listed === false, "Reloaded synthetic row must keep listed:false")
+
+      const load = { at: checkNow, online: true, cores: 8, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 }
+      store.save("server", { id: "alpha", ssh: "alpha", on: true, load })
+      store.save("server", { id: "beta", ssh: "beta", on: true, load })
+      const refreshed = await catalog.refreshModels()
+      const a1 = refreshed.servers.find(s => s.id === "alpha")
+      const b1 = refreshed.servers.find(s => s.id === "beta")
+      need(a1 && !a1.ok && !!a1.why && a1.at > staleAt && a1.goodAt === staleAt && Date.now() - a1.goodAt > CATALOG_FRESH_MS, "Failed refresh on stale cache must keep stale goodAt: " + JSON.stringify(a1))
+      need(b1 && b1.ok && b1.goodAt === b1.at && b1.goodAt > legacyAt, "Successful refresh on beta must become fresh: " + JSON.stringify(b1))
+      need(refreshed.models.some(m => m.key === "opencode/deepseek/deepseek-chat"), "Retained alpha DeepSeek model must survive failed refresh.")
+    `)
+
+    await runReloadScript(staleHome, `
+      import * as catalog from "./src/catalog.ts"
+      import { CATALOG_FRESH_MS } from "./src/model-list.ts"
+      const need = (ok, what) => { if (!ok) throw new Error(what) }
+      const staleAt = ${staleAt}
+      const legacyAt = ${legacyAt}
+      const reloaded = catalog.modelList()
+      const a = reloaded.servers.find(s => s.id === "alpha")
+      const b = reloaded.servers.find(s => s.id === "beta")
+      need(a && !a.ok && !!a.why && a.at > staleAt && a.goodAt === staleAt && Date.now() - a.goodAt > CATALOG_FRESH_MS, "Persisted failure and stale goodAt must survive reload: " + JSON.stringify(a))
+      need(b && b.ok && b.goodAt === b.at && b.goodAt > legacyAt, "Fresh beta snapshot must survive reload: " + JSON.stringify(b))
+      const dsChatOpen = reloaded.models.find(m => m.key === "opencode/deepseek/deepseek-chat")
+      const dsChatRouter = reloaded.models.find(m => m.key === "openrouter/deepseek/deepseek-chat")
+      need(dsChatOpen?.servers.find(s => s.id === "alpha")?.listed === true, "Retained alpha search-only DeepSeek model must survive reload.")
+      need(dsChatRouter?.servers.find(s => s.id === "beta")?.listed === false, "Synthetic disabled-provider row must survive reload.")
+    `)
+  } finally {
+    alphaState.failMcp = false
+  }
 
   // Verify models.json exists on disk and contains NO token, email, plan, or displayName.
   const cacheJson = readFileSync(`${store.home}/models.json`, "utf8")
@@ -771,9 +979,11 @@ try {
     const slowMs = Date.now() - slowStart
     need(slowMs >= 12_500, `Expected slow refresh to take > 10 s, took ${slowMs}ms`)
     need(slowRes.status === 200, `Slow POST /models/refresh (>10s) failed: ${slowRes.status}`)
-    const slowJson = await slowRes.json() as { at: number; servers: { id: string; ok: boolean }[]; models: { key: string }[] }
+    const slowJson = await slowRes.json() as { at: number; servers: { id: string; ok: boolean; at: number; goodAt?: number; why?: string }[]; models: { key: string }[] }
     need(slowJson.at > refJson.at, `Slow POST /models/refresh did not return a newer timestamp (${slowJson.at} <= ${refJson.at})`)
     need(slowJson.servers.length === 2 && slowJson.servers.every(s => s.ok), `Slow refresh missing ok servers: ${JSON.stringify(slowJson.servers)}`)
+    const appAlphaGoodAt = slowJson.servers.find(s => s.id === "alpha")!.goodAt!
+    need(appAlphaGoodAt === slowJson.servers.find(s => s.id === "alpha")!.at && appAlphaGoodAt > 0, `Slow refresh must include alpha goodAt: ${JSON.stringify(slowJson.servers)}`)
     need(slowJson.models.some(m => m.key === "antigravity/gemini-4-neon"), "Slow refresh missing expected models.")
 
     // Owner stars glm-5.4 and unstars gemini-4-neon via `model.star` order.
@@ -790,12 +1000,21 @@ try {
     need(getJson.models.find(m => m.key === "antigravity/gemini-4-neon")?.star === false, "Owner unstarred gemini-4-neon must be false.")
     need(getJson.models.find(m => m.key === "codex/gpt-6.3-astra")?.star === true, "Existing server favorite astra must remain starred when owner toggled others.")
 
+    // Trigger a failed refresh on alpha over HTTP so models.json persists the failed status + goodAt before restart.
+    await Bun.sleep(5)
+    alphaState.failMcp = true
+    const failHttpRes = await stay("/models/refresh", { method: "POST", headers: { cookie: ownerCookie, origin: appUrl } })
+    need(failHttpRes.status === 200, `Failed-server POST /models/refresh failed: ${failHttpRes.status}`)
+    const failHttpJson = await failHttpRes.json() as { servers: { id: string; ok: boolean; at: number; goodAt?: number; why?: string }[]; models: { key: string }[] }
+    const failHttpAlpha = failHttpJson.servers.find(s => s.id === "alpha")!
+    need(!failHttpAlpha.ok && !!failHttpAlpha.why && failHttpAlpha.goodAt === appAlphaGoodAt && failHttpAlpha.at > appAlphaGoodAt, `HTTP failed refresh must carry goodAt: ${JSON.stringify(failHttpAlpha)}`)
+
     ws.close()
     app.kill("SIGTERM")
     await app.exited
     const [appOut, appErr] = await Promise.all([appOutP, appErrP])
 
-    // 7b. Restart app against the same appHome: GET /models must immediately serve cached models from models.json even before refresh!
+    // 7b. Restart app against the same appHome: GET /models must immediately serve cached models, failed status, and goodAt from models.json!
     const app2 = Bun.spawn([process.execPath, "src/main.ts"], {
       cwd: `${import.meta.dir}/../..`,
       stdout: "pipe",
@@ -821,16 +1040,19 @@ try {
       const ownerCookie2 = cookieOf(await stay(`/open/${key2}`), "ichor")
       const restartedRes = await stay("/models", { headers: { cookie: ownerCookie2 } })
       need(restartedRes.status === 200, `Restarted GET /models failed: ${restartedRes.status}`)
-      const restartedJson = await restartedRes.json() as { models: { key: string; star: boolean }[] }
+      const restartedJson = await restartedRes.json() as { models: { key: string; star: boolean }[]; servers: { id: string; ok: boolean; at: number; goodAt?: number; why?: string }[] }
       need(restartedJson.models.some(m => m.key === "antigravity/gemini-4-neon"), "Restarted app must load cached models from models.json.")
       need(restartedJson.models.find(m => m.key === "opencode/zai-coding-plan/glm-5.4")?.star === true, "Restarted app must preserve owner stars.")
+      const restartedAlpha = restartedJson.servers.find(s => s.id === "alpha")!
+      need(restartedAlpha && !restartedAlpha.ok && !!restartedAlpha.why && restartedAlpha.goodAt === appAlphaGoodAt && restartedAlpha.at > appAlphaGoodAt, `Restarted app must preserve persisted failure and goodAt: ${JSON.stringify(restartedAlpha)}`)
     } finally {
+      alphaState.failMcp = false
       app2.kill("SIGTERM")
       await app2.exited
     }
 
     // 8. Secret & PII check across EVERY output, file, log, and curl argv!
-    const allTokens = [...alphaState.issuedTokens, ...betaState.issuedTokens]
+    const allTokens = [...alphaState.issuedTokens, ...betaState.issuedTokens, ...gammaState.issuedTokens]
     need(allTokens.length >= 4, `Expected issued tokens to check, got ${allTokens.length}`)
     const appModelsFile = existsSync(`${appHome}/models.json`) ? readFileSync(`${appHome}/models.json`, "utf8") : ""
     const curlArgs = existsSync(curlArgsLog) ? readFileSync(curlArgsLog, "utf8") : ""
