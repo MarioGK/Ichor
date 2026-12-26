@@ -8,10 +8,10 @@ import { questMoments, taskMoments } from "../../src/web/effects/happened.ts"
 import { MOMENTS, MOVE_FEELS, type MomentDetail, type MomentName } from "../../src/web/effects/types.ts"
 import type { Quest, Task } from "../../src/types.ts"
 
-let passed = 0
+let checksPassed = 0
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
-  passed++
+  checksPassed++
 }
 function same(actual: unknown, expected: unknown, what: string) {
   need(actual === expected, `${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
@@ -272,4 +272,4 @@ for (const name of momentKeys as MomentName[]) {
   need(captionMs(captionFor({ ...full, name })) === captionMs(captionFor({ ...full, name })), `${name} reading time is not stable.`)
 }
 
-console.log(`Effect captions: ${passed} checks passed.`)
+console.log(`Effect captions: ${checksPassed} checks passed.`)
