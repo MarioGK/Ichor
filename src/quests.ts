@@ -3240,7 +3240,11 @@ function testTick(p: Project) {
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
   const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
   if (!shop) { for (const q of ready) wait(q, shopWait(p)); return }
-  for (const q of group) testing.add(q.id)
+  for (const q of group) {
+    testing.add(q.id)
+    const cur = fresh(q)
+    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  }
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
   const lead = group[0]!
   once(`test ${lead.id}`, async () => {
@@ -4174,6 +4178,10 @@ async function land(p: Project) {
   if (!inside.every(q => q.tested?.tree === j.tree) && !(await testLanding(p, inside, j, same))) return
   // Somebody stopped or paused one of them meanwhile: the others go without it, the next time.
   if (!inside.every(same)) return
+  for (const q of inside) {
+    const cur = fresh(q)
+    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  }
   const cars = inside.flatMap(riding)
   // One that rode with them was stopped or got new words: turnTick() takes it out first.
   if (cars.length !== inside.reduce((n, q) => n + ((fresh(q) ?? q).turn?.with?.length ?? 0), 0)) return
