@@ -479,7 +479,7 @@
 }
 .atlas[data-hidden] .atlas-weather * { animation-play-state: paused !important; }
 /* Leave the camera and delivery sparks moving while the delivery plays. */
-:root:has(> #effect:is([data-name="delivered"], [data-name="live"])) .atlas-world
+:root:has(> .effect-scene:is([data-name="delivered"], [data-name="live"])) .atlas-world
   :is(.atlas-weather *, .atlas-city-glow, .atlas-embers i) {
   animation-play-state: paused;
 }
