@@ -154,6 +154,8 @@ export function heardLoad(id: string, x: { average: number; cores: number; ticks
 var hearsByItself: ((server: string) => boolean) | undefined
 export function setHears(fn: (server: string) => boolean) { hearsByItself = fn }
 /** Servers whose load comes by itself. Set by `hear.ts`, which needs this file. */
+/** An open line that brings no load is not enough: on 26 December a machine stood awake without work, because nobody knew how full it was. */
+const fresh = (s: Server) => !!s.load && Date.now() - s.load.at < 60_000
 export const byItself = { hears: (server: string) => (hearsByItself ? hearsByItself(server) : false) }
 
 const misses = new Map<string, number>()
@@ -162,7 +164,7 @@ export async function watchServers(): Promise<never> {
   for (;;) {
     for (const s of all("server")) {
       // A rented machine that sleeps must not be woken by looking at it.
-      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id) || byItself.hears(s.id)) continue
+      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id) || (byItself.hears(s.id) && fresh(s))) continue
       measuring.add(s.id)
       void measure(s).then(load => {
         const now = get("server", s.id)

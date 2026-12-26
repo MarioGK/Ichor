@@ -58,6 +58,10 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   first.leave(); first.leave()
   eq(takeShop(b, "Quest 4")?.server.id, "one", "a place that is free is taken again")
   const beside = takeShop(a, "Whole check", "rented")!
+  put("rent2", { rented: { instance: "i2", state: "awake", made: 1, project: "a", shop: true } })
+  const packed = takeShop(a, "Quest 5")!
+  eq(packed.server.id, "rent", "the fullest rented one that has room is filled first, so that the empty one falls asleep")
+  packed.leave(); store.remove("server", "rent2")
   eq(beside.server.id, "rent", "a rented one with idle cores takes one more job beside the first")
   beside.leave()
   third.leave()
