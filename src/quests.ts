@@ -16,6 +16,7 @@ import { unsureNotice } from "./touched.ts"
 import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
 import { todosDue } from "./todos.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
+import { deliveryDue, reconcileDelivery } from "./engine/reconcile-delivery.ts"
 import { noticeTiming, liveTries, backTick, baseline, going } from "./engine/live.ts"
 import { type Kept, type KeptTask, message, tasksOf, fresh } from "./engine/kept.ts"
 import { reportQuest } from "./engine/quest-reports.ts"
@@ -223,6 +224,7 @@ export function tick() {
     } else {
       tickQuest(q)
       if (q.state === "stuck") {
+        if (deliveryDue(q)) once(`quest ${q.id}`, () => reconcileDelivery(q), () => {})
         if (stuckHelp.on) stuckTick(q)
       } else if (q.state === "push?") {
       if (get("project", q.project) && q.commit && q.notice?.commit !== q.commit) {
