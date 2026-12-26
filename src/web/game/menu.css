@@ -370,6 +370,17 @@
   color: var(--blood-bright);
 }
 
+.mn-version {
+  padding: var(--space-half) var(--space-2) 0;
+  font-family: var(--font-mono);
+  font-size: var(--size-1);
+  line-height: 1.2;
+  color: var(--dim);
+  opacity: 0.65;
+  letter-spacing: 0.04em;
+  user-select: all;
+}
+
 /* ==========================================================================
    PHONE BOTTOM BAR — Four destinations plus Teach or Inbox when available
    ========================================================================== */

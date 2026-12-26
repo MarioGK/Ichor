@@ -83,7 +83,7 @@ export type MenuProps = {
   onGo?: (to: string) => void
 }
 
-type MenuLiveState = Pick<State, "me" | "state" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings" | "server" | "schedule" | "skillsWaiting" | "home">
+type MenuLiveState = Pick<State, "me" | "state" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings" | "server" | "schedule" | "skillsWaiting" | "home" | "version">
 type BarLiveState = Pick<State, "me" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings">
 
 export function Menu(props: MenuProps) {
@@ -101,6 +101,7 @@ function MenuConnected(props: MenuProps) {
     me: s.me, state: s.state, project: s.project, quest: s.quest, message: s.message,
     user: s.user, leader: s.leader, routine: s.routine, settings: s.settings,
     server: s.server, schedule: s.schedule, skillsWaiting: s.skillsWaiting, home: s.home,
+    version: s.version,
   }))
   const tasksStore = useAllTasks()
   return <MenuView {...props} live={live} tasks={props.tasks ?? tasksStore} />
@@ -415,6 +416,12 @@ function MenuView({
           <ArtIcon name="gear" size={17} tone={tone} />
           <span>Settings</span>
         </button>
+
+        {live.version && (
+          <div className="mn-version" title={live.version} aria-label={`Version ${live.version.slice(0, 7)}`}>
+            v{live.version.slice(0, 7)}
+          </div>
+        )}
       </footer>
 
     </nav>

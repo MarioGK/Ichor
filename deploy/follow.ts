@@ -3,7 +3,6 @@
  * Nothing is built. The old version runs until the new one is checked, so the pause is only the restart.
  */
 import { $ } from "bun"
-import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 
@@ -19,7 +18,7 @@ const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
 const current = () => { try { return readlinkSync(`${root}/current`) } catch { return "" } }
 function use(commit: string) { rmSync(`${root}/next`, { force: true }); symlinkSync(commit, `${root}/next`); renameSync(`${root}/next`, `${root}/current`) }
 const same = (a: string, b: string) => { try { return readFileSync(a, "utf8") === readFileSync(b, "utf8") } catch { return false } }
-const lockHash = (dir: string) => { try { return createHash("sha256").update(readFileSync(`${dir}/bun.lock`)).digest("hex") } catch { return "" } }
+const lockHash = (dir: string) => { try { return new Bun.CryptoHasher("sha256").update(readFileSync(`${dir}/bun.lock`)).digest("hex") } catch { return "" } }
 function pruneDeps(keep: Set<string>) {
   if (!existsSync(depsRoot)) return
   const entries = readdirSync(depsRoot)
@@ -68,7 +67,7 @@ async function stop() {
 async function live(commit: string) {
   await stop()
   start(commit)
-  for (const end = Date.now() + 45_000; Date.now() < end && app?.exitCode === null; await Bun.sleep(100))
+  for (const end = Date.now() + 45_000; Date.now() < end && app?.exitCode === null; await Bun.sleep(25))
     if ((await fetch(`http://127.0.0.1:${port}/health`).then(r => (r.ok ? r.json() : undefined) as Promise<{ version: string } | undefined>, () => undefined))?.version === commit) return true
   return false
 }
@@ -136,10 +135,7 @@ async function get(commit: string) {
     if ((await $`bun src/bundle.ts`.cwd(part).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not bundle.")
   }
   if ((await $`bun deploy/starts.ts`.cwd(part).env(env).nothrow()).exitCode !== 0) throw new NoStart("It does not start.")
-  // On the disk for sure, before anything points to it.
-  await $`sync`.nothrow().quiet()
   renameSync(part, dir)
-  await $`sync`.nothrow().quiet()
 }
 
 for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, async () => { ending = true; await stop(); process.exit(0) })
@@ -154,7 +150,7 @@ if (first) {
  * only once a minute, to be sure. When main moved and nobody told, it is asked every two seconds again, until something is told.
  */
 const told = () => { try { return readFileSync(`${root}/moved`, "utf8").trim() } catch { return "" } }
-const OFTEN_MS = 2_000, SELDOM_MS = Number(process.env.ICHOR_SELDOM_MS ?? 60_000)
+const OFTEN_MS = 1_000, SELDOM_MS = Number(process.env.ICHOR_SELDOM_MS ?? 60_000)
 let heard = told(), hears = false, looked = 0, newest = "", soon = 0
 const bad = new Map<string, number>()
 /** A version that does not start is written down for the Ichor that runs on: after the second time it takes the change back. */
@@ -166,7 +162,7 @@ function failed(commit: string) {
   writeFileSync(file, JSON.stringify({ commit, times: times + 1, at: Date.now() }))
   return times + 1
 }
-for (;; await Bun.sleep(200)) {
+for (;; await Bun.sleep(50)) {
   if (app && app.exitCode !== null && !ending) {
     quick = Date.now() - startedAt < 30_000 ? quick + 1 : 0
     const back = quick >= 3 ? lastGood(runs) : undefined
