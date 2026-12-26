@@ -74,7 +74,12 @@ else
 fi
 exec 9>"$d.lock"
 flock -w 150 9
-git -C "$d" fetch -q --prune origin 9>&-
+fetched=0
+for _try in 1 2 3 4; do
+  if git -C "$d" fetch -q --prune origin 9>&-; then fetched=1; break; fi
+  sleep 0.3
+done
+[ "$fetched" = "1" ] || exit 1
 real_d=$(realpath -e "$d" 2>/dev/null || true)
 real_d_git=$(realpath -e "$d/.git" 2>/dev/null || true)
 if [ -n "$EXACT_BRANCH" ] && { [ -z "$real_d" ] || [ -z "$real_d_git" ]; }; then echo "Could not resolve project repository path" >&2; exit 1; fi

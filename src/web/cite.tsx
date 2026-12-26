@@ -1737,7 +1737,7 @@ let highlightRaf1: number | undefined
 let highlightRaf2: number | undefined
 let activeLitEl: HTMLElement | undefined
 
-function clearActiveHighlight() {
+export function clearActiveHighlight() {
   clearTimeout(highlightClearTimer)
   highlightClearTimer = undefined
   if (highlightRaf1 !== undefined) cancelAnimationFrame(highlightRaf1)

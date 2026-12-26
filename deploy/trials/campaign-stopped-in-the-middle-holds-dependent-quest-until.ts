@@ -65,8 +65,8 @@ await scenario("campaign: stopped in the middle holds dependent quest until rest
   need(!cWait.leader && !cLeaderStarted, "C must have no Leader while B is stopped.")
   const st = statusMod.say(cWait, [], { title: n => c.store.all("quest").find(o => o.project === p.id && o.n === n)?.title })
   need(st.now === `Comes after quest ${qB.n}, which was stopped.`, `Unexpected stopped now: ${st.now}`)
-  need(st.you === `Start quest ${qB.n} again, or press Start anyway.`, `Unexpected stopped you: ${st.you}`)
-  need(st.needs === true && st.group === "you" && st.act?.what === "anyway" && statusMod.needsYou(cWait) === true,
+  need(st.you === `Start quest ${qB.n} again.`, `Unexpected stopped you: ${st.you}`)
+  need(st.needs === true && st.group === "you" && st.act?.what === "first" && statusMod.needsYou(cWait) === true,
     `Unexpected stopped status flags: ${JSON.stringify(st)}`)
 
   // Start B again -> B delivers -> C automatically runs and delivers, clearing behindStopped.

@@ -31,6 +31,26 @@ export function markOf(maker: string): string {
   return s.slice(0, 1).toUpperCase() + s.slice(1, 2)
 }
 
+/** Compare the full catalogue, even when the current tab or search shows only one provider. */
+export function providerLabels(models: readonly CatalogModel[]): Map<string, string> {
+  const groups = new Map<string, CatalogModel[]>()
+  for (const model of models) {
+    const pair = JSON.stringify([model.maker, model.name])
+    const group = groups.get(pair)
+    if (group) group.push(model)
+    else groups.set(pair, [model])
+  }
+  const labels = new Map<string, string>()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    const providers = group.map(m => splitModel(m.key).provider)
+    if (new Set(providers).size > 1) {
+      group.forEach((m, i) => labels.set(m.key, `via ${providers[i]}`))
+    }
+  }
+  return labels
+}
+
 export function railOf(models: readonly CatalogModel[]): RailEntry[] {
   let favCount = 0
   const counts = new Map<string, number>()

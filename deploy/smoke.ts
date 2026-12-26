@@ -100,7 +100,7 @@ const terrascale = `http://127.0.0.1:${fake.port}`
 // Nothing of the surroundings goes in, so that no real secret or service is ever touched.
 const spawnApp = () => Bun.spawn([process.execPath, "src/main.ts"], {
   cwd: `${import.meta.dir}/..`, stdout: "inherit", stderr: "inherit",
-  env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1", TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
+  env: { PATH: process.env.PATH!, HOME: home, ICHOR_HOME: home, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", ICHOR_EMPTY: "1", ICHOR_TEST: "1", TS_URL: terrascale, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
 })
 let app = spawnApp()
 const waitReady = () => started(`${url}/health`, app.exited)
