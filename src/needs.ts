@@ -271,25 +271,26 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         title: n => byN?.get(n),
       })
       const isHelpCase = kind === "question" && CASE_STATES.has(q.state) && !!q.help?.case && q.help.state === "asked"
-      const title = questTitle(ws, q, kind, !!p?.live)
       const url = `/#w/${q.project}/quest/${q.id}`
-      if (kind === "question" && !isHelpCase) {
+      // An owner wait on one task must not hide another task's open questions.
+      if (!x.member && !isHelpCase && (kind === "question" || kind === "owner")) {
         for (const question of shownQuestions(q)) {
           const bodyRaw = oneLine(question.parts[0]?.text ?? "") || st.now
           out.push({
             key: `${q.id}:question:${question.id}`,
-            kind,
+            kind: "question",
             at: question.at,
             project: q.project,
             quest: q.id,
-            title,
+            title: questTitle(ws, q, "question", !!p?.live),
             body: clipWord(bodyRaw, BODY_MAX),
             url,
             answers: [],
           })
         }
-        continue
+        if (kind === "question") continue
       }
+      const title = questTitle(ws, q, kind, !!p?.live)
       const detail = kind === "model" && q.wants
         ? `${q.wants.tier}/${q.wants.model}`
         : kind === "owner"

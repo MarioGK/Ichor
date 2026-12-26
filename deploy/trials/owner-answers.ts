@@ -22,8 +22,8 @@ await scenario("owner answers: legacy holds cannot hide quoted choices from the 
   }).filter(x => x.kind === "question" && x.project === p.id)
 
   // Exercise the stored quest before loading the answer API, which didn't exist on the original baseline.
-  const count = pending().length
-  need(count === choices.length, `Expected ${choices.length} immediate owner notifications despite legacy holds, got ${count}`)
+  const initial = pending()
+  need(initial.length === choices.length, `Expected ${choices.length} immediate owner notifications despite legacy holds, got ${initial.length}`)
   // A fresh chat clears its old prompts, but pending work still requires the owner's answer.
   const fresh = { ...p, fresh: [{ id: "restart", at: at + 1 }] }
   const afterRestart = openNeeds({
@@ -33,6 +33,14 @@ await scenario("owner answers: legacy holds cannot hide quoted choices from the 
   need(!afterRestart.some(x => x.message === "old-chat"), "A retired chat prompt returned alongside active agent questions")
   need(questions.every(question => afterRestart.some(x => x.key === q.id + ":question:" + question.id)),
     "Starting fresh hid a pending agent question")
+  const waiting = openNeeds({
+    quests: [{ ...q, events: [{ what: "waits", cause: "owner", why: "The disk is full.", at }] }],
+    messages: [], projects: [p], users: [],
+  })
+  need(waiting.some(n => n.kind === "owner"), "Lost the disk space request")
+  for (const question of initial) {
+    need(waiting.filter(n => n.key === question.key).length === 1, "Owner wait hid or duplicated " + question.body)
+  }
   const { ensureOpenMessages, answerQuestion } = await import("../../src/ask.ts")
   ensureOpenMessages(q)
   ensureOpenMessages(q)
