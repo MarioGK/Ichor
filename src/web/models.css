@@ -843,7 +843,7 @@ body[data-mp-open="1"] .panel {
     opacity: 1;
     pointer-events: auto;
   }
-  .mp-star {
+  .mp-star:not([aria-pressed="true"]) {
     opacity: 1;
     pointer-events: auto;
   }
@@ -941,6 +941,8 @@ body[data-mp-open="1"] .panel {
     height: 44px;
     min-width: 44px;
     min-height: 44px;
+  }
+  .mp-star:not([aria-pressed="true"]) {
     opacity: 1;
     pointer-events: auto;
   }
