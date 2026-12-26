@@ -1,5 +1,6 @@
 /** Threads of T3 Code, on any server, over its own command line. */
 import { onRented } from "./rent-models.ts"
+import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
@@ -160,6 +161,8 @@ type ShownThread = {
   runCount?: number
   pendingRequestCount?: number
   pendingQuestionRequestIds?: string[] | null
+  pendingApprovalCount?: number
+  pendingApprovalRequestIds?: string[] | null
   pendingRequests?: unknown[]
 }
 
@@ -339,17 +342,51 @@ const at = (r: Pick<Run, "server">) => {
   return s
 }
 
+const APPROVAL_REFUSAL_RE = /\b(?:permission\s+approval|waiting on a permission|approval\s+request|permission\s+request)\b/i
+
+export type PendingMeta = {
+  pendingRequestCount?: number
+  pendingQuestionRequestIds?: readonly string[] | null
+  pendingApprovalCount?: number
+  pendingApprovalRequestIds?: readonly string[] | null
+  pendingRequests?: readonly unknown[]
+  approval?: boolean
+}
+
+/**
+ * True only when thread metadata positively confirms a permission approval (not merely missing question IDs).
+ * Confirmed by: explicit approval flag/count/IDs, a pendingRequests entry matching isApprovalRequest,
+ * or non-empty pendingQuestionRequestIds that account for fewer requests than pendingRequestCount.
+ */
+export function isConfirmedApproval(meta: PendingMeta): boolean {
+  if (meta.approval === true) return true
+  if (typeof meta.pendingApprovalCount === "number" && meta.pendingApprovalCount > 0) return true
+  if (Array.isArray(meta.pendingApprovalRequestIds) && meta.pendingApprovalRequestIds.some(x => typeof x === "string" && x.trim().length > 0)) return true
+  if (Array.isArray(meta.pendingRequests) && meta.pendingRequests.some(isApprovalRequest)) return true
+  const qIds = Array.isArray(meta.pendingQuestionRequestIds)
+    ? meta.pendingQuestionRequestIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : []
+  return qIds.length > 0 && (meta.pendingRequestCount ?? 0) > qIds.length
+}
+
+/** True when a `t3 thread send` error message says the thread waits on a permission approval. */
+export function isApprovalRefusal(err: string): boolean {
+  return APPROVAL_REFUSAL_RE.test(err)
+}
+
 /** Thrown by send() when the target thread has a pending request and the caller did not opt in with answers: true. */
 export class Asking extends Error {
   readonly pendingRequestCount: number
   readonly pendingQuestionRequestIds: string[]
   readonly pendingRequests?: unknown[]
-  constructor(pendingRequestCount: number, pendingQuestionRequestIds: string[] = [], pendingRequests?: unknown[]) {
+  readonly approval?: boolean
+  constructor(pendingRequestCount: number, pendingQuestionRequestIds: string[] = [], pendingRequests?: unknown[], approval?: boolean) {
     super("The thread waits for an answer to a question.")
     this.name = "Asking"
     this.pendingRequestCount = pendingRequestCount
     this.pendingQuestionRequestIds = pendingQuestionRequestIds
     if (pendingRequests?.length) this.pendingRequests = pendingRequests
+    if (approval) this.approval = true
   }
 }
 
@@ -388,7 +425,14 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ma
         const curReqs = Array.isArray(d.thread.pendingRequests) && d.thread.pendingRequests.length
           ? d.thread.pendingRequests
           : undefined
-        throw new Asking(curPending, curQIds, curReqs)
+        const curApproval = isConfirmedApproval({
+          pendingRequestCount: curPending,
+          pendingQuestionRequestIds: curQIds,
+          pendingApprovalCount: d.thread.pendingApprovalCount,
+          pendingApprovalRequestIds: d.thread.pendingApprovalRequestIds,
+          pendingRequests: curReqs,
+        })
+        throw new Asking(curPending, curQIds, curReqs, curApproval)
       }
       before ??= curCount
       beforePending ??= curPending
@@ -415,7 +459,10 @@ export type Look = {
   updatedAt?: string
   pendingRequestCount?: number
   pendingQuestionRequestIds?: string[] | null
+  pendingApprovalCount?: number
+  pendingApprovalRequestIds?: string[] | null
   pendingRequests?: unknown[]
+  approval?: boolean
   gone?: boolean
 }
 
@@ -439,7 +486,13 @@ async function reallyLook(r: Run): Promise<Look> {
   const text = last?.role === "assistant" ? last.text : ""
   if (pendingRequestCount) {
     const qIds = Array.isArray(pendingQuestionRequestIds) ? pendingQuestionRequestIds.filter((x): x is string => typeof x === "string") : []
-    const approval = pendingRequestCount > qIds.length
+    const approval = isConfirmedApproval({
+      pendingRequestCount,
+      pendingQuestionRequestIds: qIds,
+      pendingApprovalCount: d.thread.pendingApprovalCount,
+      pendingApprovalRequestIds: d.thread.pendingApprovalRequestIds,
+      pendingRequests,
+    })
     return {
       state: "asks",
       text,
@@ -449,6 +502,7 @@ async function reallyLook(r: Run): Promise<Look> {
       pendingRequestCount,
       pendingQuestionRequestIds: qIds,
       ...(Array.isArray(pendingRequests) && pendingRequests.length ? { pendingRequests } : {}),
+      ...(approval ? { approval: true } : {}),
       why: approval
         ? "The agent waits for a permission that Ichor cannot give."
         : "The agent waits for an answer that Ichor cannot read.",
@@ -510,7 +564,7 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
       return
     }
     const canSend = first.state === "busy"
-      || (first.state === "asks" && first.pendingRequestCount === 1 && (first.pendingQuestionRequestIds?.length ?? 0) === 1)
+      || (first.state === "asks" && first.pendingRequestCount === 1 && !first.approval)
     if (!canSend) {
       const res = await settle(r)
       onSettled?.(res)

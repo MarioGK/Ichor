@@ -11,7 +11,9 @@ import {
   isRisky,
   isSafeGodReply,
   questionRisk,
+  secretQuestion,
 } from "./ask-risk.ts"
+import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
 import { all, get, save } from "./store.ts"
@@ -26,6 +28,7 @@ export {
   isRisky,
   isSafeGodReply,
   questionRisk,
+  secretQuestion,
   shownQuestions,
   waitsForOwner,
   whoLabel,
@@ -133,8 +136,8 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
       const seen = new Set<string>()
       for (const c of rawChoices) {
         const s = choiceText(c)
-        if (!s || seen.has(s.toLowerCase())) continue
-        seen.add(s.toLowerCase())
+        if (!s || seen.has(s)) continue
+        seen.add(s)
         choices.push(s)
       }
     }
@@ -152,8 +155,7 @@ function finalizeParsedAsk(
     ? (normAbout as QuestionAbout)
     : "unknown"
   let about: QuestionAbout = said
-
-  const secret = about === "keys" || parts.some(p => asksForSecret(p.text))
+  const secret = secretQuestion({ about, parts })
   if (about === "other" || about === "unknown") {
     const inferred = secret ? "keys" : questionRisk(parts)
     if (inferred) about = inferred
@@ -184,8 +186,6 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
 
   return finalizeParsedAsk(parts, rec.about)
 }
-
-const APPROVAL_KIND_RE = /^(?:approval|permission|confirm|confirmation|tool[_-]?approval)$/i
 
 function nestedQuestionsOf(rec: Record<string, unknown>): unknown[] | undefined {
   if (Array.isArray(rec.questions)) return rec.questions
@@ -223,8 +223,7 @@ export function parsePendingRequests(
     }
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined
     const rec = entry as Record<string, unknown>
-    const kind = typeof rec.kind === "string" ? rec.kind : typeof rec.type === "string" ? rec.type : ""
-    if (kind && APPROVAL_KIND_RE.test(kind.trim())) return undefined
+    if (isApprovalRequest(rec)) return undefined
     if (rawAbout === undefined && typeof rec.about === "string") rawAbout = rec.about
 
     const nested = nestedQuestionsOf(rec)
@@ -470,7 +469,7 @@ const normChoice = (s: string) => s.trim().replace(/[.!?]+$/, "").replace(/\s+/g
  * (unread, approval, secret). Rejects empty text, secret-looking values, and disallowed choices.
  */
 export function allowedAnswer(
-  question: Pick<Question, "kind" | "secret" | "about">,
+  question: Pick<Question, "kind" | "secret" | "about"> & Partial<Pick<Question, "parts">>,
   text: string,
 ): { ok: true; text: string } | { ok: false; why: string } {
   const trimmed = text.trim().slice(0, 20_000)
@@ -487,7 +486,7 @@ export function allowedAnswer(
     }
     return { ok: true, text: TRY_AGAIN }
   }
-  if (question.secret || question.about === "keys") {
+  if (secretQuestion(question)) {
     const choice = SECRET_CHOICES.find(c => normChoice(c) === normChoice(trimmed))
     if (!choice) return { ok: false, why: `${SECRET_NOTICE} Answer "${SECRET_CHOICES.join('" or "')}".` }
     return { ok: true, text: choice }

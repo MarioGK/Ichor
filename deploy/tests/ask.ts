@@ -83,7 +83,7 @@ try {
 
   const parsed = parseAsk({
     ask: [
-      { question: "Pick one?", choices: ["A", "B", "b", "C", "D", "E", "F", "G"] },
+      { question: "Pick one?", choices: ["A", "B", "b", "B", "C", "D", "E", "F", "G"] },
       { question: "Second with sk_live_1234567890abcdef123456?", choices: ["ok"], multi: true },
       { question: "Third?", choices: ["X", "Y"], multiSelect: true },
       { question: "Fourth?", multi: true },
@@ -93,8 +93,8 @@ try {
   })
   need(parsed, "valid ask array should parse")
   eq(parsed.parts.length, 5, "all 5 parts preserved without truncation")
-  eq(parsed.parts[0]!.choices.length, 7, "all 7 deduplicated choices preserved without truncation")
-  eq(JSON.stringify(parsed.parts[0]!.choices), JSON.stringify(["A", "B", "C", "D", "E", "F", "G"]), "choice order and full set preserved")
+  eq(parsed.parts[0]!.choices.length, 8, "only exact duplicates are removed")
+  eq(JSON.stringify(parsed.parts[0]!.choices), JSON.stringify(["A", "B", "b", "C", "D", "E", "F", "G"]), "choice order and full set preserved")
   eq(parsed.parts[0]!.multi, undefined, "single-select part leaves multi unset")
   eq(parsed.parts[1]!.multi, true, "multi:true preserved when choices exist")
   eq(parsed.parts[2]!.multi, true, "multiSelect:true normalized to multi:true")
@@ -109,7 +109,7 @@ try {
     requestId: "req-1",
     questions: [
       { question: "Color?", options: [{ label: "C1" }, { label: "C2" }, { label: "C3" }, { label: "C4" }, { label: "C5" }, { label: "C6" }, { label: "C7" }] },
-      { question: "Animals?", options: ["Otter", "Falcon", "Fox"], multiSelect: true },
+      { question: "Animals?", options: ["Otter", "otter", "Fox", "Otter"], multiSelect: true },
       { question: "Port?" },
       { question: "Region?" },
       { question: "Notes?" },
@@ -119,6 +119,7 @@ try {
   eq(recovered.parts.length, 5, "parsePendingRequests preserves all 5 parts")
   eq(recovered.parts[0]!.choices.length, 7, "parsePendingRequests preserves all 7 choices")
   eq(recovered.parts[1]!.multi, true, "parsePendingRequests preserves multiSelect")
+  eq(JSON.stringify(recovered.parts[1]!.choices), JSON.stringify(["Otter", "otter", "Fox"]), "case-distinct provider choices survive")
   eq(recovered.about, "unknown", "tool requests default to unknown (risky, owner-only)")
 
   const recoveredMultiEntries = parsePendingRequests([
@@ -432,7 +433,7 @@ if (args[0] === "thread" && args[1] === "show") {
       updatedAt: new Date().toISOString(),
       runCount: st.runCount ?? 1,
       pendingRequestCount: pending,
-      pendingQuestionRequestIds: pending ? ["req-1"] : [],
+      pendingQuestionRequestIds: pending ? undefined : [],
       ...(pending && st.pendingRequests ? { pendingRequests: st.pendingRequests } : {}),
     },
     messages: [],
@@ -463,6 +464,7 @@ process.exit(1)
     writeFileSync(logFile, "")
     const looked = await t3.look(run, true)
     eq(looked.state, "asks", "t3.look sees asks state")
+    need(!looked.why?.includes("permission"), "missing IDs do not imply permission")
     eq(JSON.stringify(looked.pendingRequests), JSON.stringify(exposedReqs), "t3.look forwards pendingRequests")
     let threwAsking = false
     let errSeen: unknown
@@ -672,6 +674,14 @@ process.exit(1)
         return { q, t }
       }
 
+      const spanish = parseAsk({ ask: [{ question: "¿Cuál es la contraseña del servidor?" }], about: "other" })
+      need(spanish?.secret && spanish.about === "keys", "Spanish password question must point to settings")
+      eq(JSON.stringify(spanish.parts[0]!.choices), JSON.stringify(SECRET_CHOICES), "only fixed choices for a password")
+      const old = { ...one(1, "asked"), id: "q-es-q1", parts: [{ text: spanish.parts[0]!.text, choices: [] }] }
+      const es = mkRestricted("q-es", 69, old)
+      eq(answerQuestion(es.q.id, old.id, "pretend-pass-27", "owner").ok, false, "protect questions stored before the fix")
+      need(!JSON.stringify(store.get("quest", es.q.id)).includes("pretend-pass-27"), "password absent from question and events")
+
       // 15a. Secret question refuses arbitrary non-secret-looking text (e.g. "pretend-pass-27") and accepts only SECRET_CHOICES.
       const sec = mkRestricted("q-restrict-secret", 70, {
         id: "q-restrict-secret-q1", n: 1, who: "task", task: 1, thread: "thr-r-sec", server: "alpha", at: now - 4_000,
@@ -821,7 +831,214 @@ process.exit(1)
     }
   }
 
-  console.log("All ask checks passed (parseAsk, secrets, prompts, status, hold, openQuestions, servers, history, messages, line, t3.send refusal, guest view, unheard/hear/wordsCut, restricted choices).")
+  // 16. Missing question-ID metadata (e.g. real Codex: pendingRequestCount=1, pendingQuestionRequestIds=null)
+  //     must NOT be misclassified as a permission approval; recover via ASK_TOOL while preserving genuine permission refusal.
+  {
+    const { createAskRunner } = await import("../../src/ask-run.ts")
+    const stateFile16 = join(home, "fake-t3-16-state.json")
+    const logFile16 = join(home, "fake-t3-16-sends.log")
+    const t3Home = process.env.T3CODE_HOME!
+    const fakeT3Dir = join(t3Home, "runtime", "versions", "fake")
+    mkdirSync(join(t3Home, "userdata"), { recursive: true })
+    mkdirSync(fakeT3Dir, { recursive: true })
+    writeFileSync(join(t3Home, "userdata", "server-runtime.json"), JSON.stringify({ serverVersion: "fake" }))
+    const fakeT3 = join(fakeT3Dir, "t3")
+    writeFileSync(fakeT3, `#!${process.execPath}
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
+const args = process.argv.slice(2)
+const st = JSON.parse(readFileSync(${JSON.stringify(stateFile16)}, "utf8"))
+if (args[0] === "thread" && args[1] === "show") {
+  console.log(JSON.stringify({
+    thread: {
+      status: st.status ?? (st.pendingRequestCount ? "running" : "completed"),
+      link: "t3://fake16",
+      updatedAt: new Date().toISOString(),
+      runCount: st.runCount ?? 1,
+      pendingRequestCount: st.pendingRequestCount ?? 0,
+      pendingQuestionRequestIds: st.pendingQuestionRequestIds ?? null,
+      ...(st.pendingApprovalCount !== undefined ? { pendingApprovalCount: st.pendingApprovalCount } : {}),
+      ...(st.pendingRequests ? { pendingRequests: st.pendingRequests } : {}),
+    },
+    messages: st.replyText ? [{ role: "assistant", text: st.replyText }] : [],
+  }))
+  process.exit(0)
+}
+if (args[0] === "thread" && args[1] === "send") {
+  const body = await new Response(Bun.stdin.stream()).text()
+  appendFileSync(${JSON.stringify(logFile16)}, body + "\\n---\\n")
+  if (st.sendError) {
+    console.error(st.sendError)
+    process.exit(1)
+  }
+  if (st.onSendReply !== undefined) {
+    st.pendingRequestCount = 0
+    st.pendingQuestionRequestIds = null
+    st.status = "completed"
+    st.replyText = st.onSendReply
+    if (st.bumpRunCountOnSend) st.runCount = (st.runCount ?? 1) + 1
+    writeFileSync(${JSON.stringify(stateFile16)}, JSON.stringify(st))
+  }
+  console.log(JSON.stringify({ ok: true }))
+  process.exit(0)
+}
+process.exit(1)
+`)
+    chmodSync(fakeT3, 0o755)
+    store.save("server", { id: "local-ask", ssh: null, on: true })
+    store.show("server", { id: "local-ask", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 } })
+
+    const halted16: string[] = []
+    const runner16 = createAskRunner<Quest, Task>({
+      patient: async r => {
+        const l = await t3.look(r, true)
+        const sameTurn = r.seenCount === undefined || l.runCount === undefined || l.runCount <= r.seenCount
+        if (l.state === "done" && sameTurn && !!r.seen && l.text === r.seen) return { ...l, state: "busy" }
+        return l
+      },
+      tellRun: async (r, textFn, keep, opts) => {
+        const before = await t3.look(r, true)
+        const body = await textFn()
+        if (!body) return false
+        await t3.send(r, body, opts)
+        keep({
+          ...r,
+          started: Date.now(),
+          ended: undefined,
+          seen: before.state === "asks" ? undefined : (before.text || undefined),
+          seenCount: before.runCount,
+        })
+        return true
+      },
+      bring: async () => "",
+      halt: async r => { halted16.push(r.thread) },
+      settle: async () => {},
+      over: r => ({ ...r, ended: Date.now() }),
+      fresh: q => store.get("quest", q.id),
+      tasksOf: q => store.all("task").filter(x => x.quest === q.id),
+      serverOf: r => store.get("server", r.server),
+      wakeQuest: () => {},
+      wakeTask: () => {},
+      clearLook: () => {},
+      clearTaskWait: () => {},
+      branchOf: q => `ichor/q${q.n}`,
+      hash: s => s,
+      message: e => e instanceof Error ? e.message : String(e),
+      quietMs: 60_000,
+    })
+
+    const mkLiveTask = (id: string, n: number, thread: string) => {
+      const q = store.save("quest", {
+        id, n, project: proj.id, title: `Codex routing ${id}`, goal: "Test tool routing",
+        state: "working", round: 1, at: now - 5_000,
+      })
+      const t = store.save("task", {
+        id: `${id}-1`, quest: q.id, n: 1, title: "Routing task", brief: "Ask question",
+        role: "builder", done_means: "Done", after: [], state: "running", tries: 1,
+        run: { server: "local-ask", thread, link: "t3://fake16", model: "codex/gpt", started: now - 2_000 },
+      })
+      return { q, t, target: { who: "task" as const, questId: q.id, taskId: t.id } }
+    }
+
+    try {
+      // 16a. Real Codex metadata (pendingRequestCount=1, pendingQuestionRequestIds=null):
+      //      t3.look must not label it as a permission approval; handleToolAsk sends ASK_TOOL,
+      //      recovers full question + choices as kind "asked", and delivers owner answer in same thread.
+      const codex = mkLiveTask("q-codex-opaque", 80, "thr-codex-1")
+      const codexJson = JSON.stringify({ ask: [{ question: "Which greeting word?", choices: ["Aloha", "Howdy"] }], about: "other" })
+      writeFileSync(stateFile16, JSON.stringify({
+        status: "running", runCount: 1, pendingRequestCount: 1, pendingQuestionRequestIds: null, onSendReply: codexJson,
+      }))
+      writeFileSync(logFile16, "")
+
+      const lookedCodex = await t3.look(codex.t.run!, true)
+      eq(lookedCodex.state, "asks", "Codex pending request returns state=asks")
+      need(!/permission/i.test(lookedCodex.why ?? ""),
+        `Missing question IDs must not be labeled as a permission approval in t3.look: ${lookedCodex.why}`)
+
+      await runner16.attend(proj, codex.target)
+      need(readFileSync(logFile16, "utf8").includes(prompts.ASK_TOOL),
+        "handleToolAsk must send ASK_TOOL when question IDs are omitted instead of assuming approval")
+      eq((store.get("quest", codex.q.id)?.questions ?? []).length, 0,
+        "handleToolAsk must not record kind=approval while redirecting answerable opaque question")
+
+      await runner16.attend(proj, codex.target)
+      const codexQ = store.get("quest", codex.q.id)?.questions?.[0]
+      need(codexQ && codexQ.kind === "asked" && codexQ.state === "open",
+        `Recovered Codex question must be kind=asked, got ${JSON.stringify(codexQ)}`)
+      eq(codexQ.parts[0]?.text, "Which greeting word?", "recovered question text preserved")
+      eq(JSON.stringify(codexQ.parts[0]?.choices), JSON.stringify(["Aloha", "Howdy"]), "recovered choices preserved")
+
+      eq(answerQuestion(codex.q.id, codexQ.id, "Aloha", "owner").ok, true, "owner answers recovered Codex question")
+      writeFileSync(stateFile16, JSON.stringify({
+        status: "completed", runCount: 1, pendingRequestCount: 0, pendingQuestionRequestIds: null,
+        replyText: codexJson, onSendReply: "Aloha!", bumpRunCountOnSend: true,
+      }))
+      await runner16.attend(proj, codex.target)
+      need(readFileSync(logFile16, "utf8").includes("Aloha"), "owner answer must be sent to same Codex thread")
+      eq(store.get("quest", codex.q.id)?.questions?.[0]?.sent, true, "Codex answer marked sent")
+      eq(halted16.length, 0, "same-thread Codex answer must not halt or restart agent")
+
+      // 16b. Genuine permission refusal with missing metadata (pendingRequestCount=1, pendingQuestionRequestIds=null):
+      //      t3 thread send refuses with permission approval error -> handleToolAsk records kind "approval" (not "unread").
+      const perm = mkLiveTask("q-codex-perm", 81, "thr-codex-perm")
+      writeFileSync(stateFile16, JSON.stringify({
+        status: "running", runCount: 1, pendingRequestCount: 1, pendingQuestionRequestIds: null,
+        sendError: "Thread thr-codex-perm is waiting on a permission approval. Answer it in T3 Code.",
+      }))
+      writeFileSync(logFile16, "")
+      await runner16.attend(proj, perm.target)
+      const permQ = store.get("quest", perm.q.id)?.questions?.[0]
+      need(permQ && permQ.kind === "approval" && permQ.state === "open",
+        `Genuine permission refusal from CLI must record kind=approval, got ${JSON.stringify(permQ)}`)
+      eq(JSON.stringify(permQ.parts[0]?.choices), JSON.stringify([TRY_AGAIN]), "permission refusal offers Try again")
+
+      // 16c. Confirmed permission approvals in metadata must record kind "approval" immediately WITHOUT calling t3 thread send.
+      const conf1 = mkLiveTask("q-conf-appr-1", 82, "thr-conf-1")
+      writeFileSync(stateFile16, JSON.stringify({
+        status: "running", runCount: 1, pendingRequestCount: 1, pendingQuestionRequestIds: null,
+        pendingRequests: [{ kind: "approval", tool: "bash" }],
+      }))
+      writeFileSync(logFile16, "")
+      const lookedConf1 = await t3.look(conf1.t.run!, true)
+      need(/permission/i.test(lookedConf1.why ?? ""), `Confirmed pendingRequests approval must report permission in look(): ${lookedConf1.why}`)
+      await runner16.attend(proj, conf1.target)
+      eq(readFileSync(logFile16, "utf8"), "", "confirmed approval in pendingRequests must not call t3 thread send")
+      eq(store.get("quest", conf1.q.id)?.questions?.[0]?.kind, "approval", "confirmed approval records kind=approval")
+
+      const conf2 = mkLiveTask("q-conf-appr-2", 83, "thr-conf-2")
+      writeFileSync(stateFile16, JSON.stringify({
+        status: "running", runCount: 1, pendingRequestCount: 2, pendingQuestionRequestIds: ["q-1"],
+      }))
+      writeFileSync(logFile16, "")
+      const lookedConf2 = await t3.look(conf2.t.run!, true)
+      need(/permission/i.test(lookedConf2.why ?? ""), `Mixed question+approval metadata must report permission in look(): ${lookedConf2.why}`)
+      await runner16.attend(proj, conf2.target)
+      eq(readFileSync(logFile16, "utf8"), "", "confirmed mixed question+approval must not call t3 thread send")
+      eq(store.get("quest", conf2.q.id)?.questions?.[0]?.kind, "approval", "mixed question+approval records kind=approval")
+
+      // 16d. Opaque request dedup: repeated attend on same turn waits patiently; a second opaque request on turn 2 becomes unread without resending.
+      const dedup = mkLiveTask("q-codex-dedup", 84, "thr-codex-dedup")
+      writeFileSync(stateFile16, JSON.stringify({
+        status: "running", runCount: 1, pendingRequestCount: 1, pendingQuestionRequestIds: null,
+      }))
+      writeFileSync(logFile16, "")
+      await runner16.attend(proj, dedup.target)
+      eq(readFileSync(logFile16, "utf8").split("---").filter(s => s.trim()).length, 1, "first opaque ask sends ASK_TOOL once")
+      await runner16.attend(proj, dedup.target)
+      eq(readFileSync(logFile16, "utf8").split("---").filter(s => s.trim()).length, 1, "same-turn opaque ask does not resend within quietMs")
+      eq((store.get("quest", dedup.q.id)?.questions ?? []).length, 0, "same-turn opaque ask does not prematurely turn unread")
+      writeFileSync(stateFile16, JSON.stringify({
+        status: "running", runCount: 2, pendingRequestCount: 1, pendingQuestionRequestIds: null,
+      }))
+      await runner16.attend(proj, dedup.target)
+      eq(readFileSync(logFile16, "utf8").split("---").filter(s => s.trim()).length, 1, "second opaque ask does not resend ASK_TOOL")
+      eq(store.get("quest", dedup.q.id)?.questions?.[0]?.kind, "unread", "second opaque ask surfaces kind=unread")
+    } finally {
+      setAnswerHandler(undefined)
+    }
+  }
+
+  console.log("All ask checks passed (parseAsk, secrets, prompts, status, hold, openQuestions, servers, history, messages, line, t3.send refusal, guest view, unheard/hear/wordsCut, restricted choices, opaque/approval routing).")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }
