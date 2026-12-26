@@ -302,23 +302,18 @@ function questionParts(text: string): { head: string; rest: string } {
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
   if (!lines.length) return { head: "", rest: "" }
 
-  type Segment = { text: string; lineIdx: number }
-  const segments: Segment[] = []
-  for (let i = 0; i < lines.length; i++) {
-    const parts = lines[i]!.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean)
-    for (const part of parts) segments.push({ text: part, lineIdx: i })
-  }
+  const segments = lines.flatMap(line => line.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/).map(s => s.trim()).filter(Boolean))
 
   let qIdx = -1
   for (let i = segments.length - 1; i >= 0; i--) {
-    if (/[?？]["')\]»”’]*$/.test(segments[i]!.text)) {
+    if (/[?？]["')\]»”’]*$/.test(segments[i]!)) {
       qIdx = i
       break
     }
   }
   if (qIdx >= 0) {
-    const head = segments[qIdx]!.text
-    const rest = segments.filter((_, i) => i !== qIdx).map(s => s.text).join(" ")
+    const head = segments[qIdx]!
+    const rest = segments.filter((_, i) => i !== qIdx).join(" ")
     return { head, rest }
   }
   return { head: lines[0]!, rest: lines.slice(1).join(" ") }
