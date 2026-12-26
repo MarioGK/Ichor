@@ -80,6 +80,18 @@ export async function remove(k: KeyId, id: string) {
   }
 }
 
+export type Build = { id: string; status: "created" | "building" | "ingesting" | "succeeded" | "failed"; error?: { code: string; message: string } | null; template?: { name: string; revision: number } | null }
+/** Builds an image there from a packed folder with a Dockerfile, and gives the id of the build. It costs nothing. */
+export async function build(k: KeyId, name: string, packed: Uint8Array, description: string): Promise<string> {
+  const b = await call<{ id: string; upload_url: string }>(k, "POST", "/template-builds", { name, size_bytes: packed.byteLength, description })
+  // The address is a key by itself: it is told to nobody, also not in an error.
+  const put = await fetch(b.upload_url, { method: "PUT", body: packed as BodyInit, signal: AbortSignal.timeout(120_000) }).catch(() => undefined)
+  if (!put?.ok) throw new Error(`Agent 37 did not take the parts of the image (${put?.status ?? "no answer"}).`)
+  await call(k, "POST", `/template-builds/${encodeURIComponent(b.id)}/start`)
+  return b.id
+}
+export const buildState = (k: KeyId, id: string) => call<Build>(k, "GET", `/template-builds/${encodeURIComponent(id)}`)
+
 /** Sleeping machines that somebody asked something of. elastic.ts wakes them when the limits allow it. */
 export const wanted = new Set<string>()
 
