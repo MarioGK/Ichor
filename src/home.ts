@@ -11,6 +11,8 @@ import { all, get, home as ichorHome, listen, newId, save as saveDoc } from "./s
 import type { Project, Quest, Task } from "./types.ts"
 
 const MAX_FILE_BYTES = 100 * 1024
+const MAX_SKILL_FILES = 200
+const MAX_SKILL_TOTAL_BYTES = 2 * 1024 * 1024
 const MAX_PLAN_BYTES = 40 * 1024
 const MAX_TOTAL_CACHE_BYTES = 8 * 1024 * 1024
 const MAX_LIST_FILES = 1_000
@@ -45,7 +47,7 @@ Tue: 5
 
 /** Timings for background sync and offline retries; replaceable in trials. */
 export const homeTiming = {
-  syncMs: 120_000,
+  syncMs: 20_000,
   backoffBaseMs: 5_000,
   backoffMaxMs: 120_000,
   turnWaitMs: 3_000,
@@ -101,6 +103,32 @@ export type SkillSummary = {
   name: string
   path: string
   description: string
+}
+
+export type LibraryFile = {
+  path: string
+  data: Uint8Array
+  exec: boolean
+}
+
+export type LibrarySkill = {
+  files: LibraryFile[]
+  who: string
+  why: string
+  at: number
+  bad?: string
+}
+
+export type LibrarySnapshot = {
+  commit: string
+  offline?: string
+  skills: Map<string, LibrarySkill>
+}
+
+export type SkillInputFile = {
+  path: string
+  data: Uint8Array
+  exec?: boolean
 }
 
 export type FailedSave = {
@@ -350,7 +378,7 @@ const backoffMs = (tries: number) => Math.min(homeTiming.backoffMaxMs, homeTimin
 
 // --- In-memory cache of the synced remote repository ---
 
-type CachedFile = { path: string; text: string; size: number; sha: string; at?: number; who?: string; why?: string }
+type CachedFile = { path: string; text: string; data: Uint8Array; exec: boolean; size: number; sha: string; at?: number; who?: string; why?: string }
 type Cache = {
   url: string
   branch: string
@@ -360,6 +388,8 @@ type Cache = {
   syncedAt: number
   offline?: string
   files: Map<string, CachedFile>
+  skillBad: Map<string, string>
+  skillMeta: Map<string, { at: number; who: string; why: string }>
 }
 
 let cache: Cache | undefined
@@ -516,6 +546,10 @@ const SYNC_SCRIPT = `if [ "$EMPTY" = "1" ]; then
   echo "@had_inst 0"
   exit 0
 fi
+if [ -n "$KNOWN_HEAD" ] && [ "$REMOTE_HEAD" = "$KNOWN_HEAD" ]; then
+  echo "@same_head"
+  exit 0
+fi
 if [ -n "$(git log -n 1 --format='%H' "origin/$BRANCH" -- god/INSTRUCTIONS.md 2>/dev/null || true)" ]; then
   echo "@had_inst 1"
 else
@@ -530,26 +564,83 @@ while IFS= read -r -d '' line; do
   path="\${line#*$'\\t'}"
   set -- $meta
   mode="$1"; type="$2"; sha="$3"; size="$4"
-  [ "$type" = "blob" ] || continue
-  [ "$mode" = "100644" ] || [ "$mode" = "100755" ] || continue
   case "$path" in
-    god/INSTRUCTIONS.md|god/*/INSTRUCTIONS.md|plans/*/*.md|skills/*/*) ;;
+    *$'\\n'*|*$'\\r'*|*$'\\t'*)
+      case "$path" in
+        skills/*/*)
+          rest="\${path#skills/}"
+          sname="\${rest%%/*}"
+          printf '@skill_bad\\t%s\\tbad_path\\tinvalid\\n' "$sname"
+          ;;
+      esac
+      continue
+      ;;
+  esac
+  case "$path" in
+    skills/*/*)
+      rest="\${path#skills/}"
+      sname="\${rest%%/*}"
+      rel="\${rest#*/}"
+      if [ "$mode" = "120000" ]; then
+        printf '@skill_bad\\t%s\\tlinked\\t%s\\n' "$sname" "$rel"
+        continue
+      fi
+      if [ "$type" != "blob" ] || { [ "$mode" != "100644" ] && [ "$mode" != "100755" ]; }; then
+        printf '@skill_bad\\t%s\\tunsupported\\t%s\\n' "$sname" "$rel"
+        continue
+      fi
+      count=$((count + 1))
+      if [ "$count" -gt ${MAX_LIST_FILES} ]; then
+        printf '@skill_bad\\t%s\\ttoo_many\\t%s\\n' "$sname" "$rel"
+        continue
+      fi
+      if [ "$size" -gt "$max_file" ]; then
+        printf '@skill_bad\\t%s\\ttoo_big\\t%s\\n' "$sname" "$rel"
+        continue
+      fi
+      if [ $((total + size)) -gt "$max_total" ]; then
+        printf '@skill_bad\\t%s\\tcache_full\\t%s\\n' "$sname" "$rel"
+        continue
+      fi
+      if ! b64=$(set -o pipefail; git cat-file blob "$sha" 2>/dev/null | base64 | tr -d '\\r\\n'); then
+        printf '@skill_bad\\t%s\\tunreadable\\t%s\\n' "$sname" "$rel"
+        continue
+      fi
+      total=$((total + size))
+      printf '@blob\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$mode" "$sha" "$size" "$path" "$b64"
+      ;;
+    god/INSTRUCTIONS.md|god/*/INSTRUCTIONS.md|plans/*/*.md)
+      [ "$type" = "blob" ] || continue
+      [ "$mode" = "100644" ] || [ "$mode" = "100755" ] || continue
+      count=$((count + 1))
+      [ "$count" -le ${MAX_LIST_FILES} ] || continue
+      if [ "$size" -gt "$max_file" ] || [ $((total + size)) -gt "$max_total" ]; then
+        continue
+      fi
+      total=$((total + size))
+      b64=$(git cat-file blob "$sha" | base64 | tr -d '\\r\\n')
+      printf '@blob\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$mode" "$sha" "$size" "$path" "$b64"
+      ;;
     *) continue ;;
   esac
-  count=$((count + 1))
-  [ "$count" -le ${MAX_LIST_FILES} ] || break
-  if [ "$size" -gt "$max_file" ] || [ $((total + size)) -gt "$max_total" ]; then
-    continue
-  fi
-  total=$((total + size))
-  b64=$(git cat-file blob "$sha" | base64 | tr -d '\\r\\n')
-  printf '@blob\\t%s\\t%s\\t%s\\t%s\\n' "$sha" "$size" "$path" "$b64"
 done < <(git ls-tree -r -l -z "origin/$BRANCH")
 git -c core.quotepath=false log -n 500 --format='@meta%x09%at%x09%an%x09%s' --name-only "origin/$BRANCH" 2>/dev/null | awk '/^@meta\t/{print; next} NF{print "@mpath\t" $0}' || true
 `
 
+function skillBadReason(kind: string, rel: string): string {
+  const safeRel = hide(rel).slice(0, 120)
+  if (kind === "linked") return `Contains a link (${safeRel}), which is not allowed.`
+  if (kind === "too_big") return `Contains a file over 100 KB (${safeRel}).`
+  if (kind === "cache_full") return `Skipped ${safeRel} because the folder cache limit was reached.`
+  if (kind === "too_many") return `Skipped ${safeRel} because the folder file limit was reached.`
+  if (kind === "unreadable") return `Could not read ${safeRel}.`
+  if (kind === "unsupported") return `Contains an unsupported entry (${safeRel}), which is not allowed.`
+  return `Contains an invalid file path (${safeRel}).`
+}
+
 async function syncNow(url: string): Promise<Cache | undefined> {
-  const r = await homeGit(url, SYNC_SCRIPT, {}, { fetch: true, ms: 120_000 })
+  const knownHead = cache && cache.url === url && !cache.empty && cache.head ? cache.head : ""
+  const r = await homeGit(url, SYNC_SCRIPT, { KNOWN_HEAD: knownHead }, { fetch: true, ms: 120_000 })
   if (!r.ready) {
     lastOffline = r.offline ?? (r.err || "Could not reach the folder.")
     if (cache && cache.url === url) cache = { ...cache, offline: lastOffline }
@@ -559,25 +650,79 @@ async function syncNow(url: string): Promise<Cache | undefined> {
     notifyHome()
     return cache
   }
+  if (/^@same_head$/m.test(r.out) && cache && cache.url === url && !cache.empty && cache.head === r.head) {
+    const changed = cache.offline !== r.offline || cache.branch !== r.branch
+    cache = { ...cache, branch: r.branch, syncedAt: Date.now(), offline: r.offline }
+    lastOffline = r.offline
+    syncWanted = false
+    if (r.offline) {
+      syncFails++
+      nextSyncAt = Date.now() + backoffMs(syncFails)
+    } else {
+      syncFails = 0
+      nextSyncAt = Date.now() + homeTiming.syncMs
+    }
+    if (changed) notifyHome()
+    return cache
+  }
   const hadInstructions = /^@had_inst 1$/m.test(r.out)
   const files = new Map<string, CachedFile>()
+  const skillBad = new Map<string, string>()
   const metaMap = new Map<string, { at: number; who: string; why: string }>()
+  const skillMeta = new Map<string, { at: number; who: string; why: string }>()
   let curMeta: { at: number; who: string; why: string } | undefined
   let totalBytes = 0
+  const markSkillBad = (name: string, reason: string) => {
+    if (SLUG.test(name) && !skillBad.has(name)) skillBad.set(name, reason)
+  }
   for (const line of r.out.split("\n")) {
-    if (line.startsWith("@blob\t")) {
-      const [, sha = "", sizeStr = "0", path = "", b64 = ""] = line.split("\t")
-      if (!validReadPath(path)) continue
+    if (line.startsWith("@skill_bad\t")) {
+      const [, sname = "", kind = "", rel = ""] = line.split("\t")
+      markSkillBad(sname, skillBadReason(kind, rel))
+    } else if (line.startsWith("@blob\t")) {
+      const [, mode = "100644", sha = "", sizeStr = "0", path = "", b64 = ""] = line.split("\t")
+      if (!validReadPath(path)) {
+        if (path.startsWith("skills/")) {
+          const rest = path.slice("skills/".length)
+          const slash = rest.indexOf("/")
+          if (slash > 0) markSkillBad(rest.slice(0, slash), skillBadReason("bad_path", rest.slice(slash + 1)))
+        }
+        continue
+      }
       const buf = Buffer.from(b64, "base64")
-      if (buf.length > MAX_FILE_BYTES || totalBytes + buf.length > MAX_TOTAL_CACHE_BYTES) continue
+      if (buf.length > MAX_FILE_BYTES || totalBytes + buf.length > MAX_TOTAL_CACHE_BYTES) {
+        if (path.startsWith("skills/")) {
+          const rest = path.slice("skills/".length)
+          const slash = rest.indexOf("/")
+          if (slash > 0) {
+            markSkillBad(rest.slice(0, slash), skillBadReason(buf.length > MAX_FILE_BYTES ? "too_big" : "cache_full", rest.slice(slash + 1)))
+          }
+        }
+        continue
+      }
       totalBytes += buf.length
-      files.set(path, { path, text: buf.toString("utf8"), size: Number(sizeStr) || buf.length, sha })
+      files.set(path, {
+        path,
+        text: buf.toString("utf8"),
+        data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+        exec: mode === "100755",
+        size: Number(sizeStr) || buf.length,
+        sha,
+      })
     } else if (line.startsWith("@meta\t")) {
       const [, atSec = "0", who = "", why = ""] = line.split("\t")
       curMeta = { at: Number(atSec) * 1000, who, why }
     } else if (line.startsWith("@mpath\t") && curMeta) {
       const path = line.slice("@mpath\t".length)
       if (!metaMap.has(path)) metaMap.set(path, curMeta)
+      if (path.startsWith("skills/")) {
+        const rest = path.slice("skills/".length)
+        const slash = rest.indexOf("/")
+        if (slash > 0) {
+          const sname = rest.slice(0, slash)
+          if (!skillMeta.has(sname)) skillMeta.set(sname, curMeta)
+        }
+      }
     }
   }
   for (const [path, f] of files) {
@@ -597,6 +742,8 @@ async function syncNow(url: string): Promise<Cache | undefined> {
     syncedAt: Date.now(),
     offline: r.offline,
     files,
+    skillBad,
+    skillMeta,
   }
   lastOffline = r.offline
   syncWanted = false
@@ -1611,6 +1758,237 @@ export async function skills(): Promise<SkillSummary[]> {
     if (parsed.ok) out.push({ name: parsed.name, path, description: parsed.description })
   }
   return out.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/**
+ * Snapshot of all skills pushed to the remote repository at one commit, without pending saves.
+ * Any skill with a skipped, linked, invalid, or unreadable file is marked `bad` with a plain reason and has no files.
+ */
+export function library(): LibrarySnapshot {
+  const url = resetIfUrlChanged()
+  if (!url) return { commit: "", skills: new Map() }
+  if (!cache || cache.url !== url) {
+    return { commit: "", ...(lastOffline && { offline: lastOffline }), skills: new Map() }
+  }
+  const byName = new Map<string, LibraryFile[]>()
+  const metaByName = new Map<string, { at: number; who: string; why: string }>()
+  const names = new Set<string>()
+
+  for (const name of cache.skillBad.keys()) names.add(name)
+  for (const [path, f] of cache.files) {
+    if (!path.startsWith("skills/")) continue
+    const rest = path.slice("skills/".length)
+    const slash = rest.indexOf("/")
+    if (slash <= 0) continue
+    const name = rest.slice(0, slash)
+    const rel = rest.slice(slash + 1)
+    if (!SLUG.test(name) || !rel) continue
+    names.add(name)
+    let list = byName.get(name)
+    if (!list) {
+      list = []
+      byName.set(name, list)
+    }
+    list.push({ path: rel, data: f.data, exec: f.exec })
+    if (f.at !== undefined) {
+      const cur = metaByName.get(name)
+      if (!cur || f.at > cur.at) metaByName.set(name, { at: f.at, who: f.who ?? "", why: f.why ?? "" })
+    }
+  }
+
+  const out = new Map<string, LibrarySkill>()
+  for (const name of [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const meta = metaByName.get(name) ?? cache.skillMeta.get(name) ?? { at: 0, who: "", why: "" }
+    const badReason = cache.skillBad.get(name)
+    if (badReason) {
+      out.set(name, { files: [], who: meta.who, why: meta.why, at: meta.at, bad: badReason })
+      continue
+    }
+    const files = (byName.get(name) ?? []).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    const skillMd = files.find(f => f.path === "SKILL.md")
+    if (!skillMd) {
+      out.set(name, { files: [], who: meta.who, why: meta.why, at: meta.at, bad: "Missing SKILL.md." })
+      continue
+    }
+    const parsed = parseSkill(`skills/${name}/SKILL.md`, Buffer.from(skillMd.data).toString("utf8"))
+    if (!parsed.ok) {
+      out.set(name, { files: [], who: meta.who, why: meta.why, at: meta.at, bad: parsed.error })
+      continue
+    }
+    const hasSecret = files.some(f => looksSecret(f.path) || looksSecret(Buffer.from(f.data).toString("utf8")))
+    if (hasSecret) {
+      out.set(name, { files: [], who: meta.who, why: meta.why, at: meta.at, bad: SECRET_REFUSAL })
+      continue
+    }
+    out.set(name, { files, who: meta.who, why: meta.why, at: meta.at })
+  }
+  return {
+    commit: cache.head,
+    ...(cache.offline && { offline: cache.offline }),
+    skills: out,
+  }
+}
+
+const COMMIT_SKILL_SCRIPT = `if [ -n "$OFFLINE" ]; then exit 0; fi
+if [ "$EMPTY" = "0" ]; then
+  found=$(git log --format='%H%x09%(trailers:key=Ichor-Save,valueonly=true,separator=%x09)' "origin/$BRANCH" 2>/dev/null | awk -F'\\t' -v id="$SAVE_ID" '{for(i=2;i<=NF;i++) if($i==id){print $1; exit}}')
+  if [ -n "$found" ]; then
+    printf '@already %s\\n' "$found"
+    exit 0
+  fi
+  if [ -n "$(git ls-tree "origin/$BRANCH" -- "skills/$SKILL_NAME" 2>/dev/null || true)" ]; then
+    echo "@exists"
+    exit 0
+  fi
+fi
+cur_head="\${REMOTE_HEAD:-EMPTY}"
+if [ "$cur_head" != "$EXPECT_HEAD" ]; then
+  echo "@retry"
+  exit 0
+fi
+if [ "$EMPTY" = "1" ]; then
+  git checkout -q --orphan "$BRANCH"
+  git rm -rfq --ignore-unmatch . 2>/dev/null || true
+else
+  git checkout -q -B "$BRANCH" "origin/$BRANCH"
+fi
+check_no_symlink() {
+  local p="$1" acc=""
+  local oldifs="$IFS"; IFS="/"
+  for seg in $p; do
+    acc="\${acc:+$acc/}$seg"
+    if [ -L "$acc" ]; then
+      printf '@symlink %s\\n' "$p"
+      exit 0
+    fi
+  done
+  IFS="$oldifs"
+}
+while IFS='|' read -r mode path b64; do
+  [ -n "$mode" ] || continue
+  check_no_symlink "$path"
+  mkdir -p "$(dirname "$path")"
+  printf '%s' "$b64" | base64 -d > "$path"
+  if [ "$mode" = "755" ]; then
+    chmod 0755 "$path"
+    git add -- "$path"
+    git update-index --chmod=+x -- "$path"
+  else
+    chmod 0644 "$path"
+    git add -- "$path"
+    git update-index --chmod=-x -- "$path"
+  fi
+done
+if git diff --cached --quiet; then
+  printf '@noop %s\\n' "$REMOTE_HEAD"
+  exit 0
+fi
+msg=$(printf '%s\\n\\nIchor-Save: %s\\n' "$WHY" "$SAVE_ID")
+git commit -q -m "$msg"
+new_sha=$(git rev-parse HEAD)
+if push_out=$(git push -q origin "HEAD:refs/heads/$BRANCH" 2>&1); then
+  printf '@pushed %s\\n' "$new_sha"
+else
+  perr=$(printf '%s' "$push_out" | tr '\\r\\n' '  ' | head -c 400)
+  if git fetch -q origin 2>/dev/null; then
+    after_head=$(git rev-parse -q --verify "refs/remotes/origin/$BRANCH" 2>/dev/null || echo "EMPTY")
+    if [ "$after_head" != "$EXPECT_HEAD" ]; then
+      echo "@retry"
+      exit 0
+    fi
+  fi
+  printf '@pusherr %s\\n' "\${perr:-Push failed.}"
+fi
+`
+
+/**
+ * Commits and pushes an entire new skill folder under skills/<name>/ in one commit for "Take into the library".
+ * Allows >20 files (up to 200 files, 100 KB each, 2 MB total) and executable bits, checking looksSecret on every file.
+ * Does NOT widen validWritePath for God saves.
+ */
+export async function saveSkill(
+  name: string,
+  files: readonly SkillInputFile[],
+  why: string,
+  who = "the owner",
+): Promise<{ ok: true; commit: string } | { ok: false; error: string; secret?: boolean }> {
+  const url = resetIfUrlChanged()
+  if (!url) return { ok: false, error: "The God's folder is turned off." }
+  if (typeof name !== "string" || !SLUG.test(name)) {
+    return { ok: false, error: "This skill name is not allowed (use lowercase letters, numbers, and hyphens)." }
+  }
+  if (!Array.isArray(files) || !files.length) return { ok: false, error: "No skill files were given." }
+  if (files.length > MAX_SKILL_FILES) return { ok: false, error: `This skill has too many files (limit is ${MAX_SKILL_FILES}).` }
+  if (looksSecret(why) || looksSecret(who) || looksSecret(name)) return { ok: false, secret: true, error: SECRET_REFUSAL }
+
+  const seen = new Set<string>()
+  let totalBytes = 0
+  let skillMdText: string | undefined
+  const prepared: { fullPath: string; data: Uint8Array; exec: boolean }[] = []
+
+  for (const f of files) {
+    if (!f || typeof f.path !== "string" || !(f.data instanceof Uint8Array)) return { ok: false, error: "Invalid skill file entry." }
+    const fullPath = `skills/${name}/${f.path}`
+    if (!validReadPath(fullPath)) return { ok: false, error: `Path "${hide(f.path).slice(0, 80)}" is not allowed in a skill.` }
+    if (seen.has(fullPath)) return { ok: false, error: `Duplicate file path "${f.path}".` }
+    seen.add(fullPath)
+    if (f.data.byteLength > MAX_FILE_BYTES) return { ok: false, error: `${f.path} exceeds the 100 KB file limit.` }
+    totalBytes += f.data.byteLength
+    if (totalBytes > MAX_SKILL_TOTAL_BYTES) return { ok: false, error: "This skill exceeds the 2 MB total size limit." }
+    if (looksSecret(f.path) || looksSecret(Buffer.from(f.data).toString("utf8"))) {
+      return { ok: false, secret: true, error: SECRET_REFUSAL }
+    }
+    if (f.path === "SKILL.md") skillMdText = Buffer.from(f.data).toString("utf8")
+    prepared.push({ fullPath, data: f.data, exec: !!f.exec })
+  }
+
+  if (skillMdText === undefined) return { ok: false, error: "Skill is missing SKILL.md." }
+  const parsed = parseSkill(`skills/${name}/SKILL.md`, skillMdText)
+  if (!parsed.ok) return { ok: false, error: parsed.error }
+
+  prepared.sort((a, b) => (a.fullPath < b.fullPath ? -1 : a.fullPath > b.fullPath ? 1 : 0))
+  const manifest = prepared.map(f => `${f.exec ? "755" : "644"}|${f.fullPath}|${Buffer.from(f.data).toString("base64")}`).join("\n") + "\n"
+  const saveId = `take-skill-${newId()}`
+
+  return serialized(async () => {
+    for (let attempt = 0; attempt < MAX_SAVE_RETRIES; attempt++) {
+      const headProbe = await homeGit(url, `exit 0\n`, {}, { fetch: true, ms: 60_000 })
+      if (!headProbe.ready || headProbe.offline) {
+        return { ok: false, error: `Cannot save while offline: ${headProbe.offline ?? (headProbe.err || "Could not reach the folder.")}` }
+      }
+      const expectHead = headProbe.empty ? "EMPTY" : headProbe.head
+      const res = await homeGit(
+        url,
+        COMMIT_SKILL_SCRIPT,
+        {
+          SAVE_ID: saveId,
+          SKILL_NAME: name,
+          EXPECT_HEAD: expectHead,
+          WHY: sanitizeWhy(why),
+          GIT_AUTHOR_NAME: sanitizeWho(who),
+          GIT_AUTHOR_EMAIL: "ichor@localhost",
+          GIT_COMMITTER_NAME: "Ichor",
+          GIT_COMMITTER_EMAIL: "ichor@localhost",
+        },
+        { fetch: false, input: manifest, ms: 120_000 },
+      )
+      if (!res.ready || res.offline) {
+        return { ok: false, error: `Cannot save while offline: ${res.offline ?? (res.err || "Could not reach the folder.")}` }
+      }
+      if (/^@exists$/m.test(res.out)) return { ok: false, error: "A skill with this name is already in the library." }
+      const sym = /^@symlink (.+)$/m.exec(res.out)?.[1]
+      if (sym) return { ok: false, error: `Refused: ${sym} is a symlink.` }
+      const pushed = /^@(?:pushed|already|noop) ([0-9a-f]{40,64})?$/m.exec(res.out)
+      if (pushed) {
+        await syncNow(url)
+        return { ok: true, commit: pushed[1] || cache?.head || "" }
+      }
+      if (/^@retry$/m.test(res.out)) continue
+      const perr = /^@pusherr (.*)$/m.exec(res.out)?.[1]?.trim() || res.err || "Could not push the skill."
+      return { ok: false, error: perr }
+    }
+    return { ok: false, error: "Could not push right now because the folder kept changing. Try again." }
+  })
 }
 
 /** Returns the current push/error status of a queued save id (used when a multi-step God turn posts its final reply later). */
