@@ -34,7 +34,9 @@ export default async (t: Trial) => {
   /** Lets so much of the hour of this one quest be over. HOUR itself would count for every quest. */
   function passTime(c: Ctx, id: string, minutes: number) {
     const q = c.store.get("quest", id)!
-    c.store.save("quest", { ...q, clock: { ...q.clock, from: Date.now() - minutes * MIN } })
+    // The plan is as old as that too: one that has just come is given its time to be written first.
+    const events = q.events?.map(e => e.what === "planned" ? { ...e, at: e.at - minutes * MIN } : e)
+    c.store.save("quest", { ...q, events, clock: { ...q.clock, from: Date.now() - minutes * MIN } })
   }
 
   /** The rest that part 1 names must still belong to the campaign and to the cut, and so must what its Leader reads. */
