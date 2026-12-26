@@ -22,6 +22,10 @@ The [God’s instructions](../../src/prompts.ts) keep related edits together and
 
 If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
 
+## Delete a quest
+
+The owner can send **Delete quest 3** in the workspace chat, using the intended number, or reply **Delete it** directly to a current question such as “Delete quest 3 or keep it as a cancelled record?” On a quest question, **Reject and delete this quest** explicitly requests removal. [Reject quest](quests.md) alone keeps a stopped record. To resolve an unclear target, send the exact number in a new message. Check the God’s reply for the result. A deletion request does not restart planning. See [request checks](../../src/god/delete.ts) and [regressions](../../deploy/tests/god-delete-quest.ts).
+
 ## Continuity
 
 Use the owner-only to-do list beside Quests for the God’s own follow-ups. It supports automatic wakes, up to 20 open entries, 200 characters per entry and a week of ended history. A to-do can point to a quest. Track the actual implementation and proof on that quest.
