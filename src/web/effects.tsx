@@ -55,7 +55,7 @@ export function triggerMoment(m: MomentDetail) {
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
+type PendingDelivery = { deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -73,11 +73,23 @@ function addPending(item: PendingDelivery) {
 let mounting: MutationObserver | undefined
 let submitted: string | undefined
 
+function unseen(d: PendingDelivery, cutoff: number) {
+  return d.ended === undefined || d.ended > cutoff || (d.deferredThrough ?? -1) >= cutoff
+}
+
 function markSeen(list: PendingDelivery[]) {
   for (const d of list) bloomedIds.add(d.id)
   const newestEnded = list.reduce((m, d) => Math.max(m, d.ended ?? 0), 0)
-  if (newestEnded > 0) {
-    localFeast = Math.max(localFeast, newestEnded)
+  if (newestEnded > 0 && newestEnded > localFeast) {
+    // Our own feast echo must not erase a different city's pending bloom.
+    // A later watermark from another device still counts.
+    for (const d of pendingDeliveries) {
+      if (d.ended === undefined || d.ended > newestEnded) continue
+      d.deferredThrough = newestEnded
+      d.silent = true
+      d.past = true
+    }
+    localFeast = newestEnded
     order("feast", { at: newestEnded })
   }
 }
@@ -97,7 +109,7 @@ function acceptDelivery(detail: MomentDetail) {
   if (!submitted || detail.questId !== submitted) return true
   submitted = undefined
   const batch = cityDeliveries(pendingDeliveries.filter(d =>
-    !d.unmatched && d.project === detail.project && (d.ended === undefined || d.ended > localFeast)))
+    !d.unmatched && d.project === detail.project && unseen(d, localFeast)))
   queueMicrotask(flushDeliveries)
   if (!batch.some(d => d.id === detail.questId)) return false
   const accepted = new Set(batch)
@@ -151,7 +163,7 @@ function flushDeliveries() {
   const f = currentFeast()
   const cutoff = Math.max(f ?? -1, localFeast)
   const list = pendingDeliveries.filter(
-    d => !bloomedIds.has(d.id) && (typeof d.ended !== "number" || d.ended > cutoff),
+    d => !bloomedIds.has(d.id) && unseen(d, cutoff),
   )
   pendingDeliveries = []
   if (!list.length) return
@@ -232,7 +244,7 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
 onFeastUpdate(feast => {
   if (feast > localFeast) localFeast = feast
   if (pendingDeliveries.length) {
-    pendingDeliveries = pendingDeliveries.filter(d => typeof d.ended !== "number" || d.ended > localFeast)
+    pendingDeliveries = pendingDeliveries.filter(d => unseen(d, localFeast))
     if (!pendingDeliveries.length) { mounting?.disconnect(); mounting = undefined }
   }
 })

@@ -1,4 +1,5 @@
 import { visibleBox, writingRects, type VisibleBox } from "./places.ts"
+import { reducedMotion } from "./prefs.ts"
 import type { MomentDetail, Place } from "./types.ts"
 
 type Frame = NonNullable<ReturnType<NonNullable<Place["map"]>>>
@@ -187,6 +188,16 @@ export function mapPlace(detail: MomentDetail): Place | null {
       if (folded || !visible || visible.width < 4 || visible.height < 4) {
         // The list has a 16px gutter, clear even beside the Delivered button.
         if (list) masks.push(new DOMRect(clip.left + 16, clip.top, clip.width - 16, clip.height))
+        // A full list has no room for still words. Use the empty part of
+        // the World row, keeping the glow anchored to the list bottom.
+        if (folded && reducedMotion()) {
+          const back = visibleBox(root.querySelector(".atlas-city-back"))?.visible
+          if (back && back.bottom <= clip.top) {
+            masks.push(back, new DOMRect(clip.left, back.bottom, clip.width, clip.top - back.bottom))
+            clip.height += clip.top - back.top
+            clip.y = back.top
+          }
+        }
         return edgeFrame(rect, clip, masks, list, folded)
       }
       if (list) cardMasks(el, clip, masks)

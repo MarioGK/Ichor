@@ -4,7 +4,7 @@ import { findChromium, withPage } from "../page-kit.ts"
 
 if (!findChromium()) {
   console.log("Atlas effect places skipped because Chromium is unavailable.")
-  process.exit(0)
+  process.exit(process.argv.includes("--require-browser") ? 1 : 0)
 }
 
 // Exercise the public lookup on the real page DOM without a production test hook.
@@ -127,10 +127,6 @@ try {
     // A delivery in Storage used to hold the only delivery slot even after
     // the stage gave up looking for its card in Pages.
     const status = "window.__ichorEffects.status()"
-    const ended = Date.now()
-    live.change("quest", "q3", { state: "delivered", ended, round: 2 })
-    await Bun.sleep(1350)
-    assert.equal(await page.eval(`${status}.played.some(m => m.questId === "q3")`), false)
     await page.eval(`const pad = document.createElement("div")
       pad.style.cssText = "position:fixed;inset:0;z-index:999999"
       document.body.append(pad)`)
@@ -138,6 +134,10 @@ try {
     await page.eval("pad.remove()")
     await page.waitFor(`${status}.audio.state === "suspended"`)
     await page.eval("window.__ichorEffects.resetStats()")
+    const ended = Date.now()
+    live.change("quest", "q3", { state: "delivered", ended, round: 2 })
+    await Bun.sleep(2450)
+    assert.equal(await page.eval(`${status}.played.some(m => m.questId === "q3")`), false)
     live.change("quest", "q4", { state: "delivered", ended: ended + 1, round: 2 })
     await page.waitFor(`document.querySelector('#effect[data-name="delivered"] canvas')?.width &&
       ${status}.played.at(-1)?.questId === "q4" && ${status}.audio.played === 1`,
@@ -145,7 +145,72 @@ try {
     await page.waitFor(`!${status}.playing && !${status}.queued && !${status}.audio.active`)
     assert.equal(await page.eval(`${status}.audio.played`), 1)
     assert.equal(await page.eval(`${status}.played.filter(m => m.questId === "q4").length`), 1)
-    console.log("Storage stayed quiet and the next Pages delivery bloomed and sounded once")
+    const idle = `!${status}.playing && !${status}.queued && !${status}.audio.active && ${status}.audio.state === "suspended"`
+    assert.equal(live.get("user", "me").feast, ended + 1)
+    await page.eval('location.hash = "w/Lantern"')
+    await page.waitFor(`document.querySelector('.atlas-world') && ${status}.played.at(-1)?.questId === "q3"`,
+      { label: "Older Storage delivery blooms on World after Pages" })
+    await page.waitFor(idle)
+    assert.equal(await page.eval(`${status}.audio.played`), 1)
+    assert.equal(await page.eval(`${status}.played.filter(m => m.questId === "q3").length`), 1)
+    console.log("Pages bloomed with sound, then Storage bloomed once in silence on World")
+
+    await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+    await page.eval('location.hash = "w/Lantern/city/pages"')
+    await page.waitFor(`!!document.querySelector('.atlas-city-delivered[aria-expanded=false]')`)
+    await page.eval(`window.beforeFocus = document.activeElement
+      window.beforeTop = document.querySelector(".atlas-city-scroll").scrollTop`)
+    live.change("quest", "q5", { state: "delivered", ended: Date.now(), round: 2 })
+    await page.waitFor(`!!document.querySelector('#effect[data-still=true][data-edge=bottom] p')`)
+    await page.eval(`(() => {
+      const p = document.querySelector("#effect p"), r = p.getBoundingClientRect()
+      check(p.textContent === "#5 is live" && !p.dataset.srOnly && getComputedStyle(p).opacity === "1"
+        && r.width > 1 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight,
+        "Folded delivery words are invisible")
+      for (const el of document.querySelectorAll(".atlas-city-view :is(a,button,h1,h2,p),.tabbar")) {
+        const b = el.getBoundingClientRect()
+        check(r.right <= b.left || r.left >= b.right || r.bottom <= b.top || r.top >= b.bottom,
+          "Words cover " + el.className)
+      }
+      check(document.activeElement === beforeFocus && document.querySelector(".atlas-city-scroll").scrollTop === beforeTop
+        && document.querySelector('.atlas-city-delivered[aria-expanded=false]'), "Changed the folded list")
+    })()`)
+    await page.waitFor(idle)
+    console.log("Still words visible with Delivered folded and controls clear")
+
+    // Observe the engine's own resumes after the unlock tap, including late
+    // ones. Never wake the context from the test.
+    await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
+    await page.eval(`location.hash = "w/Lantern"
+      window.delays = []
+      const resume = AudioContext.prototype.resume
+      AudioContext.prototype.resume = function() {
+        const start = performance.now()
+        const result = resume.call(this)
+        result.then(() => delays.push(performance.now() - start))
+        return result
+      }`)
+    await page.waitFor(`document.querySelector(".atlas-world") && ${idle}`)
+    await page.cdp("Emulation.setCPUThrottlingRate", { rate: 4 })
+    let played = 0
+    for (let i = 0; i < 10; i++) {
+      const id = "q" + (6 + i)
+      await page.eval("window.__ichorEffects.resetStats()")
+      live.change("quest", id, { state: "judging" })
+      await page.waitFor(`${status}.played.at(-1)?.questId === "${id}" && delays.length === ${i + 1} && ${idle}`)
+      const ms = await page.eval<number>("delays.at(-1)")
+      const sounds = await page.eval<number>(`${status}.audio.played`)
+      console.log("4x CPU", id, "resume ms", ms, "sounds", sounds)
+      assert.ok(sounds === 0 || sounds === 1)
+      if (ms > 140) assert.equal(sounds, 0, "late playback")
+      // The engine starts its deadline before calling resume and checks it after our observer.
+      if (ms < 135) assert.equal(sounds, 1, "timely resume missed")
+      played += sounds
+    }
+    await page.cdp("Emulation.setCPUThrottlingRate", { rate: 1 })
+    assert.ok(played > 0, "No ordinary suspended-context playback")
+    assert.equal(await page.eval(`${status}.played.filter(m => m.questId === "q3").length`), 1)
+    console.log("4x CPU suspended-context sounds", played, "of 10")
   })
 } finally {
   live.close()
