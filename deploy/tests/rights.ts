@@ -104,7 +104,7 @@ try {
 
   // 3. Orders of the owner are refused, whatever is in them.
   for (const [order, right] of Object.entries(ORDERS)) if (right.who === "owner") await mem.refused(order, { id: "harbor", project: "harbor" }, ONLY)
-  for (const x of [{ push: "alone" }, { url: "https://example.invalid/x.git" }, { branch: "x" }, { live: "" }, { archived: true }, { routing: "do it" }, { members: ["out"] }]) await mem.refused("project", { id: "harbor", ...x }, ONLY)
+  for (const x of [{ push: "alone" }, { url: "https://example.invalid/x.git" }, { branch: "x" }, { live: "" }, { archived: true }, { routing: "do it" }, { members: ["out"] }, { owners: ["mem"] }, { peopleRev: 0 }]) await mem.refused("project", { id: "harbor", ...x }, ONLY)
   await mem.refused("project", { url: "https://example.invalid/new.git" }, ONLY)
   await mem.refused("leader", { id: "lh", archived: true }, ONLY)
   await mem.refused("rent.console", { id: "rented-1", action: "command", command: "pwd" }, ONLY)
@@ -206,6 +206,66 @@ try {
   await mem.until("A change in their God is not told", m => m.doc?.id === "h1" && m.doc.state === "asking")
   quiet("A change", mem.told); need(!mem.told.some(m => /^(quarry|q1|vq)$/.test(m.gone ?? "")), "A member hears of a God that is not theirs")
 
+  // Project ownership is private to Harbor and never changes the account's global permissions.
+  const outsider = live("other"), second = live("owner")
+  const outside = await outsider.until("No Quarry session", m => m.docs && m)
+  deepStrictEqual(outside.docs.project.map((p: any) => p.id), ["quarry"])
+  const initial = await second.until("No owner session", m => m.docs?.project)
+  const harbor = initial.find((p: any) => p.id === "harbor")
+  deepStrictEqual(harbor.owners ?? [], [])
+  need((harbor.peopleRev ?? 0) === 0, "Unexpected initial revision")
+  const grant = { project: "harbor", user: "mem", role: "owner", peopleRev: 0 }
+  await mem.refused("people.role", grant, ONLY)
+  await outsider.refused("people.role", grant, ONLY)
+  for (const bad of [
+    { project: "bad/id" }, { user: "" }, { user: 1 }, { role: "admin" }, { role: undefined },
+    { peopleRev: undefined }, { peopleRev: null }, { peopleRev: "0" }, { peopleRev: -1 },
+    { peopleRev: 0.5 }, { peopleRev: Number.MAX_SAFE_INTEGER + 1 }, { owners: ["mem"] },
+  ]) {
+    const why = await owner.refused("people.role", { ...grant, ...bad })
+    need(why !== ONLY && why !== "That did not work.", "Expected an explicit role refusal")
+  }
+
+  await owner.refused("people.role", { ...grant, user: "other" })
+  for (const role of ["owner", "member"]) await owner.refused("people.role", { ...grant, user: "owner", role })
+
+  const changed = (rev: number) => owner.until(`No Harbor revision ${rev}`, m => m.doc?.id === "harbor" && m.doc.peopleRev === rev && m.doc)
+  owner.send("people.add", { project: "harbor", email: "out@example.invalid" })
+  const joined = await changed(1)
+  deepStrictEqual(joined.members.slice().sort(), ["mem", "out"])
+  deepStrictEqual(joined.owners ?? [], [])
+  const watch = live("out")
+  await watch.until("New member cannot connect", m => m.docs)
+  const compete = (page: typeof owner, user: string) => {
+    page.send("people.role", { ...grant, user, peopleRev: 1, ack: user })
+    return page.until("No role acknowledgement", m => m.ack === user && m)
+  }
+  const [a, b] = await Promise.all([compete(owner, "mem"), compete(second, "out")])
+  need(!!a.wrong !== !!b.wrong, "Exactly one role change must win the revision")
+  deepStrictEqual((await changed(2)).owners, [a.wrong ? "out" : "mem"])
+  owner.send("people.role", { ...grant, user: a.wrong ? "mem" : "out", peopleRev: 2 })
+  const both = await changed(3)
+  deepStrictEqual(both.owners.slice().sort(), ["mem", "out"])
+  deepStrictEqual(both.members.slice().sort(), ["mem", "out"])
+  const promoted = live("mem")
+  const view = await promoted.until("No project Owner session", m => m.docs && m)
+  quiet("Project Owner", view)
+  need(view.me.role === "member" && view.home === undefined, "Project ownership granted global access")
+  deepStrictEqual(view.docs.project.map((p: any) => p.id), ["harbor"])
+  const privateFields = /"(owners|peopleRev)":/
+  need(!privateFields.test(JSON.stringify(view)), "Role metadata leaked on reconnect")
+  const demote = { ...grant, user: "out", role: "member", peopleRev: 3 }
+  await promoted.refused("people.role", demote, ONLY)
+  await promoted.refused("people.role", { ...grant, project: "quarry", user: "other" }, ONLY)
+  await promoted.refused("rent.console", { id: "rented-1", action: "command", command: "pwd" }, ONLY)
+  need(await status("/media/mq1") === 404, "Project ownership opened Quarry")
+  owner.send("people.role", demote)
+  const one = await changed(4)
+  deepStrictEqual(one.owners, ["mem"])
+  deepStrictEqual(one.members.slice().sort(), ["mem", "out"])
+  await owner.refused("people.role", { ...grant, user: "out", peopleRev: 3 })
+  promoted.close()
+
   // 9. Taken out: all is gone at once on the open page, and nothing opens any more.
   mem.told.length = 0
   owner.send("people.remove", { project: "harbor", user: "mem" })
@@ -216,6 +276,20 @@ try {
   need(await status("/media/mh") === 404 && await status("/live") === 403 && await status("/quota") !== 200, "Somebody who was taken out still gets something")
   mem.told.length = 0
   need(!(await find("pier")).length, "Somebody who was taken out still finds something")
+  const removed = await changed(5)
+  deepStrictEqual(removed.owners ?? [], [])
+  deepStrictEqual(removed.members, ["out"])
+  await watch.until("No removal update", m => m.doc?.id === "harbor" && !m.doc.members.includes("mem"))
+  quiet("Project role updates", watch.told)
+  need(!privateFields.test(JSON.stringify(watch.told)), "Role metadata leaked in live updates")
+  need(!outsider.told.some(m => m.doc?.id === "harbor"), "Quarry heard a Harbor update")
+  watch.close(); outsider.close(); second.close()
+  owner.send("people.add", { project: "harbor", email: "mem@example.invalid" })
+  const back = await changed(6)
+  deepStrictEqual(back.members.slice().sort(), ["mem", "out"])
+  deepStrictEqual(back.owners ?? [], [])
+  await owner.refused("people.role", { ...grant, peopleRev: 4 })
+  await mem.refused("people.role", { ...grant, peopleRev: 6 }, ONLY)
   owner.send("project", { id: "harbor", archived: true })
   await owner.until("Harbor was not archived", m => m.doc?.id === "harbor" && m.doc.archived)
   await owner.refused("places", { project: "harbor", places: moved }, "This workspace is archived. Bring it back first.")
@@ -223,6 +297,13 @@ try {
   const projects = await reopened.until("No projects on reconnect", m => m.docs?.project)
   deepStrictEqual(projects.find((p: any) => p.id === "harbor").places, boats)
   need(!projects.find((p: any) => p.id === "quarry").places, "A member placed a city in Quarry")
+  const restored = projects.find((p: any) => p.id === "harbor")
+  deepStrictEqual(restored.owners ?? [], [])
+  need(restored.peopleRev === 6, "A stale grant changed the revision")
+  const quarry = projects.find((p: any) => p.id === "quarry")
+  deepStrictEqual(quarry.members, ["other"])
+  deepStrictEqual(quarry.owners ?? [], [])
+  need((quarry.peopleRev ?? 0) === 0, "Harbor changed Quarry's revision")
   reopened.close()
   owner.close(); mem.close()
 

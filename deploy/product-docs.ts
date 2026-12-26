@@ -31,10 +31,10 @@ function reference() {
       t.place === "god" ? "Workspace" : "Ichor", t.name + " " + code(t.id), t.who, t.what,
     ])),
     "## Quest actions",
-    "The owner can request every action. The member column uses " + code("own") + " for quests requested by that member and " + code("owner") + " for owner-only actions. State and recovery restrictions still apply. See [quest lifecycle](quests.md).",
+    "The global owner can request every action. The member column uses " + code("own") + " for quests requested by that member and " + code("owner") + " for actions reserved to the global owner. State and recovery restrictions still apply. See [quest lifecycle](quests.md).",
     table(["Action", "Permission"], Object.entries(MOVES).map(([k,v]) => [code(k), v])),
     "## Live orders",
-    "These are the [server permission rules](../../src/rights.ts) for the live connection. All means a signed-in user with access, subject to the handler's checks. Member fields are the permitted input names for the stated scope. See [access](access.md) before exposing any additional data.",
+    "These are the [server permission rules](../../src/rights.ts) for the live connection. An owner permission requires the global owner. Project Owners retain member permissions here. Only the global owner can [change project roles](access.md#project-ownership) through the [people.role order](../../src/orders/people.ts), covered by [socket tests](../../deploy/tests/rights.ts). All means a signed-in user with access, subject to the handler's checks. Member fields are the permitted input names for the stated scope. See [access](access.md) before exposing any additional data.",
     table(["Order", "Permission", "Member scope", "Member fields"], Object.entries(ORDERS).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([k,v]) => [
       code(k), v.who, v.who === "member" ? v.of : "", v.who === "member" ? v.fields.map(code).join(", ") : "",
     ])),
