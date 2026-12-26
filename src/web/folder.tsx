@@ -7,6 +7,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../home.ts"
 import type { Project } from "../types.ts"
+import folderCss from "./folder.css" with { type: "text" }
 import { holds, onFolder, order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { where } from "./where.ts"
@@ -1370,6 +1371,7 @@ export function FolderPage({ path }: { path: string }) {
         <h1>God's folder</h1>
       </header>
       <div className="page">
+        <style>{folderCss}</style>
         <div className="folder-column">
           {creating === "skill" ? <form className="folder-editor boxed" onSubmit={submitNewSkill}>
             <div className="folder-editor-head">
@@ -1523,6 +1525,7 @@ export function FolderPage({ path }: { path: string }) {
       {mode === "history" && <button type="button" className="quiet" onClick={() => setMode("read")}>File</button>}
     </header>
     <div className="page">
+      <style>{folderCss}</style>
       <div className="folder-column">
         {mode === "edit" ? <form ref={editor} className="folder-editor" onSubmit={e => submitEdit(e)}>
           <FolderStatusBanner status={home} onRetry={retrySync} />
