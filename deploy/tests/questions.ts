@@ -4,7 +4,7 @@
  * 2. Draws every QuestionCard view (choices, several parts, no choices, answered by owner and God,
  *    closed, secret, unread, approval, guest, offline) plus Message (loaded & unloaded quest),
  *    QuestCardView and QuestPageView; verifies none holds an outside address or "T3 Code" or "thread".
- * 3. Verifies counters (collectGoldItems, buildAwayStats, buildChatStream, questGlance, openNeeds):
+ * 3. Verifies counters (collectGoldItems, buildChatStream, questGlance, openNeeds):
  *    one entry per open question with right words, cleared once answered with a button.
  * 4. Starts a real Ichor subprocess (ICHOR_EMPTY=1) and tests WebSocket `answer` order, HTTP
  *    POST /api/quest/<ref> { what: "answer" }, guest refusal, double-answer refusal, second owner
@@ -45,7 +45,7 @@ const home = process.env.ICHOR_HOME!
 const { formatAnswerForAgent } = await import("../../src/ask.ts")
 const { openNeeds } = await import("../../src/needs.ts")
 const { QuestCardView } = await import("../../src/web/game/board.tsx")
-const { buildAwayStats, buildChatStream, collectGoldItems, Message } = await import("../../src/web/game/chat.tsx")
+const { buildChatStream, collectGoldItems, Message } = await import("../../src/web/game/chat.tsx")
 const { questGlance } = await import("../../src/web/game/glance.ts")
 const { QuestPageView } = await import("../../src/web/game/quest.tsx")
 const {
@@ -57,7 +57,7 @@ const {
 } = await import("../../src/web/game/question.tsx")
 const { freePort } = await import("../side.ts")
 const madeUp = await import("../made-up.ts")
-import type { Message as MessageDoc, Project, Quest, Question, Room, User } from "../../src/types.ts"
+import type { Message as MessageDoc, Project, Quest, Question, User } from "../../src/types.ts"
 import type { QuestionCardProps } from "../../src/web/game/question.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -405,16 +405,6 @@ function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): strin
   need(!goldOpen[0]!.detail.includes("Stuck, needs a decision"), `collectGoldItems wrong wording: ${goldOpen[0]!.detail}`)
   need(goldOpen[0]!.detail.includes("The builder of task 1 asks"), `collectGoldItems expected question wording: ${goldOpen[0]!.detail}`)
 
-  const awayOpen = buildAwayStats({
-    messages: [askMsg],
-    quests: [qOpen],
-    projects: [madeUp.project],
-    awaySince: NOW - 60 * 60_000,
-    guest: false,
-    meId: "owner",
-  })
-  eq(awayOpen?.needs, 1, "buildAwayStats must count 1 need, not 2")
-
   const glOpen = questGlance(qOpen, { tasks: baseTasks, project: madeUp.project, now: NOW })
   eq(glOpen.state, "Question", "questGlance state must be Question")
   need(glOpen.you && glOpen.you.moves.length > 0, "questGlance buildYou must populate you for open question")
@@ -489,21 +479,13 @@ const pDoc: Project = {
   rule: "any",
   servers: [],
   push: "ask",
+  expected: ["guest@example.com"],
   models,
-}
-const roomDoc: Room = {
-  id: "r-qtest",
-  name: "Hall",
-  owner: "owner",
-  members: ["owner"],
-  gods: [pDoc.id],
-  at: now - 3600_000,
 }
 const qWs: Quest = {
   id: "q-ws",
   n: 1,
   project: pDoc.id,
-  room: roomDoc.id,
   title: "WS question quest",
   goal: "Answer via socket",
   state: "working",
@@ -615,7 +597,6 @@ const qCliTwo: Quest = {
 
 putDoc.run("user", "owner", JSON.stringify({ id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: now - 86_400_000 } satisfies User))
 putDoc.run("project", pDoc.id, JSON.stringify(pDoc))
-putDoc.run("room", roomDoc.id, JSON.stringify(roomDoc))
 for (const q of [qWs, qApi, qCliOne, qCliTwo]) putDoc.run("quest", q.id, JSON.stringify(q))
 db.close()
 
@@ -714,18 +695,16 @@ try {
   await wsOwner1.until("Owner 1 hello", m => m.hello && m)
   await wsOwner2.until("Owner 2 hello", m => m.hello && m)
 
-  // Invite and sign in a real guest for Hall.
-  wsOwner1.send("room.invite", { id: roomDoc.id })
-  const invite = await wsOwner1.until<{ url: string }>("Invite URL", m => m.invite)
-  const joinStart = await stay(new URL(invite.url).pathname)
+  // Sign in a real member of Lantern via OAuth.
+  const joinStart = await stay("/auth/login")
   const loginCookie = cookieOf(joinStart, "ichor-login")
   oauthAsked = new URL(joinStart.headers.get("location") ?? baseUrl).searchParams
   const cb = await stay(`/auth/callback?code=1&state=${oauthAsked.get("state")}`, { headers: { cookie: loginCookie } })
   const guestCookie = cookieOf(cb, "ichor")
-  need(cb.status === 303 && guestCookie, "Guest sign-in failed")
+  need(cb.status === 303 && guestCookie, "Member sign-in failed")
   wsGuest = openWs(guestCookie)
-  const guestHello = await wsGuest.until("Guest hello", m => m.hello && m)
-  eq(guestHello.me.role, "guest", "Guest role mismatch")
+  const guestHello = await wsGuest.until("Member hello", m => m.hello && m)
+  eq(guestHello.me.role, "member", "Member role mismatch")
 
   // 3a. Guest sends WS `answer` -> refused; question stays open.
   wsGuest.send("answer", { quest: qWs.id, question: "q-ws-q1", text: "Guest answer" })

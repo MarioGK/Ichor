@@ -4,11 +4,13 @@
  * Built on src/web/game/sigil/being.ts, levels.ts, world.ts, glance.ts, kit.tsx, and src/level.ts.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { sends } from "../device.ts"
 import { levelOf, memoryRoom } from "../../level.ts"
 import { badge, needsYou } from "../../status.ts"
 import type { Leader, Project, Quest, Task, Tavern, User } from "../../types.ts"
+import { Dictation, notifySent } from "../dictation.tsx"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLive } from "../live.ts"
+import { order, useAllTasks, useLive, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
 import { useJumpSeq } from "./search.tsx"
@@ -782,6 +784,7 @@ function HeroStage({
   const l = r.leader
   const isLit = r.beingState === "working" || r.beingState === "fighting"
   const milestone = nextVisualMilestone(r.level)
+  const owner = useOwner()
   const levelMarkUrl = useMemo(
     () => svgUrl(levelMark(r.level, { tone: theme === "light" ? "light" : "dark", size: 24 })),
     [r.level, theme],
@@ -951,10 +954,10 @@ function HeroStage({
                     </div>
                     <Markdown text={s.text} />
                   </div>
-                  <QuietForget
+                  {owner && <QuietForget
                     label={`Forget skill ${s.name}`}
                     onConfirm={() => (onForgetSkill ? onForgetSkill(l.id, s.id) : order("leader.forget", { id: l.id, skill: s.id }))}
-                  />
+                  />}
                 </li>
               ))}
             </ul>
@@ -983,10 +986,10 @@ function HeroStage({
                       )}
                     </div>
                   </div>
-                  <QuietForget
+                  {owner && <QuietForget
                     label="Forget memory note"
                     onConfirm={() => (onForgetMemory ? onForgetMemory(l.id, m.id) : order("leader.forget", { id: l.id, memory: m.id }))}
-                  />
+                  />}
                 </li>
               ))}
             </ul>
@@ -995,7 +998,7 @@ function HeroStage({
       </div>
 
       {/* Quiet Archive / Bring back footer on hairline */}
-      <div className="gh-archive-row">
+      {owner && <div className="gh-archive-row">
         <p className="gh-archive-note">
           {l.archived ? "Gets no new quest." : "Gets no new quest, and finishes the one it has."}
         </p>
@@ -1019,7 +1022,7 @@ function HeroStage({
             Archive
           </Button>
         )}
-      </div>
+      </div>}
     </section>
   )
 }
@@ -1057,6 +1060,12 @@ export const TavernFeed = memo(function TavernFeed({
   const [flashed, setFlashed] = useState<string | undefined>()
   const [topicFilter, setTopicFilter] = useState<string>("all")
   const [text, setText] = useState("")
+  const textRef = useRef(text)
+  textRef.current = text
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const type = (t: string) => { textRef.current = t; setText(t) }
+  const tavernField = `tavern ${project.id}`
+  const tavernTarget = useMemo(() => ({ project: project.id }), [project.id])
   const endRef = useRef<HTMLDivElement>(null)
 
   const allSaid = useMemo(
@@ -1148,16 +1157,17 @@ export const TavernFeed = memo(function TavernFeed({
 
   const hrefOf = (q: Quest) => (questHref ? questHref(q) : `#w/${q.project}/quest/${q.id}`)
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const trimmed = text.trim()
+  const send = () => {
+    const trimmed = textRef.current.trim()
     if (!trimmed) return
     const ok = onSend ? onSend(trimmed) : order("tavern", { project: project.id, text: trimmed })
     if (ok) {
+      notifySent(tavernField, trimmed)
       feel("send")
-      setText("")
+      type("")
     }
   }
+  const submit = (e: FormEvent) => { e.preventDefault(); send() }
 
   return (
     <div className="gh-wrap gh-tavern">
@@ -1288,20 +1298,22 @@ export const TavernFeed = memo(function TavernFeed({
       {!project.archived && (
         <form className="gh-tavern-form" onSubmit={submit}>
           <textarea
+            ref={areaRef}
             className="gh-tavern-input"
             value={text}
             rows={1}
             maxLength={1000}
             placeholder="Write to the Leaders"
             aria-label="Write into the tavern"
-            onChange={e => setText(e.target.value)}
+            onChange={e => type(e.target.value)}
             onKeyDown={e => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e)
+              if (sends(e)) submit(e)
             }}
           />
           <Button type="submit" kind="main" disabled={!text.trim()}>
             Write
           </Button>
+          <Dictation field={tavernField} target={tavernTarget} value={text} onChange={type} textarea={areaRef} onSend={send} />
         </form>
       )}
     </div>

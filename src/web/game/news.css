@@ -1,0 +1,262 @@
+/* ==========================================================================
+   ICHOR GAME — "Since you left" card on All Gods
+   Dark forged plate with arterial crimson hairline; compact rows for phone,
+   >=44px tap targets, sticky head when expanded so "Got it" stays in reach.
+   ========================================================================== */
+
+.nw-card {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--seam-2);
+  border-top: 2px solid var(--blood);
+  border-radius: 3px;
+  background: var(--plate);
+  color: var(--text);
+}
+
+.nw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 50px;
+  padding: 5px 10px 5px 12px;
+  border-bottom: 1px solid var(--seam);
+  background: var(--plate);
+}
+
+.nw-card[data-expanded="true"] .nw-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.nw-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nw-title {
+  font-size: 14px;
+  font-weight: 740;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  margin: 0;
+  white-space: nowrap;
+}
+
+.nw-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 2px;
+  border: 1px solid var(--blood-border);
+  background: var(--blood-soft);
+  color: var(--blood-bright);
+  font: 740 12px/1 var(--mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.nw-got {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+
+.nw-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nw-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border-top: 1px solid var(--seam);
+}
+
+.nw-row:first-child {
+  border-top: 0;
+}
+
+.nw-row-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px 6px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+
+.nw-row-main:hover {
+  background: var(--plate-2);
+}
+
+.nw-row-main:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+.nw-row-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+}
+
+.nw-row-gets {
+  font-size: 13.5px;
+  font-weight: 560;
+  line-height: 1.3;
+  color: var(--text);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.nw-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--dim);
+}
+
+.nw-row-god {
+  color: var(--silver);
+  font-weight: 620;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.nw-row-num {
+  flex: none;
+  white-space: nowrap;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+
+.nw-try {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  margin-right: 8px;
+  padding: 0 11px;
+  border: 1px solid var(--blood-border);
+  border-radius: 3px;
+  background: var(--raise);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 660;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+.nw-try:hover {
+  border-color: var(--blood-bright);
+  background: var(--blood-soft);
+}
+
+.nw-try:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 2px;
+}
+
+.nw-foot {
+  border-top: 1px solid var(--seam);
+}
+
+.nw-more {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--silver);
+  font: 640 13px/1 inherit;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.nw-more:hover {
+  background: var(--plate-2);
+  color: var(--text);
+}
+
+.nw-more:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+@media (max-width: 759px) {
+  .nw-head {
+    min-height: 48px;
+    padding: 4px 8px 4px 10px;
+  }
+
+  .nw-row-main {
+    min-height: 46px;
+    gap: 8px;
+    padding: 5px 6px 5px 10px;
+  }
+
+  .nw-row-gets {
+    font-size: 13px;
+    line-height: 1.28;
+    -webkit-line-clamp: 4;
+  }
+
+  .nw-try {
+    margin-right: 6px;
+    padding: 0 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) {
+    .nw-row-main,
+    .nw-try,
+    .nw-more,
+    .nw-got {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}

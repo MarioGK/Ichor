@@ -140,6 +140,7 @@ stream=""
 
 target="$base/$ID"
 [ ! -L "$target" ] || { echo "Symlink at target directory." >&2; exit 1; }
+[ ! -e "$target" ] || [ -d "$target" ] || { echo "Target is not a directory." >&2; exit 1; }
 
 if [ -e "$target" ]; then
   old=$(mktemp -d "$base/.old-$ID.XXXXXX")

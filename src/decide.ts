@@ -15,7 +15,6 @@ import * as prompts from "./prompts.ts"
 import { act, add, clean, list } from "./quests.ts"
 import { all, get } from "./store.ts"
 import type { Message, Project, Quest, Question, TurnDone } from "./types.ts"
-import { liveRoom } from "./waits.ts"
 
 export type DecisionAction = "go" | "change" | "push" | "again" | "anyway" | "stop"
 
@@ -52,9 +51,9 @@ export function isOwnerTurn(notes: readonly Pick<Message, "from" | "by" | "habit
 /** Short unique tag for an open question in the God's prompt, e.g. "q2-1". */
 export const questionTag = (q: Pick<Quest, "n">, question: Pick<Question, "n">) => `q${q.n}-${question.n}`
 
-/** True when at least one open secret question is waiting in this workspace (or room). */
-export function hasOpenSecretQuestion(project?: string, room?: string): boolean {
-  return openQuestions(project, room).some(x => !!x.question.secret)
+/** True when at least one open secret question is waiting in this workspace. */
+export function hasOpenSecretQuestion(project?: string): boolean {
+  return openQuestions(project).some(x => !!x.question.secret)
 }
 
 const safeData = (s: string | undefined, max = 300) =>
@@ -68,10 +67,10 @@ export type WaitingDecision = {
 }
 
 /** Quests in scope that currently wait for an owner decision (plan review, ready to finish, stuck, or standing behind another). */
-export function waitingDecisions(p: Project, room?: string): WaitingDecision[] {
+export function waitingDecisions(p: Project): WaitingDecision[] {
   const out: WaitingDecision[] = []
   const qs = all("quest")
-    .filter(q => q.project === p.id && (!room || liveRoom(q.room) === room))
+    .filter(q => q.project === p.id)
     .sort((a, b) => a.n - b.n)
 
   for (const q of qs) {
@@ -103,19 +102,18 @@ export function waitingDecisions(p: Project, room?: string): WaitingDecision[] {
 }
 
 /**
- * Builds the DECIDE prompt line and the data block right below it from workspace/room state only.
+ * Builds the DECIDE prompt line and the data block right below it from workspace state only.
  * Sent on every turn (first or later) in which a question or decision is open and the notes are the owner's.
  * On non-owner turns, DECIDE is omitted and one short reminder is returned when quests or questions are open.
  */
 export function decidePromptData(
   p: Project,
-  room: string | undefined,
   notes: readonly Message[],
   hasOpenQuest: boolean,
   now = Date.now(),
 ): { decide?: string; waiting?: string; noDecide?: string } {
-  const questions = openQuestions(p.id, room, { now })
-  const decisions = waitingDecisions(p, room)
+  const questions = openQuestions(p.id, { now })
+  const decisions = waitingDecisions(p)
   const hasWaiting = questions.length > 0 || decisions.length > 0
 
   if (!isOwnerTurn(notes)) {
@@ -180,14 +178,13 @@ export function saysTryAgain(text: string): boolean {
   return TRY_AGAIN_RE.test(text)
 }
 
-/** Finds a question (open, answered, or closed) by short tag (e.g. "q2-1") or full id within workspace/room scope. */
-export function findQuestion(p: Project, room: string | undefined, rawTag: string): { quest: Quest; question: Question } | undefined {
+/** Finds a question (open, answered, or closed) by short tag (e.g. "q2-1") or full id within workspace scope. */
+export function findQuestion(p: Project, rawTag: string): { quest: Quest; question: Question } | undefined {
   const t = rawTag.trim().replace(/^\[|\]$/g, "").trim()
   if (!t) return undefined
   const low = t.toLowerCase()
   for (const q of all("quest")) {
     if (q.project !== p.id) continue
-    if (room && liveRoom(q.room) !== room) continue
     for (const question of q.questions ?? []) {
       if (question.id.toLowerCase() === low || questionTag(q, question).toLowerCase() === low) {
         return { quest: q, question }
@@ -228,7 +225,6 @@ export type ApplyAnswersResult = {
 /** Applies the model's `"answer"` entries with strict owner checks, exact note words, secret/unread guards, and TurnDone dedup. */
 export function applyAnswers(x: {
   p: Project
-  room: string | undefined
   notePool: Message[]
   noteOf: (id: unknown) => Message | undefined
   raw: unknown
@@ -255,7 +251,7 @@ export function applyAnswers(x: {
       continue
     }
 
-    const found = findQuestion(x.p, x.room, entry.question)
+    const found = findQuestion(x.p, entry.question)
     if (!found) {
       refused = true
       addNotice("That question is no longer open.")

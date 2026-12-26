@@ -6,10 +6,10 @@ import { useEffect, useRef, useState } from "react"
 import type { Kind } from "../../kinds.ts"
 import type { Project } from "../../types.ts"
 import { openAdd } from "../add.tsx"
-import { fill, type Target } from "../composer.tsx"
 import { feel } from "../effects/feel.ts"
 import { FileName, nameFor } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, type State } from "../live.ts"
+import type { Target } from "../outbox.ts"
 import { go, Icon, mark, short, size, Tile } from "../ui.tsx"
 import { SvgArt } from "./art.tsx"
 import { Button, Tag } from "./kit.tsx"
@@ -63,8 +63,8 @@ export function Gate({
           <h1 className="gt-title">ICHOR</h1>
         </div>
 
-        {live.state === "noroom" ? (
-          <NoRooms inline />
+        {live.state === "nogod" ? (
+          <NoGod inline />
         ) : live.state === "locked" ? (
           <>
             <p className="gt-lead">{TITLE_SENTENCE}</p>
@@ -96,16 +96,16 @@ export function Gate({
 }
 
 // ==========================================================================
-// 2. NO ROOMS — Signed-in guest without an invitation
+// 2. NO GOD — Signed in, but nobody has added this person yet
 // ==========================================================================
 
-export function NoRooms({ inline }: { inline?: boolean }) {
+export function NoGod({ inline }: { inline?: boolean }) {
   const tone = useArtTone()
   const content = (
     <div className="gt-stage">
       {!inline && <SceneArt kind="no-heroes" tone={tone} />}
-      <h2 className="gt-subtitle">No room yet</h2>
-      <p className="gt-dim">You are signed in, but you are in no room yet. Ask the owner for an invitation link.</p>
+      <h2 className="gt-subtitle">No God yet</h2>
+      <p className="gt-dim">You are signed in, but nobody has added you to a God yet. Ask the owner to add your email address.</p>
       <form method="post" action="/auth/logout" className="gt-actions">
         <Button type="submit" kind="quiet">Sign out</Button>
       </form>
@@ -193,13 +193,13 @@ export function NotFound({
   onHome,
   onSearch,
 }: {
-  kind?: "workspace" | "room" | "quest" | "page"
+  kind?: "workspace" | "quest" | "page"
   name?: string
   onHome?: () => void
   onSearch?: () => void
 }) {
   const tone = useArtTone()
-  const what = kind === "workspace" ? "workspace" : kind === "room" ? "room" : kind === "quest" ? "quest" : "place"
+  const what = kind === "workspace" ? "workspace" : kind === "quest" ? "quest" : "place"
   return (
     <div className="gt-inline-wrap">
       <div className="gt-stage" role="status">
@@ -247,7 +247,7 @@ export function Notices({
   const tone = useArtTone()
   const hasAny =
     live.state === "locked" ||
-    live.state === "noroom" ||
+    live.state === "nogod" ||
     live.state === "closed" ||
     (live.state === "open" && !!live.store && !live.store.ok) ||
     live.update ||
@@ -272,10 +272,10 @@ export function Notices({
         </div>
       )}
 
-      {live.state === "noroom" && (
+      {live.state === "nogod" && (
         <div className="gt-notice" data-tone="calm" role="alert">
           <div className="gt-notice-body">
-            <strong>You are no longer in any room.</strong>
+            <strong>You no longer belong to any God here.</strong>
             <span className="gt-notice-sub">Showing what was loaded last.</span>
           </div>
         </div>
@@ -380,7 +380,7 @@ type Pending = {
   skipped: Skipped[]
   error?: string
 }
-type Choice = { kind: "w" | "r"; id: string; name: string; gods: string[] }
+type Choice = { id: string; name: string }
 
 function isQuotaError(err: unknown): boolean {
   const e = err as { name?: unknown; message?: unknown } | null
@@ -484,7 +484,7 @@ export function Share({ live }: { live: State }) {
   const shown = useRef<number | undefined>(undefined)
   const dialog = useRef<HTMLDivElement>(null)
   const prior = useRef<HTMLElement | null>(null)
-  const signedIn = live.seen && !!live.me && live.state !== "locked" && live.state !== "noroom"
+  const signedIn = live.seen && !!live.me && live.state !== "locked" && live.state !== "nogod"
 
   useEffect(() => {
     if (!signedIn) return
@@ -533,14 +533,12 @@ export function Share({ live }: { live: State }) {
   if (!signedIn || !pending) return null
 
   const hasContent = Boolean(pending.text || pending.files.length > 0)
-  const guest = live.me?.role === "guest"
   const choices: Choice[] = [
-    ...(guest ? [] : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name)).map(p => ({ kind: "w" as const, id: p.id, name: p.name, gods: [] as string[] }))),
-    ...live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name)).map(r => ({ kind: "r" as const, id: r.id, name: r.name, gods: r.gods })),
+    ...live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name)).map(p => ({ id: p.id, name: p.name })),
   ]
   let last = ""
   try { last = localStorage.getItem("last") ?? "" } catch {}
-  const lastAt = choices.findIndex(c => `${c.kind}/${c.id}` === last)
+  const lastAt = choices.findIndex(c => `w/${c.id}` === last)
   if (lastAt > 0) choices.unshift(...choices.splice(lastAt, 1))
 
   async function cancel() {
@@ -558,10 +556,9 @@ export function Share({ live }: { live: State }) {
     if (!pending || busy) return
     setBusy(true)
     feel("send")
-    const chat = c.kind === "r" ? `r:${c.id}` : c.id
-    const target: Target = c.kind === "r" ? { room: c.id, project: c.gods.find(id => !live.project.find(p => p.id === id)?.archived) ?? c.gods[0] } : { project: c.id }
-    fill(chat, target, { text: pending.text, files: pending.files.map(f => f.file) })
-    go(c.kind === "w" ? `w/${c.id}/chat` : `r/${c.id}`)
+    const { fill } = await import("../composer.tsx")
+    fill(c.id, { project: c.id }, { text: pending.text, files: pending.files.map(f => f.file) })
+    go(`w/${c.id}/chat`)
     await caches.delete(SHARE_CACHE).catch(() => {})
     shown.current = undefined
     setPending(undefined)
@@ -620,20 +617,20 @@ export function Share({ live }: { live: State }) {
         {hasContent && (choices.length > 0 ? (
           <ul className="gt-share-list">
             {choices.map((c, i) => (
-              <li key={`${c.kind}/${c.id}`}>
+              <li key={`w/${c.id}`}>
                 <button type="button" className="gt-share-row" disabled={busy} onClick={() => void pick(c)}>
-                  <Tile kind={c.kind === "r" ? "room" : "workspace"} id={c.id} size={34} surface="plate" />
+                  <Tile id={c.id} size={34} surface="plate" />
                   <span className="gt-share-row-info">
                     <b>{c.name}</b>
-                    <small>{c.kind === "r" ? "Room" : "God"}</small>
+                    <small>God</small>
                   </span>
-                  {i === 0 && `${c.kind}/${c.id}` === last && <Tag tone="calm">Last used</Tag>}
+                  {i === 0 && `w/${c.id}` === last && <Tag tone="calm">Last used</Tag>}
                 </button>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="gt-dim">No workspace or room to share into yet.</p>
+          <p className="gt-dim">No God to share this with yet.</p>
         ))}
         <div className="gt-share-foot">
           <Button kind="quiet" disabled={busy} onClick={() => void cancel()}>{hasContent ? "Cancel" : "Close"}</Button>

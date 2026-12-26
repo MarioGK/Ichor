@@ -69,11 +69,9 @@ function cutWord(text: string, max: number): string {
   return `${(sp > 0 ? head.slice(0, sp) : head).trimEnd()}…`
 }
 
-/** Returns `roomId` when the room exists and is not archived; otherwise undefined (workspace God conversation). */
-export function liveRoom(roomId?: string): string | undefined {
-  if (!roomId) return undefined
-  const r = get("room", roomId)
-  return r && !r.archived ? r.id : undefined
+/** Rooms are gone; kept as a helper returning undefined so callers route to the God's conversation. */
+export function liveRoom(_roomId?: string): string | undefined {
+  return undefined
 }
 
 /** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
@@ -81,10 +79,10 @@ export function tellChat(
   id: string,
   project: string,
   text: string,
-  x: { room?: string; quest?: string; asks?: boolean; about?: string; media?: string[] } = {},
+  x: { quest?: string; asks?: boolean; about?: string; media?: string[]; other?: string } = {},
 ) {
   if (get("message", id)) return
-  const lineAt = x.room ? (get("room", x.room)?.fresh?.at(-1)?.at ?? 0) : (get("project", project)?.fresh?.at(-1)?.at ?? 0)
+  const lineAt = get("project", project)?.fresh?.at(-1)?.at ?? 0
   save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
 }
 
@@ -121,11 +119,7 @@ export function taskFailStore(taskId: string): FailStore {
 
 /** Posts one informational message when post-delivery or post-stop cleanup gives up after repeated errors. */
 export function tellCleanupStopped(q: Quest, tries = waitTiming.finishTries) {
-  const room = liveRoom(q.room)
-  tellChat(`wait-${q.id}-clean-${tries}`, q.project, cleanupGiveUpLine(q), {
-    ...(room && { room }),
-    quest: q.id,
-  })
+  tellChat(`wait-${q.id}-clean-${tries}`, q.project, cleanupGiveUpLine(q), { quest: q.id })
 }
 
 function rentReasonKey(why: string): string {
@@ -490,26 +484,16 @@ export function waitsTick(now = Date.now()) {
       }
     }
 
-    // 4. If a wait message was already posted in a room that is now archived or gone, move it once to the workspace conversation.
-    if (q.wait?.told) {
-      const existing = get("message", q.wait.told)
-      if (existing && existing.room && !liveRoom(existing.room)) {
-        const freshAt = p.fresh?.at(-1)?.at ?? 0
-        save("message", { ...existing, room: undefined, at: Math.max(now, freshAt) })
-      }
-    }
-
     if (q.wait) candidates.push(q)
   }
 
-  // 5. Group shared waits (server / git / rent / shared owner server-or-git blocks) by (project, liveRoom, group, key).
+  // 4. Group shared waits (server / git / rent / shared owner server-or-git blocks) by (project, group, key).
   const grouped = new Map<string, Quest[]>()
   const singles: Quest[] = []
   for (const q of candidates) {
     if (!q.wait) continue
     if (q.wait.group) {
-      const targetRoom = liveRoom(q.room) ?? ""
-      const bKey = `${q.project}\0${targetRoom}\0${q.wait.group}\0${q.wait.key}`
+      const bKey = `${q.project}\0${q.wait.group}\0${q.wait.key}`
       const list = grouped.get(bKey)
       if (list) list.push(q)
       else grouped.set(bKey, [q])
@@ -538,7 +522,6 @@ export function waitsTick(now = Date.now()) {
     const first = items[0]!
     const p = get("project", first.project)
     if (!p || p.archived) continue
-    const targetRoom = liveRoom(first.room)
     const msgId = `wait-${first.id}-${first.wait!.n}`
     const asks = items.some(q => !!q.wait?.owner)
     const kind = first.wait!.group as GroupWaitKind
@@ -551,7 +534,6 @@ export function waitsTick(now = Date.now()) {
           rentOn: first.wait!.key !== "owner:rent-off",
         })
     tellChat(msgId, p.id, text, {
-      ...(targetRoom && { room: targetRoom }),
       ...(items.length === 1 && { quest: first.id }),
       ...(asks && { asks: true }),
     })
@@ -566,12 +548,10 @@ export function waitsTick(now = Date.now()) {
     if (!q.wait.owner && now - q.wait.at < waitTiming.delayMs) continue
     const p = get("project", q.project)
     if (!p || p.archived) continue
-    const targetRoom = liveRoom(q.room)
     const msgId = `wait-${q.id}-${q.wait.n}`
     const asks = !!q.wait.owner
     const text = formatSingleWait(p, q, tasksByQuest.get(q.id) ?? [], now)
     tellChat(msgId, p.id, text, {
-      ...(targetRoom && { room: targetRoom }),
       quest: q.id,
       ...(asks && { asks: true }),
     })

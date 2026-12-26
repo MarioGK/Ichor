@@ -161,16 +161,6 @@ button.chip-open:focus-visible {
   background: color-mix(in srgb, var(--ask) 12%, var(--raise));
 }
 
-.chip-svg {
-  flex: none;
-  display: block;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: square;
-  stroke-linejoin: miter;
-}
-
 .chip-info {
   flex: 1 1 auto;
   min-width: 0;
@@ -354,10 +344,12 @@ button.chip-retry:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chip-bar[data-indeterminate="true"] > i {
-    width: 100%;
-    transform: none;
-    animation: none;
+  :root:not([data-motion="anyway"]) {
+    .chip-bar[data-indeterminate="true"] > i {
+      width: 100%;
+      transform: none;
+      animation: none;
+    }
   }
 }
 

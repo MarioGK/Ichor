@@ -35,12 +35,11 @@ import {
   type TimelineLane,
   type WindowPacing,
 } from "../quota-math.ts"
-import { useLive } from "./live.ts"
+import { onQuota, useLive } from "./live.ts"
 import { QuotaGaugeIcon, type QuotaDialogProps } from "./quota-entry.tsx"
 import { Icon, Sure } from "./ui.tsx"
 import "./quota.css"
 
-const AUTO_REFRESH_MS = 5 * 60 * 1000
 const READING_POLL_MS = 1000
 const CLOCK_TICK_MS = 30 * 1000
 
@@ -104,15 +103,11 @@ function dayHeading(dayMs: number, nowMs: number): string {
 }
 
 function RefreshIcon({ spinning }: { spinning?: boolean }) {
-  return <svg className={spinning ? "icon quota-spin" : "icon"} width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M20 12a8 8 0 1 1-2.2-5.5 M20 4v5h-5" />
-  </svg>
+  return <Icon name="refresh" size={16} className={spinning ? "quota-spin" : undefined} />
 }
 
 function ChevronIcon({ open }: { open: boolean }) {
-  return <svg className="icon quota-chev" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
-    <path d={open ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} />
-  </svg>
+  return <Icon name={open ? "up" : "down"} size={16} className="quota-chev" />
 }
 
 function statusInfo(acct: QuotaAccount, isRefreshing: boolean, isRecommended: boolean): { label: string; tone: string } {
@@ -488,7 +483,7 @@ function AccountDetails({
       <b>Could not read this account: {acct.why}</b>
       {finiteNum(acct.at) && <span>{formatStaleAge(acct.at, nowMs)}</span>}
       {acct.verifyUrl && <a className="quota-verify-link" href={acct.verifyUrl} target="_blank" rel="noopener noreferrer">
-        Verify Google account<Icon name="out" size={13} />
+        Verify Google account<Icon name="out" size={14} />
       </a>}
     </div>}
 
@@ -1324,7 +1319,7 @@ export function QuotaContent(props: QuotaContentProps) {
                             <span>{acct.why}</span>
                             {finiteNum(acct.at) && <span className="quota-acct-stale">{formatStaleAge(acct.at, nowMs)}</span>}
                             {acct.verifyUrl && <a className="quota-verify-link" href={acct.verifyUrl} target="_blank" rel="noopener noreferrer">
-                              Verify Google account<Icon name="out" size={12} />
+                              Verify Google account<Icon name="out" size={14} />
                             </a>}
                           </div>}
                           <AccountMetaPills acct={acct} />
@@ -1652,23 +1647,25 @@ export function QuotaDialog({ onClose }: QuotaDialogProps) {
     return () => clearInterval(t)
   }, [retryableError, fetchQuota])
 
-  // Poll while the server reports `reading: true` (e.g. GET /quota kicked off a background read).
+  // Without the live connection, ask while the server reports `reading: true`.
   useEffect(() => {
-    if (!view?.reading) return
+    if (!view?.reading || live.state === "open") return
     const t = setInterval(() => { void fetchQuota() }, READING_POLL_MS)
     return () => clearInterval(t)
-  }, [view?.reading, fetchQuota])
+  }, [view?.reading, live.state, fetchQuota])
 
-  // Auto-refresh every 5 minutes while open and visible.
-  useEffect(() => {
-    if (!view?.connected) return
-    const t = setInterval(() => {
-      if (!document.hidden && !view.reading) {
-        void refreshQuota({ disabled: prefs.showDisabled })
-      }
-    }, AUTO_REFRESH_MS)
-    return () => clearInterval(t)
-  }, [view?.connected, view?.reading, prefs.showDisabled, refreshQuota])
+  // Ichor reads it once for all pages and sends each change here.
+  useEffect(() => onQuota(q => {
+    if (!("quota" in q)) return
+    // An answer that is still on its way is older than this.
+    reqSeqRef.current++
+    rememberView(q.quota)
+    setView(q.quota)
+    setNetError("")
+    setRetryableError(false)
+    setNowMs(Date.now())
+    setLoadingInitial(false)
+  }), [])
 
   // Keep relative ages and countdowns fresh while open.
   useEffect(() => {

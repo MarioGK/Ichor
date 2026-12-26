@@ -64,27 +64,27 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 // ============================================================================
 
 {
-  const ownerKey: User = { id: "owner", name: "Owner", email: "o@x.com", role: "owner", at: 1, looked: { "w:p1": 100, "r:r1": 400 } }
+  const ownerKey: User = { id: "owner", name: "Owner", email: "o@x.com", role: "owner", at: 1, looked: { "w:p1": 100, "w:r1": 400 } }
   const ownerTs: User = { id: "ts-owner", name: "Mario", email: "o@x.com", role: "owner", at: 2, looked: { "w:p1": 350, "w:p2": 50 } }
-  const guest1: User = { id: "g1", name: "Guest 1", email: "g1@x.com", role: "guest", at: 3, looked: { "w:p1": 9999, "r:r1": 220 } }
-  const guest2: User = { id: "g2", name: "Guest 2", email: "g2@x.com", role: "guest", at: 4, looked: { "r:r1": 8888 } }
+  const guest1: User = { id: "g1", name: "Guest 1", email: "g1@x.com", role: "guest", at: 3, looked: { "w:p1": 9999, "w:r1": 220 } }
+  const guest2: User = { id: "g2", name: "Guest 2", email: "g2@x.com", role: "guest", at: 4, looked: { "w:r1": 8888 } }
   const users = [ownerKey, ownerTs, guest1, guest2]
 
   // Owner gets max across all owner docs, ignoring guest docs.
-  eq(chatMark(ownerKey, users, lookKey({ project: "p1" })), 350, "owner key sees max of both owner ids on w:p1")
-  eq(chatMark(ownerTs, users, lookKey({ project: "p1" })), 350, "owner ts sees max of both owner ids on w:p1")
-  eq(chatMark(ownerTs, users, lookKey({ room: "r1" })), 400, "owner ts picks up owner key mark on r:r1")
-  eq(chatMark(ownerKey, users, lookKey({ project: "p2" })), 50, "owner key picks up owner ts mark on w:p2")
-  eq(chatMark(ownerKey, users, lookKey({ project: "p3" })), undefined, "owner first time ever has undefined mark")
+  eq(chatMark(ownerKey, users, lookKey("p1")), 350, "owner key sees max of both owner ids on w:p1")
+  eq(chatMark(ownerTs, users, lookKey("p1")), 350, "owner ts sees max of both owner ids on w:p1")
+  eq(chatMark(ownerTs, users, lookKey("r1")), 400, "owner ts picks up owner key mark on w:r1")
+  eq(chatMark(ownerKey, users, lookKey("p2")), 50, "owner key picks up owner ts mark on w:p2")
+  eq(chatMark(ownerKey, users, lookKey("p3")), undefined, "owner first time ever has undefined mark")
 
   // Owner fallback when me is not in users list yet.
   eq(chatMark(ownerTs, [ownerKey, guest1], "w:p2"), 50, "owner falls back to me.looked if absent from users")
   eq(chatMark(ownerTs, [ownerKey, guest1], "w:p1"), 350, "owner combines absent me.looked with users owner docs")
 
   // Guest gets only their own mark.
-  eq(chatMark(guest1, users, "r:r1"), 220, "guest1 sees only own r:r1 mark")
-  eq(chatMark(guest2, users, "r:r1"), 8888, "guest2 sees only own r:r1 mark")
-  eq(chatMark(guest1, users, "r:r2"), undefined, "guest first time ever has undefined mark")
+  eq(chatMark(guest1, users, "w:r1"), 220, "guest1 sees only own w:r1 mark")
+  eq(chatMark(guest2, users, "w:r1"), 8888, "guest2 sees only own w:r1 mark")
+  eq(chatMark(guest1, users, "w:r2"), undefined, "guest first time ever has undefined mark")
   eq(chatMark(guest2, users, "w:p1"), undefined, "guest ignores owner w:p1 mark")
   eq(chatMark(undefined, users, "w:p1"), undefined, "undefined me yields undefined mark")
 }
@@ -211,7 +211,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
   // Returning from quest page to a DIFFERENT chat -> new visit.
   const onQuest3 = leaveVisit(reopened.visit, "quest", t0 + 600_000)
-  const otherChat = openVisit(onQuest3, "r:r1", 70, t0 + 600_100)
+  const otherChat = openVisit(onQuest3, "w:r1", 70, t0 + 600_100)
   eq(otherChat.isNew, true, "opening a different chat is always a new visit")
   eq(otherChat.visit.mark, 70, "different chat takes its own mark")
 
@@ -432,11 +432,11 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
   const r1Marks: (number | undefined)[] = []
   const unsubP1 = live.onMark("w:p1", v => p1Marks.push(v))
   const unsubP2 = live.onMark("w:p2", v => p2Marks.push(v))
-  const unsubR1 = live.onMark("r:r1", v => r1Marks.push(v))
+  const unsubR1 = live.onMark("w:r1", v => r1Marks.push(v))
 
   const ownerKey: User = { id: "owner", name: "Owner", email: "o@x.com", role: "owner", at: 1, looked: { "w:p1": 100 } }
   const ownerTs: User = { id: "ts-owner", name: "Mario", email: "o@x.com", role: "owner", at: 2, looked: { "w:p1": 250, "w:p2": 50 } }
-  const guest1: User = { id: "g1", name: "Guest", email: "g1@x.com", role: "guest", at: 3, looked: { "w:p1": 9999, "r:r1": 40 } }
+  const guest1: User = { id: "g1", name: "Guest", email: "g1@x.com", role: "guest", at: 3, looked: { "w:p1": 9999, "w:r1": 40 } }
 
   // Initial hello
   ws1.receive({
@@ -448,10 +448,10 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
   eq(live.currentMark("w:p1"), 250, "hello sets w:p1 mark to max of owner docs (ignoring guest)")
   eq(live.currentMark("w:p2"), 50, "hello sets w:p2 mark")
-  eq(live.currentMark("r:r1"), undefined, "hello leaves unseen r:r1 mark undefined for owner")
+  eq(live.currentMark("w:r1"), undefined, "hello leaves unseen w:r1 mark undefined for owner")
   eq(p1Marks.join(","), "250", "w:p1 mark listener got 250 on hello")
   eq(p2Marks.join(","), "50", "w:p2 mark listener got 50 on hello")
-  eq(r1Marks.length, 0, "r:r1 mark listener not called when still undefined")
+  eq(r1Marks.length, 0, "w:r1 mark listener not called when still undefined")
 
   // Verify useMark() works inside React render as well.
   function MarkProbe({ chatKey }: { chatKey: string }) {
@@ -459,7 +459,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
     return createElement("span", null, m === undefined ? "none" : String(m))
   }
   eq(renderToStaticMarkup(createElement(MarkProbe, { chatKey: "w:p1" })), "<span>250</span>", "useMark renders 250")
-  eq(renderToStaticMarkup(createElement(MarkProbe, { chatKey: "r:r1" })), "<span>none</span>", "useMark renders none")
+  eq(renderToStaticMarkup(createElement(MarkProbe, { chatKey: "w:r1" })), "<span>none</span>", "useMark renders none")
 
   // TRAP CHECK 1: user doc changes ONLY `looked` on me (higher mark) ->
   // live.user and live.me keep identity, useLive() listeners NOT called, w:p1 mark listener IS called, w:p2 is NOT.
@@ -559,11 +559,11 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
   eq(olderEvents[1]?.count, 0, "onOlder count 0 for since=0")
 
   // Empty answer to `older` with `to` -> must NOT set live.first[key], tells page original is gone.
-  eq(live.order("older", { room: "r1", before: 1000, to: "gone-msg" }), true, "send older with to")
+  eq(live.order("older", { project: "r1", before: 1000, to: "gone-msg" }), true, "send older with to")
   ws1.receive({ older: [] })
   await sleep(15)
   eq(live.liveSnapshot().first.r1, undefined, "empty older(to) does NOT mark first['r1']")
-  eq(olderEvents[2]?.key, "r1", "onOlder room key")
+  eq(olderEvents[2]?.key, "r1", "onOlder key of the second chat")
   eq(olderEvents[2]?.to, "gone-msg", "onOlder to")
   eq(olderEvents[2]?.count, 0, "onOlder count 0 for missing original")
 
@@ -590,7 +590,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
   // Lost connection while `older` requests are pending -> onOlder fires with lost: true so nobody waits forever.
   eq(live.order("older", { project: "p1", before: 500, to: "m-lost" }), true, "queue older(to) before drop")
-  eq(live.order("older", { room: "r1", before: 500, since: 123 }), true, "queue older(since) before drop")
+  eq(live.order("older", { project: "r1", before: 500, since: 123 }), true, "queue older(since) before drop")
   live.clearWrong()
   await sleep(15)
   eq(live.liveSnapshot().wrong, "", "cleared wrong before disconnect test")
@@ -629,41 +629,41 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
   const ws2 = sockets[1]!
   ws2.onopen?.()
 
-  // Hello as guest1: w:p1 mark drops to undefined (guest cannot use owner marks, and guest1 has no own w:p1 here), r:r1 becomes 40.
-  const guestClean: User = { id: "g1", name: "Guest", email: "g1@x.com", role: "guest", at: 3, looked: { "r:r1": 40 } }
-  const ownerInRoom: User = { id: "owner", name: "Owner", email: "", role: "owner", at: 1, looked: { "r:r1": 999 } }
+  // Hello as guest1: w:p1 mark drops to undefined (guest cannot use owner marks, and guest1 has no own w:p1 here), w:r1 becomes 40.
+  const guestClean: User = { id: "g1", name: "Guest", email: "g1@x.com", role: "guest", at: 3, looked: { "w:r1": 40 } }
+  const ownerToo: User = { id: "owner", name: "Owner", email: "", role: "owner", at: 1, looked: { "w:r1": 999 } }
   ws2.receive({
     hello: "v1",
     me: guestClean,
-    docs: { user: [guestClean, ownerInRoom] },
+    docs: { user: [guestClean, ownerToo] },
   })
   await sleep(15)
 
   eq(live.currentMark("w:p1"), undefined, "hello refresh clears stale w:p1 mark for guest")
   eq(p1Marks.at(-1), undefined, "w:p1 mark listener notified with undefined on hello refresh")
-  eq(live.currentMark("r:r1"), 40, "hello refresh sets guest r:r1 mark to 40 (ignores owner 999)")
-  eq(r1Marks.join(","), "40", "r:r1 listener got 40 on hello")
+  eq(live.currentMark("w:r1"), 40, "hello refresh sets guest w:r1 mark to 40 (ignores owner 999)")
+  eq(r1Marks.join(","), "40", "w:r1 listener got 40 on hello")
 
   const guestSnap = live.liveSnapshot()
   const guestUsers = guestSnap.user
   const guestMe = guestSnap.me
   const guestNotifies = liveNotifies
 
-  // Guest updates own `looked` -> keeps live.user and live.me identity, notifies r:r1 mark listener.
-  ws2.receive({ kind: "user", doc: { ...guestClean, looked: { "r:r1": 85 } } })
+  // Guest updates own `looked` -> keeps live.user and live.me identity, notifies w:r1 mark listener.
+  ws2.receive({ kind: "user", doc: { ...guestClean, looked: { "w:r1": 85 } } })
   await sleep(15)
   eq(live.liveSnapshot().user, guestUsers, "guest looked-only keeps live.user identity")
   eq(live.liveSnapshot().me, guestMe, "guest looked-only keeps live.me identity")
   eq(liveNotifies, guestNotifies, "guest looked-only does not notify useLive")
-  eq(live.currentMark("r:r1"), 85, "guest r:r1 mark updated to 85")
-  eq(r1Marks.join(","), "40,85", "guest r:r1 listener got 85")
+  eq(live.currentMark("w:r1"), 85, "guest w:r1 mark updated to 85")
+  eq(r1Marks.join(","), "40,85", "guest w:r1 listener got 85")
 
   // Owner updates `looked` in room -> guest's mark stays 85 and live.user/me keep identity.
-  ws2.receive({ kind: "user", doc: { ...ownerInRoom, looked: { "r:r1": 1200 } } })
+  ws2.receive({ kind: "user", doc: { ...ownerToo, looked: { "w:r1": 1200 } } })
   await sleep(15)
   eq(live.liveSnapshot().user, guestUsers, "owner looked-only in guest session keeps live.user identity")
-  eq(live.currentMark("r:r1"), 85, "guest mark ignores owner looked change")
-  eq(r1Marks.join(","), "40,85", "guest r:r1 listener not called on owner looked change")
+  eq(live.currentMark("w:r1"), 85, "guest mark ignores owner looked change")
+  eq(r1Marks.join(","), "40,85", "guest w:r1 listener not called on owner looked change")
 
   unsubLive()
   unsubP1()
@@ -697,8 +697,8 @@ if (!chromeBin) {
   const manyMark = ago(75)
   const deepMark = ago(1955)
   const jumpsMark = ago(110)
-  const roomOwnerMark = ago(36)
-  const roomGuestMark = ago(44)
+  const sharedOwnerMark = ago(36)
+  const sharedGuestMark = ago(44)
 
   const docs: SeedDoc[] = [
     // Two owner user documents: key link ("owner") and TerraScale ("ts-owner"), sharing the same owner email.
@@ -714,7 +714,7 @@ if (!chromeBin) {
           "w:small": smallMark,
           "w:deep": deepMark,
           "w:jumps": jumpsMark,
-          "r:room-shared": roomOwnerMark,
+          "w:shared": sharedOwnerMark,
         },
       },
     },
@@ -741,7 +741,7 @@ if (!chromeBin) {
         role: "guest",
         at: ago(2800),
         looked: {
-          "r:room-shared": roomGuestMark,
+          "w:shared": sharedGuestMark,
         },
       },
     },
@@ -775,15 +775,8 @@ if (!chromeBin) {
       doc: { ...sampleProject, id: "first", name: "First Cove", url: "https://example.invalid/first.git", archived: undefined },
     },
     {
-      kind: "room",
-      doc: {
-        id: "room-shared",
-        name: "Shared Hall",
-        owner: "owner",
-        members: ["owner", "ts-owner", "guest-1"],
-        gods: ["small"],
-        at: ago(500),
-      },
+      kind: "project",
+      doc: { ...sampleProject, id: "shared", name: "Shared Hall", url: "https://example.invalid/shared.git", archived: undefined, members: ["guest-1"] },
     },
 
     // 1. `small`: fits on screen + has a "Fresh start" line at ago(15) + 2 unread messages after smallMark (ago(20)).
@@ -869,12 +862,12 @@ if (!chromeBin) {
     { kind: "message", doc: { id: "m-first-2", project: "first", from: "god", text: "Welcome to First Cove.", at: ago(38) } },
     { kind: "message", doc: { id: "m-first-3", project: "first", from: "god", text: "Ready whenever you are.", at: ago(36) } },
 
-    // 6. `room-shared`: 5 messages; guest mark is at m-r-1 (ago(44)), owner mark is at m-r-3 (ago(36)).
-    { kind: "message", doc: { id: "m-r-1", project: "small", room: "room-shared", from: "you", by: "owner", text: "Room opening note.", at: ago(44) } },
-    { kind: "message", doc: { id: "m-r-2", project: "small", room: "room-shared", from: "god", text: "First guest-unseen note.", at: ago(40) } },
-    { kind: "message", doc: { id: "m-r-3", project: "small", room: "room-shared", from: "you", by: "guest-1", text: "Guest checked in.", at: ago(36) } },
-    { kind: "message", doc: { id: "m-r-4", project: "small", room: "room-shared", from: "god", text: "First owner-unseen room update.", at: ago(28) } },
-    { kind: "message", doc: { id: "m-r-5", project: "small", room: "room-shared", from: "you", by: "guest-1", text: "Second owner-unseen room update.", at: ago(24) } },
+    // 6. `shared`, with a member: 5 messages; guest mark is at m-r-1 (ago(44)), owner mark is at m-r-3 (ago(36)).
+    { kind: "message", doc: { id: "m-r-1", project: "shared", from: "you", by: "owner", text: "Opening note.", at: ago(44) } },
+    { kind: "message", doc: { id: "m-r-2", project: "shared", from: "god", text: "First guest-unseen note.", at: ago(40) } },
+    { kind: "message", doc: { id: "m-r-3", project: "shared", from: "you", by: "guest-1", text: "Guest checked in.", at: ago(36) } },
+    { kind: "message", doc: { id: "m-r-4", project: "shared", from: "god", text: "First owner-unseen update.", at: ago(28) } },
+    { kind: "message", doc: { id: "m-r-5", project: "shared", from: "you", by: "guest-1", text: "Second owner-unseen update.", at: ago(24) } },
 
     { kind: "server", doc: { id: "local", ssh: null, on: true, load: { at: ago(0), online: true, cores: 4, load1: 0.2, freeGb: 8, totalGb: 16, diskGb: 50 } } },
     { kind: "settings", doc: { id: "main", rent: { ...rentDefaults } } },
@@ -1190,11 +1183,11 @@ if (!chromeBin) {
       eq(readOwnerMark("w:jumps"), jumpsMark, "leaving after jumps without manual scroll must NOT move the mark")
 
       // Archive `jumps` via workspace settings, open archived chat, click "Bring it back" -> mark STILL untouched!
-      await desktop.eval(`location.hash = "#w/jumps/setup"`)
+      await desktop.eval(`location.hash = "#w/jumps/setup/archive"`)
       await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Archive")`, "jumps setup open")
       await desktop.eval(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Archive").click()`)
-      await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Archive this workspace?")`, "archive armed")
-      await desktop.eval(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Archive this workspace?").click()`)
+      await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim().startsWith("Yes, archive"))`, "archive armed")
+      await desktop.eval(`[...document.querySelectorAll("button")].find(b => b.textContent?.trim().startsWith("Yes, archive")).click()`)
       await desktop.waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent?.trim() === "Bring it back")`, "jumps archived")
       eq(readOwnerMark("w:jumps"), jumpsMark, "archiving must NOT move the mark")
 
@@ -1250,16 +1243,16 @@ if (!chromeBin) {
     {
       const guest = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "light", isolated: true })
       await guest.setCookie({ name: "ichor", value: GUEST_TOKEN, url: ichor.url })
-      await guest.goto(`${ichor.url}/#r/room-shared`)
+      await guest.goto(`${ichor.url}/#w/shared/chat`)
       await guest.waitFor(`document.querySelector(".new-line")`, "guest sees own unread line in Shared Hall")
 
       // Guest's line is above m-r-2 (guest's own mark), NOT m-r-4 (owner's mark)!
       const guestNext = await guest.eval<string | null>(`document.querySelector(".new-line")?.nextElementSibling?.getAttribute("data-item") ?? null`)
       eq(guestNext, "m-r-2", "guest sees line at guest's own mark (m-r-2)")
       // m-r-5 is guest's own message, so guest's last non-own unseen entry is m-r-4 (ago(28)).
-      await waitServerMark(() => readUserMark("guest-1", "r:room-shared"), v => (v ?? 0) >= ago(28), "guest mark updated")
-      // Owner's mark in room-shared is completely unaffected by guest reading!
-      eq(readOwnerMark("r:room-shared"), roomOwnerMark, "guest reading must NOT move owner mark")
+      await waitServerMark(() => readUserMark("guest-1", "w:shared"), v => (v ?? 0) >= ago(28), "guest mark updated")
+      // Owner's mark in shared is completely unaffected by guest reading!
+      eq(readOwnerMark("w:shared"), sharedOwnerMark, "guest reading must NOT move owner mark")
 
       // Guest leaves (reloads) -> guest's line is gone!
       await guest.reload()
@@ -1267,22 +1260,22 @@ if (!chromeBin) {
       await Bun.sleep(100)
       eq(await guest.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "guest line gone on next visit")
 
-      // Phone opens `#r/room-shared/board` where `<main>` is `display: none` -> MUST NOT move owner mark!
-      await phone.eval(`location.hash = "#r/room-shared/board"`)
+      // Phone opens `#w/shared/board` where `<main>` is `display: none` -> MUST NOT move owner mark!
+      await phone.eval(`location.hash = "#w/shared/board"`)
       await phone.waitFor(`document.querySelector(".app[data-view=board]")`, "phone on room board")
       await Bun.sleep(200)
-      eq(readOwnerMark("r:room-shared"), roomOwnerMark, "phone behind board (display: none) must NOT move mark")
+      eq(readOwnerMark("w:shared"), sharedOwnerMark, "phone behind board (display: none) must NOT move mark")
 
-      // Both Phone and Desktop open `#r/room-shared` AT ONCE!
-      await desktop.eval(`location.hash = "#r/room-shared"`)
-      await desktop.waitFor(`document.querySelector(".new-line")`, "desktop sees room-shared unread line")
+      // Both Phone and Desktop open `#w/shared/chat` AT ONCE!
+      await desktop.eval(`location.hash = "#w/shared/chat"`)
+      await desktop.waitFor(`document.querySelector(".new-line")`, "desktop sees shared unread line")
       const deskRoomNext = await desktop.eval<string | null>(`document.querySelector(".new-line")?.nextElementSibling?.getAttribute("data-item") ?? null`)
       eq(deskRoomNext, "m-r-4", "desktop sees owner unread line at m-r-4")
 
       // Phone also switches from board to chat -> both open at once!
-      await phone.eval(`location.hash = "#r/room-shared"`)
-      await phone.waitFor(`document.querySelector('.gchat-item[data-msg="m-r-5"]') && document.querySelector(".app[data-view=chat]")`, "phone in room-shared chat")
-      await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) >= ago(24), "owner mark updated while both open")
+      await phone.eval(`location.hash = "#w/shared/chat"`)
+      await phone.waitFor(`document.querySelector('.gchat-item[data-msg="m-r-5"]') && document.querySelector(".app[data-view=chat]")`, "phone in shared chat")
+      await waitServerMark(() => readOwnerMark("w:shared"), v => (v ?? 0) >= ago(24), "owner mark updated while both open")
       // Desktop's line stays while reading!
       eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), true, "desktop line stays while reading even when phone moves mark")
 
@@ -1293,22 +1286,22 @@ if (!chromeBin) {
       await phone.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone got live guest ping")
       await desktop.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop got live guest ping")
       // Mark advances past m-r-5 (to the live guest message); Desktop's line stays at m-r-4 until next visit!
-      await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) > ago(24), "owner mark advanced for live guest ping")
+      await waitServerMark(() => readOwnerMark("w:shared"), v => (v ?? 0) > ago(24), "owner mark advanced for live guest ping")
       eq(await desktop.eval<string | null>(`document.querySelector(".new-line")?.nextElementSibling?.getAttribute("data-item") ?? null`), "m-r-4", "desktop line stays at m-r-4 when new message arrives")
 
       // Desktop leaves and returns -> line is GONE!
       await desktop.eval(`location.hash = "#w/small/chat"`)
-      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "desktop left room-shared")
-      await desktop.eval(`location.hash = "#r/room-shared"`)
-      await desktop.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop returned to room-shared")
+      await desktop.waitFor(`document.querySelector('.gchat-item[data-msg="m-small-new-2"]')`, "desktop left shared")
+      await desktop.eval(`location.hash = "#w/shared/chat"`)
+      await desktop.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "desktop returned to shared")
       await Bun.sleep(100)
       eq(await desktop.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "desktop line gone on next visit to room")
 
       // Phone leaves and returns so Phone starts clean with no line before background/return test
       await phone.eval(`location.hash = "#menu"`)
       await phone.waitFor(`document.querySelector(".app[data-view=menu]")`, "phone to menu before bg test")
-      await phone.eval(`location.hash = "#r/room-shared"`)
-      await phone.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone back in room-shared clean")
+      await phone.eval(`location.hash = "#w/shared/chat"`)
+      await phone.waitFor(`[...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Live ping while both owner devices are open."))`, "phone back in shared clean")
       await Bun.sleep(80)
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "phone has no line before background test")
 
@@ -1334,7 +1327,7 @@ if (!chromeBin) {
       await ichor.restart()
       await guest.waitFor(`!document.querySelector(".say .note")?.textContent?.includes("No connection")`, "guest reconnected after restart")
 
-      const markBeforeSleepMsg = readOwnerMark("r:room-shared") ?? 0
+      const markBeforeSleepMsg = readOwnerMark("w:shared") ?? 0
       await guest.eval(`document.querySelector(".say textarea").focus()`)
       await guest.type("Arrived while phone was asleep and offline.")
       await guest.key("Enter")
@@ -1344,7 +1337,7 @@ if (!chromeBin) {
       await phone.eval(`window.__setHidden(false)`)
       await Bun.sleep(150)
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), false, "phone waking up offline waits for new hello")
-      eq(readOwnerMark("r:room-shared"), markBeforeSleepMsg, "waking up offline must not move mark")
+      eq(readOwnerMark("w:shared"), markBeforeSleepMsg, "waking up offline must not move mark")
 
       // Phone regains connection -> new `hello` arrives -> NOW decides new visit and shows line above guest's message!
       await phone.setOffline(false)
@@ -1352,7 +1345,7 @@ if (!chromeBin) {
       await phone.waitFor(`document.querySelector(".new-line") && [...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Arrived while phone was asleep and offline."))`, "phone shows unread line after reconnect hello")
       const sleepNextText = await phone.eval<string>(`document.querySelector(".new-line")?.nextElementSibling?.textContent ?? ""`)
       need(sleepNextText.includes("Arrived while phone was asleep and offline."), `sleep line should sit above guest message, got: ${sleepNextText}`)
-      await waitServerMark(() => readOwnerMark("r:room-shared"), v => (v ?? 0) > markBeforeSleepMsg, "phone marked sleep message seen after waking up")
+      await waitServerMark(() => readOwnerMark("w:shared"), v => (v ?? 0) > markBeforeSleepMsg, "phone marked sleep message seen after waking up")
 
       // Short background (< 5 min, nothing new): same visit -> line STAYS!
       await phone.eval(`window.__setHidden(true); window.__clockOffset += 2 * 60_000; window.__setHidden(false);`)

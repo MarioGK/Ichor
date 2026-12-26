@@ -45,7 +45,7 @@ const statusMod = await import("../../src/status.ts")
 const store = await import("../../src/store.ts")
 const waitsMod = await import("../../src/waits.ts")
 import type { GroupWaitKind } from "../../src/status.ts"
-import type { Happened, Project, Quest, Room, Server, User } from "../../src/types.ts"
+import type { Happened, Project, Quest, Server, User } from "../../src/types.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -177,7 +177,6 @@ const pOnlyNone: Project = store.save("project", {
     tasks: store.all("task"),
     messages: store.all("message"),
     projects: store.all("project"),
-    rooms: store.all("room"),
     users: store.all("user"),
     settings: store.get("settings", "main"),
   })
@@ -311,50 +310,34 @@ const pOnlyNone: Project = store.save("project", {
   }
 }
 
-// --- 4. Archived / gone room routing for waits and open questions (each once) ---
+// --- 4. Open questions and waits route to the workspace conversation (each once) ---
 {
   const origDelay = waitsMod.waitTiming.delayMs
   waitsMod.waitTiming.delayMs = 500
   try {
-    const rLive: Room = store.save("room", { id: "r-live", name: "Live", owner: owner.id, members: [owner.id], gods: [p.id], at: now })
-    const rArch: Room = store.save("room", { id: "r-arch", name: "Archived", owner: owner.id, members: [owner.id], gods: [p.id], at: now, archived: now })
-    eq(waitsMod.liveRoom(rLive.id), rLive.id, "liveRoom returns id for live room")
-    eq(waitsMod.liveRoom(rArch.id), undefined, "liveRoom returns undefined for archived room")
-    eq(waitsMod.liveRoom("r-gone"), undefined, "liveRoom returns undefined for gone room")
-
-    // Open question originally posted in live room, then room is archived -> moves to workspace chat once.
     const qRoomQ: Quest = store.save("quest", {
-      id: "q-room-q", n: 50, project: p.id, room: rLive.id, title: "Room question", goal: "g", state: "working", round: 1, at: now,
+      id: "q-room-q", n: 50, project: p.id, title: "Workspace question", goal: "g", state: "working", round: 1, at: now,
     })
     const rec = askMod.recordQuestion(qRoomQ, {
       who: "task", task: 1, run: { server: "alpha", thread: "thr-rq", link: "t3://rq", model: "a/m", started: now },
       parts: [{ text: "Which color?", choices: ["Blue", "Red"] }],
       about: "other", kind: "asked",
     })
-    eq(store.get("message", `ask-${rec.question.id}`)?.room, rLive.id, "live room question posted to room")
-
-    // Archive the room -> ensureQuestionMessage moves it once to workspace conversation, and openQuestions/decide find it!
-    store.save("room", { ...rLive, archived: now + 10 })
     askMod.ensureOpenMessages(rec.quest, now + 20)
-    const moved = store.get("message", `ask-${rec.question.id}`)!
-    eq(moved.room, undefined, "archived room question moved to workspace conversation")
-    eq(moved.project, p.id, "archived room question keeps project")
-    eq(store.all("message").filter(m => m.question === rec.question.id).length, 1, "archived room question posted only once")
-    need(askMod.openQuestions(p.id).some(x => x.question.id === rec.question.id), "openQuestions(project) includes archived-room question")
-    need(askMod.openQuestions(p.id, null).some(x => x.question.id === rec.question.id), "openQuestions(project, null) includes archived-room question")
-    eq(askMod.openQuestions(p.id, rLive.id).length, 0, "openQuestions(project, archivedRoom) excludes it")
-    need(!!decideMod.findQuestion(p, undefined, `q${qRoomQ.n}-1`), "decide.findQuestion finds archived-room question in workspace chat")
+    const posted = store.get("message", `ask-${rec.question.id}`)!
+    eq(posted.project, p.id, "open question keeps project")
+    eq(store.all("message").filter(m => m.question === rec.question.id).length, 1, "open question posted only once")
+    need(askMod.openQuestions(p.id).some(x => x.question.id === rec.question.id), "openQuestions(project) includes question")
+    need(!!decideMod.findQuestion(p, `q${qRoomQ.n}-1`), "decide.findQuestion finds open question in workspace chat")
 
-    // Wait on a quest from a gone room -> goes straight to workspace conversation once.
     const qGoneWait: Quest = store.save("quest", {
-      id: "q-gone-w", n: 51, project: p.id, room: "r-gone", title: "Gone room wait", goal: "g", state: "working", round: 1, at: now - 2_000,
+      id: "q-gone-w", n: 51, project: p.id, title: "Git wait", goal: "g", state: "working", round: 1, at: now - 2_000,
       why: "Git waits: network unreachable",
       events: [{ at: now - 2_000, what: "posted" }, { at: now - 1_500, what: "waits", cause: "git", why: "Git waits: network unreachable" }],
     })
     waitsMod.waitsTick(now)
     const gwMsgs = store.all("message").filter(m => m.quest === qGoneWait.id && m.id.startsWith("wait-"))
-    eq(gwMsgs.length, 1, "gone room wait posts 1 message")
-    eq(gwMsgs[0]!.room, undefined, "gone room wait goes to workspace conversation")
+    eq(gwMsgs.length, 1, "git wait posts 1 message")
     eq(gwMsgs[0]!.asks, undefined, "git wait is informational (no asks:true)")
 
     store.remove("quest", qRoomQ.id)

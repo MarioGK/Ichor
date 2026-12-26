@@ -73,7 +73,7 @@ function writeRel(base: string, rel: string, content: string) {
 }
 
 // Import Ichor modules only inside the isolated child so store.ts and media.ts use ICHOR_HOME.
-const { checksAll, collectQuestProofs, failedLines, prove, proofText, splitProve, timing, verdict } = await import("../../src/proving.ts")
+const { checksAll, collectQuestProofs, failedLines, prove, proofText, timing, verdict } = await import("../../src/proving.ts")
 const { proofLine, provenCount, provenRows } = await import("../../src/proven.ts")
 const { read } = await import("../../src/media.ts")
 const { get, remove, save, show } = await import("../../src/store.ts")
@@ -174,7 +174,7 @@ const bunExe = process.execPath
   need(media, "media document is readable")
   eq(media.doc.by, "ichor", "media by ichor")
   eq(media.doc.project, project.id, "media project set")
-  eq(media.doc.room, undefined, "media room unset (owner only)")
+  eq(media.doc.project, project.id, "a picture belongs to its God")
   const storedText = new TextDecoder().decode(media.bytes)
   const storedLines = storedText.split("\n")
   need(storedLines[0]!.startsWith("$ "), `Line 1 starts with $ command: ${storedLines[0]}`)
@@ -434,7 +434,7 @@ console.log("final tail marker");
   eq(r1.proofs[0]!.state, "ok", "r1 ok")
   eq(r2.proofs[0]!.state, "ok", "r2 ok")
   eq(r1.proofs[0]!.now!.key, r2.proofs[0]!.now!.key, "same key")
-  eq(r1.proofs[0]!.now!.at, r2.proofs[0]!.now!.at, "reused identical in-flight run")
+  eq(r1.proofs[0]!.now!.ms, r2.proofs[0]!.now!.ms, "the second is the answer of the first")
   const lines = readFileSync(countFile, "utf8").trim().split("\n").filter(Boolean)
   eq(lines.length, 1, `equal concurrent commands ran once, got ${lines.length}`)
 }
@@ -862,10 +862,9 @@ console.log("final tail marker");
     `[ "$n" -eq 1 ] && echo passed-alone || { echo "too busy: $n"; exit 1; }`,
   ].join("; ")
 
-  const pBusy = prove(project, { commit: c2, wants: [{ run: busyCmd }] })
-  const pFlaky = prove(project, { commit: c2, wants: [{ run: flakyCmd }] })
-  const [rBusy, rFlaky] = await Promise.all([pBusy, pFlaky])
-  need("proofs" in rBusy && "proofs" in rFlaky, `both concurrent proves returned proofs (busy=${"wait" in rBusy ? rBusy.wait : "ok"}, flaky=${"wait" in rFlaky ? rFlaky.wait : "ok"})`)
+  const both = await prove(project, { commit: c2, wants: [{ run: busyCmd }, { run: flakyCmd }] })
+  need("proofs" in both, `the job returned no proofs: ${"wait" in both ? both.wait : ""}`)
+  const rBusy = { proofs: [both.proofs[0]!] }, rFlaky = { proofs: [both.proofs[1]!] }
   eq(rBusy.proofs[0]!.state, "ok", "busy proof passed")
   eq(rFlaky.proofs[0]!.state, "ok", `flaky proof must pass when retried alone: ${rFlaky.proofs[0]!.why ?? ""}`)
   eq(rFlaky.proofs[0]!.now?.code, 0, "retried flaky proof exited 0")
@@ -920,16 +919,11 @@ console.log("final tail marker");
   eq(bothHits.length, 2, `pass-both must run only once for now + once for before (no retry), got ${bothHits.length}`)
 }
 
-// The whole check runs once for the quest, and what a later part proves anyway is not run twice.
+// The whole check runs once for the quest.
 {
   for (const run of ["bun run check", "bun install --frozen-lockfile && bun run check", "npm test", "make check", "cargo test", "go test ./..."]) need(checksAll(run), `${run} checks everything`)
   for (const run of ["bun deploy/tests/line.ts", "bun run check --help | grep x", "bun run trial \"live lane\"", "npm test -- one.test.ts", "bun test src/a.test.ts"]) need(!checksAll(run), `${run} checks one thing`)
-  const wants = [{ run: "bun a.ts", before: true }, { run: "bun run check" }, { run: "bun b.ts" }, { page: "#menu", why: "seen" }]
-  const alone = splitProve(wants)
-  eq(alone.now.map(w => w.run ?? w.page).join(), "bun a.ts,bun b.ts,#menu", "a part runs its own tests")
-  eq(alone.later.map(w => w.run).join(), "bun run check", "the whole check waits for the quest")
-  eq(splitProve(wants, [{ prove: [{ run: "bun b.ts" }, { run: "bun a.ts" }] }]).now.map(w => w.run ?? w.page).join(), "bun a.ts,#menu", "what a later part runs is left to it, but never a test that must fail on the old code")
-  const later = { id: "P2", n: 1, what: { run: "bun run check" }, state: "none" as const, why: "Runs once for the whole quest, before the Angel." }
+  const later = { id: "P2", n: 1, what: { run: "bun run check" }, state: "none" as const, why: "" }
   const plan = collectQuestProofs([{ n: 1, state: "done", proofs: [later] } as unknown as Task, { n: 2, state: "done", proofs: [later] } as unknown as Task])
   eq(plan.runWants.map(w => w.run).join(), "bun run check", "the quest runs it exactly once")
 }

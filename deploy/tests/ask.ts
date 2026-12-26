@@ -57,12 +57,12 @@ const {
 } = await import("../../src/ask.ts")
 const { past, PARTS } = await import("../../src/history.ts")
 const prompts = await import("../../src/prompts.ts")
-const roomsMod = await import("../../src/rooms.ts")
+const memberMod = await import("../../src/member.ts")
 const { room, running } = await import("../../src/servers.ts")
 const { badge, line, needsYou, say, taskSay, whoLabel: statusWhoLabel } = await import("../../src/status.ts")
 const store = await import("../../src/store.ts")
 const t3 = await import("../../src/t3.ts")
-import type { Project, Quest, Question, Room, Run, Task, User } from "../../src/types.ts"
+import type { Project, Quest, Question, Run, Task, User } from "../../src/types.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -158,8 +158,7 @@ try {
     ["replan", prompts.replan(proj, qBase, { brief: "Leader", tavern: "", files: "", questBranch: "ichor/q7", done: [], failed: [], left: [], startAt: 2 })],
     ["party", prompts.party(proj, qBase, task1, { base: "origin/ichor/q7", branch: "ichor/q7-1", before: [], files: "" })],
     ["repair", prompts.repair(proj, qBase, { ...task1, role: "repair" }, { base: "origin/ichor/q7", branch: "ichor/q7-1", questBranch: "ichor/q7" })],
-    ["check", prompts.check(proj, qBase, task1, { questBranch: "ichor/q7", proofs: "" })],
-    ["shortCheck", prompts.shortCheck(proj, qBase, { commit: "abc", files: { shared: [], quest: [], main: [] } })],
+    ["mend", prompts.mend(proj, qBase, task1, { questBranch: "ichor/q7", branch: "ichor/q7-1", byAngel: false })],
     ["judge", prompts.judge(proj, qBase, { tasks: [task1], files: "" })],
   ] as const
   for (const [name, text] of allPrompts) {
@@ -208,9 +207,6 @@ try {
   }
   need(!/\bchat\b/i.test(ownerStatus.you) && ownerStatus.you.includes("God's conversation"),
     `owner status must say God's conversation, never chat: ${ownerStatus.you}`)
-  const roomStatus = say({ ...qWithOpen, room: "r-room" }, [task1], { now })
-  need(!/\bchat\b/i.test(roomStatus.you) && roomStatus.you.includes("room"),
-    `room status must say room, never chat: ${roomStatus.you}`)
   need(!/\bchat\b/i.test(SECRET_NOTICE), `SECRET_NOTICE must never say chat: ${SECRET_NOTICE}`)
   need(prompts.steer("extra").includes("not an answer to a question"), "prompts.steer must say added words are not an answer to a question")
   eq(badge(qWithOpen, { now }), "Question", "badge shows Question")
@@ -239,7 +235,7 @@ try {
   need(recHeld.created && !!recHeld.question.hold, "mayHold sets hold")
   need(!store.get("message", `ask-${recHeld.question.id}`), "held question posts no chat message yet")
   eq(openQuestions(proj.id).length, 0, "openQuestions hides held by default")
-  eq(openQuestions(proj.id, undefined, { includeHeld: true }).length, 1, "openQuestions includeHeld shows held")
+  eq(openQuestions(proj.id, { includeHeld: true }).length, 1, "openQuestions includeHeld shows held")
   // After hold expires, ensureQuestionMessage posts it once.
   const posted = ensureQuestionMessage(recHeld.quest, recHeld.question, recHeld.question.hold! + 1)
   need(posted && posted.id === `ask-${recHeld.question.id}` && posted.asks === true, "message posted once hold expires")
@@ -450,13 +446,13 @@ process.exit(1)
     eq(readFileSync(logFile, "utf8").split("---").filter(s => s.trim()).length, 1, "t3.send must not send on try 2 after thread became pending")
   }
 
-  // 13. Guest view of a quest in src/rooms.ts exposes ONLY the 12 allowed question fields and omits held questions.
+  // 13. Member view of a quest in src/member.ts exposes ONLY the 12 allowed question fields and omits held questions.
   {
     const guestUser: User = store.save("user", { id: "u-guest", name: "Guest", email: "g@example.test", role: "guest", at: now })
-    const ownerUser: User = store.save("user", { id: "u-owner", name: "Owner", email: "o@example.test", role: "owner", at: now })
-    const roomDoc: Room = store.save("room", { id: "r-guest-q", name: "Lobby", owner: ownerUser.id, members: [ownerUser.id, guestUser.id], gods: [proj.id], at: now })
-    const roomQuest: Quest = store.save("quest", {
-      id: "q-room-guest", n: 9, project: proj.id, room: roomDoc.id, title: "Room quest", goal: "Secret goal",
+    store.save("user", { id: "u-owner", name: "Owner", email: "o@example.test", role: "owner", at: now })
+    store.savePeople(proj.id, [guestUser.id], [])
+    const sharedQuest: Quest = store.save("quest", {
+      id: "q-shared-guest", n: 9, project: proj.id, title: "Shared quest", goal: "Secret goal",
       state: "working", round: 1, at: now - 5_000,
       questions: [
         {
@@ -483,8 +479,8 @@ process.exit(1)
         },
       ],
     })
-    const guestMe = { id: guestUser.id, name: guestUser.name, email: guestUser.email, role: "guest" as const, owner: false, session: "s-guest" }
-    const view = roomsMod.guest(roomsMod.scope(guestMe), "quest", roomQuest) as Quest | undefined
+    const guestMe = { id: guestUser.id, name: guestUser.name, email: guestUser.email, role: "member" as const, owner: false, session: "s-guest" }
+    const view = memberMod.member(memberMod.seen(guestMe), "quest", sharedQuest) as Quest | undefined
     need(view && Array.isArray(view.questions), `Guest quest view must include visible questions: ${JSON.stringify(view)}`)
     eq(view.questions!.length, 3, "Guest quest view must omit held questions")
     need(!view.questions!.some(x => x.id === "q-rg-2"), "Held question must be left out of guest view")

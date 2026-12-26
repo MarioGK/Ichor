@@ -6,7 +6,6 @@ import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
 import { all, get, save } from "./store.ts"
 import type { Happened, Message, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, Run, Task } from "./types.ts"
-import { liveRoom } from "./waits.ts"
 
 export { shownQuestions, waitsForOwner, whoLabel }
 
@@ -188,27 +187,17 @@ export function questionMessageText(q: Quest, question: Question): string {
   return `${head}\n${body}${secretLine}`
 }
 
-/** Posts the chat message `ask-${question.id}` once when the question is open and not held; falls back to workspace chat if the room is archived or gone. */
+/** Posts the chat message `ask-${question.id}` once when the question is open and not held. */
 export function ensureQuestionMessage(q: Quest, question: Question, now = Date.now()): Message | undefined {
   if (question.state !== "open") return undefined
   if (question.hold && now < question.hold) return undefined
   const id = `ask-${question.id}`
-  const targetRoom = liveRoom(q.room)
   const existing = get("message", id)
-  if (existing) {
-    if (existing.room && !liveRoom(existing.room)) {
-      const freshAt = get("project", q.project)?.fresh?.at(-1)?.at ?? 0
-      return save("message", { ...existing, room: undefined, at: Math.max(now, freshAt) })
-    }
-    return existing
-  }
-  const lineAt = targetRoom
-    ? (get("room", targetRoom)?.fresh?.at(-1)?.at ?? 0)
-    : (get("project", q.project)?.fresh?.at(-1)?.at ?? 0)
+  if (existing) return existing
+  const lineAt = get("project", q.project)?.fresh?.at(-1)?.at ?? 0
   return save("message", {
     id,
     project: q.project,
-    ...(targetRoom && { room: targetRoom }),
     from: "god",
     text: questionMessageText(q, question),
     asks: true,
@@ -227,10 +216,9 @@ export function ensureOpenMessages(q: Quest, now = Date.now()) {
   }
 }
 
-/** Lists all open questions, for one workspace/room or across all workspaces when `project` is omitted. Quests from archived/gone rooms belong to the workspace conversation. */
+/** Lists all open questions, for one workspace or across all workspaces when `project` is omitted. */
 export function openQuestions(
   project?: string,
-  room?: string | null,
   opts?: { includeHeld?: boolean; now?: number },
 ): { quest: Quest; question: Question }[] {
   const now = opts?.now ?? Date.now()
@@ -239,9 +227,6 @@ export function openQuestions(
     if (q.state === "delivered" || q.state === "stopped") continue
     if (project && q.project !== project) continue
     if (get("project", q.project)?.archived) continue
-    const effRoom = liveRoom(q.room)
-    if (typeof room === "string" && effRoom !== room) continue
-    if (room === null && effRoom !== undefined) continue
     const qs = opts?.includeHeld
       ? (q.questions ?? []).filter(x => x.state === "open")
       : shownQuestions(q, now)

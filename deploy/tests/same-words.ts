@@ -180,18 +180,18 @@ for (const q of quests) {
     ICHOR_EMPTY: "1",
   }
 
-  // Seed all made-up data (plus a room so guest notifications are checked on the exact same quests).
+  // Seed all made-up data (shared with a guest so that their notifications are checked on the exact same quests).
   const seed = Bun.spawnSync([process.execPath, "-e", `
-    import { openStore, save } from "./src/store.ts"
+    import { openStore, save, savePeople } from "./src/store.ts"
     import { leaders, project, quests, tasks } from "./deploy/made-up.ts"
     await openStore()
     save("project", project)
     save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
     save("user", { id: "u-guest", name: "Guest", email: "guest@example.com", role: "guest", at: Date.now() })
-    save("room", { id: "r-lantern", name: "Lantern Hall", owner: "owner", members: ["owner", "u-guest"], gods: [project.id], at: Date.now() })
+    savePeople(project.id, ["u-guest"], [])
     for (const l of leaders) save("leader", l)
     for (const t of tasks) save("task", t)
-    for (const q of quests) save("quest", { ...q, room: "r-lantern" })
+    for (const q of quests) save("quest", q)
   `], { cwd, env, stdout: "pipe", stderr: "pipe" })
   need(seed.exitCode === 0, `Seeding made-up store failed: ${new TextDecoder().decode(seed.stderr)}`)
 
@@ -245,11 +245,14 @@ for (const q of quests) {
     // Build Web Push payloads for every made-up quest in a child process reading the exact same seeded DB.
     const pushScript = Bun.spawnSync([process.execPath, "-e", `
       import { openStore } from "./src/store.ts"
-      import { buildLiveItem, currentNeeds, decide, defaultPrefs, WAIT_MS } from "./src/push.ts"
+      import { buildLiveItem, currentNeeds, decide, defaultPrefs, needsFor, tellsOf, WAIT_MS } from "./src/push.ts"
       import { quests } from "./deploy/made-up.ts"
       await openStore()
       const allNeeds = currentNeeds()
       const needByQuest = new Map(allNeeds.filter(n => n.quest).map(n => [n.quest, n]))
+      // A member is told of their own wishes only, and none of these quests is theirs.
+      const member = { id: "u-guest", owner: false, name: "Guest", email: "guest@example.com" }
+      const memberTold = new Map(tellsOf(member, needsFor(member)).filter(n => n.quest).map(n => [n.quest, n]))
       const now = Date.UTC(2026, 5, 1, 12, 0, 0)
       const ownerDev = {
         id: "dev-owner", owner: true, endpoint: "https://fcm.googleapis.com/fcm/send/o",
@@ -266,7 +269,8 @@ for (const q of quests) {
         const ownerNeed = n ? decide({ now, device: ownerDev, needs: [n], seen: new Map([[n.key, now - WAIT_MS]]), told: [] }).send?.payload : undefined
         const liveItem = q.state === "delivered" ? buildLiveItem(q) : undefined
         const ownerLive = liveItem ? decide({ now, device: ownerLiveDev, needs: [], seen: new Map(), told: [], lives: [liveItem] }).send?.payload : undefined
-        const guestRes = n ? decide({ now, device: guestDev, needs: [n], seen: new Map([[n.key, now - WAIT_MS]]), told: [] }).send?.payload : undefined
+        const g = memberTold.get(q.id)
+        const guestRes = g ? decide({ now, device: guestDev, needs: [g], seen: new Map([[g.key, now - WAIT_MS]]), told: [] }).send?.payload : undefined
         out[q.id] = { need: n, owner: ownerNeed ?? ownerLive, guest: guestRes }
       }
       console.log(JSON.stringify(out))
@@ -301,7 +305,7 @@ for (const q of quests) {
       }
 
       const pushed = pushById[q.id]
-      need(!pushed?.guest, `Guest must never receive a quest notification for ${q.id}`)
+      need(!pushed?.guest, `A member must never be told of a quest that is not their own: ${q.id}`)
       if (pushed?.need) {
         need(pushed.owner, `Missing owner push payload for needing quest ${q.id}`)
         eq(pushed.owner!.title, pushed.need.title, `Owner notification title must match openNeeds for ${q.id}`)

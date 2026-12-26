@@ -1,8 +1,8 @@
-/** Files people send: kept at TerraScale Files, or in a folder without it. And turning speech into text. */
+/** Files people send: kept at TerraScale Files, or in a folder without it. */
 import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
 import { kindOfFile } from "./file-kind.ts"
-import { get, home, newId, save, secret, terrascale } from "./store.ts"
+import { get, home, newId, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
 
 export const MOST = 50 * 1024 * 1024
@@ -51,7 +51,7 @@ function bucket() {
   return made.then(() => terrascale!.files().bucket(BUCKET))
 }
 
-type Meta = { name: string; by: string; project?: string; room?: string }
+type Meta = { name: string; by: string; project?: string }
 
 async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
   if (!size) throw new Error("That file is empty.")
@@ -72,7 +72,7 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     if (!put.ok) { console.error("TerraScale Files took no file:", put.error.code); throw new Error("The file could not be stored. Try again.") }
   } else await rename(part, `${dir}/${id}`)
   return save("media", {
-    id, name, type, size, by: x.by, at: Date.now(), project: x.project, room: x.room,
+    id, name, type, size, by: x.by, at: Date.now(), project: x.project,
     kind: detected.kind,
     ...(detected.odd !== undefined && { odd: detected.odd }),
     ...(detected.macros && { macros: true }),
@@ -156,37 +156,4 @@ export async function read(id: string): Promise<{ doc: Media; bytes: Uint8Array 
   const doc = get("media", id)
   const body = doc && await bytes(doc)
   return body === undefined ? undefined : { doc: doc!, bytes: new Uint8Array(await new Response(body).arrayBuffer()) }
-}
-
-// --- Voice ---
-
-function speaking(): { url: string; token?: string; model?: string } | undefined {
-  try {
-    const x = JSON.parse(secret("SPEECH") ?? "")
-    if (typeof x.url === "string" && /^https?:\/\//.test(x.url)) return x
-  } catch {}
-}
-export const speech = () => !!speaking()
-
-/** The words of a recording, through an OpenAI-style speech service. */
-export async function transcribe(id: string): Promise<string> {
-  const s = speaking()
-  if (!s) throw new Error("No speech service is set up, so the recording stays as sound.")
-  const got = await read(id)
-  if (!got || !/^(audio|video)\//.test(got.doc.type)) throw new Error("That is no recording.")
-  const form = new FormData()
-  form.set("model", s.model || "whisper-1")
-  form.set("response_format", "json")
-  form.set("file", new File([got.bytes as BlobPart], got.doc.name, { type: got.doc.type }))
-  for (let n = 0; ; n++) {
-    const r = await fetch(`${s.url.replace(/\/+$/, "")}/audio/transcriptions`, {
-      method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(60_000),
-      headers: s.token ? { authorization: `Bearer ${s.token}` } : {},
-    }).catch(() => { throw new Error("The speech service could not be reached.") })
-    if (r.status === 429 && n < 3) { await Bun.sleep(Math.min(15, Math.max(1, Number(r.headers.get("retry-after")) || 1)) * 1000); continue }
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "The speech service rejected the key." : `The speech service failed with status ${r.status}.`)
-    const text = (await r.json().catch(() => ({})) as { text?: unknown }).text
-    if (typeof text !== "string") throw new Error("The speech service answered without text.")
-    return text.trim().slice(0, 20_000)
-  }
 }

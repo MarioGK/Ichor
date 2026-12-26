@@ -1,10 +1,11 @@
 /** Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { vibrateMoment } from "./feel.ts"
-import { findPlace, middlePlace, readLandmarks, visibleBox, writingRects } from "./places.ts"
+import { metMoment, type Missed } from "./met.ts"
+import { findPlace, middlePlace, questElement, readLandmarks, visibleBox, writingRects } from "./places.ts"
 import { POWER, prefs, reducedMotion, savePrefs, subscribePrefs } from "./prefs.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
 import { audioState, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
-import { MOMENT_INFO, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
+import { MOMENT_INFO, shortWords, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
 
 const TAU = Math.PI * 2
 const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a))
@@ -34,7 +35,7 @@ export function feastUiSnapshot() {
   return cachedUi
 }
 
-function announceQuiet(text: string) {
+export function announceQuiet(text: string) {
   if (quietTimer !== undefined) clearTimeout(quietTimer)
   quietStatus = { text, key: Date.now() }
   notifyUi()
@@ -118,6 +119,8 @@ class Stage implements StageView {
   sound?: ActiveSound
   leave?: () => void
   private onDone: () => void
+  /** Since when its place cannot be seen. */
+  private lost?: number
 
   constructor(detail: MomentDetail, place: Place, reduced: boolean, onDone: () => void) {
     this.name = detail.name
@@ -142,7 +145,7 @@ class Stage implements StageView {
       this.words = this.box.appendChild(document.createElement("p"))
       this.words.className = "effect-words"
       this.words.setAttribute("role", "status")
-      this.words.textContent = wordsFor(detail)
+      this.words.textContent = place.small ? shortWords(detail) : wordsFor(detail)
     }
     document.documentElement.append(this.box)
     if (!this.measure()) {
@@ -383,7 +386,7 @@ class Stage implements StageView {
 
     let chosenY: number | undefined
     if (vis.width >= 60 && minY <= maxY) {
-      const idealY = clamp(this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k, minY, maxY)
+      const idealY = this.place.small ? minY : clamp(this.mid[1] + (this.up + Math.min(this.half[1] * 0.72, 74)) * this.k, minY, maxY)
       let aboveY = idealY
       for (let i = 0; i <= masks.length; i++) {
         const hit = masks.find(m => overlaps(aboveY, m))
@@ -542,7 +545,14 @@ class Stage implements StageView {
       try {
         const ms = at - last
         last = at
-        if (!this.measure()) return this.end()
+        if (!this.measure()) {
+          // The card may be on its way to another place on the board.
+          this.lost ??= at
+          if (at - this.lost > 400) return this.end()
+          this.next = requestAnimationFrame(loop)
+          return
+        }
+        this.lost = undefined
         this.syncBounds()
         if (ms > 0) this.frames.push(ms)
         for (let left = Math.min(Math.max(0, ms), 200) / 1000; left > 1e-4; left -= 1 / 60) {
@@ -619,6 +629,8 @@ let pendingLookup: ReturnType<typeof setTimeout> | undefined
 let soundOnlyTimer: ReturnType<typeof setTimeout> | undefined
 let soundOnlyHandle: ActiveSound | undefined
 let busy = false
+/** The moment whose card is being looked for. */
+let looking: MomentDetail | undefined
 const queue: MomentDetail[] = []
 const playedLog: { name: MomentName; questId?: string; still: boolean; sound: boolean }[] = []
 
@@ -626,6 +638,7 @@ function clearPendingLookup() {
   if (pendingLookup !== undefined) {
     clearTimeout(pendingLookup)
     pendingLookup = undefined
+    looking = undefined
   }
 }
 
@@ -638,6 +651,11 @@ function clearSoundOnly(fade = false) {
     soundOnlyHandle.stop(fade)
     soundOnlyHandle = undefined
   }
+}
+
+/** Counts moments that are taken out of the queue without having been seen. */
+function dropped(list: MomentDetail[], why: Missed) {
+  for (const d of list) if (!d.sample) metMoment(d.name, why)
 }
 
 function enqueue(detail: MomentDetail) {
@@ -666,7 +684,7 @@ function enqueue(detail: MomentDetail) {
     for (let i = queue.length - 1; i >= 0; i--) {
       const q = queue[i]!
       if (q.questId === detail.questId && MOMENT_INFO[q.name].small) {
-        queue.splice(i, 1)
+        dropped(queue.splice(i, 1), "newer")
       }
     }
   }
@@ -683,16 +701,16 @@ function enqueue(detail: MomentDetail) {
   // Keep at most 3 waiting: drop oldest small first, else oldest non-delivered.
   while (queue.length > MAX_QUEUE) {
     const smallIdx = queue.findIndex(q => MOMENT_INFO[q.name].small)
-    if (smallIdx >= 0) queue.splice(smallIdx, 1)
+    if (smallIdx >= 0) dropped(queue.splice(smallIdx, 1), "newer")
     else {
       const nonDelIdx = queue.findIndex(q => q.name !== "delivered")
-      queue.splice(nonDelIdx >= 0 ? nonDelIdx : 0, 1)
+      dropped(queue.splice(nonDelIdx >= 0 ? nonDelIdx : 0, 1), "newer")
     }
   }
 }
 
 function finishCurrent(detail: MomentDetail) {
-  const wasDelivery = detail.name === "delivered" && detail.delivery && !detail.sample
+  const wasDelivery = (detail.name === "delivered" || detail.name === "live") && detail.delivery && !detail.sample
   active = undefined
   busy = false
   if (wasDelivery) maybeShowOffer()
@@ -714,6 +732,7 @@ function launch(detail: MomentDetail, place: Place) {
       announceQuiet(wordsFor(detail))
     }
     playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound })
+    if (!detail.sample) metMoment(detail.name, "off")
     if (p.sound && !document.hidden) {
       soundOnlyHandle = playMomentSound(detail.name, place.small ? 0.65 : 1)
       soundOnlyTimer = setTimeout(() => {
@@ -728,10 +747,12 @@ function launch(detail: MomentDetail, place: Place) {
 
   const stage = new Stage(detail, place, reduced, () => finishCurrent(detail))
   if (stage.ended) {
+    dropped([detail], "away")
     finishCurrent(detail)
     return
   }
   active = stage
+  if (!detail.sample) metMoment(detail.name, "seen")
   playedLog.push({ name: detail.name, questId: detail.questId, still: reduced, sound: p.sound })
   stage.start()
 }
@@ -760,9 +781,12 @@ function pump() {
 
   // Wait up to 1 second for React to render the card after the live change arrived.
   const deadline = performance.now() + 1000
+  looking = next
   const poll = () => {
     pendingLookup = undefined
+    looking = undefined
     if (document.hidden) {
+      dropped([next], "hidden")
       busy = false
       return
     }
@@ -772,6 +796,7 @@ function pump() {
       return
     }
     if (performance.now() < deadline) {
+      looking = next
       pendingLookup = setTimeout(poll, 45)
       return
     }
@@ -779,6 +804,7 @@ function pump() {
     if (next.name === "delivered" || next.name === "live" || next.name === "streak") {
       launch(next, middlePlace())
     } else {
+      dropped([next], "away")
       busy = false
       pump()
     }
@@ -788,14 +814,16 @@ function pump() {
 
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
-  if (document.hidden) return
+  if (document.hidden) return dropped([detail], "hidden")
+  // On its own page a quest goes live in a way of its own.
+  if (detail.name === "delivered" && detail.questId && (detail.count ?? 1) === 1 && questElement(detail.questId)?.matches(".gq-page")) detail = { ...detail, name: "live" }
   enqueue(detail)
   pump()
 }
 
-/** Immediately plays a moment on the Settings sample plate, cancelling any previous effect. */
-export function sampleMoment(name: MomentName, el: HTMLElement | null) {
-  if (!el || document.hidden) return
+/** Immediately plays a moment on the plate of the Effects page, cancelling any previous effect. Says how long it takes in milliseconds. */
+export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
+  if (!el || document.hidden) return 0
   cancelActive()
   queue.length = 0
   const sampleDetail: MomentDetail = {
@@ -807,9 +835,10 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null) {
     sample: el,
   }
   const place = findPlace(sampleDetail)
-  if (!place) return
+  if (!place) return 0
   busy = true
   launch(sampleDetail, place)
+  return POWER[prefs().strength] === 0 ? SOUND_LENGTH[name] * 1000 + 200 : reducedMotion() ? 3100 : SCENES[name].length * 1000 + 200
 }
 
 export function cancelActive() {
@@ -828,7 +857,7 @@ export function cancelActive() {
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-      queue.length = 0
+      dropped([...(looking ? [looking] : []), ...queue.splice(0)], "hidden")
       cancelActive()
     }
   })
@@ -836,7 +865,7 @@ if (typeof document !== "undefined") {
 
 if (typeof window !== "undefined") {
   window.addEventListener("hashchange", () => {
-    queue.length = 0
+    dropped([...(looking ? [looking] : []), ...queue.splice(0)], "left")
     cancelActive()
   })
 }

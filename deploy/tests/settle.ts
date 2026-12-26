@@ -75,14 +75,6 @@ const otherGod = store.save("project", {
   push: "alone",
   models,
 })
-const room = store.save("room", {
-  id: "room-1",
-  name: "Shared Hall",
-  owner: owner.id,
-  members: [owner.id, guest.id],
-  gods: [p.id],
-  at: 10,
-})
 
 const ownerNote = store.save("message", {
   id: "m-owner-1",
@@ -160,7 +152,7 @@ for (const riskyAbout of ["delete", "money", "keys", "live", "unknown"] as const
 eq(settle.canSettle(baseQ, { ...baseQuestion, secret: true }), false, "secret question must not be held")
 eq(settle.canSettle(baseQ, { ...baseQuestion, kind: "unread" }), false, "unread question must not be held")
 eq(settle.canSettle(baseQ, { ...baseQuestion, kind: "approval" }), false, "approval question must not be held")
-eq(settle.canSettle({ ...baseQ, room: room.id }, baseQuestion), false, "room quest must not be held")
+eq(settle.canSettle({ ...baseQ, by: guest.id }, baseQuestion), false, "member quest must not be held")
 eq(settle.canSettle({ ...baseQ, notes: [guestNote.id] }, baseQuestion), false, "guest note quest must not be held")
 eq(settle.canSettle({ ...baseQ, notes: [ownerNote.id, guestNote.id] }, baseQuestion), false, "mixed owner+guest notes quest must not be held")
 eq(settle.canSettle({ ...baseQ, notes: [otherGodNote.id] }, baseQuestion), false, "other-god note quest must not be held")
@@ -298,7 +290,7 @@ need(!why.includes("\n") && why.includes("ISO-8601 UTC format") && !FORBIDDEN.te
 
 // 6. hasPendingOwnerNote: owner open note returns true; guest/failed/done notes return false
 eq(settle.hasPendingOwnerNote(p), false, "no pending owner note initially")
-const openGuest = store.save("message", { id: "m-g-open", project: p.id, room: room.id, from: "you", by: guest.id, text: "Hi", at: 400, note: "open", missed: 0 })
+const openGuest = store.save("message", { id: "m-g-open", project: p.id, from: "you", by: guest.id, text: "Hi", at: 400, note: "open", missed: 0 })
 eq(settle.hasPendingOwnerNote(p), false, "guest open note does not block settle")
 store.save("message", { ...openGuest, note: "done" })
 
@@ -332,7 +324,6 @@ const needsList = openNeeds({
   quests: [afterExp],
   messages: store.all("message"),
   projects: store.all("project"),
-  rooms: store.all("room"),
   users: store.all("user"),
 })
 need(needsList.some(n => n.kind === "question" && n.quest === baseQ.id), `openNeeds must include released question: ${JSON.stringify(needsList)}`)

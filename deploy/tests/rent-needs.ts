@@ -29,6 +29,8 @@ const a37Server = Bun.serve({
   port: 0,
   fetch(req) {
     const u = new URL(req.url)
+    // The made-up GitHub: the key may write here.
+    if (u.pathname === "/owner/ichor.git/info/refs") return new Response("ok")
     if (req.headers.get("authorization") !== "Bearer test-agent37-key") {
       return Response.json({ error: "unauthorized" }, { status: 401 })
     }
@@ -64,6 +66,7 @@ try {
   process.env.ICHOR_ORIGIN = "https://ichor.example.test"
   process.env.AGENT37_URL = `http://127.0.0.1:${a37Server.port}/v1`
   process.env.AGENT37_KEY = "test-agent37-key"
+  process.env.ICHOR_GITHUB_URL = `http://127.0.0.1:${a37Server.port}`
   process.env.MODEL_URL = "http://127.0.0.1:1/v1"
   process.env.MODEL_KEY = "test-model-key"
   process.env.GITHUB_TOKEN = "test-gh-token"
@@ -81,7 +84,7 @@ try {
   let clock = Date.UTC(2026, 6, 15, 12, 0, 0)
   const owner = store.save("user", { id: "owner", name: "Owner", email: "owner@example.com", role: "owner", at: clock })
   const project = store.save("project", {
-    id: "p1", name: "Ichor", url: "https://example.invalid/ichor.git", branch: "main",
+    id: "p1", name: "Ichor", url: "https://github.com/owner/ichor", branch: "main",
     rule: "any", servers: [], push: "ask",
     models: { god: "a/m1", leader: "a/m1", party: "a/m1", judge: "a/m1", helper: "a/m1" },
   })
@@ -162,7 +165,6 @@ try {
     tasks: store.all("task"),
     messages: store.all("message"),
     projects: store.all("project"),
-    rooms: store.all("room"),
     users: store.all("user"),
     settings: store.get("settings", "main"),
   }).filter(n => n.kind === "money")
@@ -207,16 +209,17 @@ try {
     // 15 minutes (idle_min + 5) of default 4c/8g/20d costs ~0.00356 USD > 0.002 USD, while 0 awake machines costs 0 < 0.002 USD!
     saveRent({ month_usd: 0.002, day_usd: 1 })
     await waitFor("month-limit rent_state.why", () =>
-      Boolean(store.get("settings", "main")?.rent_state?.why?.includes("limit for this month")),
+      Boolean(store.get("settings", "main")?.rents?.p1?.state?.why?.includes("limit for this month")),
     )
-    const rsMonth = store.get("settings", "main")?.rent_state
-    eq(Boolean(rsMonth?.owner), true, "Month limit met while asking for a machine must mark rent_state.owner=true")
+    const rsMonth = store.get("settings", "main")?.rents?.p1?.state
+    need(!store.get("settings", "main")?.rent_state?.why, "The limit of one workspace is not said for all")
+    eq(Boolean(rsMonth?.owner), true, "Month limit met while asking for a machine must mark its state.owner=true")
     eq(createCalls, 0, "Month limit must not call POST /v1/instances")
 
     const monthNeeds = currentMoneyNeeds()
     eq(monthNeeds.length, 1, "Month limit with waiting quest must open 1 money need")
-    eq(monthNeeds[0]!.title, "Ichor: monthly rented server limit reached", "Month limit moneyTitle")
-    eq(monthNeeds[0]!.url, "/#servers", "Month limit url")
+    eq(monthNeeds[0]!.title, "Ichor: its limit for rented machines this month is reached", "Month limit moneyTitle")
+    eq(monthNeeds[0]!.url, "/#w/p1/setup", "Month limit url")
 
     clock += 10 * 60_000
     await push.flushOnce(clock, recordSend)
@@ -224,15 +227,15 @@ try {
     await push.flushOnce(clock + push.WAIT_MS, recordSend)
     const monthPush = sent.filter(s => !s.close)
     eq(monthPush.length, 1, "Month limit met while asking for a machine must send 1 push after 2m")
-    eq(monthPush[0]!.title, "Ichor: monthly rented server limit reached", "Month limit push title")
+    eq(monthPush[0]!.title, "Ichor: its limit for rented machines this month is reached", "Month limit push title")
     sent.length = 0
 
     // 3. Day limit crossed while asking for a machine (0 awake machines) -> owner:false, 0 money needs, 0 pushes
     saveRent({ month_usd: 10, day_usd: 0.002 })
     await waitFor("day-limit rent_state.why", () =>
-      Boolean(store.get("settings", "main")?.rent_state?.why?.includes("limit for one day")),
+      Boolean(store.get("settings", "main")?.rents?.p1?.state?.why?.includes("limit for one day")),
     )
-    const rsDay = store.get("settings", "main")?.rent_state
+    const rsDay = store.get("settings", "main")?.rents?.p1?.state
     eq(Boolean(rsDay?.owner), false, "Day limit met while asking for a machine must stay owner:false")
     eq(createCalls, 0, "Day limit must not call POST /v1/instances")
     eq(currentMoneyNeeds().length, 0, "Day limit must not open a money need")
@@ -247,7 +250,7 @@ try {
     instances = [{ id: "i-sleep", status: "sleeping", metadata: { ichor: "ichor-rent", server: "a37-sleep" }, resources: { cpu: 4, memory: 8, disk: 20 } }]
     store.save("server", {
       id: "a37-sleep", ssh: null, on: false,
-      rented: { instance: "i-sleep", state: "asleep", made: Date.now() - 60_000, idle_since: Date.now() - 60_000 },
+      rented: { instance: "i-sleep", state: "asleep", made: Date.now() - 60_000, idle_since: Date.now() - 60_000, project: project.id },
     })
     billing = { balance_usd: 0.05, past_due: false }
     saveRent({ month_usd: 10, day_usd: 1 })

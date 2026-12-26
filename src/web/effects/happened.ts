@@ -1,0 +1,85 @@
+/**
+ * Which moments a change starts. One place for all pages, so that a moment plays once,
+ * wherever its quest is seen: on the card, the board, the map, the page of the quest.
+ */
+import { needsYou } from "../../status.ts"
+import type { Finding, Leader, Quest, Task } from "../../types.ts"
+import { passedFirstTry } from "../game/glance.ts"
+import type { MomentDetail } from "./types.ts"
+
+const open = (list: Finding[] | undefined) => new Set((list ?? []).filter(f => f.open && f.weight === "must").map(f => f.n))
+
+/** How many quests of one God in a row passed at once, up to this one. */
+export function streakOf(q: Quest, quests: Iterable<Quest>): number {
+  const live = [...quests].filter(x => x.project === q.project && x.state === "delivered" && !x.report && x.id !== q.id && (x.ended ?? x.at) <= (q.ended ?? q.at))
+    .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at))
+  if (!passedFirstTry(q)) return 0
+  let n = 1
+  for (const x of live) { if (!passedFirstTry(x)) break; n++ }
+  return n
+}
+
+/** Told at 3, and then at every fifth, so that it stays something special. */
+export const tellsStreak = (n: number) => n === 3 || (n > 3 && n % 5 === 0)
+
+export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string): MomentDetail[] {
+  const at = { questId: q.id, project: q.project, questN: q.n, questTitle: q.title }, list: MomentDetail[] = []
+  const taken = () => list.push({ ...at, name: "taken", leaderId: q.hero, leaderName })
+  if (!old) {
+    list.push({ ...at, name: "posted" })
+    if (q.state === "planning") taken()
+  } else {
+    if (old.state === "posted" && q.state === "planning") taken()
+    if (old.state !== "judging" && q.state === "judging") list.push({ ...at, name: "judge" })
+    if (old.state === "judging" && q.state === "working") list.push({ ...at, name: "back" })
+    if (old.state === "judging" && (q.state === "push?" || q.state === "pushing")) list.push({ ...at, name: "passed" })
+    if ((old.state !== "asking" && q.state === "asking") || (old.state !== "push?" && q.state === "push?")) list.push({ ...at, name: "asks", why: q.why })
+    if (old.state !== "stuck" && q.state === "stuck") list.push({ ...at, name: "stuck", why: q.why })
+    // What was open and is not any more is healed; what is open now and was not is a new wound.
+    const before = open(old.findings), after = open(q.findings)
+    const found = [...after].filter(n => !before.has(n)).length, healed = [...before].filter(n => !after.has(n)).length
+    if (healed) list.push({ ...at, name: "healed", count: healed })
+    if (found) list.push({ ...at, name: "wound", count: found })
+  }
+  if (q.state === "delivered" && old?.state !== "delivered") {
+    list.push({ ...at, name: "delivered", ended: q.ended, delivery: true })
+    const n = q.report ? 0 : streakOf(q, quests)
+    if (tellsStreak(n)) list.push({ ...at, name: "streak", count: n })
+  }
+  return list
+}
+
+/** A part that is done fills its vein. The last one says that all of it is built. */
+export function taskMoments(old: Task | undefined, t: Task, q: Quest | undefined, parts: readonly Task[]): MomentDetail[] {
+  if (old?.state === "done" || t.state !== "done") return []
+  const last = parts.length > 1 && parts.every(p => p.id === t.id || p.state === "done")
+  return [{ name: last ? "task" : "vein", questId: t.quest, project: q?.project, questN: q?.n, taskN: t.n, taskTitle: t.title }]
+}
+
+export function leaderMoments(old: Leader | undefined, l: Leader): MomentDetail[] {
+  if (!old || l.level <= old.level) return []
+  return [{ name: "level", leaderId: l.id, leaderName: l.name, level: l.level, questId: l.quest ?? old.quest ?? l.done?.at(-1), project: l.project }]
+}
+
+export type News = { quest: string; project: string; kind: "live" | "you" | "part"; at: number }
+
+/**
+ * What happened while one was away. `feast` is up to where this person has seen quests go live, on any device;
+ * `since` is when Ichor was last in front on this one.
+ */
+export function newsSince(quests: Iterable<Quest>, feast: number | undefined, since: number | undefined): News[] {
+  const list: News[] = []
+  for (const q of quests) {
+    if (q.state === "delivered") {
+      if (feast !== undefined && !q.report && typeof q.ended === "number" && q.ended > feast) list.push({ quest: q.id, project: q.project, kind: "live", at: q.ended })
+      continue
+    }
+    if (since === undefined || q.state === "stopped") continue
+    const events = (q.events ?? []).filter(e => e.at > since && e.what !== "step")
+    const last = events.at(-1)
+    if (!last) continue
+    if (needsYou(q)) list.push({ quest: q.id, project: q.project, kind: "you", at: last.at })
+    else if (events.some(e => e.what === "done" || e.what === "passed" || e.what === "back" || e.what === "taken")) list.push({ quest: q.id, project: q.project, kind: "part", at: last.at })
+  }
+  return list.sort((a, b) => b.at - a.at)
+}

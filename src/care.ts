@@ -56,7 +56,7 @@ function idle(p: Project) {
   const cur = get("project", p.id)
   const quests = all("quest").filter(q => q.project === p.id)
   const ids = new Set(quests.map(q => q.id))
-  const turns = [cur?.god, ...Object.values(cur?.halls ?? {})]
+  const turns = [cur?.god, cur?.memberGod]
   return !turns.some(r => r && !r.ended) && !quests.some(q => ["posted", "planning", "working", "judging", "pushing", "going"].includes(q.state))
     && !all("task").some(t => t.state === "running" && ids.has(t.quest)) && !all("routine").some(r => r.project === p.id && r.state === "running")
 }
@@ -435,7 +435,7 @@ export async function night(now = Date.now()) {
   const hour = new Date(now).getHours()
   if (hour < 3 || hour >= 5) return
   for (const p of all("project")) {
-    if (p.archived) continue
+    if (p.archived || p.care === false) continue
     for (const kind of ["tidy", "improve"] as const) {
       // What was done today is stored, so a restart does not do it again.
       if (ofProject(p.id, kind).some(r => day(r.at) === day(now)) || !idle(p) || nothing(p, kind) || !ownServer(p)) continue

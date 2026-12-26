@@ -35,6 +35,8 @@ export type AskEngineTask = Task & {
   retryRun?: boolean
   retryProof?: boolean
   retryMerge?: { files: string[]; questBranch: string }
+  together?: boolean
+  tested?: boolean
   parked?: { thread: string; branch?: string }
   mergeOk?: string
   checkTries?: number
@@ -575,9 +577,12 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
             const media = addedWords.length ? await d.bring(s, curQ.media) : ""
             const branch = curRun.branch ?? d.branchOf(curQ)
+            const curP = get("project", curQ.project)
             const redoBlock = curTask.retryMerge
               ? prompts.redoMerge(curTask.retryMerge.questBranch, curTask.retryMerge.files, branch, addedWords.length ? addedWords : undefined, media)
-              : prompts.redo(curTask.why ?? "The check did not pass.", branch, addedWords.length ? addedWords : undefined, media, !!curTask.retryProof)
+              : curTask.together && !curTask.tries && curP
+                ? prompts.mend(curP, curQ, curTask, { questBranch: d.branchOf(curQ), branch, byAngel: !curTask.tested, added: addedWords.length ? addedWords : undefined, files: media })
+                : prompts.redo(curTask.why ?? "The check did not pass.", branch, addedWords.length ? addedWords : undefined, media, !!curTask.retryProof)
             return formatAnswerForAgent(curQuestion, redoBlock)
           }
 
@@ -740,15 +745,14 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (!curSlot || curSlot.run.thread !== r.thread || curSlot.run.started !== r.started) return { handled: true }
       const pendingWords = unheard(curSlot.q, effectiveHeard(curSlot.task, curSlot.run))
       if (pendingWords.length > 0) {
-        if (curSlot.q.state === "paused" || curSlot.run.toolAsking) return { handled: true }
+        const heldForOwner = curSlot.q.help?.pending?.do === "owner" && curSlot.q.help.case?.thread === r.thread
+        if (curSlot.q.state === "paused" || curSlot.run.toolAsking || heldForOwner) return { handled: true }
         await sendUnheard(curSlot.q, target, curSlot.run)
         return { handled: true }
       }
     }
 
-    if (l.state === "busy") return { handled: true }
-
-    // 6. Otherwise give the look back to the step.
+    // 6. Otherwise give the look back to the step (including busy so HOUR checks can run).
     const finalSlot = readSlot(target)
     if (!finalSlot || finalSlot.run.thread !== r.thread || finalSlot.run.started !== r.started) return { handled: true }
     return { handled: false, q: finalSlot.q, task: finalSlot.task, run: finalSlot.run, look: l }

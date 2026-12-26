@@ -1,6 +1,6 @@
 /**
  * Extended forged UI icons (63 icons on 24x24 grid) for secondary screens:
- * Settings, History, Servers, Rooms, Composer controls, Search filters, and Dev stats.
+ * Settings, History, Servers, Composer controls, Search filters, and Dev stats.
  * Kept separate from ./icons.ts so the initial screen stays light.
  *
  * Quiet action icons are pure cut silver (zero red). Arterial red appears ONLY where
@@ -11,29 +11,29 @@
 import { renderIcon, uiIcon, UI_ICON_NAMES, type Shape, type SigilOpts, type UiIconName } from "./icons.ts"
 
 export type ExtendedUiIconName =
-  // Navigation & panels (5)
-  | "up" | "home" | "sidebar" | "expand" | "collapse"
-  // Game & destinations (5)
-  | "citadel" | "judge" | "history" | "room" | "workspace"
+  // Navigation & panels (6)
+  | "up" | "home" | "sidebar" | "expand" | "collapse" | "more"
+  // Game & destinations (6)
+  | "citadel" | "judge" | "history" | "room" | "workspace" | "folder"
   // Composer & media (6)
   | "mention" | "reply" | "play" | "waveform-stop" | "upload" | "download"
-  // Quest & execution lifecycle (12)
+  // Quest & execution lifecycle (13)
   | "pause" | "resume" | "retry" | "start-anyway" | "decline" | "make-quest"
   | "add-scope" | "change-scope" | "tidy" | "improve" | "launch" | "schedule" | "queue"
-  // Editing & data hygiene (12)
+  // Editing & data hygiene (13)
   | "edit" | "trash" | "archive" | "restore" | "undo" | "save"
   | "copy" | "forget" | "note" | "pin" | "tag" | "link" | "export"
   // Search & filter (5)
   | "filter" | "sort" | "scope-one" | "scope-all" | "calendar"
-  // People, access & audio (11)
+  // People, access & audio (12)
   | "person" | "user-add" | "user-remove" | "sign-in" | "sign-out" | "lock"
   | "shield" | "bell" | "bell-off" | "sound-on" | "sound-off" | "mic-off"
-  // Dev stats, infra & theme (15 — total pruned set = 63? Let's keep exact clean set below!)
-  | "model" | "cpu" | "rent-cloud" | "sleep" | "cost" | "branch"
+  // Dev stats, infra & theme (20)
+  | "model" | "cpu" | "rent-cloud" | "sleep" | "cost" | "gauge" | "branch"
   | "commit" | "diff" | "tests" | "round" | "repo" | "store"
   | "offline" | "refresh" | "theme-dark" | "theme-light" | "effects" | "alert" | "rank"
 
-const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
+export const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
   // --- NAVIGATION & PANELS (pure cut silver) ---
 
   // Up: forged upward chevron wedge
@@ -62,11 +62,17 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s2", "M14 3H21V10H18.5V7.2L15.2 10.5L13.5 8.8L16.8 5.5H14Z M3 14H5.5V16.8L8.8 13.5L10.5 15.2L7.2 18.5H10V21H3Z"],
   ],
 
-  // Collapse: opposing inward corner spears
+  // Collapse: opposing inward corner spears (heavy >=2.5u shafts)
   collapse: [
-    ["s1", "M9.5 3V9.5H3V7H5.5L2.5 4L4 2.5L7 5.5V3Z"],
-    ["s3", "M14.5 21V14.5H21V17H18.5L21.5 20L20 21.5L17 18.5V21Z"],
-    ["s2", "M21 7H17L20 4L18.5 2.5L15.5 5.5V3H13V10H20Z M3 17H7L4 20L5.5 21.5L8.5 18.5V21H11V14H4Z"],
+    ["s1", "M10.5 2.5V10.5H2.5V7.5H5.5L2 4L4 2L7.5 5.5V2.5Z"],
+    ["s3", "M13.5 21.5V13.5H21.5V16.5H18.5L22 20L20 22L16.5 18.5V21.5Z"],
+    ["s2", "M21.5 7.5H18.5L22 4L20 2L16.5 5.5V2.5H13.5V10.5H21.5Z M2.5 16.5H5.5L2 20L4 22L7.5 18.5V21.5H10.5V13.5H2.5Z"],
+  ],
+
+  // More: three hard stacked blocks for menu buttons
+  more: [
+    ["s1", "M9.5 2.5H14.5V7H9.5Z M9.5 9.5H14.5V14.5H9.5Z"],
+    ["s3", "M9.5 17H14.5V21.5H9.5Z"],
   ],
 
   // --- GAME & DESTINATIONS ---
@@ -79,12 +85,12 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["r1", "M10.5 14.5L12 12.5L13.5 14.5V19.5H10.5Z"],
   ],
 
-  // Judge: compact 24px balance-scales with open pans + arterial fulcrum bar
+  // Judge: compact 24px balance-scales with heavy open pans & pillar
   judge: [
-    ["s1", "M12 2.5L10.5 5V19L7 21.5H17L13.5 19V5Z M3 7.5L5 6H19L21 7.5L19 9H5Z"],
-    ["s2", "M5.5 9.5L2 15.5L3.5 18H7.5L9 15.5ZM5.5 12L4 15H7Z", 1],
-    ["s3", "M18.5 9.5L15 15.5L16.5 18H20.5L22 15.5ZM18.5 12L17 15H20Z", 1],
-    ["r1", "M10 6H14V9H10Z"],
+    ["s1", "M12 2L10 5V19L6.5 21.5H17.5L14 19V5Z M2.5 7.5L4.5 5.5H19.5L21.5 7.5L19.5 9.5H4.5Z"],
+    ["s2", "M5.5 9.5L1.5 15.5L3 18.5H8L9.5 15.5ZM5.5 13L4.5 15.5H6.5Z", 1],
+    ["s3", "M18.5 9.5L14.5 15.5L16 18.5H21L22.5 15.5ZM18.5 13L17.5 15.5H19.5Z", 1],
+    ["r1", "M10 5.5H14V9.5H10Z"],
   ],
 
   // History: clean counterclockwise rewind arrow wrapping forged clock hands (crisp at 16px!)
@@ -93,7 +99,7 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s2", "M11.5 8.5H13.5V12.2L16 14L14.8 15.8L11.5 13.5Z"],
   ],
 
-  // Room: arched chamber portal framing twin figures (shared space)
+  // Shared space: arched chamber portal framing twin figures (shared space)
   room: [
     ["s2", "M4 21V9.5L12 3L20 9.5V21H17V10.8L12 6.8L7 10.8V21Z"],
     ["s1", "M9.5 11.5L8 13.5L9.5 15L11 13.5Z M7.5 16H11.5V20.5H7.5Z"],
@@ -107,6 +113,11 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s1", "M12 8L8 10.3V14.7L12 12.5Z"],
   ],
 
+  // Folder: beveled forged folder with top-left tab and recessed lip slot (God's folder)
+  folder: [
+    ["s1", "M2.5 5.5L4.5 3.5H10.5L13 6H19.5L21.5 8V19L19.5 21H4.5L2.5 19ZM5.5 9.5V12H18.5V9.5Z", 1],
+  ],
+
   // --- COMPOSER & MEDIA ---
 
   // Mention: crisp open-counter forged '@' glyph (unmistakable at 16px)
@@ -115,10 +126,10 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s2", "M8.5 8.5H15.5V15.5H8.5ZM10.8 10.8V13.2H13.2V10.8Z", 1],
   ],
 
-  // Reply: forged curved-angular return arrow pointing left (pure silver)
+  // Reply: forged faceted return arrow pointing left (straight edges only)
   reply: [
-    ["s1", "M9.5 4.5L3 10.5L9.5 16.5V12.5H15C17 12.5 18 13.5 18 16V19.5H21V15.5C21 11.5 18.5 9 14.5 9H9.5Z"],
-    ["s3", "M9.5 12.5V16.5L3 10.5H14.5C17 10.5 18.5 11.5 19.5 13.5L18 15.5C17.5 13.5 16.5 12.5 15 12.5Z"],
+    ["s1", "M10 4L3 10.5L10 17V13H15.5L17.5 15V20H21V13.5L17 9.5H10Z"],
+    ["s3", "M10 13V17L3 10.5H15.5L19 14V20H17.5V15L15.5 13Z"],
   ],
 
   // Play: solid forged right-pointing play wedge with arterial leading edge
@@ -166,11 +177,11 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s1", "M14 2L21.5 6.5L14 11V8H9L6 11V14L9 17H15.5L18 14.5L20 16.5L16.8 19.8H7.8L3.2 15.2V9.8L7.8 5.2H14Z"],
   ],
 
-  // Start-anyway: bold fast-forward barrier-break spear (arterial spearhead)
+  // Start-anyway: bold fast-forward barrier-break spear (clearly separated chevrons)
   "start-anyway": [
-    ["s2", "M3 5H6.5V19H3Z"],
-    ["s1", "M8.5 5L14 12L8.5 19H12L17.5 12L12 5Z"],
-    ["r1", "M15 5L21.5 12L15 19H18L22 12L18 5Z"],
+    ["s2", "M2 4.5H5.5V19.5H2Z"],
+    ["s1", "M7.5 4.5H11L15.5 12L11 19.5H7.5L12 12Z"],
+    ["r1", "M14.5 4.5H18L22.5 12L18 19.5H14.5L19 12Z"],
   ],
 
   // Decline: chamfered octagon crossed by bold diagonal slash (pure silver)
@@ -210,11 +221,11 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["r1", "M13.5 5.5H21V13L18.5 10.5V8H16Z"],
   ],
 
-  // Launch: ascending forged rocket-spearhead + arterial exhaust blade (going live!)
+  // Launch: solid forged rocket hull with diamond porthole, swept fins & separated exhaust plume
   launch: [
-    ["s1", "M12 2L17 9V15.5L14 14V10L12 6.8L10 10V14L7 15.5V9Z"],
-    ["s2", "M4.5 16.5L7 12.5V16.5L4.5 18.5Z M19.5 16.5L17 12.5V16.5L19.5 18.5Z"],
-    ["r1", "M10.5 14H13.5L12 22Z"],
+    ["s1", "M12 2L17.5 8.5V16H6.5V8.5ZM12 8.5L10 11L12 13.5L14 11Z", 1],
+    ["s2", "M3 16.5L6.5 11.5V16L3.5 19Z M21 16.5L17.5 11.5V16L20.5 19Z"],
+    ["r1", "M9 17.5H15L12 22.5Z"],
   ],
 
   // Schedule: angular clock-frame with recurring top notch (pure silver)
@@ -256,9 +267,9 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s2", "M3.5 12H7V18.5H17V12H20.5V19.5L19 21H5L3.5 19.5Z"],
   ],
 
-  // Undo: bold reverse U-turn arrow pointing left
+  // Undo: bold faceted reverse U-turn arrow pointing left (straight edges only)
   undo: [
-    ["s1", "M9 4L3 9.5L9 15V11H14.5C16.5 11 18 12.5 18 14.5C18 16.5 16.5 18 14.5 18H9V21H14.5C18.5 21 21 18.2 21 14.5C21 10.8 18.5 8 14.5 8H9Z"],
+    ["s1", "M9.5 3.5L2.5 9.5L9.5 15.5V11.5H15.5L17.5 13.5V15.5L15.5 17.5H8.5V21H17L21 17V12L17 8H9.5Z"],
   ],
 
   // Save: chamfered forged storage plate with top recessed shutter
@@ -273,10 +284,10 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s1", "M8 9.5L9.5 8H19.5L21 9.5V19.5L19.5 21H9.5L8 19.5ZM10.5 10.5V18.5H18.5V10.5Z", 1],
   ],
 
-  // Forget: struck-through memory slab / broken tag
+  // Forget: struck-through memory slab / broken tag (heavy 2.8u slash & walls)
   forget: [
-    ["s2", "M4 5.5H16.5L20 9V14.5L17.5 12V10L15.5 8H6.5V16H12.5L15 18.5H4Z"],
-    ["s1", "M3 4.5L4.5 3L21 19.5L19.5 21Z"],
+    ["s2", "M3.5 5H16.5L20.5 9V14.5L17.5 11.5V10L15.5 8H6.5V16H12L15 19H3.5Z"],
+    ["s1", "M2.5 4.5L4.5 2.5L21.5 19.5L19.5 21.5Z"],
   ],
 
   // Note: square memo plate with turned bottom-right flap and engraved line
@@ -291,10 +302,10 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s3", "M12 3H17L15.5 6.5V11L18.5 14V16H13.5V21.5L12 22.5Z"],
   ],
 
-  // Tag: chamfered angled label plate with punched rivet hole
+  // Tag: chamfered angled label plate with diamond rivet hole (straight edges only)
   tag: [
-    ["s1", "M3 4.5L4.5 3H12L21 12L13.5 19.5L4.5 10.5V4.5ZM8 6.5A1.5 1.5 0 1 0 8 9.5A1.5 1.5 0 1 0 8 6.5Z", 1],
-    ["s3", "M12 11L21 12L13.5 19.5L9 15Z"],
+    ["s1", "M3 4.5L4.5 3H12L21 12L12.5 20.5L3 11ZM8 6L6 8L8 10L10 8Z", 1],
+    ["s3", "M12 11L21 12L12.5 20.5L8.5 16.5Z"],
   ],
 
   // Link: twin interlocked octagonal chain links
@@ -379,9 +390,9 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s1", "M4.5 10H19.5L21 11.5V19.5L19.5 21H4.5L3 19.5V11.5ZM10.5 13.5V18H13.5V13.5Z", 1],
   ],
 
-  // Shield: clean beveled heater shield (no horns — distinct from Warden crest!)
+  // Shield: faceted beveled heater shield (straight edges only; distinct from Warden crest)
   shield: [
-    ["s1", "M4 4.5L12 2.5L20 4.5V12.5C20 17 16.5 20 12 22C7.5 20 4 17 4 12.5ZM7 7V12.2C7 15.2 9.2 17.4 12 18.8C14.8 17.4 17 15.2 17 12.2V7L12 5.7Z", 1],
+    ["s1", "M3.5 5L12 2.5L20.5 5V13.5L16.5 19L12 21.5L7.5 19L3.5 13.5ZM7 7.5V12.5L9.5 16L12 17.5L14.5 16L17 12.5V7.5L12 6Z", 1],
   ],
 
   // Bell: faceted angular alert bell with arterial clapper glow (live notifications)
@@ -391,17 +402,17 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["r1", "M9.5 19.5H14.5L12 22.5Z"],
   ],
 
-  // Bell-off: muted angular bell crossed by diagonal silence blade (pure silver)
+  // Bell-off: muted angular bell crossed by heavy diagonal silence blade
   "bell-off": [
-    ["s2", "M12 3.5L17 7.5L18 14L20.5 16.5V18H16.5L9.5 11V6Z M6 12L5.5 15L3 17.5V19H13.5L11.5 17H6.5Z"],
-    ["s1", "M3 4.5L4.5 3L21 19.5L19.5 21Z"],
+    ["s2", "M12 2.5L17.5 7L18.5 14L21 16.5V18H17L9 10V5Z M5.5 11L5 15L2.5 17.5V19.5H14L11.5 17H6.5Z"],
+    ["s1", "M2.5 4.5L4.5 2.5L21.5 19.5L19.5 21.5Z"],
   ],
 
-  // Sound-on: forged speaker cone + twin angular wave chevrons with arterial outer wave (audio live!)
+  // Sound-on: forged speaker cone + twin heavy angular wave chevrons
   "sound-on": [
-    ["s1", "M3 8.5H7.5L13 4V20L7.5 15.5H3Z"],
-    ["s2", "M15 8.5L17 10.5V13.5L15 15.5L13.5 14L15 12.5V11.5L13.5 10Z"],
-    ["r1", "M18 5.5L21 8.5V15.5L18 18.5L16.5 17L19 14.5V9.5L16.5 7Z"],
+    ["s1", "M2.5 8.5H7L12.5 4V20L7 15.5H2.5Z"],
+    ["s2", "M15 7.5L17.5 10V14L15 16.5L13 14.5L15 12.5V11.5L13 9.5Z"],
+    ["r1", "M18.5 4.5L22 8V16L18.5 19.5L16.5 17.5L19.5 14.5V9.5L16.5 6.5Z"],
   ],
 
   // Sound-off: forged speaker cone + sharp X mute blades (pure silver)
@@ -410,10 +421,10 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s1", "M15 9.5L16.5 8L18.5 10L20.5 8L22 9.5L20 11.5L22 13.5L20.5 15L18.5 13L16.5 15L15 13.5L17 11.5Z"],
   ],
 
-  // Mic-off: microphone capsule crossed by silence blade (pure silver)
+  // Mic-off: heavy microphone capsule & cradle crossed by 2.8u silence blade
   "mic-off": [
-    ["s2", "M9 4.5L12 2.5L15 4.5V11L9 5Z M5.5 11.5H8V13.5L12 16.5L14 15L16 17L13.5 18.5V20H16.5V22H7.5V20H10.5V18.5L5.5 14Z"],
-    ["s1", "M3 4.5L4.5 3L21 19.5L19.5 21Z"],
+    ["s2", "M8.5 4.5L12 2L15.5 4.5V11.5L8.5 4.5Z M4.5 11H7.5V13.5L12 16.5L13.5 15.5L16 17.5L13.5 19V19.5H17V22H7V19.5H10.5V19L4.5 14.5Z"],
+    ["s1", "M2.5 4.5L4.5 2.5L21.5 19.5L19.5 21.5Z"],
   ],
 
   // --- DEV STATS, INFRA & THEME ---
@@ -438,16 +449,22 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s3", "M12 9H18.5L21 11.5V15.5L18 18.5H12Z"],
   ],
 
-  // Sleep: forged crescent moon + twin angular Z-marks (servers asleep)
+  // Sleep: faceted crescent moon + bold angular Z-mark (straight edges only)
   sleep: [
-    ["s1", "M11.5 3.5C6.8 4.2 3.5 8.2 3.5 13C3.5 18.2 7.8 21.5 13 21.5C16.2 21.5 19 20 20.5 17.5C15.5 18.2 10.5 14.2 10.5 9C10.5 6.8 10.8 5 11.5 3.5Z"],
-    ["s2", "M14 4H20.5L16.5 8.5H20.5V10.5H13.5L17.5 6H14Z"],
+    ["s1", "M11.5 3L5.5 6.5L3 12.5L6 18.5L12.5 21.5L19.5 19.5L21 16.5L15 17L10.5 13.5L10 8.5Z"],
+    ["s2", "M13.5 3H21V5.5L17 9H21V11.5H13V9L17 5.5H13.5Z"],
   ],
 
   // Cost: bold standalone forged currency glyph (unmistakable at 16px, zero cramped border)
   cost: [
     ["s1", "M10.5 2H13.5V4.5H18V7.5H9.5V10.5H16L18.5 13V17L16 19.5H13.5V22H10.5V19.5H6V16.5H15V13.5H8L5.5 11V7L8 4.5H10.5Z"],
     ["s3", "M13.5 13.5H15V16.5H18.5V13L16 10.5H13.5Z"],
+  ],
+
+  // Gauge: forged angular dial arch & needle (Quota)
+  gauge: [
+    ["s1", "M2.5 19V11L7.5 4.5H16.5L21.5 11V19H18.5V12L15 7.5H9L5.5 12V19Z"],
+    ["s2", "M8.5 19L10 16H14L15.5 19Z M10.5 16.5L15 9.5L17.5 11L13 17.5Z"],
   ],
 
   // Branch: forged git fork trunk splitting to upper-right node (pure silver)
@@ -468,10 +485,10 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s3", "M6.5 17H17.5V20H6.5Z"],
   ],
 
-  // Tests: forged octagonal flask / proof beaker with arterial test liquid level
+  // Tests: heavy forged octagonal flask / proof beaker with open upper window & liquid base
   tests: [
-    ["s1", "M8 3H16V5.5H14.5V10.5L20 18.5L18.5 21H5.5L4 18.5L9.5 10.5V5.5H8ZM11.5 5.5V11.2L8.2 16H15.8L12.5 11.2V5.5Z", 1],
-    ["r1", "M8 16.5H16L17.5 19H6.5Z"],
+    ["s1", "M7.5 2.5H16.5V5.5H15V10L21 18.5L19 21.5H5L3 18.5L9 10V5.5H7.5ZM12 9.5L8.5 15H15.5Z", 1],
+    ["r1", "M7.5 16H16.5L18 19H6Z"],
   ],
 
   // Round: twin sweeping clash-blades orbiting in a Judge round cycle (arterial lead blade)
@@ -493,10 +510,10 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s3", "M4 15L7.5 17H16.5L20 15V19L16.5 21.5H7.5L4 19Z"],
   ],
 
-  // Offline: bold angular signal chevrons cleanly severed by arterial slash
+  // Offline: heavy angular signal chevrons cleanly severed by 2.8u slash
   offline: [
-    ["s2", "M2 8.5L7.5 4.5H11L9.5 7.5H8.2L4.2 10.5Z M14 4.5H16.5L22 8.5L19.8 11L15.5 7.8H14Z M6 13.5L9.5 11L11.5 13L8.2 15.5Z M12 17L10 19L12 21L14 19Z"],
-    ["r1", "M3.5 4.5L5 3L21 19L19.5 20.5Z"],
+    ["s2", "M1.5 8.5L7.5 4H11.5L9.5 7.5H8.5L4 11Z M14 4H16.5L22.5 8.5L20 11.5L15.5 8H14Z M5.5 13.5L9.5 10.5L12 13L8 16Z M12 16.5L9.5 19L12 21.5L14.5 19Z"],
+    ["r1", "M2.5 4.5L4.5 2.5L21.5 19.5L19.5 21.5Z"],
   ],
 
   // Refresh: twin bold forged cycle arrows with unmistakable triangular heads
@@ -505,21 +522,21 @@ const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = {
     ["s3", "M10 21.5L3.5 17L10 12.5V15.5H15L18 12.5L20.5 14.5L16.2 18.5H10Z"],
   ],
 
-  // Theme-dark: sharp sculpted lunar blade crescent (pure silver)
+  // Theme-dark: sharp faceted lunar blade crescent (straight edges only)
   "theme-dark": [
-    ["s1", "M13.5 3C8 3.3 4 7.7 4 13C4 18.3 8.3 21.5 13.5 21.5C17 21.5 19.5 19.8 21 17.5C15.5 18 11 14 11 8.5C11 6.3 11.9 4.4 13.5 3Z"],
+    ["s1", "M13.5 2.5L6.5 5.5L3 12L6.5 19L13.5 21.5L20 19.5L21.5 16L15.5 16.5L11 12.5V7.5Z"],
   ],
 
-  // Theme-light: sharp 8-ray forged sun disc (pure silver)
+  // Theme-light: sharp 8-ray forged sun disc (heavy 2.8u diagonal rays)
   "theme-light": [
-    ["s1", "M10.5 2H13.5V5.5H10.5Z M10.5 18.5H13.5V22H10.5Z M2 10.5H5.5V13.5H2Z M18.5 10.5H22V13.5H18.5Z M4.5 6L6 4.5L8.5 7L7 8.5Z M15.5 17L17 15.5L19.5 18L18 19.5Z M18 4.5L19.5 6L17 8.5L15.5 7Z M7 15.5L8.5 17L6 19.5L4.5 18Z"],
+    ["s1", "M10.5 2H13.5V5.5H10.5Z M10.5 18.5H13.5V22H10.5Z M2 10.5H5.5V13.5H2Z M18.5 10.5H22V13.5H18.5Z M3.5 5.5L5.5 3.5L8.5 6.5L6.5 8.5Z M15.5 17.5L17.5 15.5L20.5 18.5L18.5 20.5Z M18.5 3.5L20.5 5.5L17.5 8.5L15.5 6.5Z M6.5 15.5L8.5 17.5L5.5 20.5L3.5 18.5Z"],
     ["s2", "M9 7.5H15L16.5 9V15L15 16.5H9L7.5 15V9Z"],
   ],
 
-  // Effects: three-point starburst cascade with arterial main spark (FX live!)
+  // Effects: three-point starburst cascade with heavier spark cores
   effects: [
-    ["r1", "M10 3L12.2 8.2L17.5 10.5L12.2 12.8L10 18L7.8 12.8L2.5 10.5L7.8 8.2Z"],
-    ["s1", "M18.5 13L19.7 15.8L22.5 17L19.7 18.2L18.5 21L17.3 18.2L14.5 17L17.3 15.8Z M18 3.5L18.9 5.6L21 6.5L18.9 7.4L18 9.5L17.1 7.4L15 6.5L17.1 5.6Z"],
+    ["r1", "M9.5 2.5L12.5 8L18 11L12.5 14L9.5 19.5L6.5 14L1 11L6.5 8Z"],
+    ["s1", "M18 12.5L19.8 15.2L22.5 17L19.8 18.8L18 21.5L16.2 18.8L13.5 17L16.2 15.2Z M18.5 2.5L19.8 4.7L22 6L19.8 7.3L18.5 9.5L17.2 7.3L15 6L17.2 4.7Z"],
   ],
 
   // Alert: sharp warning triangle with clear inner void & raised arterial exclamation blade

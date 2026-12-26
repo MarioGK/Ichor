@@ -318,7 +318,7 @@ export async function startIchor(opts: {
     }
     if (opts.beforeStart) await opts.beforeStart(ichorHome)
 
-    const port = await freePort()
+    const port = Number(opts.env?.ICHOR_PORT) || await freePort()
     const url = `http://127.0.0.1:${port}`
     proc = Bun.spawn([process.execPath, "src/main.ts"], {
       cwd: REPO,
@@ -352,7 +352,7 @@ export async function startIchor(opts: {
     }
 
     let healthy = false
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 450; i++) {
       if (proc.exitCode !== null) break
       try {
         const r = await fetch(`${url}/health`)

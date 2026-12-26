@@ -3,9 +3,7 @@
 /* --- State overrides (waiting for model, waiting behind another quest) --- */
 
 .state[data-look=ask] { color: var(--ask) }
-.state[data-look=ask] svg { fill: none; stroke-width: 2 }
 .state[data-look=wait] { color: var(--dim) }
-.state[data-look=wait] svg { fill: none; stroke-width: 1.6 }
 
 /* --- Task checked result --- */
 
@@ -294,7 +292,7 @@
   color: var(--ask);
   font-weight: 600;
 }
-.leftover .thread {
+.leftover .agent-open {
   vertical-align: baseline;
   color: var(--text);
 }

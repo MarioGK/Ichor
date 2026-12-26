@@ -111,7 +111,7 @@ function safeInternalHref(href?: string): string | undefined {
 
 export type QuestionCardProps = {
   question: Question
-  quest: Pick<Quest, "id" | "n" | "title" | "project" | "room">
+  quest: Pick<Quest, "id" | "n" | "title" | "project">
   /** Workspace name when shown in a room or inbox. */
   projectName?: string
   /** Internal Ichor link to the quest page (omitted for guests). */

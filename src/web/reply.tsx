@@ -2,23 +2,15 @@
 import { memo, useEffect, useRef, useState } from "react"
 import { snippet } from "../reply.ts"
 import { line, say } from "../status.ts"
-import type { Media, Message, Project, Quest, ReplyRef, Room, Task, User } from "../types.ts"
+import type { Media, Message, Project, Quest, ReplyRef, Task, User } from "../types.ts"
 import type { DraftReply } from "./outbox.ts"
 import { Icon } from "./ui.tsx"
 
 export type { DraftReply }
 
-export const ReplyIcon = ({ size = 14 }: { size?: number }) => (
-  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 015.5 5.5V20" />
-  </svg>
-)
+export const ReplyIcon = ({ size = 14 }: { size?: number }) => <Icon name="reply" size={size} />
 
-export const CopyIcon = ({ size = 14 }: { size?: number }) => (
-  <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M9 9h11v11H9z M5 15H4V4h11v1" />
-  </svg>
-)
+export const CopyIcon = ({ size = 14 }: { size?: number }) => <Icon name="copy" size={size} />
 
 function fileNamesOf(ids: readonly string[] | undefined, media: readonly Media[]): string[] {
   if (!ids?.length) return []
@@ -31,17 +23,24 @@ function filePreviewOf(ids: readonly string[] | undefined, media: readonly Media
   return names.length === 1 ? names[0]! : `${names[0]} (+${names.length - 1} more)`
 }
 
-/** Human author name for a message in a workspace or room. */
+/** Whether the one who looks wrote it. The owner may be signed in in two ways and is one person. */
+export function isMine(m: Pick<Message, "from" | "by">, meId: string | undefined, users: readonly Pick<User, "id" | "role">[]): boolean {
+  if (m.from === "god") return false
+  if (m.by && m.by === meId) return true
+  const owner = users.find(u => u.id === meId)?.role !== "guest"
+  return owner && (!m.by || m.by === "owner" || users.find(u => u.id === m.by)?.role === "owner")
+}
+
+/** Human author name for a message. */
 export function messageAuthor(
   m: Message,
-  ctx: { users: readonly User[]; projects: readonly Project[]; meId?: string; room?: Room },
+  ctx: { users: readonly User[]; projects: readonly Project[]; meId?: string },
 ): string {
   const god = m.from === "god"
   const fromProj = m.by ? ctx.projects.find(p => p.id === m.by) : undefined
-  const mine = !god && !fromProj && (!m.by || m.by === ctx.meId)
-  const ownProj = ctx.projects.find(p => p.id === m.project)
+  const mine = !god && !fromProj && isMine(m, ctx.meId, ctx.users)
   if (fromProj) return `The God of ${fromProj.name}`
-  if (god) return ctx.room ? `The God of ${ownProj?.name ?? "a workspace"}` : "God"
+  if (god) return "God"
   if (mine) return "You"
   return ctx.users.find(u => u.id === m.by)?.name ?? "Somebody"
 }
@@ -49,7 +48,7 @@ export function messageAuthor(
 /** Builds a DraftReply snapshot for a message or state line. */
 export function draftReplyForMessage(
   m: Message,
-  ctx: { users: readonly User[]; projects: readonly Project[]; media: readonly Media[]; meId?: string; room?: Room },
+  ctx: { users: readonly User[]; projects: readonly Project[]; media: readonly Media[]; meId?: string },
 ): DraftReply {
   const who = messageAuthor(m, ctx)
   const text = m.text.trim() ? snippet(m.text) : filePreviewOf(m.media, ctx.media)
@@ -62,7 +61,7 @@ export function draftReplyForQuest(q: Quest, opts?: { guest?: boolean }): DraftR
   return { quest: q.id, who, text: snippet(q.title) }
 }
 
-/** Formats a stored ReplyRef for display to anyone in the workspace or room. */
+/** Formats a stored ReplyRef for display to anyone in the chat. */
 export function formatReplyRef(
   re: ReplyRef,
   ctx: {
@@ -72,7 +71,6 @@ export function formatReplyRef(
     media?: readonly Media[]
     messages?: readonly Message[]
     meId?: string
-    room?: Room
     guest?: boolean
   },
 ): { who: string; text: string; isQuest: boolean } {
@@ -84,12 +82,11 @@ export function formatReplyRef(
   }
   let who: string
   if (re.from === "god") {
-    const proj = re.project ? ctx.projects.find(p => p.id === re.project) : undefined
-    who = ctx.room ? (proj ? `The God of ${proj.name}` : "God") : "God"
+    who = "God"
   } else {
     const byProj = re.by ? ctx.projects.find(p => p.id === re.by) : undefined
     if (byProj) who = `The God of ${byProj.name}`
-    else if (!re.by || re.by === ctx.meId) who = "You"
+    else if (isMine({ from: "you", by: re.by }, ctx.meId, ctx.users)) who = "You"
     else who = ctx.users.find(u => u.id === re.by)?.name ?? "Somebody"
   }
   let text = re.text
@@ -192,7 +189,6 @@ export const ReplyQuote = memo(function ReplyQuote({
   media,
   messages,
   meId,
-  room,
   guest,
   onOpen,
 }: {
@@ -203,11 +199,10 @@ export const ReplyQuote = memo(function ReplyQuote({
   media?: readonly Media[]
   messages?: readonly Message[]
   meId?: string
-  room?: Room
   guest?: boolean
   onOpen?: (re: ReplyRef, viaKeyboard?: boolean) => void
 }) {
-  const { who, text, isQuest } = formatReplyRef(re, { users, projects, quests, media, messages, meId, room, guest })
+  const { who, text, isQuest } = formatReplyRef(re, { users, projects, quests, media, messages, meId, guest })
   const pill = (
     <span className="reply-quote-pill">
       <span className="reply-quote-who">{isQuest && text ? `${who}:` : who}</span>
@@ -279,12 +274,12 @@ export function ItemActions({
     <div className="msg-actions" role="group" aria-label="Message actions">
       {canReply && (
         <button type="button" className="msg-act" aria-label={replyLabel} title="Reply (R)" onClick={onReply}>
-          <ReplyIcon size={13} />
+          <ReplyIcon size={14} />
           <span>Reply</span>
         </button>
       )}
       <button type="button" className="msg-act" aria-label={copyLabel} title="Copy (C)" onClick={onCopy}>
-        <CopyIcon size={13} />
+        <CopyIcon size={14} />
         <span>Copy</span>
       </button>
     </div>

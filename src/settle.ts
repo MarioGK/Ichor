@@ -55,9 +55,9 @@ export function normSpace(text: string): string {
   return text.replace(/\s+/g, " ").trim()
 }
 
-/** True only when a quest is not from a room, has originating notes, and every one of them is the owner's own. */
-export function isOwnerQuest(q: Pick<Quest, "room" | "notes">): boolean {
-  if (q.room) return false
+/** True only when a quest has originating notes and every one of them is the owner's own (never a member's quest). */
+export function isOwnerQuest(q: Pick<Quest, "notes" | "by">): boolean {
+  if (q.by && q.by !== "owner" && get("user", q.by)?.role !== "owner") return false
   const noteIds = q.notes ?? []
   if (!noteIds.length) return false
   const notes: Message[] = []
@@ -71,14 +71,13 @@ export function isOwnerQuest(q: Pick<Quest, "room" | "notes">): boolean {
 
 /**
  * True only when the God may hold and check this question first:
- * about is "other", not secret, kind is "asked", quest not from a room,
- * quest is active (not paused/stopped/delivered/archived), and every originating note is the owner's own.
+ * about is "other", not secret, kind is "asked", quest is active (not paused/stopped/delivered/archived),
+ * and every originating note is the owner's own.
  */
 export function canSettle(
-  q: Pick<Quest, "project" | "room" | "notes" | "state">,
+  q: Pick<Quest, "project" | "notes" | "by" | "state">,
   question: Pick<Question, "about" | "secret" | "kind" | "state">,
 ): boolean {
-  if (q.room) return false
   if (q.state === "delivered" || q.state === "stopped" || q.state === "paused") return false
   if (get("project", q.project)?.archived) return false
   if (question.state !== "open") return false
@@ -291,16 +290,12 @@ export function hasPendingOwnerNote(p: Project): boolean {
     for (const turn of Object.values(p.turns)) {
       if ((turn.missed ?? 0) >= OWNER_MISSES) continue
       const notes = turn.notes.map(id => get("message", id)).filter((m): m is Message => !!m)
-      if (notes.length && notes.some(isOwnerNote)) {
-        const room = notes[0]!.room
-        if (!room || !get("room", room)?.archived) return true
-      }
+      if (notes.length && notes.some(isOwnerNote)) return true
     }
   }
   for (const m of all("message")) {
     if (m.project !== p.id || m.note !== "open") continue
     if ((m.missed ?? 0) >= OWNER_MISSES) continue
-    if (m.room && get("room", m.room)?.archived) continue
     if (isOwnerNote(m)) return true
   }
   return false
