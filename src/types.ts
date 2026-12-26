@@ -620,6 +620,8 @@ export type UndoFound = {
   more?: number
   data: "yes" | "unsure" | "no"
   payments: "yes" | "unsure" | "no"
+  /** The quests that went live together with it and are still live as that version; set, also when empty, only for a quest of a train. */
+  with?: { n: number; title: string }[]
 }
 /** A live quest that the owner takes back. */
 export type Undo = {
@@ -629,6 +631,8 @@ export type Undo = {
   found?: UndoFound
   /** The commit on the main branch that took it back. */
   back?: string
+  /** The quest that was made to take this one out. */
+  made?: number
   /** The live page was seen running without it. */
   seen?: boolean
   /** Seen, and it has a problem. Only together with seen. */
