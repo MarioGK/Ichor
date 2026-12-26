@@ -4,7 +4,7 @@
  * src/needs.ts, src/turn.ts and src/eta.ts.
  */
 import { RIDE_WAIT } from "./train.ts"
-import { asOf, buildForecast, estimateOwn, estimateWithBehind, workingMs, type Forecast } from "./eta.ts"
+import { asOf, buildForecast, estimateOwn, estimateWithBehind, ETA_STEP_MS, lastHappened, workingMs, type Forecast } from "./eta.ts"
 import { TURN_WAIT } from "./turn.ts"
 import { inferCause, partialNote, past, stateWord, type Cause, type Who } from "./history.ts"
 import { needsYou } from "./needs.ts"
@@ -1552,7 +1552,8 @@ export function eta(
     return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
   }
 
-  const now = opts.now ?? Date.now()
+  // Cut to one clock step: the server, the God, the command line and each page then say the same.
+  const now = Math.floor((opts.now ?? Date.now()) / ETA_STEP_MS) * ETA_STEP_MS
   const qTasks = tasks.filter(t => t.quest === q.id)
   const est = estimateWithBehind(q, qTasks, forecast, now)
 
@@ -1620,7 +1621,8 @@ export function eta(
     MAX_SENTENCE,
   )
   const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`
-  const longer = detectLonger(q, qTasks, forecast, est, now)
+  // Up to the last thing that happened, which may be a moment after the cut clock.
+  const longer = detectLonger(q, qTasks, forecast, est, Math.max(now, lastHappened(q, qTasks, now)))
 
   return {
     known: true,
