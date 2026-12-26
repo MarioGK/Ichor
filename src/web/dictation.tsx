@@ -1080,11 +1080,19 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     startRecording()
   }
 
+  const shouldCancel = (e: ReactPointerEvent<HTMLButtonElement>, start: { startX: number; startY: number }) => {
+    if (Math.hypot(e.clientX - start.startX, e.clientY - start.startY) >= SLIDE_CANCEL_PX) return true
+    // Pointer capture keeps the mic as the target even over the nearer Send button.
+    const send = e.currentTarget.nextElementSibling
+    if (!send?.matches("button.send")) return false
+    const r = send.getBoundingClientRect()
+    return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom
+  }
+
   const onPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const g = gestureRef.current
     if (!g || g.pointerId !== e.pointerId || g.action !== "start") return
-    const dist = Math.hypot(e.clientX - g.startX, e.clientY - g.startY)
-    const next = dist >= SLIDE_CANCEL_PX
+    const next = shouldCancel(e, g)
     if (next !== g.sliding) {
       g.sliding = next
       setSlidingCancel(next)
@@ -1099,7 +1107,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       stopRecording()
       return
     }
-    if (g.sliding || Math.hypot(e.clientX - g.startX, e.clientY - g.startY) >= SLIDE_CANCEL_PX) {
+    if (g.sliding || shouldCancel(e, g)) {
       cancelRecording()
       return
     }
