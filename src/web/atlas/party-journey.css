@@ -18,13 +18,18 @@
   pointer-events: auto;
   background: transparent;
   color: var(--silver);
+  translate: var(--dx, 0px) var(--dy, 0px);
   transform: scale(var(--party-scale));
   offset-rotate: 0deg;
   offset-anchor: 50% 70%;
   transition: offset-distance calc(var(--map-journey) / 16) ease-in-out;
 }
 .atlas-journey[data-west] .atlas-traveler { transform: scaleX(-1); }
-.atlas-journey[aria-expanded="true"] { outline: 1px solid var(--silver); }
+.atlas-journey[aria-expanded="true"],
+.atlas-journey:focus-visible {
+  outline: 2px solid var(--silver);
+  outline-offset: 2px;
+}
 .atlas-journey > b {
   background: var(--plate-2);
   padding: calc(var(--space-1) / 2);
@@ -34,6 +39,20 @@
   top: -14px;
   color: var(--text);
   font: bold var(--size-1)/1 var(--mono);
+}
+.atlas-party-tag {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  translate: -50% 0;
+  padding: 1px 4px;
+  border: 1px solid var(--seam-2);
+  background: color-mix(in srgb, var(--ground) 90%, transparent);
+  color: var(--text);
+  font: bold 10px/1.1 var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
 .atlas-party-detail {
   --card: min(260px, 100% - 12px);
@@ -49,7 +68,7 @@
   background: var(--plate-2);
   font-size: var(--size-1);
   line-height: 1.4;
-  pointer-events: none;
+  pointer-events: auto;
 }
 .atlas-party-detail b {
   display: -webkit-box;
@@ -67,6 +86,123 @@
   overflow: hidden;
 }
 .atlas-party-detail strong { color: var(--silver); }
+.atlas-party-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-2);
+  box-sizing: border-box;
+  border: 1px solid var(--seam-2);
+  background: var(--ground);
+  color: var(--text);
+  font: bold var(--size-2)/1 var(--mono);
+  text-decoration: none;
+}
+.atlas-party-open:hover,
+.atlas-party-open:focus-visible {
+  border-color: var(--silver);
+  outline: 2px solid var(--silver);
+  outline-offset: -2px;
+}
+.atlas-party-overflow {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  max-width: calc(100% - var(--space-2) * 2);
+  pointer-events: none;
+}
+.atlas-overflow-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--seam-2);
+  background: color-mix(in srgb, var(--ground) 92%, transparent);
+  color: var(--text);
+  font: bold var(--size-1)/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 2px 3px 0 var(--shadow);
+}
+.atlas-overflow-toggle:hover,
+.atlas-overflow-toggle:focus-visible,
+.atlas-overflow-toggle[aria-expanded="true"] {
+  border-color: var(--silver);
+  outline: 2px solid var(--silver);
+  outline-offset: -2px;
+}
+.atlas-overflow-panel {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: min(268px, calc(100vw - var(--space-2) * 2));
+  max-height: min(320px, calc(100vh - 220px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  box-shadow: 3px 4px 0 var(--shadow);
+  pointer-events: auto;
+}
+.atlas-overflow-panel li + li {
+  border-top: 1px solid var(--seam-2);
+}
+.atlas-overflow-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  box-sizing: border-box;
+  color: var(--text);
+  text-decoration: none;
+  font-size: var(--size-1);
+  font-variant-numeric: tabular-nums;
+}
+.atlas-overflow-item:hover,
+.atlas-overflow-item:focus-visible {
+  background: var(--ground);
+  outline: 2px solid var(--silver);
+  outline-offset: -2px;
+}
+.atlas-overflow-num {
+  flex: none;
+  font: bold var(--size-1)/1 var(--mono);
+  color: var(--silver);
+}
+.atlas-overflow-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+.atlas-overflow-meta b,
+.atlas-overflow-meta small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.atlas-overflow-meta small {
+  color: var(--text-2);
+}
+.atlas-overflow-pct {
+  flex: none;
+  font: bold var(--size-1)/1 var(--mono);
+  color: var(--silver);
+}
 .atlas-traveler {
   display: block;
   flex: none;
