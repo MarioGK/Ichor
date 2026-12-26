@@ -3,6 +3,8 @@
 export type ModelServer = {
   id: string
   can: boolean
+  /** True only when that provider on that server actually returned the model; false for synthetic disabled-provider rows. */
+  listed?: boolean
   why?: string
   until?: number
 }
@@ -22,6 +24,8 @@ export type Model = {
 export type ServerCatalog = {
   id: string
   at: number
+  /** Last successful read time for this server, carried across failed refreshes and cache reloads. */
+  goodAt?: number
   ok: boolean
   more: number
   why?: string
@@ -32,6 +36,9 @@ export type ModelList = {
   models: Model[]
   servers: ServerCatalog[]
 }
+
+/** How long a successful server catalog read is considered fresh (30 minutes). */
+export const CATALOG_FRESH_MS = 30 * 60_000
 
 /** Same shape that `model` in main.ts accepts (without or with `:level`). */
 export const MODEL_KEY_RE = /^(?=.{3,120}$)[\w.-]+\/[\w./[\]-]+$/
