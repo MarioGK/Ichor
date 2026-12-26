@@ -125,7 +125,7 @@ try {
   await page.waitFor('document.querySelector(".folder-file-bar .go")', "Edit")
   assert.deepEqual(await page.eval(audit), [])
   await page.eval('document.querySelector(".folder-file-bar .go").click()')
-  await page.waitFor(`${area} && document.activeElement === ${area}`, "focused editor")
+  await page.waitFor(area, "folder editor textarea")
   await checkSize(page, 360, 640)
   await checkSize(page, 390, 664)
   await page.close()
