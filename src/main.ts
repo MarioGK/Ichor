@@ -449,7 +449,8 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (tooMany(`models ${me.id}`, 30)) return wrong(429, "That was too much at once. Wait a moment.")
     // Reading models from all servers can take longer than Bun's 10 s default idle limit.
     s.timeout(r, 120)
-    return Response.json(await refreshModels())
+    await refreshModels()
+    return Response.json(modelsFor(me))
   }
   if (first === "agents") {
     if (r.method !== "GET") return missing()
