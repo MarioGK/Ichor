@@ -64,6 +64,9 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 
 - From far away, the map shows only the citadel and the cities, never single quests.
 - One road leads from the citadel to each city; no lines between single quests in the world view.
+- Tap a city to open its page at `#w/ID/city/KEY`. Encode the field key as one path segment. Append `/QUEST` to reveal and mark a quest, even a delivered one.
+- The city name, counts and World link stay above the list. Needs you comes first, then Running and Waiting. Delivered quests open together at the end.
+- Back from a quest restores the city list and its scroll position. World returns to the same map position and zoom. Escape closes a sheet first, then leaves the city.
 - Places never jump: cities keep stable slots in `src/web/atlas/cities.ts`.
 - Counts come only from `src/web/counts.ts`.
 - Gold is used only for what needs the owner.
