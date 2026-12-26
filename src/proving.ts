@@ -741,6 +741,12 @@ async function sameFault(a: ProofRun, b: ProofRun): Promise<boolean> {
   return !!x && x === y && !/not found|no such file|no scenario/i.test(x)
 }
 
+/** Whether a run failed for want of time, or of the network. */
+async function slowly(run: ProofRun): Promise<boolean> {
+  const got = run.out ? await read(run.out).catch(() => undefined) : undefined
+  return /time[d]?[ -]?out|too (?:long|slow)|took \d|\d ?ms\b|fps|ECONN|ENOTFOUND|could not read Username|rate limit/i.test(`${run.last ?? ""}\n${got ? failedLines(new TextDecoder().decode(got.bytes), 4_000) : ""}`)
+}
+
 /** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
@@ -960,14 +966,21 @@ export async function prove(
     // A rented machine is not quite like our servers (its fonts, its speed). Most of what fails there is only unsteady, so it is tried
     // again there at once. What fails twice counts only when an own server says the same.
     if (server.rented && retries.length) {
-      const tried = await Promise.all(retries.map(async r => ({ r, x: await executeRun(server, p, r.spec, job, false, true) })))
-      for (const { r, x: res } of tried) {
-        if (!("run" in res) || nowFailed(r.what, res.run)) continue
+      const tried = await Promise.all(retries.map(async r => ({ r, first: proofs[r.index]?.now, x: await executeRun(server, p, r.spec, job, false, true) })))
+      // From the image it has the same tools as our servers. So the same words twice are a fault of the work, and no own server has to say it
+      // again: on 26 December most of what failed waited minutes for that, and the machine stood idle. What was only too slow is still asked.
+      const alike = !!server.rented.from && server.rented.from !== "agent37-base", sure = new Set<RetrySpec>()
+      for (const { r, first, x: res } of tried) {
+        if (!("run" in res)) continue
+        if (nowFailed(r.what, res.run)) {
+          if (!alike || !first || res.run.late || !await sameFault(first, res.run) || await slowly(res.run)) continue
+          sure.add(r)
+        }
         const v = verdict(r.what, res.run, r.before)
         proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
         publish(r.index, proofs[r.index]!)
       }
-      retries = tried.filter(({ r, x: res }) => !("run" in res) || nowFailed(r.what, res.run)).map(({ r }) => r)
+      retries = tried.filter(({ r, x: res }) => !sure.has(r) && (!("run" in res) || nowFailed(r.what, res.run))).map(({ r }) => r)
     }
     const judged = retries.length > 0 && !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
     // An own server may be busy for long. Until it has an answer the place here is free for other tests.

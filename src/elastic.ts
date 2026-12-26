@@ -22,7 +22,7 @@ import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import { running, takes, wanting } from "./servers.ts"
 import * as use from "./rent-use.ts"
-import { hot, shopJobs, shopOpen, shopWaiting } from "./shop.ts"
+import { hot, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
@@ -56,7 +56,7 @@ const awake = (s: Machine) => s.rented.state === "awake" || s.rented.state === "
 const busyRuns = (id: string) => running(id).filter(r => !all("quest").some(q => (q.state === "asking" || q.state === "push?" || q.state === "going") && q.leader?.thread === r.thread))
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
 /** Whether somebody needs it awake: an agent, a test, or the preparing of its tools. */
-const inUse = (id: string) => busyRuns(id).length > 0 || shopJobs().some(j => j.server === id) || fitting.has(id)
+const inUse = (id: string) => busyRuns(id).length > 0 || shopBusy(id) || fitting.has(id)
 /** It was made with a key that its workspace no longer uses: it finishes what it has, and is then ended. */
 const outdated = (s: Machine) => s.rented.key !== keyNow(s.rented.project).id
 
@@ -322,7 +322,8 @@ changed=; cmp -s ~/.ichor/env.new ~/.ichor/env || changed=1
 mv ~/.ichor/env.new ~/.ichor/env
 grep -qs ichor/env ~/.profile || echo '. "$HOME/.ichor/env"' >> ~/.profile
 git config --global --unset-all credential.helper || true
-git config --global "credential.$ICHOR_ORIGIN.helper" store
+# With the whole path: each test has a home of its own and has to find it too.
+git config --global "credential.$ICHOR_ORIGIN.helper" "store --file=$HOME/.git-credentials"
 git config --global --unset-all "url.$ICHOR_ORIGIN/relay/git/.insteadOf" || true
 for u in https://github.com/ git@github.com: ssh://git@github.com/; do git config --global --add "url.$ICHOR_ORIGIN/relay/git/.insteadOf" "$u"; done
 git config --global user.name >/dev/null || git config --global user.name Ichor
@@ -345,6 +346,7 @@ if ! have; then
   done
   have || { echo "@tools" >&2; exit 4; }
 fi
+[ ! -d /opt/t3-runtime ] || [ -e ~/.t3/runtime ] || { mkdir -p ~/.t3; ln -s /opt/t3-runtime ~/.t3/runtime; }
 [ ! -d /opt/mergiraf ] || { mkdir -p ~/ichor/bin; ln -sfn /opt/mergiraf ~/ichor/bin/mergiraf; }
 # The one of npm is called bun.exe inside, and a program that looks for itself then finds no bun.
 b=$(readlink -f "$(command -v bun)"); [ "\${b##*/}" = bun ] || { mkdir -p ~/.ichor/bin; cp -f "$b" ~/.ichor/bin/bun.new; mv ~/.ichor/bin/bun.new ~/.ichor/bin/bun; ln -sf bun ~/.ichor/bin/bunx; }
@@ -451,6 +453,13 @@ function fitOut(id: string) {
   void tools(s).catch(e => console.error("Agent 37:", why(e))).finally(() => fitting.delete(id))
 }
 
+/** Says in the log how long each part of a start took, because the owner pays for every second of it. */
+function clock(what: string) {
+  const at = Date.now(), parts: string[] = []
+  let last = at
+  return { part: (name: string) => { parts.push(`${name} ${((Date.now() - last) / 1000).toFixed(1)}`); last = Date.now() }, end: () => console.log(`Agent 37: ${what} after ${((Date.now() - at) / 1000).toFixed(1)} s (${parts.join(", ")})`) }
+}
+
 async function started(key: a37.KeyId, instance: string) {
   // Mostly it is there after a second. A computer that has not had the image yet fetches it first, for up to three minutes.
   for (const at = Date.now(); Date.now() - at < 300_000; await Bun.sleep(Date.now() - at < 10_000 ? 400 : 2_000)) {
@@ -479,15 +488,21 @@ async function make(l: Lane, p: Project, opts: Timing) {
   save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: p.id, size: want, from: template(k), ...(more && { more }), ...(k && { key: k }) } })
   let instance = ""
   try {
+    const time = clock(`${id} was made from ${template(k)}`)
     const made = await a37.create(k, { template: template(k), name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: p.id, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`)
     instance = made.id
     mine.set(instance, p.id)
     change(id, {}, { instance, size: real(made) ?? want })
     await started(k, instance)
+    time.part("order")
     void net.join(id)
     if (!halted) await setup(instance)
+    time.part("setup")
     if (!halted) await attachAgent(id, instance, opts)
+    time.part("agent")
     if (!halted) await bringSkills(id)
+    time.part("skills")
+    time.end()
     if (halted) return
     change(id, { on: true }, { state: "awake", made: Date.now() })
     fitOut(id)
@@ -547,12 +562,18 @@ async function wake(l: Lane, s: Machine, opts: Timing) {
   relay.revoke(id)
   change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined })
   try {
+    const time = clock(`${s.id} woke`)
     await a37.start(k, id)
     await started(k, id)
+    time.part("start")
     void net.join(s.id)
     if (!halted) await setup(id)
+    time.part("setup")
     if (!halted) await attachAgent(s.id, id, opts)
+    time.part("agent")
     if (!halted) await bringSkills(s.id)
+    time.part("skills")
+    time.end()
     if (halted) return
     change(s.id, { on: true }, { state: "awake", why: undefined })
     fitOut(s.id)
