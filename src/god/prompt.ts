@@ -1,6 +1,7 @@
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
 import { DELETE_RULE } from "./delete-quest.ts"
+import { noticePrompt } from "./notice-prompt.ts"
 import { decidePromptData, isOwnerTurn } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
 import * as home from "../home.ts"
@@ -225,6 +226,7 @@ export function buildTurn(
     }
   }
   if (prevTold?.recoveryOnly) prevTold = undefined
+  const notice = noticePrompt(notes)
   const theirs = ofMembers(notes)
   // A member may read out of the God whatever it knows.
   const safe = <T>(v: T): T => theirs ? onlyOf(p, v) : v
@@ -322,6 +324,7 @@ export function buildTurn(
       waiting: dec.waiting,
       noDecide: dec.noDecide,
       instructions: instructions || undefined,
+      notice,
       notes: noteLines,
       near,
       quests: qInfo.list.map(e => e.line),
@@ -437,6 +440,7 @@ export function buildTurn(
     decide: dec.decide,
     waiting: dec.waiting,
     instructions: changedInstructions,
+    notice,
     quests: changedQuests.length ? changedQuests : undefined,
     todos: changedTodos.length ? changedTodos : undefined,
     todoNews: todoState?.news.length ? todoState.news : undefined,

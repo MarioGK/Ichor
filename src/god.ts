@@ -27,6 +27,7 @@ export { aboutTiming, freshTiming, retryTiming, type BuiltTurn, type TurnCarry }
 export { startFresh, wish } from "./god/notes.ts"
 export { normalizeSavePath } from "./god/saves.ts"
 export { buildTurn, formatNotes } from "./god/prompt.ts"
+export { NOTICE_PROMPT, noticePrompt } from "./god/notice-prompt.ts"
 export { apply } from "./god/apply.ts"
 export { godFailed, godModelChanged } from "./god/start.ts"
 export { godStep } from "./god/read.ts"
