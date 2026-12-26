@@ -1,0 +1,169 @@
+/** What the engine keeps with a quest, a task and an agent, and the small helpers of every step. Knows only the store. */
+import * as prompts from "../prompts.ts"
+import { hide } from "../secret.ts"
+import { all, get } from "../store.ts"
+import type { Clash, Turn } from "../turn.ts"
+import type { UndoRange } from "../undo.ts"
+import type { Prove, Quest, Run, Task } from "../types.ts"
+import { eventsAfterLarge } from "./lane.ts"
+import { busy } from "../quests.ts"
+
+export const TRIES = 3
+export const ROUNDS = 3
+/** Ichor itself goes live at most once in this time while tests run. */
+export const RELEASE = { everyMs: 5 * 60_000 }
+/** A Leader may wait for so many open quests that the wish did not name. */
+export const WAITS_MOST = 3
+export const FINDING_MAX = 50_000
+export const FINDINGS_MAX = 100
+export const PLAN_TOTAL_MAX = 80_000
+export const PLAN_TASKS_MAX = 20
+
+/** Fields that types.ts does not name. The store keeps them with the rest of the document. */
+export type Kept = Quest & {
+  rest?: prompts.Rest
+  /** Work taken back before this quest was repaired. */
+  earlier?: UndoRange[]
+  /** The notes that it was made from. */
+  notes?: string[]
+  learned?: { memory: string[]; skills: { name: string; text: string }[] }
+  helped?: string[]
+  /** What the judge found, round by round. */
+  found?: string[]
+  /** Leaders or judges that gave nothing usable. */
+  tries?: number
+  /** How many Leaders and judges were started. It names their branches, so a start repeated after a crash finds the first one. */
+  starts?: number
+  /** The Leader has its points and is free; then the threads and branches are cleared away. */
+  closed?: boolean
+  cleaned?: boolean
+  /** Quest numbers this quest waited behind before starting. */
+  waited?: number[]
+  /** Every thread ever started for this quest, so parked refs go away at the end. */
+  threads?: string[]
+  /** Main moved while this quest was open; merged early in working(). */
+  moved?: { at: number; by?: string }
+  /** Left from the time of the short helper check. A quest that still has it goes on to the test before going live. */
+  short?: { judged: string; by?: Run; tries?: number; checks?: number; commit?: string; files?: { shared: string[]; quest: string[]; main: string[] } }
+  /** When this quest was admitted to start working. */
+  began?: number
+  resuming?: boolean
+  /** Untouched quest branch must be brought to newest main before the first task starts. */
+  resetBranch?: boolean
+  /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
+  provedCommit?: string
+  /** Joined commit that already passed the fast-lane forbidden-place check. */
+  smallChecked?: string
+  /** The exact version that was compiled and tested, and the quests that were in it. */
+  tested?: { commit: string; tree: string; ref?: string; with: number[] }
+  /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
+  trying?: { join: string; commits: string; server?: string }
+  /** It is finished and clashes with main. It is joined once, when it has the turn. */
+  clash?: Clash
+  /** It has the turn: until it is live nothing lands that would clash with it. */
+  turn?: Turn
+  /** It rides on the branch of this quest and goes live together with it. */
+  ride?: number
+  /** It left a train, or the train was too slow: now it goes alone. */
+  noRide?: boolean
+  /** Its branch goes back to this commit, because the quests that were joined into it left. */
+  unjoin?: string
+  /** Rounds in which only the shared test failed. They are no verdict of the Angel, so they do not count towards giving up. */
+  testRounds?: number
+  /** Tests that were wrong themselves and were put right, in the words of those who did it. The Angel looks at exactly these. */
+  testsRighted?: string[]
+  /** The Leader or the Angel was replaced once because it took too long. */
+  slow?: { leader?: boolean; judge?: boolean; /** The Angel of a small quest was asked for its answer. */ told?: boolean; /** What the Leader that took too long had found. */ said?: string }
+  /** The version that the Angel passed. When only a join with main came after it, the Angel looks at that join alone. */
+  passed?: string
+  /** It failed together with others, so it is tried by itself before it goes live. */
+  alone?: boolean
+  /** True once the current Leader was told once that files from another open quest cannot be waited for. */
+  absentAsked?: boolean
+  /** True after a non-limit failed sound turn so the next try uses words. */
+  soundFailed?: { leader?: boolean; judge?: boolean }
+  leader?: Run & { absentRetry?: { since: number; at: number } }
+}
+/** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
+export type KeptRun = Run & { seen?: string }
+export type KeptTask = Task & {
+  /** True after a non-limit failed sound turn so the next try uses words. */
+  soundFailed?: boolean
+  /** It was given to another agent once because it took too long. */
+  slow?: boolean
+  /** Goes on in the thread of the part that it repairs, while others repair other failures. */
+  together?: boolean
+  /** Extra proof entries named by the agent, proven together with `prove`. */
+  agentProve?: Prove[]
+  /** Commit (or quest-branch head for a branchless tester) that is ready to go on the quest's branch. */
+  proved?: string
+  /** Quest-branch head for proving a tester that pushed no branch. */
+  proofTarget?: string
+  /** A repair of what the shared test found, not of what the Angel found. */
+  tested?: boolean
+  /** True on Ichor-created tasks where the agent must name proof (an added wish). */
+  needsProof?: boolean
+  /** Pictures named by the builder, taken over before settling the thread. */
+  shots?: { file: string; what: string }[]
+  /** True after a task went back once for a missing picture, so next time it stays state none. */
+  picAsked?: boolean
+  /** Unusable helper answers for the current commit. */
+  checkTries?: number
+  /** How many helper checks were started for this task, to name their branches. */
+  checkStarts?: number
+  /** Send a failed check's or proof's reason back into the builder's own thread when working. */
+  retryRun?: boolean
+  /** True when the retry reason came from Ichor running the task's proof itself. */
+  retryProof?: boolean
+  /** Send a merge conflict, or the newer work it asked for, back into the builder's own thread without counting a failed try. */
+  retryMerge?: { files: string[]; questBranch: string; need?: string }
+  /** It said that it needs work from the main branch and got it. Only once for each task. */
+  gotMain?: boolean
+  mergeTries?: number
+  /** Merge task context (one line about what the other change wanted). */
+  merge?: { other?: string }
+  /** Number of quest words when a repair task was made, so only newer words are shown. */
+  wordsAt?: number
+  /** Previous run whose unfinished work may be parked, after a limit or lost server. */
+  parked?: { thread: string; branch?: string; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
+  /** How often it changed its server only to make things even. */
+  moves?: number
+  /** How many words the quest had when the builder last heard from it. */
+  wordsHad?: number
+}
+
+export const message = (e: unknown) => e instanceof Error ? e.message : String(e)
+export const hash = (s: string) => Bun.hash(s).toString(36)
+
+/** Text of an agent, before it is saved or shown: cut, and without keys. */
+export function clean(x: unknown, max = 1_000): string {
+  if (typeof x !== "string") return ""
+  // Only the key goes: a builder has to be able to read what the Judge found, also when it is about keys.
+  return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
+}
+export const list = (x: unknown, most: number): any[] => Array.isArray(x) ? x.slice(0, most) : []
+export const texts = (x: unknown, most: number, max: number) => list(x, most).map(v => clean(v, max)).filter(Boolean)
+
+export const tasksOf = (q: Quest) => all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
+export const branchOf = (q: Quest) => `ichor/q${q.n}`
+export const fresh = (q: Quest) => get("quest", q.id) as Kept | undefined
+
+export const parseFiles = (out: string, tag = "@file ") =>
+  [...new Set(out.split("\n").filter(l => l.startsWith(tag)).map(l => l.slice(tag.length).trim()).filter(Boolean))].slice(0, 40)
+
+export const highestTask = (q: Quest, tasks: Task[]) =>
+  Math.max(0, ...tasks.map(t => t.n), ...eventsAfterLarge(q).filter(e => e.what === "begun" || e.what === "done" || e.what === "again").map(e => e.n ?? 0))
+
+/** The thread is still the one that was looked at, and nobody wrote into it meanwhile. */
+export const unchanged = (now: Run | undefined, r: Run) => now?.thread === r.thread && now.started === r.started
+
+export const sameNums = (a?: number[], b?: number[]) => (a?.length ?? 0) === (b?.length ?? 0) && (a ?? []).every((v, i) => v === b?.[i])
+export const hasBegun = (q: Quest, tasks = tasksOf(q)) =>
+  !!q.replanned || q.round > 1
+  || tasks.some(t => t.state !== "waiting" || t.tries > 0 || !!t.run)
+  || eventsAfterLarge(q).some(e => e.what === "begun" || e.what === "done")
+export const hasLiveAgent = (q: Quest, tasks: Task[]) =>
+  !!(q.leader && !q.leader.ended) || !!(q.judge && !q.judge.ended)
+  || tasks.some(t => (q.state === "paused" || q.state === "stopped" || q.state === "stuck")
+    ? t.state === "running" || busy.has(`task ${t.id}`)
+    : t.state === "running" && ((!!t.run && !t.run.ended) || (!!t.check && !t.check.ended)))

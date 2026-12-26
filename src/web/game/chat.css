@@ -1634,6 +1634,9 @@ a .gchat-qtitle-text {
 /* On a phone the bar at the bottom has the map. */
 @media (max-width: 759px) {
   .gchat-map { display: none }
+
+  /* WebKit can keep 100dvh at the pre-keyboard height while typing. */
+  .app:has(.gchat .say textarea:focus) { max-height: var(--vv-height, 100dvh) }
 }
 
 /* A quest that waits is calm, not red. */

@@ -66,43 +66,54 @@ export function readWaits(raw: unknown, selfN: number, open: ReadonlySet<number>
  * Single git script run under flock via `git()`:
  * - Checks which paths in $PATHS are missing from origin/$MAIN (and origin/$OWN when keeping finished work).
  * - For only those missing paths, checks origin/ichor/qN and origin/ichor/qN-* for each N in $OPEN.
- * - Uses `git -c core.quotepath=false ls-tree --name-only REF -- ...` so files and folders both work unquoted.
- * - All paths and quest numbers arrive strictly through environment variables, never interpolated into the script.
+ * - Batch-checks exact ref:path objects, so folders and their children are independent.
+ * - Only paths absent at that ref's merge base with main are new.
+ * - All paths and quest numbers arrive strictly through environment variables.
  */
 export const ABSENT_SCRIPT = `paths=()
 while IFS= read -r p; do
   if [ -n "$p" ]; then paths+=("$p"); fi
 done <<< "\${PATHS:-}"
 [ \${#paths[@]} -gt 0 ] || exit 0
-present=$(git -c core.quotepath=false ls-tree --name-only "origin/$MAIN" -- "\${paths[@]}" 2>/dev/null || true)
-if [ -n "\${OWN:-}" ] && git rev-parse -q --verify "refs/remotes/origin/$OWN" >/dev/null 2>&1; then
-  own_out=$(git -c core.quotepath=false ls-tree --name-only "origin/$OWN" -- "\${paths[@]}" 2>/dev/null || true)
-  if [ -n "$own_out" ]; then
-    present="\${present}\${present:+$'\\n'}\${own_out}"
-  fi
+
+# cat-file answers once per input, in order. Keep the original names verbatim.
+select_paths() {
+  local tree=$1 want=$2 types p kind state
+  shift 2
+  selected=()
+  types=$(for p in "$@"; do printf '%s:%s\\n' "$tree" "$p"; done | git cat-file --batch-check='%(objecttype)')
+  while IFS= read -r kind; do
+    case "$kind" in
+      blob|tree|commit) state=present ;;
+      *" missing") state=missing ;;
+      *) echo "Unexpected tree lookup for $tree: $kind" >&2; exit 1 ;;
+    esac
+    if [ "$state" = "$want" ]; then selected+=("$1"); fi
+    shift
+  done <<< "$types"
+  [ "$#" -eq 0 ]
+}
+
+select_paths "origin/$MAIN" missing "\${paths[@]}"
+if [ \${#selected[@]} -gt 0 ] && [ -n "\${OWN:-}" ] && git rev-parse -q --verify "refs/remotes/origin/$OWN" >/dev/null 2>&1; then
+  select_paths "origin/$OWN" missing "\${selected[@]}"
 fi
-missing=()
-while IFS= read -r p; do
-  if [ -n "$p" ]; then missing+=("$p"); fi
-done < <(printf '%s\\n' "$present" | awk '
-  BEGIN { n = split(ENVIRON["PATHS"], ps, "\\n"); for (i = 1; i <= n; i++) if (ps[i] != "") want[ps[i]] = 1 }
-  $0 != "" { for (p in want) if ($0 == p || index($0, p "/") == 1) delete want[p] }
-  END { for (i = 1; i <= n; i++) if (ps[i] != "" && (ps[i] in want)) print ps[i] }
-')
-[ \${#missing[@]} -gt 0 ] || exit 0
-for m in "\${missing[@]}"; do
-  printf '@missing %s\\n' "$m"
-done
+[ \${#selected[@]} -gt 0 ] || exit 0
+missing=("\${selected[@]}")
+printf '@missing %s\\n' "\${missing[@]}"
 for n in \${OPEN:-}; do
   while IFS= read -r ref; do
     [ -n "$ref" ] || continue
-    out=$(git -c core.quotepath=false ls-tree --name-only "$ref" -- "\${missing[@]}" 2>/dev/null || true)
-    if [ -n "$out" ]; then
-      printf '@hit %s %s\\n' "$n" "$ref"
-      while IFS= read -r line; do
-        if [ -n "$line" ]; then printf '@path %s\\n' "$line"; fi
-      done <<< "$out"
+    select_paths "$ref" present "\${missing[@]}"
+    [ \${#selected[@]} -gt 0 ] || continue
+    if ! base=$(git merge-base "origin/$MAIN" "$ref"); then
+      printf '@warn No merge base for origin/%s and %s\\n' "$MAIN" "$ref"
+      continue
     fi
+    select_paths "$base" missing "\${selected[@]}"
+    [ \${#selected[@]} -gt 0 ] || continue
+    printf '@hit %s %s\\n' "$n" "$ref"
+    printf '@exact %s\\n' "\${selected[@]}"
   done < <(git for-each-ref --format='%(refname)' "refs/remotes/origin/ichor/q\${n}" "refs/remotes/origin/ichor/q\${n}-*")
 done
 `
@@ -133,14 +144,15 @@ export function parseAbsentOutput(
       curQuest = bn !== undefined && String(bn) === nStr && open.has(bn) ? bn : undefined
       continue
     }
-    if (rawLine.startsWith("@path ") && curQuest !== undefined) {
-      const line = rawLine.slice(6)
+    const exact = rawLine.startsWith("@exact ")
+    if ((exact || rawLine.startsWith("@path ")) && curQuest !== undefined) {
+      const line = rawLine.slice(exact ? 7 : 6)
       if (!line) continue
       const targets = missing.length ? missing : (fallbackMissing ?? [])
       const set = byQuest.get(curQuest) ?? new Set<string>()
       if (targets.length) {
         for (const m of targets) {
-          if (line === m || line.startsWith(`${m}/`)) set.add(m)
+          if (line === m || (!exact && line.startsWith(`${m}/`))) set.add(m)
         }
       } else {
         set.add(line)
@@ -245,5 +257,10 @@ export async function findAbsentFiles(
     console.warn(warn)
     return { hits: [], warn }
   }
-  return { hits: parseAbsentOutput(res.out, new Set(validOpen)) }
+  const hits = parseAbsentOutput(res.out, new Set(validOpen))
+  const warnings = res.out.split(/\r?\n/).filter(line => line.startsWith("@warn "))
+  if (!warnings.length) return { hits }
+  const warn = `Absent-file check incomplete for quest ${q.n}: ${warnings.map(line => line.slice(6)).join("; ")}`
+  console.warn(warn)
+  return { hits, warn }
 }

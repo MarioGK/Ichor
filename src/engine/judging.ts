@@ -1,0 +1,321 @@
+/** Step 4: the Angel tries it. */
+import { HOUR, replacedWhy } from "../clock.ts"
+import { git } from "../git.ts"
+import { known, knows } from "../leaders.ts"
+import { limitHit } from "../models.ts"
+import { angelRoom, pictures } from "../proof.ts"
+import * as prompts from "../prompts.ts"
+import { collectQuestProofs, formatProofs, mergeQuestProofs } from "../proving.ts"
+import { extractBlock, forbiddenSmall, normalizePath, parseNameStatusZ } from "../small.ts"
+import { get, save } from "../store.ts"
+import { clockMayReplace, stepIsHeld } from "../stuck.ts"
+import * as t3 from "../t3.ts"
+import { riderFaults } from "../train.ts"
+import type { Project, Quest, Shot } from "../types.ts"
+import { FINDINGS_MAX, type Kept, message, clean, list, texts, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
+import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, mainFrom, numbers } from "./say.ts"
+import { type Event, move, record, stepEvent, closeWait, judgeOpen, times, withThread } from "./record.ts"
+import { sending, patientAnswer, runSince, tellRun, settle, halt, over, builtWith, agent, keepJudge, unusable } from "./threads.ts"
+import { wait, gitWait } from "./waits.ts"
+import { lastTryBranch, leaveLane } from "./lane.ts"
+import { campaignSiblings } from "./cut.ts"
+import { readPair } from "./working.ts"
+import { readShots } from "./part.ts"
+import { FETCH_COMMIT } from "./part-join.ts"
+import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
+import { askTurn, car, riding, leaveTrain } from "./turn.ts"
+import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
+import { repair } from "./repair.ts"
+
+export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
+  if (!Array.isArray(raw)) return undefined
+  const out: NonNullable<Quest["asked"]> = []
+  for (let i = 0; i < Math.min(raw.length, FINDINGS_MAX); i++) {
+    const item = raw[i]
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; proof?: unknown; proofs?: unknown }
+    const ofN = typeof rec.of === "number" && Number.isInteger(rec.of) && rec.of > 0 ? rec.of : i + 1
+    const what = clean(rec.what, 500)
+    const saw = clean(rec.saw, 1_000)
+    if (!what && !saw) continue
+    const rawIds = rec.proof !== undefined ? rec.proof : rec.proofs
+    const ids = [...new Set(
+      list(rawIds, 20)
+        .filter((x): x is string => typeof x === "string")
+        .map(x => x.trim())
+        .filter(id => knownIds.has(id)),
+    )]
+    out.push({ of: ofN, what, there: rec.there === true, saw, proofs: ids })
+  }
+  return out.length ? out : undefined
+}
+
+export async function judging(p: Project, q: Kept) {
+  if (get("project", p.id)?.archived) return
+  // A finished quest that clashes with main is tried on its own version while it waits. When the Angel has passed it, it waits for its turn.
+  if (q.unjoin && !testing.has(q.id)) {
+    const back = await git(p, `git push -q -f origin "origin/$B:refs/heads/$B-was"
+git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch -q origin "$BEFORE"
+git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjoin })
+    if (!back.ready) return wait(q, gitWait(back.err))
+    if (!back.ok) throw new Error(`The branch could not go back to before the join: ${back.err}`)
+    return void move(q, { unjoin: undefined, commit: undefined })
+  }
+  const early = !!q.clash
+  if (testing.has(q.id) || (early && q.passed)) return
+  // The Angel had passed it before the short helper check went away. The test before going live takes its place.
+  if (q.short && q.short.by && q.judge && !q.judge.ended && q.judge.thread !== q.short.by.thread) void halt(q.judge)
+  if (q.short) return void move(q, { state: "pushing", judge: q.short.by ?? q.judge, short: undefined, why: undefined }, ...closeWait(q), { what: "pushing" })
+  const B = branchOf(q)
+  if (!q.judge) {
+    if (stepIsHeld(q, "judge")) return
+    let cur = q
+    let smallRawDiff: string | undefined
+    // What was tested goes to the Angel as it is. What reached the main branch since then is joined before going live.
+    if (early && !cur.commit) {
+      const own = await git(p, `echo "@head $(git rev-parse "origin/$B")"`, { B })
+      if (!own.ready) return wait(cur, gitWait(own.err))
+      const commit = /^@head ([0-9a-f]{40,64})$/m.exec(own.out)?.[1], latest = fresh(cur)
+      if (!commit) throw new Error(`The branch of the quest is gone: ${own.err}`)
+      if (!latest?.clash || latest.state !== "judging" || latest.judge) return
+      const stored = move(latest, { commit })
+      if (!stored) return
+      cur = stored
+    }
+    if (!early && (!cur.commit || (cur.moved && !cur.trying && cur.provedCommit !== cur.commit))) {
+      const movedAt = cur.moved?.at
+      // It is judged together with what came to the main branch meanwhile.
+      stepEvent(cur, "join")
+      const cars = riding(cur)
+      const m = await git(p, `git checkout -q -B judge "origin/$B"
+onto=$(git rev-parse "origin/$MAIN")
+echo "@own $(git rev-parse HEAD)"
+ok=1
+for r in "origin/$MAIN" $CARS; do git merge -q --no-edit "$r" >/dev/null 2>&1 || { ok=0; break; }; done
+if [ "$ok" -eq 0 ]; then
+  git diff --name-only --diff-filter=U | sed 's/^/@file /'
+  git merge --abort 2>/dev/null || true
+  printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"
+  echo @conflict
+  exit 9
+fi
+git push -q origin "HEAD:refs/heads/$B"
+printf '@onto %s\\n@head %s\\n' "$onto" "$(git rev-parse HEAD)"
+if [ "\${SMALL:-0}" = "1" ]; then
+  printf '@diff-start\\0'
+  git diff --name-status -z --no-renames "origin/$MAIN...HEAD"
+  printf '@diff-end\\n'
+fi`, { B, CARS: cars.map(o => `origin/${branchOf(o)}`).join(" "), ...(cur.small && { SMALL: "1" }) })
+      if (get("project", p.id)?.archived) return
+      if (!m.ready) return wait(cur, gitWait(m.err))
+      const own = /^@own ([0-9a-f]{40,64})$/m.exec(m.out)?.[1], turn = fresh(cur)?.turn
+      if (own && turn?.with?.length && !turn.before) save("quest", { ...fresh(cur)!, turn: { ...turn, before: own } } as Kept)
+      if (/^@conflict$/m.test(m.out)) {
+        const latest = fresh(cur) ?? cur
+        const files = parseFiles(m.out)
+        const subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim() ?? ""
+        const other = latest.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined)
+        return askTurn(p, latest, { files, other, from: mainFrom(latest) })
+      }
+      const commit = /^@head ([0-9a-f]{40,64})$/m.exec(m.out)?.[1]
+      const onto = /^@onto ([0-9a-f]{40,64})$/m.exec(m.out)?.[1]
+      if (!m.ok || !commit) throw new Error(`The quest could not be put together with ${p.branch}: ${m.err}`)
+      if (cur.small) smallRawDiff = extractBlock(m.out, "@diff-start", "@diff-end")
+      const latest = fresh(cur)
+      if (!latest || latest.state !== "judging" || latest.judge) return
+      const clearMoved = latest.moved?.at === movedAt ? { moved: undefined } : {}
+      const stored = move(latest, {
+        commit,
+        ...(latest.small && onto && { onto }),
+        smallChecked: latest.commit === commit ? latest.smallChecked : undefined,
+        provedCommit: latest.commit === commit ? latest.provedCommit : undefined,
+        ...clearMoved,
+      })
+      if (!stored) return
+      cur = stored
+    }
+    if (cur.small && cur.smallChecked !== cur.commit) {
+      if (smallRawDiff === undefined) {
+        const g = await git(p, `${FETCH_COMMIT}
+git checkout -q --detach "$COMMIT"
+printf '@diff-start\\0'
+git diff --name-status -z --no-renames "origin/$MAIN...HEAD"
+printf '@diff-end\\n'`, { COMMIT: cur.commit! })
+        if (get("project", p.id)?.archived) return
+        if (!g.ready) return wait(cur, gitWait(g.err))
+        if (g.ok) smallRawDiff = extractBlock(g.out, "@diff-start", "@diff-end")
+        if (smallRawDiff === undefined) return wait(cur, gitWait(g.err || "Could not read changed files."))
+      }
+      const entries = parseNameStatusZ(smallRawDiff)
+      const bad = forbiddenSmall(entries)
+      if (bad) return void leaveLane(cur, bad, lastTryBranch(cur))
+      const checked = move(cur, { smallChecked: cur.commit, files: entries.map(e => normalizePath(e.path)) })
+      if (!checked) return
+      cur = checked
+    }
+    if (cur.provedCommit !== cur.commit) {
+      const plan = collectQuestProofs(tasksOf(cur), cur.proofs)
+      // The next free workshop takes it, together with other quests that are ready.
+      if (plan.runWants.length) return
+      const proven = move(cur, { ...(plan.entries.length && { proofs: mergeQuestProofs(plan) }), provedCommit: cur.commit, tested: undefined })
+      if (!proven) return
+      cur = proven
+    }
+    const proofsText = await formatProofs(cur.proofs, 600)
+    const beforeJudge = fresh(cur)
+    if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
+    const starts = (beforeJudge.starts ?? 0) + 1
+    const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
+    const r = await agent(p, "judge", q.id, { title: t3.titles.judge(beforeJudge), base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`, branch: `${B}-judge-${starts}`, media: beforeJudge.media, model: beforeJudge.plan?.judge, ...(beforeJudge.small && { effort: "medium" }), instead: beforeJudge.instead, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge, avoid: builtWith(q.id),
+      message: files => beforeJudge.small
+        ? prompts.look(p, beforeJudge, { files, proofs: proofsText || undefined })
+        : prompts.judge(p, beforeJudge, { tasks: tasksOf(beforeJudge), known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge), files, proofs: proofsText || undefined, godNote, siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined, passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted }) })
+    if ("wait" in r) return wait(beforeJudge, r)
+    // Words that were added meanwhile made a new task, so this judge is one too early.
+    const now = fresh(beforeJudge)
+    const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model }] : []
+    if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
+    return
+  }
+  const r = q.judge
+  const l = await patientAnswer(r, {
+    answer: text => typeof t3.answer<{ passed?: unknown }>(text)?.passed === "boolean",
+    paused: () => fresh(q)?.state === "paused",
+    keep: next => {
+      if (get("project", q.project)?.archived) return false
+      const cur = fresh(q)
+      const ok = cur?.state === "judging" || (cur?.state === "paused" && cur.before === "judging")
+      if (!ok || !!cur?.short || !cur.judge || !unchanged(cur.judge, r)) return false
+      save("quest", { ...cur, judge: next })
+      return true
+    },
+  })
+  const now = fresh(q)
+  if (get("project", q.project)?.archived || now?.state !== "judging" || !!now.short || !now.judge || !unchanged(now.judge, r)) return
+  if (l.state === "busy") {
+    const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...now.judge, link: l.link } }) as Kept : now
+    if (cur.small && !cur.slow?.told && Date.now() - runSince(r) > HOUR.look) {
+      save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
+      tellRun(r, () => prompts.LOOK_NOW, keepJudge(cur)).catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
+      return
+    }
+    // Its time begins anew once the question has arrived.
+    if (sending.has(r.thread)) return
+    const overMs = Date.now() - runSince(r) - (cur.small ? HOUR.look : HOUR.angel)
+    if (!cur.slow?.judge && overMs > 0 && clockMayReplace(cur, "judge", r, overMs)) {
+      const why = replacedWhy("judge", cur.small ? 2 * HOUR.look : HOUR.angel)
+      if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true, told: undefined }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
+    }
+    return
+  }
+  const a = l.state === "done" && !limitHit(l)
+    ? t3.answer<{ passed?: unknown; small?: unknown; built?: unknown; customers?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; gone?: unknown; shots?: unknown; pair?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
+    : undefined
+  if (a && now.small && a.small === false) {
+    void settle(over(r, l.link))
+    const reasons = [...readRawFindings(a).map(f => f.text), ...texts(a.evidence, 5, 300)].filter(Boolean)
+    return void leaveLane(now, reasons.join("; ") || "The Angel found this is not a small change.", lastTryBranch(now))
+  }
+  const evidence = texts(a?.evidence, 20, 500)
+  if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+  const gone = readGone(a.gone)
+  let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
+  let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
+  if (!applied.musts.length && !a.passed && !rawFindings.length) {
+    rawFindings = [{ text: "The Angel did not say why.", weight: "must" }]
+    applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
+  }
+  const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)
+  const asked = readAsked(a.asked, new Set((now.proofs ?? []).map(pr => pr.id)))
+  if (!applied.musts.length) {
+    if (!evidence.length && !asked?.some(x => x.saw)) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+    if (hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
+  }
+  const judge = over(r, l.link)
+  const guilty = [...riderFaults(applied.musts.map(m => m.text), now.turn?.with ?? []).keys()]
+  if (guilty.length) {
+    void settle(judge)
+    record(now, { what: "back", n: now.round, server: judge.server, model: judge.model, cause: "merge", why: applied.musts.map(m => m.text).join(" ") })
+    return leaveTrain(now, guilty, `The Angel found that ${numbers(guilty)} did not come through the join, so it left the train.`)
+  }
+  if (applied.musts.length) {
+    void settle(judge)
+    if (now.small && now.round >= 2) {
+      return void leaveLane(now, `Second quick look still found problems: ${applied.musts.map(m => m.text).join("; ")}`, lastTryBranch(now))
+    }
+    const [files, parts] = await Promise.all([changedFiles(p, now, B), partFiles(p, now)])
+    const after = fresh(now)
+    if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
+    return repair(after, applied.musts.map(m => m.text), judge, false, {
+      files,
+      findings: applied.findings,
+      findingNums: applied.musts.map(m => m.n),
+      allNew: applied.musts.every(m => m.isNew),
+      asked,
+      fixes: shareOut(after, applied.musts.map(m => ({ text: m.text })), parts),
+    })
+  }
+  const deadline = Date.now() + 25_000
+  const fetchBounded = <T>(work: Promise<T>, fallback: T) => {
+    const ms = deadline - Date.now()
+    if (ms <= 0) return Promise.resolve(fallback)
+    return Promise.race([
+      work.catch(e => { console.warn("Proof skipped:", message(e)); return fallback }),
+      Bun.sleep(ms).then(() => fallback),
+    ])
+  }
+  const baseShots = (fresh(now)?.shots ?? []).filter(s => !s.pair)
+  const room = angelRoom(baseShots)
+  const judgePair = readPair(a.pair)
+  let takenPair: Shot[] = []
+  if (judgePair && room >= 2) {
+    const [beforeRes, afterRes] = await Promise.all([
+      fetchBounded(pictures(judge, p.id, [{ file: judgePair.before, what: "Before" }], 1), []),
+      fetchBounded(pictures(judge, p.id, [{ file: judgePair.after, what: "After" }], 1), []),
+    ])
+    if (beforeRes.length === 1 && afterRes.length === 1) {
+      takenPair = [
+        { id: beforeRes[0]!.id, what: beforeRes[0]!.what, by: "judge", pair: "before" },
+        { id: afterRes[0]!.id, what: afterRes[0]!.what, by: "judge", pair: "after" },
+      ]
+    }
+  }
+  const judgeShots = readShots(a.shots)
+  let takenShots: { id: string; what: string }[] = []
+  const shotsRoom = room - takenPair.length
+  if (judgeShots?.length && shotsRoom > 0) {
+    takenShots = await fetchBounded(pictures(judge, p.id, judgeShots, shotsRoom), [])
+  }
+  void settle(judge)
+  const after = fresh(now)
+  if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
+  const oldPair = (after.shots ?? []).filter(s => !!s.pair)
+  const existingShots = (after.shots ?? []).filter(s => !s.pair)
+  const left = angelRoom(existingShots)
+  // Passed before and only joined since: what was seen then still holds, also when this short look says nothing new about it.
+  const pair = takenPair.length === 2 ? takenPair : after.passed ? oldPair : []
+  const keptPair = left >= 2 ? pair : []
+  const addedShots = left - keptPair.length > 0
+    ? takenShots.slice(0, left - keptPair.length).map(s => ({ id: s.id, what: s.what, by: "judge" as const }))
+    : []
+  const mergedShots = [...existingShots, ...addedShots, ...keptPair]
+  const shotsUpdate = keptPair.length || addedShots.length || oldPair.length
+    ? { shots: mergedShots.length ? mergedShots : undefined }
+    : {}
+  const free = [...addedShots, ...keptPair.filter(s => s.pair === "after" && !oldPair.includes(s))].map(s => s.id)
+  const proofs = free.length && after.proofs?.some(pr => pr.what.picture && !pr.shot)
+    ? after.proofs.map(pr => pr.what.picture && !pr.shot && free.length ? { ...pr, shot: free.shift(), why: undefined } : pr)
+    : undefined
+  const built = clean(a.built, 600) || builtFrom(tasksOf(after))
+  const customers = fitSentences(clean(a.customers, 600), 160) || (after.passed ? after.customers : undefined)
+  const look = oneLine(clean(a.look, 600)) || undefined
+  const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
+  const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(after.clash ? [] : p.push === "alone" ? [{ what: "pushing" as const }] : [])]
+  const next = move(after, { built, customers, look, evidence, ...(asked && { asked }), ...shotsUpdate, ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, tries: 0, why: undefined,
+    // Passed on its own version: now it waits for its turn, is joined once, and the Angel looks only at the join.
+    ...(after.clash ? { state: "judging" as const, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined } : { judge, state: p.push === "alone" ? "pushing" as const : "push?" as const }) }, ...ev)
+  if (next?.state === "push?") {
+    const pushLine = next.built ? fitSentences(next.built, LINE_MAX) : ""
+    about(next, "push", `${short(next)}${pushLine ? `\n${pushLine}` : ""}`, next.commit ?? "", times(next, "passed"))
+  }
+}

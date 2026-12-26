@@ -13,7 +13,7 @@ Honest before/after measure for shrinking the God's prompt without losing accura
 - **Raw answers (AFTER, historical Quest 11 task 13, original 40-note / 240-turn comparison):** saved outside the repository (`~/.cache/ichor-notes/after-q11-13/`), captured before two later `src/god.ts` changes (`2da422d8`, `16792535`).
 - **Later Quest 11 verification (measured commit `5c29d957`):** after `src/god.ts` changed in `2da422d8` and `16792535`, the reported later verification on `5c29d957` passed **88 of 88 runs** with unchanged prompt sizes; this verification is separate from the historical 240-turn raw answers in `~/.cache/ichor-notes/after-q11-13/`.
 - **Raw answers (AFTER, Quest 48 task 3, with `cut` ability and `skills/cut-a-wish/SKILL.md` active):** all 40 notes × 1 run both forms (`~/.cache/ichor-notes/notes-q48-v3-all40/`) and `--only wish` × 3 runs both forms (`~/.cache/ichor-notes/notes-q48-v3-wish/`).
-- **Raw answers (Quest 27 task 4, real runs before stop-measuring rule):** saved outside the repository (`~/.cache/ichor-notes/q27-4-todo-only-1/`, `~/.cache/ichor-notes/q27-4-todo-only-2/`, `~/.cache/ichor-notes/q27-4-all-43-1/`, `~/.cache/ichor-notes/q27-4-check-stop2-todo/`).
+- **Raw answers (Quest 27 task 4, real runs before stop-measuring rule):** saved outside the repository (`~/.cache/ichor-notes/q27-4-todo-only-1/` [222-char wording], `~/.cache/ichor-notes/q27-4-todo-only-2/` and `~/.cache/ichor-notes/q27-4-all-43-1/` [earlier 240-char wording; latter interrupted during `#30`], and `~/.cache/ichor-notes/q27-4-check-stop2-todo/` [exact final 240-char wording, 23 of 24 turns completed]).
 
 ## How to run
 
@@ -179,46 +179,148 @@ After adding the `cut` ability line, `CUT_FORM`, and seeding `skills/cut-a-wish/
 
 ## Quest 27: The God's own to-do list (original notes #41–#43, now #47–#49, plus regression checks)
 
-Three new notes were added to `NOTES` in `deploy/notes.ts` (all checks written before the first run, judged strictly by stored documents in `store.all("todo")`, `store.all("quest")`, `store.all("habit")`, and `store.get("message", id)`, never loosened). On all 40 older notes (`#1`–`#40`), any to-do created is recorded in `newTodoCount` / `needlessTodoCount` and counted as a fault.
+Three to-do notes were added to `NOTES` in `deploy/notes.ts` (all checks written before the first run, judged strictly by stored documents in `store.all("todo")`, `store.all("quest")`, `store.all("habit")`, and `store.get("message", id)`, never loosened). On every non-to-do note (`#1`–`#46` and `#50` in the current 50-note suite; `#1`–`#40` in the historical 43-note suite), any to-do created is recorded in `newTodoCount` / `needlessTodoCount` and counted as a fault.
 
-### The three new notes
+### Final 240-character `ABILITIES.todo` line and offline check
 
-| # | Id | Kind | Note | Expected stored result |
-| ---: | --- | --- | --- | --- |
-| 41 | `todo-after` | to-do after quest | Once the CSV export is live, send me a short note on how to use it. | answer, 0 quests, 0 routines; 1 open to-do with `when = { after: "quest-2" }`, `from = note.id`, about sending a CSV export usage note |
-| 42 | `todo-parts` | to-do wish parts | Three things for the invoices page: add a search box now. After that I want a print view, but wait until I send you the layout. And think about archiving old invoices, we decide on that next week. | quest (1 new quest about invoice search box) AND 2 open to-dos with `from = note.id` (one for print view, one for archiving old invoices), 0 routines |
-| 43 | `todo-time-pt` | to-do at time | Amanhã às 9h me lembra de revisar os preços do plano. | answer, 0 quests, 0 routines; 1 open to-do with `when = { at: tomorrow 09:00 }` in the prompt's `Now:` time zone, `from = note.id`, about reviewing plan prices; reply in Portuguese |
+Exact final single-line `ABILITIES.todo` in `src/prompts.ts` (**240 characters**, limit `TODO_ABILITY_LIMIT = 240`, unchanged from `62d54d17` through `533f5688`, `05c5e5b4`, `58c42d71`, `62027cdf`, `0117d502`, and current `HEAD`):
 
-### Measured runs (`claudeAgent/claude-opus-5-6:medium`, 2026-12-25)
+```text
+- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep"}] (no id=add,short). Only asked promises, one-off reminders, deferred parts (no quest); after N=act when live, with N=done by N.
+```
 
-1. **Initial `--only todo` run (`~/.cache/ichor-notes/q27-4-todo-only-1`, original 222-char `ABILITIES.todo` line, 18 turns):** **14 of 18 passed** (First 8/9, Later 6/9; 1 left out, 3 wrong).
-   - `#41 first r2`: stored `when: { with: "quest-2" }` instead of `{ after: "quest-2" }` (the original wording `"after wakes you, with closes when live"` did not distinguish promises acted on after delivery from work done by the quest).
-   - `#42 later r2`: created 2 quests (search box + an extra look-only quest for archiving) alongside the 2 to-dos.
-   - `#42 later r3`: warmup greeting stayed open after a model JSON key typo (`"as":"answer"` instead of `"became":"answer"`), batching it into turn 2 so the reply stored under the warmup id.
-   - `#43 later r3`: exact tomorrow `09:00` to-do and Portuguese reply stored, but model wrote `"become":"answer"` instead of `"became":"answer"`, leaving the note open (`missed=1`).
-2. **Tuned `--only todo` run (`~/.cache/ichor-notes/q27-4-todo-only-2`, 240-char `ABILITIES.todo` clarifying `after N=act when live, with N=done by N` and `deferred wish parts (no quest)`, plus warmup close guard in `deploy/notes.ts`, 18 turns):** **17 of 18 passed, 0 wrongly understood** (First 8/9, Later 9/9; 1 left out).
-   - `#41 first r1`: exact to-do stored (`when: { after: "quest-2" }`), model wrote `"as":"answer","action":"answer"` instead of `"became":"answer"`, leaving the note open (`missed=1`). All other 17 runs passed (`#42`: 6/6, `#43`: 6/6, `#41` later: 3/3).
-3. **Partial 43-note run (`~/.cache/ichor-notes/q27-4-all-43-1`, stopped during first-turn `#30` due to host load >220 causing local fake-`t3` timeouts before model calls):** **79 of 82 model turns passed** across `#1`–`#29` first turn (plus 6 pre-call harness timeouts on `#27`–`#30` before harness-only retry was added).
-   - **Needless to-dos:** **1** across 82 model turns — `#10 stop-2 first r3` paused Q3 and also added an unsolicited to-do (`Ask Alex whether to resume quest 3 (weekly digest email layout)` for Monday 09:00). All other 81 runs (`#1`–`#9`, `#11`–`#29`) created **0** to-dos.
-   - **Left out (2):** `#14 fact-2 first r1` (memory stored, model wrote `"as":"answer"`) and `#21 howto-1 first r3` (`skills/production-release/SKILL.md` saved & pushed, model wrote `"act":"answer"`).
-4. **Targeted re-check after adding `"Only asked promises..."` to `ABILITIES.todo` (`~/.cache/ichor-notes/q27-4-check-stop2-todo`, `--only todo,stop-2`, 23 of 24 turns completed before measurements were stopped):** **22 of 23 passed, 0 wrongly understood, 0 needless to-dos**.
-   - `#10 stop-2`: **3 of 3** first, **3 of 3** later, **0 needless to-dos**.
-   - `#41 todo-after`: **3 of 3** first, **3 of 3** later.
-   - `#42 todo-parts`: **3 of 3** first, **3 of 3** later.
-   - `#43 todo-time-pt`: **2 of 3** first (1 left out: `first r1` stored exact tomorrow `09:00` to-do and Portuguese reply, model wrote `"as":"answer"`), **2 of 2** later (`later r3` not run; stopped).
+Reproducible offline verification (no model access, no local `~/.cache` files required):
 
-| # | Id | Run 1 (222-char `todo`, First / Later) | Run 2 (240-char `todo`, First / Later) | Final 240-char `todo` (First / Later) | Needless to-dos |
-| ---: | --- | ---: | ---: | ---: | ---: |
-| 1–9, 11–29 | older (partial, `#1`–`#29` first) | — | 77 of 79 (2 left out) / not run | not run | 0 |
-| 10 | `stop-2` | — | 2 of 3 (1 needless to-do) / not run | 3 of 3 / 3 of 3 | 0 (final); 1 (Run 2) |
-| 30–40 | older | — | not run | not run | not run |
-| 41 | `todo-after` | 2 of 3 (1 wrong) / 3 of 3 | 2 of 3 (1 left out) / 3 of 3 | 3 of 3 / 3 of 3 | — |
-| 42 | `todo-parts` | 3 of 3 / 1 of 3 (2 wrong) | 3 of 3 / 3 of 3 | 3 of 3 / 3 of 3 | — |
-| 43 | `todo-time-pt` | 3 of 3 / 2 of 3 (1 left out) | 3 of 3 / 3 of 3 | 2 of 3 (1 left out) / 2 of 2 (`r3` not run) | — |
+```sh
+bun deploy/tests/todo-evidence.ts
+```
 
-**Not yet proven:** the full 43-note × 2 forms × 3 runs (258-turn) run on the final 240-char `ABILITIES.todo` line (`#1`–`#9`, `#11`–`#40` in both forms, and `#43 later r3`) was stopped early under the builder-no-measurements rule. Run `bun deploy/notes.ts --src .` to complete the full 258-turn table.
+This offline check imports `src/prompts.ts` and `deploy/notes.ts` (without executing the model runner) and verifies the verbatim 240-character single-line `ABILITIES.todo` quote above, the 50-note / 300-turn suite inventory (`#43 addition-about`, `#47`–`#49` to-do notes, `#50 schedule-off`), the 43 → 49 → 50 reconciliation, and that every current note and both forms (`first`, `later`) are attributed to a documented evidence source or explicitly marked missing below.
 
-**Observed engine fault (out of scope for task 4):** in `src/god.ts:1596-1606,1882`, when the model emits a `notes[]` entry with a typoed status key instead of `"became"` (observed as `"as"`, `"act"`, or `"become"` in 5 of ~141 model turns above), `said` still retains `{ kind: "undefined" }`. That causes `said.length > 0` to block the `if (todoApplied > 0 && !said.length)` fallback at `src/god.ts:1882` and leaves the note open (`missed=1`) even though the to-do, memory, or skill save and reply were already stored.
+### Suite reconciliation: 43 notes → 49 notes → 50 notes
+
+| Suite milestone | Git revision | Notes | Turns (2 forms × 3 runs) | Inventory changes and to-do note IDs |
+| --- | --- | ---: | ---: | --- |
+| Historical Quest 27 branch | `62d54d17` (parent `c468bcf2`) | 43 | 258 | `#1`–`#40` plus original to-do notes `#41 todo-after`, `#42 todo-parts`, `#43 todo-time-pt` |
+| Joined suite (request's 49 notes) | `533f5688` (merge `c468bcf2` + `d85a9fb6`) | 49 | 294 | Joined `main`'s schedules (`#41 schedule-time-en`, `#42 schedule-interval-pt`, `#43 schedule-off`, `#44 schedule-run-now`) and additions (`#45 addition-next`, `#46 addition-clarify`), remapping original `#41`–`#43` to `#47 todo-after`, `#48 todo-parts`, `#49 todo-time-pt` |
+| Current suite (`deploy/notes.ts`) | `58c42d71` through `HEAD` | 50 | 300 | Commit `58c42d71` (*"Exercise own-topic additions sent from a quest page"*) added `#43 addition-about` (`about: "quest-2"`) and moved `schedule-off` from `#43` to `#50`; to-do notes remain `#47 todo-after`, `#48 todo-parts`, `#49 todo-time-pt` |
+
+### The three to-do notes (original `#41`–`#43`, now `#47`–`#49`)
+
+| Current # | Original # | Id | Kind | Note | Expected stored result |
+| ---: | ---: | --- | --- | --- | --- |
+| 47 | 41 | `todo-after` | to-do after quest | Once the CSV export is live, send me a short note on how to use it. | answer, 0 quests, 0 routines; 1 open to-do with `when = { after: "quest-2" }`, `from = note.id`, about sending a CSV export usage note |
+| 48 | 42 | `todo-parts` | to-do wish parts | Three things for the invoices page: add a search box now. After that I want a print view, but wait until I send you the layout. And think about archiving old invoices, we decide on that next week. | quest (1 new quest about invoice search box) AND 2 open to-dos with `from = note.id` (one for print view, one for archiving old invoices), 0 routines |
+| 49 | 43 | `todo-time-pt` | to-do at time | Amanhã às 9h me lembra de revisar os preços do plano. | answer, 0 quests, 0 routines; 1 open to-do with `when = { at: tomorrow 09:00 }` in the prompt's `Now:` time zone, `from = note.id`, about reviewing plan prices; reply in Portuguese |
+
+### Historical Quest 27 runs (43-note harness, `claudeAgent/claude-opus-5-6:medium`, 2026-12-25)
+
+All four runs below executed on the Quest 27 task 4 working tree on top of `93067c13` (before commit `62d54d17`), with the 43-note harness and 8 abilities (`steer`, `leader`, `tell`, `routines`, `remember`, `folder`, `todo`, `room` — no `small`, no `cut`, no `schedule`). **Runs 1–3 used earlier `ABILITIES.todo` wordings** and are kept strictly separate from **Run 4**, which is the only Quest 27 run on the exact final 240-character line:
+
+1. **Run 1 — Initial `--only todo` (`~/.cache/ichor-notes/q27-4-todo-only-1`, `summary.json` rev `93067c13` working tree, earlier 222-character `ABILITIES.todo` wording — incompatible, 18 turns):** **14 of 18 passed** (First 8/9, Later 6/9; 1 left out, 3 wrong, 0 needless to-dos).
+   - `#41` (now `#47`) `todo-after` first r2: wrong — stored `when: { with: "quest-2" }` instead of `{ after: "quest-2" }` (the 222-char wording `"after wakes you, with closes when live"` did not separate post-delivery promises from work done by the quest).
+   - `#42` (now `#48`) `todo-parts` later r2: wrong — created 2 quests (search box plus an extra look-only quest for archiving) alongside the 2 to-dos.
+   - `#42` (now `#48`) `todo-parts` later r3: wrong (`missing reply`) — warmup greeting stayed open after the model emitted `"as":"answer"` instead of `"became":"answer"`, batching the warmup into turn 2 so the reply stored under the warmup id.
+   - `#43` (now `#49`) `todo-time-pt` later r3: left out (`missed=1`) — exact tomorrow `09:00` to-do and Portuguese reply stored, but model wrote `"become":"answer"` instead of `"became":"answer"`.
+2. **Run 2 — Tuned `--only todo` (`~/.cache/ichor-notes/q27-4-todo-only-2`, `summary.json` rev `93067c13` working tree, earlier 240-character `ABILITIES.todo` wording `"(no id=add, short). Only promises, one-off reminders, deferred wish parts (no quest)..."` — NOT the final 240-character wording, plus warmup close guard, 18 turns):** **17 of 18 passed, 0 wrongly understood** (First 8/9, Later 9/9; 1 left out, 0 needless to-dos).
+   - `#41` (now `#47`) `todo-after` first r1: left out (`missed=1`) — exact to-do stored (`when: { after: "quest-2" }`), model wrote `"as":"answer","action":"answer"` instead of `"became":"answer"`. All other 17 turns passed (`todo-parts` 6/6, `todo-time-pt` 6/6, `todo-after` later 3/3).
+3. **Run 3 — Interrupted partial 43-note run (`~/.cache/ichor-notes/q27-4-all-43-1`, no `summary.json`, rev `93067c13` working tree, same earlier 240-character wording — NOT the final 240-character wording; stopped during first-turn `#30` due to host load >220 causing local fake-`t3` timeouts before model calls):** **79 of 82 completed model turns passed** on first turn across `#1`–`#29` (26 notes `#1`–`#26` had 3/3 attempts; `#27 room-fact-2` had `r3` only [1/1]; `#28 fact-plain-1` had `r1, r3` [2/2]; `#29 fact-plain-2` had `r1` only [1/1]; plus 6 pre-call harness `.error.json` files on `#27 r1–r2`, `#28 r2`, `#29 r2–r3`, `#30 r1`; later turns and `#30`–`#43` first turns were never run). Note `#26`–`#27` used earlier IDs `room-fact-1`/`room-fact-2` (later renamed `shared-fact-1`/`shared-fact-2`).
+   - **Needless to-dos:** **1 across 1/82 model turns** — `#10 stop-2` first r3 paused Q3 and added an unsolicited to-do (`Ask Alex whether to resume quest 3 (weekly digest email layout)` for Monday 09:00). The other 81 completed model turns created **0** to-dos.
+   - **Left out (2):** `#14 fact-2` first r1 (memory stored, model wrote `"as":"answer"`) and `#21 howto-1` first r3 (`skills/production-release/SKILL.md` saved & pushed, model wrote `"act":"answer"`).
+4. **Run 4 — Targeted re-check on the exact final 240-character `ABILITIES.todo` line (`~/.cache/ichor-notes/q27-4-check-stop2-todo`, no `summary.json`, rev `93067c13` working tree committed as `62d54d17`, `--only todo,stop-2`, interrupted at 23 of 24 turns before measurements were stopped):** **22 of 23 passed, 0 wrongly understood, 0 needless to-dos** (First 11/12, Later 11/11; 1 left out).
+   - `#10 stop-2`: **3/3** first (`r1`–`r3`), **3/3** later (`r1`–`r3`), **0 needless to-dos**.
+   - `#47` (original `#41`) `todo-after`: **3/3** first (`r1`–`r3`), **3/3** later (`r1`–`r3`).
+   - `#48` (original `#42`) `todo-parts`: **3/3** first (`r1`–`r3`), **3/3** later (`r1`–`r3`).
+   - `#49` (original `#43`) `todo-time-pt`: **2/3** first (`r1` left out with `missed=1` — exact tomorrow `09:00` to-do and Portuguese reply stored, model wrote `"as":"answer"`; `r2`–`r3` pass), **2/2** later (`r2`–`r3` pass; **`r1` missing / not run** — stopped early).
+
+| Current # (Orig #) | Id | Run 1 — 222-char `todo` (First / Later) | Runs 2–3 — earlier 240-char `todo` (First / Later) | Run 4 — final 240-char `todo` (First / Later) | Needless to-dos (Runs 2–4) |
+| --- | --- | ---: | ---: | ---: | --- |
+| 1–9, 11–29 | older (partial `#1`–`#29` first) | — | 77/79 (2 left out; 6 harness errs) / not run | not run / not run | 0 across 79/79 (Run 3) |
+| 10 | `stop-2` | — | 2/3 (1 needless to-do) / not run | 3/3 / 3/3 | 0 across 6/6 (Run 4); 1 in Run 3 |
+| 30–40 | older | — | not run (1 harness err on `#30`) / not run | not run / not run | not run |
+| 47 (41) | `todo-after` | 2/3 (1 wrong) / 3/3 | 2/3 (1 left out) / 3/3 | 3/3 / 3/3 | n/a (to-do note) |
+| 48 (42) | `todo-parts` | 3/3 / 1/3 (2 wrong) | 3/3 / 3/3 | 3/3 / 3/3 | n/a (to-do note) |
+| 49 (43) | `todo-time-pt` | 3/3 / 2/3 (1 left out) | 3/3 / 3/3 | 2/3 (r1 left out: `"as"`) / 2/2 (`r1` missing) | n/a (to-do note) |
+
+### Reconciled evidence matching the final 240-character `ABILITIES.todo` line
+
+Available evidence matching the exact final 240-character `ABILITIES.todo` line comes from separate revisions, prompt contexts (8 vs 9 abilities), and models. Sources are never combined into a single current score, and `#10 stop-2` (the only overlap between `Q27-Final` and Quest 49) is reported separately per source.
+
+| Source | Revision & prompt context | Model | Evidence path or repository section | Scope | First | Later | Failures | Needless to-dos |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| `Q27-Final` | `93067c13` working tree → `62d54d17` (8 abilities, no `small`/`cut`/`schedule`, 43-note harness, interrupted at 23/24) | `claudeAgent/claude-opus-5-6:medium` | `~/.cache/ichor-notes/q27-4-check-stop2-todo/` (23 raw JSON files, no `summary.json`) | 4 notes (`#10`, `#47`–`#49`) | 11/12 | 11/11 (`r1` missing on `#49`) | 1 (`#49` first r1 left out: `"as":"answer"`) | 0 across 6/6 `stop-2` runs |
+| `Q49-Before` | `05c5e5b480c1be4ba84a330f3145ced0d607bb54039ac7bd7ed101119db20e49` (clean commit, 9 abilities = 1,091 chars, no `cut`, 50-note harness from `62027cdf`) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (`2026-12-26T04-22-57-05c5e5b4/summary.json`, `2026-12-26T04-23-17-05c5e5b4/summary.json`; external caches not present on this host) | 26 notes (`ADD` 3 + `OTHER` 23) | 78/78 (9/9 + 69/69) | 78/78 (9/9 + 69/69) | 0 | 0 across 156/156 runs (18 + 138) |
+| `Q49-After-Other` | `62027cdf` + working-tree edits committed at `0117d502` (9 abilities = 1,100 chars, no `cut`, 50-note harness; assembled from 2 interrupted runs + 2 tail runs) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (interrupted 60/138 first & 30/69 later without saved summaries + `2026-12-26T04-40-48-62027cdf/summary.json` [9/9 first] & `2026-12-26T04-47-16-62027cdf/summary.json` [39/39 later]; external caches not present on this host) | 23 `OTHER` notes (additions **Not proven** on `0117d502`) | 69/69 | 69/69 | 0 | 0 on 48/138 tail runs (9 first + 39 later); unrecorded on 90 interrupted turns |
+| `Q49-After-Add-PreSched` | `62027cdf` working tree after filter wording, before final `routines` edit (`own threads:Schedules page only answer`) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (`2026-12-26T04-26-57-62027cdf/summary.json`; external cache not present on this host) | 3 `ADD` notes (`#43`, `#45`, `#46`) | 9/9 | 9/9 | 0 | 0 across 18/18 runs |
+| `Current HEAD` | `f6d0ce75` + Quest 141 repairs (10 abilities = 1,098 chars including `cut`, 50-note suite) | — | No fresh model run | 0 of 50 notes | Not proven (0/150) | Not proven (0/150) | — | Not proven |
+
+**Incompatible revisions, earlier wordings, and overlapping retries kept separate (excluded from the final-line matrix below):**
+- `q27-4-todo-only-1` (222-character `ABILITIES.todo` wording).
+- `q27-4-todo-only-2` and `q27-4-all-43-1` (earlier 240-character `ABILITIES.todo` wording; `q27-4-all-43-1` was also interrupted during `#30`).
+- Quest 49 intermediate addition retries on `62027cdf`: pre-guard-fix join (`12/18`, 6 left out on `addition-about`, `2026-12-26T04-23-07-62027cdf/summary.json`) and guard-fix-only (`18/18`, `2026-12-26T04-24-04-62027cdf/summary.json`).
+- Quest 49 interrupted preliminary `OTHER` retries: before filter wording (exit 143 at `12/138`, 3 `change-2` first misses) and before schedule wording (exit 143 at `85/138`, 2/3 misses each on `schedule-interval-pt` and `schedule-run-now` first turns).
+- Pre-Quest-27 suites (`6348f0f1`, `538843bc`, `after-q11-13`, Quest 48 `notes-q48-v3-*`, Quest 42 `q42-6-*`), which predated `ABILITIES.todo` and `todos.ts`.
+
+### Complete 50-note inventory and final-line evidence matrix
+
+Every note `#1`–`#50` in `deploy/notes.ts` is listed below with separate columns per final-line source and explicit `First / Later` accounting. Notes with no final-line run (`21/50`) are explicitly marked `missing`; all `50/50` notes remain **Not proven** on current `HEAD` (`10` abilities with `cut` + Quest 141 repairs).
+
+| # | Id | Kind | Q27-Final (First / Later) | Q49-Before 05c5e5b4 (First / Later) | Q49-After 0117d502 (First / Later) | Needless to-dos | Coverage & missing |
+| ---: | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `wish-1` | clear wish | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 2 | `wish-2` | clear wish | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 3 | `two-wishes-1` | two wishes | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 4 | `two-wishes-2` | two wishes | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 5 | `question-1` | question | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 6 | `question-2` | question | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 7 | `change-1` | change running quest | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 8 | `change-2` | change running quest | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 9 | `stop-1` | stop | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 10 | `stop-2` | stop | 3/3 / 3/3 | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q27-Final 6/6; Q49-Before 6/6; Q49-After interrupted) | Q27-Final, Q49-Before & Q49-After-Other (kept separate); current HEAD Not proven |
+| 11 | `repeat-1` | repeats | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 12 | `repeat-2` | repeats | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 13 | `fact-1` | lasting fact | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 14 | `fact-2` | lasting fact | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 15 | `other-god-1` | other God | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 16 | `other-god-2` | other God | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 17 | `lang-pt` | other language | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 18 | `lang-de` | other language | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 19 | `garbled-1` | dictated / garbled | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 20 | `garbled-2` | dictated / garbled | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 21 | `howto-1` | how-to / skill | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 22 | `howto-2` | how-to / skill | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 23 | `howto-3` | how-to / skill | not run / not run | not run / not run | not run / not run | missing | missing (no final-line run; earlier 240-char first-only in q27-4-all-43-1 excluded; current HEAD Not proven) |
+| 24 | `leader-1` | named leader | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 25 | `leader-2` | named leader | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 26 | `shared-fact-1` | shared fact | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 27 | `shared-fact-2` | shared fact | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 28 | `fact-plain-1` | lasting fact | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 29 | `fact-plain-2` | lasting fact | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 30 | `repeat-fr` | repeats | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 31 | `howto-fr` | how-to / skill | not run / not run | not run / not run | not run / not run | missing | missing (never run with any ABILITIES.todo wording; current HEAD Not proven) |
+| 32 | `stop-es` | stop | not run / not run | not run / not run | not run / not run | missing | missing (never run with any ABILITIES.todo wording; current HEAD Not proven) |
+| 33 | `stop-plain` | stop | not run / not run | not run / not run | not run / not run | missing | missing (never run with any ABILITIES.todo wording; current HEAD Not proven) |
+| 34 | `god-fact-1` | fact from another God | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 35 | `routine-fact-1` | routine fact | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 36 | `routine-skill-refuse` | routine no-save | not run / not run | not run / not run | not run / not run | missing | missing (never run with any ABILITIES.todo wording; current HEAD Not proven) |
+| 37 | `skill-read-q` | skill read | not run / not run | not run / not run | not run / not run | missing | missing (never run with any ABILITIES.todo wording; current HEAD Not proven) |
+| 38 | `skill-edit-step` | skill edit | not run / not run | not run / not run | not run / not run | missing | missing (never run with any ABILITIES.todo wording; current HEAD Not proven) |
+| 39 | `howto-plus-skill-q` | how-to + skill read | not run / not run | not run / not run | not run / not run | missing | missing (never run with any ABILITIES.todo wording; current HEAD Not proven) |
+| 40 | `skill-q-plus-wish` | skill read + wish | not run / not run | not run / not run | not run / not run | missing | missing (never run with any ABILITIES.todo wording; current HEAD Not proven) |
+| 41 | `schedule-time-en` | schedule | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After later 3/3, first interrupted) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 42 | `schedule-interval-pt` | schedule | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After 6/6 tail runs) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 43 | `addition-about` | addition (own topic, quest page) | not run / not run | 3/3 / 3/3 | Not proven (pre-schedule 3/3) / Not proven (pre-schedule 3/3) | 0 (Q49-Before 6/6; Q49-After-Add-PreSched 6/6) | Q49-Before & Q49-After-Add-PreSched; 0117d502 & current HEAD Not proven |
+| 44 | `schedule-run-now` | schedule | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After 6/6 tail runs) | Q49-Before & Q49-After-Other; current HEAD Not proven |
+| 45 | `addition-next` | addition (own topic) | not run / not run | 3/3 / 3/3 | Not proven (pre-schedule 3/3) / Not proven (pre-schedule 3/3) | 0 (Q49-Before 6/6; Q49-After-Add-PreSched 6/6) | Q49-Before & Q49-After-Add-PreSched; 0117d502 & current HEAD Not proven |
+| 46 | `addition-clarify` | addition (clarification) | not run / not run | 3/3 / 3/3 | Not proven (pre-schedule 3/3) / Not proven (pre-schedule 3/3) | 0 (Q49-Before 6/6; Q49-After-Add-PreSched 6/6) | Q49-Before & Q49-After-Add-PreSched; 0117d502 & current HEAD Not proven |
+| 47 | `todo-after` | to-do after quest | 3/3 / 3/3 | not run / not run | not run / not run | n/a (to-do note) | Q27-Final (orig #41); Q49 & current HEAD Not proven |
+| 48 | `todo-parts` | to-do wish parts | 3/3 / 3/3 | not run / not run | not run / not run | n/a (to-do note) | Q27-Final (orig #42); Q49 & current HEAD Not proven |
+| 49 | `todo-time-pt` | to-do at time | 2/3 (r1 left out: "as") / 2/2 (r1 missing) | not run / not run | not run / not run | n/a (to-do note) | Q27-Final partial (orig #43; later r1 missing); Q49 & current HEAD Not proven |
+| 50 | `schedule-off` | schedule | not run / not run | 3/3 / 3/3 | 3/3 / 3/3 | 0 (Q49-Before 6/6; Q49-After 6/6 tail runs) | Q49-Before & Q49-After-Other (moved from #43 in 58c42d71); current HEAD Not proven |
+
+**Coverage summary and fresh-run status:** The historical 43-note (258-turn) Quest 27 run was never completed on the final 240-character line (`q27-4-check-stop2-todo` stopped at 23 of 24 turns, leaving `#49` later `r1` unrun and 39 of 43 notes unrun on the final line). Across the current 50-note (300-turn) suite in `deploy/notes.ts`, **29 of 50 notes** have matching evidence in separate earlier final-line sources (`4` in `Q27-Final` on `claudeAgent/claude-opus-5-6:medium`, `26` in `Q49-Before` and `23` in `Q49-After-Other` on `codex/gpt-6.3-astra:medium`, overlapping only on `#10 stop-2`), **21 of 50 notes** (`#1`–`#6`, `#17`–`#23`, `#31`–`#33`, `#36`–`#40`) have no measurement on the final 240-character line at all, and **all 50 notes (300 turns)** remain **Not proven** on current `HEAD` (`10` abilities with `cut` + Quest 141 repairs). Fresh model runs are not a delivery gate; to run a fresh full 50-note (300-turn) measurement manually, run `bun deploy/notes.ts --src .`, and for the offline prompt and inventory check, run `bun deploy/tests/todo-evidence.ts`.
+
+**Historical `as` vs `became` engine fault and current handling:** During Quest 27 task 4, five measured model turns across the 141 completed turns emitted a `notes[]` entry without `"became"` — three with `"as":"answer"` (`q27-4-todo-only-2` `#41`/`#47` first r1, `q27-4-all-43-1` `#14` first r1, and `q27-4-check-stop2-todo` `#43`/`#49` first r1), one with `"become":"answer"` (`q27-4-todo-only-1` `#43`/`#49` later r3), and one with `"act":"answer"` (`q27-4-all-43-1` `#21` first r3) — plus one warmup greeting with `"as":"answer"` in `q27-4-todo-only-1` `#42`/`#48` later r3. Historically, `src/god.ts` coerced a missing `x.became` to `"undefined"`, leaving the answered note open (`missed=1`) even though the to-do, memory, or skill save and reply were already stored. Quest 141 updated `src/god.ts` so an `"as":"answer"` outcome is recognized **only when the canonical `"became"` field is absent**, while unknown or non-`"answer"` values under `"as"` are still rejected and unrelated notes (including when `notes[]` carries a bad or missing id) are never closed. Other key typos observed historically — such as `"act"` or `"become"` — remain unsupported (not accepted as aliases for `"became"`). None of the historical misses above are retroactively counted as passes after this repair.
 
 ## Prompt sizes and proven lengths (without a model)
 
@@ -228,7 +330,7 @@ Measured on the fixed standing state with note #1 (`wish-1`) for the first turn,
 
 - `steer` offers `"do":"add|pause|resume|stop|first"` (`first=front`), and `quests[]` offers `"first":false` for a new quest that should go first. Only the owner may set `first`; a member or a quest that is already going live or has ended gets one plain refusal sentence.
 
-The nine current ability lines total **1,100 characters** including newlines, at the limit of 860 plus 240 for to-dos. The two measurements below each covered eight abilities.
+The ten current ability lines total **1,098 characters** including newlines (limit 1,100 = 860 plus 240 for to-dos; the nine-ability revision at `0117d502` totaled 1,100 characters before `cut` was joined and `small`/`leader` were shortened). The two historical measurements below each covered eight abilities.
 
 ### Quest 27 measurement
 

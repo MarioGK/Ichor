@@ -695,6 +695,7 @@ type MapLine = { key: string; d: string; flow: "done" | "running" | "stuck" | un
 
 const PartsMap = memo(function PartsMap({
   q,
+  project,
   tasks,
   citeDisabled,
   guest,
@@ -711,6 +712,7 @@ const PartsMap = memo(function PartsMap({
 }: {
   onMark?: (file: File) => true | string | Promise<true | string>
   q: Quest
+  project?: Project
   tasks: Task[]
   citeDisabled?: boolean
   guest?: boolean
@@ -1046,7 +1048,7 @@ const PartsMap = memo(function PartsMap({
               </div>
             )}
 
-            {!guest && <TaskRule t={selectedTask} />}
+            {!guest && <TaskRule t={selectedTask} project={project} />}
             {ts.result && <p className="gq-part-result">{ts.result}</p>}
             {ts.waits && <p className="gq-part-warn">{ts.waits}</p>}
             {ts.again && <p className="gq-part-warn">{ts.again}</p>}
@@ -2546,7 +2548,7 @@ export function QuestPageView({
           {canStartAnyway && (
             <div className="gq-dev-block gq-start-anyway" data-target="anyway" data-flash={flashed === "anyway" || undefined}>
               <h3>Start anyway</h3>
-              <p className="gq-dim">Starts this quest now without waiting for the quests it depends on.</p>
+              <p className="gq-dim">Continue without waiting for the quests it depends on. Tasks in this quest that change the same file still take turns.</p>
               <div className="gq-dev-act">
                 <Button
                   kind="quiet"
@@ -3210,6 +3212,7 @@ export function QuestPageView({
                     <PartsMap
                       onMark={markProof}
                       q={q}
+                      project={project}
                       tasks={tasks}
                       citeDisabled={citeDisabled}
                       guest={guest}
@@ -3336,7 +3339,7 @@ export function QuestPageView({
                 </div>
 
                 {(() => {
-                  const firstLine = (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
+                  const firstLine = q.state !== "paused" && (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
                   const rawWhy = firstLine ?? glance.why
                   if (!rawWhy) return null
                   const reason = angelWords(rawWhy)
@@ -3573,6 +3576,7 @@ export function QuestPageView({
                   <PartsMap
                     onMark={markProof}
                     q={q}
+                    project={project}
                     tasks={tasks}
                     citeDisabled={citeDisabled}
                     guest={guest}

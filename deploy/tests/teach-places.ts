@@ -9,13 +9,14 @@
  */
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BALANCED } from "../../src/model-sets.ts"
 import { rulesFor } from "../../src/teach.ts"
 import type { Project, Quest, Task } from "../../src/types.ts"
+import { QuestPageView } from "../../src/web/game/quest.tsx"
+import { liveSnapshot } from "../../src/web/live.ts"
 import { ModelSettings } from "../../src/web/model-settings.tsx"
 import { ModelPick, type ModelsHook } from "../../src/web/models.tsx"
 import { parseRoute } from "../../src/web/routes.ts"
@@ -25,12 +26,10 @@ import { tabs } from "../../src/web/settings/tabs.ts"
 import { EarlierWords, teach, teachHere } from "../../src/web/settings/tabs/teach.tsx"
 import { TaskList } from "../../src/web/tasks.tsx"
 import { TeachLink } from "../../src/web/teach/link.tsx"
-import { TaskRule } from "../../src/web/teach/why.tsx"
-import { findChromium, startIchor, withPage } from "../page-kit.ts"
+import { findChromium, type Page, startIchor, withPage } from "../page-kit.ts"
 import { enter } from "../settings-kit.ts"
 import { size } from "../settings-shots.ts"
 
-const REPO = resolve(import.meta.dir, "../..")
 const OLD_ROUTING = "Use Neon for benchmarks, Astra for UI pages, and Opus for tricky engine work."
 const EXPECTED_RULE_TEXT = "Your rule: Astra for UI and pages"
 
@@ -153,9 +152,6 @@ const ruledTask: Task = {
   tries: 1,
   result: "Start page updated.",
 }
-const ruleHtml = renderToStaticMarkup(createElement(TaskRule, { t: ruledTask }))
-need(ruleHtml.includes(EXPECTED_RULE_TEXT), `TaskRule must render "${EXPECTED_RULE_TEXT}", got: ${ruleHtml}`)
-
 const sampleQuest: Quest = {
   id: "q-teach-1",
   n: 1,
@@ -167,20 +163,116 @@ const sampleQuest: Quest = {
   at: now - 300_000,
 }
 
-const taskListHtml = renderToStaticMarkup(createElement(TaskList, { q: sampleQuest, tasks: [ruledTask] }))
-const ruleRawIdx = taskListHtml.indexOf(ruleHtml)
-const factsIdxInList = taskListHtml.indexOf("task-raw-facts")
-need(ruleRawIdx >= 0, `TaskList must render TaskRule output ("${EXPECTED_RULE_TEXT}").`)
-need(factsIdxInList > 0 && ruleRawIdx < factsIdxInList, "TaskRule must appear above the list of facts in TaskList.")
+const replacement: Task = {
+  ...ruledTask,
+  stands: { for: "Astra", why: "limit" },
+  run: { server: "gamma", thread: "th-ui", link: "", model: "antigravity/gemini-4-neon:high", started: now - 3000, ended: now },
+}
+const explanation = `Astra is at its limit, so Gemini 4 Neon, high does it. ${EXPECTED_RULE_TEXT}`
+const modelOnly: Task = { ...ruledTask, rule: undefined, id: "model-only", n: 2 }
+const runOnly: Task = { ...modelOnly, id: "run-only", n: 3, model: undefined, run: replacement.run }
+const inherited: Project = { ...baseProject, id: "dock", name: "Dock" }
+const cases = [
+  { project: ownProject, q: sampleQuest, href: "#w/harbor/setup/teach", path: "/harbor/settings/teach" },
+  { project: inherited, q: { ...sampleQuest, id: "q-dock", project: inherited.id }, href: "#settings/teach", path: "/settings/teach" },
+]
 
-const questSrc = readFileSync(join(REPO, "src/web/game/quest.tsx"), "utf8")
-need(questSrc.includes("{!guest && <TaskRule t={selectedTask} />}"), "quest.tsx must show <TaskRule t={selectedTask} /> only for non-guests.")
+function listHtml(q: Quest, t: Task, project?: Project) {
+  return renderToStaticMarkup(createElement(TaskList, {
+    q, tasks: [t], project, now, openDetails: new Set([t.id]), loadTaskCount: null,
+  }))
+}
+
+function partHtml(q: Quest, t: Task, project: Project, guest = false) {
+  const html = renderToStaticMarkup(createElement(QuestPageView, {
+    q, tasks: [t], project, guest, now, target: `task/${t.id}`,
+    leaders: [], users: [], media: [], backTo: "/", backLabel: "Back", backShort: "Back", tell: () => true,
+  }))
+  const at = html.indexOf(`data-task-detail="${t.id}"`)
+  need(at >= 0, `Part ${t.id} did not open for ${q.state}.`)
+  return html.slice(at)
+}
+
+const live = liveSnapshot()
+const { me, project: projects } = live
+try {
+  for (const { q, project, href } of cases) {
+    live.project = []
+    live.me = { id: "owner", name: "Olive", email: "o@example.invalid", role: "owner", at: 1 }
+    const views = (t: Task) => [
+      [listHtml(q, t, project), "task-raw-facts"],
+      [partHtml(q, t, project), "gq-part-result"],
+      [partHtml({ ...q, state: "delivered" }, t, project), "gq-part-result"],
+    ] as const
+    const task = { ...replacement, quest: q.id }
+    for (const t of [task, { ...ruledTask, quest: q.id }]) {
+      for (const [html, below] of views(t)) {
+        const at = html.indexOf(t.stands ? explanation : EXPECTED_RULE_TEXT)
+        const link = html.indexOf(`href="${href}"`)
+        need(at >= 0 && link > at && html.indexOf(below) > link, `${project.id}: expected explanation and ${href} above ${below}.`)
+      }
+    }
+    live.project = [inherited, ownProject]
+    need(listHtml(q, task).includes(`href="${href}"`), `TaskList must resolve ${q.project} from live projects.`)
+    for (const t of [modelOnly, runOnly]) {
+      for (const [html, below] of views({ ...t, quest: q.id })) {
+        need(html.includes(below) && !html.includes("teach-why") && !html.includes("No rule fits"), `${t.id} invented a reason above ${below}.`)
+      }
+    }
+    need(!partHtml(q, task, project, true).includes("teach-why"), "Guests must not see the quest rule.")
+    live.me = { ...live.me, role: "member" }
+    for (const [html, below] of views(task)) {
+      need(html.includes(explanation) && !html.includes("teach-why-change") && !html.includes(`href="${href}"`), `Members should see only the explanation above ${below}.`)
+    }
+  }
+} finally {
+  live.me = me
+  live.project = projects
+}
 
 // --- 3. Real headless Chromium verification ---
 
 if (!findChromium()) {
   console.log(`Teach places: ${passed} checks (no Chromium here, browser step skipped).`)
   process.exit(0)
+}
+
+async function followChange(page: Page, root: string, { href, path }: typeof cases[number]) {
+  const geometry = await page.eval<{
+    text: string; href: string; lines: number; gap: number; height: number; fits: boolean; before: boolean
+    center: { x: number; y: number }
+  }>(`(async () => {
+    await document.fonts.ready
+    const view = document.querySelector("${root}")
+    const text = view.querySelector(".teach-why-text")
+    const link = view.querySelector(".teach-why-change")
+    const below = view.querySelector(".gq-part-result, .task-raw-facts")
+    link.scrollIntoView({ block: "center", behavior: "instant" })
+    await new Promise(requestAnimationFrame)
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const lines = [...range.getClientRects()].filter(r => r.width > 0)
+    const rect = link.getBoundingClientRect()
+    return {
+      text: text.innerText, href: link.getAttribute("href"),
+      center: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
+      lines: new Set(lines.map(r => r.top)).size,
+      gap: rect.top - Math.max(...lines.map(r => r.bottom)), height: rect.height,
+      fits: innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth &&
+        view.scrollWidth <= view.clientWidth && [rect, ...lines].every(r => r.left >= 0 && r.right <= innerWidth),
+      before: rect.bottom <= below.getBoundingClientRect().top,
+    }
+  })()`)
+  const info = `${root} at 390px: ${JSON.stringify(geometry)}`
+  need(geometry.text === explanation && geometry.lines > 1, `Expected wrapped replacement and rule in ${info}`)
+  need(geometry.gap >= 0 && geometry.height >= 44 && geometry.before && geometry.fits, `Change must fit below the text and above the result or facts in ${info}`)
+  need(geometry.href === href, `Expected ${href} in ${info}`)
+  await page.tap(geometry.center)
+  await page.waitFor(`location.pathname === "${path}" &&
+    !!document.querySelector('.st-main[data-tab="teach"] [data-setting="cards"]') &&
+    !!document.querySelector('.st-main[data-tab="teach"] [data-setting="words"] textarea') === ${href === "#w/harbor/setup/teach"}`,
+    { label: `${root} Change opens ${path}` })
+  passed++
 }
 
 const H = 3_600_000
@@ -192,9 +284,14 @@ const users = [
 const ichor = await startIchor({
   docs: [
     ...users.map(u => ({ kind: "user", id: u.id, doc: u as unknown as Record<string, unknown> })),
-    { kind: "project", id: "harbor", doc: { ...baseProject, members: ["mem"] } as unknown as Record<string, unknown> },
-    { kind: "quest", id: sampleQuest.id, doc: sampleQuest as unknown as Record<string, unknown> },
-    { kind: "task", id: ruledTask.id, doc: ruledTask as unknown as Record<string, unknown> },
+    ...cases.flatMap(({ project, q }) => [
+      { kind: "project", id: project.id, doc: { ...project, members: ["mem"] } },
+      { kind: "quest", id: q.id, doc: { ...q } },
+      ...[replacement, modelOnly, runOnly].map(t => {
+        const id = `${project.id}-${t.id}`
+        return { kind: "task", id, doc: { ...t, id, quest: q.id } }
+      }),
+    ]),
     {
       kind: "settings",
       id: "main",
@@ -250,21 +347,36 @@ try {
     await page.waitFor(`location.pathname === "/harbor/settings/models" && !!document.querySelector(".ms-section") && !document.querySelector(".mp-sheet")`, { label: "Back from Teach returns to Models with sheet closed" })
     passed++
 
-    // Quest page at 390px: a part with a rule shows it directly above the result.
-    await page.eval(`location.hash = "w/harbor/quest/${sampleQuest.id}"`)
-    await page.waitFor(`!!document.querySelector('.gq-node[data-n="1"]')`, { label: "Part #1 on quest page" })
-    await page.eval(`document.querySelector('.gq-node[data-n="1"]').click()`)
-    await page.waitFor(`!!document.querySelector(".gq-part-detail")`, { label: "Part #1 details open" })
-    const detail = await page.eval<{ text: string; noHoriz: boolean }>(`(() => ({
-      text: document.querySelector(".gq-part-detail")?.innerText ?? "",
-      noHoriz: document.documentElement.scrollWidth <= window.innerWidth,
-    }))()`)
-    const normText = detail.text.replace(/\s+/g, " ").trim()
-    const rulePos = normText.indexOf(EXPECTED_RULE_TEXT)
-    const resultPos = normText.indexOf("Start page updated.")
-    need(rulePos >= 0, `Quest part details did not show the model rule ("${EXPECTED_RULE_TEXT}"): ${normText}`)
-    need(resultPos > rulePos, `Model rule must appear above the part result on the quest page: ${normText}`)
-    need(detail.noHoriz, "Quest page with part rule overflows sideways at 390px.")
+    for (const fixture of cases) {
+      const { q, project } = fixture
+      const openQuest = async () => {
+        await page.eval(`location.hash = "w/${project.id}/quest/${q.id}"`)
+        await page.waitFor(`!!document.querySelector('.gq-node[data-task-id="${project.id}-${replacement.id}"]')`, { label: q.id })
+      }
+      await openQuest()
+      for (const t of [modelOnly, runOnly, replacement]) {
+        const id = `${project.id}-${t.id}`
+        await page.eval(`document.querySelector('.gq-node[data-task-id="${id}"]').click()`)
+        await page.waitFor(`!!document.querySelector('[data-task-detail="${id}"] .gq-part-result')`, { label: id })
+        if (!t.stands) {
+          need(await page.eval(`!document.querySelector(".gq-part-detail .teach-why")`), `${id} has no recorded reason.`)
+        }
+      }
+      await followChange(page, ".gq-part-detail", fixture)
+
+      // TaskList has no route. Mount the open SSR row alongside the app, using its loaded styles and router.
+      await openQuest()
+      const markup = listHtml(q, { ...replacement, quest: q.id }, project)
+      await page.eval(`(() => {
+        const host = document.createElement("section")
+        host.id = "list-fixture"
+        host.style.cssText = "position:fixed;inset:0;overflow:auto;z-index:9999;background:var(--plate)"
+        host.innerHTML = ${JSON.stringify(markup)}
+        document.body.append(host)
+      })()`)
+      await followChange(page, "#list-fixture .task-details-body", fixture)
+      await page.eval(`document.getElementById("list-fixture").remove()`)
+    }
   })
 
   // Member: cannot open Teach tabs or find them via search.
