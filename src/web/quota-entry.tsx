@@ -1,6 +1,7 @@
 /** The Quota entry in the menu and its lazy modal opener. */
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { Icon } from "./icons.tsx"
 import { holds, useLive } from "./live.ts"
 
 export type QuotaDialogProps = {
@@ -14,11 +15,8 @@ const defaultLoad: QuotaLoader = () => import("./quota.tsx")
 let cachedDialog: ComponentType<QuotaDialogProps> | null = null
 let loadingPromise: Promise<ComponentType<QuotaDialogProps>> | null = null
 
-/** Sharp-line gauge icon matching the stroke style of ui.tsx Icon paths. */
 export function QuotaGaugeIcon({ size = 18 }: { size?: number }) {
-  return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M4 18V12L8 6H16L20 12V18 M12 6V9 M12 16L15.5 10.5 M9 18H15" />
-  </svg>
+  return <Icon name="gauge" size={size} />
 }
 
 function loadQuota(loader: QuotaLoader): Promise<ComponentType<QuotaDialogProps>> {

@@ -657,6 +657,7 @@ export function TodoListView({
       {done.length > 0 && (
         <details className="todo-done">
           <summary className="todo-done-sum">
+            <Icon name="down" size={16} />
             <span className="todo-done-label">Done</span>
             <span className="todo-done-count">{done.length}</span>
           </summary>

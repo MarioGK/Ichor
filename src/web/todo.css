@@ -407,15 +407,14 @@
   display: none;
 }
 
-.todo-done-sum::before {
-  content: "▸";
-  font-size: 12px;
+.todo-done-sum > .icon {
   color: var(--dim);
+  transform: rotate(-90deg);
   transition: transform 120ms ease;
 }
 
-.todo-done[open] > .todo-done-sum::before {
-  transform: rotate(90deg);
+.todo-done[open] > .todo-done-sum > .icon {
+  transform: none;
 }
 
 .todo-done-count {
@@ -550,8 +549,15 @@
 
 .gchat-todo-chev {
   flex: none;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
   color: var(--dim);
+  transform: rotate(-90deg);
+  transition: transform 120ms ease;
+}
+
+.gchat-todo-chev[data-open] {
+  transform: none;
 }
 
 .gchat-todo-details {
@@ -618,7 +624,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .todo-done-sum::before {
+  :root:not([data-motion="anyway"]) .todo-done-sum > .icon,
+  :root:not([data-motion="anyway"]) .gchat-todo-chev {
     transition: none !important;
   }
 }
