@@ -5,6 +5,8 @@ import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 
+import { news } from "../../src/about.ts"
+
 let passed = 0
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
 const docs = { ...made, message: [{ id: "m1", project: "harbor", from: "you", by: "mem", text: "The pier is wet", at: 5 }, { id: "m2", project: "harbor", from: "you", by: "owner", text: "Only the owner said this", at: 6 }, { id: "m3", project: "cinder", from: "you", by: "mem", text: "Written before they left Cinder", at: 7 }] as never }
@@ -36,6 +38,7 @@ try {
 
   const versions = stored(ichor.home, "settings", "main").versions as { version: string; at: number }[]
   need(versions[0]!.version === "f00dcafe" && versions.length === 3 && versions[0]!.at > versions[1]!.at, `The version is not remembered: ${JSON.stringify(versions)}`)
+  need(JSON.stringify(news(["Merge branch x", "Fly\n\nLong words", "wip: y", "Join main: z", "Fly", "Land"])) === '["Fly","Land"]', "Joining branches is told as news.")
   let last = 200
   for (let i = 0; i < 8 && last === 200; i++) { const r = await get("data", "owner"); last = r.status; await r.arrayBuffer() }
   need(last === 429, "The download has no brake.")
