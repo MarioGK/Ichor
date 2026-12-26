@@ -85,6 +85,8 @@ eq(settleHead(code, "", "", ""), code, "a clash in the code stays for the one wh
 
 // --- Joining an open branch ---
 
+need(!readFileSync(join(root, "deploy/moves/join.ts"), "utf8").includes("--merge-base="), "Git before 2.40, as on rented machines, does not know merge-tree --merge-base")
+
 const dir = mkdtempSync("/tmp/ichor-moves-"), home = mkdtempSync("/tmp/ichor-moves-home-")
 // Reject `git merge-tree --merge-base` even on newer Git, matching older deployed Git.
 const realGit = Bun.which("git")
