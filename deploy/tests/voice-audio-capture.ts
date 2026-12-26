@@ -99,6 +99,7 @@ exec ${quote(chrome)} --use-fake-device-for-media-stream --use-fake-ui-for-media
       await page.eval('location.hash = "w/proj-audio/chat"')
       const field = 'document.querySelector(".say textarea")'
       const record = '.say [aria-label="Record voice message"]'
+      const dictate = '.say [aria-label="Dictate"]'
       const retry = '.say .voice-status button'
       const ready = 'document.querySelectorAll(\'.say .chip-sound[data-state="ready"]\').length'
       const tap = async (selector: string) => {
@@ -113,6 +114,10 @@ exec ${quote(chrome)} --use-fake-device-for-media-stream --use-fake-ui-for-media
       await page.waitFor(`!!${field}`)
       await page.eval(field + ".focus()")
       await page.cdp("Input.insertText", { text: "Typed draft" })
+      await page.waitFor(`!!document.querySelector('${dictate}')`)
+      if (!await page.eval(`!!document.querySelector('${record}')`)) {
+        throw Error("Audio without transcription offers Dictate but no separate Record voice message control")
+      }
       await tap(record)
       await page.waitFor('document.querySelector(".say .voice-time")?.textContent === "0:01"')
       await tap(".say .voice-cancel")
@@ -148,7 +153,7 @@ exec ${quote(chrome)} --use-fake-device-for-media-stream --use-fake-ui-for-media
         throw Error("Unexpected transcription or draft change")
       }
       console.log("PASS identical playable WAV across offline stop, failure, reload and retry, resumed 26 MiB audio, typed draft intact, zero recognition calls")
-      await tap('.say [aria-label="Dictate"]')
+      await tap(dictate)
       await page.waitFor('document.querySelector(".say .voice-time")?.textContent === "0:01"')
       await tap('.say [aria-label="Stop dictation"]')
       await page.waitFor(`${field}.value.toLowerCase().includes("orange lantern")`)
