@@ -114,7 +114,9 @@ export async function land(p: Project) {
   const r = await git(p, `git merge-base --is-ancestor "\${COMMIT:?}" "origin/$MAIN" && exit 0
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
 base=$(git rev-parse "origin/$MAIN"); git push -q origin "$COMMIT:refs/heads/$MAIN" && { echo "@base $base"; exit 0; }
-git fetch -q origin; git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || { echo @moved; exit 0; }
+git fetch -q origin
+git merge-base --is-ancestor "$COMMIT" "origin/$MAIN" && { echo "@base $base"; exit 0; }
+git merge-base --is-ancestor "origin/$MAIN" "$COMMIT" || { echo @moved; exit 0; }
 exit 9`, { COMMIT: j.head })
   if (!r.ready) { for (const q of inside) if (same(q)) wait(fresh(q), gitWait(r.err)); return }
   // Somebody else was faster. Git refused, and the next look joins and tests it with what is new.
