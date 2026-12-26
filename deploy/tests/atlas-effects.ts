@@ -116,10 +116,15 @@ async function exercise(page: Page, width: number, inside: boolean) {
     if (shots) await page.shot(join(shots, `${width}-${view}-${label}.png`))
   }
   const begin = async (name: string) => {
-    await page.waitFor(`document.querySelector('#effect[data-name="${name}"] canvas')?.width`, { interval: 15, label: `${view} ${width} ${name}` })
+    const label = `${view} ${width} ${name}`
+    // Both stages record a completed lookup with no target as "away".
+    const outcome = await page.waitFor(`document.querySelector('#effect[data-name="${name}"] canvas')?.width
+      ? "canvas started" : (window.__ichorEffects.met().moments.${name}?.away ?? 0) > (window.beforeMoments.${name}?.away ?? 0)
+        ? "dropped without a target" : false`, { interval: 15, label })
+    assert.equal(outcome, "canvas started", label)
   }
   async function reset(audible = true) {
-    await page.eval("starts.length = 0; window.__ichorEffects.resetStats()")
+    await page.eval("starts.length = 0; window.__ichorEffects.resetStats(); window.beforeMoments = window.__ichorEffects.met().moments")
     // Count eligible sounds with Chromium's real context ready before the event.
     // atlas-effect-history separately exercises refused, suspended and late resumes.
     if (audible) {
