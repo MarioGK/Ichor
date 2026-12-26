@@ -78,12 +78,12 @@ const ALLOWED: readonly Allowed[] = [
     reason: "cleanup shell script matches ichor/qN-judge-N branch names",
   },
   {
-    file: "src/quests.ts",
+    file: "src/engine/judging.ts",
     match: t => t.includes('git checkout -q -B judge "origin/$B"'),
     reason: "git merge script uses local temporary branch name judge",
   },
   {
-    file: "src/quests.ts",
+    file: "src/engine/judging.ts",
     match: t => t === "-judge-",
     reason: "branch naming keeps ichor/qN-judge-N",
   },
@@ -145,6 +145,7 @@ const ALLOWED: readonly Allowed[] = [
       if (!/judg/i.test(text)) return
       // Plain lowercase code name (one lowercase word without spaces, e.g. "judge", "judging").
       if (/^[a-z]+$/.test(text)) return
+      if (ts.isImportDeclaration(node.parent) && node.parent.moduleSpecifier === node) return
       if (ALLOWED.some(a => a.file === rel && a.match(text))) return
       const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf))
       const preview = text.replace(/\s+/g, " ").trim().slice(0, 120)

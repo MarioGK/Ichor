@@ -1,12 +1,13 @@
+import { seededHome } from "../seeded-home.ts"
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
-import { gitCmd, god, sharedMod, homeMod, setHomeUrl, makeBareRepo, scenario } from "../trial-kit.ts"
+import { gitCmd, god, sharedMod, homeMod, setHomeUrl, scenario } from "../trial-kit.ts"
 import { json, byRole } from "../trial-t3.ts"
 
 await scenario("a member's words get a turn of their own: only the folder of this God to look at, nothing to read, save or remember", async c => {
   const p = c.project({ name: "GuestShield", push: "alone" })
   const ws = homeMod.workspaceFolder(p)
-  const homeBare = makeBareRepo({
+  const homeBare = seededHome({
     "god/INSTRUCTIONS.md": "TOP_SECRET_GENERAL_RULE\n",
     [`god/${ws}/INSTRUCTIONS.md`]: "TOP_SECRET_WORKSPACE_RULE\n",
     "skills/secret-skill/SKILL.md": "---\nname: secret-skill\ndescription: TOP_SECRET_SKILL_DESC\n---\nPrivate skill body.\n",

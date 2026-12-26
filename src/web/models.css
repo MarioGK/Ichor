@@ -471,6 +471,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.mp-sound-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: var(--blood-soft);
+  border: 1px solid color-mix(in srgb, var(--blood) 55%, var(--seam));
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--bright);
+  white-space: nowrap;
+}
 .mp-good {
   font-size: 12px;
   line-height: 1.35;
@@ -636,6 +648,31 @@
   line-height: 1.35;
   color: var(--dim);
   overflow-wrap: anywhere;
+}
+.mp-sound-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--seam);
+}
+.mp-sound-line {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.mp-sound-retry {
+  flex: none;
+  min-height: 32px;
+  padding: 2px 9px;
+  font-size: 12px;
 }
 
 .mp-another {
@@ -869,6 +906,7 @@ body[data-mp-open="1"] .panel {
   .mp-kbd { display: none }
   .mp-level-btn,
   .mp-use-btn,
+  .mp-sound-retry,
   .mp-levels button,
   .mp-another-toggle,
   .mp-manual button,
@@ -949,6 +987,7 @@ body[data-mp-open="1"] .panel {
     pointer-events: auto;
     position: static;
   }
+  .mp-sound-retry { min-height: 44px; padding: 4px 11px }
   .mp-star {
     width: 44px;
     height: 44px;

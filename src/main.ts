@@ -27,7 +27,8 @@ import { homeKeeper } from "./gods-home.ts"
 import * as homeFolder from "./home.ts"
 import { logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { moveRooms } from "./move.ts"
-import { MOST, read, serve, TooBig, upload } from "./media.ts"
+import { moveProofs } from "./move-proofs.ts"
+import { MOST, parseAudioQuery, read, serve, TooBig, upload } from "./media.ts"
 import { modelsFor } from "./model-view.ts"
 import { parts } from "./parts.ts"
 import { servePdfjs } from "./pdfjs.ts"
@@ -378,9 +379,14 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
     if (project !== undefined ? !access.belongs(me, project) : !me.owner) return wrong(403, access.NOT_HERE)
     // A large file over a phone connection takes a while.
     s.timeout(r, 255)
-    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project })
+    const audioMeta = parseAudioQuery(q)
+    const voiceMode = q.get("voice")
+    const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...audioMeta, voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
     if (!speech() || !file.type.startsWith("audio/")) return Response.json(file)
-    return voice.recorded(file, me, project, q.get("voice"))
+    return Response.json(await voice.recorded(file, me, project, voiceMode))
+  }
+  if (first === "media" && rest && more === "words" && extra === undefined && r.method === "POST") {
+    return voice.mediaWordsPiece(r, url, rest, ours(r), seconds => s.timeout(r, seconds))
   }
   if (first === "media" && rest === "up" && extra === undefined) {
     if (r.method !== "GET" && r.method !== "HEAD" ? !ours(r) : r.headers.has("origin") && !ours(r)) return wrong(403, "Wrong origin.")
@@ -635,6 +641,7 @@ await openStore()
 agents.onStart()
 checkOwner()
 moveRooms()
+moveProofs()
 await push.start()
 startAgents()
 const curSettings = get("settings", "main")
