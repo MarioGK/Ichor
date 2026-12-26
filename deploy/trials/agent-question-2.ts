@@ -73,6 +73,9 @@ export default async (t: Trial) => {
       const s = c.store.get("server", "alpha")!
       const run = await t3.start(s, p, { title: "[TEST] drop send", message: "start", model: defaultModels.party, base: "origin/main", branch: "ichor/drop-test" })
       const getSendCalls = () => sendCalls
+      const waiting = readFakeThread(run.thread)
+      need(waiting?.pendingRequestCount === 1 && waiting.pendingQuestionRequestIds?.[0] === "req-drop",
+        "The simulated agent must be waiting for the question before the refused send.")
       let refused = false
       try {
         await t3.send(run, "not an answer", s)
@@ -80,6 +83,11 @@ export default async (t: Trial) => {
         refused = e instanceof t3.Asking
       }
       need(refused && getSendCalls() === 0, `t3.send without answers:true must refuse with t3.Asking and send nothing: refused=${refused} sendCalls=${getSendCalls()}`)
+      const after = readFakeThread(run.thread)
+      need(after && after.status === waiting.status && after.runCount === waiting.runCount &&
+        after.pendingRequestCount === waiting.pendingRequestCount &&
+        JSON.stringify(after.pendingQuestionRequestIds) === JSON.stringify(waiting.pendingQuestionRequestIds),
+        "Refusing a non-answer must leave the waiting turn and its pending question unchanged.")
       dropAfterSend(run.thread, 1)
       await t3.send(run, "my answer", s, { answers: true })
       const ft = readFakeThread(run.thread)!
