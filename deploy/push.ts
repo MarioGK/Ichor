@@ -103,7 +103,6 @@ try {
   need(prompts.GOD.includes('"asks":false'), "GOD prompt misses asks field.")
 
   const webpush = await import("../src/webpush.ts")
-  const askMod = await import("../src/ask.ts")
   const auth = await import("../src/auth.ts")
   const store = await import("../src/store.ts")
   const god = await import("../src/god.ts")
@@ -390,6 +389,18 @@ try {
     round: 1,
     at: clock,
   })
+  // A stored question must be visible after restart, before a new agent message arrives.
+  const { openNeeds } = await import("../src/needs.ts")
+  const restored = openNeeds({
+    projects: [oldProject], messages: [], users: [],
+    quests: [{ ...qAgentWs, questions: [{
+      id: "restored", n: 1, who: "task", task: 1, server: "s1", thread: "thr-ask-ws", at: clock,
+      parts: [{ text: "Which columns should appear in the export?" }], about: "other", kind: "asked", state: "open",
+    }] }],
+  })
+  need(restored.filter(n => n.quest === qAgentWs.id && n.kind === "question").length === 1,
+    "A restored agent question needs one owner notification.")
+  const askMod = await import("../src/ask.ts")
   const recWs = askMod.recordQuestion(qAgentWs, {
     who: "task",
     task: 1,
