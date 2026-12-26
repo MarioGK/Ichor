@@ -1,8 +1,9 @@
 /** Web Push on this device: settings UI, background refresh, visibility heartbeats, badge and closing settled notifications. */
 import { isOwner } from "../rights.ts"
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
-import { openNeeds, type Need } from "../needs.ts"
+import type { Need } from "../needs.ts"
 import type { Project, Quest } from "../types.ts"
+import { counts } from "./counts.ts"
 import { order, type Answer, type State } from "./live.ts"
 import type { Route } from "./ui.tsx"
 import { worker } from "./worker.ts"
@@ -60,16 +61,19 @@ function normalizePrefs(raw: Partial<PushPrefs> | undefined, owner: boolean): Pu
 export function liveNeeds(
   live: Pick<State, "me" | "quest" | "task" | "message" | "project" | "user" | "settings">,
 ): Need[] {
-  if (live.me?.role === "guest") return []
-  return openNeeds({
+  const guest = live.me?.role === "guest"
+  const owner = isOwner(live.me)
+  return counts({
+    projects: live.project,
     quests: live.quest,
     tasks: live.task,
     messages: live.message,
-    projects: live.project,
     users: live.user,
     settings: live.settings[0],
-    ...(!isOwner(live.me) && { member: live.me?.id }),
-  })
+    guest,
+    owner,
+    ...(!guest && !owner && live.me?.id ? { member: live.me.id } : {}),
+  }).all.needs
 }
 
 /** Memoized list of open needs from live documents, computed once per document change. */

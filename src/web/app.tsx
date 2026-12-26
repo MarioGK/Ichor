@@ -162,7 +162,6 @@ function App() {
     && !live.project.some(p => p.id === route.id)
     && isWaitingProject(route.id)
   const { project } = chosen(live, route)
-  const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
   const rawHash = route.raw ?? ""
   const place = !guest ? parsePlace(rawHash) : undefined
   const asks = useOpenNeeds(live).length

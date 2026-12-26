@@ -2,8 +2,9 @@
 import { createHash } from "node:crypto"
 import { keep, read } from "./media.ts"
 import { hide } from "./secret.ts"
-import { run } from "./servers.ts"
+import { run, takes } from "./servers.ts"
 import { shopServers, shopWait, takeShop, type Shop } from "./shop.ts"
+import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
 
@@ -685,11 +686,11 @@ const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause; owner?
 }
 
 /** Waits for a free workshop. */
-async function shopFor(p: Project, what: string): Promise<Shop | { wait: string; cause?: WaitCause; owner?: boolean }> {
+async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause; owner?: boolean }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
-    const shop = takeShop(p, what)
+    const shop = takeShop(p, what, own)
     if (shop) return shop
-    const w = shopWait(p)
+    const w = own ? { wait: WAIT_SHOP, cause: "room" as const } : shopWait(p)
     if (!/turn|measured/.test(w.wait) || Date.now() > end) return w
     await Bun.sleep(timing.shopMs)
   }
@@ -891,8 +892,17 @@ export async function prove(
       .filter((r): r is RetrySpec => !!r)
 
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
+    // A rented machine is not quite like our servers (its fonts, its speed), so what fails there counts only when an own server says the same.
+    const again = retries.length && server.rented && all("server").some(s => s.on && !s.rented && takes(p, s)) ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
+    if (again && "wait" in again) return again
+    const second = again?.server ?? server
+    try {
+    if (again) {
+      const ready = await prepRepo(second, p, x.commit, [], [])
+      if ("wait" in ready) return ready
+    }
     for (const r of retries) {
-      const retryRes = await executeRun(server, p, r.spec, job, true)
+      const retryRes = await executeRun(second, p, r.spec, job, true)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -920,6 +930,7 @@ export async function prove(
       proofs[r.index] = proof
       publish(r.index, proof)
     }
+    } finally { again?.leave() }
     if (part.some(i => proofs[i]!.state === "bad")) break
     }
 
