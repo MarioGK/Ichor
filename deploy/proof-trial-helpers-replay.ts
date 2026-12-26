@@ -209,7 +209,8 @@ async function runHistoricalReplay(): Promise<void> {
 
   // Create a local bare mirror containing both named commits without touching the working repo.
   const bareMirror = `${root}/q14-mirror.git`
-  git(["init", "--bare", "-q", bareMirror])
+  const objectFormat = gitWithEnv(["rev-parse", "--show-object-format"], REPO_DIR).out || "sha256"
+  git(["init", "--bare", "-q", `--object-format=${objectFormat}`, bareMirror])
   const localRefs: string[] = []
   if (hasCommit(BASE, REPO_DIR)) localRefs.push(`${BASE}:refs/heads/q14-base`)
   if (hasCommit(CANDIDATE, REPO_DIR)) localRefs.push(`${CANDIDATE}:refs/heads/q14-candidate`)
