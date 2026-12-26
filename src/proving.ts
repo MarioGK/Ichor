@@ -11,6 +11,8 @@ import type { Project, Proof, ProofRun, Prove, Server, Task, WaitCause } from ".
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
 const perServer = (id: string) => { const s = get("server", id), cores = s?.load?.cores ?? 0; return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12)) }
 const OUT_MAX = 8_000
+/** A command that ran longer than this is tried again side by side with others. */
+const SLOW_MS = 45_000
 const SERVER_CAP = 102_400
 
 /** Timing defaults; tests may set `seconds` to shorten the command time limit. */
@@ -962,15 +964,18 @@ export async function prove(
     // A failing proof gets one more try, alone on the server and one after the other, so load never sticks a quest.
     // A rented machine is not quite like our servers (its fonts, its speed). Most of what fails there is only unsteady, so it is tried
     // again there at once. What fails twice counts only when an own server says the same.
-    if (server.rented && retries.length) {
-      const tried = await Promise.all(retries.map(async r => ({ r, x: await executeRun(server, p, r.spec, job, false, true) })))
+    // One that ran for long is not run there a second time: with four slow trials that failed, one test took half an hour (quest 14, 26 December 2026).
+    const slow = (r: RetrySpec) => (proofs[r.index]?.now?.ms ?? 0) > SLOW_MS
+    const long_ = server.rented && !x.stay ? retries.filter(slow) : []
+    if (server.rented && retries.length > long_.length) {
+      const tried = await Promise.all(retries.filter(r => !long_.includes(r)).map(async r => ({ r, x: await executeRun(server, p, r.spec, job, false, true) })))
       for (const { r, x: res } of tried) {
         if (!("run" in res) || nowFailed(r.what, res.run)) continue
         const v = verdict(r.what, res.run, r.before)
         proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
         publish(r.index, proofs[r.index]!)
       }
-      retries = tried.filter(({ r, x: res }) => !("run" in res) || nowFailed(r.what, res.run)).map(({ r }) => r)
+      retries = [...tried.filter(({ r, x: res }) => !("run" in res) || nowFailed(r.what, res.run)).map(({ r }) => r), ...long_]
     }
     const judged = retries.length > 0 && !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
     // An own server may be busy for long. Until it has an answer the place here is free for other tests.
@@ -985,8 +990,10 @@ export async function prove(
       if ("wait" in ready) return ready
       mainTree = main && ready.baseTrees.get(main)
     }
-    for (const r of retries) {
-      const retryRes = await executeRun(second, p, r.spec, job, true, true, !!again)
+    const once = async (r: RetrySpec, alone: boolean): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
+      const mainRun = () => executeRun(second, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, mainTree, r.spec.cmd, r.spec.limitSec])), checkout: main!, tree: mainTree!, newCommit: main!, files: [] }, job, alone, false, !!again)
+      const asks = !!main && !!mainTree && !r.what.before, early = asks && !alone ? mainRun() : undefined
+      const retryRes = await executeRun(second, p, r.spec, job, alone, true, !!again)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -999,16 +1006,16 @@ export async function prove(
         }
         proofs[r.index] = proof
         publish(r.index, proof)
-        continue
+        return
       }
-      if (tooLong(r.what, retryRes.run)) { proofs[r.index] = (long(r.index, r.what, retryRes.run, r.before) as { proof: Proof }).proof; continue }
+      if (tooLong(r.what, retryRes.run)) { proofs[r.index] = (long(r.index, r.what, retryRes.run, r.before) as { proof: Proof }).proof; return }
       // On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026).
-      if (main && mainTree && !r.what.before && nowFailed(r.what, retryRes.run)) {
-        const there = await executeRun(second, p, { ...r.spec, key: sha256(JSON.stringify(["now", p.id, mainTree, r.spec.cmd, r.spec.limitSec])), checkout: main, tree: mainTree, newCommit: main, files: [] }, job, true, false, !!again)
+      if (asks && nowFailed(r.what, retryRes.run)) {
+        const there = await (early ?? mainRun())
         if ("run" in there && nowFailed(r.what, there.run) && await sameFault(retryRes.run, there.run)) {
           proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: "none", now: retryRes.run, why: "Not proven: it fails in the same way on the main branch, so it is no fault of this quest." }
           publish(r.index, proofs[r.index]!)
-          continue
+          return
         }
       }
       const v = verdict(r.what, retryRes.run, r.before)
@@ -1024,6 +1031,10 @@ export async function prove(
       proofs[r.index] = proof
       publish(r.index, proof)
     }
+    // Alone and one after the other, so that load is never the reason. What takes minutes runs side by side, and at the same time on main.
+    const many = retries.filter(slow), few = retries.filter(r => !many.includes(r))
+    for (const r of few) { const w = await once(r, true); if (w) return w }
+    for (const w of await Promise.all(many.map(r => once(r, false)))) if (w) return w
     } finally { again?.leave() }
     }
     const held = judged ? await elsewhere(server.id, finish) : await finish()

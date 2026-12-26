@@ -75,7 +75,7 @@ await scenario("to-do: undated item older than three days is asked once and kept
   // At 6 days 23 hours: tOld is NOT asked again, and tEnd is STILL kept under Done!
   fakeNow = Date.UTC(2026, 8, 1, 9, 0, 0) + 7 * DAY - HOUR
   for (let i = 0; i < 4; i++) { quests.tick(); await Bun.sleep(20) }
-  need(oldWakePrompts.length === 1 && c.store.all("message").filter(m => m.todo?.id === tOld.id).length === 1,
+  need((oldWakePrompts.length as number) === 1 && c.store.all("message").filter(m => m.todo?.id === tOld.id).length === 1,
     "Kept undated to-do must never be asked again before 7 days.")
   need(!!c.store.get("todo", tEnd.id), "Ended to-do must remain under Done until a full week has passed.")
 
