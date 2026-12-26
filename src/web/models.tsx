@@ -306,11 +306,18 @@ export function limitNotice(limit: ModelLimit | undefined, now = Date.now()): st
   if (!limit) return undefined
   if (limit.until !== undefined && limit.until > now) return formatUntil(limit.until, now)
   if (limit.partial?.length) {
-    const first = limit.partial[0]!
-    if (first.until <= now) return undefined
-    const names = joinWords(limit.partial.map(s => s.id))
-    const base = formatUntil(first.until, now).replace(/^At its limit /, "")
-    return `At its limit on ${names} ${base}`
+    const resets = new Map<number, string[]>()
+    for (const { id, until } of limit.partial) {
+      if (until <= now) continue
+      const names = resets.get(until) ?? []
+      names.push(id)
+      resets.set(until, names)
+    }
+    if (!resets.size) return undefined
+    return [...resets].map(([until, names]) => {
+      const base = formatUntil(until, now).replace(/^At its limit /, "")
+      return `At its limit on ${joinWords(names)} ${base}`
+    }).join(". ")
   }
   return undefined
 }
