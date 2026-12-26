@@ -355,8 +355,19 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
   }
 
   for (const t of done) {
-    for (const what of t.prove ?? []) absorb(t, what)
-    for (const pr of t.proofs ?? []) {
+    if (!t.proofs?.length) {
+      for (const what of t.prove ?? []) absorb(t, what)
+      continue
+    }
+    // When a task already has stored `t.proofs`, keep `t.proofs` authoritative instead of
+    // resurrecting replaced non-`before` entries from `t.prove`, while still merging matching
+    // planned declarations and preserving planned `before: true` comparisons.
+    const proofKeys = new Set(t.proofs.map(pr => proveKey(normalizeProveDecl(pr.what), t.n)))
+    for (const what of t.prove ?? []) {
+      const k = proveKey(normalizeProveDecl(what), t.n)
+      if (proofKeys.has(k) || what.before) absorb(t, what)
+    }
+    for (const pr of t.proofs) {
       absorb(t, pr.what, {
         before: pr.before,
         shot: pr.shot,
