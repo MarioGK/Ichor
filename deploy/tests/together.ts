@@ -65,7 +65,14 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(takeShop(b, "Whole check", "rented"), undefined, "which is not there for another workspace")
   first.leave()
   eq(shopJobs().filter(j => j.server === "one").length, 1, "leaving twice frees nobody else's place")
-  second.leave()
+  {
+    // Both own servers are free again. The one where the commands still run is taken, though the other has more idle cores.
+    for (const j of shopJobs()) if (j.server === "one") store.show("server", store.get("server", "one")!)
+    second.leave()
+    const back = takeShop(b, "Quest 2, after a restart", "own", "two")!
+    eq(back.server.id, "two", "back to where it ran")
+    back.leave()
+  }
   put("two", { load: { ...load(), freeGb: 1 } })
   eq(takeShop(a, "Quest 5")?.server.id, "rent", "a rented machine takes one more while its cores have room")
   put("rent", { rented: { instance: "i", state: "awake", made: 1, project: "a", shop: true }, load: { ...load(), load1: 7 } })

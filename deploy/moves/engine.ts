@@ -1,0 +1,50 @@
+/** The engine of quests, one file for each step: src/quests.ts → src/engine/. Run: bun deploy/moves/run.ts engine */
+import type { Move } from "./move.ts"
+
+const at = (list: Record<string, [what: string, names: string]>): Move["to"] =>
+  Object.fromEntries(Object.entries(list).map(([file, [what, names]]) => [`src/engine/${file}.ts`, { what, names: names.trim().split(/\s+/) }]))
+
+export const move: Move = {
+  from: "src/quests.ts",
+  stay: ["TICK_MS", "step", "busy", "fails", "once", "tick", "engine"],
+  to: at({
+    kept: ["What the engine keeps with a quest, a task and an agent, and the small helpers of every step. Knows only the store.",
+      "Kept KeptRun KeptTask TRIES ROUNDS FINDING_MAX FINDINGS_MAX PLAN_TOTAL_MAX PLAN_TASKS_MAX message hash clean list texts tasksOf branchOf fresh highestTask unchanged sameNums hasBegun hasLiveAgent parseFiles"],
+    record: ["Every change of a quest is stored here, together with what happened and when.",
+      "EVENTS Event happened writeQuest move record keepWords stepEvent alreadyTaken closeWait taskOpen judgeOpen times withThread rememberThread"],
+    say: ["The sentences of the engine: to the chat, on the card, when it is live and when it is stuck.",
+      "firstSentence builtFrom LINE_MAX oneLine lookLink cutWord statusOpts short fitSentences plainLine cutText reportOf deliveryMessage tellChat about stuck mainFrom questLine questNumsText numbers"],
+    threads: ["Agents of a quest: start one, look at it, write to it, stop it.",
+      "LOOK_MS QUIET_MS LOST_MS sending looks pauseTiming Seen patient tellRun settle halt over serverOf bring pickFor bringHistory agent caught catchUp startedHere intoThread keepTask keepLeader late unusable"],
+    waits: ["What a quest waits for, and how it says so.",
+      "MEASURING taskWaits sameWants sameWait currentWait wait GIT_AUTH gitWait updateQuestWait"],
+    orders: ["What people and the God may do with a quest: post, add, go, push, stop, pause, resume, choose a model.",
+      "post claim addTask addRepairTask leftProblems archiveProject add added act setQuestModel"],
+    again: ["A quest or a task starts again and keeps what is finished.",
+      "ResetTaskOpts resetTaskForRetry ReopenOpts reopenQuest"],
+    "builds-on": ["Which earlier quests a wish names, and waiting behind them.",
+      "BUILDS_ON_SP BUILDS_ON_OPT_SP BUILDS_ON_WORD BUILDS_ON_CUE BUILDS_ON_NUM BUILDS_ON_SEP BUILDS_ON_ITEM_PREP BUILDS_ON_QUEST_ITEM BUILDS_ON_HASH_ITEM BUILDS_ON_QUEST_BRIDGE BUILDS_ON_HASH_BRIDGE BUILDS_ON_QUEST_LIST BUILDS_ON_HASH_LIST BUILDS_ON buildsOnNumbers buildOnBlockers buildsOnWhy holdBehind"],
+    line: ["The order in which quests begin.", "lineSnapshot holdRoom admitLine"],
+    plan: ["Reads what the Leader planned, and says what is wrong with it.",
+      "Plan fmtNum measuredLen planLimits readTasks readSigil suggestions describeTried"],
+    planning: ["Step 1: the Leader plans.", "planning"],
+    working: ["Step 2: the parts are written side by side.", "earlyMerge onlyTries working startTask"],
+    part: ["One part of a quest, from its first agent until it is on the branch of the quest.",
+      "TASK_TRIES REPORT_MAX REPORT_CUT BEFORE_MAX readShots takeShots sendBack failTaskProof stood tooSlow taskStep"],
+    "part-join": ["A finished part goes on the branch of its quest.",
+      "TASK_MERGES FETCH_COMMIT TASK_CONFLICT_SH taskMergeConflict mergeAndFinish joinPart"],
+    together: ["Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs.",
+      "TOGETHER_MOST changedFiles partFiles Fix shareOut testing landWaits joinAll proveAll tellParts testFailed suspectsOf sift testTick"],
+    turn: ["Who may join with main now, and who hears that main moved on.",
+      "clashWhy clashed askTurn turnTick markMainMoved noteAhead"],
+    judging: ["Step 4: the Angel tries it.", "readAsked judging"],
+    findings: ["What the Angel found: read, compared with the rounds before, counted.",
+      "normFinding checkProblems RawFinding REPEAT_STOP REPEAT_GENERIC repeatTokens stemToken covers askedRepeatsFinding readRawFindings readMissingAsked readGone askedUsable failedParts proofWas applyFindings"],
+    repair: ["Faults go back to be repaired, or it is said that it does not get on.", "ROUNDS_MOST TEST_ROUNDS repair"],
+    land: ["Step 5: onto main, and told to the chat.",
+      "deliver landed land testLanding afterTick landTick byHand finish"],
+    live: ["Step 6: is it live, does the page open, and back when it is broken.",
+      "liveTiming goingState LOOKING hostOf mates liveTries afterLive giveBack backTick baseline checkPagesAndDeliver going"],
+    hour: ["No quest takes longer than an hour: what is finished goes live, the rest becomes the next quest.", "nextQuest keepHour"],
+  }),
+}

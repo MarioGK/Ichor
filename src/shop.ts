@@ -66,9 +66,11 @@ export const shopSpare = (p: Project) => may(p).some(s => s.rented && shopOpen(s
  * Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. `where` asks for an own
  * server only, or for a rented one only: there nothing else runs, so a long check is quick and nothing fails for want of time.
  */
-export function takeShop(p: Project, what: string, where?: "own" | "rented"): Shop | undefined {
+export function takeShop(p: Project, what: string, where?: "own" | "rented", again?: string): Shop | undefined {
   const own = where === "own"
-  const server = shopServers(p).find(s => open(s) && !(own && s.rented) && !(where === "rented" && !s.rented))
+  const free = shopServers(p).filter(s => open(s) && !(own && s.rented) && !(where === "rented" && !s.rented))
+  // After a restart of Ichor its commands still run on the server where they began. There they are waited for, elsewhere they would begin again.
+  const server = free.find(s => s.id === again) ?? free[0]
   if (!server) {
     // A rented machine would not help here.
     if (own) return
