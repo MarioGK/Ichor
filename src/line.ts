@@ -2,6 +2,7 @@
  * Pure decisions about the line of quests: who waits for whom, how many may run, and in which order. No store, no git.
  */
 import { firstGroup, orderGroup } from "./first.ts"
+import { cleanPath, IGNORED_PATH, touches } from "./leaders.ts"
 import { WAIT_PLACE } from "./status.ts"
 import type { QuestState } from "./types.ts"
 
@@ -46,6 +47,7 @@ export type LineQuest = {
 export type LineDecision =
   | { id: string; action: "admit" }
   | { id: string; action: "named"; blockers: number[]; stuck: number[] }
+  | { id: string; action: "files"; blockers: number[] }
   | { id: string; action: "room" }
 
 const isEnded = (state: QuestState) => state === "delivered" || state === "stopped"
@@ -102,11 +104,47 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
     .sort((a, b) => a.n - b.n)
 }
 
-/**
- * Decides in one synchronous pass which unbegun `working` quests may begin now,
- * which are held behind a quest that they build on, and which wait because memory is short on every server.
- * Shared files are no reason to wait: that made quests stand in line for hours. Git joins most of it by itself, and a clash is solved once, before the Angel.
- */
+/** Protect the priority group without serializing unrelated plans in the ordinary line. */
+function priorityFiles(quests: readonly LineQuest[], project: string, group: ReadonlySet<string>) {
+  const plans = new Map<string, string[]>()
+  const open: LineQuest[] = [], ended: LineQuest[] = []
+  for (const q of quests) {
+    if (q.project !== project || !q.files?.length) continue
+    const paths = q.files.map(cleanPath).filter(p => p && p !== "." && !IGNORED_PATH.test(p))
+    if (!paths.length) continue
+    plans.set(q.id, paths)
+    if (isEnded(q.state)) ended.push(q)
+    else open.push(q)
+  }
+  // Count common paths across open plans, filling the sample to twelve with recent history.
+  const sample = [...open]
+  if (sample.length < 12) {
+    ended.sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
+    sample.push(...ended.slice(0, 12 - sample.length))
+  }
+  const common = new Map<string, boolean>()
+  function special(path: string) {
+    if (!common.has(path)) {
+      const count = sample.filter(q => plans.get(q.id)!.some(f => touches(f, path))).length
+      common.set(path, count >= 4 && count * 3 > sample.length)
+    }
+    return !common.get(path)
+  }
+
+  const reserved = open.filter(reallyWorking)
+  return (q: LineQuest) => {
+    const paths = plans.get(q.id)
+    if (!paths) return []
+    const priority = group.has(q.id)
+    const blockers = reserved.filter(o => (priority || group.has(o.id))
+      && paths.some(a => plans.get(o.id)!.some(b => touches(a, b) && special(a.length >= b.length ? a : b))))
+    // Keep later contenders behind the group even while it waits for a dependency or a place.
+    if (priority) reserved.push(q)
+    return blockers.map(o => o.n).sort((a, b) => a - b)
+  }
+}
+
+/** Decide admission in priority order, reserving files before considering the next candidate. */
 export function decideLine(
   allQuests: readonly LineQuest[],
   opts: { now: number; agentsFit: (project: string) => number },
@@ -136,7 +174,9 @@ export function decideLine(
     starting++
   }
 
+  const reserve = group.marked && priorityFiles(allQuests, group.marked.project, group.groupIds)
   for (const q of candidates) {
+    const conflicts = reserve?.(q)
     if (q.anyway) {
       admit(q)
       continue
@@ -149,6 +189,10 @@ export function decideLine(
         blockers: named.map(o => o.n),
         stuck: named.filter(o => o.state === "stuck").map(o => o.n),
       })
+      continue
+    }
+    if (conflicts?.length) {
+      decisions.push({ id: q.id, action: "files", blockers: conflicts })
       continue
     }
     if (!hasPlace(fitOf(q.project), starting)) {

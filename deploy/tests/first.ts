@@ -141,16 +141,17 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   console.log(`Order after  mark: ${orderAfter.join(",")}`)
 }
 
-// 2. Named dependencies inside the group never run together, free places unusable by group go to others, stuck blocker doesn't hold others forever, shared files follow line.ts (side by side).
+// 2. Named dependencies inside the group never run together, free places unusable by group go to others, stuck blocker doesn't hold others forever.
 {
-  // 5 running (1 free place): marked q10 waits on running q1 -> q10 cannot use the place, so q2 gets it!
+  // 5 running (1 free place): marked q10 waits on running q1 -> q10 cannot use the place, so q6 gets it even though four plans touch the common path.
   const q1 = mkLine(1, { begun: true, liveAgent: true, files: ["src/shared.ts"] })
   const r2to5 = [2, 3, 4, 5].map(n => mkLine(n, { begun: true, liveAgent: true }))
   const q6 = mkLine(6, { files: ["src/shared.ts"] })
+  const history = mkLine(7, { state: "delivered", files: ["src/shared.ts"] })
   const q10 = mkLine(10, { buildsOn: [1], files: ["src/shared.ts"], first: { at: NOW, with: [] } })
-  const dec1 = decideLine([q1, ...r2to5, q6, q10], { now: NOW, agentsFit: () => 1 })
+  const dec1 = decideLine([q1, ...r2to5, q6, q10, history], { now: NOW, agentsFit: () => 1 })
   eq(dec1.find(d => d.id === "q-10")?.action, "named", "marked quest 10 still waits behind running blocker 1")
-  eq(dec1.find(d => d.id === "q-6")?.action, "admit", "free place unusable by group goes to q6 even when sharing files (side-by-side rule)")
+  eq(dec1.find(d => d.id === "q-6")?.action, "admit", "free place goes to q6 when sharing only a common file")
 
   // Stuck blocker: marked q10 waits on stuck q9 -> q9 is not in movedUp, and q6 still gets the free place (nothing waits forever).
   const q9Stuck = mkLine(9, { state: "stuck", begun: true })
@@ -173,6 +174,27 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   eq(decChain.find(d => d.id === "q-10")?.action, "admit", "root blocker q10 admitted first")
   eq(decChain.find(d => d.id === "q-12")?.action, "named", "q12 waits for q10")
   eq(decChain.find(d => d.id === "q-14")?.action, "named", "q14 waits for q12")
+}
+
+// A mark reserves special files, including while waiting and within a single admission pass.
+{
+  const files = ["checkout.ts"]
+  const running = mkLine(1, { files, begun: true, liveAgent: true })
+  const older = mkLine(2, { files, tasks: 1 })
+  const first = mkLine(3, { files: ["./checkout.ts"], first: { at: NOW, with: [] } })
+  const opts = { now: NOW, agentsFit: () => 9 }
+  const held = decideLine([running, older, first, mkLine(4)], opts)
+  const wait = held.find(d => d.id === first.id)
+  need(wait?.action === "files" && wait.blockers.join() === "1", "marked checkout waits for the running writer")
+  eq(held.find(d => d.id === older.id)?.action, "files", "older checkout cannot jump ahead")
+  eq(held.find(d => d.id === "q-4")?.action, "admit", "unrelated work can start")
+  const next = decideLine([older, first], opts)
+  eq(next[0]?.id, first.id, "marked checkout comes first")
+  eq(next[0]?.action, "admit", "marked checkout starts once the writer finishes")
+  eq(next[1]?.action, "files", "same pass cannot admit two checkout writers")
+  const chain = decideLine([older, { ...first, after: [4] }, mkLine(4)], opts)
+  eq(chain.find(d => d.id === older.id)?.action, "files", "checkout stays reserved while its dependency runs")
+  eq(decideLine([{ ...first, begun: true, liveAgent: true }, older], opts)[0]?.action, "files", "running mark keeps its files")
 }
 
 // 3. Circles terminate cleanly and `anyway: true` depends on nothing.

@@ -1396,9 +1396,10 @@ function admitLine(): { orderedGroupIds: string[]; groupIds: Set<string> } {
         behindStuck: undefined,
         why: undefined,
       }, ...closeWait(q))
-    } else if (d.action === "named") {
+    } else if (d.action === "named" || d.action === "files") {
       const blockers = d.blockers.map(n => byProjectN.get(`${q.project}:${n}`)).filter((o): o is Kept => !!o)
-      if (blockers.length) holdBehind(q, blockers, { why: buildsOnWhy(blockers), recordWaited: true, ...(q.ready === undefined && { ready: now }) })
+      const why = d.action === "files" ? `Shares files with ${questNumsText(d.blockers)}.` : buildsOnWhy(blockers)
+      if (blockers.length) holdBehind(q, blockers, { why, recordWaited: true, ...(q.ready === undefined && { ready: now }) })
     } else {
       holdRoom(q, now)
     }
