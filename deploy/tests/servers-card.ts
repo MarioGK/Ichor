@@ -58,6 +58,7 @@ function makeServersFixture(servers: Server[], now = NOW): State {
     server: servers,
     routine: [],
     habit: [],
+    schedule: [],
     settings: [{ id: "main", rent: { ...rentDefaults }, home: "git@example.invalid:owner/ichor-home.git" }],
   }
 }

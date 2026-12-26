@@ -2,6 +2,7 @@
  *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
+import { formerly } from "./address.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -71,7 +72,8 @@ function projectOf(p: Project): Project {
   const { logo } = p
   return {
     ...deep(pick(p, "id", "name", "branch", "rule", "servers", "push", "live", "models", "allowed", "fallback", "archived")),
-    ...pick(p, "members", "reading", "was", "places"),
+    ...pick(p, "members", "reading", "was", "places", "named"),
+    ...(p.names && { names: formerly(p.names) }),
     ...(p.memory && { memory: p.memory.map(m => deep(pick(m, "id", "text", "from", "at"))) }),
     ...(p.god && { god: agent(p.god) }), ...(p.memberGod && { memberGod: agent(p.memberGod) }),
     ...(p.fresh && { fresh: p.fresh.map(f => pick(f, "id", "at")) }),
@@ -121,7 +123,7 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
 /** A machine rented for another God never works for theirs, so it is not there for them. */
 export const seesServer = (s: Server, gods: ReadonlySet<string>) => !s.rented?.project || gods.has(s.rented.project)
 const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
-  id: s.id, ssh: null, on: s.on, other: otherWork(s.id, gods),
+  id: s.id, ssh: null, on: s.on, ...(s.only && { only: s.only }), other: otherWork(s.id, gods),
   ...(s.load && { load: { ...pick(s.load, "at", "online", "cores", "load1", "freeGb", "totalGb", "diskGb"), ...(s.load.error && { error: OTHER_AWAY }) } }),
   ...(s.rented && { rented: { instance: "", state: s.rented.state, made: s.rented.made } }),
 })

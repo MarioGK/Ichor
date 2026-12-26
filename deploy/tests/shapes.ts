@@ -34,6 +34,7 @@ put("src/quests.ts", OLD); put("note.txt", "1\n")
 for (const f of ["move.ts", "heads.ts", "join.ts"]) cpSync(join(root, "deploy/moves", f), (mkdirSync(join(w, "deploy/moves"), { recursive: true }), join(w, "deploy/moves", f)))
 put("deploy/moves/engine.ts", `export const move = ${JSON.stringify(move)}\n`)
 commit("main", "start")
+sh("branch", "ichor-old")
 const branch = (name: string, change: () => void) => { sh("checkout", "-q", "-B", name, "main"); change(); const c = commit(`ichor/${name}`, name); sh("checkout", "-q", "main"); return c }
 const q1 = branch("q1", () => put("src/quests.ts", OLD.replace("a(1)", "a(b(1))")))
 const q2 = branch("q2", () => put("src/quests.ts", OLD.replace("b(2)", "b(20)")))
@@ -49,7 +50,7 @@ const make = (id: string) => store.save("project", { id, name: id, url, branch: 
 const STEPS: [string, string, Record<string, string>?][] = [
   ["a join", `git checkout -q -B x "origin/ichor/q1"; git merge --no-edit -m "Merge" "origin/ichor/q3" 2>&1; echo "$?"; git log -1 --format='%s %T %P' | cut -c1-80; git ls-files -s`],
   ["a clash", `git checkout -q -B x "origin/ichor/q4"; echo "@own"; git merge -q --no-edit "origin/ichor/q2" 2>&1 || echo "no $?"; git diff --name-only --diff-filter=U; git merge --abort; git status --porcelain`],
-  ["a look", `git merge-tree --write-tree "origin/ichor/q4" "origin/ichor/q2" || echo "$?"; type -t git; set +o | sort | md5sum; declare -F | wc -l`],
+  ["a look", `git merge-tree --write-tree "origin/ichor/q4" "origin/ichor/q2" || echo "$?"; set +o | sort | md5sum; echo "$-"; git status --porcelain | head -3; git log -1 --format=%s "origin/$MAIN" | cat`],
   ["a train", JOIN_ALL, { LIST: `1 ${q1}\n3 ${q3}`, LEAD: "1" }],
   ["an error", `git no-such-thing`],
 ]
@@ -61,7 +62,7 @@ process.env.ICHOR_REPO = url
 const own = make("own"); need(shapes(own).length > 100, "Ichor's own repository has it")
 const off = await steps(own)
 for (const [i, s] of without.entries()) eq(off[i], s, `Off, ${s[0]} is what it was`)
-need(String(without[2]![3]).includes("\nfile\n") && String(without[1]![3]).includes("no 1"), `the steps really did something: ${JSON.stringify(without)}`)
+need(String(without[2]![3]).includes("start") && String(without[1]![3]).includes("no 1"), `the steps really did something: ${JSON.stringify(without)}`)
 need(!existsSync(join(home, "ichor/bin/moves")), "off, nothing is written on the server")
 const asks = "First: git fetch origin && git merge origin/ichor/q1. Then go on."
 eq([tellShape(asks), tellShape(asks, own)], [asks, asks], "off, agents hear nothing new")
@@ -87,7 +88,8 @@ eq(two.out, `@ready\n@conflict 1\nsrc/engine/land.ts\n${q2}`, "a real clash is n
 const LOOKS = `for q in q1 q2 q3; do rc=0; git merge-tree --write-tree "origin/$MAIN" "origin/ichor/$q" >/dev/null || rc=$?; echo "$q $rc"; done`
 eq((await git(own, LOOKS)).out, "@ready\nq1 0\nq2 1\nq3 0", "looking says who would clash")
 const t = Bun.nanoseconds(); eq((await git(own, LOOKS)).out, "@ready\nq1 0\nq2 1\nq3 0", "and says the same again"); const again = (Bun.nanoseconds() - t) / 1e6
-const kept = join(home, "ichor/bin/moves"); need(readdirSync(join(kept, readdirSync(kept)[0]!, "seen")).length > 2, "a look is kept")
+const count = (d: string) => (readdirSync(join(home, "ichor/bin", d), { recursive: true }) as string[]).filter(f => /[0-9a-f]{40}-/.test(f.split("/").at(-1)!)).length
+need(count("moves/seen") === 3 && count("shaped") >= 4, "what was looked at and reshaped is kept")
 const train = readJoin((await git(own, JOIN_ALL, { LIST: `1 ${q1}\n2 ${q2}\n3 ${q3}`, LEAD: "1" })).out)!
 eq([train.in, train.later, [...train.clash]], [[1, 3], [], [[2, ["src/engine/land.ts"]]]], "a train takes the old quests along and leaves only the clash behind")
 for (const [b, c] of [["q1", q1], ["q2", q2], ["q3", q3]] as const) eq(sh("ls-remote", "origin", `refs/heads/ichor/${b}`).split("\t")[0], c, `the branch of ${b} is untouched`)
@@ -98,5 +100,10 @@ sh("fetch", "-q"); sh("checkout", "-q", "-B", "agent", "origin/ichor/q1")
 const told = /for origin\/main or the branch of the quest: (.+)$/m.exec(tellShape(asks, own))![1]!.replace("origin/BRANCH", "origin/main")
 const did = Bun.spawnSync(["bash", "-lc", told], { cwd: w, stdout: "pipe", stderr: "pipe" })
 need(did.exitCode === 0 && sh("log", "-1", "--format=%P") === `${q1} ${main}`, `the command for agents: ${did.stderr}`)
+// The other way round: a branch brings a split, and main is still old and went on.
+sh("fetch", "-q"); sh("checkout", "-q", "-B", "q5", "ichor-old"); for (const [p, s] of files) put(p, s); put(doneFile("engine"), ""); const q5 = commit("ichor/q5", "a quest that splits")
+sh("checkout", "-q", "-B", "old", "ichor-old"); put("src/quests.ts", OLD.replace("b(2)", "b(2, 9)")); commit("old", "main goes on, still old")
+const back = await git({ ...own, branch: "old" } as Project, `git checkout -q -B early "origin/ichor/q5"; git merge -q --no-edit "origin/$MAIN" >/dev/null 2>&1 || echo "@conflict $?"; git log -1 --format=%P; cat src/engine/land.ts; ls src; git merge-tree --write-tree "origin/$MAIN" "origin/ichor/q5" >/dev/null; echo "look $?"`)
+need(back.ok && back.out.includes(q5) && back.out.includes("b(2, 9)") && !back.out.includes("@conflict") && back.out.endsWith("look 0"), `a branch with a split joins an old main: ${JSON.stringify(back)}`)
 console.log(`Off, the hook changes nothing in ${STEPS.length} steps; on, old quests join (three looks that were done before: ${Math.round(again)} ms).`)
 process.exit(0)

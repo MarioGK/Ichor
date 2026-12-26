@@ -11,6 +11,8 @@ export type Server = {
   id: string
   ssh: string | null
   on: boolean
+  /** What alone may run there. "gods": the threads of all Gods and nothing else. Without it, all work. */
+  only?: "gods"
   load?: Load
   /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
   quiet?: string
@@ -109,6 +111,9 @@ export type Project = {
   expected?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
   was?: string[]
+  /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
+  names?: string[]
+  named?: number
 }
 
 export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "remember" | "folder" | "shared"
