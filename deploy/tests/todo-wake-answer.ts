@@ -18,7 +18,7 @@ try {
   let n = 0
 
   type Kind = NonNullable<Message["became"]>["kind"]
-  function turn(label: string, old = false) {
+  function turn(label: string, old = false, collision = false) {
     const project = save("project", {
       id: `p-${++n}`, name: `Lantern ${n}`, url: "https://example.invalid/lantern.git", branch: "main",
       rule: "any", servers: [], push: "ask", models,
@@ -35,7 +35,7 @@ try {
     equal(due?.note, wake.id, label)
     const id = wake.id.slice(-6)
     const other = god.wish(project, {
-      id: `other-${n}-${id === "abcdef" ? "123456" : "abcdef"}`,
+      id: `other-${n}-${collision ? id : id === "abcdef" ? "123456" : "abcdef"}`,
       text: "How is the garden?", by: owner.id, at: now,
     })
     const notes = [wake, other]
@@ -114,7 +114,7 @@ try {
     equal(get("message", id)?.note, "open")
   }
   {
-    const { id, other, check } = turn("combined tags identify neither note")
+    const { id, other, check } = turn("combined tags identify neither note even with a to-do action")
     check({ notes: [{ id: `${id},${other.id.slice(-6)}`, became: "answer" }], reply, todo: action })
   }
   {
@@ -124,6 +124,24 @@ try {
   {
     const { id, check } = turn("bracketed wake tag")
     check({ notes: [{ id: `[${id}]`, became: "answer" }], reply }, "answer", "done")
+  }
+  {
+    const { id, check, project } = turn("foreign full id sharing the wake tag")
+    const foreign = god.wish(project, { id: "0123456789abcdef01" + id, text: "A different note", at: now })
+    check({ notes: [{ id: foreign.id, as: "answer" }], reply, todo: action })
+    equal(get("message", foreign.id)?.note, "open")
+  }
+  {
+    const { id, other, check } = turn("combined tags identify neither note")
+    check({ notes: [{ id: id + "," + other.id.slice(-6), became: "answer" }], reply })
+  }
+  {
+    const { id, check } = turn("ambiguous short tag", false, true)
+    check({ notes: [{ id: `[${id}]`, as: "answer" }], reply })
+  }
+  {
+    const { wake, check } = turn("full id disambiguates", false, true)
+    check({ notes: [{ id: wake.id, as: "answer" }], reply }, "answer", "done")
   }
   for (const notes of [[{ as: "answer" }], [null], ["answer"], { as: "answer" }]) {
     const { check, project } = turn(`invalid notes ${JSON.stringify(notes)}`)
