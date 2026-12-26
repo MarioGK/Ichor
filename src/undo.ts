@@ -4,7 +4,9 @@ import type { Project, UndoFound } from "./types.ts"
 import { undoTouches, type UndoFile } from "./undo-data.ts"
 
 export type UndoQuest = { n: number; title: string; base?: string; tip?: string; commit?: string }
-export type UndoLater = UndoQuest & { builds?: boolean }
+export type UndoRange = { base: string; tip: string }
+/** taken: it was taken back since then; it is handed over only so that its commits are known, is never named and covers no file. */
+export type UndoLater = UndoQuest & { earlier?: UndoRange[]; builds?: boolean; taken?: boolean }
 export type UndoLook = { wait: string } | { taken: string } | { found: UndoFound; from?: string; tip?: string }
 
 const NEWER = 5
@@ -18,6 +20,13 @@ const OUTSIDE = "A change made outside of a quest"
 const rev = (x: string | undefined) => {
   const s = x?.trim() ?? ""
   return /^[0-9a-f]{7,64}$/i.test(s) ? s : ""
+}
+
+/** Keep only complete ranges. A tip alone could include unrelated work on main. */
+export function rememberRange(q: UndoLater): UndoRange[] | undefined {
+  const base = rev(q.base), tip = rev(q.tip)
+  if (!base || !tip || base === tip || q.earlier?.some(r => r.base === base && r.tip === tip)) return q.earlier
+  return [...(q.earlier ?? []), { base, tip }]
 }
 
 // Only Git's object names and numbers come in; only object names, numbers, words and base64 go out, so that
@@ -74,11 +83,16 @@ declare -A mine covered
 git diff --name-only --no-renames -z "$from_sha" "$tip_sha" > "$tmp/mine"
 while IFS= read -r -d '' f; do mine["$f"]=1; done < "$tmp/mine"
 
-while read -r i base tip; do
+: > "$tmp/known"
+: > "$tmp/covered"
+: > "$tmp/touched"
+while read -r i base tip gone; do
   [ -n "$i" ] || continue
   b=$(resolve "$base")
   t=$(resolve "$tip")
   if [ -z "$b" ] || [ -z "$t" ]; then continue; fi
+  git rev-list "$b..$t" >> "$tmp/known"
+  if [ "$gone" = 1 ]; then continue; fi
   f0=$(git merge-base "$b" "$t" 2>/dev/null || true)
   [ -n "$f0" ] || continue
   git diff --name-only --no-renames -z "$f0" "$t" > "$tmp/later"
@@ -87,12 +101,23 @@ while read -r i base tip; do
     if [ -n "\${mine["$f"]:-}" ]; then covered["$f"]=1; shared=1; fi
   done < "$tmp/later"
   if [ -n "$shared" ]; then echo "@later $i"; fi
-done <<< "$LATER"
+done <<< "$LATER
+$EARLIER"
 
+# A file of no later quest must be as it went live. In a shared one, every commit since must be a known one.
+outside=
 while IFS= read -r -d '' f; do
-  [ -z "\${covered["$f"]:-}" ] || continue
-  if ! git diff --quiet --no-ext-diff --no-textconv "$commit_sha" "$main_sha" -- "$f"; then echo "@outside"; break; fi
+  if [ -n "\${covered["$f"]:-}" ]; then
+    printf '%s\\0' "$f" >> "$tmp/covered"
+  elif ! git diff --quiet --no-ext-diff --no-textconv "$commit_sha" "$main_sha" -- "$f"; then
+    outside=1
+  fi
 done < "$tmp/mine"
+if [ -z "$outside" ] && [ -s "$tmp/covered" ]; then
+  xargs -0 -n 200 git rev-list --no-merges --full-history -E --invert-grep --grep="^Ichor-Takes-Back: " "$commit_sha..$main_sha" -- < "$tmp/covered" > "$tmp/touched"
+  if grep -qvxFf "$tmp/known" "$tmp/touched"; then outside=1; fi
+fi
+if [ -n "$outside" ]; then echo "@outside"; fi
 
 # What it changed, one file at a time: names and diff as base64, never more than the limits.
 git diff --name-status -M -z "$from_sha" "$tip_sha" > "$tmp/status"
@@ -144,7 +169,13 @@ const unknown = (main: string): UndoLook => ({ found: { main, can: "unknown", ne
 export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLater[]): Promise<UndoLook> {
   const base = rev(q.base), tip = rev(q.tip), commit = rev(q.commit)
   const compared = later
-    .map((x, i) => ({ i, base: rev(x.base), tip: rev(x.tip) }))
+    .map((x, i) => ({ i, base: rev(x.base), tip: rev(x.tip), taken: x.taken ? 1 : 0 }))
+    .filter(x => x.base && x.tip)
+    .slice(-COMPARED)
+
+  // Keep a separate bounded value so repairs never displace a current file comparison.
+  const earlier = later.flatMap(x => x.earlier ?? [])
+    .map(x => ({ base: rev(x.base), tip: rev(x.tip) }))
     .filter(x => x.base && x.tip)
     .slice(-COMPARED)
 
@@ -152,7 +183,8 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     BASE: base,
     TIP: tip,
     COMMIT: commit,
-    LATER: compared.map(x => `${x.i} ${x.base} ${x.tip}`).join("\n"),
+    LATER: compared.map(x => `${x.i} ${x.base} ${x.tip} ${x.taken}`).join("\n"),
+    EARLIER: earlier.map(x => `0 ${x.base} ${x.tip} 1`).join("\n"),
     MAX_FILES: `${FILES}`,
     MAX_FILE: `${FILE_BYTES}`,
     MAX_ALL: `${ALL_BYTES}`,
@@ -170,7 +202,7 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
 
   const shares = new Set([...g.out.matchAll(/^@later (\d+)$/gm)].map(m => Number(m[1])))
   const newer: UndoFound["newer"] = later
-    .filter((x, i) => x.builds || shares.has(i))
+    .filter((x, i) => !x.taken && (x.builds || shares.has(i)))
     .sort((a, b) => a.n - b.n)
     .map(x => ({ n: x.n, title: x.title }))
   if (/^@outside$/m.test(g.out)) newer.push({ title: OUTSIDE })

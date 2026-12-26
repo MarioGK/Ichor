@@ -3,6 +3,7 @@
  * same wish once, and how a quest gets better by new words instead of getting a twin.
  */
 import { nextCampaign } from "./additions.ts"
+import { overAt } from "./clock.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
@@ -35,7 +36,7 @@ const SAYS: Record<Stage, string> = { open: "open, still takes more", late: "nea
 
 /** The quests of this God that a message may be about: number, title, what it wants, and how far it is. */
 export function nearLines(p: Project, notes: readonly { text: string; by?: string; re?: { quest?: string }; about?: string }[], now = Date.now()): string[] {
-  const there = inPlace(p).filter(q => q.state !== "delivered" && q.state !== "stopped" || now - (q.ended ?? q.at) < WEEK)
+  const there = inPlace(p).filter(q => q.state !== "delivered" && q.state !== "stopped" || now - (overAt(q) ?? q.at) < WEEK)
   if (!there.length) return []
   const found = new Map<string, Quest>()
   const take = (q?: Quest) => { if (q && found.size < NEAR + 4) found.set(q.id, q) }
@@ -153,5 +154,5 @@ export const postNear = (p: Project, h: Held, why = "") => {
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
   const chain = h.chain ? get("quest", h.chain) : undefined
   const campaign = chain && chain.project === p.id ? joinCampaign(p, chain) : undefined
-  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(campaign && { campaign }) })
+  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
 }

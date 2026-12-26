@@ -825,20 +825,21 @@ function ForgeCard({
   const memRatio = up && l ? 1 - l.freeGb / Math.max(1, l.totalGb) : 0
   const diskLow = up && l?.diskGb !== undefined && l.diskGb < 10
   const cleanSsh = visibleSsh(s.ssh)
+  const hasAgentKey = Boolean(s.agent && (s.agent.joined > 0 || s.agent.connected))
+  const agentOnlyAway = Boolean(owner && s.agent?.only && !s.agent.connected)
   const rentedFor = r && live.project.find(p => p.id === r.project)?.name
   const sshLabel = !owner
     ? (r ? "Rented" : undefined)
     : r
       ? `Agent 37${rentedFor ? ` · for ${rentedFor}` : ""}`
       : s.agent?.only
-        ? "Ichor agent"
+        ? (hasAgentKey ? "Ichor agent" : undefined)
         : cleanSsh
           ? `ssh ${cleanSsh}`
           : s.ssh === null
             ? "This machine"
             : undefined
   const agentLine = owner ? agentStatusText(s, now) : undefined
-  const hasAgentKey = Boolean(s.agent && (s.agent.joined > 0 || s.agent.connected))
   const showInstall = owner && !r && !hasAgentKey
   const showRevoke = owner && !r && hasAgentKey
 
@@ -874,8 +875,12 @@ function ForgeCard({
         </p>
       )}
       {owner && s.agent?.why && <p className="sv-agent-why">{s.agent.why}</p>}
-      {owner && s.agent?.only && !s.agent.connected && (
-        <p className="sv-m-error">Ichor cannot reach this server while the agent is away.</p>
+      {agentOnlyAway && (
+        <p className="sv-m-error">
+          {hasAgentKey
+            ? "Ichor cannot reach this server while the agent is away."
+            : "Ichor cannot reach this server until the agent is installed again."}
+        </p>
       )}
 
       {/* Two meters (CPU + Memory) + quiet disk readout */}
@@ -907,7 +912,7 @@ function ForgeCard({
       )}
 
       {/* Fault shown ONCE right here on the broken machine */}
-      {l?.error && !r && <p className="sv-m-error">{l.error}</p>}
+      {l?.error && !r && !agentOnlyAway && <p className="sv-m-error">{l.error}</p>}
       {r?.why && <p className="sv-m-error">{r.why}</p>}
       {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
       {r?.used && <p className="sv-m-meta"><Usage r={r} /></p>}

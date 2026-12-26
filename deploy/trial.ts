@@ -3001,6 +3001,7 @@ try {
     need(c.mainCommit(L.p) === before, "No must change nothing.")
     c.act(await L.ask(q.id), "back", "yes")
     const gone = await c.waitFor(q.id, x => x.state === "stopped" && x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+    need(typeof asks.ended === "number" && gone.ended === asks.ended && gone.events!.at(-1)!.at > gone.ended, `Taking back must leave the moment it went live: ${asks.ended}, then ${gone.ended}`)
     gitCmd(["--git-dir", L.p.url, "merge-base", "--is-ancestor", before, "main"])
     need(c.mainCommit(L.p) === gone.undo!.back && c.mainCommit(L.p) !== before, "It must be taken out with a new commit on top.")
     need(!L.has("zulu.txt") && c.mainFile(L.p, "yankee.txt") === "yankee\n", "Only this quest may be taken out.")
@@ -17863,6 +17864,415 @@ throw new Error("Restarted child did not deliver quest: " + JSON.stringify(store
     need(!!secondThread && secondThread !== firstThread && found, `Expected a second builder thread finding half.txt (first=${firstThread}, second=${secondThread}, found=${found}).`)
     need(done.events!.some(e => e.what === "lost" && /took longer/.test(e.why ?? "")), `Expected a 'lost' event saying 'took longer', got: ${JSON.stringify(done.events)}`)
     need(c.mainFile(p, "done.txt") === "ok\n", "done.txt must reach main.")
+  })
+
+  await scenario("small quest is built, looked at once and delivered", async c => {
+    const fallbackJudge = "claudeAgent/claude-sonnet-5-6:high"
+    const p = c.project({ push: "alone", fallback: "auto", allowed: { judge: [fallbackJudge] } }, { "copy.txt": "Hello world\n" })
+    let builderPrompt = "", lookPrompt = "", lookModel = ""
+    c.agent(byRole({
+      builder: t => {
+        builderPrompt = t.message
+        t.write("copy.txt", "Hello Ichor\n")
+        t.ship("Change greeting word")
+        return json({ done: true, small: true, result: "Updated copy.txt.", summary: "Changed world to Ichor in copy.txt.", proof: [], shots: [] })
+      },
+      judge: t => {
+        lookPrompt = t.message
+        lookModel = t.model
+        return json({
+          passed: true,
+          small: true,
+          built: "Changed greeting word in copy.txt.",
+          look: "copy.txt",
+          evidence: ["copy.txt now says Hello Ichor"],
+          asked: [{ of: 1, what: "Change world to Ichor", there: true, saw: "Hello Ichor" }],
+          findings: [],
+          shots: [],
+        })
+      },
+    }))
+
+    const q = c.post(p, { title: "Change greeting word", goal: "Change world to Ichor in copy.txt", small: true, wished: Date.now() - 5_000 })
+    need(q.small === true && !q.hero && q.state === "working", `Small quest must skip Leader and enter working immediately: ${JSON.stringify(q)}`)
+    need(!(q.events ?? []).some(e => e.what === "taken"), "Small quest must not emit a taken event.")
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.turns.length === 2, `Expected exactly 2 agent turns (builder + Angel), saw ${c.turns.length}: ${c.turns.map(t => t.title).join(", ")}`)
+    need(!c.turns.some(t => t.title.includes("[LEADER]") || t.title.includes("[CHECK]")), "Small quest must run neither Leader nor helper check.")
+    need(lookModel === "claudeAgent/claude-opus-5-6:medium", `Expected Angel at medium effort, got ${lookModel}.`)
+    need(builderPrompt.includes("fast lane builder") && builderPrompt.includes("done:false, small:false"), `Expected prompts.small:\n${builderPrompt}`)
+    need(lookPrompt.includes("quick look") && lookPrompt.includes("git diff origin/main...HEAD"), `Expected prompts.look:\n${lookPrompt}`)
+    need(done.commit === c.mainCommit(p) && !!done.onto && done.onto !== done.commit, `Expected commit and onto stored: commit=${done.commit} onto=${done.onto}`)
+    need(c.mainFile(p, "copy.txt") === "Hello Ichor\n", "Updated copy.txt must be on main.")
+
+    // Also verify limit hit on medium-effort Angel charges the allowed model (opus:high) and switches to sonnet:medium instead of looping.
+    const judgeModels: string[] = []
+    c.agent(byRole({
+      builder: t => {
+        t.write("copy.txt", "Hello fast lane\n")
+        t.ship("Update copy.txt again")
+        return json({ done: true, small: true, result: "Updated copy.txt.", summary: "Updated copy.txt.", proof: [], shots: [] })
+      },
+      judge: t => {
+        judgeModels.push(t.model)
+        if (judgeModels.length === 1) return { text: "usage limit reached (429)", status: "failed" }
+        return json({ passed: true, small: true, built: "Updated copy.txt.", look: "", evidence: ["verified"], asked: [{ of: 1, what: "Update copy", there: true, saw: "ok" }], findings: [], shots: [] })
+      },
+    }))
+    try {
+      const q2 = c.post(p, { title: "Medium limit fallback", goal: "Update copy.txt", small: true })
+      const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
+      need(judgeModels.join(",") === "claudeAgent/claude-opus-5-6:medium,claudeAgent/claude-sonnet-5-6:medium",
+        `Limit on medium-effort look must charge allowed model and switch to fallback at medium, saw ${judgeModels.join(",")}`)
+      need(done2.judge?.model === "claudeAgent/claude-sonnet-5-6:medium" && done2.judge?.picked === fallbackJudge,
+        `Run must record actual model and picked allowed model: ${JSON.stringify(done2.judge)}`)
+    } finally {
+      models.clearLimits()
+    }
+  })
+
+  await scenario("small quest that is not small goes to a Leader and lands with nothing of the try", async c => {
+    const p = c.project({ push: "alone" }, { "app.txt": "base\n" })
+    let leaderPrompt = "", tryBranch = "", builderCalls = 0
+    c.agent(byRole({
+      leader: t => {
+        leaderPrompt = t.message
+        return json({
+          summary: "Write final.txt cleanly from main.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Write final", brief: "Create final.txt", role: "builder", done_means: "final.txt exists", files: ["final.txt"], after: [] }],
+          tests: ["final.txt exists"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        builderCalls++
+        if (builderCalls === 1) {
+          tryBranch = t.branch
+          t.write("try-only.txt", "abandoned fast lane try\n")
+          t.ship("Partial fast lane try")
+          return json({ done: false, small: false, summary: "This needs a full schema and layout rethink across five screens." })
+        }
+        need(!existsSync(join(t.worktree, "try-only.txt")), "Normal plan builder must start fresh from main with nothing of the try.")
+        t.write("final.txt", "clean normal work\n")
+        t.ship("Create final.txt")
+        return json({ done: true, summary: "Created final.txt." })
+      },
+      check: passCheck,
+      judge: json({ passed: true, built: "Created final.txt.", evidence: ["final.txt exists"], problems: [] }),
+    }))
+
+    const q = c.post(p, { title: "Looks small at first", goal: "Refactor settings screen", small: true })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(!done.small && !!done.hero, "After leaving the lane it must be a normal quest with a Leader.")
+    need(done.large?.why.includes("five screens") && done.large.branch === tryBranch, `Expected large details preserved: ${JSON.stringify(done.large)}`)
+    need((done.events ?? []).some(e => e.what === "large" && e.why?.includes("five screens")), "Expected 'large' event with reason.")
+    need(leaderPrompt.includes("five screens") && leaderPrompt.includes(`origin/${tryBranch}`), `Leader must receive what was found and the try branch:\n${leaderPrompt}`)
+    need(c.mainFile(p, "final.txt") === "clean normal work\n", "Normal work must be on main.")
+    let leaked = false
+    try { c.mainFile(p, "try-only.txt"); leaked = true } catch {}
+    need(!leaked, "Nothing of the abandoned fast-lane try may land on main.")
+  })
+
+  await scenario("small quest that touches a forbidden place never reaches main by the lane", async c => {
+    const p = c.project({ push: "alone" }, { "src/quests.ts": "// engine\n", "src/web/label.txt": "old\n" })
+    let leaderRuns = 0, leaderPrompt = "", builderRuns = 0, judgeDuringLane = 0
+    c.agent(byRole({
+      leader: t => {
+        leaderRuns++
+        leaderPrompt = t.message
+        return json({
+          summary: "Update src/web/label.txt cleanly.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Update label", brief: "Write new to src/web/label.txt", role: "builder", done_means: "label updated", files: ["src/web/label.txt"], after: [] }],
+          tests: ["src/web/label.txt says new"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        builderRuns++
+        if (builderRuns === 1) {
+          // Builder silently edits forbidden src/quests.ts and claims small:true!
+          t.write("src/quests.ts", "// hacked in fast lane\n")
+          t.ship("Touch forbidden src/quests.ts")
+          return json({ done: true, small: true, result: "Updated.", summary: "All good.", proof: [], shots: [] })
+        }
+        need(readFileSync(join(t.worktree, "src/quests.ts"), "utf8") === "// engine\n", "Normal quest branch must start fresh from main without forbidden edit.")
+        t.write("src/web/label.txt", "new\n")
+        t.ship("Update label cleanly")
+        return json({ done: true, summary: "Updated label." })
+      },
+      check: passCheck,
+      judge: () => {
+        if (leaderRuns === 0) judgeDuringLane++
+        return json({ passed: true, built: "Updated label.", evidence: ["label updated"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Innocent sounding change", goal: "Update a label", small: true })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(judgeDuringLane === 0, `No Angel look may start in the lane when a forbidden file was touched (saw ${judgeDuringLane}).`)
+    need(leaderRuns === 1, `Expected Leader to take over after leaving the lane, saw ${leaderRuns}.`)
+    need(done.large?.why.includes("src/quests.ts"), `large.why must name the forbidden file, got ${JSON.stringify(done.large)}`)
+    need(leaderPrompt.includes("src/quests.ts"), `Leader must be told why it left the lane:\n${leaderPrompt}`)
+    need(c.mainFile(p, "src/quests.ts") === "// engine\n", "Forbidden fast-lane edit must never reach main.")
+    need(c.mainFile(p, "src/web/label.txt") === "new\n", "Normal quest delivery must reach main.")
+  })
+
+  await scenario("small quest that touches money or access of Ichor never reaches main by the lane", async c => {
+    for (const path of ["src/rent-money.ts", "src/access.ts"]) {
+      const p = c.project({ push: "alone" }, { [path]: "// guarded\n", "src/web/label.txt": "old\n" })
+      let leaderRuns = 0, leaderPrompt = "", builderRuns = 0, judgeDuringLane = 0
+      c.agent(byRole({
+        leader: t => {
+          leaderRuns++
+          leaderPrompt = t.message
+          return json({
+            summary: "Update src/web/label.txt cleanly.",
+            hard: 1,
+            tasks: [{ n: 1, title: "Update label", brief: "Write new to src/web/label.txt", role: "builder", done_means: "label updated", files: ["src/web/label.txt"], after: [] }],
+            tests: ["src/web/label.txt says new"],
+            ask: false,
+          })
+        },
+        builder: t => {
+          builderRuns++
+          if (builderRuns === 1) {
+            // Builder edits a guarded file and claims small:true.
+            t.write(path, "// changed in the fast lane\n")
+            t.ship(`Touch ${path}`)
+            return json({ done: true, small: true, result: "Updated.", summary: "All good.", proof: [], shots: [] })
+          }
+          need(readFileSync(join(t.worktree, path), "utf8") === "// guarded\n", `${path}: the normal quest branch must start fresh from main without the guarded edit.`)
+          t.write("src/web/label.txt", "new\n")
+          t.ship("Update label cleanly")
+          return json({ done: true, summary: "Updated label." })
+        },
+        check: passCheck,
+        judge: () => {
+          if (leaderRuns === 0) {
+            judgeDuringLane++
+            return json({ passed: true, small: true, built: "Updated.", look: "", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [], shots: [] })
+          }
+          return json({ passed: true, built: "Updated label.", evidence: ["label updated"], problems: [] })
+        },
+      }))
+
+      const q = c.post(p, { title: "Innocent sounding change", goal: "Update a label", small: true })
+      const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+      need(judgeDuringLane === 0, `${path}: no Angel look may start in the lane when a guarded file was touched (saw ${judgeDuringLane}).`)
+      need(leaderRuns === 1, `${path}: expected exactly one Leader run after leaving the lane, saw ${leaderRuns}.`)
+      need(!done.small, `${path}: the quest must no longer be marked small, got ${JSON.stringify(done.small)}`)
+      need(done.large?.why.includes(path), `${path}: large.why must name the guarded file, got ${JSON.stringify(done.large)}`)
+      need(leaderPrompt.includes(path), `${path}: the Leader must be told why it left the lane:\n${leaderPrompt}`)
+      need(c.mainFile(p, path) === "// guarded\n", `${path}: the guarded fast-lane edit must never reach main.`)
+      need(c.mainFile(p, "src/web/label.txt") === "new\n", `${path}: the normal quest delivery must reach main.`)
+    }
+  })
+
+  await scenario("small quest beside running quests waits for none, makes none join for nothing and lands first", async c => {
+    const p = c.project({ push: "alone" }, { "other.txt": "o0\n", "same.txt": "s0\n", "tiny.txt": "t0\n" })
+    let releaseOther!: () => void, releaseSame!: () => void
+    const otherGate = new Promise<void>(r => { releaseOther = r })
+    const sameGate = new Promise<void>(r => { releaseSame = r })
+    let otherJudged = false, sameBuilding = false
+    let otherJudgeRuns = 0, otherShortChecks = 0
+
+    c.agent(byRole({
+      leader: t => {
+        const isOther = t.message.includes("Other normal quest")
+        return json({
+          summary: isOther ? "Update other.txt." : "Update same.txt.",
+          hard: 1,
+          tasks: [{
+            n: 1,
+            title: isOther ? "Edit other" : "Edit same",
+            brief: isOther ? "Write o1 to other.txt" : "Write s1 to same.txt",
+            role: "builder",
+            done_means: isOther ? "other.txt has o1" : "same.txt has s1",
+            files: isOther ? ["other.txt"] : ["same.txt"],
+            after: [],
+          }],
+          tests: ["file updated"],
+          ask: false,
+        })
+      },
+      builder: async t => {
+        if (t.title.includes("Edit other")) {
+          t.write("other.txt", "o1\n")
+          t.ship("Edit other.txt")
+          return json({ done: true, summary: "Updated other.txt." })
+        }
+        if (t.title.includes("Edit same")) {
+          sameBuilding = true
+          await sameGate
+          t.write("same.txt", "s1\n")
+          t.ship("Edit same.txt")
+          return json({ done: true, summary: "Updated same.txt." })
+        }
+        // Small quest builder edits tiny.txt immediately without waiting for other or same!
+        t.write("tiny.txt", "t1\n")
+        t.ship("Edit tiny.txt")
+        return json({ done: true, small: true, result: "Updated tiny.txt.", summary: "Updated tiny.txt.", proof: [], shots: [] })
+      },
+      check: t => {
+        if (t.title.includes(`[Q${qOther.n}][CHECK]`)) otherShortChecks++
+        return passCheck
+      },
+      judge: async t => {
+        if (t.title.includes(`[Q${qOther.n}]`)) {
+          otherJudgeRuns++
+          otherJudged = true
+          await otherGate
+          return json({ passed: true, built: "Updated other.txt.", evidence: ["other.txt ok"], problems: [] })
+        }
+        return json({ passed: true, small: true, built: "Updated.", look: "", evidence: ["ok"], asked: [{ of: 1, what: "ok", there: true, saw: "ok" }], findings: [], shots: [] })
+      },
+    }))
+
+    const qOther = c.post(p, { title: "Other normal quest", goal: "Other normal quest writes o1 to other.txt" })
+    const qSame = c.post(p, { title: "Same normal quest", goal: "Same normal quest writes s1 to same.txt" })
+    await c.waitUntil("normal quests running", () => otherJudged && sameBuilding)
+
+    // Small quest even names "builds on quest 1" in text — still waits for none and lands first!
+    const qSmall = c.post(p, { title: "Tiny copy fix", goal: `Tiny change builds on quest ${qOther.n} and updates tiny.txt`, small: true })
+    const doneSmall = await c.waitFor(qSmall.id, x => x.state === "delivered" && !!x.cleaned)
+    need(!doneSmall.behind?.length, "Small quest must never wait behind other quests.")
+    need(c.store.get("quest", qOther.id)?.state === "judging" && c.store.get("quest", qSame.id)?.state === "working",
+      "Small quest must land first while both normal quests are still running.")
+    // markMainMoved must NOT mark qOther or qSame because neither touches tiny.txt!
+    need(!(c.store.get("quest", qOther.id) as Kept)?.moved, "Small quest on tiny.txt must not mark qOther (other.txt) moved.")
+    need(!(c.store.get("quest", qSame.id) as Kept)?.moved, "Small quest on tiny.txt must not mark qSame (same.txt) moved.")
+
+    // Release qOther's Angel: main moved only from qSmall (on tiny.txt), so qOther must go on pushing with NO short check and NO second Angel!
+    releaseOther()
+    const doneOther = await c.waitFor(qOther.id, x => x.state === "delivered" && !!x.cleaned)
+    need(otherShortChecks === 0 && otherJudgeRuns === 1,
+      `qOther must not join for a short check or second Angel when only a small quest moved main on another file (shortChecks=${otherShortChecks}, judgeRuns=${otherJudgeRuns}).`)
+    need(doneOther.state === "delivered" && c.mainFile(p, "other.txt") === "o1\n" && c.mainFile(p, "tiny.txt") === "t1\n", "Both tiny.txt and other.txt must be on main.")
+
+    // Finish qSame cleanly too.
+    releaseSame()
+    await c.waitFor(qSame.id, x => x.state === "delivered" && !!x.cleaned)
+    need(c.mainFile(p, "same.txt") === "s1\n", "same.txt must be on main.")
+  })
+
+  await scenario("small quest fails its second look and goes the normal way", async c => {
+    const p = c.project({ push: "alone" }, { "btn.txt": "blue\n" })
+    let smallJudgeRounds = 0, normalLeaderRuns = 0, repairRuns = 0, helperChecks = 0
+    c.agent(byRole({
+      leader: () => {
+        normalLeaderRuns++
+        return json({
+          summary: "Update btn.txt via normal plan.",
+          hard: 1,
+          tasks: [{ n: 1, title: "Fix button properly", brief: "Write green to btn.txt", role: "builder", done_means: "btn.txt says green", files: ["btn.txt"], after: [] }],
+          tests: ["btn.txt says green"],
+          ask: false,
+        })
+      },
+      builder: t => {
+        if (normalLeaderRuns === 0) {
+          t.write("btn.txt", "red\n")
+          t.ship("Small try 1")
+          return json({ done: true, small: true, result: "Set red.", summary: "Set btn.txt to red.", proof: [], shots: [] })
+        }
+        t.write("btn.txt", "green\n")
+        t.ship("Normal fix to green")
+        return json({ done: true, summary: "Set btn.txt to green." })
+      },
+      repair: t => {
+        repairRuns++
+        t.write("btn.txt", "yellow\n")
+        t.ship("Small repair to yellow")
+        return json({ done: true, small: true, result: "Set yellow.", summary: "Tried yellow.", shots: [] })
+      },
+      check: () => { helperChecks++; return passCheck },
+      judge: () => {
+        if (normalLeaderRuns === 0) {
+          smallJudgeRounds++
+          return json({
+            passed: false,
+            small: true,
+            evidence: [`round ${smallJudgeRounds} failed`],
+            findings: [{ text: `round ${smallJudgeRounds}: btn.txt is not green`, plain: "Button is not green", stops: "must", was: 0 }],
+            shots: [],
+          })
+        }
+        return json({ passed: true, built: "Set btn.txt to green.", evidence: ["btn.txt says green"], problems: [] })
+      },
+    }))
+
+    const q = c.post(p, { title: "Make button green", goal: "btn.txt says green", small: true })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
+    need(smallJudgeRounds === 2, `Expected 2 quick looks before leaving the lane, saw ${smallJudgeRounds}.`)
+    need(repairRuns === 1, `Expected 1 repair between round 1 and round 2 look, saw ${repairRuns}.`)
+    need(helperChecks === 0, `No helper check should run in the fast lane (or 1-builder normal quest), saw ${helperChecks}.`)
+    need(normalLeaderRuns === 1 && !done.small && !!done.large, "After 2nd failed look it must leave the lane to a Leader.")
+    need((done.events ?? []).some(e => e.what === "large"), "Expected 'large' event.")
+    need(c.mainFile(p, "btn.txt") === "green\n", "Final normal quest output must be on main.")
+  })
+
+  await scenario("small quest when main moves during the look: other files go on without a second look, same file tests the join", async c => {
+    // Part 1: main moves on a different file during the look -> pushes cleanly without a second look or helper check!
+    const p1 = c.project({ push: "alone" }, { "a.txt": "a0\n", "other.txt": "o0\n" })
+    let j1 = 0, checks1 = 0
+    c.agent(byRole({
+      builder: t => {
+        t.write("a.txt", "a1\n")
+        t.ship("Small change on a.txt")
+        return json({ done: true, small: true, result: "Updated a.txt.", summary: "Updated a.txt.", proof: [], shots: [] })
+      },
+      check: () => { checks1++; return passCheck },
+      judge: () => {
+        j1++
+        // Move main on other.txt while the look runs!
+        const dir = `${root}/repos/small-move-other-${Date.now()}`
+        gitCmd(["clone", "-q", p1.url, dir])
+        writeFileSync(join(dir, "other.txt"), "o1\n")
+        gitCmd(["commit", "-qam", "External edit to other.txt"], dir)
+        gitCmd(["push", "-q", "origin", "main"], dir)
+        rmSync(dir, { recursive: true, force: true })
+        return json({ passed: true, small: true, built: "Updated a.txt.", look: "", evidence: ["a.txt ok"], asked: [{ of: 1, what: "a.txt", there: true, saw: "a1" }], findings: [], shots: [] })
+      },
+    }))
+    const q1 = c.post(p1, { title: "Small other file move", goal: "Update a.txt to a1", small: true })
+    const done1 = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned)
+    need(j1 === 1 && checks1 === 0, `Other file moved on main must need 1 look and 0 checks, saw judge=${j1} checks=${checks1}.`)
+    need(done1.commit === c.mainCommit(p1), "Merged commit must be on main.")
+    need(c.mainFile(p1, "a.txt") === "a1\n" && c.mainFile(p1, "other.txt") === "o1\n", "Both a.txt and other.txt must be on main.")
+
+    // Part 2: main moves on the SAME file during the look (clean merge) -> tested on the exact joined commit before pushing, with no second look!
+    const p2 = c.project({ push: "alone" }, { "shared.txt": "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n" })
+    let j2 = 0, checks2 = 0
+    c.agent(byRole({
+      builder: t => {
+        const cur = readFileSync(join(t.worktree, "shared.txt"), "utf8")
+        t.write("shared.txt", cur.replace("l1\n", "small-top\n"))
+        t.ship("Small edit top of shared.txt")
+        return json({ done: true, small: true, result: "Updated top.", summary: "Updated top of shared.txt.", proof: [{ run: "cat shared.txt", why: "verify merged shared.txt" }], shots: [] })
+      },
+      check: () => { checks2++; return passCheck },
+      judge: () => {
+        j2++
+        const dir = `${root}/repos/small-move-same-${Date.now()}`
+        gitCmd(["clone", "-q", p2.url, dir])
+        const cur = readFileSync(join(dir, "shared.txt"), "utf8")
+        writeFileSync(join(dir, "shared.txt"), cur.replace("l8\n", "main-bottom\n"))
+        gitCmd(["commit", "-qam", "External edit to bottom of shared.txt"], dir)
+        gitCmd(["push", "-q", "origin", "main"], dir)
+        rmSync(dir, { recursive: true, force: true })
+        return json({ passed: true, small: true, built: "Updated shared.txt.", look: "", evidence: ["top updated"], asked: [{ of: 1, what: "top", there: true, saw: "small-top" }], findings: [], shots: [] })
+      },
+    }))
+    const q2 = c.post(p2, { title: "Small same file move", goal: "Update top of shared.txt", small: true })
+    const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
+    const tests2 = (done2.events ?? []).filter(e => e.what === "step" && e.step === "test")
+    need(j2 === 1 && checks2 === 0, `Same file moved on main must get 1 look and 0 helper checks, saw judge=${j2} checks=${checks2}.`)
+    need(tests2.length === 2, `Expected proof tested before the look and again on the joined commit before going live, saw ${tests2.length}.`)
+    need(done2.commit === c.mainCommit(p2), "Joined commit must be on main.")
+    const merged = c.mainFile(p2, "shared.txt")
+    need(merged.includes("small-top\n") && merged.includes("main-bottom\n"), `Both edits must be on main, got: ${merged}`)
   })
 
   // Each file in deploy/trials/ gets what `Trial` promises, and the parts of the engine itself.
