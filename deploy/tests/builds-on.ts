@@ -145,9 +145,17 @@ for (const goal of [
   "Depende do banco da quest 3",
   "Build on the database migration from quest 3",
   "Depende do banco de dados da quest 3",
+  "Depends on phase 2 of quest 3",
+  "Depende da fase 2 da quest 3",
+  "Depends on API and UI from quest 3",
+  "Depende da API e UI da quest 3",
 ]) checkPriority(goal, [3])
 checkPriority("Depends on phase 2, then mention quest 3", [])
 checkPriority("Não depende da fase 2 da quest 3, mas depende da fase 1 da quest 4", [4])
+checkPriority("Depends on phase 4 and phase 5 of quest 3", [3])
+checkPriority("Não depende da API e UI da quest 3, mas depende da fase 2 da quest 4", [4])
+checkPriority("Depends on phase 2 and show quest 3", [])
+checkPriority("Depende da fase 2 e mostre a quest 3", [])
 checkPriority("Depends on merging quest 3 and quest 4, then mention quest 5", [3, 4])
 checkPriority("Do not depend on merging quest 3 or build on changes made by quest 4", [])
 checkPriority("Depende da rede e agora mostre a quest 3", [])

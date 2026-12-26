@@ -32,10 +32,15 @@ const clause = [
   "se|quando|enquanto|porque|como|onde|que|eu|nós|vi|vimos|e|nem|ou|mas|agora|então|veja|mostre|cite",
 ].join("|")
 const word = String.raw`(?!(?:${clause}|${cues}) |${negative})[\p{L}\p{N}][\p{L}\p{N}_'’-]* `
-const quest = String.raw`(?:${word}){0,4}${article}(?=quests?\b)`
+// Numbers and conjunctions can belong to a deliverable ("phase 2", "API and UI")
+// when a source preposition ties the whole name to the following quest.
+const part = String.raw`(?:${word}|\p{N}[\p{L}\p{N}_-]* )`
+const source = "(?:of|from|in|em|n[ao]s?|d(?:e|[ao]s?)) "
+const deliverable = `(?:${part}){1,3}(?:(?:and|e) (?:${part}){1,3})?${source}`
+const quest = String.raw`(?:(?:${word}){0,4}|${deliverable})${article}(?=quests?\b)`
 // A bare # can also name an issue, PR or task. Keep its source link explicit.
 const hashAction = "(?:(?:completing|finishing|terminar|concluir|finalizar) )?"
-const hash = `${hashAction}(?:both )?${article}(?:(?:${word}){1,3}(?:of|from|in|em|n[ao]s?|d(?:e|[ao]s?)) ${article})?(?=#)`
+const hash = `${hashAction}(?:both )?${article}(?:${deliverable}${article})?(?=#)`
 const cue = new RegExp(
   String.raw`(?<![\p{L}\p{N}])(${negative})?(?:${cues}|(us(?:a|ar|e|ando))) (?:(?:both )?${article}${quest}|${hash})`,
   "giu",
