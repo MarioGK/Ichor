@@ -4355,6 +4355,9 @@ export function keepHour(p: Project, q: Kept): boolean {
     record(now, { what: "step", step: "cut", why: `The rest becomes quest ${made.n}: ${open.map(x => x.title).join("; ")}` })
     return true
   }
+  // A plan that has just come gets the time to be written: on 25 December 2026 one was ended two seconds after it was there.
+  const planned = q.events?.findLast(e => e.what === "planned")
+  if (q.state === "working" && planned && Date.now() - planned.at < Math.min(HOUR.write, HOUR.all)) return false
   // All parts are together and tested, or being tested: the Angel still gets its minutes. Everything else ends here.
   const last = q.state === "judging" && (q.provedCommit === q.commit || testing.has(q.id)) ? HOUR.all + HOUR.angel / 2 : HOUR.all
   if (t < last) return false
