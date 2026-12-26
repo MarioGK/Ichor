@@ -3,6 +3,7 @@ import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
 import { isOwnerNote } from "./decide.ts"
 import { wish } from "./god.ts"
+import { close } from "./god/shared.ts"
 import { defaultZone } from "./habits.ts"
 import { confirmed, delivered, dependency, localQuest, ownerNotes, reminded, requestedEdit, trigger } from "./todo-progress.ts"
 import { clean, tellChat } from "./quests.ts"
@@ -166,6 +167,10 @@ function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
     `To-do [${todoTag(t.id)}]: ${t.text}`,
     `Why now: ${reason}.`,
   ]
+  if (t.pickup) lines.push(
+    "Start this owner's work now. Match an existing quest first and reuse it, or create one concrete quest if none matches.",
+    "Respect dependencies and approvals. If blocked or unsure, keep the to-do open and ask the owner for the missing decision.",
+  )
   if (fromSnippet) lines.push(`From message: "${fromSnippet}"`)
   return lines.join("\n")
 }
@@ -209,6 +214,21 @@ export function settleClosedTodoWake(
   if (cur.project !== p.id || wakeMsg.project !== p.id || wakeMsg.todo?.id !== cur.id ||
       wakeMsg.note !== "done" || cur.due?.note !== wakeMsg.id) return undefined
 
+  if (cur.pickup) {
+    const became = wakeMsg.became
+    const id = became?.quest ?? wakeMsg.quest
+    const q = id && localQuest(p.id, id)
+    const settled = { ...cur, pickup: undefined, due: undefined, changed: opts.now }
+    if (q && q.state !== "stopped"
+      && (became?.kind === "quest" || became?.kind === "same" || became?.kind === "steer")) {
+      save("todo", { ...settled, when: { with: q.id } })
+      return { what: "changed", text: cur.text }
+    }
+    // A question or an inconclusive close is not completion. Don't ask again at three days.
+    save("todo", { ...settled, when: undefined, asked: opts.now })
+    return undefined
+  }
+
   const stale = cur.touched !== undefined && cur.touched > Math.min(opts.turnStarted ?? Infinity, cur.due.at)
   const became = stale || opts.explicit ? undefined : wakeMsg.became
   const qid = became?.quest ?? wakeMsg.quest
@@ -251,10 +271,10 @@ function makeDueAndWake(
 ): { wake: Message; created: boolean } {
   const msgId = todoWakeId(t.id, occasion)
   const prior = get("message", msgId)
-  if (prior?.note === "done" && !t.due) return { wake: prior, created: false }
+  if (prior?.note === "done" && !t.due && !t.pickup) return { wake: prior, created: false }
   const wakeText = buildWakeText(t, why, quest)
   const msg = wish(p, { id: msgId, text: wakeText, todo: { id: t.id, why }, at: now })
-  const order = t.due ? t.order : lowestOpenOrder(p.id, t.id) - 1
+  const order = t.due || t.pickup ? t.order : lowestOpenOrder(p.id, t.id) - 1
   const next: Todo = {
     ...t,
     order,
@@ -272,7 +292,7 @@ function makeDueAndWake(
 
 /**
  * Scans all non-archived workspaces strictly from stored documents:
- * closes `with` on delivered, makes due & wakes (`after` live, `stopped`, `at`, `now`, 3-day `old`),
+ * picks up new owner requests, closes `with` on delivery, makes due & wakes (`after` live, `stopped`, `at`, `now`, 3-day `old`),
  * finishes crash-interrupted wake closes, and removes ended to-dos after 7 days.
  */
 export function todosDue(now = todoClock.now()): Message[] {
@@ -290,7 +310,7 @@ export function todosDue(now = todoClock.now()): Message[] {
 // scan still owns new timed wakes and history expiry.
 function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[], active = new Set<string>()) {
   handOffQuestWishes(p.id)
-  for (const t of projectTodos(p.id)) {
+  for (const t of sortTodos(projectTodos(p.id))) {
     if (t.state !== "open") {
       if (wakes) {
         closeTodoWakeNotes(t.id, "To-do is closed", "dropped", t.due?.note)
@@ -310,6 +330,36 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
 
     // The current turn may already have closed a note but not saved its reply.
     if (t.due?.note && active.has(t.due.note)) continue
+    // The note, its due pointer and the quest can reach storage separately.
+    if (t.pickup && !t.when && t.by === "you") {
+      if (!wakes) continue
+      const occasion = `pickup:${t.id}`
+      const id = todoWakeId(t.id, occasion)
+      let wake = get("message", id)
+      const fresh = !wake
+      if (!wake || t.due?.note !== id) {
+        wake = makeDueAndWake(p, t, "now", occasion, now).wake
+      }
+      if (wake.note === "open") {
+        const linked = all("quest").filter(q => q.project === p.id &&
+          (q.notes?.includes(id) || q.better?.some(b => b.notes?.includes(id))))
+        if (linked.length === 1) wake = close(wake, "quest", linked[0])
+        else if (t.changed >= wake.at) {
+          // An owner edit can outlive the turn that read the previous wording.
+          const text = hide(buildWakeText(t, "now"))
+          if (text !== wake.text) wake = save("message", { ...wake, text })
+        }
+      }
+      if (wake.note === "done") {
+        const line = settleClosedTodoWake(p, t, wake, { now, fromScan: true })
+        if (line) lines.push(line)
+      } else if (fresh) {
+        wakes.push(wake)
+        if (!t.due) lines.push({ what: "due", text: t.text })
+      }
+      continue
+    }
+
     const event = trigger(t, now, OLD_MS)
     const note = t.due?.note ? get("message", t.due.note) : undefined
     if (note?.project === p.id && note.todo?.id === t.id && !(event?.why === "live" && t.due?.why === "stopped")) {
@@ -576,7 +626,7 @@ export function applyGodTodos(
         explicitIds.add(existing.id)
         const what = action === "done" ? "done" as const : "dropped" as const
         const closed = action === "done" ? "Confirmed by the owner" : rawWhy || "Dropped by the God"
-        save("todo", { ...existing, state: what, due: undefined, ended: now, changed: now, closed })
+        save("todo", { ...existing, state: what, pickup: undefined, due: undefined, ended: now, changed: now, closed })
         if (!opts.inWakeTurn || opts.wakeTodoId !== existing.id) {
           closeTodoWakeNotes(existing.id, closed, "dropped", existing.due?.note)
         }
@@ -606,6 +656,7 @@ export function applyGodTodos(
           text: nextText,
           ...(existing.from && nextText !== existing.text && { sourceText: existing.sourceText ?? existing.text }),
           when: nextWhen,
+          ...(clearDue || nextWhen ? { pickup: undefined } : {}),
           ...(clearDue ? { due: undefined } : {}),
           changed: now,
         })
@@ -650,7 +701,7 @@ export function applyGodTodos(
       if (!canLink(match, when)) continue
       if (when && !sameWhen(match.when, when) && !match.due &&
           ((!match.when && match.touched === undefined) || requestedEdit(match, owners))) {
-        save("todo", { ...match, when, changed: now })
+        save("todo", { ...match, when, pickup: undefined, changed: now })
         lines.push({ what: "changed", text: match.text })
         doneTodos.push({ id: match.id, what: "changed", text: match.text })
       }
@@ -819,6 +870,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
       ...(old.from && renaming && { sourceText: old.sourceText ?? old.text }),
       when: nextWhen,
       state: nextState,
+      pickup: closeWake ? undefined : old.pickup,
       order: nextOrder,
       due,
       ended,
@@ -853,7 +905,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
       ...existing,
       text,
       when: nextWhen,
-      ...(resched ? { due: undefined } : {}),
+      ...(resched ? { due: undefined, pickup: undefined } : {}),
       changed: now,
       touched: now,
       news: `Owner updated: "${text}"${w ? ` (${w})` : ""}`.slice(0, 240),
@@ -873,7 +925,7 @@ export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()):
     text,
     by: "you",
     state: "open",
-    ...(when && { when }),
+    ...(when ? { when } : { pickup: true as const }),
     order: highestOpenOrder(p.id) + 1,
     at: now,
     changed: now,

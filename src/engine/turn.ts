@@ -13,7 +13,7 @@ import { isLeftover } from "../leftovers.ts"
 import { QUIET_MS, looks, type Seen, patientAnswer, tellRun, settle, halt, over, serverOf, bring } from "./threads.ts"
 import { type Kept, type KeptRun, type KeptTask, message, hash, clean, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
-import { mainFrom, questLine, numbers } from "./say.ts"
+import { mainFrom, questLine, numbers, stuck } from "./say.ts"
 import { taskWaits, wait } from "./waits.ts"
 import { questFilesOf } from "./lane.ts"
 import { testing } from "./together.ts"
@@ -98,6 +98,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
 }
 
 export const askRun = createAskRunner<Kept, KeptTask>({
+  transcriptFailed: (q, why) => stuck(q, why, "error"),
   patient: attendLook, tellRun, bring, halt, settle, over, fresh, tasksOf, serverOf,
   wakeQuest: id => wakeQuest(id),
   wakeTask: (questId, taskId) => wakeTask(questId, taskId),

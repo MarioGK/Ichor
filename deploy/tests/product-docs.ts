@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { checkProductDocs } from "../product-docs.ts"
@@ -79,4 +80,49 @@ for (const [topic, re] of [
   ["list maintenance versus idle work", /separate from starting work on an idle thread/i],
 ] as const) {
   need(re.test(section), `Continuity must keep explaining ${topic}`)
+}
+
+const models = read("docs/product/models.md")
+const media = read("docs/product/media.md")
+const both = `${models}\n${media}`
+
+const voiceLinks = [
+  "../../src/voice-delivery.ts",
+  "../../src/orders/project.ts",
+  "../../src/web/voice-delivery-settings.tsx",
+  "../../src/engine/threads.ts",
+  "../../src/files.ts",
+  "../../deploy/tests/voice-delivery-settings.ts",
+  "../../deploy/tests/voice-delivery-controls.ts",
+  "../../deploy/tests/voice-delivery-routing.ts",
+]
+for (const link of voiceLinks)
+  assert.ok(both.includes(`](${link})`), `Voice delivery guide is missing ${link}`)
+
+for (const [page, text, phrases] of [
+  ["models.md", models, [
+    "Settings → Models",
+    "Voice delivery",
+    "Automatic",
+    "Transcript only",
+    "Reset to Automatic",
+    "Opus 5.6",
+    "receiving model",
+    "speech-to-text proxy",
+    "original recording",
+    "recovery",
+  ]],
+  ["media.md", media, [
+    "Voice delivery",
+    "Automatic",
+    "Transcript only",
+    "receives the message",
+    "speech-to-text proxy",
+    "original recording",
+    "recording bytes",
+    "try again",
+  ]],
+] as const) {
+  for (const phrase of phrases)
+    assert.ok(text.includes(phrase), `${page} is missing "${phrase}"`)
 }

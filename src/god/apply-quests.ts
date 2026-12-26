@@ -1,3 +1,4 @@
+import { openQuestions } from "../ask.ts"
 import { singleQuest, SPLIT_MAX } from "../campaign.ts"
 import { overAt } from "../clock.ts"
 import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerTurn, OWNER_ONLY, parseAnswers } from "../decide.ts"
@@ -19,6 +20,7 @@ import {
   ofMembers,
   otherGodNote,
   OWNER_ONLY_FIRST,
+  type Answer,
   type Note,
 } from "./shared.ts"
 
@@ -86,6 +88,63 @@ export type QuestsAndSteersResult = {
   instead?: string
 }
 
+// A pickup owns one wake and can hand it to one quest. A saved quest or
+// improvement can survive a crash before close() or the next turn checkpoint.
+export function pickupAnswer(p: Project, m: Note, turn: RunTurn, a: Answer, noteOf: (id: unknown) => Note | undefined, asked?: Message): Answer {
+  const targets = new Set<number>()
+  for (const outcome of [m.became, ...(m.became?.also ?? [])]) {
+    if (!outcome || outcome.kind === "answer" || outcome.kind === "dropped") continue
+    const id = outcome.quest ?? m.quest
+    const q = id && get("quest", id)
+    if (!q || q.project !== p.id) return {}
+    targets.add(q.n)
+  }
+  for (const q of all("quest")) {
+    if (q.project === p.id && (q.notes?.includes(m.id) || q.better?.some(b => b.notes?.includes(m.id)))) targets.add(q.n)
+  }
+  for (const d of turn.done.quests ?? []) if (d.notes.includes(m.id)) targets.add(d.n)
+  for (const d of turn.done.steers ?? []) if (d.notes.includes(m.id) && d.do === "add") targets.add(d.quest)
+  if (targets.size) {
+    const [quest] = targets
+    const previous = all("quest").find(q => q.project === p.id && q.n === quest)
+    if (targets.size !== 1 || !previous || previous.state === "stopped") return {}
+    return { notes: [{ id: m.id, became: "same", quest }] }
+  }
+
+  if (asked || m.note === "done" || m.became) return { asks: true, reply: asked?.text || m.became?.why }
+
+  // A wake cannot grant permission, change priority, or mark its own work done.
+  if (a.asks === true) return { asks: true, reply: a.reply, answers: a.answers }
+  if (list(a.answer, 1).length) return { asks: true, reply: OWNER_ONLY + " Please answer in the Inbox." }
+  const notes = list(a.notes, 2), quests = list(a.quests, 2), steer = list(a.steer, 2)
+  if (notes.length > 1 || quests.length > 1 || steer.length > 1) return {}
+  const note = notes[0]
+  if (notes.length && noteOf(note?.id) !== m) return {}
+  const kind = clean(note?.became, 40).split(":")[0]!.trim()
+  if (quests.length) {
+    if (steer.length || (note && kind !== "quest")) return {}
+    const q = quests[0]
+    if (!note && !list(q?.notes, 100).some(id => noteOf(id) === m)) return {}
+    return { notes, quests: [{ ...q, first: false }] }
+  }
+  if (kind === "same" && !steer.length) {
+    const q = all("quest").find(q => q.project === p.id && q.n === Number(note.quest))
+    if (!q || q.state === "stopped") return { asks: true, reply: "That quest is missing or stopped. Which open quest should I use?" }
+    return { notes }
+  }
+  if (steer.some(s => isOwnerDecision(s?.do))) return { asks: true, reply: OWNER_ONLY + " Please decide on the quest." }
+  if (kind === "steer") {
+    const action = steer[0]
+    if (steer.length && (action?.do !== "add" || Number(action.quest) !== Number(note.quest)
+      || (action.note && noteOf(action.note) !== m))) return {}
+    const target = all("quest").find(q => q.project === p.id && q.n === Number(note.quest))
+    // add() can otherwise reopen a plan or answer a recovery question.
+    if (target && ["posted", "planning", "working"].includes(target.state) && stage(target) === "open"
+      && target.help?.state !== "asked" && !openQuestions(p.id).some(x => x.quest.id === target.id)) return { notes, steer }
+  }
+  return { read: a.read }
+}
+
 export function applyQuestsAndSteers(x: {
   p: Project
   first: Note
@@ -101,6 +160,7 @@ export function applyQuestsAndSteers(x: {
   readTargets: string[]
   hasSave: boolean
   trusted: boolean
+  pickup: boolean
   followCapable: boolean
   preClosed: Map<string, Message["became"]>
   closed: Set<string>
@@ -114,7 +174,7 @@ export function applyQuestsAndSteers(x: {
 }): QuestsAndSteersResult {
   const {
     p, first, notes, notePool, run, turn, said, wanted, rawAnswer, rawSteer,
-    fallbackQuests, readTargets, hasSave, trusted, followCapable, preClosed, closed,
+    fallbackQuests, readTargets, hasSave, trusted, pickup, followCapable, preClosed, closed,
     noteOf, byNumber, reQuestOf, questWords, joinQuestWords, authorOf, doneNote,
   } = x
 
@@ -325,6 +385,15 @@ export function applyQuestsAndSteers(x: {
     }
     if (!existing && from[0] && isOwnerTurn(from)) stageQuestWish(p, from[0], title, turn.started)
     const near = existing || campaign || after.length || turn.asked ? undefined : twin(p, made)
+    if (pickup && near && !askable) continue
+    if (pickup && turn.asked) {
+      const hold = turn.held?.find(h => h.notes.includes(first.id))
+      if (!hold || !pendingHeld(p, turn, hold) || !said.some(s => s.kind === "quest" && s.why)) continue
+      const prior = byNumber(hold.near)
+      if (!prior || prior.state === "stopped") continue
+      // An explanation alone cannot distinguish two identical requests.
+      if (prior.title === title && prior.goal === goal) continue
+    }
     if (near && askable) {
       const visible = theirs ? publicQuest(near) : near
       held.push({ ...made, near: near.n })
@@ -536,7 +605,7 @@ export function applyQuestsAndSteers(x: {
       instead = `Nobody was doing this yet, so it is quest ${made.n} now.`
     }
   }
-  if (turn.asked && turn.held?.length) {
+  if (!pickup && turn.asked && turn.held?.length) {
     for (const h of turn.held) {
       if (!pendingHeld(p, turn, h) || h.notes.some(id => closed.has(id) || ansRes.touchedNotes.has(id))) continue
       // A reply about a different note cannot confirm a possible duplicate.

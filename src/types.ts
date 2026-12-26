@@ -80,6 +80,8 @@ export type Project = {
   live?: string
   /** provider/model:effort for each tier. */
   models: Record<Tier, string>
+  /** Full provider route without thinking level. Missing means Automatic. */
+  voiceDelivery?: Record<string, "transcript" | "audio">
   /** Which other models a tier may use, in order. */
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
@@ -1052,6 +1054,8 @@ export type Todo = {
   sourceText?: string
   state: "open" | "done" | "dropped"
   when?: TodoWhen
+  /** One pending attempt for a new undated owner request, including its open wake. */
+  pickup?: true
   order: number
   at: number
   changed: number
