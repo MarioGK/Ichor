@@ -15,6 +15,7 @@
  * - Real-event feedback: small sound & bar fill when a part finishes; one big lit-red moment
  *   when a quest moves into Live today.
  */
+import boardCss from "./board.css" with { type: "text" }
 import { sends } from "../device.ts"
 import { can, isOwner } from "../../rights.ts"
 import { Leaders } from "./heroes.tsx"
@@ -3139,6 +3140,7 @@ export function Board({
 
   return (
     <div className="gb-shell">
+      <style>{boardCss}</style>
       <header className="gb-topbar bar-top">
         <Button
           kind="quiet"

@@ -11,6 +11,7 @@
  * - Real art from src/web/game/sigil/ (questSigil, beingSvg, judge, judgeSign). Four tabs (Quest, Agents, Changes, Proof) and in-Ichor links only.
  */
 import { clockSay } from "../../clock.ts"
+import questCss from "./quest.css" with { type: "text" }
 import fightCss from "./fight.css" with { type: "text" }
 import {
   memo,
@@ -3696,6 +3697,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   }, [guest, q?.id, summaryKey, needsFilesForPlace, hasLikelyChanges])
 
   return <>
+    <style>{questCss}</style>
     <QuestPageView
       q={q}
       questId={questId}
