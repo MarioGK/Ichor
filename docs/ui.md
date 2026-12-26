@@ -54,6 +54,8 @@ Since 25 December 2026 every page is in `src/web/game/`. The old files are gone.
 
 People who share a God are in `src/web/people.tsx`; the head of the chat says who else is here.
 
+"Teach" lives in the settings (`#settings/teach` for all Gods and `#w/ID/setup/teach` for one God), reached from the settings list, the Models tab and the model picker. Rules about which model does which work are cards with examples in `src/web/teach/`, not a text field (any earlier text stays under "Your earlier words" for that God).
+
 Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `atlas/` (the map).
 
 Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
@@ -64,6 +66,9 @@ One truth for each thing: words, time left and "first try" from `glance.ts`; cou
 
 - From far away, the map shows only the citadel and the cities, never single quests.
 - One road leads from the citadel to each city; no lines between single quests in the world view.
+- Tap a city to open its page at `#w/ID/city/KEY`. Encode the field key as one path segment. Append `/QUEST` to reveal and mark a quest, even a delivered one.
+- The city name, counts and World link stay above the list. Needs you comes first, then Running and Waiting. Delivered quests open together at the end.
+- Back from a quest restores the city list and its scroll position. World returns to the same map position and zoom. Escape closes a sheet first, then leaves the city.
 - Places never jump: cities keep stable slots in `src/web/atlas/cities.ts`.
 - Counts come only from `src/web/counts.ts`.
 - Gold is used only for what needs the owner.

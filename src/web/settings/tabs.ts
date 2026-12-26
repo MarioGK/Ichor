@@ -16,6 +16,7 @@ import { people } from "./tabs/people.tsx"
 import { rent } from "./tabs/rent.tsx"
 import { routines } from "./tabs/routines.tsx"
 import { servers } from "./tabs/servers.tsx"
+import { teach, teachHere } from "./tabs/teach.tsx"
 import { voice } from "./tabs/voice.tsx"
 import { where } from "./tabs/where.tsx"
 import { you } from "./tabs/you.tsx"
@@ -26,6 +27,7 @@ export const tabs: readonly Tab[] = [
   alerts,
   look,
   voice,
+  teach,
   servers,
   rent,
   github,
@@ -37,6 +39,7 @@ export const tabs: readonly Tab[] = [
   people,
   goLive,
   models,
+  teachHere,
   where,
   hire,
   memory,
