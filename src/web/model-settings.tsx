@@ -193,7 +193,7 @@ export function ModelSettings({
         <Any s={MODEL_ITEMS[tier]} value={p.models[tier] ?? ""} text={m => label(m, cat.models) || m} save={m => keep({ models: { [tier]: m } })}
           draw={(m, put) => <ModelPick value={m} onPick={m => { if (m) put(m) }} label={`Model of the ${name}`} tier={tier} project={p.id} first={inUse} catalog={catalog} history={history} />}>
         <details className="st-fold">
-          <summary>{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
+          <summary className="fold-sum"><Icon name="down" size={14} />{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
           <div className="ms-allowed">
             {allowed.length > 0 && <ul className="ms-chips">
               {allowed.map((m, idx) => {

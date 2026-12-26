@@ -870,7 +870,7 @@ function ScheduleSection({
           return <>
             {primaryGroups.map(renderGroup)}
             {earlierGroups.length > 0 && <details className="quota-past-days">
-              <summary>Earlier in this range ({earlierCount})</summary>
+              <summary className="fold-sum"><Icon name="down" size={14} />Earlier in this range ({earlierCount})</summary>
               <div className="quota-past-days-body">{earlierGroups.map(renderGroup)}</div>
             </details>}
           </>
