@@ -1759,6 +1759,9 @@ export async function callClaude(
 
     const detail = `${stderr}\n${typeof parsed?.result === "string" ? parsed.result : stdout}`.trim().slice(0, 600)
     lastErr = `claude -p exit=${exitCode} is_error=${String(parsed?.is_error)} ${detail}`
+    if (/monthly spend(?:ing)? limit|credit balance is too low/i.test(detail)) {
+      throw new Error(`MODEL_UNREACHABLE: ${m.name} (provider spending limit reached)`)
+    }
     if (UNREACHABLE_ERROR.test(detail)) {
       throw new Error(`MODEL_UNREACHABLE: ${m.name} (${lastErr})`)
     }
@@ -2007,10 +2010,16 @@ async function setupIsolatedEngine(root: string, srcDir: string, modelSpec: stri
 
   // Register one healthy local server (`ssh: null`).
   const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
-  store.save("server", { id: "local", ssh: null, on: true })
-  store.show("server", { id: "local", ssh: null, on: true, load: freshLoad() })
+  // This is a private in-memory fixture. The real app routes God turns to beta-gods only.
+  const homeId = existsSync(join(treeSrc, "server-role.ts")) ? "beta-gods" : "local"
+  const machine = store.save("server", { id: homeId, ssh: null, on: true, ...(homeId === "beta-gods" && { only: "gods" as const }) })
+  if (homeId === "beta-gods") {
+    const { privateTable } = await import(join(treeSrc, "private-store.ts")) as typeof import("../src/private-store.ts")
+    privateTable("gods_home_ready").set("beta-gods proj-lantern", { at: Date.now() })
+  }
+  store.show("server", { ...machine, load: freshLoad() })
   const renew = setInterval(() => {
-    const s = store.get("server", "local")
+    const s = store.get("server", homeId)
     if (s) store.show("server", { ...s, load: freshLoad() })
   }, 5_000)
   renew.unref()

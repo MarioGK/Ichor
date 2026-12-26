@@ -93,6 +93,23 @@ printf '%s\\n' '${JSON.stringify({ result: JSON.stringify({ reply: "Offline answ
     const measured = JSON.parse(readFileSync(result, "utf8"))
     need(measured.calls.length > 0 && measured.calls[0].resultText.includes("Offline answer"), "The isolated engine never reached the test CLI")
   }
+  // A monthly spending cap cannot clear on an immediate retry.
+  {
+    const { callClaude } = await import("../notes.ts")
+    const path = process.env.PATH
+    writeFileSync(join(tmp, "claude"), `#!/bin/sh
+cat >/dev/null
+echo called >> "${tmp}/attempts"
+echo '{"is_error":true,"result":"HTTP 429: monthly spend limit reached"}'
+exit 1
+`, { mode: 0o700 })
+    process.env.PATH = tmp + ":" + path
+    try {
+      const failure = await callClaude("fixture", "claudeAgent/fixture", tmp, tmp).then(() => "", e => String(e))
+      need(failure.includes("provider spending limit reached"), "Monthly cap must be reported")
+      need(readFileSync(join(tmp, "attempts"), "utf8") === "called\n", "A spending cap must not be retried")
+    } finally { process.env.PATH = path }
+  }
   console.log("deploy/god-cut.ts CLI missing-input and offline-check tests passed.")
 } finally {
   rmSync(tmp, { recursive: true, force: true })

@@ -275,10 +275,16 @@ async function runCutWorker(srcDir: string, godModel: string, leaderModel: strin
   } as any)
 
   const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
-  store.save("server", { id: "local", ssh: null, on: true })
-  store.show("server", { id: "local", ssh: null, on: true, load: freshLoad() })
+  // This is a private in-memory fixture. The real app routes God turns to beta-gods only.
+  const homeId = existsSync(join(treeSrc, "server-role.ts")) ? "beta-gods" : "local"
+  const machine = store.save("server", { id: homeId, ssh: null, on: true, ...(homeId === "beta-gods" && { only: "gods" as const }) })
+  if (homeId === "beta-gods") {
+    const { privateTable } = await import(join(treeSrc, "private-store.ts")) as typeof import("../src/private-store.ts")
+    privateTable("gods_home_ready").set("beta-gods proj-ichor", { at: Date.now() })
+  }
+  store.show("server", { ...machine, load: freshLoad() })
   const renew = setInterval(() => {
-    const s = store.get("server", "local")
+    const s = store.get("server", homeId)
     if (s) store.show("server", { ...s, load: freshLoad() })
   }, 5_000)
   renew.unref()
@@ -454,7 +460,7 @@ async function runCutWorker(srcDir: string, godModel: string, leaderModel: strin
     const campIds = [...new Set(quests.map(q => q.campaign?.id).filter((x): x is string => !!x))]
     const campaignId = campIds.length === 1 && quests.every(q => q.campaign?.id === campIds[0]) ? campIds[0] : undefined
     const campaignName = campaignId ? quests[0]?.campaign?.name : undefined
-    const error = callLogs.length === 0 ? "God turn made 0 model calls." : undefined
+    const error = agentError ?? (callLogs.length === 0 ? "God turn made 0 successful model calls." : undefined)
 
     return {
       n: wish.n,
