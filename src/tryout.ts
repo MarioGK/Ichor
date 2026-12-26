@@ -1032,6 +1032,12 @@ function eligibleServers(p: Project): Server[] {
     })
 }
 
+/** Right after a new version of Ichor started, its servers are not measured yet, and that is just when it looks. */
+export async function measured(p: Project, ms = 45_000): Promise<void> {
+  const unknown = () => all("server").some(s => !s.rented && s.on && !s.load && allowed(p, s))
+  for (const end = Date.now() + ms; Date.now() < end && !eligibleServers(p).length && unknown(); await Bun.sleep(100));
+}
+
 async function hasBrowser(s: Server): Promise<boolean> {
   const now = Date.now()
   const cached = serverCache.get(s.id)
@@ -1123,6 +1129,7 @@ export async function tryPage(p: Project, x: { look?: LiveLook; cookie?: string 
     }
     const input = JSON.stringify(cfg)
 
+    await measured(p)
     for (const s of eligibleServers(p)) {
       if (!(await hasBrowser(s))) continue
       const r = await run(s, BROWSER_SHELL, {}, input, TOTAL_MS + 15_000)
