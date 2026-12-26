@@ -1123,11 +1123,11 @@ export class SendCancelled extends Error {
 export type SendOpts = {
   /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
   answers?: boolean
-  /** Optional local-only guard invoked after show and before each sendCli dispatch including retries. */
-  guard?: () => boolean | Promise<boolean>
+  /** Optional local-only guard invoked after show and before each sendCli dispatch including retries, with fresh runCount when known. */
+  guard?: (curCount?: number) => boolean | Promise<boolean>
 }
 
-async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: () => boolean | Promise<boolean>) {
+async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: (curCount?: number) => boolean | Promise<boolean>) {
   fits(text)
   let before = initialBefore
   let beforePending: number | undefined
@@ -1161,7 +1161,8 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
         })
         throw new Asking(curPending, curQIds, curReqs, curApproval)
       }
-      if (guard && !(await guard())) throw new SendCancelled()
+      const freshCount = typeof d.thread.runCount === "number" && Number.isFinite(d.thread.runCount) ? d.thread.runCount : undefined
+      if (guard && !(await guard(freshCount))) throw new SendCancelled()
       before ??= curCount
       beforePending ??= curPending
       beforeQIds ??= curQIds

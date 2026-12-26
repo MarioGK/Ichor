@@ -12,7 +12,7 @@ import {
 } from "./answer-evidence.ts"
 import { ensureRepeatMessages, reconcileRepeatWith } from "./answer-repeat.ts"
 import { ensureQuestionMessage, formatAnswerForAgent, markQuestionSent, type KeptQuestion } from "./ask.ts"
-import { validOwnerAnswer, verifiedOwnerNote } from "./owner-action.ts"
+import { ownerAnswerSourceId, validOwnerAnswer } from "./owner-action.ts"
 import { get, save } from "./store.ts"
 import type { Project, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, Run } from "./types.ts"
 
@@ -75,6 +75,15 @@ export function formatCorrectionForAgent(question: Question): string {
   ].join("\n")
 }
 
+/** Verifies a correction follow-up's receipt and source ID without prefix heuristics. */
+export function validCorrectionAuthority(questId: string, question: Question): boolean {
+  if (!question.correction) return false
+  const sourceId = ownerAnswerSourceId(questId, question.id)
+  if (sourceId === undefined) return false
+  if (sourceId) return question.correction.note === sourceId
+  return !question.correction.note || question.correction.note === question.ownerAction
+}
+
 /**
  * Re-reads quest, question, revision, authority, and (for automatic repeats) live evidence
  * right before delivery and inside `SendOpts.guard` before every transport attempt.
@@ -100,11 +109,7 @@ export function guardDelivery(x: {
 
   if (x.isCorrection) {
     if (!question.correction || question.correction.sent) return false
-    if (!validOwnerAnswer(q.id, question.id)) return false
-    if (question.correction.note && question.correction.note.startsWith("oa-") === false) {
-      if (!verifiedOwnerNote(question.correction.note, q.project)) return false
-    }
-    return true
+    return validCorrectionAuthority(q.id, question)
   }
 
   if (question.state !== "answered" || question.sent) return false
@@ -187,11 +192,13 @@ export function finishOrQueueCorrectionAfterSend(
 
   // An authenticated owner override arrived while an automatic repeat was in flight.
   if (sentByGodRepeat && item.by === "owner" && item.repeat && !item.correction && typeof item.answer === "string") {
+    const sourceId = ownerAnswerSourceId(questId, questionId)
+    if (sourceId === undefined) return "unchanged"
     const nextItem: Question = {
       ...item,
       sent: true,
       correction: {
-        note: item.ownerAction ?? "",
+        note: sourceId || item.ownerAction || "",
         text: item.answer,
         revision: curRev,
         sent: false,

@@ -15,9 +15,10 @@ import {
   stampCorrectionRunCount,
   unsentCorrectionForThread,
   unsentCorrections,
+  validCorrectionAuthority,
 } from "./answer-delivery.ts"
 import { repeatEvidence, sameEvidence } from "./answer-evidence.ts"
-import { validOwnerAnswer, verifiedOwnerNote } from "./owner-action.ts"
+import { validOwnerAnswer } from "./owner-action.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import {
   allowedAnswer, approvalParts, askTiming, closeQuestions, ensureOpenMessages, ensureQuestionMessage,
@@ -151,16 +152,31 @@ function setQuestionSentHeard(questId: string, questionId: string, heard: number
   if (changed) save("quest", { ...cur, questions: next })
 }
 
-/** Reopens an unsent answered question whose stored text violates allowedAnswer, without sending or restarting. */
+/** Reopens an unsent answered question that is invalid or lacks verified owner authority, without sending or restarting. */
 function reopenInvalidAnswer(questId: string, questionId: string) {
   const cur = get("quest", questId)
   if (!cur?.questions?.length) return
   let reopened: EngineQuestion | undefined
   const next = (cur.questions as EngineQuestion[]).map(item => {
     if (item.id !== questionId || item.state !== "answered" || item.sent) return item
-    if (item.by === "owner" && allowedAnswer(item, item.answer ?? "").ok) return item
-    const { answer: _a, by: _b, why: _w, ended: _e, sent: _s, sentHeard: _h, ...rest } = item
-    reopened = { ...rest, state: "open" as const }
+    if (item.by === "owner" && allowedAnswer(item, item.answer ?? "").ok && validOwnerAnswer(questId, questionId)) return item
+    const {
+      answer: _a,
+      by: _b,
+      why: _w,
+      ended: _e,
+      sent: _s,
+      sentHeard: _h,
+      ownerAction: _o,
+      repeat: _r,
+      correction: _c,
+      ...rest
+    } = item
+    reopened = {
+      ...rest,
+      state: "open" as const,
+      answerRevision: (item.answerRevision ?? 0) + 1,
+    }
     return reopened
   })
   if (!reopened) return
@@ -802,8 +818,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     const { q, run } = slot
     const question = (q.questions as EngineQuestion[] | undefined)?.find(x => x.id === questionId)
     if (!question?.repeat || !question.correction || question.correction.sent || question.thread !== run.thread) return
-    if (question.by !== "owner" || !validOwnerAnswer(q.id, question.id)) return
-    if (question.correction.note && !question.correction.note.startsWith("oa-") && !verifiedOwnerNote(question.correction.note, q.project)) return
+    if (question.by !== "owner" || !validCorrectionAuthority(q.id, question)) return
 
     const rev = question.correction.revision
     const s = d.serverOf(run)
@@ -833,6 +848,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       }
     }
 
+    let dispatchedRunCount: number | undefined
     try {
       await d.tellRun(
         run,
@@ -842,11 +858,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           const curQ = curSlot.q
           const curQuestion = (curQ.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id)
           if (!curQuestion?.correction || curQuestion.correction.sent || curQuestion.correction.revision !== rev) return ""
-          if (!validOwnerAnswer(curQ.id, curQuestion.id)) return ""
+          if (!validCorrectionAuthority(curQ.id, curQuestion)) return ""
           return formatCorrectionForAgent(curQuestion)
         },
         stamp => {
-          if (stamp.seenCount !== undefined) stampCorrectionRunCount(q.id, question.id, rev, stamp.seenCount)
+          if (dispatchedRunCount !== undefined) stampCorrectionRunCount(q.id, question.id, rev, dispatchedRunCount)
           markCorrectionSent(q.id, question.id, rev)
           stampSlot(target, run.thread, {
             started: stamp.started,
@@ -857,7 +873,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         },
         {
           guardAsk: target.who,
-          guard: () => {
+          guard: curCount => {
             const ok = guardDelivery({
               questId: q.id,
               questionId: question.id,
@@ -867,11 +883,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
               isLiveSlot: () => readSlot(target),
               isCorrection: true,
             })
-            if (ok) {
+            if (ok && curCount !== undefined) {
+              dispatchedRunCount = curCount
               const cur = get("quest", q.id)?.questions?.find(x => x.id === question.id)
               if (cur?.correction?.atRunCount === undefined) {
-                const probeRun = run.seenCount
-                if (probeRun !== undefined) stampCorrectionRunCount(q.id, question.id, rev, probeRun)
+                stampCorrectionRunCount(q.id, question.id, rev, curCount)
               }
             }
             return ok

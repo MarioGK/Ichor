@@ -534,3 +534,16 @@ export function hasAnyFolderBinding(path: string): boolean {
 export function revokeReceipt(id: string): void {
   qRevokeReceipt.run(id)
 }
+
+/**
+ * Returns the verified receipt source ID (`target_id`: `m.id` for chat notes, `""` for direct
+ * socket/API answers) when `(questId, questionId)` holds a valid authenticated owner answer.
+ */
+export function ownerAnswerSourceId(questId: string, questionId: string): string | undefined {
+  if (!validOwnerAnswer(questId, questionId)) return undefined
+  const q = get("quest", questId)
+  const question = q?.questions?.find(x => x.id === questionId) as Question | undefined
+  if (!question?.ownerAction) return undefined
+  const r = qReceiptById.get(question.ownerAction)
+  return r && !r.revoked ? r.target_id : undefined
+}
