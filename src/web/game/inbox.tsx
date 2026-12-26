@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
 import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
@@ -6,6 +6,8 @@ import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, questPath, span } from "../ui.tsx"
+import { entry, inboxOrder } from "./inbox-order.ts"
+import { InboxPriority } from "./inbox-priority.tsx"
 import { InboxDecision } from "./inbox-decision.tsx"
 import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
 import { clearQuestionDraft, QuestionCard } from "./question.tsx"
@@ -14,7 +16,6 @@ import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
 import css from "./inbox.css" with { type: "text" }
 
 const PAGE = 30
-const entry = (n: Need) => n.question ?? n.message ?? n.key
 const draftKey = (n: Need) => n.question ?? (n.message ? "god:" + n.message : n.quest ? "act:" + n.quest : n.key)
 
 export { replyToGod } from "./god-question.tsx"
@@ -55,32 +56,38 @@ export function Inbox({ focus }: { focus?: string }) {
 }
 
 export function InboxView(props: Props) {
-  return isOwner(props.live.me) ? <OwnerInbox {...props} /> : null
+  return isOwner(props.live.me) ? <OwnerInbox key={props.live.me?.id} {...props} /> : null
 }
 
-function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Props) {
+function OwnerInbox(props: Props) {
   const page = useRef<HTMLElement>(null)
   const previous = useRef<{ focus?: string; needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
   const active = useRef<string | undefined>(undefined)
-  const deferred = useRef(false)
   const lastSessionKey = useRef<string | undefined>(undefined)
   const prevFilterDeps = useRef({ focus: undefined as string | undefined, mixed: undefined as boolean | undefined })
-  const [sessionTick, setSessionTick] = useState(0)
+  // Keep the last committed list inputs, including the page boundary and target.
+  // The editor still checks the authoritative store for stale answers.
+  const session = useSyncExternalStore(subscribeAnswer, activeAnswer, () => undefined)
+  const holding = !!session && !!page.current?.contains(session.root)
+  const committed = useRef(props)
+  useLayoutEffect(() => {
+    if (!holding) committed.current = props
+  })
+  const { live, needs, focus } = holding ? committed.current : props
+  const { now, outbox, answer, reply, act } = props
+  const priorities = live.me?.inboxPriority ?? {}
   const [limit, setLimit] = useState(PAGE)
   const [filter, setFilter] = useState("all")
-  useEffect(() => subscribeAnswer(() => setSessionTick(t => t + 1)), [])
-  const connected = live.state === "open"
+  const connected = props.live.state === "open"
+  const messages = new Map(live.message.map(m => [m.id, m]))
+  const projects = new Map(live.project.map(p => [p.id, p]))
   const quests = new Map(live.quest.map(q => [q.id, q]))
   const isHelp = (n: Need) => {
     const q = n.quest ? quests.get(n.quest) : undefined
     return !!q && !n.question && (n.kind === "stuck" || n.kind === "question") && hasHelpAnswer(q)
   }
   const isQuestion = (n: Need) => n.kind === "question" || isHelp(n)
-  const ordered = [...needs].sort((a, b) => {
-    const aq = isQuestion(a) ? 0 : 1
-    const bq = isQuestion(b) ? 0 : 1
-    return aq - bq || a.at - b.at || entry(a).localeCompare(entry(b))
-  })
+  const ordered = inboxOrder(needs, priorities, projects, quests, messages, isQuestion)
   const questions = needs.filter(isQuestion).length
   const decisions = needs.length - questions
   const mixed = questions > 0 && decisions > 0
@@ -104,7 +111,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     if (root && session && root.contains(session.root)) return
     prevFilterDeps.current = { focus, mixed }
     setFilter("all")
-  }, [focus, mixed, sessionTick])
+  }, [focus, mixed, session])
 
   useEffect(() => {
     const root = page.current
@@ -112,20 +119,17 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     const guarded = !!root && !!session && root.contains(session.root)
     if (guarded) {
       lastSessionKey.current = session.key
-      deferred.current = true
       return
     }
-    const catchingUp = deferred.current
-    deferred.current = false
-    const protectedKey = catchingUp ? lastSessionKey.current : undefined
-    if (catchingUp) lastSessionKey.current = undefined
     const before = previous.current
-    const arriving = (!catchingUp || before.focus !== focus) && focus && index >= 0 && (before.focus !== focus ||
+    const arriving = focus && index >= 0 && (before.focus !== focus ||
       !before.needs.some(n => entry(n) === focus || n.key === focus))
     if (arriving && selected !== "all") {
       setFilter("all")
       return
     }
+    const protectedKey = lastSessionKey.current
+    lastSessionKey.current = undefined
     previous.current = { focus, needs, shown: shown.map(entry) }
     const open = new Set(needs.map(entry))
     const gone = before.needs.filter(n => !open.has(entry(n)))
@@ -151,7 +155,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     next?.focus({ preventScroll: true })
     if (slot <= 0) root.scrollTop = 0
     else item?.scrollIntoView({ block: "start" })
-  }, [focus, needs, connected, selected, limit, sessionTick])
+  }, [focus, needs, connected, selected, limit, session, live.me?.inboxPriority, live.project, live.quest, live.message])
 
   // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {
@@ -177,8 +181,6 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     }
   }, [])
 
-  const messages = new Map(live.message.map(m => [m.id, m]))
-  const projects = new Map(live.project.map(p => [p.id, p]))
   const replies = new Map<string, OutboxItem>()
   for (const item of outbox) {
     if (item.person === live.me?.id && item.re?.message) replies.set(item.re.message, item)
@@ -193,7 +195,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
       const project = projects.get(quest.project)
       return <QuestionCard question={question} quest={quest} questHref={"#" + questPath(quest)}
         projectName={project?.name} archived={!!project?.archived} since={since}
-        connected={connected} error={live.wrong} onAnswer={(id, text) => answer(quest.id, id, text)} />
+        connected={connected} error={props.live.wrong} onAnswer={(id, text) => answer(quest.id, id, text)} />
     }
     if (n.kind === "question" && n.message) {
       const m = messages.get(n.message)
@@ -212,7 +214,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
       <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
     </Plate>
     return <InboxDecision need={n} quest={quest} project={project} since={since}
-      connected={connected} error={live.wrong} act={runAct} />
+      connected={connected} error={props.live.wrong} act={runAct} />
   }
 
   return <section ref={page} className="ib-page" aria-label="Inbox"
@@ -221,6 +223,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     <div className="ib-body">
       <header className="ib-head">
         <h1 tabIndex={-1}>Inbox <span className={mixed ? "gk-sr" : "ib-total"} aria-live="polite">{needs.length}</span></h1>
+        <InboxPriority projects={live.project} priorities={priorities} connected={connected} />
         {mixed && <Tabs className="ib-filters" label="Filter inbox" items={tabs} value={selected}
           onChange={id => {
             setFilter(id)

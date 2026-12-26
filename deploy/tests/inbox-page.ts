@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createElement, type ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Need } from "../../src/needs.ts"
-import type { Message, Question, User } from "../../src/types.ts"
+import type { Message, Quest, Question, User } from "../../src/types.ts"
 import { InboxView, replyToGod } from "../../src/web/game/inbox.tsx"
 import { getQuestionDraft, setQuestionDraft } from "../../src/web/game/question.tsx"
 import { attach, onClose, onGot, onHello } from "../../src/web/outbox.ts"
@@ -86,6 +86,42 @@ const crowded = draw({ needs: many.map(m => ({ ...need(m.id, m.at), message: m.i
 assert.equal(entries(crowded).length, 30)
 assert.equal(entries(crowded)[0], "m39")
 assert.ok(crowded.includes("Show 10 more"))
+
+// Neither the quest question nor the God question carries a direct project ID.
+const third = { ...project, id: "third", name: "Third" }
+const helpQuest: Quest = { ...quest, id: "help", project: third.id, state: "stuck",
+  help: { state: "asked", n: 1, total: 1, reasons: [], question: "Which route?" } }
+const help: Need = { ...need("help-request", message.at), kind: "stuck", quest: helpQuest.id }
+function decision(id: string, project?: string): Need {
+  return { ...need(id, question.at - 1), kind: "owner", project }
+}
+const mixed = [decision("unknown", "missing"), decision("unassigned"), help, god, agent,
+  decision("top", other.id), decision("high", project.id)]
+const unranked = { ...live, project: [project, other, third], quest: [quest, helpQuest] }
+const ranked: Props["live"] = { ...unranked, me: { ...me, inboxPriority: {
+  [other.id]: 2, [third.id]: 2, [project.id]: 1, missing: 2,
+} } }
+const original = mixed.map(n => n.key)
+const normalOrder = ["choose", "delivery", "help-request", "high", "top", "unassigned", "unknown"]
+assert.deepEqual(entries(draw({ live: unranked, needs: mixed })), normalOrder)
+assert.deepEqual(entries(draw({ live: { ...unranked, me: { ...me, inboxPriority: {} } }, needs: mixed })), normalOrder)
+assert.deepEqual(entries(draw({ live: ranked, needs: mixed })),
+  ["delivery", "help-request", "top", "choose", "high", "unassigned", "unknown"])
+assert.deepEqual(mixed.map(n => n.key), original)
+
+// A lower-ranked notification must still reach the first slot by entry or key.
+const target = { ...agent, key: "books:question:choose" }
+const paged = { live: { ...ranked, message: many },
+  needs: [target, ...many.map(m => ({ ...need(m.id, m.at), message: m.id }))] }
+const firstPage = many.slice(0, 30).map(m => m.id)
+assert.deepEqual(entries(draw(paged)), firstPage)
+for (const focus of [target.key, question.id]) {
+  const linked = draw({ ...paged, focus })
+  assert.deepEqual(entries(linked), [question.id, ...firstPage.slice(0, 29)])
+  assert.match(linked, /data-entry="choose" data-quest="books" data-focused="true"/)
+  assert.ok(linked.includes("Show 11 more"))
+}
+
 function one(q: Question) {
   return draw({ needs: [agent], live: { ...live, quest: [{ ...quest, questions: [q] }] } })
 }
