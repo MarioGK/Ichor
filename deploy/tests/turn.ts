@@ -12,6 +12,8 @@ eq(turns([q(1, c("a")), q(2, { ...c("a"), passed: true })], NOW).give, [2], "the
 eq(turns([q(1, c("a")), q(2, { ...c("a"), round: 3 })], NOW).give, [2], "then the one that came through more rounds")
 eq(turns([q(1, c("a")), q(2, c("b")), q(3, c("a", "b"))], NOW).give, [1, 2], "other places, another turn at the same time")
 eq(turns([q(1, t(5, "a")), q(2, c("a"))], NOW), { give: [], end: [] }, "it waits while the other has the turn")
+eq(turns([q(1, t(5, "a")), q(2, { ...c("a"), passed: true })], NOW).give, [2], "one that is passed does not wait for one that still has to be tried")
+eq(turns([q(1, { ...t(5, "a"), passed: true }), q(2, { ...c("a"), passed: true })], NOW).give, [], "but for one that is passed too")
 eq(turns([q(1, t(5, "a")), q(2, c("b"))], NOW).give, [2], "it does not wait for a turn elsewhere")
 eq(turns([q(1, t(TURN.most / 60_000 + 1, "a")), q(2, c("a"))], NOW), { give: [2], end: [1] }, "after twenty minutes the next one has it")
 eq(turns([q(1, t(90, "a"))], NOW), { give: [], end: [] }, "but only when somebody waits")
