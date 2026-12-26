@@ -24,6 +24,8 @@ async function openChat(page: BrowserPage) {
     await page.waitFor(`document.querySelector('${link(q)} .gchat-qtitle-text')`, q.kind)
   }
   await page.eval("document.fonts.ready.then(() => true)")
+  // Returning from a quest slides chat horizontally, moving both drag endpoints.
+  await page.waitFor('document.querySelector(".app > main")?.getAnimations().length === 0', "chat slide finished")
 }
 
 async function measure(page: BrowserPage, q: Case) {
