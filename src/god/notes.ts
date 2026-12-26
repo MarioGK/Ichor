@@ -5,7 +5,7 @@ import { ownerOnlyMessage } from "../member.ts"
 import { bindOwnerNote } from "../owner-action.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import { tellChat } from "../quests.ts"
-import { improve, postHeld } from "../same.ts"
+import { improve } from "../same.ts"
 import { hide } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
 import { dropQuestCase, fallbackAsk, isWakeActive } from "../stuck.ts"
@@ -123,8 +123,6 @@ export function startFresh(x: { project: string; after: string; drop?: string[];
       save("message", { ...(get("message", m.id) ?? m), missed: 0, state: undefined } as Note)
     }
   }
-
-  for (const t of [p.god?.turn, ...Object.entries(p.turns ?? {}).map(([, t]) => t)]) postHeld(p, t)
 
   let routineId: string | undefined
   let nextMemory = p.memory

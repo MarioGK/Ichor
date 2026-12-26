@@ -5,7 +5,6 @@ import { limitHit, limitSaid, spent } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { patient, tellChat, tellRun, type KeptRun } from "../quests.ts"
-import { postHeld } from "../same.ts"
 import { limitModelOf } from "../small.ts"
 import { get, save } from "../store.ts"
 import { applyWakeAnswer } from "../stuck.ts"
@@ -105,7 +104,6 @@ function failTurn(
   const cleanTurn: RunTurn = { ...turn, pending: undefined, missed: nextMissed }
 
   if (givenUp) {
-    postHeld(p, turn)
     flushTurnNotices(p, cleanTurn, notes)
     if (openLeft.length) {
       saveNoteGuards(openLeft, cleanTurn.done)
