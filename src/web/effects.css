@@ -306,7 +306,7 @@
 
 /* When one comes back: a line of light around each card or city with news. Only its edge, so that every word stays readable. */
 .back-lights { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; contain: strict }
-.back-light { position: absolute; left: 0; top: 0; overflow: visible; --light: var(--blood-bright, var(--blood)) }
+.back-light { position: absolute; left: 0; top: 0; clip-path: inset(-8px); --light: var(--blood-bright, var(--blood)) }
 .back-light[data-tone="you"] { --light: var(--gold, #f2b632) }
 .back-light[data-tone="part"] { --light: var(--silver, #aab2c4) }
 .back-light > i { position: absolute; inset: 0; border: 2px solid var(--light); opacity: 0 }
