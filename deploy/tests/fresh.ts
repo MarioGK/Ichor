@@ -10,6 +10,7 @@
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { homedir } from "node:os"
 import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
@@ -48,11 +49,9 @@ function need(ok: unknown, what: string): asserts ok {
 
 // --- 2. Live headless Chromium browser checks ---
 
-const chromeBin = findChromium()
-if (!chromeBin) {
-  console.log("Chromium not installed; skipping browser checks in fresh.ts.")
-  process.exit(0)
-}
+const chromeBin = findChromium() ?? [...new Bun.Glob(".t3/tools/chrome-headless-shell/*/*/chrome-headless-shell")
+  .scanSync({ cwd: homedir(), absolute: true })].at(0)
+need(chromeBin, "Start fresh requires Chromium. Set ICHOR_CHROME to its executable.")
 
 const REPO = resolve(import.meta.dir, "../..")
 const tmp = mkdtempSync("/tmp/ichor-fresh-ui-")
@@ -133,9 +132,23 @@ try {
     archived: now - 10_000,
   })
   put("project", { id: "p-hall", name: "Hall", url: "https://example.invalid/hall.git", branch: "main", rule: "any", servers: [], push: "ask", models, expected: ["guest@example.com"] })
+  // Older than the initial page. Only pending documents may supplement it.
+  put("quest", {
+    id: "q-plan", project: "p-main", n: 1, title: "Light the way", goal: "Show the path",
+    state: "asking", at: now - 800_000, round: 1,
+    plan: { summary: "Light each step.", tests: [], risks: [], assumed: [] },
+  })
+  put("message", { id: "asking-plan", quest: "q-plan", project: "p-main", from: "god", text: "Original plan announcement.", at: now - 790_000 })
+  put("message", {
+    id: "suggest-light", project: "p-main", from: "god", text: "", at: now - 780_000,
+    suggest: { kind: "wish", state: "open", text: "Add a lamp", key: "lamp", why: "It is dark." },
+  })
+  for (let i = 0; i < 335; i++) {
+    put("message", { id: "gap-" + i, project: "p-main", from: "god", text: "Earlier discussion " + i, at: now - 600_000 + i * 1000 })
+  }
   put("message", { id: "m-old-1", project: "p-main", from: "you", by: "owner", text: "Older searchable phrase: obsidian-compass.", at: now - 120_000, note: "done", became: { kind: "answer" } })
   put("message", { id: "m-old-2", project: "p-main", from: "god", text: "Understood, I noted that.", at: now - 100_000 })
-  put("message", { id: "m-open-1", project: "p-main", from: "you", by: "owner", text: "An open message still waiting.", at: now - 40_000, note: "open", missed: 0 })
+  put("message", { id: "m-open-1", project: "p-main", from: "you", by: "owner", text: "An open message still waiting.", at: now - 700_000, note: "open", missed: 0 })
   put("message", { id: "m-room-1", project: "p-hall", from: "you", by: "owner", text: "Shared discussion before fresh start.", at: now - 90_000, note: "done", became: { kind: "answer" } })
   put("settings", { id: "main", rent: { ...rentDefaults } })
   db.close()
@@ -331,10 +344,37 @@ try {
     await ownerPage.waitFor(`!document.querySelector(".fresh-menu")`, "menu closed on outside click")
   }
 
+  async function searchAgain() {
+    await ownerPage.evalPage(`document.querySelector(".sr-trigger").click()`)
+    await ownerPage.waitFor(`document.querySelector(".sr-input")`, "search open")
+    await ownerPage.evalPage(`(() => {
+      const inp = document.querySelector(".sr-input");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(inp, "obsidian-compass");
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`)
+    await ownerPage.waitFor(`document.querySelector(".sr-hit")`, "search hit for pre-line message")
+    await ownerPage.evalPage(`document.querySelector(".sr-hit").click()`)
+    await ownerPage.waitFor(`document.querySelector('[data-msg="m-old-1"][data-flash="true"]')`, "search revealed pre-line message")
+  }
+  async function decisions(collapsed: boolean) {
+    await ownerPage.waitFor(`(() => {
+      const root = document.querySelector(".gchat-stream")
+      const line = root?.querySelector(".fresh-line")
+      if (!line) return false
+      const cards = root.querySelectorAll('[data-quest="q-plan"][data-state="asking"], .suggest-card[data-state="open"]')
+      return cards.length === 2 && root.querySelectorAll('[data-quest="q-plan"] [data-main-button]').length === 1
+        && root.querySelectorAll('.suggest-actions button.quiet').length === 1
+        && [...cards].every(card => Boolean(line.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) === ${collapsed})
+        && (!${collapsed} || !root.querySelector('[data-msg="m-old-1"], [data-msg^="gap-"], [data-msg="m-open-1"], [data-msg="asking-plan"]'))
+    })()`, "unique decisions on the correct side of the fresh line")
+  }
+
   // 5. Dialog checks: open from desktop, Escape closes, checkboxes default OFF, open notes + memory count shown, confirm creates Fresh start line & Undo restores memory.
   await ownerPage.setVp(1440, 900, false, "light")
   await ownerPage.evalPage(`location.hash = "#w/p-main/chat"`)
   await ownerPage.waitFor(`document.querySelector(".fresh-head-btn")`, "desktop light head")
+  await searchAgain()
+  need(!await ownerPage.evalPage(`!!document.querySelector('[data-msg="gap-0"]')`), "Oldest gap message unexpectedly on the initial page")
   await ownerPage.evalPage(`document.querySelector(".fresh-head-btn").click()`)
   await ownerPage.waitFor(`document.querySelector("dialog.fresh-dialog[open]")`, "dialog open")
   const dlgInfo = await ownerPage.evalPage<{ text: string; checks: boolean[]; focusedInside: boolean }>(`(() => {
@@ -372,24 +412,60 @@ try {
     olderBtn: Boolean(document.querySelector(".older")),
     freshText: document.querySelector(".fresh-line").textContent || "",
   }))()`)
-  need(!afterFresh.oldVisible && afterFresh.olderBtn && afterFresh.freshText.includes("Fresh start") && afterFresh.freshText.includes("Forgot 2 facts"),
+  need(!afterFresh.oldVisible && afterFresh.olderBtn && afterFresh.freshText.includes("Fresh start") && afterFresh.freshText.includes("Forgot 2 facts") && afterFresh.freshText.includes("1 open message kept"),
     `Unexpected post-fresh stream: ${JSON.stringify(afterFresh)}`)
 
   // Click Undo on the Fresh start line -> "Memory restored".
   await ownerPage.evalPage(`document.querySelector(".fresh-undo").click()`)
   await ownerPage.waitFor(`document.querySelector(".fresh-line")?.textContent?.includes("Memory restored")`, "Undo restored memory")
 
-  // Search still finds pre-line message and jumping to it reveals it above the line!
-  await ownerPage.evalPage(`document.querySelector(".sr-trigger").click()`)
-  await ownerPage.waitFor(`document.querySelector(".sr-input")`, "search open")
-  await ownerPage.evalPage(`(() => {
-    const inp = document.querySelector(".sr-input");
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(inp, "obsidian-compass");
-    inp.dispatchEvent(new Event("input", { bubbles: true }));
-  })()`)
-  await ownerPage.waitFor(`document.querySelector(".sr-hit")`, "search hit for pre-line message")
-  await ownerPage.evalPage(`document.querySelector(".sr-hit").click()`)
-  await ownerPage.waitFor(`document.body.innerText.includes("obsidian-compass") && document.querySelector('[data-msg="m-old-1"]')`, "search revealed pre-line message")
+  await decisions(true)
+  await searchAgain()
+  await decisions(false)
+  await ownerPage.evalPage('document.querySelector(".older").click()')
+  await ownerPage.waitFor(`document.querySelector('[data-msg="gap-0"]')`, "older page reaches the start of the gap")
+  const gap = await ownerPage.evalPage<string[]>(`[...document.querySelectorAll('.gchat-stream [data-msg^="gap-"]')].map(e => e.dataset.msg)`)
+  need(gap.length === 335 && gap.every((id, i) => id === "gap-" + i), "Missing or repeated messages between the note and the initial page")
+  await decisions(false)
+
+  // Reload so settings has only the initial page and its supplemental notes.
+  await ownerPage.cdp("Page.navigate", { url: `${url}/?fresh-settings#w/p-main/setup/memory` })
+  await ownerPage.waitFor('document.querySelector(".fresh-section button")', "fresh settings after reload")
+  await ownerPage.evalPage('document.querySelector(".fresh-section button").click()')
+  await ownerPage.waitFor(`document.querySelector("dialog.fresh-dialog[open]")?.textContent.includes("1 open message is not dealt with yet")`, "settings counts the same old note")
+  await ownerPage.evalPage(`document.querySelector('dialog.fresh-dialog input[type="checkbox"]').click()`)
+  await ownerPage.evalPage('document.querySelector("dialog.fresh-dialog button.go").click()')
+  await ownerPage.waitFor('!document.querySelector("dialog.fresh-dialog[open]")', "settings confirmed")
+  await ownerPage.evalPage('location.hash = "#w/p-main/chat"')
+  await ownerPage.waitFor(`document.querySelector(".fresh-line") && !document.querySelector(".fresh-line").textContent.includes("kept")`, "nothing kept after dropping the old message")
+  await decisions(true)
+  const stored = new Database(join(homeDir, "ichor.db"), { readonly: true })
+  const doc = (kind: string, id: string) => JSON.parse(stored.query<{ json: string }, [string, string]>(
+    "SELECT json FROM docs WHERE kind = ? AND id = ?",
+  ).get(kind, id)!.json)
+  const lines = doc("project", "p-main").fresh
+  need(lines.length === 2 && lines[0].kept === 1 && !lines[1].kept, "Expected one kept, then zero")
+  need(doc("message", "m-open-1").became?.kind === "dropped", "Settings did not drop the old note")
+
+  await ownerPage.evalPage('location.hash = "#w/p-main/chat/suggest-light"')
+  await ownerPage.waitFor(`document.querySelector('[data-msg="suggest-light"][data-flash="true"]')`, "jump to carried suggestion")
+  await decisions(true)
+  await ownerPage.evalPage(`document.querySelector('.gchat-stream [data-quest="q-plan"] [data-main-button]').click()`)
+  await ownerPage.waitFor(`!document.querySelector('.gchat-stream [data-quest="q-plan"]')`, "approved plan leaves fresh view")
+  need(doc("quest", "q-plan").state === "working", "Go did not approve the plan")
+  await ownerPage.evalPage('document.querySelector(".gchat-stream .suggest-actions button.quiet").click()')
+  await ownerPage.waitFor('!document.querySelector(".gchat-stream .suggest-card")', "declined suggestion leaves fresh view")
+  need(doc("message", "suggest-light").suggest.state === "no", "No did not decline the suggestion")
+  need(!await ownerPage.evalPage(`!!document.querySelector('[data-msg="m-old-1"]')`), "Resolving a focused decision restored unrelated history")
+  stored.close()
+  await ownerPage.evalPage('document.querySelector(".older").click()')
+  await ownerPage.waitFor(`document.querySelector('[data-msg="m-old-1"]')`, "show local history")
+  await ownerPage.evalPage('document.querySelector(".older").click()')
+  await ownerPage.waitFor(`document.querySelector('.gchat-stream .suggest-card[data-state="no"]')`, "declined suggestion in original history")
+  await ownerPage.evalPage('document.querySelector(".fresh-head-btn").click()')
+  await ownerPage.waitFor(`document.querySelector("dialog.fresh-dialog[open]") && !document.querySelector(".fresh-dialog .fresh-choice p")`, "no remaining open notes")
+  await ownerPage.evalPage('document.querySelector(".fresh-dialog button.go").click()')
+  await ownerPage.waitFor(`document.querySelectorAll(".fresh-line").length === 1 && !document.querySelector('.gchat-stream [data-item]')`, "reset hides expanded history and both resolved decisions")
 
   // 6. A shared chat: the dialog says that it counts for everybody; fresh start creates a line; guest sees ONLY the line (no button, no menu, no Undo).
   await ownerPage.evalPage(`location.hash = "#w/p-hall/chat"`)
