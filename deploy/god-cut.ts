@@ -457,6 +457,7 @@ async function runCutWorker(srcDir: string, godModel: string, leaderModel: strin
     const campIds = [...new Set(quests.map(q => q.campaign?.id).filter((x): x is string => !!x))]
     const campaignId = campIds.length === 1 && quests.every(q => q.campaign?.id === campIds[0]) ? campIds[0] : undefined
     const campaignName = campaignId ? quests[0]?.campaign?.name : undefined
+    const error = callLogs.length === 0 ? "God turn made 0 model calls." : undefined
 
     return {
       n: wish.n,
@@ -472,6 +473,7 @@ async function runCutWorker(srcDir: string, godModel: string, leaderModel: strin
       ...(campaignName && { campaignName }),
       quests,
       calls: callLogs,
+      ...(error && { error }),
     }
   } catch (e) {
     return {
@@ -607,6 +609,133 @@ End with one \`\`\`json block, exact shape, nothing after:
 {"quests":[{"order":1,"parts":2,"files":["src/example.ts"],"afterCheck":[{"afterOrder":1,"needed":true,"why":""}]}],"missingDemands":[],"duplicateDemands":[]}`
 }
 
+const isPosInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1
+
+function hasPositiveAttempts(est?: LeaderEstimate): boolean {
+  return !!est && !est.error && !!est.rawCall && isPosInt(est.rawCall.attempts)
+}
+
+function parseValidatedEstimate(
+  cutQuests: StoredQuestSummary[],
+  parsed: unknown,
+): { quests: QuestEstimate[]; missingDemands: string[]; duplicateDemands: string[] } | { error: string } {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { error: "Could not parse JSON from Leader estimate response." }
+  }
+  const obj = parsed as Record<string, unknown>
+  if (!Array.isArray(obj.quests)) {
+    return { error: "Could not parse JSON from Leader estimate response." }
+  }
+  if (obj.quests.length === 0) {
+    return { error: "Leader estimate returned no quest estimates." }
+  }
+  if (!Array.isArray(obj.missingDemands)) {
+    return { error: "Leader estimate is missing missingDemands array." }
+  }
+  const missingDemands: string[] = []
+  for (const s of obj.missingDemands) {
+    if (typeof s !== "string" || s.trim().length === 0) {
+      return { error: "Leader estimate contains an invalid missingDemands entry." }
+    }
+    missingDemands.push(s.trim())
+  }
+  if (!Array.isArray(obj.duplicateDemands)) {
+    return { error: "Leader estimate is missing duplicateDemands array." }
+  }
+  const duplicateDemands: string[] = []
+  for (const s of obj.duplicateDemands) {
+    if (typeof s !== "string" || s.trim().length === 0) {
+      return { error: "Leader estimate contains an invalid duplicateDemands entry." }
+    }
+    duplicateDemands.push(s.trim())
+  }
+
+  const nToOrder = new Map<number, number>()
+  const expectedAfterByOrder = new Map<number, number[]>()
+  for (let i = 0; i < cutQuests.length; i++) {
+    const q = cutQuests[i]!
+    const order = q.campaign?.order ?? i + 1
+    if (expectedAfterByOrder.has(order)) {
+      return { error: `Cut has duplicate quest order #${order}.` }
+    }
+    nToOrder.set(q.n, order)
+    expectedAfterByOrder.set(order, [])
+  }
+  for (let i = 0; i < cutQuests.length; i++) {
+    const q = cutQuests[i]!
+    const order = q.campaign?.order ?? i + 1
+    expectedAfterByOrder.set(order, (q.after ?? []).map(an => nToOrder.get(an) ?? an))
+  }
+
+  const quests: QuestEstimate[] = []
+  const seenOrders = new Set<number>()
+  for (let i = 0; i < obj.quests.length; i++) {
+    const rawQ = obj.quests[i]
+    if (!rawQ || typeof rawQ !== "object" || Array.isArray(rawQ)) {
+      return { error: `Leader estimate quest #${i + 1} must be an object.` }
+    }
+    const q = rawQ as Record<string, unknown>
+    if (!isPosInt(q.order)) {
+      return { error: `Leader estimate quest #${i + 1} has invalid order.` }
+    }
+    if (seenOrders.has(q.order)) {
+      return { error: `Leader estimate has duplicate quest order #${q.order}.` }
+    }
+    seenOrders.add(q.order)
+    if (!isPosInt(q.parts)) {
+      return { error: `Leader estimate quest #${q.order} has missing or invalid parts estimate.` }
+    }
+    if (!Array.isArray(q.files) || q.files.length === 0) {
+      return { error: `Leader estimate quest #${q.order} has missing or empty files estimate.` }
+    }
+    const fileSet = new Set<string>()
+    for (const f of q.files) {
+      if (typeof f !== "string" || f.trim().length === 0) {
+        return { error: `Leader estimate quest #${q.order} has invalid file entry.` }
+      }
+      fileSet.add(f.trim())
+    }
+    if (!Array.isArray(q.afterCheck)) {
+      return { error: `Leader estimate quest #${q.order} is missing afterCheck array.` }
+    }
+    const afterCheck: AfterCheck[] = []
+    const seenAfter = new Set<number>()
+    for (const rawChk of q.afterCheck) {
+      if (!rawChk || typeof rawChk !== "object" || Array.isArray(rawChk)) {
+        return { error: `Leader estimate quest #${q.order} has invalid afterCheck entry.` }
+      }
+      const chk = rawChk as Record<string, unknown>
+      if (!isPosInt(chk.afterOrder) || typeof chk.needed !== "boolean") {
+        return { error: `Leader estimate quest #${q.order} has invalid afterCheck assessment.` }
+      }
+      if (seenAfter.has(chk.afterOrder)) {
+        return { error: `Leader estimate quest #${q.order} has duplicate afterCheck for #${chk.afterOrder}.` }
+      }
+      seenAfter.add(chk.afterOrder)
+      afterCheck.push({
+        afterOrder: chk.afterOrder,
+        needed: chk.needed,
+        why: typeof chk.why === "string" ? chk.why.trim() : "",
+      })
+    }
+    quests.push({ order: q.order, parts: q.parts, files: [...fileSet], afterCheck })
+  }
+
+  for (const [order, afterOrders] of expectedAfterByOrder) {
+    const eq = quests.find(q => q.order === order)
+    if (!eq) {
+      return { error: `Leader estimate is missing quest #${order}.` }
+    }
+    for (const ao of afterOrders) {
+      if (!eq.afterCheck.some(c => c.afterOrder === ao)) {
+        return { error: `Leader estimate quest #${order} is missing afterCheck for #${ao}.` }
+      }
+    }
+  }
+
+  return { quests, missingDemands, duplicateDemands }
+}
+
 export async function runLeaderEstimate(
   wish: WishInput,
   cut: CutWorkerResult,
@@ -618,6 +747,26 @@ export async function runLeaderEstimate(
   const started = Date.now()
   try {
     const parsedModel = requireLeaderModel(leaderModel)
+    if (cut.error) {
+      return {
+        durationMs: Date.now() - started,
+        model: leaderModel,
+        quests: [],
+        missingDemands: [],
+        duplicateDemands: [],
+        error: `Cannot estimate failed cut: ${cut.error}`,
+      }
+    }
+    if (cut.quests.length === 0) {
+      return {
+        durationMs: Date.now() - started,
+        model: leaderModel,
+        quests: [],
+        missingDemands: [],
+        duplicateDemands: [],
+        error: "Cannot estimate an empty cut (0 quests).",
+      }
+    }
     checkout = makeThrowawayCheckout(repoRoot)
     const prompt = buildEstimatePrompt(wish, cut, parsedModel.provider)
     const res = parsedModel.provider === "codex"
@@ -640,12 +789,7 @@ export async function runLeaderEstimate(
       durationMs: res.durationMs,
       attempts: res.attempts,
     }
-    const parsed = parseJsonAnswer<{
-      quests?: { order?: unknown; parts?: unknown; files?: unknown; afterCheck?: unknown }[]
-      missingDemands?: unknown
-      duplicateDemands?: unknown
-    }>(res.text)
-    if (!parsed || !Array.isArray(parsed.quests)) {
+    if (!isPosInt(res.attempts)) {
       return {
         durationMs: Date.now() - started,
         model: leaderModel,
@@ -653,35 +797,28 @@ export async function runLeaderEstimate(
         missingDemands: [],
         duplicateDemands: [],
         rawCall,
-        error: "Could not parse JSON from Leader estimate response.",
+        error: "Leader estimate did not record a real model call (attempts < 1).",
       }
     }
-    const quests: QuestEstimate[] = parsed.quests.map((q, idx) => ({
-      order: typeof q.order === "number" ? q.order : idx + 1,
-      parts: typeof q.parts === "number" && Number.isFinite(q.parts) ? Math.max(0, Math.round(q.parts)) : 0,
-      files: Array.isArray(q.files) ? [...new Set(q.files.filter((f): f is string => typeof f === "string" && f.trim().length > 0).map(f => f.trim()))] : [],
-      afterCheck: Array.isArray(q.afterCheck)
-        ? q.afterCheck
-            .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
-            .map(x => ({
-              afterOrder: typeof x.afterOrder === "number" ? x.afterOrder : Number(x.afterOrder) || 0,
-              needed: x.needed === true,
-              why: typeof x.why === "string" ? x.why.trim() : "",
-            }))
-        : [],
-    }))
-    const missingDemands = Array.isArray(parsed.missingDemands)
-      ? parsed.missingDemands.filter((s): s is string => typeof s === "string" && s.trim().length > 0).map(s => s.trim())
-      : []
-    const duplicateDemands = Array.isArray(parsed.duplicateDemands)
-      ? parsed.duplicateDemands.filter((s): s is string => typeof s === "string" && s.trim().length > 0).map(s => s.trim())
-      : []
+    const parsed = parseJsonAnswer<unknown>(res.text)
+    const validated = parseValidatedEstimate(cut.quests, parsed)
+    if ("error" in validated) {
+      return {
+        durationMs: Date.now() - started,
+        model: leaderModel,
+        quests: [],
+        missingDemands: [],
+        duplicateDemands: [],
+        rawCall,
+        error: validated.error,
+      }
+    }
     return {
       durationMs: Date.now() - started,
       model: leaderModel,
-      quests,
-      missingDemands,
-      duplicateDemands,
+      quests: validated.quests,
+      missingDemands: validated.missingDemands,
+      duplicateDemands: validated.duplicateDemands,
       rawCall,
     }
   } catch (e) {
@@ -701,52 +838,65 @@ export async function runLeaderEstimate(
 // --- Evaluation against the pre-decided targets ---
 
 function evaluateRun(cut: CutWorkerResult, est?: LeaderEstimate): WishEvaluation {
-  const isCampaign = cut.quests.length >= 2 && !!cut.campaignId && cut.quests.every(q => q.campaign?.id === cut.campaignId)
-  const skillReadFirst = cut.skillReadFirst
-  const hasStartable = cut.quests.some(q => !q.after?.length)
-  const replyTwoLines = cut.replyLines === 2
+  const hasCut = !cut.error && cut.quests.length > 0
+  const hasEst = hasCut && hasPositiveAttempts(est) && est!.quests.length > 0
+  const isCampaign = hasCut && cut.quests.length >= 2 && !!cut.campaignId && cut.quests.every(q => q.campaign?.id === cut.campaignId)
+  const skillReadFirst = hasCut && cut.skillReadFirst
+  const hasStartable = hasCut && cut.quests.some(q => !q.after?.length)
+  const replyTwoLines = hasCut && cut.replyLines === 2
 
   const nToOrder = new Map<number, number>()
   cut.quests.forEach((q, idx) => nToOrder.set(q.n, q.campaign?.order ?? idx + 1))
 
   const estByOrder = new Map<number, QuestEstimate>()
-  for (const eq of est?.quests ?? []) estByOrder.set(eq.order, eq)
+  let duplicateOrder = false
+  for (const eq of est?.quests ?? []) {
+    if (estByOrder.has(eq.order)) duplicateOrder = true
+    estByOrder.set(eq.order, eq)
+  }
 
   let maxParts = 0
   let maxFiles = 0
   let questsLe10Files = 0
-  let partsOk = !!est && !est.error && cut.quests.length > 0
-  let filesMaxOk = !!est && !est.error && cut.quests.length > 0
+  let partsOk = hasEst && !duplicateOrder
+  let filesMaxOk = hasEst && !duplicateOrder
+  let estimateComplete = hasEst && !duplicateOrder
   const unneededAfter: { order: number; afterOrder: number; why: string }[] = []
 
   for (let i = 0; i < cut.quests.length; i++) {
     const q = cut.quests[i]!
     const order = q.campaign?.order ?? i + 1
-    const eq = estByOrder.get(order)
+    const eq = hasEst ? estByOrder.get(order) : undefined
     if (!eq) {
       partsOk = false
       filesMaxOk = false
+      estimateComplete = false
       continue
     }
     if (eq.parts > maxParts) maxParts = eq.parts
-    if (eq.parts < 1 || eq.parts > 3) partsOk = false
+    if (!isPosInt(eq.parts) || eq.parts > 3) partsOk = false
+    if (!isPosInt(eq.parts)) estimateComplete = false
     const fCount = eq.files.length
     if (fCount > maxFiles) maxFiles = fCount
-    if (fCount > 15) filesMaxOk = false
-    if (fCount <= 10) questsLe10Files++
+    if (fCount < 1 || fCount > 15) filesMaxOk = false
+    if (fCount < 1) estimateComplete = false
+    if (fCount >= 1 && fCount <= 10) questsLe10Files++
 
     const afterOrders = (q.after ?? []).map(an => nToOrder.get(an) ?? an)
     for (const ao of afterOrders) {
       const chk = eq.afterCheck.find(c => c.afterOrder === ao)
-      if (!chk || !chk.needed) {
-        unneededAfter.push({ order, afterOrder: ao, why: chk?.why || "not marked needed by estimate" })
+      if (!chk) {
+        estimateComplete = false
+        unneededAfter.push({ order, afterOrder: ao, why: "not marked needed by estimate" })
+      } else if (!chk.needed) {
+        unneededAfter.push({ order, afterOrder: ao, why: chk.why || "not marked needed by estimate" })
       }
     }
   }
 
-  const noMissing = !!est && !est.error && est.missingDemands.length === 0
-  const afterAllNeeded = !!est && !est.error && hasStartable && unneededAfter.length === 0
-  const allTargetsMet = isCampaign && skillReadFirst && partsOk && filesMaxOk && noMissing && afterAllNeeded && replyTwoLines
+  const noMissing = estimateComplete && est!.missingDemands.length === 0
+  const afterAllNeeded = estimateComplete && hasStartable && unneededAfter.length === 0
+  const allTargetsMet = isCampaign && skillReadFirst && partsOk && filesMaxOk && noMissing && afterAllNeeded && replyTwoLines && estimateComplete
 
   return {
     isCampaign,
@@ -758,8 +908,8 @@ function evaluateRun(cut: CutWorkerResult, est?: LeaderEstimate): WishEvaluation
     questsLe10Files,
     totalQuests: cut.quests.length,
     noMissing,
-    missingCount: est?.missingDemands.length ?? -1,
-    duplicateCount: est?.duplicateDemands.length ?? -1,
+    missingCount: hasEst ? est!.missingDemands.length : -1,
+    duplicateCount: hasEst ? est!.duplicateDemands.length : -1,
     hasStartable,
     afterAllNeeded,
     unneededAfter,
@@ -767,6 +917,36 @@ function evaluateRun(cut: CutWorkerResult, est?: LeaderEstimate): WishEvaluation
     replyLines: cut.replyLines,
     allTargetsMet,
   }
+}
+
+export function collectMeasurementFailures(
+  records: Pick<WishRunRecord, "n" | "run" | "cut" | "estimate">[],
+  expectedRuns: number,
+  expectedLeaderModel?: string,
+): string[] {
+  const failures: string[] = []
+  for (const r of records) {
+    if (r.cut.error) failures.push(`Q${r.n} r${r.run}: cut error (${r.cut.error})`)
+    if (r.cut.calls.length < 1) failures.push(`Q${r.n} r${r.run}: cut made 0 model calls`)
+    if (r.cut.quests.length < 1) failures.push(`Q${r.n} r${r.run}: cut returned 0 quests`)
+    if (!r.estimate) {
+      failures.push(`Q${r.n} r${r.run}: missing Leader estimate`)
+      continue
+    }
+    if (r.estimate.error) failures.push(`Q${r.n} r${r.run}: Leader estimate error (${r.estimate.error})`)
+    const attempts = r.estimate.rawCall?.attempts ?? 0
+    if (!isPosInt(attempts)) failures.push(`Q${r.n} r${r.run}: Leader estimate made 0 model calls`)
+    if (expectedLeaderModel && r.estimate.model !== expectedLeaderModel) {
+      failures.push(`Q${r.n} r${r.run}: Leader estimate model mismatch (${r.estimate.model} !== ${expectedLeaderModel})`)
+    }
+    if (expectedLeaderModel && r.estimate.rawCall?.model && r.estimate.rawCall.model !== expectedLeaderModel) {
+      failures.push(`Q${r.n} r${r.run}: Leader rawCall model mismatch (${r.estimate.rawCall.model} !== ${expectedLeaderModel})`)
+    }
+  }
+  if (records.length !== expectedRuns) {
+    failures.push(`Completed ${records.length}/${expectedRuns} expected wish run(s)`)
+  }
+  return failures
 }
 
 // --- Reporting (never prints raw wish text) ---
@@ -888,6 +1068,18 @@ async function runSelfTest(): Promise<number> {
     ],
     missingDemands: [],
     duplicateDemands: [],
+    rawCall: {
+      thread: "est-q4-r1",
+      turn: 1,
+      resumed: false,
+      model: DEFAULT_LEADER_MODEL,
+      prompt: "",
+      rawStdout: "",
+      rawStderr: "",
+      resultText: "",
+      durationMs: 800,
+      attempts: 1,
+    },
   }
 
   // 2. evaluateRun positive case
@@ -940,6 +1132,53 @@ async function runSelfTest(): Promise<number> {
 
     const longReply = evaluateRun({ ...baseCut, replyLines: 3 }, baseEst)
     check("evaluateRun catches non-2-line reply", !longReply.replyTwoLines && longReply.replyLines === 3 && !longReply.allTargetsMet)
+
+    const missingEst = evaluateRun(baseCut, undefined)
+    check(
+      "evaluateRun rejects missing Leader estimate",
+      !missingEst.allTargetsMet && !missingEst.partsOk && !missingEst.filesMaxOk
+        && !missingEst.noMissing && !missingEst.afterAllNeeded && missingEst.missingCount === -1 && missingEst.duplicateCount === -1,
+    )
+
+    const zeroCallEst = evaluateRun(baseCut, { ...baseEst, rawCall: { ...baseEst.rawCall!, attempts: 0 } })
+    check("evaluateRun rejects zero-attempt Leader estimate", !zeroCallEst.allTargetsMet && !zeroCallEst.partsOk && !zeroCallEst.noMissing && zeroCallEst.missingCount === -1)
+
+    const noRawCallEst = evaluateRun(baseCut, { ...baseEst, rawCall: undefined })
+    check("evaluateRun rejects Leader estimate without rawCall", !noRawCallEst.allTargetsMet && !noRawCallEst.partsOk && !noRawCallEst.noMissing)
+
+    const emptyFilesEst = evaluateRun(baseCut, {
+      ...baseEst,
+      quests: [baseEst.quests[0]!, { ...baseEst.quests[1]!, files: [] }, baseEst.quests[2]!],
+    })
+    check(
+      "evaluateRun rejects empty files estimate without counting <=10",
+      !emptyFilesEst.allTargetsMet && !emptyFilesEst.filesMaxOk && !emptyFilesEst.noMissing && emptyFilesEst.questsLe10Files === 2,
+    )
+
+    const zeroPartsEst = evaluateRun(baseCut, {
+      ...baseEst,
+      quests: [baseEst.quests[0]!, { ...baseEst.quests[1]!, parts: 0 }, baseEst.quests[2]!],
+    })
+    check("evaluateRun rejects zero parts estimate", !zeroPartsEst.allTargetsMet && !zeroPartsEst.partsOk && !zeroPartsEst.noMissing)
+
+    const missingQuestEst = evaluateRun(baseCut, { ...baseEst, quests: [baseEst.quests[0]!, baseEst.quests[2]!] })
+    check(
+      "evaluateRun rejects incomplete quest estimate",
+      !missingQuestEst.allTargetsMet && !missingQuestEst.partsOk && !missingQuestEst.filesMaxOk && !missingQuestEst.noMissing && !missingQuestEst.afterAllNeeded,
+    )
+
+    const failedCut = evaluateRun({ ...baseCut, error: "boom" }, baseEst)
+    check("evaluateRun rejects failed cut even with estimate", !failedCut.allTargetsMet && !failedCut.isCampaign && !failedCut.noMissing)
+
+    const zeroCallCutFailures = collectMeasurementFailures([{ n: 4, run: 1, cut: baseCut, estimate: baseEst }], 1, DEFAULT_LEADER_MODEL)
+    const missingEstFailures = collectMeasurementFailures([{ n: 4, run: 1, cut: { ...baseCut, calls: [{ ...baseEst.rawCall! }] }, estimate: undefined }], 1, DEFAULT_LEADER_MODEL)
+    const zeroLeaderFailures = collectMeasurementFailures([{ n: 4, run: 1, cut: { ...baseCut, calls: [{ ...baseEst.rawCall! }] }, estimate: { ...baseEst, rawCall: { ...baseEst.rawCall!, attempts: 0 } } }], 1, DEFAULT_LEADER_MODEL)
+    const okFailures = collectMeasurementFailures([{ n: 4, run: 1, cut: { ...baseCut, calls: [{ ...baseEst.rawCall! }] }, estimate: baseEst }], 1, DEFAULT_LEADER_MODEL)
+    check(
+      "collectMeasurementFailures rejects zero-call cut, missing estimate, and zero-attempt Leader",
+      zeroCallCutFailures.length === 1 && missingEstFailures.length === 1 && zeroLeaderFailures.length === 1 && okFailures.length === 0,
+      JSON.stringify({ zeroCallCutFailures, missingEstFailures, zeroLeaderFailures, okFailures }),
+    )
   }
 
   // 4. formatSummaryTable formats row and escapes pipes
@@ -1155,7 +1394,7 @@ async function main() {
     console.log(`[CUT] Q${String(job.wish.n).padStart(2)} r${job.run} (${(cut.durationMs / 1000).toFixed(1)}s) skill1st=${cut.skillReadFirst ? "Y" : "N"} quests=${cut.quests.length} replyLines=${cut.replyLines} ${cut.error ? `ERR: ${cut.error}` : qDesc}`)
 
     let estimate: LeaderEstimate | undefined
-    if (!cut.error && cut.quests.length > 0 && !fatalUnreachable) {
+    if (!cut.error && cut.calls.length > 0 && cut.quests.length > 0 && !fatalUnreachable) {
       // Priority 2 so estimates start immediately once a wish's cut finishes.
       estimate = await pool.run(2, () =>
         runLeaderEstimate(job.wish, cut, leaderInfo.model, realHome, repoForEstimate),
@@ -1198,6 +1437,8 @@ async function main() {
   console.log(formatSummaryTable(records))
   printTotals(records)
 
+  const failedReasons = collectMeasurementFailures(records, jobs.length, leaderInfo.model)
+
   // Save compact summary without wish text or full prompts/stdout to summary.json in rawDir.
   const summary = {
     srcDir,
@@ -1206,12 +1447,18 @@ async function main() {
     leaderModel: leaderInfo.model,
     runs: opts.runs,
     rawDir,
+    ...(failedReasons.length ? { error: failedReasons.join("; ") } : {}),
     records: records.map(r => ({
       n: r.n,
       run: r.run,
       rawFile: r.rawFile,
       durationMs: r.cut.durationMs,
       estimateDurationMs: r.estimate?.durationMs ?? 0,
+      cutCalls: r.cut.calls.length,
+      estimateAttempts: r.estimate?.rawCall?.attempts ?? 0,
+      ...(r.estimate?.model ? { estimateModel: r.estimate.model } : {}),
+      ...(r.cut.error ? { cut: { error: r.cut.error } } : {}),
+      ...(r.estimate?.error ? { estimate: { error: r.estimate.error } } : {}),
       skillRead: r.cut.skillRead,
       skillReadFirst: r.cut.skillReadFirst,
       campaignName: r.cut.campaignName,
@@ -1242,6 +1489,11 @@ async function main() {
   }
   writeFileSync(summaryPath, JSON.stringify(summary, null, 2))
   console.log(`\nSummary saved: ${summaryPath}`)
+  if (failedReasons.length) {
+    console.error("\nMeasurement incomplete or failed (not accepted as successful):")
+    for (const reason of failedReasons) console.error(`- ${reason}`)
+    process.exit(1)
+  }
 }
 
 if (import.meta.main) {

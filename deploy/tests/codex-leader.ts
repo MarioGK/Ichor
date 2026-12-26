@@ -15,7 +15,7 @@ import {
   requireClaudeModel,
   requireLeaderModel,
 } from "../codex-leader.ts"
-import { buildEstimatePrompt, runLeaderEstimate } from "../god-cut.ts"
+import { buildEstimatePrompt, collectMeasurementFailures, runLeaderEstimate } from "../god-cut.ts"
 
 const repoRoot = resolve(import.meta.dir, "../..")
 const tmp = mkdtempSync(join(tmpdir(), "ichor-codex-leader-test-"))
@@ -320,6 +320,96 @@ try {
     assert.equal(est.rawCall?.effort, "medium")
     assert.equal(est.rawCall?.sessionId, "thr-stub-1")
     assert.deepEqual(est.quests, [{ order: 1, parts: 1, files: ["src/a.ts"], afterCheck: [] }])
+
+    // 5j-2. Zero-call, failed-cut, and incomplete/empty Codex Leader estimates fail explicitly
+    const noSpawnMarker = join(tmp, "codex-should-not-run")
+    makeStub(stubDir, "codex-nospawn", `
+      import { writeFileSync } from "node:fs"
+      writeFileSync(${JSON.stringify(noSpawnMarker)}, "ran")
+    `)
+    const prevCodexOnPath = readFileSync(join(stubDir, "codex"), "utf8")
+    const prevCodexTsOnPath = readFileSync(join(stubDir, "codex.ts"), "utf8")
+    try {
+      writeFileSync(join(stubDir, "codex.ts"), `
+        import { writeFileSync } from "node:fs"
+        writeFileSync(${JSON.stringify(noSpawnMarker)}, "ran")
+      `)
+      const emptyCutEst = await runLeaderEstimate(
+        { n: 1, text: "Synthetic wish" },
+        { ...cut, quests: [] },
+        "codex/gpt-6.3-astra:medium",
+        fakeHome,
+        repoRoot,
+      )
+      assert.match(emptyCutEst.error ?? "", /empty cut/)
+      assert.equal(emptyCutEst.rawCall, undefined)
+      assert.equal(existsSync(noSpawnMarker), false, "Must not spawn Codex for empty cut")
+
+      const failedCutEst = await runLeaderEstimate(
+        { n: 1, text: "Synthetic wish" },
+        { ...cut, error: "cut failed" },
+        "codex/gpt-6.3-astra:medium",
+        fakeHome,
+        repoRoot,
+      )
+      assert.match(failedCutEst.error ?? "", /failed cut/)
+      assert.equal(existsSync(noSpawnMarker), false, "Must not spawn Codex for failed cut")
+
+      const twoQuestCut = {
+        ...cut,
+        quests: [
+          { n: 10, id: "q10", title: "Part A", goal: "Build A", state: "posted" as const, campaign: { id: "c1", name: "Synthetic", order: 1 } },
+          { n: 11, id: "q11", title: "Part B", goal: "Build B", state: "posted" as const, campaign: { id: "c1", name: "Synthetic", order: 2 }, after: [10] },
+        ],
+      }
+      const badCodexPayloads: [string, unknown, RegExp][] = [
+        ["empty quests", { quests: [], missingDemands: [], duplicateDemands: [] }, /no quest estimates/],
+        ["missing quest #2", { quests: [{ order: 1, parts: 1, files: ["src/a.ts"], afterCheck: [] }], missingDemands: [], duplicateDemands: [] }, /missing quest #2/],
+        ["duplicate order", { quests: [{ order: 1, parts: 1, files: ["src/a.ts"], afterCheck: [] }, { order: 1, parts: 1, files: ["src/b.ts"], afterCheck: [] }], missingDemands: [], duplicateDemands: [] }, /duplicate quest order/],
+        ["parts === 0", { quests: [{ order: 1, parts: 0, files: ["src/a.ts"], afterCheck: [] }, { order: 2, parts: 1, files: ["src/b.ts"], afterCheck: [{ afterOrder: 1, needed: true, why: "dep" }] }], missingDemands: [], duplicateDemands: [] }, /invalid parts/],
+        ["empty files", { quests: [{ order: 1, parts: 1, files: [], afterCheck: [] }, { order: 2, parts: 1, files: ["src/b.ts"], afterCheck: [{ afterOrder: 1, needed: true, why: "dep" }] }], missingDemands: [], duplicateDemands: [] }, /empty files/],
+        ["missing missingDemands", { quests: [{ order: 1, parts: 1, files: ["src/a.ts"], afterCheck: [] }, { order: 2, parts: 1, files: ["src/b.ts"], afterCheck: [{ afterOrder: 1, needed: true, why: "dep" }] }], duplicateDemands: [] }, /missingDemands/],
+        ["missing afterCheck", { quests: [{ order: 1, parts: 1, files: ["src/a.ts"], afterCheck: [] }, { order: 2, parts: 1, files: ["src/b.ts"], afterCheck: [] }], missingDemands: [], duplicateDemands: [] }, /missing afterCheck/],
+        ["non-boolean needed", { quests: [{ order: 1, parts: 1, files: ["src/a.ts"], afterCheck: [] }, { order: 2, parts: 1, files: ["src/b.ts"], afterCheck: [{ afterOrder: 1, needed: "yes", why: "dep" }] }], missingDemands: [], duplicateDemands: [] }, /invalid afterCheck/],
+      ]
+      for (const [label, payload, re] of badCodexPayloads) {
+        writeFileSync(join(stubDir, "codex.ts"), `
+          import { writeFileSync } from "node:fs"
+          const args = process.argv.slice(2)
+          const outIdx = args.indexOf("--output-last-message")
+          const outFile = outIdx >= 0 ? args[outIdx + 1] : undefined
+          if (outFile) writeFileSync(outFile, ${JSON.stringify(JSON.stringify(payload))})
+          console.log(JSON.stringify({ type: "thread.started", thread_id: "thr-bad" }))
+          console.log(JSON.stringify({ type: "turn.completed" }))
+        `)
+        const badEst = await runLeaderEstimate(
+          { n: 1, text: "Synthetic wish" },
+          twoQuestCut,
+          "codex/gpt-6.3-astra:medium",
+          fakeHome,
+          repoRoot,
+        )
+        assert.match(badEst.error ?? "", re, `Case "${label}" should fail with ${re}, got ${String(badEst.error)}`)
+        assert.equal(badEst.rawCall?.attempts, 1, `Case "${label}" should preserve rawCall for debugging`)
+        const failures = collectMeasurementFailures(
+          [{ n: 1, run: 1, cut: { ...twoQuestCut, calls: [badEst.rawCall!] }, estimate: badEst }],
+          1,
+          "codex/gpt-6.3-astra:medium",
+        )
+        assert.ok(failures.length >= 1, `collectMeasurementFailures must reject "${label}"`)
+      }
+
+      const modelMismatch = collectMeasurementFailures(
+        [{ n: 1, run: 1, cut: { ...cut, calls: [est.rawCall!] }, estimate: { ...est, model: "claudeAgent/claude-opus-5-6:high" } }],
+        1,
+        "codex/gpt-6.3-astra:medium",
+      )
+      assert.ok(modelMismatch.some(f => f.includes("model mismatch")))
+    } finally {
+      writeFileSync(join(stubDir, "codex"), prevCodexOnPath)
+      writeFileSync(join(stubDir, "codex.ts"), prevCodexTsOnPath)
+      chmodSync(join(stubDir, "codex"), 0o755)
+    }
 
     // 5k. runLeaderEstimate preserves Claude path via stub `claude`
     const claudeCapFile = join(tmp, "claude-capture.json")
