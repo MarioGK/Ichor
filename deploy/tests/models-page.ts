@@ -925,6 +925,7 @@ async function runBrowserChecks(writeShots: boolean) {
     await cdp.type("neon")
     await waitFor(cdp, `!document.querySelector(".mp-rail") && document.querySelectorAll('.mp-row:not([aria-disabled="true"])').length === 1`,
       "search hides rail and filters to Gemini Neon")
+    need(await cdp.eval(`!document.querySelector(".mp-server-notes")?.textContent.includes("left out")`), "A matching search must hide unrelated partial catalog notices")
     await cdp.key("Enter", "Enter") // takes Gemini Neon with medium at once, keeps picker open at .mp-levels and focuses selected level
     await waitFor(cdp, `document.querySelector(".mp-levels")?.textContent?.includes("Gemini Neon") && document.activeElement?.classList.contains("mp-level-btn")`,
       "Neon level column shown and focused")
