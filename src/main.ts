@@ -315,6 +315,13 @@ function staticOrPage(ctx: Ctx): Response | Promise<Response> {
   return (ctx.reads && servePdfjs(path)) || (ready ? notFound() : starting())
 }
 
+// A resumed transfer uses its own URL for status, bytes, finalization and cancellation.
+const uploadParts = route(readyOnly(ctx => {
+  if ((!ctx.reads || ctx.r.headers.has("origin")) && !ours(ctx.r)) return wrong(403, "Wrong origin.")
+  const me = session(ctx.r)
+  return me ? parts(ctx.r, me, { stopping, timeout: sec => ctx.s.timeout(ctx.r, sec) }) : wrong(401, "Sign in first.")
+}))
+
 const server = Bun.serve<Socket>({
   hostname: process.env.ICHOR_HOST ?? "127.0.0.1",
   port: Number(process.env.ICHOR_PORT ?? 4100),
@@ -367,11 +374,8 @@ const server = Bun.serve<Socket>({
       const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
       return Response.json(!speech() || !file.type.startsWith("audio/") ? file : await voice.recorded(file, me, project, voiceMode))
     }))))) },
-    "/media/up": route(readyOnly(ctx => {
-      if (!ctx.reads ? !ours(ctx.r) : ctx.r.headers.has("origin") && !ours(ctx.r)) return wrong(403, "Wrong origin.")
-      const me = session(ctx.r)
-      return me ? parts(ctx.r, me, { stopping, timeout: sec => ctx.s.timeout(ctx.r, sec) }) : wrong(401, "Sign in first.")
-    })),
+    "/media/up": uploadParts,
+    "/media/up/:key": uploadParts,
     "/media/:id": readRoute(readyOnly(withSession<"id">(async ({ r, url, params }, me) => {
       const m = shared.mayRead(me, params.id)
       // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.

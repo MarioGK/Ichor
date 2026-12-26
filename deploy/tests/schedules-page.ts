@@ -316,6 +316,7 @@ async function startTestServer(
   const ownerEmail = "owner@example.invalid"
 
   const ts = fakeTs()
+  stores.push(ts)
   const until = Date.now() + 7 * 86_400_000
   ts.seedSession({ token: ownerToken, user: "owner", email: ownerEmail, via: "ts", until })
   ts.seedSession({ token: guestToken, user: "guest-1", email: "guest@example.invalid", via: "ts", until })
@@ -347,11 +348,13 @@ async function startTestServer(
 
 const tmp = mkdtempSync("/tmp/ichor-schedules-page-")
 const procs: Bun.Subprocess[] = []
+const stores: ReturnType<typeof fakeTs>[] = []
 
 async function cleanup() {
   for (const p of procs) { try { p.kill("SIGTERM") } catch {} }
   await Bun.sleep(200)
   for (const p of procs) { try { if (p.exitCode === null) p.kill("SIGKILL") } catch {} }
+  await Promise.all(stores.map(ts => ts.close()))
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
 

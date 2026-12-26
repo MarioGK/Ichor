@@ -80,7 +80,10 @@ try {
         world.style.transform = "translate(" + (x+dx) + "px," + (y+dy) + "px) " + original
         const before = world.style.transform
         const f = posted.map()
-        check(Math.abs(f.clip.bottom - controls.top) < 1, "Controls inside clip")
+        // A floating toolbar masks its own area. A full-width toolbar clips the whole row.
+        check(f.clip.bottom <= controls.top + 1 || f.masks.some(m =>
+          m.left <= controls.left && m.right >= controls.right &&
+          m.top <= controls.top && m.bottom >= controls.bottom), "Unprotected map controls")
         if (side) edgeAt(posted, side)
         else {
           const now = posted.find().querySelector(".atlas-city-frame").getBoundingClientRect()

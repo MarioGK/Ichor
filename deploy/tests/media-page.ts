@@ -111,6 +111,11 @@ function jpegInfo(bytes: Uint8Array): { width: number; height: number; orientati
   return { width, height, orientation }
 }
 
+// Newly uploaded media lives in Files. Older seeded attachments still live on disk.
+function storedBytes(server: IchorServer, key: string): Uint8Array {
+  return server.ts.objectBytes("ichor_media", key) ?? readFileSync(join(server.home, "media", key))
+}
+
 /** Reads docs directly from the running server's fake TerraScale store. */
 function readDbDocs<T>(server: IchorServer, kind: string): T[] {
   return server.ts.docs<T>(kind)
@@ -321,7 +326,7 @@ async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, sel
   const copy = media().find(m => m.id === id)
   need(copy && !before.has(id) && copy.project === quest.project && copy.name.includes("-marked"),
     `${selector} wrong marked copy: ${JSON.stringify(copy)}`)
-  const bytes = (key: string) => readFileSync(join(server.home, "media", key))
+  const bytes = (key: string) => storedBytes(server, key)
   need(sha256Hex(bytes(shot.id)) === sha256Hex(original) && sha256Hex(bytes(id)) !== sha256Hex(original),
     `${selector} original changed or copy identical`)
   const checkDraft = async () => {
@@ -739,7 +744,7 @@ async function main() {
     const findStored = (pred: (m: Media) => boolean, label: string) => {
       const m = allMedia.find(pred)
       need(m, `Missing stored media: ${label}`)
-      return { doc: m, bytes: new Uint8Array(readFileSync(join(server.home, "media", m.id))) }
+      return { doc: m, bytes: storedBytes(server, m.id) }
     }
 
     // photo.heic -> photo.jpg (upright <= 2048px, JPEG, no GPS)
@@ -903,7 +908,7 @@ async function main() {
 
     const st5mb = readDbDocs<Media>(server, "media").find(m => m.name === "notes-5mb.txt")
     need(st5mb, "notes-5mb.txt not stored after offline resume")
-    need(sha256Hex(readFileSync(join(server.home, "media", st5mb.id))) === sha256Hex(chunked5MbBytes), "Resumed 5 MB file hash mismatch")
+    need(sha256Hex(storedBytes(server, st5mb.id)) === sha256Hex(chunked5MbBytes), "Resumed 5 MB file hash mismatch")
 
     // --- 8b. Ten files with an offline waiting upload: waiting text & Send stay inside 360/390px and 420px height ---
     await page.chooseFiles('.say input[type="file"]', [
