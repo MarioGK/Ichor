@@ -1,8 +1,8 @@
 /** Orders of the page: routine. */
 import type { Orders } from "../orders.ts"
-import { undo } from "../care.ts"
+import { takeBack } from "../schedules.ts"
 import { id } from "../asked.ts"
 
 export const orders = {
-  "routine.undo": async x => { await undo(id(x.id)) },
+  "routine.undo": async x => { await takeBack(id(x.id)) },
 } satisfies Orders

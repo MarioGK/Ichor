@@ -1,6 +1,7 @@
 /** What a member of a God sees and may do, tried on a running Ichor with two Gods: Harbor is theirs, Quarry is not.
  *  Nothing of Quarry may reach them by any way in, not even its name, and no key, address or account of anything. */
 import { Database } from "bun:sqlite"
+import { deepStrictEqual } from "node:assert"
 import { createHash } from "node:crypto"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { moves, MOVES, ORDERS } from "../../src/rights.ts"
@@ -32,14 +33,14 @@ const docs: Record<string, any[]> = {
     { id: "h2", n: 2, project: "harbor", title: "Mine to go", goal: "g", state: "asking", by: "mem", round: 1, at: now, plan: { summary: "Paint", tests: [], risks: [], assumed: [] } },
     { id: "h3", n: 3, project: "harbor", title: "Told by another God", goal: "g", state: "delivered", by: "quarry", better: [{ at: 1, text: "Now blue", words: "blue", by: "quarry" }], round: 1, at: now },
     { id: "h4", n: 4, project: "harbor", title: "Passed", goal: "g", state: "push?", by: "mem", round: 1, at: now },
-    { id: "h5", n: 6, project: "harbor", title: "Taken out", goal: "g", state: "stopped", by: "mem", round: 1, at: now, undo: { state: "taken", at: 1, seen: true, back: "abc1234", why: "granite", words: "granite", found: { main: "abc1234", can: "yes", newer: [{ n: 5, title: "Blast granite" }], data: "no", payments: "no" } } },
+    { id: "h5", n: 6, project: "harbor", title: "Taken out", goal: "g", state: "stopped", by: "mem", round: 1, at: now, undo: { state: "taken", at: 1, seen: true, bad: true, back: "abc1234", why: "granite", words: "granite", found: { main: "abc1234", can: "yes", newer: [{ n: 5, title: "Blast granite" }], data: "no", payments: "no" } } },
     { id: "h6", n: 7, project: "harbor", title: "Asked about", goal: "g", state: "delivered", by: "mem", commit: "abc1234", round: 1, at: now, undo: { state: "asks", at: 1, found: { main: "abc1234", can: "yes", newer: [{ title: "granite" }], data: "yes", payments: "no" } } },
     { id: "q1", n: 5, project: "quarry", title: "Blast granite", goal: "granite", state: "asking", by: "owner", round: 1, at: now, leader: run("l2") }],
   task: [{ id: "th", quest: "h1", n: 1, title: "Brush", brief: "Brush it", after: [], state: "done", tries: 0, run: run("t1", "delta", { ended: 9 }), summary: "Brushed the pier" }, { id: "tq", quest: "q1", n: 1, title: "Drill granite", brief: "granite", after: [], state: "running", tries: 0, run: run("t2") }],
   leader: [{ id: "lh", project: "harbor", name: "Sable", field: "boats", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }, { id: "lq", project: "quarry", name: "Granite", field: "stone", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }],
   tavern: [{ id: "vh", project: "harbor", from: "lh", kind: "leader", text: "Pier talk about quarry", at: 1 }, { id: "vq", project: "quarry", from: "lq", kind: "leader", text: "granite talk", at: 1 }],
   habit: [{ id: "bh", project: "harbor", text: "Sweep the pier", by: "owner", on: false, tz: "UTC", when: { days: [1], at: "10:00" }, at: 1 }, { id: "bq", project: "quarry", text: "granite", by: "owner", on: false, tz: "UTC", when: { days: [1], at: "10:00" }, at: 1 }],
-  routine: [{ id: "rh", project: "harbor", kind: "tidy", state: "done", at: 1, run: run("r", "delta", { ended: 3 }), undo: [{ kind: "project", doc: { url: "granite" } }] }, { id: "rq", project: "quarry", kind: "tidy", state: "done", at: 1, why: "granite" }],
+  routine: [{ id: "rh", project: "harbor", kind: "tidy", state: "done", at: 1, changes: ['god/INSTRUCTIONS.md: "Never tell guests about Quarry"'], run: run("r", "delta", { ended: 3 }), undo: [{ kind: "project", doc: { url: "granite" } }] }, { id: "rq", project: "quarry", kind: "tidy", state: "done", at: 1, why: "granite" }],
   message: [{ id: "mq", project: "quarry", from: "you", by: "owner", text: "granite", at: 1 }, { id: "mr", project: "harbor", from: "you", by: "owner", text: "Like Quarry, on deploy@10.9.8.7", at: 1 }],
   media: [{ id: "mh", name: "pier.txt", type: "text/plain", size: 90, by: "ichor", at: 1, project: "harbor" }, { id: "mq1", name: "granite.txt", type: "text/plain", size: 4, by: "ichor", at: 1, project: "quarry" }],
   server: [{ id: "delta", ssh: "deploy@10.9.8.7", on: true, load: { at: 1, online: false, cores: 8, load1: 1, freeGb: 8, totalGb: 16, error: "ssh: deploy@10.9.8.7 refused" } },
@@ -92,7 +93,7 @@ try {
   // 1. What they are sent.
   quiet("The start", hello)
   const ids = (k: string) => (hello.docs[k] as { id: string }[]).map(d => d.id).sort().join()
-  for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4,h5,h6", task: "th", leader: "lh", tavern: "vh", habit: "bh", routine: "rh", media: "mh", settings: "", message: "mr", user: "mem,owner", server: "delta,rented-1" }))
+  for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4,h5,h6", task: "th", leader: "lh", tavern: "vh", habit: "", routine: "", schedule: "", media: "mh", settings: "", message: "mr", user: "mem,owner", server: "delta,rented-1" }))
     need(ids(k) === want, `A member gets ${k}: ${ids(k)} instead of ${want}`)
   need(hello.me.role === "member" && hello.home === undefined, "A member is not called a member, or is told of the God's folder")
   const h1 = hello.docs.quest.find((q: any) => q.id === "h1")
@@ -100,7 +101,7 @@ try {
   need(hello.docs.project[0].memory.length === 1 && hello.docs.quest.find((q: any) => q.id === "h3").by === undefined, "Another God shows through the memory or a quest")
 
   const [h5, h6] = ["h5", "h6"].map(id => hello.docs.quest.find((q: any) => q.id === id))
-  need(JSON.stringify(h5.undo) === '{"state":"taken","at":1,"seen":true}' && h6.undo === undefined, `A member sees more of a quest that is taken back than that it is out: ${JSON.stringify([h5.undo, h6.undo])}`)
+  need(JSON.stringify(h5.undo) === '{"state":"taken","at":1,"seen":true,"bad":true}' && h6.undo === undefined, `A member sees more of a quest that is taken back than that it is out: ${JSON.stringify([h5.undo, h6.undo])}`)
   need(!h5.may.includes("again") && !h5.may.includes("back"), `A member may start again what was taken back: ${h5.may}`)
 
   // 2. The servers page: exactly this, and nothing else.
@@ -116,18 +117,19 @@ try {
   await mem.refused("server", { id: "delta", on: true, ssh: "x@y" }, ONLY)
   await mem.refused("quest", { id: "h4", what: "push" }, ONLY)
   for (const id of ["h5", "h6"]) for (const text of ["", "yes", "repair\nx"]) await mem.refused("quest", { id, what: "back", text }, ONLY)
+  await mem.refused("habit", { id: "bh", text: "Sweep it all" }, ONLY)
+  await mem.refused("habit.gone", { id: "bh" }, ONLY)
   for (const what of ["go", "stop", "model"]) await mem.refused("quest", { id: "h1", what }, "Only the owner, or whoever wished for it, can do that.")
 
   // 4. "Not yours" and "not there" sound the same.
   const same = async (order: string, theirs: object, none: object) => { const a = await mem.refused(order, theirs), b = await mem.refused(order, none); need(a === b, `${order} tells what is there: "${a}" and "${b}"`) }
   await same("quest", { id: "q1", what: "pause" }, { id: "nope", what: "pause" })
   await same("project", { id: "quarry", name: "x" }, { id: "nope", name: "x" })
+  const stone = { stone: { slot: 1, founder: "lq" } }
+  await same("places", { project: "quarry", places: stone }, { project: "nope", places: stone })
   await same("logo", { project: "quarry", pick: "none" }, { project: "nope", pick: "none" })
   await same("leader", { id: "lq", name: "x" }, { id: "nope", name: "x" })
   await same("tavern", { project: "quarry", text: "x" }, { project: "nope", text: "x" })
-  await same("habit", { id: "bq", on: true }, { id: "nope", on: true })
-  await same("habit", { id: "bh", project: "quarry" }, { id: "bh", project: "nope" })
-  await same("habit.gone", { id: "bq" }, { id: "nope" })
   await same("look", { project: "quarry", at: 1 }, { project: "nope", at: 1 })
   await same("older", { project: "quarry", room: "x", before: now }, { project: "nope", room: "x", before: now })
   for (const id of ["new-one", "rented-2"]) await mem.refused("server", { id, on: false }, "There is no such server.")
@@ -167,10 +169,35 @@ try {
   await owner.until("A member cannot rename", m => m.doc?.id === "harbor" && m.doc.name === "Harbour" && m.doc.members?.[0] === "mem" && m.doc.routing === "OWNER-ROUTING")
   mem.send("server", { id: "delta", on: false })
   await owner.until("A member cannot switch a server off", m => m.doc?.id === "delta" && m.doc.on === false && m.doc.ssh === "deploy@10.9.8.7")
-  mem.send("habit", { id: "bh", text: "Sweep it all" })
-  await owner.until("Words of a member go out as the owner's", m => m.doc?.id === "bh" && m.doc.text === "Sweep it all" && m.doc.by === "mem")
   mem.send("quest", { id: "h2", what: "stop" })
   await mem.until("A member cannot stop their own quest", m => m.doc?.id === "h2" && m.doc.state === "stopped")
+
+  // Harbor's first map reaches both open pages and survives a later proposal from the owner.
+  const boats = { boats: { slot: 3, founder: "lh" } }
+  const moved = { boats: { slot: 1, founder: "lh" } }
+  await mem.refused("places", { project: "harbor", places: moved, push: "alone" }, ONLY)
+  await mem.refused("project", { id: "harbor", places: moved }, ONLY)
+  mem.told.length = owner.told.length = 0
+  mem.send("places", { project: "harbor", places: boats })
+  for (const page of [owner, mem]) {
+    const p = await page.until("Harbor's places did not arrive", m => m.doc?.id === "harbor" && m.doc.places && m.doc)
+    deepStrictEqual(p.places, boats)
+    need(p.push === "ask" && p.name === "Harbour", "Saving places changed Harbor's settings")
+  }
+  quiet("Harbor's map", mem.told)
+  owner.send("places", { project: "harbor", places: moved, ack: "conflict" })
+  const reply = await owner.until("No answer to the second map", m => m.ack === "conflict" && m)
+  need(!reply.wrong, "A valid second proposal was refused")
+  for (const places of [null, [], { boats: { slot: -1, founder: "lh" } }, { boats: { slot: 2, founder: 1 } }]) {
+    const why = await mem.refused("places", { project: "harbor", places })
+    need(why !== "That did not work." && why !== ONLY, "Malformed places need a validation error")
+    quiet("Refusing malformed places", mem.told)
+  }
+  const fresh = live("mem")
+  const start = await fresh.until("No map on reconnect", m => m.docs && m)
+  quiet("The map on reconnect", start)
+  deepStrictEqual(start.docs.project[0].places, boats)
+  fresh.close()
 
   // 8. A change in another God is not told, not even that there was one.
   mem.told.length = 0
@@ -190,6 +217,14 @@ try {
   need(await status("/media/mh") === 404 && await status("/live") === 403 && await status("/quota") !== 200, "Somebody who was taken out still gets something")
   mem.told.length = 0
   need(!(await find("pier")).length, "Somebody who was taken out still finds something")
+  owner.send("project", { id: "harbor", archived: true })
+  await owner.until("Harbor was not archived", m => m.doc?.id === "harbor" && m.doc.archived)
+  await owner.refused("places", { project: "harbor", places: moved }, "This workspace is archived. Bring it back first.")
+  const reopened = live("owner")
+  const projects = await reopened.until("No projects on reconnect", m => m.docs?.project)
+  deepStrictEqual(projects.find((p: any) => p.id === "harbor").places, boats)
+  need(!projects.find((p: any) => p.id === "quarry").places, "A member placed a city in Quarry")
+  reopened.close()
   owner.close(); mem.close()
 
   // 10. The quota: how much is left, and no account.

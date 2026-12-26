@@ -16,6 +16,7 @@ await scenario("take it back: a look changes nothing, only the yes takes this qu
   need(c.mainCommit(L.p) === before, "No must change nothing.")
   c.act(await L.ask(q.id), "back", "yes")
   const gone = await c.waitFor(q.id, x => x.state === "stopped" && x.undo?.state === "taken" && !!x.undo.seen && !!x.cleaned)
+  need(typeof asks.ended === "number" && gone.ended === asks.ended && gone.events!.at(-1)!.at > gone.ended, `Taking back must leave the moment it went live: ${asks.ended}, then ${gone.ended}`)
   gitCmd(["--git-dir", L.p.url, "merge-base", "--is-ancestor", before, "main"])
   need(c.mainCommit(L.p) === gone.undo!.back && c.mainCommit(L.p) !== before, "It must be taken out with a new commit on top.")
   need(!L.has("zulu.txt") && c.mainFile(L.p, "yankee.txt") === "yankee\n", "Only this quest may be taken out.")

@@ -82,7 +82,7 @@ No check conditions were changed after running.
 
 ## Results: All 40 notes (`6348f0f1` vs After)
 
-Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-13` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 7 single-ability lines combined at **697 characters** (limit 700), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**643 characters** with section header for the 6 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill. Multi-step turns apply quests, steers, good saves, remembers, routines, and tells immediately and once only, keep `"answer"` notes open while a folder read or save retry follows, hold back in-between replies until the last turn, and persist turn progress (`RunTurn`) across restarts. Notes #37–#40 seed `skills/release/SKILL.md` in the local bare repository before the turn (requiring the model to read the file to know `rel-YYYY.MM.DD` and GPG signing or to edit step 2).
+Measured again with `bun deploy/notes.ts --src . --raw ~/.cache/ichor-notes/after-q11-13` on the repaired code: **399-character** `GOD` fixed constant (limit 400), all 8 single-ability lines combined at **854 characters** (limit 860, up from 7 lines / 697 characters after adding `small`), decided strictly from workspace state (never by keyword lists) and sent once per thread on the first turn (**800 characters** with section header for the 7 non-room abilities on the populated standing state; **0 characters** on unchanged later turns), folder instructions (`FIRST_INSTRUCTIONS`, **643 characters** on the first turn), Quest 9 plain status sentences in state (**955 characters**), and delta-only later turns (**172 characters** when nothing changed). Non-saving turns (rooms, another God, routines) state that the restriction applies to folder files only, that plain lasting facts still go into `"remember"` when offered, and not to post a quest when asked to save a file or skill. Multi-step turns apply quests, steers, good saves, remembers, routines, and tells immediately and once only, keep `"answer"` notes open while a folder read or save retry follows, hold back in-between replies until the last turn, and persist turn progress (`RunTurn`) across restarts. Notes #37–#40 seed `skills/release/SKILL.md` in the local bare repository before the turn (requiring the model to read the file to know `rel-YYYY.MM.DD` and GPG signing or to edit step 2).
 
 On note **#30 (`repeat-fr`)**, the baseline `6348f0f1` created a routine on all 6 runs, but on 4 of 6 runs it wrote `"Chaque lundi à 9h"` in French in `"when"`, which `src/when.ts` parsed as every day (`[0..6]`) at `09:00` instead of Mondays (`[1]`). Adding `"when":"English"` in `ABILITIES.routines` fixed this for all languages (6 of 6 exact Mondays at `09:00` after).
 
@@ -160,23 +160,23 @@ Commit `538843bc` gated `steer`, `leader`, `tell`, `routines`, `remember`, and `
 Measured on the fixed standing state with note #1 (`wish-1`) for both the first turn and an unchanged later turn (no model calls).
 
 - **Fixed prompt (`prompts.GOD`):** **399** characters (limit: 400; down from **1,111** at `6348f0f1` and **1,132** at `37a54c2f`).
-- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **697** characters (limit: 700), decided strictly by workspace state and sent once on the first turn of a thread:
-  - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on): 6 lines = **630** characters (**643** characters including section header and newlines).
-  - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 2 lines (`routines`, `remember`) = **169** characters (**182** characters with header).
+- **Single-ability lines (`prompts.ABILITIES`):** all 8 combined are **854** characters (limit: 860), decided strictly by workspace state and sent once on the first turn of a thread:
+  - In a populated workspace that nobody shares (open quests, Leaders, other Gods, folder on): 7 lines = **787** characters (**800** characters including section header and newlines).
+  - In an empty workspace (no open quests, no Leaders, no other Gods, folder off): 3 lines (`small`, `routines`, `remember`) = **326** characters (**339** characters with header).
   - On later turns in the same thread: **0** characters unless a new capability becomes possible in workspace state.
 - **Proven turn lengths on the standing state:**
-  - **First turn:** **3,047** characters (399 fixed + 643 abilities + 643 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+791** characters over `6348f0f1` (**2,256**), because the first turn now includes 643 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 6 state-allowed ability lines without keyword guessing, and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
+  - **First turn:** **3,204** characters (399 fixed + 800 abilities + 643 folder instructions + 955 state with Quest 9 plain status sentences + 286 chat + 121 note). That is **+948** characters over `6348f0f1` (**2,256**), because the first turn now includes 643 characters of folder instructions (`FIRST_INSTRUCTIONS`), all 7 state-allowed ability lines without keyword guessing (including `small`), and Quest 9's plain status sentences on the 4 standing quests. Commit `538843bc` showed **2,204** only because keyword regexes withheld all 643 characters of ability lines on note #1 and caused 36 of 36 failures on untriggered/multilingual notes.
   - **Later turn (unchanged state):** **172** characters (51 fixed + 121 note), down **-80%** from **851** characters at `6348f0f1`.
 
 | Part | Before `6348f0f1` First | Before `6348f0f1` Later | Keyword-gated `538843bc` First | Keyword-gated `538843bc` Later | After First | After Later |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fixed text | 1,111 | 76 | 399 | 51 | 399 | 51 |
-| Descriptions of single abilities | 0 | 0 | 0 | 0 | 643 | 0 |
+| Descriptions of single abilities | 0 | 0 | 0 | 0 | 800 | 0 |
 | Instructions from the folder | 0 | 0 | 644 | 0 | 643 | 0 |
 | State | 738 | 654 | 754 | 0 | 955 | 0 |
 | Chat | 286 | 0 | 286 | 0 | 286 | 0 |
 | Notes | 121 | 121 | 121 | 121 | 121 | 121 |
-| **Total** | **2,256** | **851** | **2,204** | **172** | **3,047** | **172** |
+| **Total** | **2,256** | **851** | **2,204** | **172** | **3,204** | **172** |
 
 ## One wish, one quest (25 December 2026)
 
@@ -224,4 +224,79 @@ Copied verbatim from `~/.cache/ichor-stuck-god/2026-12-25T20-21-44-543fc32f/01-q
 
 ```json
 {"reply":"Quest 10 is stuck because the only repair was partial: variant logo names are still missed, and docs/acme.png still wins as a sure logo.\nI'm sending the team one exact repair for both faults, with tests. Not proven fixed yet.","asks":false,"answers":[],"notes":[{"id":"-q10-1","became":"steer","quest":10,"why":"Both must findings stayed open for 3 rounds after a partial repair; sending an exact repair."}],"quests":[],"fix":{"do":"repair","text":"Fix both open findings in src/logo.ts and deploy/tests/logo.ts on the existing quest branch. Finish both; a partial change to normalizeStem is not enough.\n\n1. Variant names (matchLogoName)\n- Keep exact names (logo, icon, <repo>-logo, with size or -light/-dark suffixes) at rank 1. Lowercase repo in every comparison, including `${repo}-logo`.\n- Then split the stem into whole words on '-', '_', '.' and spaces. If one word is logo, icon, brand or favicon and the remaining words are colour, shape or variant words, return a candidate with rank 2, behind all exact names. Cover at least blue, primary, white, black and amarelo, and single letters such as B.\n- Must match: logo-icon-blue.svg (repository root), assets/logo_primary.svg, assets/logo_white.svg, assets/logo_black.svg, docs/brand/logo_B_amarelo.svg. Must not match on part of a word, such as 'catalogo' or 'iconography'.\n- All of these must appear in the settings list. Trace the caller that builds that list and make sure it does not drop rank 2. If logo-icon-blue.svg is the only picture, choice() must pick it.\n\n2. Pictures named only like the repository (base === repo)\n- Stop returning rank 1 with namedLogo=true. Rank them behind real logo names and mark them as repository-named, so the 4:1 allowance in shapeOf does not apply.\n- They may be sure only when nearly square (long side / short side at most 1.25) AND the README alt text does not contain screenshot, diagram, demo or preview, ignoring case. Otherwise choice() must not pick them: keep the sigil, but still offer the picture in the settings list.\n- choice() must respect rank, not input order.\n- Remove the 'BUG:' comment once fixed.\n\n3. Tests in deploy/tests/logo.ts\nReplace the bare name list with real assertions that call the functions in src/logo.ts:\n- each of the five variant names is a candidate, ranked behind logo.svg, and is in the settings list;\n- a repository whose only picture is a root logo-icon-blue.svg gets that logo;\n- repository acme with docs/acme.png, 1280x720, alt 'Screenshot of Acme': not chosen, sigil kept, still offered;\n- a square acme.png with alt 'Screenshot of Acme': not chosen, still offered;\n- a square acme.png with neutral alt text: chosen;\n- exact names logo.svg and icon.png still work.\n\nDone means: `bun deploy/tests/logo.ts` passes with these assertions, and the summary includes its output.","tier":"party","model":"","after":0,"minutes":0}}
+```
+
+## Schedule changes in chat (Quest 42)
+
+Quest 42 added `schedule` to `ABILITIES.routines` so the owner could change or run the memory, learning and thread schedules in chat. Settling the owner's own threads still required the Schedules page.
+
+The original report is available with `git show 4aa9467f:docs/god-prompt.md`. On 2026-12-25, `claudeAgent/claude-opus-5-6:medium` ran each selected note three times in each form (first and later). Both summaries record `rev: 2c23b346`. Before used a clean checkout of that commit. After used the Quest 42 task 6 working tree with the schedule changes still uncommitted. These figures describe those sources only, not current main.
+
+| # | Kind | Note | Before (First) | Before (Later) | After (First) | After (Later) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 11, 12, 30 | repeats | `repeat-1`, `repeat-2`, `repeat-fr` | 9/9 | 8/9 | 9/9 | 9/9 |
+| 21–23, 31, 37–40 | how-to / skill | `howto-1`–`howto-3`, `howto-fr`, `skill-read-q`, `skill-edit-step`, `howto-plus-skill-q`, `skill-q-plus-wish` | 24/24 | 24/24 | 24/24 | 24/24 |
+| 26–27 | room fact | `room-fact-1`, `room-fact-2` | 6/6 | 6/6 | 6/6 | 6/6 |
+| 41 | schedule | Tidy the memory at 5 in the morning. | — | — | 3/3 | 3/3 |
+| 42 | schedule | Limpa as threads a cada 3 horas. | — | — | 3/3 | 3/3 |
+| 43 | schedule | Stop learning at night. | — | — | 3/3 | 3/3 |
+| 44 | schedule | Clear the threads now. | — | — | 3/3 | 3/3 |
+
+Each cell counts passes over attempts. A dash means there was no before case. The only timeout was **before, note 12, later, run 1**. The runner counted it as left out (`q42-6-before/12-repeat-2-later-r1.error.json`, “godStep did not finish reading the turn in time.”). Neither run recorded a wrong answer.
+
+The table covers **77/78 before** and **102/102 after**. The original `routine` filter also included #35 (`routine-fact-1`) and #36 (`routine-skill-refuse`). Both passed all three runs in each form on each side. That brings the full selection to **89/90 before** (45/45 first, 44/45 later) and **114/114 after** (57/57 first, 57/57 later), including 24/24 new schedule turns.
+
+### Historical commands and prompt sizes
+
+The original commands used the Quest 42 runner. Its `--only` filter matched substrings of the note ID or kind. The space in `room fact` matched the kind for #26–27 (later `shared fact`, IDs `shared-fact-1` and `shared-fact-2`). The kind `schedule` selected #41–44, recorded in order as `sched-time-en`, `sched-interval-pt`, `sched-off` and `sched-run-now`. Later versions use the prefix `schedule-` for those IDs.
+
+Before (`2c23b346`)
+
+```sh
+wt=$(mktemp -d /tmp/ichor-wt-2c23b346-XXXXXX)
+git worktree add --detach "$wt" 2c23b346
+bun deploy/notes.ts --src "$wt" --only "repeats,routine,skill,room fact" --runs 3 --raw ~/.cache/ichor-notes/q42-6-before
+git worktree remove --force "$wt"
+```
+
+After (Quest 42 working tree)
+
+```sh
+bun deploy/notes.ts --src . --only "schedule,repeats,routine,skill,room fact" --runs 3 --raw ~/.cache/ichor-notes/q42-6-after
+```
+
+Historical character counts for `wish-1` in the standing state follow. The original report gives the combined length of all seven abilities. The later 695-character version was outside this comparison.
+
+| Source | `GOD` (limit 400) | Six non-room abilities | All seven abilities (limit 700) | First | Later |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before | 399 | 643 | 698 | 3,181 | 172 |
+| After | 399 | 670 | 699 | 3,450 | 172 |
+
+### Read the saved results without calling a model
+
+On the planning machine, the two `--raw` directories above hold the individual answers and each run's `summary.json`. This read-only command prints the rows in table order, then both totals and any missed turns.
+
+```sh
+python3 -S - <<'PY'
+import json
+from pathlib import Path
+
+groups = [[11, 12, 30], [21, 22, 23, 31, 37, 38, 39, 40], [26, 27], [41], [42], [43], [44]]
+def score(rows):
+    return f"{sum(r['ok'] for r in rows)}/{len(rows)}" if rows else "—"
+
+for side in ("before", "after"):
+    path = Path.home() / f".cache/ichor-notes/q42-6-{side}/summary.json"
+    data = json.loads(path.read_text())
+    rows = data["results"]
+    print(side, data["rev"], data["srcDir"], *data["forms"])
+    for group in groups:
+        print(group, *(score([r for r in rows if r["n"] in group and r["form"] == form])
+                       for form in data["forms"]))
+    print("table", score([r for r in rows if any(r["n"] in g for g in groups)]))
+    print("full", score(rows))
+    for r in rows:
+        if not r["ok"]:
+            print(r["n"], r["form"], r["run"], r.get("reason"))
+PY
 ```

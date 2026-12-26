@@ -11,7 +11,7 @@ export const orders = {
     if (!note) no("That needs to be one line of text.")
     const memory = [...(p.memory ?? [])]
     if (memory.some(m => m.text.toLowerCase() === note.toLowerCase())) return
-    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now() })
+    memory.push({ id: newId(), text: note, from: "the owner", at: Date.now(), said: true })
     save("project", { ...p, memory: memory.slice(-60) })
   },
   "memory.forget"(x) {

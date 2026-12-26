@@ -34,6 +34,8 @@ export type LineQuest = {
   buildsOn?: number[]
   /** True when the quest's workspace is archived. */
   archived?: boolean
+  /** True when the quest is in the fast lane (never waits behind others and never holds others). */
+  small?: boolean
 }
 
 export type LineDecision =
@@ -51,11 +53,11 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
   return !q.anyway && !!(q.behind?.length)
 }
 
-/** Whether a quest really works right now: begun, in an active state, not archived, and not itself held. */
+/** Whether a quest really works right now: begun, in an active state, not archived, not small, and not itself held. */
 export function reallyWorking(
-  q: Pick<LineQuest, "state" | "replanned" | "begun" | "anyway" | "behind" | "archived">,
+  q: Pick<LineQuest, "state" | "replanned" | "begun" | "anyway" | "behind" | "archived" | "small">,
 ): boolean {
-  return !q.archived && q.begun && isActiveState(q) && !isHeld(q)
+  return !q.archived && !q.small && q.begun && isActiveState(q) && !isHeld(q)
 }
 
 /** Whether another quest may begin. Only memory counts: `agentsFit` more agents fit, and quests that have just begun take one each. */
@@ -74,17 +76,19 @@ export function compareLine(
   return pa - pb || a.at - b.at || a.n - b.n
 }
 
-/** Quests named in a quest's wish that are still open (not delivered, stopped, or stuck after pushing). */
-export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "pushed">>(
+/** Quests named in a quest's wish that are still open (not delivered, stopped, small, or stuck after pushing). */
+export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "pushed" | "small">>(
   q: T,
   allQuests: readonly T[],
 ): T[] {
+  if (q.small) return []
   const nums = q.buildsOn
   if (!nums?.length) return []
   const wanted = new Set(nums)
   return allQuests
     .filter(o =>
       o.project === q.project
+      && !o.small
       && o.n < q.n
       && wanted.has(o.n)
       && !isEnded(o.state)
@@ -103,7 +107,7 @@ export function decideLine(
   opts: { now: number; agentsFit: (project: string) => number },
 ): LineDecision[] {
   const candidates = allQuests
-    .filter(q => !q.archived && q.state === "working" && !q.begun && q.tasks > 0)
+    .filter(q => !q.archived && !q.small && q.state === "working" && !q.begun && q.tasks > 0)
     .sort((a, b) => compareLine(a, b, opts.now))
   if (!candidates.length) return []
 

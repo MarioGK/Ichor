@@ -29,6 +29,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react"
+import { overAt } from "../../clock.ts"
 import { sortsThroughGod } from "../../additions.ts"
 import { noticeOf } from "../../notice.ts"
 import { hide } from "../../secret.ts"
@@ -651,6 +652,8 @@ function describeServers(rule: Project["rule"] | undefined, servers: readonly st
 function suggestTitleOf(s: Suggest): string {
   if (s.kind === "model") return `Model of the ${tierLabel(s.tier)}`
   if (s.kind === "servers") return "Servers"
+  if (s.kind === "rule") return `Rule in ${s.place}`
+  if (s.kind === "skill") return `Skill "${s.name}"`
   return `Wish for ${s.target || "Ichor"}`
 }
 
@@ -689,14 +692,23 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
       ? (s.was ?? project?.models?.[s.tier] ?? "none") || "none"
       : s.kind === "servers"
         ? describeServers(s.wasRule ?? project?.rule, s.wasServers ?? project?.servers)
-        : undefined
+        : s.kind === "rule"
+          ? s.old
+          : undefined
 
   const toValue =
     s.kind === "model"
       ? s.model
       : s.kind === "servers"
         ? describeServers(s.rule, s.servers)
-        : s.text
+        : s.kind === "rule"
+          ? s.text || "Would be removed"
+          : s.text
+
+  const doLabel = s.kind === "skill" ? "Add the skill" : "Do it"
+  const doBusyLabel = s.kind === "skill" ? "Adding…" : "Doing it…"
+  const noLabel = s.kind === "rule" ? "Keep my words" : "No"
+  const noBusyLabel = s.kind === "rule" ? "Keeping…" : "Declining…"
 
   const outcome =
     s.result || (s.state === "done" ? "Done." : "Declined. Ichor will not suggest this again.")
@@ -704,7 +716,9 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
   const shortLine =
     s.kind === "wish"
       ? toValue
-      : `${fromValue} → ${toValue}`
+      : s.kind === "skill"
+        ? s.description
+        : `${fromValue} → ${toValue}`
 
   return (
     <article
@@ -744,7 +758,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
               disabled={!connected || !!busyAct}
               onClick={() => send("do")}
             >
-              {busyAct === "do" ? "Doing it…" : "Do it"}
+              {busyAct === "do" ? doBusyLabel : doLabel}
             </Button>
           </div>
         )}
@@ -762,6 +776,38 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
                 <span className="gb-suggest-label">Wish</span>
                 <p className="gb-suggest-val">{toValue}</p>
               </div>
+            </div>
+          ) : s.kind === "rule" ? (
+            <div className="gb-suggest-diff">
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Your words now</span>
+                <span className="gb-suggest-val">{s.old}</span>
+              </div>
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">{s.text ? "New words" : "Change"}</span>
+                <span className="gb-suggest-val gb-suggest-to">{toValue}</span>
+              </div>
+            </div>
+          ) : s.kind === "skill" ? (
+            <div className="gb-suggest-diff" data-wish="">
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">Name</span>
+                <span className="gb-suggest-val">{s.name}</span>
+              </div>
+              <div className="gb-suggest-row">
+                <span className="gb-suggest-label">What it is for</span>
+                <span className="gb-suggest-val">{s.description}</span>
+              </div>
+              {s.from?.length > 0 && (
+                <div className="gb-suggest-row">
+                  <span className="gb-suggest-label">From</span>
+                  <span className="gb-suggest-val">{s.from.join(", ")}</span>
+                </div>
+              )}
+              <details className="suggest-fold">
+                <summary className="fold-sum"><Icon name="down" size={14} />Read the skill</summary>
+                <pre className="suggest-skill-text">{toValue}</pre>
+              </details>
             </div>
           ) : (
             <div className="gb-suggest-diff">
@@ -787,7 +833,7 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
                 disabled={!connected || !!busyAct}
                 onClick={() => send("no")}
               >
-                {busyAct === "no" ? "Declining…" : "No"}
+                {busyAct === "no" ? noBusyLabel : noLabel}
               </Button>
               {!connected && <small className="gb-suggest-wait" role="status">Waiting for connection…</small>}
             </div>
@@ -959,8 +1005,8 @@ function CardStepLine({
 }) {
   return (
     <div className="gb-steps-wrap">
-      <ol className="gb-steps" data-way="" aria-label="Quest steps">
-        {qSteps.map(s => {
+      <ol className="gb-steps" data-way="" data-steps={qSteps.length} aria-label="Quest steps">
+        {qSteps.map((s, idx) => {
           const isCurrent = s.state === "now" || s.state === "stuck"
           const showMs = !guest && s.ms !== undefined && (s.state === "done" || isCurrent)
           return (
@@ -969,7 +1015,7 @@ function CardStepLine({
               className="gb-step"
               data-step={s.step}
               data-step-state={s.state}
-              data-way-start={s.step === "plan" ? "" : undefined}
+              data-way-start={idx === 0 ? "" : undefined}
               data-goal={s.step === "live" ? "" : undefined}
               aria-current={isCurrent ? "step" : undefined}
             >
@@ -1156,7 +1202,7 @@ function CardActionRow({
             value={draft}
             onChange={e => type(e.target.value)}
             aria-label={write === "change" ? "What to change" : "What to add"}
-            placeholder={write === "change" ? "What should be different?" : "What else should the Leader know or do?"}
+            placeholder={write === "change" ? "What should be different?" : q.small ? "What else should the builder know or do?" : "What else should the Leader know or do?"}
             onKeyDown={e => {
               if (sends(e)) {
                 e.preventDefault()
@@ -1385,12 +1431,12 @@ export const QuestCardView = memo(function QuestCardView({
       <div className="gb-row-top">
         <div className="gb-row-art">
           <QuestArt q={q} size={rowKind === "run" ? 36 : 34} />
-          {owner && rowKind === "run" && (
+          {owner && rowKind === "run" && !q.small && (
             <span className="gb-being-badge" title={hero ? `${hero.name} (Lv ${hero.level})` : "Leader at work"}>
               <BeingArt hero={hero} state={beingStateForQuest(q)} size={22} />
             </span>
           )}
-          {owner && rowKind !== "run" && !isOpen && (
+          {owner && rowKind !== "run" && !isOpen && !q.small && (
             <span className="face" aria-hidden="true" />
           )}
         </div>
@@ -1441,13 +1487,13 @@ export const QuestCardView = memo(function QuestCardView({
         <div className="gb-row-detail">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              {owner && (
+              {owner && !q.small && (
                 <BeingArt hero={hero} state={beingStateForQuest(q)} size={28} />
               )}
               <Tag tone={rowTone} pulse={rowKind === "run"} shape={showNeeds ? "bolt" : "dot"}>
                 {glance.state}
               </Tag>
-              {owner && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
+              {owner && !q.small && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
             </div>
             {owner && <CardAge q={q} now={overrideNow} />}
           </div>
@@ -2129,7 +2175,7 @@ export const QuestsView = memo(function QuestsView({
   const allGrouped = useMemo(() => {
     const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
     const doneNewest = (a: Quest, b: Quest) =>
-      (b.ended ?? b.at ?? 0) - (a.ended ?? a.at ?? 0) || (b.n ?? 0) - (a.n ?? 0)
+      (overAt(b) ?? b.at ?? 0) - (overAt(a) ?? a.at ?? 0) || (b.n ?? 0) - (a.n ?? 0)
 
     const buckets: Record<StatusGroup, Quest[]> = { you: [], run: [], wait: [], done: [] }
     const statusById = new Map<string, Status>()

@@ -4,7 +4,7 @@ import * as agents from "../agents.ts"
 import { forgetMachine } from "../elastic.ts"
 import { ownName } from "../own.ts"
 import { get, remove, save } from "../store.ts"
-import { no, match, id, flag, opt, SERVER, SSH } from "../asked.ts"
+import { no, match, id, flag, num, opt, SERVER, SSH } from "../asked.ts"
 
 export const orders = {
   server(x) {
@@ -28,5 +28,13 @@ export const orders = {
     }
     agents.revoke(name)
     remove("server", name)
+  },
+  "server.quiet"(x) {
+    const old = get("server", id(x.id)) ?? no("There is no such server.")
+    if (old.rented) no("Only your own servers can settle your own threads.")
+    const on = opt(x.on, flag) ?? false
+    const days = x.days === undefined ? (old.quietThreads?.days ?? 7) : num(x.days, 1, 365)
+    if (!Number.isInteger(days)) no("Days must be a whole number from 1 to 365.")
+    save("server", { ...old, quietThreads: { on, days } })
   },
 } satisfies Orders

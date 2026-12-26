@@ -28,7 +28,10 @@ await scenario("landed by hand: agents stop, the quest ends as live, and what wa
   await quests.byHand(c.store.get("quest", q.id)!, commit).catch((e: Error) => { no = e.message })
   need(no === "This commit is not on main." && c.store.get("quest", q.id)?.state === "working", `A commit that is not on main ended the quest: ${no}`)
   gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], dir); rmSync(dir, { recursive: true, force: true })
+  c.store.save("quest", { ...c.store.get("quest", q.id)!, proofs: [{ id: "P1", what: { run: "true" }, state: "runs" }, { id: "P2", what: { run: "true" }, state: "ok" }] })
   await quests.byHand(c.store.get("quest", q.id)!, commit.slice(0, 9), "There is a hand now.")
+  const shown = c.store.get("quest", q.id)!.proofs!
+  need(shown.map(x => x.state).join() === "none,ok" && !!shown[0]!.why?.includes("by hand"), `No proof may run for ever: ${JSON.stringify(shown)}`)
   const done = await c.waitFor(q.id, x => x.state === "delivered")
   need(done.commit === commit && done.built === "There is a hand now.", "The quest does not name what is live.")
   need(c.tasks(q.id).every(t => t.state === "done" && !!t.run?.ended), "An agent of the quest still works.")

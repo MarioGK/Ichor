@@ -374,7 +374,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gl-details-chev {
+  :root:not([data-motion="anyway"]) .gl-details-chev {
     transition: none !important;
   }
 }

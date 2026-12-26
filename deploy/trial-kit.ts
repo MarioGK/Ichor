@@ -1,4 +1,5 @@
 /** A whole Ichor in one temporary folder, with a make-believe T3 Code and no model: what the scenarios in deploy/trials/ use. */
+import { Database } from "bun:sqlite"
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Load, Project, Quest, Task } from "../src/types.ts"
@@ -79,6 +80,10 @@ export const slowMod = await import("../src/slow.ts")
 export const needsMod = await import("../src/needs.ts")
 export const glanceMod = await import("../src/web/game/glance.ts")
 export const searchMod = await import("../src/search.ts")
+export const schedulesMod = await import("../src/schedules.ts")
+export const threadsMod = await import("../src/threads.ts")
+export const habitsMod = await import("../src/habits.ts")
+export const whenMod = await import("../src/when.ts")
 export const noticeMod = await import("../src/notice.ts")
 export const stuckFixtures = await import("./fixtures/stuck.ts")
 
@@ -276,9 +281,113 @@ export function refuseConfigure(threadId: string) {
 export function clearRefuseConfigure() {
   if (existsSync(refuseConfigureFile)) rmSync(refuseConfigureFile, { force: true })
 }
-export function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: number } | undefined {
+export function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: unknown[] | number | null; status?: string; title?: string; [k: string]: unknown } | undefined {
   const p = `${t3Home}/threads/${threadId}.json`
   return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined
+}
+export type SeedProject = { id: string; dir: string; title?: string; deletedAt?: string | null; archivedAt?: string | null }
+export function seedProject(p: SeedProject) {
+  const projectsFile = `${t3Home}/projects.json`
+  const list: { id?: string; dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  const title = p.title ?? p.id
+  const entry = { id: p.id, dir: p.dir, title }
+  const idx = list.findIndex(x => x.id === p.id || x.dir === p.dir)
+  if (idx >= 0) list[idx] = entry
+  else list.push(entry)
+  writeFileSync(projectsFile, JSON.stringify(list))
+
+  const dbPath = `${t3Home}/userdata/statev2.sqlite`
+  mkdirSync(dirname(dbPath), { recursive: true })
+  const db = new Database(dbPath, { create: true })
+  try {
+    db.run("CREATE TABLE IF NOT EXISTS projection_projects (project_id TEXT PRIMARY KEY, title TEXT, workspace_root TEXT, deleted_at TEXT, archived_at TEXT)")
+    db.run(
+      "INSERT INTO projection_projects (project_id, title, workspace_root, deleted_at, archived_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET title=excluded.title, workspace_root=excluded.workspace_root, deleted_at=excluded.deleted_at, archived_at=excluded.archived_at",
+      [p.id, title, p.dir, p.deletedAt ?? null, p.archivedAt ?? null],
+    )
+  } finally {
+    db.close()
+  }
+  return entry
+}
+export type SeedThread = {
+  threadId?: string
+  id?: string
+  projectId?: string
+  projectDir?: string
+  title?: string
+  status?: string
+  branch?: string | null
+  worktree?: string
+  link?: string
+  createdAt?: string | number
+  updatedAt?: string | number
+  settled?: boolean
+  pendingBackgroundTasks?: unknown[] | number | null
+  pendingRequestCount?: number
+  waitingForInput?: boolean
+  blockedOnThreadWait?: boolean
+  pinned?: boolean
+  snoozed?: boolean
+  parentThreadId?: string | null
+  provider?: string
+  model?: string
+  effort?: string
+  runCount?: number
+  messages?: { role: string; text: string }[]
+  error?: unknown
+}
+export function seedThread(t: SeedThread) {
+  const threadId = t.threadId ?? t.id ?? `thr-${crypto.randomUUID().slice(0, 12)}`
+  const iso = (v: string | number | undefined, fallback: string) =>
+    v === undefined ? fallback : typeof v === "number" ? new Date(v).toISOString() : v
+  const nowIso = new Date().toISOString()
+  const createdAt = iso(t.createdAt, nowIso)
+  const updatedAt = iso(t.updatedAt, createdAt)
+  const threadsDir = `${t3Home}/threads`
+  mkdirSync(threadsDir, { recursive: true })
+  const projectsFile = `${t3Home}/projects.json`
+  const projects: { id?: string; dir: string; title: string }[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, "utf8")) : []
+  const byId = t.projectId ? projects.find(x => x.id === t.projectId) : undefined
+  const byDir = t.projectDir ? projects.find(x => x.dir === t.projectDir) : undefined
+  const projectDir = t.projectDir ?? byId?.dir ?? ""
+  const projectId = t.projectId ?? byDir?.id ?? ""
+  const provider = t.provider ?? "claudeAgent"
+  const model = t.model ?? "claude-opus-5-6"
+  const effort = t.effort ?? ""
+  const doc = {
+    threadId,
+    projectId,
+    projectDir,
+    title: t.title ?? "Untitled thread",
+    provider,
+    model,
+    effort,
+    fullModel: `${provider}/${model}${effort ? `:${effort}` : ""}`,
+    branch: t.branch ?? null,
+    worktree: t.worktree ?? "",
+    link: t.link ?? `t3://trial/${threadId}`,
+    status: t.status ?? "completed",
+    createdAt,
+    updatedAt,
+    settled: !!t.settled,
+    pendingBackgroundTasks: Array.isArray(t.pendingBackgroundTasks)
+      ? t.pendingBackgroundTasks
+      : typeof t.pendingBackgroundTasks === "number" && Number.isFinite(t.pendingBackgroundTasks) && t.pendingBackgroundTasks > 0
+        ? Array.from({ length: Math.floor(t.pendingBackgroundTasks) }, (_, i) => ({ id: `bg-${i + 1}` }))
+        : [],
+    pendingRequestCount: t.pendingRequestCount ?? (t.waitingForInput ? 1 : 0),
+    waitingForInput: !!t.waitingForInput,
+    blockedOnThreadWait: !!t.blockedOnThreadWait,
+    pinned: !!t.pinned,
+    snoozed: !!t.snoozed,
+    parentThreadId: t.parentThreadId ?? null,
+    runCount: t.runCount ?? 1,
+    messages: t.messages ?? [],
+    ...(t.error !== undefined ? { error: t.error } : {}),
+  }
+  writeFileSync(`${threadsDir}/${threadId}.json`, JSON.stringify(doc))
+  return doc
 }
 export function finishFakeThread(threadId: string, text: string) {
   const p = `${t3Home}/threads/${threadId}.json`

@@ -1,7 +1,7 @@
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
 import { type Turn, json, byRole } from "../trial-t3.ts"
-import { clockMod, origHour, scenario } from "../trial-kit.ts"
+import { quests, clockMod, origHour, scenario } from "../trial-kit.ts"
 
 await scenario("the hour: with nothing proven it starts again smaller, once, and nothing goes live", async c => {
   const p = c.project({ push: "alone" })
@@ -31,4 +31,11 @@ await scenario("the hour: with nothing proven it starts again smaller, once, and
   clockMod.HOUR.cut = 1; clockMod.HOUR.all = 1
   const stuck = await c.waitFor(q.id, x => x.state === "stuck")
   need(/second time/.test(stuck.why ?? "") && c.mainCommit(p) === main, `Only once, then it says so: ${stuck.why}`)
+  clockMod.HOUR.cut = origHour.cut; clockMod.HOUR.all = origHour.all
+  c.store.save("quest", { ...stuck, clock: { from: Date.now() - 125 * 60_000, again: 1 } })
+  quests.act(c.store.get("quest", q.id)!, "again")
+  await c.waitUntil("it is written again", () => c.tasks(q.id).some(t => t.state === "running" && t.run && !t.run.ended))
+  await Bun.sleep(1_000)
+  const on = c.store.get("quest", q.id)!
+  need(on.state === "working" && Date.now() - on.clock!.from < 60_000, `Try again gives it a new hour: ${on.state} ${on.why}`)
 })

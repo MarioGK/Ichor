@@ -76,6 +76,7 @@ export const RULE = {
     waits: { yes: false, why: "Wait recorded; only waitCause owner needs the owner." },
     on: { yes: false, why: "A wait ended and work continued." },
     step: { yes: false, why: "Internal progress step." },
+    large: { yes: false, why: "Small quest left the fast lane and goes the normal way." },
   } satisfies Record<Happened["what"], RuleEntry>,
 
   doc: {
@@ -91,6 +92,7 @@ export const RULE = {
     media: { yes: false, why: "Uploaded files never stop work on their own." },
     routine: { yes: false, why: "Nightly care runs and suggestions stand in chat; work does not stop." },
     habit: { yes: false, why: "Scheduled routines run on their own." },
+    schedule: { yes: false, why: "Built-in schedules run on their own." },
     settings: { yes: true, why: "Rented server billing or missing key can block waiting quests." },
   } satisfies Record<Kind, RuleEntry>,
 

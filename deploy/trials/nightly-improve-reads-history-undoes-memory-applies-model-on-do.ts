@@ -45,9 +45,9 @@ await scenario("nightly improve reads history, undoes memory, applies model on D
         carePrompt1 = t.message
         return json({
           changes: [
-            { kind: "memory", leader: leaders.tag(leaderId), text: "Verify file contents match done_means before shipping", why: "Q1 failed check once" },
-            { kind: "model", tier: "party", model: altParty, why: "Q1 needed a second try on party" },
-            { kind: "servers", rule: "only", servers: ["alpha"], why: "Prefer alpha after Q1" },
+            { kind: "memory", leader: leaders.tag(leaderId), text: "Verify file contents match done_means before shipping", why: "Q1 failed check once", source: ["Q1-F1"] },
+            { kind: "model", tier: "party", model: altParty, why: "Q1 needed a second try on party", source: ["Q1"] },
+            { kind: "servers", rule: "only", servers: ["alpha"], why: "Prefer alpha after Q1", source: ["Q1"] },
           ],
         })
       }
@@ -55,7 +55,7 @@ await scenario("nightly improve reads history, undoes memory, applies model on D
       // Propose the refused servers rule again: Ichor must drop it.
       return json({
         changes: [
-          { kind: "servers", rule: "only", servers: ["alpha"], why: "Retrying refused server rule" },
+          { kind: "servers", rule: "only", servers: ["alpha"], why: "Retrying refused server rule", source: ["Q2"] },
         ],
       })
     },
@@ -74,6 +74,9 @@ await scenario("nightly improve reads history, undoes memory, applies model on D
   need(r1 && r1.state === "done", `Expected improve #1 to succeed, got ${r1?.state}: ${r1?.why}`)
   need(carePrompt1.includes(`Q${done1.n}`) && carePrompt1.includes(historyMod.causeWords.fault) && carePrompt1.includes(altParty), `Improve prompt #1 missing numbers or models:\n${carePrompt1}`)
   need(carePrompt1.length < 30_000, `Improve prompt #1 too long: ${carePrompt1.length}`)
+
+  // Nothing new right after improve #1 -> improve does not start an agent.
+  need(careMod.nothing(c.store.get("project", p.id)!, "improve") !== undefined, "Improve must not start when nothing new happened since last run.")
 
   // Leader memory changed and taken back with Undo.
   const heroAfter1 = c.store.get("leader", leaderId)!
@@ -95,9 +98,6 @@ await scenario("nightly improve reads history, undoes memory, applies model on D
   need(modelDone.suggest?.state === "done" && c.store.get("project", p.id)!.models.party === altParty, "Model must update after 'Do it'.")
   const serverNo = suggestMod.answer(serverCard.id, "no")
   need(serverNo.suggest?.state === "no" && c.store.get("project", p.id)!.rule === "any", "Servers must stay unchanged after 'No'.")
-
-  // Nothing new since last run -> improve does not start an agent.
-  need(careMod.nothing(c.store.get("project", p.id)!, "improve") !== undefined, "Improve must not start when no quest ended since last run.")
 
   // Run quest 2 so improve #2 has new data.
   const q2 = c.post(c.store.get("project", p.id)!, { title: "Second quest", goal: "two.txt says ok" })

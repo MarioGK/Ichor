@@ -2,8 +2,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { need, root } from "./trial-root.ts"
-import { type Turn, type Agent, json, byRole } from "./trial-t3.ts"
-import { quests, setPause, trying, type ScenarioContext, scenario, passCheck, deployDir } from "./trial-kit.ts"
+import { type Trial, t3Home, gitCmd, store, cleanupMod, god, prompts, quests, setPause, going, leaders, mediaMod, models, serversMod, provenMod, provingMod, t3, historyMod, statusMod, careMod, suggestMod, sharedMod, homeMod, elasticMod, stuckMod, searchMod, schedulesMod, threadsMod, habitsMod, whenMod, trying, setHomeUrl, refuseSettle, readFakeThread, seedProject, seedThread, finishFakeThread, makeBareRepo, type ScenarioContext, scenario, passCheck, deployDir } from "./trial-kit.ts"
+import { type Turn, type Agent, json, seq, byRole } from "./trial-t3.ts"
 
 /** A project with a live page that always runs what main has, quests that each write a file, and a page that breaks when a bad file is there. */
 export const livePage = (c: Parameters<Parameters<typeof scenario>[1]>[0], own: boolean, page: { what: "page" | "signin" | "board"; saw: string }) => {
@@ -137,3 +137,12 @@ throw new Error("Restarted child did not deliver quest: " + JSON.stringify(store
   ])
   need(code === 0, `Restarted child (${scriptName}) failed: ${stderr || stdout}`)
 }
+
+// Each file in deploy/trials/ gets what `Trial` promises, and the parts of the engine itself.
+export const kit = {
+  scenario, need, json, byRole, passCheck, gitCmd, finishFakeThread,
+  seq, makeBareRepo, readFakeThread, refuseSettle, setHomeUrl, seedThread, seedProject, t3Home, root, store,
+  cleanup: cleanupMod, god, prompts, quests, going, leaders, media: mediaMod, models, proven: provenMod, proving: provingMod, t3,
+  history: historyMod, status: statusMod, care: careMod, suggest: suggestMod, shared: sharedMod, home: homeMod, elastic: elasticMod,
+  stuck: stuckMod, search: searchMod, schedules: schedulesMod, threads: threadsMod, habits: habitsMod, when: whenMod, servers: serversMod,
+} satisfies Trial & Record<string, unknown>

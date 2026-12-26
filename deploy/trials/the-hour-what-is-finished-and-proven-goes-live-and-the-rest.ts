@@ -1,7 +1,7 @@
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
 import { need } from "../trial-root.ts"
 import { type Turn, json, byRole } from "../trial-t3.ts"
-import { clockMod, origHour, scenario } from "../trial-kit.ts"
+import { quests, clockMod, origHour, scenario } from "../trial-kit.ts"
 
 await scenario("the hour: what is finished and proven goes live, and the rest becomes the next quest", async c => {
   const p = c.project({ push: "alone" })
@@ -33,6 +33,10 @@ await scenario("the hour: what is finished and proven goes live, and the rest be
   need(said.length === 1, `The owner hears it in one sentence, got ${said.length}.`)
   const next = c.store.all("quest").find(x => x.n === done.rest!.quest)!
   need(next.after?.includes(q.n) && next.words?.includes("Both of them") && next.goal.includes("BRIEF_late"), `Nothing of the wish may be lost: ${JSON.stringify(next)}`)
+  c.store.save("quest", { ...q, id: "first-open", n: 900, state: "working", rest: { quest: next.n, what: [] } } as never)
+  const pressed = quests.act(c.store.get("quest", next.id)!, "anyway")
+  need(!!pressed && !!pressed.note?.includes("rest of quest 900") && !c.store.get("quest", next.id)?.anyway, `The rest cannot begin without the code of the first: ${JSON.stringify(pressed)}`)
+  c.store.remove("quest", "first-open")
   await c.waitFor(next.id, x => x.state === "delivered" && !!x.cleaned)
   need(c.mainFile(p, "late.txt") === "ok\n" && restPrompt.includes("quick"), "The rest must go live by itself after it.")
 })

@@ -2,7 +2,7 @@
  * Plays the real Ichor engine through whole quests on this machine, without any model or real T3 Code.
  * Everything lives inside one temporary folder that is removed at the end, also after an error.
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { limit, pool, spawnGroup, tracker } from "./side.ts"
 import { ownTmp } from "./own-tmp.ts"
@@ -30,6 +30,8 @@ if (!root) {
     process.exit(1)
   }
 
+  const hostHome = process.env.HOME ?? ""
+  const hasMise = !!hostHome && existsSync(`${hostHome}/.local/share/mise`)
   const childEnv = (tmp: string, exact: string) => {
     const binDir = `${tmp}/bin`
     mkdirSync(binDir, { recursive: true })
@@ -54,11 +56,18 @@ exec bash -c "$cmd"
       ICHOR_TEST: "1",
       ICHOR_TRIAL_ROOT: tmp,
       ICHOR_TRIAL_EXACT: exact,
-      ICHOR_TRIAL_REAL_HOME: process.env.HOME ?? "",
+      ICHOR_TRIAL_REAL_HOME: hostHome,
       ICHOR_TRIAL_REAL_T3: process.env.T3CODE_HOME ?? "",
       ...(process.env.ICHOR_TRIAL_TIMES && { ICHOR_TRIAL_TIMES: "1" }),
       // To see quickly where a trial hangs, in milliseconds.
       ...(process.env.ICHOR_TRIAL_PATIENCE && { ICHOR_TRIAL_PATIENCE: process.env.ICHOR_TRIAL_PATIENCE }),
+      ...(hasMise ? {
+        MISE_DATA_DIR: `${hostHome}/.local/share/mise`,
+        MISE_CONFIG_DIR: `${hostHome}/.config/mise`,
+        MISE_STATE_DIR: `${hostHome}/.local/state/mise`,
+        MISE_CACHE_DIR: `${tmp}/mise-cache`,
+        MISE_AUTO_INSTALL: "0",
+      } : {}),
     }
   }
 

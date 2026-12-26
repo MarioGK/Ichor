@@ -336,6 +336,11 @@ async function runKeep() {
 
 // --- Mode: work ---
 
+/** Ends a socket at once: on a silent line close() waits for an answer that never comes. */
+function endNow(socket: WebSocket) {
+  try { (socket as unknown as { terminate(): void }).terminate() } catch {}
+}
+
 function drain(stream: ReadableStream<Uint8Array>) {
   const reader = stream.getReader(), decoder = new TextDecoder()
   let text = ""
@@ -459,6 +464,7 @@ async function runWork() {
   let updating = false
   let revoked = false
   let stopping = false
+  let jumped = false
   let backoff = RETRY_MIN_MS
   let lastRecv = Date.now()
   let lastPingSent = Date.now()
@@ -704,13 +710,14 @@ async function runWork() {
     lastTick = now
     if (gap > 15_000 || gap < -5_000) {
       if (ws && ws.readyState === WebSocket.OPEN) {
-        try { ws.close(4002, "clock jump") } catch {}
+        jumped = true
+        endNow(ws)
       }
       return
     }
     if (ws && ws.readyState === WebSocket.OPEN) {
       if (now - lastRecv > DEAD_MS) {
-        try { ws.close(4001, "ping timeout") } catch {}
+        endNow(ws)
         return
       }
       if (now - lastPingSent >= PING_MS) {
@@ -733,6 +740,7 @@ async function runWork() {
     let opened = false
     let closeCode = 0
     welcomed = false
+    jumped = false
     incoming.clear()
     outbound.clear()
 
@@ -790,7 +798,7 @@ async function runWork() {
       } catch {}
     }
 
-    if (opened && closeCode === 4002) {
+    if (opened && jumped) {
       backoff = RETRY_MIN_MS
       await Bun.sleep(200)
       continue
