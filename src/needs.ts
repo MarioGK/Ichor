@@ -76,6 +76,7 @@ export const RULE = {
     waits: { yes: false, why: "Wait recorded; only waitCause owner needs the owner." },
     on: { yes: false, why: "A wait ended and work continued." },
     step: { yes: false, why: "Internal progress step." },
+    large: { yes: false, why: "Small quest left the fast lane and goes the normal way." },
   } satisfies Record<Happened["what"], RuleEntry>,
 
   doc: {

@@ -533,6 +533,186 @@ function mkTask(over: Partial<Task> & { id: string; quest: string; n: number }):
   near(sumParts(pStuck.parts), 20, "stuck-push parts sum")
 }
 
+// 9c. Small quests: carry `small` and `wishToLive` (from `wished`, else `at`, to `ended`, only when delivered),
+//     and tell() appends "(small, wish to live 8 min)" (or "(small)" when stopped).
+{
+  const qSmallWished = mkQuest({
+    id: "q-small-wished",
+    n: 50,
+    title: "Fix header typo",
+    small: true,
+    wished: min(0),
+    at: min(2),
+    ended: min(8),
+    events: [
+      { at: min(2), what: "posted" },
+      { at: min(2), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" },
+      { at: min(5), what: "done", n: 1, server: "gamma" },
+      { at: min(5), what: "judge", n: 1, server: "delta", model: "claude/opus:medium" },
+      { at: min(7), what: "passed", n: 1, server: "delta", model: "claude/opus:medium" },
+      { at: min(7), what: "pushing" },
+      { at: min(8), what: "delivered" },
+    ],
+  })
+  const pWished = past(qSmallWished, [mkTask({ id: "q-small-wished-1", quest: qSmallWished.id, n: 1 })])
+  need(pWished.small === true, "delivered small quest must carry small: true")
+  near(pWished.minutes, 6, "small quest duration is at..ended (6 min)")
+  need(pWished.wishToLive !== undefined, "delivered small quest must carry wishToLive")
+  near(pWished.wishToLive, 8, "small quest wishToLive uses wished..ended (8 min)")
+  near(sumParts(pWished.parts), 6, "small quest parts sum")
+
+  const qSmallNoWished = mkQuest({
+    id: "q-small-no-wished",
+    n: 51,
+    title: "Swap footer link",
+    small: true,
+    at: min(10),
+    ended: min(15),
+    events: [
+      { at: min(10), what: "posted" },
+      { at: min(10), what: "begun", n: 1, server: "gamma", model: "m" },
+      { at: min(13), what: "done", n: 1, server: "gamma" },
+      { at: min(13), what: "judge", n: 1, server: "delta", model: "m" },
+      { at: min(14), what: "passed", n: 1, server: "delta", model: "m" },
+      { at: min(14), what: "pushing" },
+      { at: min(15), what: "delivered" },
+    ],
+  })
+  const pNoWished = past(qSmallNoWished, [mkTask({ id: "q-small-no-wished-1", quest: qSmallNoWished.id, n: 1 })])
+  need(pNoWished.small === true && pNoWished.wishToLive !== undefined, "small quest without wished falls back to at")
+  near(pNoWished.wishToLive, 5, "small quest fallback wishToLive is at..ended (5 min)")
+
+  const qSmallStopped = mkQuest({
+    id: "q-small-stopped",
+    n: 52,
+    title: "Stopped small change",
+    small: true,
+    wished: min(20),
+    at: min(21),
+    ended: min(24),
+    state: "stopped",
+    events: [
+      { at: min(21), what: "posted" },
+      { at: min(21), what: "begun", n: 1, server: "gamma", model: "m" },
+      { at: min(24), what: "stopped" },
+    ],
+  })
+  const pStopped = past(qSmallStopped, [])
+  need(pStopped.small === true, "stopped small quest must carry small: true")
+  need(pStopped.wishToLive === undefined, "stopped small quest must NOT carry wishToLive")
+
+  const qSmallRunning = mkQuest({
+    id: "q-small-running",
+    n: 53,
+    title: "Running small change",
+    small: true,
+    wished: min(30),
+    at: min(31),
+    ended: undefined,
+    state: "working",
+    events: [
+      { at: min(31), what: "posted" },
+      { at: min(31), what: "begun", n: 1, server: "gamma", model: "m" },
+    ],
+  })
+  const pRunning = past(qSmallRunning, [], min(35))
+  need(pRunning.small === true && pRunning.wishToLive === undefined, "running small quest must carry small without wishToLive")
+
+  const qNormalWished = mkQuest({
+    id: "q-normal-wished",
+    n: 54,
+    title: "Normal quest with wished",
+    wished: min(40),
+    at: min(42),
+    ended: min(60),
+    events: [
+      { at: min(42), what: "posted" },
+      { at: min(42), what: "begun", n: 1, server: "gamma", model: "m" },
+      { at: min(60), what: "delivered" },
+    ],
+  })
+  const pNormal = past(qNormalWished, [])
+  need(pNormal.small === undefined && pNormal.wishToLive === undefined, "normal quest must not carry small or wishToLive")
+
+  const out = tell(history([qSmallWished, qSmallNoWished, qSmallStopped, qNormalWished], [], "p1"))
+  need(out.includes("Fix header typo (small, wish to live 8 min)"), `tell() missing small wish to live 8 min:\n${out}`)
+  need(out.includes("Swap footer link (small, wish to live 5 min)"), `tell() missing fallback wish to live 5 min:\n${out}`)
+  need(out.includes("Stopped small change (small)") && !out.includes("Stopped small change (small, wish to live"), `tell() stopped small wrong:\n${out}`)
+  need(!out.includes("Normal quest with wished (small"), `tell() must not mark normal quest as small:\n${out}`)
+}
+
+// 9d. The "large" event ends open runs there and counts what follows as getting ready (zero unknown time).
+{
+  const qLargeFromBuilder = mkQuest({
+    id: "q-large-builder",
+    n: 55,
+    title: "Started small, builder escalated",
+    large: { why: "Touches auth.", branch: "ichor/q55-1", at: min(5) },
+    at: min(0),
+    ended: min(26),
+    events: [
+      { at: min(0), what: "posted" },
+      { at: min(0), what: "step", step: "branch" },
+      { at: min(1), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" }, // 1m preparing
+      { at: min(5), what: "large", why: "Touches auth." }, // 4m building; open task run ends at min(5), next is preparing!
+      { at: min(7), what: "leader", who: "h1", server: "delta", model: "claude/opus:high" }, // 2m preparing (no step event needed!)
+      { at: min(11), what: "planned" }, // 4m planning
+      { at: min(11), what: "step", step: "start" },
+      { at: min(12), what: "begun", n: 1, server: "gamma", model: "claude/sonnet:medium" }, // 1m preparing
+      { at: min(20), what: "done", n: 1, server: "gamma" }, // 8m building
+      { at: min(20), what: "judge", n: 1, server: "delta", model: "claude/opus:high" },
+      { at: min(24), what: "passed", n: 1, server: "delta", model: "claude/opus:high" }, // 4m judging
+      { at: min(24), what: "pushing" },
+      { at: min(26), what: "delivered" }, // 2m live
+    ],
+  })
+  const pLarge = past(qLargeFromBuilder, [mkTask({ id: "q-large-builder-1", quest: qLargeFromBuilder.id, n: 1 })])
+  near(pLarge.minutes, 26, "large-builder minutes")
+  near(sumParts(pLarge.parts), 26, "large-builder parts sum")
+  near(pLarge.parts.unknown, 0, "large-builder must leave zero unknown time")
+  near(pLarge.parts.preparing, 4, "large-builder preparing (1 + 2 after large + 1)")
+  near(pLarge.parts.building, 12, "large-builder building (4 + 8)")
+  near(pLarge.parts.planning, 4, "large-builder planning")
+  near(pLarge.parts.judging, 4, "large-builder judging")
+  near(pLarge.parts.live, 2, "large-builder live")
+  const firstRun = pLarge.runs.find(r => r.who === "task" && r.started === min(1))
+  need(firstRun && firstRun.ended === min(5), `large event must end open task run at min(5), got ${JSON.stringify(firstRun)}`)
+
+  // Also test "large" ending an open Angel run, followed by getting ready, a server wait, then getting ready again.
+  const qLargeFromJudge = mkQuest({
+    id: "q-large-judge",
+    n: 56,
+    title: "Started small, Angel escalated",
+    large: { why: "Needs wider changes.", at: min(8) },
+    at: min(0),
+    ended: min(20),
+    events: [
+      { at: min(0), what: "posted" },
+      { at: min(0), what: "begun", n: 1, server: "gamma", model: "m" },
+      { at: min(4), what: "done", n: 1, server: "gamma" }, // 4m building
+      { at: min(4), what: "judge", n: 1, server: "delta", model: "m" },
+      { at: min(8), what: "large", why: "Needs wider changes." }, // 4m judging; open judge run ends at min(8)
+      { at: min(9), what: "waits", cause: "room", why: "All servers are full." }, // 1m preparing
+      { at: min(11), what: "on" }, // 2m room wait
+      { at: min(12), what: "leader", who: "h1", server: "delta", model: "m" }, // 1m preparing
+      { at: min(15), what: "planned" }, // 3m planning
+      { at: min(15), what: "begun", n: 1, server: "gamma", model: "m" },
+      { at: min(20), what: "delivered" }, // 5m building
+    ],
+  })
+  const pLargeJudge = past(qLargeFromJudge, [mkTask({ id: "q-large-judge-1", quest: qLargeFromJudge.id, n: 1 })])
+  near(pLargeJudge.minutes, 20, "large-judge minutes")
+  near(sumParts(pLargeJudge.parts), 20, "large-judge parts sum")
+  near(pLargeJudge.parts.unknown, 0, "large-judge must leave zero unknown time")
+  near(pLargeJudge.parts.preparing, 2, "large-judge preparing (1 + 1)")
+  near(pLargeJudge.parts.room, 2, "large-judge room wait")
+  near(pLargeJudge.parts.judging, 4, "large-judge judging")
+  near(pLargeJudge.parts.planning, 3, "large-judge planning")
+  near(pLargeJudge.parts.building, 9, "large-judge building (4 + 5)")
+  const judgeRun = pLargeJudge.runs.find(r => r.who === "judge" && r.started === min(4))
+  need(judgeRun && judgeRun.ended === min(8), `large event must end open judge run at min(8), got ${JSON.stringify(judgeRun)}`)
+}
+
 // 10. Live HTTP /api/history and `bun deploy/ichor.ts history` CLI against a local isolated Ichor.
 {
   const tmp = mkdtempSync("/tmp/ichor-history-cli-")

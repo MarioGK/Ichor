@@ -13,6 +13,7 @@ import { care } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, setStar, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
+import { mergePlaces } from "./city-places.ts"
 import { defaults, elastic, endAll, forgetMachine, go, stopAll } from "./elastic.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "./rent-orders.ts"
 import { godModelChanged, startFresh, wish } from "./god.ts"
@@ -267,6 +268,12 @@ const orders: Record<OrderName, (x: Record<string, unknown>, me: Me, ws?: unknow
     return mid ? { got: mid } : undefined
   },
   project(x) { setProject(x) },
+  places(x) {
+    const p = workspace(x.project)
+    if (p.archived) no("This workspace is archived. Bring it back first.")
+    const places = mergePlaces(p, all("leader"), x.places)
+    if (places !== p.places && Object.keys(places).length) save("project", { ...p, places })
+  },
   logo(x) {
     const p = workspace(x.project)
     const pick = one(x.pick, ["auto", "file", "own", "none"])
