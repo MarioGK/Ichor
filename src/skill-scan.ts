@@ -21,6 +21,7 @@ fi
 KNOWN_DIRS=(${knownDirsBash})
 declare -A primary_dir
 declare -A primary_place
+declare -a names places links dirs is_link has_skill
 for rel in "\${KNOWN_DIRS[@]}"; do
   base="$HOME/$rel"
   [ -d "$base" ] || continue
@@ -31,28 +32,47 @@ for rel in "\${KNOWN_DIRS[@]}"; do
     case "$name" in
       .*|*$'\t'*|*$'\n'*) continue ;;
     esac
-    if [ -L "$e" ]; then
-      is_link=1
-      link_target=$(readlink -- "$e")
-    else
-      is_link=0
-      link_target=""
+    i=\${#names[@]}
+    names+=("$name")
+    places+=("$rel")
+    if [[ -L "$e" ]]; then
+      links+=("$e")
+      is_link[i]=1
     fi
     if [[ -d "$e" && ! -x "$e" ]]; then exit 1; fi
-    if [ -f "$e/SKILL.md" ]; then
-      has_skill=1
-      real=$(readlink -f -- "$e")
-      if [ -z "\${primary_dir[$name]+x}" ]; then
-        primary_dir["$name"]="$real"
-        primary_place["$name"]="$rel"
-      fi
-    else
-      has_skill=0
-      real=""
+    if [[ -f "$e/SKILL.md" ]]; then
+      dirs+=("$e")
+      has_skill[i]=1
     fi
-    printf '@entry\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$rel" "$name" "$has_skill" "$is_link" "$link_target" "$real"
   done
 done
+
+# Batch literal targets separately from resolved paths. xargs preserves input order,
+# splits at the argument limit and fails the scan if any readlink fails.
+if (( \${#links[@]} )); then
+  printf '%s\\0' "\${links[@]}" | xargs -0 -r readlink -z -- > "$HASH_TMP/targets"
+fi
+if (( \${#dirs[@]} )); then
+  printf '%s\\0' "\${dirs[@]}" | xargs -0 -r readlink -fz -- > "$HASH_TMP/resolved"
+fi
+for i in "\${!names[@]}"; do
+  name=\${names[i]}
+  rel=\${places[i]}
+  link_target=""
+  real=""
+  if [[ \${is_link[i]-0} == 1 ]]; then
+    IFS= read -r -d '' link_target <&3 || exit 1
+  fi
+  if [[ \${has_skill[i]-0} == 1 ]]; then
+    IFS= read -r -d '' real <&4 || exit 1
+    if [[ -z "\${primary_dir[$name]+x}" ]]; then
+      primary_dir["$name"]="$real"
+      primary_place["$name"]="$rel"
+    fi
+  fi
+  case "$link_target$real" in *$'\\t'*|*$'\\n'*) exit 1 ;; esac
+  printf '@entry\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$rel" "$name" "\${has_skill[i]-0}" "\${is_link[i]-0}" "$link_target" "$real"
+done 3<> "$HASH_TMP/targets" 4<> "$HASH_TMP/resolved"
 if [ "\${FULL_SCAN:-0}" = 1 ]; then
   export LC_ALL=C
   cache_dir="$HOME/.ichor"

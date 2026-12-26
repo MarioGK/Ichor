@@ -12,13 +12,17 @@ if (!process.env.ICHOR_SCAN_FIXTURE) {
   try {
     for (const dir of ["client", "host", "ichor", "bin"]) mkdirSync(join(root, dir))
     function script(name: string, body: string) {
-      writeFileSync(join(root, "bin", name), "#!/bin/bash\nset -e\n" + body, { mode: 0o755 })
+      writeFileSync(join(root, "bin", name), "#!/usr/bin/env bash\nset -e\n" + body, { mode: 0o755 })
     }
     script("ssh", `
 while [[ "$1" == -o ]]; do shift 2; done
 [[ "$1" == -- && "$2" == host ]]
 export HOME="${root}/host"
 exec bash -c "\${3/bash -lc/bash -c}"
+`)
+    script("readlink", `
+echo 1 >> "$HOME/readlinks"
+exec "${Bun.which("readlink")!}" "$@"
 `)
     // Count paths actually passed by xargs, excluding all streaming digests.
     script("sha256sum", `
@@ -62,6 +66,13 @@ exec "${Bun.which("find")!}" "$@"
 async function exercise(home: string) {
   const store = await import("../../src/store.ts")
   const skills = await import("../../src/skills.ts")
+  const { byAgent, run } = await import("../../src/servers.ts")
+  // Capture the actual script on either revision while leaving SSH in charge.
+  let scanScript = ""
+  byAgent.run = async (_, script, env) => {
+    if (env.FULL_SCAN === "1") scanScript = script
+    return undefined
+  }
   const host = { id: "host", ssh: "host", on: true }
   store.save("server", host)
   store.show("server", { ...host, load: {
@@ -88,7 +99,7 @@ async function exercise(home: string) {
   }
   for (const [dir, prefix] of [[".claude/skills", "../../"], [".gemini/config/skills", "../../../"]] as const) {
     mkdirSync(join(home, dir), { recursive: true })
-    symlinkSync(prefix + ".agents/skills/" + owned, join(home, dir, owned))
+    for (const name of expected.keys()) symlinkSync(prefix + ".agents/skills/" + name, join(home, dir, name))
   }
   const state = join(home, ".ichor")
   mkdirSync(state)
@@ -132,8 +143,27 @@ async function exercise(home: string) {
   console.log(JSON.stringify({ phase: "cold", ...cold.stats }))
   const warm = await repeat(false)
   const changed = await repeat(true)
+  const quick = []
+  for (let i = 0; i < 5; i++) {
+    writeFileSync(join(home, "readlinks"), "")
+    const start = performance.now()
+    const result = await run(host, scanScript, { FULL_SCAN: "0" })
+    const ms = Math.round(performance.now() - start)
+    const entries = result.out.split("\n").filter(line => line.startsWith("@entry\t"))
+    quick.push({
+      ms, readlinks: counter("readlinks"), entries: entries.length,
+      complete: result.ok && result.out.endsWith("@done\n") && !/^@(hash|head)\t/m.test(result.out),
+      exact: entries.includes(`@entry\t.claude/skills\t${owned}\t1\t1\t../../.agents/skills/${owned}\t${base}/${owned}`),
+    })
+  }
+  console.log(JSON.stringify({ phase: "quick", medianMs: quick.map(s => s.ms).sort((a, b) => a - b)[2], runs: quick }))
 
-  assert(cold.online && cold.on(owned)?.ours)
+  assert(cold.online && cold.on(owned)?.ours, skills.view().servers[0]?.why ?? "missing managed fixture")
+  for (const sample of quick) {
+    assert(sample.complete && sample.exact)
+    assert.equal(sample.entries, size * 3)
+    assert(sample.readlinks > 0 && sample.readlinks < sample.entries, "batch directory lookups")
+  }
   assert.equal(cold.stats.files, size * (extras + 1))
   assert.equal(cold.stats.heads, size)
   for (const [name, hash] of expected) assert.equal(cold.hash(name), hash)
