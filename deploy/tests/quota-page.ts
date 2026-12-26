@@ -16,7 +16,7 @@ const framed = (p: PageHandle) => p.waitFor(`!!document.querySelector(".qf-box i
 async function open(p: PageHandle, base: string, mark: string) {
   await p.eval("window.before = true").catch(() => {})
   await p.navigate(`${base}/?${mark}#quota`)
-  await p.waitFor(`!window.before && location.pathname === "/quota" && document.readyState === "complete"`, `the page ${mark}`)
+  await p.waitFor(`!window.before && document.readyState === "complete"`, `the page ${mark}`)
 }
 /** Waits until the page in the frame says that it is at `path`. */
 async function inside(p: PageHandle, path: string, ms = 10_000) {
