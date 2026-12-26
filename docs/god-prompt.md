@@ -225,3 +225,25 @@ Copied verbatim from `~/.cache/ichor-stuck-god/2026-12-25T20-21-44-543fc32f/01-q
 ```json
 {"reply":"Quest 10 is stuck because the only repair was partial: variant logo names are still missed, and docs/acme.png still wins as a sure logo.\nI'm sending the team one exact repair for both faults, with tests. Not proven fixed yet.","asks":false,"answers":[],"notes":[{"id":"-q10-1","became":"steer","quest":10,"why":"Both must findings stayed open for 3 rounds after a partial repair; sending an exact repair."}],"quests":[],"fix":{"do":"repair","text":"Fix both open findings in src/logo.ts and deploy/tests/logo.ts on the existing quest branch. Finish both; a partial change to normalizeStem is not enough.\n\n1. Variant names (matchLogoName)\n- Keep exact names (logo, icon, <repo>-logo, with size or -light/-dark suffixes) at rank 1. Lowercase repo in every comparison, including `${repo}-logo`.\n- Then split the stem into whole words on '-', '_', '.' and spaces. If one word is logo, icon, brand or favicon and the remaining words are colour, shape or variant words, return a candidate with rank 2, behind all exact names. Cover at least blue, primary, white, black and amarelo, and single letters such as B.\n- Must match: logo-icon-blue.svg (repository root), assets/logo_primary.svg, assets/logo_white.svg, assets/logo_black.svg, docs/brand/logo_B_amarelo.svg. Must not match on part of a word, such as 'catalogo' or 'iconography'.\n- All of these must appear in the settings list. Trace the caller that builds that list and make sure it does not drop rank 2. If logo-icon-blue.svg is the only picture, choice() must pick it.\n\n2. Pictures named only like the repository (base === repo)\n- Stop returning rank 1 with namedLogo=true. Rank them behind real logo names and mark them as repository-named, so the 4:1 allowance in shapeOf does not apply.\n- They may be sure only when nearly square (long side / short side at most 1.25) AND the README alt text does not contain screenshot, diagram, demo or preview, ignoring case. Otherwise choice() must not pick them: keep the sigil, but still offer the picture in the settings list.\n- choice() must respect rank, not input order.\n- Remove the 'BUG:' comment once fixed.\n\n3. Tests in deploy/tests/logo.ts\nReplace the bare name list with real assertions that call the functions in src/logo.ts:\n- each of the five variant names is a candidate, ranked behind logo.svg, and is in the settings list;\n- a repository whose only picture is a root logo-icon-blue.svg gets that logo;\n- repository acme with docs/acme.png, 1280x720, alt 'Screenshot of Acme': not chosen, sigil kept, still offered;\n- a square acme.png with alt 'Screenshot of Acme': not chosen, still offered;\n- a square acme.png with neutral alt text: chosen;\n- exact names logo.svg and icon.png still work.\n\nDone means: `bun deploy/tests/logo.ts` passes with these assertions, and the summary includes its output.","tier":"party","model":"","after":0,"minutes":0}}
 ```
+
+## Schedule changes in chat (Quest 42)
+
+Added `"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true]` and the Schedules-page-only rule for settling the owner's own threads into `ABILITIES.routines`, while keeping both prompt limits unchanged:
+
+- **Fixed prompt (`prompts.GOD`):** **399** characters (limit: **400**, unchanged).
+- **Single-ability lines (`prompts.ABILITIES`):** all 7 combined are **695** characters (limit: **700**).
+- **New notes in `deploy/notes.ts`:** `#41` (`schedule-time-en`), `#42` (`schedule-interval-pt`), `#43` (`schedule-off`), `#44` (`schedule-run-now`).
+- **Commands to measure before and after (3 runs each):**
+  - After: `bun deploy/notes.ts --src . --runs 3 --only schedule,repeats,how-to,skill,room-fact`
+  - Before (existing kinds on previous commit): `bun deploy/notes.ts --src "$wt" --runs 3 --only repeats,how-to,skill,room-fact`
+- **Status:** not measured (real model runs were not executed in the write-only task step).
+
+| # | Kind | Note | Before (First) | Before (Later) | After (First) | After (Later) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 11, 12, 30 | repeats | Existing routine notes (`repeat-1`, `repeat-2`, `repeat-fr`) | not measured | not measured | not measured | not measured |
+| 21–23, 31, 37–40 | how-to / skill | Existing folder skill notes (`howto-*`, `skill-*`) | not measured | not measured | not measured | not measured |
+| 26–27 | room fact | Existing room fact notes (`room-fact-1`, `room-fact-2`) | not measured | not measured | not measured | not measured |
+| 41 | schedule | Tidy the memory at 5 in the morning. | — | — | not measured | not measured |
+| 42 | schedule | Limpa as threads a cada 3 horas. | — | — | not measured | not measured |
+| 43 | schedule | Stop learning at night. | — | — | not measured | not measured |
+| 44 | schedule | Clear the threads now. | — | — | not measured | not measured |
