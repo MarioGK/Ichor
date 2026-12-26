@@ -11,7 +11,7 @@ import { Space } from "../../src/web/settings/row.tsx"
 import type { Seen } from "../../src/web/settings/tab.ts"
 import { tabs } from "../../src/web/settings/tabs.ts"
 import { voiceRouteOptions, VoiceDeliverySettings } from "../../src/web/voice-delivery-settings.tsx"
-import { findChromium, withPage } from "../page-kit.ts"
+import { withPage } from "../page-kit.ts"
 import { enter, start, stored } from "../settings-kit.ts"
 import { AUDIT, size } from "../settings-shots.ts"
 
@@ -173,11 +173,9 @@ function testStaticRenderNoDirectAudioChoice() {
   assert.match(modelHtml, /DeepSeek V4\.1 Flash/)
 }
 
-async function testBrowserInteractions() {
-  if (!findChromium()) {
-    console.log("Voice delivery browser checks skipped because Chromium is unavailable.")
-    return
-  }
+// The Settings browser suite has the installed web dependencies. Use a separate
+// fixture because its concurrent editing checks change Harbor's model routes.
+export async function testVoiceDeliveryInteractions() {
   const ichor = await start()
   try {
     await withPage({}, async page => {
@@ -299,9 +297,10 @@ async function testBrowserInteractions() {
   }
 }
 
-testSearchAndItemMetadata()
-testRouteDeduplicationAndProviders()
-testStaticRenderNoDirectAudioChoice()
-await testBrowserInteractions()
-console.log("Voice delivery controls checks passed.")
-process.exit(0)
+if (import.meta.main) {
+  testSearchAndItemMetadata()
+  testRouteDeduplicationAndProviders()
+  testStaticRenderNoDirectAudioChoice()
+  console.log("Voice delivery search, model routes and rendered controls passed.")
+  process.exit(0)
+}
