@@ -6,14 +6,6 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Message, Project, Quest, Task, User } from "../../src/types.ts"
-import {
-  filterQuestChatMessages,
-  questChatHistoryKey,
-  questChatHref,
-  questChatKey,
-  questChatTarget,
-  QuestChatView,
-} from "../../src/web/game/quest-chat.tsx"
 import { questGlance, QuestPageView, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { attach, enqueue, onClose, onGot, onHello, useOutbox } from "../../src/web/outbox.ts"
 import { endSaying, forgetSaying, replaces, sayingKeys, takePiece } from "../../src/web/saying.ts"
@@ -66,7 +58,50 @@ const qPaused = makeQuest("q-paused", 7, "paused", { before: "working" })
 const qStopped = makeQuest("q-stopped", 8, "stopped", { why: "Stopped by owner." })
 const qPosted = makeQuest("q-posted", 9, "posted")
 
-// 1. Key, href, target, and history-key helpers.
+// 1. QuestPageView renders direct owner Chat control across states, hidden for members and guests.
+const baseProps = (q: Quest, overrides: Partial<QuestPageViewProps> = {}): QuestPageViewProps => ({
+  q,
+  tasks: [] as Task[],
+  quests: [q],
+  allTasks: [],
+  messages: [],
+  servers: [],
+  project: projectA,
+  leaders: [],
+  users: [owner, member],
+  media: [],
+  me: owner,
+  backTo: "#w/proj-a/board",
+  backLabel: "Back to board",
+  backShort: "Board",
+  now: NOW,
+  tell: () => true,
+  ...overrides,
+})
+
+for (const q of [qPosted, qAsking, qOpen, qPush, qStuck, qPaused, qStopped, qDelivered]) {
+  const html = renderToStaticMarkup(createElement(QuestPageView, baseProps(q)))
+  need(html.includes("gq-chat-entry-btn"), `owner Chat control missing for state ${q.state}`)
+  need(html.includes(">Chat<"), `Chat label missing for state ${q.state}`)
+}
+
+const memberHtml = renderToStaticMarkup(createElement(QuestPageView, baseProps({ ...qOpen, may: ["say"] }, { me: member })))
+need(!memberHtml.includes("gq-chat-entry-btn"), "member must not see owner Quest Chat control")
+
+const guestHtml = renderToStaticMarkup(createElement(QuestPageView, baseProps(qOpen, { guest: true, me: undefined })))
+need(!guestHtml.includes("gq-chat-entry-btn"), "guest must not see owner Quest Chat control")
+
+// Check the existing quest page before loading the chat module added by this quest.
+const {
+  filterQuestChatMessages,
+  questChatHistoryKey,
+  questChatHref,
+  questChatKey,
+  questChatTarget,
+  QuestChatView,
+} = await import("../../src/web/game/quest-chat.tsx")
+
+// 2. Key, href, target, and history-key helpers.
 need(
   questChatKey("u-owner", "proj-a", "q-open") === "quest-chat:u-owner:proj-a:q-open",
   "questChatKey format matches quest-chat:${person}:${project}:${quest}",
@@ -92,7 +127,7 @@ need(
   "quest chat history key stays separate from workspace history key",
 )
 
-// 2. Strict filtering by project AND questChat, sorted chronologically.
+// 3. Strict filtering by project AND questChat, sorted chronologically.
 const allMsgs: Message[] = [
   { id: "m-ws", project: "proj-a", from: "you", by: owner.id, text: "workspace message", at: NOW - 5_000 },
   { id: "m-q1-late", project: "proj-a", questChat: "q-open", from: "god", text: "second reply", at: NOW - 1_000 },
@@ -106,7 +141,7 @@ need(
   `expected only proj-a/q-open chronologically, got ${filtered.map(m => m.id).join(",")}`,
 )
 
-// 3. Voice target normalization keeps optional questChat.
+// 4. Voice target normalization keeps optional questChat.
 need(
   cleanVoiceTarget({ project: "proj-a", questChat: "q-open" }).questChat === "q-open",
   "voice cleanTarget keeps questChat",
@@ -116,7 +151,7 @@ need(
   "voice cleanTarget omits questChat when absent",
 )
 
-// 4. Outbox enqueue, localStorage persistence/reload, and wire payload retain questChat.
+// 5. Outbox enqueue, localStorage persistence/reload, and wire payload retain questChat.
 const storeMap = new Map<string, string>()
 const origStorage = (globalThis as { localStorage?: Storage }).localStorage
 ;(globalThis as { localStorage?: Storage }).localStorage = {
@@ -174,7 +209,7 @@ try {
   void useOutbox
 }
 
-// 5. Saying stream isolation between workspace chat and quest chats.
+// 6. Saying stream isolation between workspace chat and quest chats.
 forgetSaying()
 takePiece({ key: "s-ws", project: "proj-a", at: NOW, text: "Workspace streaming" })
 takePiece({ key: "s-q1", project: "proj-a", questChat: "q-open", at: NOW + 1, text: "Quest 1 streaming" })
@@ -190,39 +225,6 @@ need(
 need(sayingKeys().includes("s-q2"), "unrelated questChat stream remains untouched")
 endSaying(["s-q2"])
 forgetSaying()
-
-// 6. QuestPageView renders direct owner Chat control across states, hidden for members and guests.
-const baseProps = (q: Quest, overrides: Partial<QuestPageViewProps> = {}): QuestPageViewProps => ({
-  q,
-  tasks: [] as Task[],
-  quests: [q],
-  allTasks: [],
-  messages: [],
-  servers: [],
-  project: projectA,
-  leaders: [],
-  users: [owner, member],
-  media: [],
-  me: owner,
-  backTo: "#w/proj-a/board",
-  backLabel: "Back to board",
-  backShort: "Board",
-  now: NOW,
-  tell: () => true,
-  ...overrides,
-})
-
-for (const q of [qPosted, qAsking, qOpen, qPush, qStuck, qPaused, qStopped, qDelivered]) {
-  const html = renderToStaticMarkup(createElement(QuestPageView, baseProps(q)))
-  need(html.includes("gq-chat-entry-btn"), `owner Chat control missing for state ${q.state}`)
-  need(html.includes(">Chat<"), `Chat label missing for state ${q.state}`)
-}
-
-const memberHtml = renderToStaticMarkup(createElement(QuestPageView, baseProps({ ...qOpen, may: ["say"] }, { me: member })))
-need(!memberHtml.includes("gq-chat-entry-btn"), "member must not see owner Quest Chat control")
-
-const guestHtml = renderToStaticMarkup(createElement(QuestPageView, baseProps(qOpen, { guest: true, me: undefined })))
-need(!guestHtml.includes("gq-chat-entry-btn"), "guest must not see owner Quest Chat control")
 
 // 7. QuestChatView renders only scoped messages, reachable summary toggle, composer when active, archived notice when locked.
 const glance = questGlance(qOpen, { tasks: [], project: projectA, quests: [qOpen], leaders: [], servers: [], now: NOW })
