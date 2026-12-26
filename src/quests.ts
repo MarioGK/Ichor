@@ -443,11 +443,11 @@ function mainFrom(q: Kept): MergeFrom {
 // --- Threads ---
 
 type Pause = { at: number; runCount?: number; text: string }
-type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; pause?: Pause }
+type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; pause?: Pause; refused?: number }
 const sending = new Map<string, Promise<unknown>>()
 const looks = new Map<string, LookEntry>()
 /** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
-export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS }
+export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
 export type Seen = t3.Look & { lost?: boolean }
 export type WaitAnswer = {
   /** Whether `text` holds the asked answer for this role. */
@@ -482,6 +482,7 @@ export async function patient(r: KeptRun): Promise<Seen> {
 /**
  * Like `patient()`, but a turn that finishes without the asked answer waits a quiet time, asks once in the same thread,
  * and waits the quiet time again before counting the loss. One clock covers empty and in-between answers alike.
+ * A question the server refuses is asked again, and after the patience of a silent server the server counts as lost.
  */
 export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen> {
   const now = Date.now()
@@ -496,8 +497,8 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   const at = Date.now()
   if (look.state === "unknown") {
     const lost = last?.lost ?? at
-    looks.set(r.thread, { at, look, started: r.started, lost, pause: last?.pause })
-    return at - lost > LOST_MS
+    looks.set(r.thread, { at, look, started: r.started, lost, pause: last?.pause, refused: last?.refused })
+    return at - lost > pauseTiming.lostMs
       ? { ...look, state: "failed", lost: true, why: `${r.server} did not answer for three minutes.` }
       : busy(look)
   }
@@ -561,8 +562,13 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     return busy(look)
   } catch (e) {
     console.warn("Could not ask thread for answer:", message(e))
-    looks.delete(r.thread)
-    return look
+    const failed = Date.now(), refused = last?.refused ?? failed
+    if (failed - refused > pauseTiming.lostMs) {
+      looks.delete(r.thread)
+      return { ...look, state: "failed", lost: true, why: `${r.server} did not take the question for three minutes.` }
+    }
+    looks.set(r.thread, { at: failed, look, started: r.started, pause, refused })
+    return busy(look)
   }
 }
 
