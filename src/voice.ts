@@ -412,7 +412,7 @@ export async function route(r: Request, url: URL, ours: boolean, longer: (second
     if (langRaw && !/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/.test(langRaw)) return wrong(400, "Bad language hint.")
     const ct = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase()
     if (ct && !["audio/wav", "audio/wave", "audio/x-wav", "application/octet-stream"].includes(ct)) return wrong(400, "Send audio/wav.")
-    longer(15)
+    longer(25)
     const bytes = await readBytes(r, VOICE_PIECE_MAX)
     const result = await transcribePiece(bytes, { me, take, n, early: earlyRaw === "1", lang: langRaw || undefined, project, signal: r.signal })
     if (earlyRaw === "0" && q.has("start")) rememberPiece(me.id, project, take, n, Number(q.get("start")), bytes, result.text)
