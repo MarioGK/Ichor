@@ -7,7 +7,7 @@ import { sortsThroughGod } from "./additions.ts"
 import { afterLanding, REPAIR_TITLE, repairGoal } from "./after.ts"
 import { canCut, hasSplit, nextOrder, orderShifts, readSplit, splitChatMessage, tooBig, type ParsedSplit } from "./campaign.ts"
 import { cleanQuest, due, sweepOld } from "./cleanup.ts"
-import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf } from "./clock.ts"
+import { asksOwner, HOUR, ownerTime, replacedWhy, spent as minutesOf, writeTime } from "./clock.ts"
 import { saidSoFar } from "./said-so-far.ts"
 import { fixLine, readCommandFixes, withCommands, type CommandFix } from "./command-fix.ts"
 import { git, type Git } from "./git.ts"
@@ -2542,7 +2542,7 @@ async function tooSlow(q: Kept, t: KeptTask, r: KeptRun) {
   if (s?.load?.online && (!s.rented || s.rented.state === "awake")) await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
   const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
   if (now?.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || nq?.state !== "working") return
-  const overMs = Date.now() - runSince(r) - HOUR.write
+  const overMs = Date.now() - runSince(r) - writeTime(now.merge ? nq.turn?.with?.length : 0)
   if (now.role === "scout" || now.slow || overMs <= 0 || !clockMayReplace(nq, now.role === "repair" ? "repair" : "build", r, overMs)) return
   void halt(r)
   taskWaits.delete(t.id)
@@ -2639,7 +2639,7 @@ async function taskStep(questId: string, id: string) {
   if (!now) return
   if (l.state === "busy") {
     if (l.link && l.link !== r.link) save("task", { ...now, run: { ...now.run!, link: l.link } })
-    const nq = fresh(q), overMs = Date.now() - runSince(r) - HOUR.write
+    const nq = fresh(q), overMs = Date.now() - runSince(r) - writeTime(now.merge ? nq?.turn?.with?.length : 0)
     if (nq?.state === "working" && now.role !== "scout" && !now.slow && overMs > 0 && clockMayReplace(nq, now.role === "repair" ? "repair" : "build", r, overMs)) await tooSlow(nq, now, r)
     return
   }
