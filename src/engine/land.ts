@@ -1,13 +1,13 @@
 /** Step 5: onto main, and told to the chat. */
-import { checkKey, coveredChecks } from "../merged-checks.ts"
-import { afterLanding, REPAIR_TITLE, repairGoal } from "../after.ts"
+import { checkKey } from "../merged-checks.ts"
+import { finishAfter } from "../after.ts"
 import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
 import { recordPlan } from "../home.ts"
 import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
 import { trying } from "../tryout.ts"
-import { checksAll, collectQuestProofs, endProof, proofText, prove } from "../proving.ts"
+import { collectQuestProofs, endProof, proofText, prove } from "../proving.ts"
 import { began, questsWait, shopFree, shopSpare, shopWait, takeShop } from "../shop.ts"
 import { all, get, save } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
@@ -23,7 +23,7 @@ import { builtFrom, reportOf, deliveryMessage, tellChat, about, stuck, numbers }
 import { writeQuest, move, stepEvent, closeWait, times } from "./record.ts"
 import { halt, over } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
-import { post } from "./orders.ts"
+import { deliveryChecks, reportFailure } from "./after-delivery.ts"
 import { markMainMoved, clashed, riding } from "./turn.ts"
 import { goingState } from "./live.ts"
 import { busy, fails, once } from "../quests.ts"
@@ -75,11 +75,9 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
-  const after = last && afterLanding(proj, last, on.flatMap(q => (q.proofs ?? []).filter(pr => pr.state === "waits" && checksAll(pr.what.run ?? "")).map(pr => pr.what)))
-  if (after) {
-    if (joined && coveredChecks(joined.tree, on.flatMap(q => q.proofs ?? []), joined).has(checkKey(after.run, joined))) after.state = "ok"
-    save("project", { ...(get("project", p.id) ?? proj), after })
-  }
+  const current = get("project", p.id) ?? proj
+  const after = last && on.length && deliveryChecks(current, last, on.flatMap(q => q.proofs ?? []), joined)
+  if (after) save("project", { ...current, after })
   if (!proj.live) for (const q of on) deliver(proj, q)
 }
 
@@ -163,14 +161,23 @@ export const WHOLE = "The whole check of what is live"
 /** So long it waits for a rented machine, which is woken for it. */
 export const afterTiming = { waitMs: 10 * 60_000 }
 /** The whole check of what is live. What it finds is repaired by one quest of its own. */
-export function afterTick(p: Project) {
+export function afterTick(project: Project, run = prove) {
+  const p = get("project", project.id)
+  if (!p || p.archived) return
   const a = p.after
   if (a?.state !== "waits" || busy.has(`after ${p.id}`)) return
   if ((fails.get(`after ${p.id}`)?.until ?? 0) > Date.now()) return
   // On a rented machine it is through in a minute and disturbs nobody. When none comes, an own server does it once no quest needs it.
   const quiet = !landWaits.size && !testing.size && !(all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge && !(q.clash && q.passed)))
-  // Told to the page. After a restart of Ichor nothing runs there any more.
-  const tell = (on?: { server: string; since: number }) => { const now = get("project", p.id); if (now?.after && (on || now.after.on)) save("project", { ...now, after: { ...now.after, on } }) }
+  const same = () => {
+    const now = get("project", p.id)
+    return now && !now.archived && now.after?.state === "waits" && now.after.commit === a.commit
+      && checkKey(now.after.run) === checkKey(a.run) ? now : undefined
+  }
+  const tell = (on?: { server: string; since: number }) => {
+    const now = same()
+    if (now && (on || now.after!.on)) save("project", { ...now, after: { ...now.after!, on } })
+  }
   // A quest that waits goes first, on a rented machine too: on 25 December this check held one of two while 13 quests waited.
   // A rented machine that is awake with cores left is paid anyway, so there it takes nothing from anybody.
   if (questsWait() || (!shopSpare(p) && (landWaits.size || (all("quest") as Kept[]).some(q => q.state === "pushing")))) return tell()
@@ -180,24 +187,22 @@ export function afterTick(p: Project) {
   const shop = takeShop(p, WHOLE, "rented", undefined, end) ?? (Date.now() - a.at > afterTiming.waitMs && quiet ? takeShop(p, WHOLE, "own", undefined, end) : undefined)
   if (!shop) return tell()
   tell({ server: shop.server.id, since: Date.now() })
-  const same = () => { const now = get("project", p.id); return now && !now.archived && now.after?.commit === a.commit ? now : undefined }
   once(`after ${p.id}`, async () => {
     try {
-      const res = await prove(p, { commit: a.commit, wants: [a.run], on: shop.server, stay: true })
-      const now = same()
-      // It made room for a quest, and begins again when none waits.
-      if (!now || gone) return
+      if (gone || !same()) return
+      const res = await run(p, { commit: a.commit, wants: [a.run], on: shop.server, stay: true, noRetry: true })
+      if (gone || !same()) return
       if ("wait" in res) throw new Error(res.wait)
-      const pr = res.proofs[0]!
-      if (pr.state === "ok") return void save("project", { ...now, after: { ...now.after!, state: "ok", quest: undefined } })
-      const text = await proofText(pr, 6_000)
+      const pr = res.proofs[0]
+      if (!pr || (pr.state !== "ok" && pr.state !== "bad")) throw new Error(pr?.why || "The check did not finish.")
+      const text = pr.state === "bad" ? await proofText(pr, 6_000) : undefined
       const cur = same()
-      if (!cur) return
-      const open = all("quest").find(q => q.project === p.id && q.n === cur.after!.quest && !["delivered", "stopped"].includes(q.state))
-      const made = open ?? post(cur, { title: REPAIR_TITLE, goal: repairGoal(text, a.commit) })
-      save("project", { ...(get("project", p.id) ?? cur), after: { ...cur.after!, state: "bad", quest: made.n } })
+      if (gone || !cur) return
+      const quest = text === undefined ? undefined : reportFailure(cur, text)
+      const latest = same()
+      if (latest) save("project", { ...latest, after: finishAfter(latest.after!, pr.state, quest) })
     } finally { over_ = true; shop.leave(); tell() }
-  }, (why, n) => { const now = same(); if (now && n >= 6) save("project", { ...now, after: { ...now.after!, state: "ok" } }); console.error("The whole check after going live:", why) })
+  }, why => console.error("The whole check after going live:", why))
 }
 
 export function landTick(p: Project) {
