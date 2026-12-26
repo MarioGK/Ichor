@@ -77,16 +77,20 @@ async function checkSize(page: PageHandle, width: number, height: number) {
   await resize(reduced)
   const small = await checkDraft(page, `${width}x${reduced}`)
   assert(small < full)
-  const planted = await page.eval<string[]>(`(() => {
+  const planted = await page.eval<{ height: number; faults: string[] }>(`(() => {
     const field = ${area}
+    // The phone editor normally distributes space with a zero flex basis.
+    field.style.flex = "none"
     field.style.height = "400px"
     field.scrollIntoView({block: "end"})
-    const faults = ${audit}
+    const result = { height: field.getBoundingClientRect().height, faults: ${audit} }
     field.style.removeProperty("height")
-    return faults
+    field.style.removeProperty("flex")
+    return result
   })()`)
   console.log(width, "planted", planted)
-  assert(planted.some(s => s.startsWith("Folder editor textarea clipped") && s.includes("400px")))
+  assert.equal(planted.height, 400)
+  assert(planted.faults.some(s => s.startsWith("Folder editor textarea clipped") && s.includes("400px")))
   await checkControls(page)
   await page.eval(`${area}.focus()`)
   await resize(height)
