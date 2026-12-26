@@ -1,6 +1,6 @@
 /**
  * Checks that prompts.small() tells the fast lane builder what the lane never touches,
- * and that the God's fixed prompt stays within 400 characters.
+ * which tests builder and Angel run, and that the God's fixed prompt stays within 400 characters.
  */
 import { mkdtempSync, rmSync } from "node:fs"
 import type { Project, Quest, Task } from "../../src/types.ts"
@@ -39,6 +39,19 @@ try {
   ]
   for (const needle of expected) {
     need(text.includes(needle), `prompts.small() missing "${needle}":\n${text}`)
+  }
+
+  // With the whole check run after going live, builder and Angel run only the tests that concern the change.
+  const live = { ...p, after: { commit: "abc", run: { run: "bun run check" }, at: 0, state: "ok" } } as unknown as Project
+  const tasked = (project: Project) => [
+    prompts.small(project, q, t, { base: "origin/ichor/q1", branch: "ichor/q1-1", before: [], files: "" }),
+    prompts.look(project, q, { files: "" }),
+  ]
+  for (const one of tasked(live)) {
+    need(one.includes("only the tests that concern it") && !one.includes("the checks of the repository"), `With p.after only the tests that concern it:\n${one}`)
+  }
+  for (const one of tasked(p)) {
+    need(one.includes("the checks of the repository") && !one.includes("only the tests that concern it"), `Without p.after the checks of the repository:\n${one}`)
   }
 
   need(prompts.GOD.length <= 400, `prompts.GOD exceeds 400 characters: ${prompts.GOD.length}`)
