@@ -1,6 +1,6 @@
 /** Pages that are not needed at once. Each is a file of its own, so that the first page stays light. */
 import { useEffect, useState, type ComponentType } from "react"
-import { Button } from "./kit.tsx"
+import { Button, Skeleton } from "./kit.tsx"
 
 export type Later<P> = ComponentType<P> & { load: () => Promise<unknown> }
 
@@ -23,7 +23,7 @@ export function later<P extends object>(get: () => Promise<ComponentType<P>>, as
     if (ready) { const C = ready; return <C {...props} /> }
     const Box = as
     return <Box className="gk-later" role={state === "failed" ? "alert" : "status"}>
-      {state === "slow" && <p>Opening…</p>}
+      {state === "slow" && <><p>Opening…</p><Skeleton lines={6} /></>}
       {state === "failed" && <>
         <p>This page did not load. It can happen after a new version, or with a weak connection.</p>
         <div>

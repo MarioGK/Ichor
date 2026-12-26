@@ -1,8 +1,9 @@
 /** Tokens of the GitHub App, against a made-up GitHub, and real Git of a rented machine through the relay with them. */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { fakeGithub } from "../github-fake.ts"
+import { freePort } from "../side.ts"
 
-const root = mkdtempSync("/tmp/ichor-github-"), port = 20_000 + Math.floor(Math.random() * 20_000), origin = `http://127.0.0.1:${port}`
+const root = mkdtempSync("/tmp/ichor-github-"), port = freePort(), origin = `http://127.0.0.1:${port}`
 const g = fakeGithub(`${root}/github`)
 Object.assign(process.env, { ICHOR_HOME: `${root}/home`, ICHOR_PORT: `${port}`, ICHOR_ORIGIN: origin, ICHOR_EMPTY: "1", ICHOR_GITHUB_API: g.url, ICHOR_GITHUB_URL: g.url })
 delete process.env.GITHUB_TOKEN

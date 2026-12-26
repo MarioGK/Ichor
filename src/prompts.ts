@@ -2,6 +2,7 @@
 import { allowedFor } from "./models.ts"
 import { formatProveList } from "./proving.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
+import { carsSay, type Car } from "./train.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 
 const json = (shape: string) => `End with one \`\`\`json block, exact shape, nothing after:\n${shape}`
@@ -346,7 +347,8 @@ Done means: ${t.done_means}
 ${part("Proof Ichor will run, once all tasks are together:", proveList)}${part("Changed since plan:", changed)}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why)}
 ${t.role === "scout" ? `Edit and push nothing; put all findings (file:line or command+output) in summary. "suggests": up to 8 things worth doing, each its own quest; [] when none.${x.history ?? ""}`
     : `${ONLY_WRITE}
-Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).${proofRule}`}
+Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).
+If you cannot go on without work that is live on ${p.branch} but not on your branch: push what you have and answer {"done":false,"needs_main":"what is missing"}; Ichor brings it. Never merge ${p.branch} yourself.${proofRule}`}
 
 ${json(shape)}`
 }
@@ -421,6 +423,10 @@ ${files.length ? bullets(files.slice(0, 40)) : "- the conflicting files"}
 ${part("Added:", bullets(added))}${part("Files:", mediaFiles)}
 Check \`git diff origin/${questBranch}...HEAD\`: nothing of this task's own work may be gone. Commit, push: git push -u origin HEAD:${branch}. Same JSON block.`
 
+export const tookMain = (questBranch: string, need: string, branch: string, added?: string[], mediaFiles = "") => `The newer work you needed (${need}) is now on origin/${questBranch}. Merge origin/${questBranch} into your branch, keep both sides, and finish the task.
+${part("Added:", bullets(added))}${part("Files:", mediaFiles)}
+Commit, push: git push -u origin HEAD:${branch}. Same JSON block.`
+
 /** Numbered wishes of a quest: 1 is the goal, 2 and up are the person's words in order. */
 export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: string }[] {
   const out: { n: number; text: string }[] = []
@@ -433,7 +439,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words">): { n: number; text: s
   return out
 }
 
-export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; with?: number[]; passed?: string; righted?: string[] }) => {
+export const judge = (p: Project, q: Quest, x: { tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   const earlier = q.findings?.length
     ? q.findings.map(f => `#${f.n} [${f.weight}, ${f.open ? "open" : "repaired"}]: ${f.text}`).join("\n")
@@ -449,6 +455,10 @@ ${bullets(q.rest.what)}
 ` : ""}${x.righted?.length ? `
 These tests were called wrong and were changed while the quest was repaired. Check each: is it true, and does the test still prove the feature? A test made weaker to hide a fault is a "must":
 ${bullets(x.righted)}
+` : ""}${x.cars?.length ? `
+${carsSay(x.cars)}
+` : ""}${x.early ? `
+Others have changed ${p.branch} meanwhile. That is joined afterwards, so what is missing or older here because of it is no fault. Your verdict stands: after the join you only look at the join.
 ` : ""}${x.passed ? `
 You passed this quest already at commit ${x.passed}. Since then it was only joined with what others brought to ${p.branch}. So this is a short look: read git diff ${x.passed}..HEAD where both sides changed the same files, see that nothing of either side is gone there and that this quest still does its main thing once, and answer. "asked" stays as before (there:true, saw: "as before, the join kept it") for what the join did not touch.
 ` : ""}
