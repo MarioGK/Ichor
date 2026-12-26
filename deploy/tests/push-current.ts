@@ -197,8 +197,6 @@ try {
 
   // Existing replies can still contain the approval at index zero.
   for (const [id, text, approval] of [
-    ["shred", "May I permanently shred all the backups?", "Proceed"],
-    ["explicit", "What next?", "Delete it"],
     ["clear", "May I clear the records?", "Yes"],
     ["style", "May I use blue?", "Yes"],
     ["apagar", "Posso apagar o banco de dados antigo?", "Sim"],

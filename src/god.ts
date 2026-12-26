@@ -2603,10 +2603,8 @@ function applyStep(
 
   const fromPerson = notePool.some(m => !otherGodNote(m))
   const asks = fromPerson && !replacedByFirst && a.asks === true
-  const question = typeof a.reply === "string" ? a.reply : ""
   const answers = asks
-    ? [...new Set(list(a.answers, 10)
-      .map(x => quickAnswer(x, question)).filter((x): x is string => !!x))].slice(0, 2)
+    ? [...new Set(list(a.answers, 10).map(quickAnswer).filter((x): x is string => !!x))].slice(0, 2)
     : []
 
   const withFirstReply = firstRefusal
