@@ -1,0 +1,43 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { planProveAll } from "../../src/proof-comparison.ts"
+import { JOIN_ALL, readJoin } from "../../src/together.ts"
+import type { Task } from "../../src/types.ts"
+
+const cwd = mkdtempSync(join(tmpdir(), "ichor-included-"))
+try {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
+  git("init", "-q", "-b", "work")
+  git("config", "user.name", "Test")
+  git("config", "user.email", "test@example.org")
+  git("config", "merge.ff", "true")
+  const commit = (name: string) => {
+    writeFileSync(join(cwd, name), name)
+    git("add", name)
+    git("-c", "commit.gpgsign=false", "commit", "-qm", name)
+    return git("rev-parse", "HEAD")
+  }
+  const base = commit("start"), included = commit("feature"), main = commit("another-release")
+  git("update-ref", "refs/remotes/origin/main", main)
+  const pending = commit("follow-up")
+  const out = execFileSync("bash", ["-ec", JOIN_ALL], {
+    cwd, encoding: "utf8", env: { ...process.env, MAIN: "main", LIST: `8 ${pending}`, LEAD: "8", PROOF_PARTS: `${included} ${pending}` },
+  })
+  const j = readJoin(out)!
+  assert.equal(j.head, pending)
+  assert.equal(j.main, main)
+  const task = (n: number, commit: string, run: string): Task => ({
+    id: String(n), quest: "q", n, title: run, brief: run, after: [], tries: 1, state: "done",
+    role: "builder", base, commit, prove: [{ run, before: true }],
+  })
+  const tasks = [task(1, included, "test -f feature"), task(2, pending, "test -f follow-up")]
+  const plan = planProveAll([{ id: "q", tasks }], j)
+  assert.deepEqual(plan.bases, [base, main], "Only the task already on main needs its original comparison")
+  assert.deepEqual(plan.wants.map(w => w.before), [true, true])
+  console.log("Already shipped feature compared with its original base, pending follow-up compared with current main.")
+} finally {
+  rmSync(cwd, { recursive: true, force: true })
+}
