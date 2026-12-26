@@ -311,6 +311,15 @@ if (cmd === "thread" && sub === "start") {
   const projectDir = args[2]!, message = await readInput(args[3])
   const title = flag("--title") ?? "", provider = flag("--provider") ?? "", model = flag("--model") ?? "", opts = optionsOf(provider), effort = opts[0]?.value ?? ""
   const base = flag("--worktree") ?? "HEAD", branch = flag("--branch") ?? ""
+  if (existsSync(home + "/reject-used-branches")) {
+    const seat = branch.includes("-plan-") ? "leader" : branch.includes("-judge-") ? "angel" : "builder"
+    const marker = home + "/used-" + seat
+    if (!existsSync(marker)) writeFileSync(marker, branch)
+    if (readFileSync(marker, "utf8") === branch) {
+      console.error('Branch "' + branch + '" already exists in project "Ichor". No thread was created. Pass a branch name that does not exist yet, or omit branch to get a generated name.')
+      process.exit(1)
+    }
+  }
   const fullModel = \`\${provider}/\${model}\${effort ? \`:\${effort}\` : ""}\`
   const threadId = \`thr-\${crypto.randomUUID().slice(0, 12)}\`
   const worktree = \`\${worktreesDir}/\${threadId}\`

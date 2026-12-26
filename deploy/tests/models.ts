@@ -126,17 +126,19 @@ try {
   // Creating a workspace uses BALANCED defaults and posts no model- notice.
   owner.ws.send(JSON.stringify({ order: "project", name: "Alpha", url: "https://example.com/alpha.git" }))
   const proj = await owner.until("project saved", m => m.kind === "project" && m.doc?.name === "Alpha" && m.doc)
+  need(proj.fallback === "auto", "New workspaces should automatically try an approved alternative.")
   need(JSON.stringify(proj.models) === JSON.stringify({ ...BALANCED, judge: FLASH_ANGEL }), `New workspace models must use Flash for the Angel: ${JSON.stringify(proj.models)}`)
   await Bun.sleep(50)
   need(!owner.msgs.some(m => m.kind === "message" && m.doc?.id?.startsWith("model-")), "Creating workspace must not post a model- notice.")
 
-  owner.ws.send(JSON.stringify({ order: "project", id: proj.id, models: { judge: BALANCED.leader } }))
-  await owner.until("a stale settings form cannot change the Angel", m => /only DeepSeek Flash/.test(m.wrong))
+  owner.ws.send(JSON.stringify({ order: "project", id: proj.id, models: { judge: BALANCED.leader }, allowed: { judge: [FLASH_ANGEL] } }))
+  await owner.until("owner picked an Angel and alternative", m => m.kind === "project" && m.doc?.models.judge === BALANCED.leader && m.doc.allowed?.judge?.[0] === FLASH_ANGEL)
   owner.msgs.length = 0
 
   // Saving project without changing god model posts no notice.
   owner.ws.send(JSON.stringify({ order: "project", id: proj.id, name: "Alpha2" }))
-  await owner.until("project renamed", m => m.kind === "project" && m.doc?.name === "Alpha2")
+  const renamed = await owner.until("project renamed", m => m.kind === "project" && m.doc?.name === "Alpha2" && m.doc)
+  need(renamed.models.judge === BALANCED.leader && renamed.allowed?.judge?.[0] === FLASH_ANGEL, "An unrelated edit must preserve the Angel settings.")
   await Bun.sleep(50)
   need(!owner.msgs.some(m => m.kind === "message" && m.doc?.id?.startsWith("model-")), "Unchanged god model must not post a model- notice.")
 

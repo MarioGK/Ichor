@@ -2,11 +2,13 @@
  * Which model runs on a rented machine, and under which name. No login lies there: Claude Code, Codex and OpenCode reach every model through the relay
  * of Ichor. Gemini has its own program on our servers (Antigravity, with a login); there OpenCode runs it, and the level is part of its name.
  */
+import { FLASH_ANGEL } from "./model-sets.ts"
+
 const LEVELS: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "xhigh" }
 
 /** The same model as a rented machine knows it, with the effort that this name carries there, or nothing when none of its programs has it. */
 export function rentedName(model: string): { model: string; effort?: string } | undefined {
-  if (/^(claudeAgent|codex|opencode\/cliproxy)\//.test(model)) return { model }
+  if (/^(claudeAgent|codex)\//.test(model) || model.split(":")[0] === FLASH_ANGEL) return { model }
   const gemini = /^antigravity\/(gemini-(?:4-(?:neon|hydrogen|carbon|helium)|helium))(?::(low|medium|high|xhigh|max))?$/.exec(model)
   if (!gemini) return
   const name = gemini[1] === "gemini-4-helium" ? "gemini-helium" : gemini[1]

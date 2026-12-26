@@ -7,7 +7,7 @@ import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { git } from "../git.ts"
 import { known } from "../leaders.ts"
 import { modelList } from "../catalog.ts"
-import { atLimit, LIMIT, limitHit, limitSaid, spent } from "../models.ts"
+import { atLimit, recordModelError, recordModelFailure } from "../models.ts"
 import { pictures, taskRoom } from "../proof.ts"
 import * as prompts from "../prompts.ts"
 import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../proving.ts"
@@ -36,6 +36,11 @@ import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { wakeTask } from "../quests.ts"
+
+function taskBranch(base: string, q: Kept, t: KeptTask) {
+  const retry = t.branchRetry ? ` ${t.id} ${t.branchRetry}` : ""
+  return `${base}-${t.n}-${hash(`${q.starts ?? 0} ${t.run?.thread ?? ""}${retry}`).slice(0, 5)}`
+}
 
 export const TASK_TRIES = 2
 export const REPORT_MAX = 20_000
@@ -146,7 +151,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
         await handleSendBackAsking(p, q, t, r, e)
         return true
       }
-      if (LIMIT.test(message(e), r.model)) spent(model, message(e))
+      recordModelError(model, e)
       await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
       console.warn(`Task ${t.n} could not return to its thread:`, message(e))
     }
@@ -192,7 +197,7 @@ export async function failTaskProof(
     ...(extra.picAsked && { picAsked: true }), why, tried,
   } as KeptTask) as KeptTask
   if (fresh(q)?.state === "working") {
-    const branch = `${B}-${now.n}-${hash(`${q.starts ?? 0} ${now.run?.thread ?? ""}`).slice(0, 5)}`
+    const branch = taskBranch(B, q, now)
     await sendBack(p, fresh(q)!, waiting, branch)
   }
 }
@@ -238,7 +243,7 @@ export async function taskStep(questId: string, id: string) {
     if (q.state !== "working" || q.resuming) return
     if (stepIsHeld(q, "task", t.n)) return
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
-    const branch = `${B}-${t.n}-${hash(`${q.starts ?? 0} ${t.run?.thread ?? ""}`).slice(0, 5)}`
+    const branch = taskBranch(B, q, t)
     const choice = decisionFor(p, q, t)
     if ("wait" in choice) {
       if (t.modelWhy !== choice.wait) save("task", { ...t, modelWhy: choice.wait })
@@ -333,9 +338,8 @@ export async function taskStep(questId: string, id: string) {
     return
   }
   const done = over(r, l.link)
-  if (limitHit(l, r.model)) {
-    const lm = limitModelOf(r)
-    spent(lm, limitSaid(l))
+  const failure = recordModelFailure(limitModelOf(r), l)
+  if (failure) {
     const s = serverOf(r)
     if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
       await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
@@ -347,7 +351,7 @@ export async function taskStep(questId: string, id: string) {
     const next = decisionFor(get("project", p.id) ?? p, latest, cur)
     save("task", { ...cur, state: "waiting", run: done, tries: Math.max(0, cur.tries - 1), parked: { thread: r.thread, branch: r.branch }, retryRun: undefined,
       ...("wait" in next ? { modelWhy: next.wait } : chosenFields(next)) } as KeptTask)
-    record(q, { what: "lost", who: "task", n: cur.n, server: done.server, model: done.model, cause: "limit", why: `The model ${lm} has reached its limit.` })
+    record(q, { what: "lost", who: "task", n: cur.n, server: done.server, model: done.model, ...failure })
     if ("wait" in next) wait(fresh(q), next, id)
     return
   }

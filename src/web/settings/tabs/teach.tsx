@@ -1,4 +1,3 @@
-import { FLASH_ANGEL } from "../../../model-sets.ts"
 /** The "Teach" settings tabs: model rule cards, live "Try it", and (for one God) the earlier routing words kept unchanged. */
 import { Button } from "../../game/kit.tsx"
 import { useMemo, useState } from "react"
@@ -78,7 +77,7 @@ export function EarlierWords({ p, catalog }: { p: Project; catalog?: ModelsHook 
     if (!missingSpecs.length) return
     const chosenTiers: Tier[] = []
     if (allowTiers.party) chosenTiers.push("party")
-    if (allowTiers.judge && p.models.judge !== FLASH_ANGEL) chosenTiers.push("judge")
+    if (allowTiers.judge) chosenTiers.push("judge")
     if (allowTiers.helper) chosenTiers.push("helper")
     if (!chosenTiers.length) return
 
@@ -124,14 +123,14 @@ export function EarlierWords({ p, catalog }: { p: Project; catalog?: ModelsHook 
           />
           Party
         </label>
-        {p.models.judge !== FLASH_ANGEL && <label className="check">
+        <label className="check">
           <input
             type="checkbox"
             checked={allowTiers.judge}
             onChange={e => setAllowTiers(prev => ({ ...prev, judge: e.target.checked }))}
           />
           Angel
-        </label>}
+        </label>
         <label className="check">
           <input
             type="checkbox"

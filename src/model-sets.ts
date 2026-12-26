@@ -1,13 +1,13 @@
 /** Pure model sets, routing example text, and model-name detection. Runs in browser and server. */
 import { familyOf, isThere, splitModel, type Family, type Pickable } from "./model-words.ts"
+import { FLASH_ANGEL } from "./model-list.ts"
+export { API_FLASH, FLASH_ANGEL, isFlash, OPEN_CODE_FLASH } from "./model-list.ts"
 import type { Tier } from "./types.ts"
 
 export type { Pickable }
 
 export const TIERS: readonly Tier[] = ["god", "leader", "party", "judge", "helper"]
 
-/** Exact OpenCode route. Direct DeepSeek and OpenCode without CLI Proxy are different accounts. */
-export const FLASH_ANGEL = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
 export const BALANCED: Record<Tier, string> = {
   god: "claudeAgent/claude-opus-5-6:medium",
   leader: "claudeAgent/claude-opus-5-6:high",
@@ -188,7 +188,7 @@ export function changes(
     : set as Partial<Record<Tier, string>>
   return TIERS.map(tier => {
     const from = current[tier] ?? ""
-    const to = tier === "judge" && from === FLASH_ANGEL ? from : next[tier] ?? from
+    const to = tier === "judge" && "models" in set && from ? from : next[tier] ?? from
     return { tier, from, to, same: from === to }
   })
 }

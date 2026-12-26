@@ -1,10 +1,11 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
-import { flashReviewRun } from "../angel-review.ts"
+import { canResumeReview } from "../angel-review.ts"
 import { hasUnreadAsk } from "../ask.ts"
 import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
+import { atCapacity } from "../model-capacity.ts"
 import { canRun } from "../catalog.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { bringFilesWithSound, type BringSoundOptions } from "../files.ts"
@@ -12,7 +13,7 @@ import { getHearing, needsTry } from "../hearing.ts"
 import { rentedName } from "../rent-models.ts"
 import { decideSound } from "../sound.ts"
 import { FLASH_ANGEL } from "../model-sets.ts"
-import { atLimit, modelFailure, limitHit, limitSaid, noServer, pick, spent, type Wait } from "../models.ts"
+import { atLimit, modelFailure, limitHit, noServer, pick, recordModelError, recordModelFailure, type Wait } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
@@ -277,7 +278,8 @@ export async function bringWithSound(s: Server | undefined, ids: string[] | unde
 }
 
 export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[], skip?: ReadonlySet<string>, eligible?: (model: string) => boolean) =>
-  pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid, skip, eligible })
+  pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid, skip,
+    eligible: eligible ?? (tier === "leader" ? model => all("server").some(s => s.on && takes(p, s) && s.load?.online !== false && canRun(s, model)) : undefined) })
 
 /** The models that wrote the quest, used to prefer a different stand-in only at a limit. */
 export const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
@@ -287,6 +289,7 @@ export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "titl
 
 export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", model: string) {
   const selected = q.own?.[tier] || p.models[tier]
+  if (selected && selected !== model && atCapacity(selected)) return `${selected} is at capacity. Using ${model}.`
   return selected && selected !== model && atLimit(selected) ? `${selected} reached its limit. Using ${model}.` : undefined
 }
 
@@ -307,7 +310,9 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
 
 export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, FLASH_ANGEL, quest)
 
-type Start = { title: string; base: string; branch: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string>; message: (files: string, extra?: string) => string }
+type Prompt = { branch: string; message: (files: string, extra?: string) => string }
+type Start = { title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+  & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
 export async function agent(p: Project, tier: Tier, quest: string | undefined, x: Start): Promise<Run | Wait> {
@@ -378,12 +383,13 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
   }
   try {
+    const { branch, message: prompt } = "review" in x ? await x.review(runModel) : x
     const here = whyHere(s)
     if (quest) stepEvent(quest, "start", x.n)
     // Quest history can be shortened or omitted in an agent prompt. Only suppress
     // a transcript if the actual prompt already carries the complete words.
     const brought = x.media?.length
-      ? await bringWithSound(s, x.media, { project: p.id, model: runModel, noteText: x.noteText && x.message("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
+      ? await bringWithSound(s, x.media, { project: p.id, model: runModel, noteText: x.noteText && prompt("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
       : undefined
     const files = brought ? brought.text : ""
     const extra = await x.extra?.(s)
@@ -391,7 +397,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     const soundOpt: t3.SoundSendOptions | undefined = brought?.attachments.length
       ? {
           attachments: brought.attachments,
-          buildFallback: async () => x.message(await brought.buildFallbackText(), extra),
+          buildFallback: async () => prompt(await brought.buildFallbackText(), extra),
         }
       : undefined
     try {
@@ -402,7 +408,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         if (current.model !== pickedModel || !server?.on || !(x.task ? takes(get("project", p.id) ?? p, server) : forGods(server)) || !supports(server, runModel))
           return { wait: "Model availability changed. Choosing again." }
       }
-      const starting = t3.start(s, p, { title: x.title, base: x.base, branch: x.branch, model: runModel, message: x.message(files, extra), sound: soundOpt })
+      const starting = t3.start(s, p, { title: x.title, base: x.base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt })
       hold(); hold = undefined
       const r = await starting
       const run: Run = { ...r, here, ...(runModel !== pickedModel && { picked: pickedModel }), ...(brought?.went.length ? { went: [...brought.went] } : {}) }
@@ -417,17 +423,32 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         if (current) stuck(current, e.message, "error")
         return { wait: e.message }
       }
+      if (e instanceof t3.BranchTaken && quest) {
+        // Leave the old checkout untouched. Persist the new name before another
+        // attempt so recovery after a restart looks for exactly the same work.
+        if (x.task) {
+          const task = get("task", x.task.id) as KeptTask | undefined
+          if (task?.state === "waiting" && task.branchRetry === x.task.branchRetry)
+            save("task", { ...task, branchRetry: (task.branchRetry ?? 0) + 1 } as KeptTask)
+        } else {
+          const cur = get("quest", quest) as Kept | undefined
+          if (cur && (cur.state === "planning" || cur.state === "judging") && branch.endsWith("-" + ((cur.starts ?? 0) + 1)))
+            move(cur, { starts: (cur.starts ?? 0) + 1 })
+        }
+        return { wait: "The branch name is taken. Retrying with a new name.", cause: "room" }
+      }
       const failure = modelFailure(message(e), runModel)
       if (tier === "judge" && !x.task && failure === "disabled") throw new ProjectRefusal(message(e))
+      const blocked = recordModelError(pickedModel, e)
+      if (blocked) {
+        const next = decide()
+        return "wait" in next ? next : { wait: blocked.why, cause: blocked.cause }
+      }
       if (blames(s.id, p.id, quest, message(e))) {
         const wait = tier === "judge" && !x.task ? "The Angel could not start on beta. I will try again." : `${s.id} could not start it. It goes to another server.`
         return { wait, cause: "room" }
       }
-      if (failure === "capacity") return { wait: `The model ${pickedModel} is temporarily unavailable. I will try again shortly.`, cause: "room" }
-      if (failure !== "limit") throw e
-      spent(pickedModel, message(e))
-      const next = decide()
-      return "wait" in next ? next : { wait: `The model ${pickedModel} has reached its limit.`, cause: "limit" }
+      throw e
     }
   } catch (e) {
     if (!(e instanceof TranscriptUnavailable) || !quest) throw e
@@ -441,7 +462,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
 
 /** Writes added words into a thread that no step of its own feeds, which is the Angel. */
 export function intoThread(q: Quest, r: Run, text: string, keep: (r: Run) => void) {
-  if (get("project", q.project)?.models.judge === FLASH_ANGEL && !flashReviewRun(r)) return
+  if (!canResumeReview(r)) return
   tellRun(r, async () => {
     if (!q.media?.length) return prompts.steer(text, "")
     const brought = await bringWithSound(serverOf(r), q.media, { project: q.project, model: r.model, noteText: text, forceWords: (q as Kept).soundFailed?.judge })
@@ -474,11 +495,9 @@ export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" |
 export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
   void settle(r)
   const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined, retryShorter: undefined } : {}
-  if (limitHit(l, r.model)) {
-    const lm = limitModelOf(r)
-    spent(lm, limitSaid(l))
-    const why = `The model ${lm} has reached its limit.`
-    return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "limit", why })
+  const failure = recordModelFailure(limitModelOf(r), l)
+  if (failure) {
+    return move(q, { [tier]: undefined, ...clearAsked, why: failure.why }, { what: "lost", who: tier, server: r.server, model: r.model, ...failure })
   }
   if (l.lost) {
     leftBehind(r)

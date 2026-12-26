@@ -18,13 +18,13 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 ## 1. Craft Rules
 
 0. **Icons have one colour.** The owner: "I want the icons to be only white not multi color". Every UI icon, step, quest-state sign and class crest is solid white (near black on a light page), drawn by `renderIcon`: all parts solid, `k` is a hole. An icon must be clear from its outline alone. Silver and red stay for quest pictures, beings, the Angel, the citadel, relics and maps.
-1. **Grids & snapping:** `24×24` (UI icons), `32×32` (`judgeSign`), `64×64` (emblems, crests, levels, relics, map pieces), `128×128` (Boss Judge), `160×112` (Citadel), `160×96` (empty scenes), `240×240` (map grounds). Snap every coordinate to integer or `.5` units.
+1. **Grids & snapping:** `36×36` (UI icons, compact Angel signs, emblems and crests), `64×64` (levels, relics and map pieces), `128×128` (Boss Judge), `160×112` (Citadel), `160×96` (empty scenes), `240×240` (map grounds). Snap every coordinate to integer or `.5` units.
 2. **Closed faceted polygons:** Give illustrated scenes stepped silhouettes. UI icons use horizontal and vertical pixel runs only.
 3. **Form-following light:** For illustrated scenes use upper-left hard light (`s1` `#e9edf5`, `s2` `#9aa3b2`, `s3` `#565d6b`). Half-light/half-dark splits belong on architectural towers and relics. UI icons, emblems and crests stay a single solid colour.
 4. **Strict 7-color palette, zero gold:** `#08090c`, `#e9edf5`, `#9aa3b2`, `#565d6b`, `#f0203a`, `#b3122a`, `#5c0a16`. Gold (`#f2b632`) means *"the owner must act"* and never enters an SVG. Zero pink, zero blur, zero soft gradients, zero `<text>`.
 5. **One solid colour, no red or grey parts in icons:** Every UI icon, quest-state sign, step emblem, and class crest is drawn in one solid colour (white on dark, near-black on light, or `currentColor` via CSS) with zero red and zero grey parts; `k` cuts a real hole. Selective, varied arterial red stays only in multi-colour artwork (quest pictures, beings, the Angel, the citadel, relics, and maps).
 6. **One meaning, one sign:** `stepEmblem("judge") === questState("judging")` (scales with open pans); `stepEmblem("live") === questState("live")` (4-point beacon star); Settings uses `gear` (no separate wrench).
-7. **True cutouts:** Cut holes with `fill-rule="evenodd"` or real gaps (`>=2 u` on 24-grid, `>=3 u` on 64-grid) so `mono` black-on-white silhouettes stay open.
+7. **True cutouts:** Cut holes with `fill-rule="evenodd"` or real gaps (`>=3 u` on 36-grid, `>=3 u` on 64-grid) so `mono` black-on-white silhouettes stay open.
 8. **Size & shape discipline:** UI icons `<=5` paths / `<600 B`; 64-grid assets `<=9` paths / `<1.2 KB`; Citadel/Judge `<=16` paths / `<1.4 KB`.
 9. **Zero micro-dirt:** No 1–2 px floating droplets or hairlines that smudge at 16–20 px.
 10. **Chromium QA gate:** Render at 16/20 px mono silhouette plus 20/32/64/128 px dark & light. Keep only pieces recognized without labels and equal in weight to neighbors.
@@ -34,7 +34,7 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 
 ## 2. UI Icons Catalogue (142 icons)
 
-Draw each icon as twelve rows of twelve squares in [pixel-icon.ts](../../src/web/game/sigil/pixel-icon.ts) format. A `#` is ink and a `.` is a hole. A single SVG path combines matching rows into bands. The 24, 32 and 64 unit frames preserve existing view boxes. Keep the main strokes two pixels wide and check the smallest rendition first. The navigation and quest badges share the same checkmark, chevrons and scales.
+Draw each icon on a **36×36 pixel grid**. Store the bitmap as nine rows of eighteen Unicode braille cells. Each cell holds two columns of four independent dots. The [pixel renderer](../../src/web/game/sigil/pixel-icon.ts) traces the outline and cutouts into a single SVG path, so the viewer needs no special font. Keep main strokes about six pixels wide. Inspect 14 px first, then check 36 px or larger for fine detail. The navigation and quest badges share the same checkmark, chevrons and scales.
 
 Use [Icon](../../src/web/icons.tsx) with a stable name and a visible action label. Give icon-only buttons an accessible name. The same command keeps its sign across screens. Render a comparison sheet with `bun deploy/icons.ts`. Run [the icon checks](../../deploy/tests/icons.ts) with `bun deploy/tests/icons.ts`.
 
@@ -79,7 +79,7 @@ Use [Icon](../../src/web/icons.tsx) with a stable name and a visible action labe
 
 ### Command Icons (`icon-parts.ts` — 30)
 
-For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with the same arrow as `open-map`. To register a command, add a named `commandIcon(subject, mark)` pair in [COMMAND_ICONS](../../src/web/game/sigil/icon-parts.ts). Reserve the lower-right six-by-six pixels for the action mark. All 144 combinations are checked for overlap and duplicate silhouettes at 14 px. Only give a combination a name when its meaning is clear.
+For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with the same arrow as `open-map`. To register a command, add a named `commandIcon(subject, mark)` pair in [COMMAND_ICONS](../../src/web/game/sigil/icon-parts.ts). Reserve the lower-right 18×18 pixels for the action mark. All 144 combinations are checked for overlap and duplicate silhouettes at 14 px. Only give a combination a name when its meaning is clear.
 
 | Action | Named combinations | Meaning |
 |---|---|---|
@@ -194,7 +194,7 @@ For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with t
 | step `build` | Angled forged war-hammer | Step 2: Build | Smith class crest (anvil) |
 | step `check` | Broad verification blade | Step 3: Check | Final live state (`live`) |
 
-### Class Crests (`classCrest`, `64×64`)
+### Class Crests (`classCrest`, `36×36`)
 
 | Name | Motif | When to use | Never use it for |
 |---|---|---|---|
@@ -205,7 +205,7 @@ For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with t
 | `seer` | Forged almond eye + slit iris | Review, foresight, strategy | Search lens |
 | `warden` | Horned bastion shield | Security, tests, safety guards | Generic `shield` UI icon |
 
-### The Angel of Judgement (`angel256`/`judge256` 256×256, `angel`/`judge` 128×128, `angelSign`/`judgeSign` 32×32)
+### The Angel of Judgement (`angel256`/`judge256` 256×256, `angel`/`judge` 128×128, `angelSign`/`judgeSign` 36×36)
 
 The compact 32 px sign uses the same single-colour pixel grid as the other icons. The full encounter art adds forged silver wings and red highlights.
 

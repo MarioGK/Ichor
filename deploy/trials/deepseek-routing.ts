@@ -8,7 +8,7 @@ import {
   TRIAL_CAPABILITIES, world,
 } from "../trial-kit.ts"
 
-const cheap = "opencode/deepseek/deepseek-v4-flash"
+const cheap = "opencode/opencode-go/deepseek-v4.1-flash"
 const strong = defaultModels.party
 const astra = "codex/gpt-6.3-astra:medium"
 const options = { teach: [], fallback: "auto" as const, allowed: { party: [cheap, astra] } }
@@ -39,7 +39,7 @@ async function catalog(available = true) {
   const server = (listed: boolean) => ({
     providers: TRIAL_CAPABILITIES.providers.map(p => p.providerInstanceId !== "opencode" ? p : {
       ...p, omittedModels: listed ? 0 : 1,
-      models: listed ? [...p.models, { id: "deepseek/deepseek-v4-flash", label: "DeepSeek V4 Flash" }] : p.models,
+      models: listed ? [...p.models, { id: "opencode-go/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash" }] : p.models,
     }),
   })
   world.serverCapabilities = { alpha: server(false), delta: server(available) }

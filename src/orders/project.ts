@@ -2,6 +2,7 @@
 import { strictObject } from "valibot"
 import { splitModel } from "../model-words.ts"
 import type { Orders } from "../orders.ts"
+import { checkAngelModels } from "../angel-model.ts"
 import { renamed } from "../address.ts"
 import { godModelChanged } from "../god.ts"
 import { goodAddress } from "../going.ts"
@@ -52,10 +53,11 @@ export function setProject(x: Record<string, unknown>) {
   if (x.fallback !== undefined && x.fallback !== null) change.fallback = one(x.fallback, ["auto", "ask"])
   const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
-  if (chosen?.judge && chosen.judge !== FLASH_ANGEL) no("The Angel uses only DeepSeek Flash via OpenCode Go and CLI Proxy.")
-  if (change.allowed?.judge || old?.allowed?.judge?.length) change.allowed = { ...old?.allowed, ...change.allowed, judge: [] }
+  const newReviewers = (change.allowed?.judge ?? []).filter(m => !old?.allowed?.judge?.includes(m))
+  if (chosen?.judge && chosen.judge !== old?.models.judge) newReviewers.push(chosen.judge)
+  checkAngelModels(newReviewers)
   if (old) {
-    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, ...chosen, judge: FLASH_ANGEL }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, all("project"))), models: { ...old.models, judge: old.models.judge?.trim() || FLASH_ANGEL, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
     if (x.fallback === null) delete next.fallback
     if (archived === true) { archiveProject(next); return next }
     const saved = save("project", next)
@@ -64,7 +66,7 @@ export function setProject(x: Record<string, unknown>) {
   }
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen, judge: FLASH_ANGEL }, ...(archived ? { archived: Date.now() } : {}) })
+  return save("project", { branch: "main", rule: "any", servers: [], push: "ask", fallback: "auto", ...change, id: newId(), name, url, models: { ...BALANCED, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
 export const orders = {

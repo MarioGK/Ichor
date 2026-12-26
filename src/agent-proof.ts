@@ -108,7 +108,7 @@ awk '
 printf '@agent '; base64 < "$hf" | tr -d '\\n'; echo
 `
 
-const providers = ["antigravity/gemini-helium", "opencode/opencode-go/glm-5.3-fast", "codex/gpt-6.2-sol"]
+const providers = ["antigravity/gemini-helium", "opencode/opencode-go/deepseek-v4.1-flash", "codex/gpt-6.2-sol"]
 type Probe = NonNullable<ReturnType<typeof agentProof>>
 
 /** Every unsuccessful attempt must have a provider error of its own. A retry

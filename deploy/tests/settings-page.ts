@@ -3,7 +3,6 @@
  * every setting for all Gods, and every one of a God, is changed and looked for in what Ichor has stored; two people at once, a refusal and no connection;
  * and every tab on 360, 390 and 1440 px, for the owner and a member, with a "?" for every field.
  */
-import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, start, stored } from "../settings-kit.ts"
 import { AUDIT, PAGES, size } from "../settings-shots.ts"
@@ -99,8 +98,10 @@ const oneGod = () => withPage({}, async page => {
   need(await page.eval(`${row("site")}.querySelector("input").value`) === "http://not-safe.example.com", "What one wrote is gone after a refusal.")
   await click(page, "site", "Leave it"); need(await page.eval(`${row("site")}.querySelector("input").value`) === "https://ember.example.com/health", "It does not go back.")
   await open(page, "w/cinder/setup/models")
+  const reviewer = P().models.judge
   for (const t of ["god", "leader", "party", "helper"]) { await model(page, t, `codex/${t}:low`); await until(t, () => P().models[t] === `codex/${t}:low`) }
-  need(P().models.judge === FLASH_ANGEL && await page.eval(`!${row("judge")}.querySelector(".mp-trigger") && ${row("judge")}.innerText.includes("DeepSeek V4.1 Flash")`), "Angel must stay locked to Flash while other roles change.")
+  need(P().models.judge === reviewer && await page.eval(`!!${row("judge")}.querySelector(".mp-trigger")`), "The selected Angel must remain editable while other roles change.")
+  await model(page, "judge", "codex/reviewer:low"); await until("Angel model", () => P().models.judge === "codex/reviewer:low")
   await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto")
   // Voice delivery: only Automatic and Transcript only are exposed; changing a route leaves roles untouched.
   const modelsBefore = JSON.stringify(P().models)
