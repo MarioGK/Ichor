@@ -18,6 +18,7 @@ import { TakeBack } from "../takeback.tsx"
 import type { QuestTab } from "./helpers.ts"
 import { QuestJourney } from "./journey.tsx"
 import { PartsMap } from "./parts-map.tsx"
+import { QuestPriorityLine } from "./priority.tsx"
 import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
 
@@ -172,6 +173,8 @@ export function QuestVictoryView({
               {q.report ? "Answered" : project?.live ? "Live" : "Delivered"}
             </Tag>
           </header>
+
+          <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
 
           {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Angel */}
           {goneCite && <CiteGoneBanner cite={goneCite} onClose={onClearGoneCite} />}

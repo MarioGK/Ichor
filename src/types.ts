@@ -757,6 +757,8 @@ export type Undo = {
   words?: string
 }
 
+export type QuestPriority = "critical" | "high" | "normal" | "low"
+
 export type Quest = {
   id: string
   n: number
@@ -835,6 +837,9 @@ export type Quest = {
   /** True once the current Leader thread was already asked once to cut a big plan. */
   cutAsked?: boolean
   anyway?: boolean
+  /** Missing on older quests means normal. */
+  priority?: QuestPriority
+  priorityReason?: string
   /** Marked "This one first": when it was marked, and numbers of unbegun quests that moved up with it. */
   first?: { at: number; with: number[] }
   /** Number of the marked quest that this quest moved up for. */
