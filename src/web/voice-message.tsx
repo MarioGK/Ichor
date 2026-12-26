@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { label as modelLabel, splitModel, type Pickable } from "../model-words.ts"
+import { containsWords } from "../transcript.ts"
 import type { Media, Run, Went } from "../types.ts"
 import { FileName } from "./filename.tsx"
 import { useModels } from "./models.tsx"
@@ -164,10 +165,6 @@ export function spokenTime(cur: number, total?: number): string {
   return nowText
 }
 
-function foldCompare(text: string): string {
-  return text.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim()
-}
-
 const isLateVoiceDoc = (v: Media["voice"]): v is Exclude<Media["voice"], boolean | undefined> =>
   typeof v === "object" && v !== null
 
@@ -176,17 +173,6 @@ export type WordsViewState =
   | { kind: "hearing"; text: string }
   | { kind: "words"; text: string; fold: boolean }
   | { kind: "empty"; text: string }
-
-/** A caption can surround the transcript. A fragment inside a longer word doesn't count. */
-function containsWords(message: string, words: string): boolean {
-  const text = foldCompare(message)
-  const full = foldCompare(words)
-  const letter = /[\p{L}\p{M}\p{N}]/u
-  for (let at = text.indexOf(full); at >= 0; at = text.indexOf(full, at + 1)) {
-    if (!letter.test(text[at - 1] ?? "") && !letter.test(text[at + full.length] ?? "")) return true
-  }
-  return false
-}
 
 export function wordsState(media: Pick<Media, "voice" | "words" | "hearing"> | undefined, messageText?: string): WordsViewState {
   if (!media) return { kind: "none" }
