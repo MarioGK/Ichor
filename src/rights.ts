@@ -5,9 +5,9 @@ import type { Project, Quest, User } from "./types.ts"
 
 /** "all": whoever is signed in and in some God; the order itself looks at what they name.
  *  "member": only for a God of theirs, and only with the fields that are named here. "owner": nobody else. */
-export type Right = { who: "all" } | { who: "owner" } | { who: "member"; of: "project" | "quest" | "leader" | "habit" | "server"; fields: readonly string[] }
+export type Right = { who: "all" } | { who: "owner" } | { who: "member"; of: "project" | "quest" | "leader" | "server"; fields: readonly string[] }
 const all = { who: "all" } as const, owner = { who: "owner" } as const
-const member = <const O extends "project" | "quest" | "leader" | "habit" | "server">(of: O, ...fields: string[]) => ({ who: "member", of, fields }) as const
+const member = <const O extends "project" | "quest" | "leader" | "server">(of: O, ...fields: string[]) => ({ who: "member", of, fields }) as const
 
 /** What of a God's settings a member may change. Not here, so only for the owner: the repository and its branch, whether and
  *  where it goes live, the archive, and the words about models: the God reads them as the owner's own, so they could tell it
@@ -24,16 +24,14 @@ export const ORDERS = {
   server: member("server", "id", "on"),
   leader: member("leader", "id", "name", "field", "avatar"),
   tavern: member("project", "project", "text"),
-  habit: member("habit", "id", "project", "text", "on", "tz", "when"),
-  "habit.gone": member("habit", "id"),
   // Servers and money.
   "agent.say": owner,
-  "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner, "rent.end": owner,
+  "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, "server.quiet": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.stop": owner, "rent.go": owner, "rent.end": owner,
   // Models: quest overrides and favourite stars stay owner-only.
   words: owner, "word.add": owner, word: owner, "word.gone": owner,
   "quest.model": owner, "model.star": owner,
-  // Memory: adding to it (the God trusts it like the owner's words), taking it away, tidying it, starting afresh, and what the nightly care suggests or did.
-  "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, care: owner, "routine.undo": owner, suggestion: owner,
+  // Memory and schedules: adding to memory (the God trusts it like the owner's words), taking it away, schedules, routines, starting afresh, and what the nightly care suggests or did.
+  "memory.add": owner, "memory.forget": owner, "leader.forget": owner, fresh: owner, schedule: owner, "schedule.run": owner, "routine.undo": owner, suggestion: owner, habit: owner, "habit.gone": owner,
   // The God's own folder holds things of all Gods.
   home: owner, "home.list": owner, "home.read": owner, "home.save": owner, "home.history": owner, "home.takeBack": owner, "home.refresh": owner,
   // Skills: the library and server sync stay owner-only.

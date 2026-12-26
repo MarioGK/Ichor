@@ -46,7 +46,7 @@ need(Math.abs(sum - 40) < 1e-6, `The parts must add up to 40, got ${sum}`)
 need(row.runs.length > 0 && row.runs.every(r => r.ended === undefined || r.ended <= LIVE), `No run may end after minute 40: ${JSON.stringify(row.runs)}`)
 
 // A stored run that was only closed when it was taken back is cut where the quest went live.
-const late = past({ ...taken, events: [], judge: { server: "north", thread: "th", link: "", started: min(26), ended: BACK } }, [], BACK)
+const late = past({ ...taken, events: [], judge: { server: "north", thread: "th", link: "", model: "claude/opus:high", started: min(26), ended: BACK } }, [], BACK)
 need(late.runs.length === 1 && late.runs[0]!.ended === LIVE, `The run must be cut at minute 40: ${JSON.stringify(late.runs)}`)
 
 // The order of the list goes by the day it was over.
