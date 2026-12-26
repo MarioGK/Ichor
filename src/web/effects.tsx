@@ -5,7 +5,7 @@ import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effec
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
-import { mapOpen } from "./effects/map-place.ts"
+import { mapCityLeaders, mapOpen } from "./effects/map-place.ts"
 import { claimedByMap, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
@@ -82,18 +82,26 @@ function markSeen(list: PendingDelivery[]) {
   }
 }
 
+// Skip deliveries outside the open city before reserving the stage for a lookup.
+function cityDeliveries(list: PendingDelivery[]) {
+  const leaders = mapCityLeaders()
+  if (!leaders) return list
+  const local = new Set<string>()
+  for (const q of questsHeard()) if (q.hero && leaders.has(q.hero)) local.add(q.id)
+  return list.filter(d => local.has(d.id))
+}
+
 // Only one Atlas batch is in the stage queue. Keep it pending until launch so
 // hiding the tab or changing routes during the wait does not spend its feast.
 function acceptDelivery(detail: MomentDetail) {
   if (!submitted || detail.questId !== submitted) return true
   submitted = undefined
-  const batch = pendingDeliveries.filter(d => !d.unmatched && d.project === detail.project && (d.ended === undefined || d.ended > localFeast))
-  pendingDeliveries = pendingDeliveries.filter(d => d.unmatched || d.project !== detail.project)
+  const batch = cityDeliveries(pendingDeliveries.filter(d =>
+    !d.unmatched && d.project === detail.project && (d.ended === undefined || d.ended > localFeast)))
   queueMicrotask(flushDeliveries)
-  if (!batch.some(d => d.id === detail.questId)) {
-    pendingDeliveries.push(...batch)
-    return false
-  }
+  if (!batch.some(d => d.id === detail.questId)) return false
+  const accepted = new Set(batch)
+  pendingDeliveries = pendingDeliveries.filter(d => !accepted.has(d))
   detail.questIds = batch.map(d => d.id)
   detail.count = batch.length
   detail.silent ||= batch.some(d => d.silent)
@@ -102,7 +110,7 @@ function acceptDelivery(detail: MomentDetail) {
   return true
 }
 
-// A different city's delivery stays unseen. Only retry IDs that arrived during
+// A missing target stays unseen. Only retry IDs that arrived during
 // the lookup, otherwise the same missing target would keep the stage busy.
 function unmatchedDelivery(detail: MomentDetail) {
   if (!submitted || submitted !== detail.questId) return
@@ -150,7 +158,14 @@ function flushDeliveries() {
 
   list.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
   const visible = atlas ? [...new Set(list.map(d => d.project))].find(project => mapOpen(project)) : undefined
-  const here = atlas ? list.filter(d => d.project === visible && !d.unmatched) : list
+  const matching = atlas ? list.filter(d => d.project === visible && !d.unmatched) : list
+  const here = atlas ? cityDeliveries(matching) : matching
+  if (matching.length && !here.length) {
+    // Keep unseen deliveries for the world, without replaying a missed sound.
+    pendingDeliveries = list
+    for (const d of list) { d.silent = true; d.past = true }
+    return
+  }
   const primary = here[0]
   if (!primary) {
     if (!list.some(d => d.unmatched)) return markSeen(list)

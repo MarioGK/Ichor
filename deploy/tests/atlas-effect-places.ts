@@ -30,6 +30,9 @@ const live = await fakeLive({
 try {
   await withPage({}, async page => {
     await page.setViewport("phone")
+    await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
+      localStorage.setItem("effects", JSON.stringify({ strength: "strong", sound: true, volume: 50, offered: true }))
+    ` })
     await page.goto(live.url + "/#w/Lantern")
     await page.waitFor(`document.querySelector('.atlas-citadel[data-holds~="q1"]')?.offsetWidth > 0`, { timeout: 30000 })
     await page.eval(`(async () => {
@@ -91,6 +94,7 @@ try {
     await page.eval(`at(place("level", "q1", { leaderId: "Ash" }), "city:pages")`)
     console.log("World membership, Leader handoff and level, old delivery, four edges and camera passed")
 
+    await page.waitFor(`window.__ichorEffects.status().played.some(m => m.name === "delivered" && m.questId === "q1")`)
     await page.eval(`location.hash = "w/Lantern/city/pages"`)
     await page.waitFor(`document.querySelector(".atlas-city-delivered")?.offsetHeight > 0`)
     await page.eval(`(() => {
@@ -119,6 +123,29 @@ try {
     await page.waitFor(`!!document.querySelector('.atlas-city-card[data-place="q2"]')`)
     await page.eval(`at(delivery, "q2")`)
     console.log("City sigil, list edges, folded and reopened delivery, focus and scroll passed")
+
+    // A delivery in Storage used to hold the only delivery slot even after
+    // the stage gave up looking for its card in Pages.
+    const status = "window.__ichorEffects.status()"
+    const ended = Date.now()
+    live.change("quest", "q3", { state: "delivered", ended, round: 2 })
+    await Bun.sleep(1350)
+    assert.equal(await page.eval(`${status}.played.some(m => m.questId === "q3")`), false)
+    await page.eval(`const pad = document.createElement("div")
+      pad.style.cssText = "position:fixed;inset:0;z-index:999999"
+      document.body.append(pad)`)
+    await page.tap([100, 100])
+    await page.eval("pad.remove()")
+    await page.waitFor(`${status}.audio.state === "suspended"`)
+    await page.eval("window.__ichorEffects.resetStats()")
+    live.change("quest", "q4", { state: "delivered", ended: ended + 1, round: 2 })
+    await page.waitFor(`document.querySelector('#effect[data-name="delivered"] canvas')?.width &&
+      ${status}.played.at(-1)?.questId === "q4" && ${status}.audio.played === 1`,
+      { label: "Pages delivery and sound after Storage delivered" })
+    await page.waitFor(`!${status}.playing && !${status}.queued && !${status}.audio.active`)
+    assert.equal(await page.eval(`${status}.audio.played`), 1)
+    assert.equal(await page.eval(`${status}.played.filter(m => m.questId === "q4").length`), 1)
+    console.log("Storage stayed quiet and the next Pages delivery bloomed and sounded once")
   })
 } finally {
   live.close()
