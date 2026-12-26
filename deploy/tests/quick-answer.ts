@@ -37,19 +37,16 @@ try {
   check("When should I schedule the meeting?", ["Today", "Tomorrow"], ["Today", "Tomorrow"])
   check("Should I use tabs or spaces?", ["Tabs", "Spaces"], ["Tabs", "Spaces"])
   check("Which color should the header be?", ["Blue", "Green"], ["Blue", "Green"])
-  check("What next?", ["Delete it", "Pay $10", "Go live", "Deploy now", "Wait"], ["Wait"])
-  check("May I permanently empty the downloads directory?", ["Yes", "Proceed", "Do it", "No"], ["No"])
-  check("May I permanently shred all the backups?", ["OK", "All of them", "Keep it"], ["Keep it"])
-  check("May I permanently clear the entire inbox?", ["Sure", "Cancel"], ["Cancel"])
-  check("May I permanently get rid of the old database?", ["Go ahead", "No"], ["No"])
-  check("Posso apagar o banco de dados antigo?", ["Sim, apague", "Não apague"], ["Não apague"])
-  check("Which?", ["京都", "大阪"], ["京都", "大阪"])
-  check("Open it?", [" Yes! ", "No"], ["No"])
-  check("Keep this?", ["YES"], [])
+  const named = ["Keep the old database", "Use  the new database"]
+  check("Which database?", named, named)
+  for (const bare of [" Yes ", "NO", "ok", "Sim", "Não"]) {
+    check("Which database?", [bare, named[0]], [])
+    check("Which database?", [...named, bare], [])
+  }
   check("Round or square?", [], [])
   check("Choose", [true, {}, " Blue ", "Blue", "Green"], ["Blue", "Green"])
   check("Which?", ["Blue", "Green"], [], false)
-  console.log("Only explicit, complete choices are saved for questions. A plain Yes opens no shortcut.")
+  console.log("Only explicit, complete choices are saved for questions. A bare answer suppresses every button.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

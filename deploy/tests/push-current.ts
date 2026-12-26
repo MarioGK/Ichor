@@ -158,7 +158,9 @@ try {
       body: JSON.stringify({ endpoint: who.endpoint, key: payload.keys![0], action }),
     }), "answer", true, false)
     assert.equal(response.status, 200)
-    return (await response.json() as { ok: boolean }).ok
+    const result = await response.json() as { ok: boolean; url?: string }
+    if (!result.ok) assert.equal(result.url, payload.url)
+    return result.ok
   }
   const replies = () => store.all("message").filter(m => m.from === "you").map(m => [m.project, m.by, m.text])
 
@@ -195,46 +197,44 @@ try {
   assert.deepEqual(replies(), [])
   await close(member, question.tag)
 
-  // Existing replies can still contain the approval at index zero.
-  for (const [id, text, approval] of [
-    ["shred", "May I permanently shred all the backups?", "Proceed"],
-    ["explicit", "What next?", "Delete it"],
-    ["clear", "May I clear the records?", "Yes"],
-    ["style", "May I use blue?", "Yes"],
-    ["apagar", "Posso apagar o banco de dados antigo?", "Sim"],
-  ] as const) {
-    now += 24 * hour // Keep each case independent of the daily close limit.
-    const refusal = approval === "Sim" ? "Não" : "No"
-    ask(id, undefined, text, [approval, refusal])
+  const keep = "Keep the old database"
+  const use = "Use  the new database"
+  for (const [index, answers] of [[], ["Yes"], ["No", keep], [use, "OK"], ["Sim", "Não"], [keep, use, "Não"]].entries()) {
+    now += 24 * hour
+    const id = "bare-" + index
+    ask(id, undefined, "Which database?", answers)
     await silent()
     const notification = await alert(owner, now + 120_000)
     assert.deepEqual(notification.keys, ["ask:" + id])
-    assert.deepEqual(notification.actions, [{ action: "1", title: refusal }])
+    assert.equal(notification.actions, undefined)
+    assert.ok(notification.url.endsWith("/chat/" + id))
     assert.equal(await tap(owner, notification, "0"), false)
+    assert.equal(await tap(owner, notification, "1"), false)
     assert.deepEqual(replies(), [])
     store.remove("message", id)
     await close(owner, notification.tag)
   }
 
-  now += 1
-  const risky = ask("delete", undefined, "May I delete the old database?", [" YES! ", "No"])
+  now += 24 * hour
+  const saved = ask("database", undefined, "Which database?", [keep, use])
   await silent()
-  const deletion = await alert(owner, now + 120_000)
-  assert.deepEqual(deletion.keys, ["ask:delete"])
-  assert.deepEqual(deletion.actions, [{ action: "1", title: "No" }])
-  assert.equal(await tap(owner, deletion, "0"), false)
-  store.save("message", { ...risky, answers: ["Yes", "No"] })
-  assert.equal(await tap(owner, deletion, "0"), false, "Generic approval must also be rejected")
-  const no = deletion.actions![0]!.action
-  assert.equal(await tap(member, deletion, no), false)
+  const database = await alert(owner, now + 120_000)
+  assert.deepEqual(database.actions?.map(a => a.title), [keep, use])
+  const action = database.actions![1]!.action
+  assert.equal(await tap(member, database, action), false)
+  assert.equal(await tap(owner, database, "1"), false)
+  store.save("message", { ...saved, answers: [keep, "Use the test database"] })
+  assert.equal(await tap(owner, database, action), false)
+  store.save("message", { ...saved, answers: ["Yes", use] })
+  assert.equal(await tap(owner, database, action), false)
   assert.deepEqual(replies(), [])
-  assert.equal(await tap(owner, deletion, no), true)
-  assert.equal(await tap(owner, deletion, no), false)
-  assert.deepEqual(replies(), [[project.id, "owner", "No"]])
-  await close(owner, deletion.tag)
+  store.save("message", saved)
+  assert.equal(await tap(owner, database, action), true)
+  assert.equal(await tap(owner, database, action), false)
+  assert.deepEqual(replies(), [[project.id, "owner", use]])
+  await close(owner, database.tag)
 
   for (const [id, text, first, second] of [
-    ["color", "Which color for the Delete button?", "Blue", "Green"],
     ["language", "Which language should I use?", "English", "Portuguese"],
     ["meeting", "When should I schedule the meeting?", "Today", "Tomorrow"],
     ["indent", "Should I use tabs or spaces?", "Tabs", "Spaces"],
@@ -244,16 +244,16 @@ try {
     ask(id, "ann", text, [first, second])
     await silent()
     const choice = await alert(member, now + 120_000)
-    assert.deepEqual(choice.actions, [{ action: "0", title: first }, { action: "1", title: second }])
-    assert.equal(await tap(member, choice, "1"), true)
-    assert.deepEqual(replies(), [[project.id, "owner", "No"], [project.id, "ann", second]])
+    assert.deepEqual(choice.actions?.map(a => a.title), [first, second])
+    assert.equal(await tap(member, choice, choice.actions![1]!.action), true)
+    assert.deepEqual(replies(), [[project.id, "owner", use], [project.id, "ann", second]])
     await close(member, choice.tag)
     // wish timestamps replies with the real clock, ahead of every simulated question.
     store.remove("message", id)
     store.remove("message", store.all("message").find(m => m.from === "you" && m.by === "ann")!.id)
   }
   push.stop()
-  console.log("Only the intended person receives the question. Only the current safe button writes one reply.")
+  console.log("Only the intended person receives the question. Only a current named choice writes one reply.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

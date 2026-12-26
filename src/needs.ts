@@ -4,7 +4,7 @@
  */
 import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
-import { quickAnswer } from "./quick-answer.ts"
+import { quickAnswers } from "./quick-answer.ts"
 import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Message, Project, Quest, QuestState, Settings, Task, User } from "./types.ts"
@@ -13,7 +13,7 @@ import { type RuleEntry, RULE } from "./need-rules.ts"
 export { type RuleEntry, RULE } from "./need-rules.ts"
 
 export type NeedKind = "plan" | "ready" | "stuck" | "model" | "owner" | "money" | "question" | "unread"
-export type NeedAnswer = { label: string; do: "model" | "again" | "say"; text?: string; sourceIndex?: number }
+export type NeedAnswer = { label: string; do: "model" | "again" | "say"; text?: string }
 export type Need = {
   key: string
   kind: NeedKind
@@ -458,15 +458,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       const title = clipWord(head ? `${ws}: ${head}` : `${ws}: question for you`, TITLE_MAX)
       const body = clipWord(bodyText, BODY_MAX)
       const url = `/#w/${m.project}/chat/${m.id}`
-      const answers: NeedAnswer[] = []
-      for (const [index, answer] of (m.answers ?? []).entries()) {
-        const label = quickAnswer(answer, m.text)
-        if (!label || answers.some(a => a.label === label)) continue
-        const choice: NeedAnswer = { label, do: "say", text: label }
-        if (index !== answers.length) choice.sourceIndex = index
-        answers.push(choice)
-        if (answers.length === 2) break
-      }
+      const answers = quickAnswers(m.answers).map((label): NeedAnswer => ({ label, do: "say", text: label }))
 
       out.push({
         key: `ask:${m.id}`, kind: "question", at: m.at, project: m.project, message: m.id,

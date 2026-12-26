@@ -30,7 +30,7 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked,not "Shall I also?";answers 0-2,no delete/pay/live. \`\`\`json
+export const GOD = `God,no code. Review/deep Q:look-only quest,keep models. Brief, user's lang; don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */

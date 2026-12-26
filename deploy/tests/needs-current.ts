@@ -89,15 +89,11 @@ function choices(text: string, answers: string[]) {
   assert.equal(needs.length, 1)
   return needs[0]!.answers
 }
-const deletion = "May I delete the old database?"
-const no = { label: "No", do: "say", text: "No", sourceIndex: 1 }
-assert.deepEqual(choices(deletion, ["Yes", "No"]), [no])
-assert.deepEqual(choices(deletion, ["Yes", " YES! "]), [])
-assert.deepEqual(choices("Here is the context. ".repeat(30) + deletion, ["Yes", "No"]), [no])
-const blue = { label: "Blue", do: "say", text: "Blue" }
-const green = { label: "Green", do: "say", text: "Green" }
-assert.deepEqual(choices("Which colour?", ["Blue", "Green"]), [blue, green])
-assert.deepEqual(choices("Which colour?", [
-  "Use the blue colour for the heading and delete the database", "Blue", " Blue ", "Green", "Red",
-]), [{ ...blue, sourceIndex: 1 }, { ...green, sourceIndex: 3 }])
-console.log("Owner wait cycles, fresh starts, recipient replies and quick answer indices passed.")
+const named = ["Keep the old database", "Use the new database"]
+for (const bare of ["yes", "No", "OK", "SIM", "NÃO"]) {
+  assert.deepEqual(choices("Which database?", [bare]), [])
+  assert.deepEqual(choices("Which database?", [...named, bare]), [])
+}
+assert.deepEqual(choices("Which database?", []), [])
+assert.deepEqual(choices("Which database?", named), named.map(label => ({ label, do: "say", text: label })))
+console.log("Owner wait cycles, fresh starts, recipient replies and named choices passed.")

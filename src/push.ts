@@ -4,8 +4,9 @@ import { db, https, live, origin, session, sha, tooMany, type Me } from "./auth.
 import { plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
-import { openNeeds, type Need, type NeedKind } from "./needs.ts"
+import { openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
 import { act } from "./quests.ts"
+import { quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
 import { inside, seen } from "./member.ts"
 import { can } from "./rights.ts"
@@ -388,6 +389,17 @@ function singleProjectOf(projects: readonly (string | undefined)[]): string | un
   return only || undefined
 }
 
+function buttonsFor(need: Need): NeedAnswer[] {
+  if (need.kind !== "question") return need.answers.slice(0, 2)
+  const labels = quickAnswers(need.answers.map(a => a.text))
+  return need.answers.filter(a => a.do === "say" && a.label === a.text && labels.includes(a.label)).slice(0, 2)
+}
+
+// A position from an older notification must never select a different reply.
+function actionId(key: string, answer: NeedAnswer, index: number): string {
+  return answer.do === "say" ? sha(JSON.stringify([key, answer.text])).slice(0, 20) : String(index)
+}
+
 /**
  * Pure decision function for one device at `now`: what to send, what counts as told while looking,
  * and which shown notifications settled elsewhere. No DB, store or clock side effects.
@@ -491,9 +503,8 @@ export function decide(input: {
   if (sendNeeds.length === 1 && dueLives.length === 0) {
     const n = sendNeeds[0]!
     const icon = n.project ? iconOf?.(n.project) : undefined
-    const actions: PushAction[] | undefined = device.v >= 2 && n.answers.length > 0
-      ? n.answers.slice(0, 2).map((a, i) => ({ action: String(a.sourceIndex ?? i), title: a.label }))
-      : undefined
+    const buttons = device.v >= 2 ? buttonsFor(n) : []
+    const actions = buttons.map((a, i) => ({ action: actionId(n.key, a, i), title: a.label }))
     return finish({
       send: {
         payload: {
@@ -505,7 +516,7 @@ export function decide(input: {
           ...(icon && { icon }),
           kind: "needs",
           keys: [n.key],
-          ...(actions && { actions }),
+          ...(actions.length && { actions }),
         },
         urgency: "high",
         toldKeys,
@@ -877,9 +888,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
   if (d.session !== me.session) qTouchSession.run(me.session, id, me.id)
   const need = tellsOf(me, needsFor(me)).find(n => n.key === x.key)
   if (!need) return { ok: false, url: fallbackUrl(x.key) }
-  if (!/^\d+$/.test(x.action)) return { ok: false, url: need.url }
-  const idx = Number(x.action)
-  const chosen = need.answers.slice(0, 2).find((a, i) => (a.sourceIndex ?? i) === idx)
+  const chosen = buttonsFor(need).find((a, i) => actionId(need.key, a, i) === x.action)
   if (!chosen) return { ok: false, url: need.url }
 
   if (chosen.do === "model") {
