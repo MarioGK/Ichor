@@ -12,7 +12,7 @@ import { all, get, newId, save } from "../store.ts"
 import { applyGodTodos, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, todoClock } from "../todos.ts"
 import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
-import { applyQuestsAndSteers } from "./apply-quests.ts"
+import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { wish } from "./notes.ts"
 import { routineRequested, scheduleRequested } from "./schedule-request.ts"
 import {
@@ -237,6 +237,33 @@ export function applyStep(
     if (!id) return undefined
     return uniqueNote(id)
   }
+  // A wake has its own lane. Re-check ownership and the current occasion
+  // before even parsing side effects from a delayed or replayed answer.
+  const wake = notePool.find(m => m.todo?.why === "now")
+  let previousQuestion: Message | undefined
+  const item = wake?.todo && get("todo", wake.todo.id)
+  const pickup = item?.pickup === true
+  if (wake && (pickup || !item || item.by === "you")) {
+    const workspace = project(p.id)
+    const stored = get("message", wake.id)
+    if (!workspace || workspace.archived || !stored || stored.project !== p.id || !item || item.project !== p.id
+      || item.state !== "open" || item.due?.note !== wake.id || item.due.why !== "now"
+      || (item.touched ?? 0) > turn.started || notePool.length !== 1 || turn.notes.length !== 1
+      || wake.from !== "you" || wake.by || wake.other || wake.habit || wake.back || wake.hops || wake.wake
+      || (pickup && (item.by !== "you" || (item.when && !("now" in item.when))))) {
+      const left = notes.filter(m => get("message", m.id)?.note === "open")
+      return { left, turn, nextNotes: left, newlySaved: false }
+    }
+    if (pickup) {
+      p = workspace
+      notes = notePool
+      if (stored.note !== "open" && stored.note !== "done") return { left: [], turn, nextNotes: [], newlySaved: false }
+      // The private question may have reached storage just before close().
+      previousQuestion = all("message").find(r => r.project === p.id && r.from === "god"
+        && r.todoOnly && r.asks && r.id.startsWith(`reply-${wake.id}-`))
+      a = pickupAnswer(p, wake, turn, a, noteOf, previousQuestion)
+    }
+  }
   const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
   const reQuestOf = (m: Note) => {
     if (m.re?.quest) {
@@ -301,7 +328,7 @@ export function applyStep(
     || answerEntries.some(x => !!noteOf(x.note))
     || list(a.steer, 20).some(s => !!noteOf(s?.note))
   // An answer with a save, read, or to-do (or a final reply for already-closed notes) is still applied.
-  if (!namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
+  if (!pickup && !namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
     return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
   }
 
@@ -309,14 +336,23 @@ export function applyStep(
   const preClosed = new Map<string, Message["became"]>(
     notePool
       .map(m => get("message", m.id) ?? m)
-      .filter(m => m.note === "done")
+      // pickupAnswer already reduced any recorded outcome to a single
+      // validated link or a private question. Normalize it before settlement.
+      .filter(m => !pickup && m.note === "done")
       .map(m => [m.id, m.became]),
   )
   const closed = new Set<string>(preClosed.keys())
   const doneNote = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => {
+    if (pickup) {
+      // Only a quest link is durable work. Reuse the quest settlement path
+      // even when the God selected or improved an existing quest.
+      if (kind === "dropped" || kind === "answer") return
+      if (!q || q.project !== p.id || q.state === "stopped") return
+      kind = "quest"
+    }
     closed.add(m.id)
     const cur = get("message", m.id) as Note | undefined
-    if (cur?.note === "done") {
+    if (!pickup && cur?.note === "done") {
       // One message with several wishes: each one shows what became of it.
       const b = cur.became
       if (q && b && b.quest !== q.id && !b.also?.some(a => a.quest === q.id)) save("message", { ...cur, became: b.quest ? { ...b, also: [...(b.also ?? []), { kind, quest: q.id }] } : { ...b, kind, quest: q.id }, quest: cur.quest ?? q.id })
@@ -328,7 +364,7 @@ export function applyStep(
   const qs = applyQuestsAndSteers({
     p, first, notes, notePool, run, turn, said, wanted,
     rawAnswer: a.answer, rawSteer: a.steer, fallbackQuests, readTargets, hasSave,
-    trusted, followCapable, preClosed, closed,
+    trusted, pickup, followCapable, preClosed, closed,
     noteOf, byNumber, reQuestOf, questWords, joinQuestWords, authorOf, doneNote,
   })
   const { newQuests, unstarted, decideNotices, decideRefused, firstResults, ask, held, instead } = qs
@@ -441,7 +477,7 @@ export function applyStep(
   const incoming = turn.follow?.kind
   const afterRead = incoming === "read" || incoming === "read-refused"
   const afterRefusal = incoming === "save-refused" || incoming === "answer-only"
-  if (followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
+  if (!pickup && followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
     const openAfter = notes.filter(m => !closed.has(m.id))
     return {
       left: openAfter,
@@ -498,7 +534,11 @@ export function applyStep(
   const replacedByFirst = !!firstRefusal || (!!firstOk && onlyFirstSteer)
 
   const fromPerson = notePool.some(m => !otherGodNote(m))
-  const asks = fromPerson && !replacedByFirst && a.asks === true
+  const unresolved = pickup && !closed.has(first.id)
+  const question = unresolved && a.asks === true && reply
+    ? reply
+    : `I couldn't start “${item?.text}”. Reply here with the quest to use or clarify what to start.`
+  const asks = unresolved || fromPerson && !replacedByFirst && a.asks === true
   const withFirstReply = firstRefusal
     ? firstRefusal.text
     : firstOk
@@ -508,7 +548,7 @@ export function applyStep(
       : replyText
 
   // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
-  const finalReply = readFailedWhy
+  const finalReply = unresolved ? question : readFailedWhy
     ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
     : decideStrippedReply || newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
@@ -521,7 +561,7 @@ export function applyStep(
   const otherGod = notePool.find(m => m.other)?.other
   const isPrivate = privateTurn(notePool)
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
-  const replyId = `reply-${first.id}-${turn.started}`
+  const replyId = previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     const savedReply = save("message", {
       id: replyId,
@@ -547,6 +587,11 @@ export function applyStep(
         save("message", { ...current, became: { ...current.became, replyId: savedReply.id } })
       }
     }
+  }
+  // Scan recovery must see the private question before it sees a closed wake.
+  if (unresolved) {
+    close(first, "answer", undefined, question)
+    closed.add(first.id)
   }
   const refusalLines = turn.refused.map(r => formatRefusedLine(r))
   for (let i = 0; i < refusalLines.length; i++) {

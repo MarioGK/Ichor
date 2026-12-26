@@ -1,3 +1,4 @@
+import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { canRun } from "../catalog.ts"
 import { clearGodWait, recordGodWait } from "../god-waits.ts"
 import { placeGod, staysAt } from "../gods-home.ts"
@@ -22,6 +23,8 @@ import {
   freshId,
   inOrder,
   MISSES,
+  heldTranscript,
+  nextFreshNote,
   missedId,
   privateNote,
   noteLane,
@@ -172,7 +175,7 @@ export async function starting(p: Kept, snapshot: Project) {
     allClosed = carried.allClosed
     carriedTurn = { ...carried.turn, pending: undefined }
   } else {
-    const candidate = open.find(m => (m.missed ?? 0) < MISSES)
+    const candidate = nextFreshNote(p, open)
     if (!candidate) { clearGodWait(p.id); return }
     first = candidate
     lane = noteLane(first)
@@ -183,7 +186,7 @@ export async function starting(p: Kept, snapshot: Project) {
       notes = [first]
     } else {
       notes = []
-      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !(m.soundUnknown && m.state === "failed"))]) {
+      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !heldTranscript(m) && !(m.soundUnknown && m.state === "failed"))]) {
         const len = formatNote(p, m).length + 1
         if (notes.length && size + len >= NOTES_CHARS) continue
         size += len
@@ -202,11 +205,26 @@ export async function starting(p: Kept, snapshot: Project) {
   const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   const lineAtStart = freshId(p)
   const changed = () => freshId(p) !== lineAtStart
-  function holdUnknown(error: t3.SoundDeliveryUnknown) {
+  const dueAtStart = first.todo && get("todo", first.todo.id)
+  // Preparation can yield to an owner edit, a new request or a quest claim.
+  // Leave the next choice to the normal engine tick if this slot changed.
+  function stillDue(cur: Project) {
+    if (cur.archived || cur.reading?.length) return false
+    if (carriedTurn || !first.todo) return true
+    if (cur.models.god !== p.models.god || get("todo", first.todo.id)?.pickup !== dueAtStart?.pickup) return false
+    settleNotes(cur)
+    const next = nextFreshNote(cur, openNotes(cur))
+    return !nextCarried(cur) && next?.id === first.id && next.todo?.id === first.todo.id
+      && next.todo.why === first.todo.why && next.text === first.text
+  }
+  function holdDelivery(error: t3.SoundDeliveryUnknown | TranscriptUnavailable) {
     for (const note of notes) {
       const cur = get("message", note.id) as Note | undefined
       if (cur?.note !== "open") continue
-      save("message", { ...cur, missed: MISSES, state: "failed", soundUnknown: error.clientRequestId } as Note)
+      const failure = error instanceof TranscriptUnavailable
+        ? { transcriptFailedAtRetry: cur.retrySeq ?? 0 }
+        : { soundUnknown: error.clientRequestId }
+      save("message", { ...cur, missed: MISSES, state: "failed", ...failure } as Note)
       tellChat(missedId(cur), p.id, error.message, { ownerOnly: privateNote(cur), todoOnly: !!cur.todo })
     }
     if (carriedTurn) setTurn(p, theirs, undefined, undefined, { lane, turn: { ...carriedTurn, missed: MISSES } })
@@ -246,7 +264,7 @@ export async function starting(p: Kept, snapshot: Project) {
         const cur = project(p.id)
         if (!cur || cur.archived) throw new Archived()
         const [brought, folder, wakeDir] = await Promise.all([
-          media.length ? bringWithSound(server, media, { model: old.model, noteText, forceWords }) : Promise.resolve(undefined),
+          media.length ? bringWithSound(server, media, { project: cur.id, model: old.model, noteText, forceWords }) : Promise.resolve(undefined),
           folderFor(cur, theirs, !!wakeNote),
           wakeNote ? writeWakeFiles(server, cur, wakeNote) : Promise.resolve(undefined),
         ])
@@ -257,8 +275,10 @@ export async function starting(p: Kept, snapshot: Project) {
         if (!after || after.archived) throw new Archived()
         const current = await t3.refresh(server, after, old.branch)
         if (changed()) throw new FreshChanged()
+        const latest = project(p.id)
+        if (!latest || !stillDue(latest)) return ""
         const suffix = current ? "" : t3.OLD_COPY
-        const built = buildTurn(after, notes, brought?.text ?? "", folder, old.told, carry, wakeDir)
+        const built = buildTurn(latest, notes, brought?.text ?? "", folder, old.told, carry, wakeDir)
         nextTold = built.told
         turnWent = brought?.went ?? []
         nextHeardNews = built.heardNews
@@ -291,9 +311,9 @@ export async function starting(p: Kept, snapshot: Project) {
       if (stopped) { godSendRetry.delete(retryKey); await t3.stop(stopped).catch(() => {}) }
       return
     } catch (e) {
-      if (e instanceof t3.SoundDeliveryUnknown) {
+      if (e instanceof t3.SoundDeliveryUnknown || e instanceof TranscriptUnavailable) {
         godSendRetry.delete(retryKey)
-        return holdUnknown(e)
+        return holdDelivery(e)
       }
       if (e instanceof FreshChanged || changed()) {
         godSendRetry.delete(retryKey)
@@ -347,15 +367,19 @@ export async function starting(p: Kept, snapshot: Project) {
     return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner, owner ? "server:owner" : "server:room", s.full)
   }
   const [brought, folder, wakeDir] = await Promise.all([
-    media.length ? bringWithSound(s, media, { model: chosen.model, noteText, forceWords }) : Promise.resolve(undefined),
+    media.length ? bringWithSound(s, media, { project: p.id, model: chosen.model, noteText, forceWords }).catch(e => {
+      if (e instanceof TranscriptUnavailable) return e
+      throw e
+    }) : Promise.resolve(undefined),
     folderFor(p, theirs, !!wakeNote),
     wakeNote ? writeWakeFiles(s, p, wakeNote) : Promise.resolve(undefined),
   ])
   if (changed()) return
+  if (brought instanceof TranscriptUnavailable) return holdDelivery(brought)
   const carry = await buildCarry(p, allNotes, folder, carriedTurn, allClosed, noteGuard)
   if (changed()) return
   const now = project(p.id)
-  if (!now || now.archived) return
+  if (!now || !stillDue(now)) return
   let built = buildTurn(now, notes, brought?.text ?? "", folder, undefined, carry, wakeDir)
   const title = theirs
     ? `${t3.titles.god(now).slice(0, 100).trimEnd()} · members${lineAtStart && ` #${lineAtStart.slice(-6)}`}`
@@ -385,7 +409,7 @@ export async function starting(p: Kept, snapshot: Project) {
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
     if (old && old.server !== run.server) void t3.settle(old).catch(() => {})
   } catch (e) {
-    if (e instanceof t3.SoundDeliveryUnknown) return holdUnknown(e)
+    if (e instanceof t3.SoundDeliveryUnknown) return holdDelivery(e)
     if (changed() || project(p.id)?.archived) return
     const failure = recordModelError(chosen.model, e)
     if (failure) return projectWait(p, first, wakeReason.model, false, failure.cause === "room" ? "model:capacity" : "model:limit", failure.why, open)

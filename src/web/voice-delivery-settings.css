@@ -1,0 +1,168 @@
+/* Per-model voice delivery controls inside Models settings. Uses only shared tokens. */
+.vd-section {
+  display: contents;
+}
+
+.vd-wrap {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vd-picker {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vd-select-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vd-select {
+  flex: 1 1 200px;
+  min-width: 0;
+  width: 100%;
+  min-height: var(--tap);
+  padding: var(--space-1) var(--space-2);
+  background: var(--ground);
+  color: var(--text);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  font-family: var(--font-body);
+  font-size: var(--size-4);
+}
+
+.vd-select:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+.vd-route {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  min-width: 0;
+}
+
+.vd-route-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.vd-route-name {
+  color: var(--text);
+  font-size: var(--size-3);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.vd-route-key {
+  font-family: var(--mono);
+  font-size: var(--size-1);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.vd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--text-2);
+  font-size: var(--size-2);
+  overflow-wrap: anywhere;
+}
+
+.vd-stored {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.vd-stored-label {
+  font-size: var(--size-2);
+  color: var(--dim);
+}
+
+.vd-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vd-chip {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--size-2);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.vd-chip:hover {
+  background: var(--raise);
+}
+
+.vd-chip[aria-pressed="true"] {
+  border-color: var(--blood);
+  background: var(--mine);
+  box-shadow: inset 0 -2px var(--bright);
+}
+
+.vd-chip:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+.vd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vd-status {
+  color: var(--text-2);
+  font-size: var(--size-2);
+}
+
+.vd-wrap .st-choice label[data-busy] {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.vd-empty {
+  color: var(--dim);
+  font-size: var(--size-3);
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .vd-select-row > .mp-trigger,
+  .vd-select-row > .vd-select {
+    flex: 1 1 100%;
+  }
+}

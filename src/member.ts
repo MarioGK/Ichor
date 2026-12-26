@@ -231,7 +231,7 @@ const withoutCopiedTitles = <T>(project: string, v: T) => replaceText(v, copiedT
 function projectOf(p: Project): Project {
   const { logo } = p
   return {
-    ...deep(pick(p, "id", "name", "branch", "rule", "servers", "push", "live", "models", "allowed", "fallback", "archived")),
+    ...deep(pick(p, "id", "name", "branch", "rule", "servers", "push", "live", "models", "voiceDelivery", "allowed", "fallback", "archived")),
     ...pick(p, "members", "reading", "was", "places", "named"),
     ...(p.names && { names: formerly(p.names) }),
     ...(p.memory && { memory: p.memory.map(m => deep(pick(m, "id", "text", "from", "at"))) }),
