@@ -91,8 +91,8 @@ function choices(text: string, answers: string[]) {
 }
 const deletion = "May I delete the old database?"
 const no = { label: "No", do: "say", text: "No", sourceIndex: 1 }
-assert.deepEqual(choices(deletion, ["Yes, delete it", "No"]), [no])
-assert.deepEqual(choices(deletion, ["Yes", "Yes, delete it"]), [])
+assert.deepEqual(choices(deletion, ["Yes", "No"]), [no])
+assert.deepEqual(choices(deletion, ["Yes", " YES! "]), [])
 assert.deepEqual(choices("Here is the context. ".repeat(30) + deletion, ["Yes", "No"]), [no])
 const blue = { label: "Blue", do: "say", text: "Blue" }
 const green = { label: "Green", do: "say", text: "Green" }

@@ -16,7 +16,7 @@ import { alike } from "./leaders.ts"
 import { allowedFor, godModelLine, limitHit, noServer, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
-import { safeQuickAnswer } from "./quick-answer.ts"
+import { quickAnswer } from "./quick-answer.ts"
 import { act, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun, buildsOnNumbers } from "./quests.ts"
 import { exact, snippet } from "./reply.ts"
 import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
@@ -2603,11 +2603,8 @@ function applyStep(
 
   const fromPerson = notePool.some(m => !otherGodNote(m))
   const asks = fromPerson && !replacedByFirst && a.asks === true
-  const question = typeof a.reply === "string" ? a.reply : ""
   const answers = asks
-    ? [...new Set(list(a.answers, 10)
-      .filter(x => typeof x === "string" && safeQuickAnswer(question, x))
-      .map(x => clean(x, 30).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 2)
+    ? [...new Set(list(a.answers, 10).map(quickAnswer).filter((x): x is string => !!x))].slice(0, 2)
     : []
 
   const withFirstReply = firstRefusal

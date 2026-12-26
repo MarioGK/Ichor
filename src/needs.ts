@@ -4,7 +4,7 @@
  */
 import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
-import { safeQuickAnswer } from "./quick-answer.ts"
+import { quickAnswer } from "./quick-answer.ts"
 import { can } from "./rights.ts"
 import { openWait, say } from "./status.ts"
 import type { Happened, Kind, Message, Project, Quest, QuestState, Settings, Task, User, WaitCause } from "./types.ts"
@@ -22,7 +22,6 @@ export type Need = {
   body: string
   url: string
   answers: NeedAnswer[]
-  renewedDisk?: boolean
 }
 
 export type RuleEntry = { readonly yes: boolean; readonly why: string }
@@ -116,6 +115,11 @@ export const RULE = {
     cut: notice,
     late: notice,
     takeback: notice,
+    "takeback-no": notice,
+    "schedule-bad": notice,
+    "schedule-when": notice,
+    "schedule-err": notice,
+    "schedule-run": notice,
     "backs-ask": { yes: true, why: "Two in a row broke the live page, so nothing goes live by itself until the owner says so." },
     told: notice,
     waits: { yes: true, why: "Needs the owner when saved with asks:true and about for an owner-blocked note; otherwise waits on its own." },
@@ -429,7 +433,6 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         key,
         kind,
         at: questNeedAt(q, kind, messageById),
-        ...(cycle && detail === "disk" && { renewedDisk: true }),
         project: q.project,
         quest: q.id,
         title,
@@ -569,8 +572,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       const url = `/#w/${m.project}/chat/${m.id}`
       const answers: NeedAnswer[] = []
       for (const [index, answer] of (m.answers ?? []).entries()) {
-        if (!safeQuickAnswer(m.text, answer)) continue
-        const label = clipWord(answer, ANSWER_MAX)
+        const label = quickAnswer(answer)
         if (!label || answers.some(a => a.label === label)) continue
         const choice: NeedAnswer = { label, do: "say", text: label }
         if (index !== answers.length) choice.sourceIndex = index

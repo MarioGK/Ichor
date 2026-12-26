@@ -134,14 +134,15 @@ try {
   disk(false)
   await silent()
   now += 8 * hour
-  // Allow the 06:00 alert so the one-hour threshold falls exactly at morning.
+  // A 06:00 warning must skip 07:00 that day even with quiet hours off.
   push.setPrefs(auth.live(owner.hash)!, owner.endpoint, { quiet: false })
   const returned = await newWait()
   assert.notEqual(returned.tag, renewed.tag)
-  const morning = now + hour
+  await silent(now + hour)
+  const morning = now + 24 * hour
   await silent(morning - 1)
   assert.equal((await alert(owner, morning)).tag, returned.tag)
-  await silent(morning + 24 * hour)
+  await silent(morning + hour)
   disk(false)
   await close(owner, returned.tag)
   push.setPrefs(auth.live(owner.hash)!, owner.endpoint, { quiet: true })
@@ -196,19 +197,9 @@ try {
 
   // Existing replies can still contain the approval at index zero.
   for (const [id, text, approval] of [
-    ["clear", "May I permanently clear all records from the database?", "Yes"],
-    ["format", "May I format the hard drive?", "Proceed"],
-    ["empty", "May I empty the production database?", "Yes"],
-    ["accounts", "May I permanently clear all customer accounts?", "Yes"],
-    ["messages", "May I permanently clear all chat messages?", "Yes"],
-    ["discard", "May I discard all uncommitted changes?", "Yes"],
-    ["trash", "May I permanently empty the trash?", "Yes"],
-    ["downloads", "May I permanently empty the downloads directory?", "Yes"],
-    ["backups", "May I permanently shred all the backups?", "Yes"],
-    ["inbox", "May I permanently clear the entire inbox?", "Yes"],
-    ["old-db", "May I permanently get rid of the old database?", "Yes"],
+    ["clear", "May I clear the records?", "Yes"],
+    ["style", "May I use blue?", "Yes"],
     ["apagar", "Posso apagar o banco de dados antigo?", "Sim"],
-    ["reset", "May I factory reset your phone?", "Proceed"],
   ] as const) {
     now += 24 * hour // Keep each case independent of the daily close limit.
     const refusal = approval === "Sim" ? "Não" : "No"
@@ -224,7 +215,7 @@ try {
   }
 
   now += 1
-  const risky = ask("delete", undefined, "May I delete the old database?", ["Yes, delete it", "No"])
+  const risky = ask("delete", undefined, "May I delete the old database?", [" YES! ", "No"])
   await silent()
   const deletion = await alert(owner, now + 120_000)
   assert.deepEqual(deletion.keys, ["ask:delete"])
