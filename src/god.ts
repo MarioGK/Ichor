@@ -383,7 +383,8 @@ function fallbackAbout(p: Project, m: Note): boolean {
   const q = aboutQuestOf(p, cur)
   if (!q) return false
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
-  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id] })
+  const privateSource = !cur.wake && ownerOnlyMessage(cur)
+  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
   close(cur, "steer", target)
   return true
 }
@@ -2117,7 +2118,8 @@ function applyStep(
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: s.do, notes: from.map(m => m.id) }]
       } else if (s.do === "add" && steerText) {
         // The person's exact words travel with the quest, and the God's only when there are none.
-        now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }) })
+        const privateSource = (from.length ? from : notePool).some(m => !m.wake && ownerOnlyMessage(m))
+        now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }), ...(privateSource && { privateSource: true }) })
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, do: "add", text: steerText, notes: from.map(m => m.id) }]
       }
     }
@@ -2135,7 +2137,10 @@ function applyStep(
     } else if (askable) {
       ask.push(!q ? `There is no quest ${s.quest}. Say which one has it, or make a new quest.` : q.state === "stopped" ? `Quest ${q.n} was stopped, so nobody does it. Make a new quest that names quest ${q.n}.` : `Quest ${q.n} went live while you were deciding. Say that it is live, or make a new quest when it lacks something.`)
     } else if (!closed.has(s.m.id)) {
-      const made = post(p, { title: s.m.text.replace(/\s+/g, " ").slice(0, 80), goal: `${s.m.text}${q ? `\n\nQuest ${q.n} ("${q.title}") wanted this and was stopped.` : ""}`, words: [questWords(s.m)], media: noteMedia(p, [s.m]), by: s.m.by, notes: [s.m.id] })
+      const isPrivate = !s.m.wake && ownerOnlyMessage(s.m)
+      const title = isPrivate ? (q ? `Follow-up to quest ${q.n}: ${q.title}` : "Follow-up quest") : s.m.text.replace(/\s+/g, " ").slice(0, 80)
+      const goal = isPrivate ? (q ? `Quest ${q.n} ("${q.title}") was stopped.` : "Follow-up from an owner note.") : `${s.m.text}${q ? `\n\nQuest ${q.n} ("${q.title}") wanted this and was stopped.` : ""}`
+      const made = post(p, { title, goal, words: [questWords(s.m)], media: noteMedia(p, [s.m]), by: s.m.by, notes: [s.m.id] })
       doneNote(s.m, "quest", made)
       instead = `Nobody was doing this yet, so it is quest ${made.n} now.`
     }

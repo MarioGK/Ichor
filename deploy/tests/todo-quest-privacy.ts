@@ -399,7 +399,240 @@ try {
   need(!steerLiveJoined.includes(STEER_ORIG) && !steerLiveJoined.includes(STEER_TODO),
     `live steering feed leaked private marker: ${steerLiveJoined}`)
 
-  console.log("All to-do quest privacy checks passed (live wake, stored closed wake, mixed sources, positive control, joinInto, alternate better, wake steer).")
+  // --- 6. Wake steer WITHOUT explicit steer text (live fallback + existing stored copies + non-open follow-up + public control) ---
+  // 6a. Live wake answer with notes:[{id,became:"steer",quest:N}] and NO steer entry (defaults to do:"add", text:"").
+  const IMPLICIT_ORIG = "IMPLICIT_STEER_ORIG_MARKER_111"
+  const IMPLICIT_TODO = "IMPLICIT_STEER_TODO_MARKER_222"
+  const mImplicitPub = god.wish(store.get("project", pShared.id)!, {
+    text: "Show workspace alerts in chronological order.",
+    by: owner.id,
+    at: T0 + 9_000,
+  })
+  const qImplicitTarget = quests.post(store.get("project", pShared.id)!, {
+    title: "Shared alert feed",
+    goal: "Show workspace alerts in chronological order.",
+    words: [mImplicitPub.text],
+    by: owner.id,
+    notes: [mImplicitPub.id],
+  })
+  const mImplicitOrig = god.wish(store.get("project", pShared.id)!, {
+    text: `Private implicit steer context ${IMPLICIT_ORIG}.`,
+    by: owner.id,
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+    at: T0 + 9_100,
+  })
+  god.apply(store.get("project", pShared.id)!, [mImplicitOrig], {
+    reply: "Noted for implicit steer.",
+    asks: false,
+    notes: [{ id: mImplicitOrig.id.slice(-6), became: "answer" }],
+    todo: [{ text: `Private implicit steer todo ${IMPLICIT_TODO}`, when: "now" }],
+  }, mkRun(T0 + 9_100), T0 + 9_100)
+
+  const implicitLiveFrames: string[] = []
+  const implicitConn = shared.connect(guestMe, text => implicitLiveFrames.push(text), () => {}, "")
+  const implicitWakes = todos.todosDue(T0 + 9_200).filter(m => m.project === pShared.id)
+  eq(implicitWakes.length, 1, "todosDue created implicit steering wake")
+  const implicitWake = implicitWakes[0]!
+  god.apply(store.get("project", pShared.id)!, [implicitWake], {
+    reply: "Added to the alert feed quest.",
+    asks: false,
+    notes: [{ id: implicitWake.id.slice(-6), became: "steer", quest: qImplicitTarget.n }],
+  }, mkRun(T0 + 9_300), T0 + 9_300)
+  implicitConn.off()
+
+  const implicitSteered = store.get("quest", qImplicitTarget.id)!
+  need((implicitSteered.words ?? []).join("\n").includes(IMPLICIT_ORIG)
+    && (implicitSteered.words ?? []).join("\n").includes(IMPLICIT_TODO),
+    "owner implicit-steered quest retains both private markers")
+  need(searchMod.search(ownerMe, { project: pShared.id, text: IMPLICIT_ORIG }).some(h => h.id === implicitSteered.id)
+    && searchMod.search(ownerMe, { project: pShared.id, text: IMPLICIT_TODO }).some(h => h.id === implicitSteered.id),
+    "owner search finds implicit-steered quest by both private markers")
+  const { mQuest: mImplicit } = assertHiddenFromMember(implicitSteered, [IMPLICIT_ORIG, IMPLICIT_TODO], "implicit wake steer without steer text")
+  eq(mImplicit.title, "Shared alert feed", "member keeps public title on implicit wake steer")
+  eq(mImplicit.goal, "Show workspace alerts in chronological order.", "member keeps original public wish on implicit wake steer")
+  const implicitLiveJoined = implicitLiveFrames.join("\n")
+  need(!implicitLiveJoined.includes(IMPLICIT_ORIG) && !implicitLiveJoined.includes(IMPLICIT_TODO),
+    `live implicit steering feed leaked private marker: ${implicitLiveJoined}`)
+  need(searchMod.search(guestMe, { project: pShared.id, text: "chronological order" }).some(h => h.id === implicitSteered.id),
+    "member search still finds implicit-steered quest by public wish")
+  const implicitNear = same.nearLines(store.get("project", pShared.id)!, [{ text: "Shared alert feed", by: guest.id }], T0 + 9_350).join("\n")
+  need(!implicitNear.includes(IMPLICIT_ORIG) && !implicitNear.includes(IMPLICIT_TODO),
+    `member nearLines leaked implicit steer marker: ${implicitNear}`)
+
+  // 6b. Existing stored fallback copies where improve() previously copied x.text into better.text and composed goal.
+  const STORED_FB_ORIG = "STORED_FALLBACK_ORIG_MARKER_333"
+  const STORED_FB_TODO = "STORED_FALLBACK_TODO_MARKER_444"
+  const storedFbWords = `Stored orig ${STORED_FB_ORIG}\nStored todo ${STORED_FB_TODO}`
+  const mStoredFbWake = store.save("message", {
+    id: "m-stored-fallback-wake",
+    project: pShared.id,
+    from: "you",
+    text: `To-do [fb1]: ${STORED_FB_TODO}`,
+    todo: { id: "td-stored-fb-gone", why: "now" },
+    note: "done",
+    became: { kind: "steer", quest: "q-stored-fallback-mixed" },
+    quest: "q-stored-fallback-mixed",
+    at: T0 + 9_400,
+  })
+  const qStoredFbMixed = store.save("quest", {
+    id: "q-stored-fallback-mixed",
+    n: nextN(),
+    project: pShared.id,
+    title: "Billing summary card",
+    wish: "Display the monthly workspace summary card.",
+    goal: `Improved. These newer words win over everything below that says otherwise:\n- ${storedFbWords}\n- Show currency symbol\n\nDisplay the monthly workspace summary card.`,
+    better: [
+      { at: T0 + 9_350, text: "Show currency symbol", words: "Please show the currency symbol", by: guest.id },
+      { at: T0 + 9_400, text: storedFbWords, words: storedFbWords },
+    ],
+    words: ["Display the monthly workspace summary card.", "Please show the currency symbol", storedFbWords],
+    notes: [mPublic.id],
+    events: [
+      { at: T0 + 9_300, what: "posted" },
+      { at: T0 + 9_400, what: "added", why: storedFbWords },
+    ],
+    state: "planning",
+    round: 1,
+    at: T0 + 9_300,
+  })
+  void mStoredFbWake
+  need(JSON.stringify(shared.view(ownerMe, "quest", qStoredFbMixed)).includes(STORED_FB_ORIG)
+    && JSON.stringify(shared.view(ownerMe, "quest", qStoredFbMixed)).includes(STORED_FB_TODO),
+    "owner retains stored fallback markers")
+  const { mQuest: mStoredFbMixed } = assertHiddenFromMember(qStoredFbMixed, [STORED_FB_ORIG, STORED_FB_TODO], "existing stored fallback copy with prior public better")
+  need(mStoredFbMixed.goal.includes("Display the monthly workspace summary card.") && mStoredFbMixed.goal.includes("Show currency symbol"),
+    `member must retain public wish and prior public improvement: ${mStoredFbMixed.goal}`)
+  eq(mStoredFbMixed.better?.length, 1, "member keeps only the non-private better entry")
+  eq(mStoredFbMixed.better?.[0]?.text, "Show currency symbol", "member keeps prior public better summary")
+  const storedFbNear = same.nearLines(store.get("project", pShared.id)!, [{ text: "Billing summary card", by: guest.id }], T0 + 9_450).join("\n")
+  need(!storedFbNear.includes(STORED_FB_ORIG) && !storedFbNear.includes(STORED_FB_TODO),
+    `member nearLines leaked stored fallback marker: ${storedFbNear}`)
+
+  // Existing stored fallback copy with ONLY the private fallback better entry -> goal restores clean public wish.
+  const STORED_ONLY_ORIG = "STORED_ONLY_ORIG_MARKER_555"
+  const STORED_ONLY_TODO = "STORED_ONLY_TODO_MARKER_666"
+  const storedOnlyWords = `Only orig ${STORED_ONLY_ORIG}\nOnly todo ${STORED_ONLY_TODO}`
+  store.save("message", {
+    id: "m-stored-only-wake",
+    project: pShared.id,
+    from: "you",
+    text: `To-do [fb2]: ${STORED_ONLY_TODO}`,
+    todo: { id: "td-stored-only-gone", why: "now" },
+    note: "done",
+    became: { kind: "steer", quest: "q-stored-fallback-only" },
+    quest: "q-stored-fallback-only",
+    at: T0 + 9_500,
+  })
+  const qStoredFbOnly = store.save("quest", {
+    id: "q-stored-fallback-only",
+    n: nextN(),
+    project: pShared.id,
+    title: "Weekly digest card",
+    wish: "Display the weekly digest card.",
+    goal: `Improved. These newer words win over everything below that says otherwise:\n- ${storedOnlyWords}\n\nDisplay the weekly digest card.`,
+    better: [{ at: T0 + 9_500, text: storedOnlyWords, words: storedOnlyWords }],
+    words: ["Display the weekly digest card.", storedOnlyWords],
+    notes: [mPublic.id],
+    state: "planning",
+    round: 1,
+    at: T0 + 9_450,
+  })
+  const { mQuest: mStoredFbOnly } = assertHiddenFromMember(qStoredFbOnly, [STORED_ONLY_ORIG, STORED_ONLY_TODO], "existing stored single fallback copy")
+  eq(mStoredFbOnly.goal, "Display the weekly digest card.", "member restores clean public wish when only fallback better existed")
+  eq(mStoredFbOnly.better, undefined, "member omits empty better after dropping sole private fallback entry")
+  eq(mStoredFbOnly.wish, undefined, "member omits redundant wish when no better entries remain")
+
+  // 6c. Non-open quest steered by wake without explicit steer text (both new live follow-up and existing stored copy).
+  const LIVE_FU_ORIG = "LIVE_FOLLOWUP_ORIG_MARKER_777"
+  const LIVE_FU_TODO = "LIVE_FOLLOWUP_TODO_MARKER_888"
+  const qDelivered = store.save("quest", {
+    id: "q-delivered-target",
+    n: nextN(),
+    project: pShared.id,
+    title: "Shared changelog",
+    goal: "Show the latest release notes.",
+    words: ["Show the latest release notes."],
+    notes: [mPublic.id],
+    state: "delivered",
+    round: 1,
+    at: T0 + 9_550,
+    ended: T0 + 9_560,
+  })
+  const mLiveFuOrig = god.wish(store.get("project", pShared.id)!, {
+    text: `Private follow-up context ${LIVE_FU_ORIG}.`,
+    by: owner.id,
+    re: { message: ruleCard.id, project: pShared.id, from: "god", text: ruleCard.text },
+    at: T0 + 9_600,
+  })
+  god.apply(store.get("project", pShared.id)!, [mLiveFuOrig], {
+    reply: "Noted for delivered quest.",
+    asks: false,
+    notes: [{ id: mLiveFuOrig.id.slice(-6), became: "answer" }],
+    todo: [{ text: `Private follow-up todo ${LIVE_FU_TODO}`, when: "now" }],
+  }, mkRun(T0 + 9_600), T0 + 9_600)
+  const fuWakes = todos.todosDue(T0 + 9_700).filter(m => m.project === pShared.id)
+  eq(fuWakes.length, 1, "todosDue created follow-up steering wake")
+  const fuWake = fuWakes[0]!
+  god.apply(store.get("project", pShared.id)!, [fuWake], {
+    reply: "Opened follow-up quest.",
+    asks: false,
+    notes: [{ id: fuWake.id.slice(-6), became: "steer", quest: qDelivered.n }],
+  }, mkRun(T0 + 9_800), T0 + 9_800)
+  const fuQuest = store.all("quest").find(q => q.project === pShared.id && q.id !== qDelivered.id && q.title === "Shared changelog")!
+  need(fuQuest, "implicit wake steer on delivered quest created follow-up quest")
+  need((fuQuest.words ?? []).join("\n").includes(LIVE_FU_ORIG) && (fuQuest.words ?? []).join("\n").includes(LIVE_FU_TODO),
+    "owner retains both markers on follow-up quest")
+  const { mQuest: mFu } = assertHiddenFromMember(fuQuest, [LIVE_FU_ORIG, LIVE_FU_TODO], "new follow-up wake steer without steer text")
+  need(mFu.goal.includes(`Builds on quest ${qDelivered.n} ("Shared changelog"), which is live.`),
+    `member keeps public follow-up reference: ${mFu.goal}`)
+
+  // Existing stored non-open follow-up fallback copy (created before repair).
+  const STORED_FU_ORIG = "STORED_FU_ORIG_MARKER_991"
+  const STORED_FU_TODO = "STORED_FU_TODO_MARKER_992"
+  const storedFuWords = `Stored fu orig ${STORED_FU_ORIG}\nStored fu todo ${STORED_FU_TODO}`
+  const mStoredFuWake = store.save("message", {
+    id: "m-stored-fu-wake",
+    project: pShared.id,
+    from: "you",
+    text: `To-do [fu]: ${STORED_FU_TODO}`,
+    todo: { id: "td-stored-fu-gone", why: "now" },
+    note: "done",
+    became: { kind: "steer", quest: "q-stored-fu-fallback" },
+    quest: "q-stored-fu-fallback",
+    at: T0 + 9_900,
+  })
+  const qStoredFu = store.save("quest", {
+    id: "q-stored-fu-fallback",
+    n: nextN(),
+    project: pShared.id,
+    title: "Shared changelog",
+    goal: `Builds on quest ${qDelivered.n} ("Shared changelog"), which is live. What is wanted now:\n${storedFuWords}`,
+    words: [storedFuWords],
+    state: "planning",
+    round: 1,
+    at: T0 + 9_910,
+  })
+  void mStoredFuWake
+  const { mQuest: mStoredFu } = assertHiddenFromMember(qStoredFu, [STORED_FU_ORIG, STORED_FU_TODO], "existing stored follow-up fallback copy")
+  eq(mStoredFu.goal, `Builds on quest ${qDelivered.n} ("Shared changelog"), which is live.`, "member strips copied private tail from stored follow-up goal")
+
+  // 6d. Positive control: ordinary public steer without explicit steer text still shows its text to members.
+  const PUB_IMPLICIT_MARKER = "PUBLIC_IMPLICIT_STEER_999"
+  const mPubImplicitSteer = god.wish(store.get("project", pShared.id)!, {
+    text: `Also sort items alphabetically (${PUB_IMPLICIT_MARKER}).`,
+    by: owner.id,
+    at: T0 + 10_000,
+  })
+  god.apply(store.get("project", pShared.id)!, [mPubImplicitSteer], {
+    reply: "Updated export table quest.",
+    asks: false,
+    notes: [{ id: mPubImplicitSteer.id.slice(-6), became: "steer", quest: qPublic.n }],
+  }, mkRun(T0 + 10_000), T0 + 10_000)
+  const mPubSteered = member.member(member.seen(guestMe), "quest", store.get("quest", qPublic.id)!) as Quest | undefined
+  need(mPubSteered && mPubSteered.goal.includes(PUB_IMPLICIT_MARKER) && mPubSteered.better?.some(b => b.text.includes(PUB_IMPLICIT_MARKER) && b.words.includes(PUB_IMPLICIT_MARKER)),
+    `ordinary public implicit steer must stay visible to members: ${JSON.stringify(mPubSteered)}`)
+
+  console.log("All to-do quest privacy checks passed (live wake, stored closed wake, mixed sources, positive control, joinInto, alternate better, wake steer, implicit wake steer & stored fallbacks).")
 } catch (e) {
   console.error(e instanceof Error ? e.stack || e.message : e)
   code = 1

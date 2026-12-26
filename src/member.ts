@@ -93,12 +93,89 @@ const helpOf = (h: Quest["help"]): Quest["help"] => h && {
   ...(h.case && { case: { ...pick(h.case, "what", "step", "n", "since", "fromHistory"), key: "", line: "" } }),
 }
 
-function betterOf(q: Quest, hideWords: boolean): Quest["better"] {
+type BetterEntry = NonNullable<Quest["better"]>[number]
+
+const IMPROVED_HEAD = "Improved. These newer words win over everything below that says otherwise:"
+const FOLLOW_UP_GOAL = /^(Builds on quest \d+ \("[^"\n]*"\), which (?:is nearly live|is live|was stopped)\.) What is wanted now:\n([\s\S]+)$/
+
+const composeGoal = (wish: string, better: readonly Pick<BetterEntry, "text">[]) =>
+  better.length ? `${IMPROVED_HEAD}\n${[...better].reverse().map(b => `- ${b.text}`).join("\n")}\n\n${wish}`.slice(0, 16_000) : wish
+
+const isCopiedWordsText = (b: BetterEntry) => {
+  if (b.from) return false
+  const text = b.text.trim()
+  const words = b.words.trim()
+  return !!text && !!words && words.startsWith(text)
+}
+
+const isPrivateBetterText = (b: BetterEntry, hideSource: boolean) => {
+  if (!hideSource || !isCopiedWordsText(b)) return false
+  if (b.notes?.length && !hasPrivateNoteIds(b.notes)) return false
+  if (b.by && get("user", b.by)?.role === "guest") return false
+  return true
+}
+
+function visibleBetter(q: Quest, hideSource: boolean): BetterEntry[] | undefined {
   if (!q.better) return undefined
-  return q.better.map(b => deep({
-    ...pick(b, "at", "text", "by", "from"),
-    words: hideWords ? "" : b.words,
-  }))
+  if (!hideSource) return q.better
+  return q.better.filter(b => !isPrivateBetterText(b, true))
+}
+
+function safeGoalParts(
+  q: Quest,
+  hideSource: boolean,
+  keptBetter: BetterEntry[] | undefined,
+  visited = new Set<string>(),
+): { goal: string; wish?: string; better?: BetterEntry[] } {
+  if (!q.better) {
+    let goal = q.goal
+    if (hideSource) {
+      const m = FOLLOW_UP_GOAL.exec(goal)
+      if (m && q.words?.some(w => w.trim().startsWith(m[2]!.trim()))) goal = m[1]!
+    }
+    return { goal, ...(q.wish !== undefined && { wish: q.wish }) }
+  }
+  const rawKept = keptBetter ?? q.better
+  const dropped = rawKept.length !== q.better.length
+  let changedText = dropped
+  const mapped: BetterEntry[] = rawKept.map(b => {
+    let text = b.text
+    if (b.from && !visited.has(b.from)) {
+      const src = get("quest", b.from)
+      if (src && hasPrivateSource(src)) {
+        const nextVisited = new Set(visited)
+        nextVisited.add(q.id)
+        const srcSafe = safeGoalParts(src, true, visibleBetter(src, true), nextVisited).goal
+        if (srcSafe !== src.goal && text.includes(src.goal)) {
+          text = text.replace(src.goal, srcSafe)
+          changedText = true
+        }
+      }
+    }
+    return {
+      ...pick(b, "at", "by", "from"),
+      text,
+      words: hideSource ? "" : b.words,
+    }
+  })
+  let goal = q.goal
+  let wish = q.wish
+  if (changedText) {
+    if (q.wish !== undefined) {
+      goal = composeGoal(q.wish, mapped)
+      wish = mapped.length ? q.wish : undefined
+    } else if (goal.startsWith(IMPROVED_HEAD)) {
+      const sep = goal.indexOf("\n\n")
+      const tail = sep >= 0 ? goal.slice(sep + 2) : ""
+      goal = composeGoal(tail, mapped)
+    }
+  }
+  const better = mapped.length ? mapped : (dropped ? undefined : [])
+  return {
+    goal,
+    ...(wish !== undefined && { wish }),
+    ...(better !== undefined && { better }),
+  }
 }
 
 function eventsOf(q: Quest, hideAddedWhy: boolean): Quest["events"] {
@@ -119,15 +196,18 @@ function notesOf(q: Quest): string[] | undefined {
 
 function questOf(q: Quest): Quest {
   const hideSource = hasPrivateSource(q)
-  const better = betterOf(q, hideSource)
+  const keptBetter = visibleBetter(q, hideSource)
+  const parts = safeGoalParts(q, hideSource, keptBetter)
   const notes = notesOf(q)
   const events = eventsOf(q, hideSource)
   return {
-    ...deep(pick(q, "id", "n", "project", "campaign", "title", "goal", "wish", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
+    ...deep(pick(q, "id", "n", "project", "campaign", "title", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
       "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
+    goal: deep(parts.goal),
+    ...(parts.wish !== undefined && { wish: deep(parts.wish) }),
     ...(!hideSource && q.words && { words: deep(q.words) }),
-    ...(better && { better }),
+    ...(parts.better !== undefined && { better: deep(parts.better) }),
     ...(notes && { notes }),
     ...(events && { events }),
     ...pick(q, "commit"),
@@ -138,6 +218,9 @@ function questOf(q: Quest): Quest {
     ...(q.short && { short: { ...pick(q.short, "judged", "tries", "checks", "commit", "files"), ...(q.short.by && { by: agent(q.short.by) }) } }),
   } as Quest
 }
+
+/** Member-safe quest projection without private owner/to-do source text (reused by member God prompts). */
+export const publicQuest = (q: Quest): Quest => questOf(q)
 
 const taskOf = (t: Task): Task => ({
   ...deep(pick(t, "id", "quest", "n", "title", "plain", "brief", "role", "model", "done_means", "prove", "proofs", "files", "after", "held", "state", "tries", "tried",
@@ -294,10 +377,11 @@ export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
       const q = doc as Quest
       if (!s.gods.has(q.project)) return
       const by = writer(s, q.by)
+      const keptBetter = visibleBetter(q, hasPrivateSource(q))
       const base = once(s, q, () => questOf(q), questMade)
-      const better = q.better && base.better && q.better.some(b => b.by && !writer(s, b.by))
+      const better = keptBetter && base.better && keptBetter.some(b => b.by && !writer(s, b.by))
         ? base.better.map((b, i) => {
-            const rawBy = writer(s, q.better![i]?.by)
+            const rawBy = writer(s, keptBetter[i]?.by)
             const { by: _, ...rest } = b
             return rawBy ? { ...rest, by: rawBy } : rest
           })

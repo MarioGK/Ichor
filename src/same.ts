@@ -4,6 +4,7 @@
  */
 import { nextCampaign } from "./additions.ts"
 import { overAt } from "./clock.ts"
+import { publicQuest } from "./member.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
@@ -54,8 +55,9 @@ export function nearLines(p: Project, notes: readonly { text: string; by?: strin
     ? usual(inPlace(p), all("task"), p.id, { live: !!p.live })
     : undefined
   return [...found.values()].map(q => {
+    const viewQ = member ? publicQuest(q) : q
     const tasks = tasksOf(q), at = stage(q, tasks, now)
-    const wants = q.better?.length ? `${q.better.at(-1)!.text} ${q.wish ?? q.goal}` : q.goal
+    const wants = viewQ.better?.length ? `${viewQ.better.at(-1)!.text} ${viewQ.wish ?? viewQ.goal}` : viewQ.goal
     const doing = at === "open" || at === "late" ? ` Now: ${line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, title: n => titles.get(n) }))}` : ""
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
     const est = u && eta(q, tasks, u, { now, live: !!p.live, archived: !!p.archived })
@@ -98,16 +100,26 @@ export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undef
  * Puts new words into a quest: the goal says first what is different now, so that Leader, builders and Angel read one wish, and
  * the old goal stays as it was. Gives back the quest that has the words, a new one when this one takes nothing more.
  */
-export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[] }): Quest {
+export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[]; privateSource?: boolean }): Quest {
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
-  const at = stage(now), change = clean(x.change || x.text, 1_500)
+  const at = stage(now)
+  const explicitChange = clean(x.change, 1_500)
+  const change = explicitChange || (x.privateSource ? "" : clean(x.text, 1_500))
   if (!p || !x.text.trim()) return now
   if (at !== "open") {
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
     const campaign = joinCampaign(p, now)
-    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal: `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
+    const goal = change
+      ? `Builds on quest ${now.n} ("${now.title}"), which ${how}. What is wanted now:\n${change}`
+      : `Builds on quest ${now.n} ("${now.title}"), which ${how}.`
+    return post(p, { title: at === "late" ? `${now.title}: the next step` : now.title, goal, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
   }
   if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
+  if (!change) {
+    const notes = x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
+    const withNotes = notes && notes.length !== (now.notes?.length ?? 0) ? save("quest", { ...now, notes }) : now
+    return add(withNotes, x.text, x.media, { by: x.by, ...((x.from || x.note) && { note: true }) })
+  }
   const wish = now.wish ?? now.goal
   const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }), ...(x.notes?.length && { notes: x.notes }) }].slice(-20)
   save("quest", { ...now, wish, better, goal: whole(wish, better) })
