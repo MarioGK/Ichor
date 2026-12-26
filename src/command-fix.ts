@@ -5,7 +5,7 @@
  */
 import type { Proof, Prove, Task } from "./types.ts"
 
-export type CommandFix = { was: string; use: string; why: string }
+export type CommandFix = { was: string; use: string; why: string; files?: string[] }
 
 const one = (s: unknown, max: number) => typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : ""
 /** What says yes to everything proves nothing. */
@@ -25,7 +25,7 @@ export function readCommandFixes(raw: unknown, failed: readonly string[]): Comma
 
 const swap = (w: Prove, fixes: readonly CommandFix[]): Prove => {
   const f = w.run ? fixes.find(f => f.was === w.run) : undefined
-  return f ? { ...w, run: f.use } : w
+  return f ? { ...w, run: f.use, ...(w.why && f.why && { why: f.why }), ...(f.files && { before: true, files: f.files }) } : w
 }
 
 /** The same task with the right commands. What the wrong ones said is forgotten. Nothing when it names none of them. */

@@ -5,7 +5,7 @@ import type { ActId, GroundId, SubjectId } from "./sigil/quest.ts"
 export type Tone = "run" | "you" | "wait" | "done" | "bad" | "calm"
 
 /** A button. `say` is what it does in one or two words, `tip` one plain sentence about what happens then. */
-export type Move = { id: string; say: string; tip: string; main?: boolean; asksFirst?: boolean }
+export type Move = { id: string; say: string; tip: string; main?: boolean; asksFirst?: boolean; target?: { kind: "quest"; href: string } }
 
 /** Minutes until it is live. Missing when nobody can know; never an invented number. `mid` is omitted when only an "at most" (`high`) is reliable. */
 export type Eta = { low: number; high: number; mid?: number; at: number; why?: string }
