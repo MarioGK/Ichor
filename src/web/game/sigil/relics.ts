@@ -228,10 +228,6 @@ function resolveRelicPalette(tone: SigilTone, metal: RelicMetal): Record<FillKey
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
 
-export const RELIC_CORES_LIST = Object.keys(RELIC_CORES) as RelicCore[]
-export const RELIC_SIZES_LIST: readonly RelicSize[] = ["small", "medium", "large"]
-export const RELIC_CROWNS_LIST: readonly RelicCrown[] = ["none", "first-try", "great-size", "streak"]
-export const RELIC_METALS_LIST: readonly RelicMetal[] = ["silver", "steel", "glass"]
 
 /** Ten flagship showcase relics (one per work kind). */
 export const RELIC_SHOWCASE: Record<RelicCore, RelicSpec> = {

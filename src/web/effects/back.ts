@@ -9,6 +9,7 @@ import { newsSince, type News } from "./happened.ts"
 import { metMoment } from "./met.ts"
 import { questPlace, visibleBox } from "./places.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
+import { offerSound } from "./say.ts"
 import { playMomentSound } from "./sound.ts"
 
 const KEY = "effects-here", AWAY = 60_000, STEP = 380, LONG = 1100, MOST = 5
@@ -16,7 +17,7 @@ const quiet = () => document.hidden || reducedMotion() || POWER[prefs().strength
 
 let waiting: News[] = []
 let looking: ReturnType<typeof setTimeout> | undefined
-let ending: (() => void) | undefined
+let ending: ((e?: Event) => void) | undefined
 const lit = new Set<string>()
 
 /** When Ichor was last in front of this person on this device. */
@@ -40,18 +41,22 @@ function places(list: readonly News[]): { lights: Light[]; found: Set<string> } 
 }
 
 function play(lights: Light[]) {
-  ending?.()
+  ending?.(new Event("again"))
   const live = lights.filter(l => l.live).slice(0, MOST), rest = lights.filter(l => !l.live).slice(0, 4)
   const box = document.createElement("div"), strength = prefs().strength
   box.className = "back-lights"
   box.setAttribute("aria-hidden", "true")
   document.documentElement.append(box)
-  const shown: { node: HTMLElement; light: Light }[] = []
+  const shown: { node: HTMLElement; light: Light; was?: string }[] = []
   let frame = 0, over: ReturnType<typeof setTimeout> | undefined
 
   const follow = () => {
     for (const s of shown) {
       if (!s.light.el.isConnected) s.light.el = s.light.again() ?? s.light.el
+      // Looking for what may cover it costs time, so only when it has moved.
+      const r = s.light.el.getBoundingClientRect(), is = `${r.left},${r.top},${r.width},${r.height}`
+      if (is === s.was) continue
+      s.was = is
       const b = visibleBox(s.light.el)
       s.node.style.visibility = b ? "visible" : "hidden"
       if (!b) continue
@@ -84,17 +89,19 @@ function play(lights: Light[]) {
   follow()
   if (live.length) playMomentSound("live", .5)
 
-  const end = () => {
+  const end = (e?: Event) => {
     if (ending !== end) return
     ending = undefined
     cancelAnimationFrame(frame)
     clearTimeout(over)
     for (const e of ["pointerdown", "wheel", "keydown", "hashchange"]) removeEventListener(e, end, true)
     box.remove()
+    // Nobody ended it: one has looked, and may like to hear it next time.
+    if (!e && live.length && !document.hidden) offerSound()
   }
   ending = end
   for (const e of ["pointerdown", "wheel", "keydown", "hashchange"]) addEventListener(e, end, { capture: true, passive: true })
-  over = setTimeout(end, live.length * STEP + LONG * 1.6 + 80)
+  over = setTimeout(() => end(), live.length * STEP + LONG * 1.6 + 80)
 }
 
 /** Looks for the places of what is waiting, for a moment, because the page may still be drawing itself. */
@@ -141,7 +148,7 @@ export function playWhenBack(all: () => Iterable<Quest>) {
     if (m.name === "delivered" && m.questId && m.project && document.hidden && !lit.has(m.questId)) waiting.push({ quest: m.questId, project: m.project, kind: "live", at: m.ended ?? Date.now() })
   })
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { ending?.(); try { localStorage.setItem(KEY, String(Date.now())) } catch {}; return }
+    if (document.hidden) { ending?.(new Event("away")); try { localStorage.setItem(KEY, String(Date.now())) } catch {}; return }
     const last = here()
     if (last !== undefined && Date.now() - last > AWAY)
       waiting.push(...newsSince(quests(), undefined, last).filter(n => !waiting.some(w => w.quest === n.quest)))
