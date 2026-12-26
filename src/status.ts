@@ -761,7 +761,7 @@ const ownerHandlers: Record<QuestState, OwnerFn> = {
         group: "wait",
       }
     }
-    if (q.help?.state === "asked") {
+    if (!q.may && q.help?.state === "asked") {
       return {
         now: clip(q.help.question || stuckNow[inferStuckCause(q)], MAX_SENTENCE),
         next: "It waits for your answer before going on.",
@@ -907,8 +907,8 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
     return {
       now: clip(q.help!.question || caseLookingLine(hCase), MAX_SENTENCE),
       next: hCase.what === "twice"
-        ? "It waits for your answer before going on."
-        : "Work goes on while it waits for your answer.",
+        ? (q.may ? "It waits for the owner's answer before going on." : "It waits for your answer before going on.")
+        : (q.may ? "Work goes on while it waits for the owner's answer." : "Work goes on while it waits for your answer."),
       you: "Answer in chat.",
       needs: true,
       group: "you",
@@ -1112,7 +1112,7 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "may">,
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1124,7 +1124,7 @@ export function badge(
   if (!opts?.guest && q.state === "stuck" && q.help?.state === "waiting") return "Waiting"
   if (!opts?.guest && activeCase(q)) {
     if (q.help!.state === "looking") return "Looking"
-    if (q.help!.state === "asked") return "Needs you"
+    if (q.help!.state === "asked") return q.may && !needsYou(q) ? "Waiting" : "Needs you"
   }
   return stateBadges[q.state]
 }
