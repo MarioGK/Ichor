@@ -10,6 +10,7 @@ import { asksOwner, HOUR, nextHour, ownerTime, replacedWhy, spent as minutesOf, 
 import { giveBack as giveTryBack } from "./tries.ts"
 import { buildsOnNumbers, canMarkFirst, firstGroup, markFirstPlan, orderGroup, syncFirstPlan } from "./first.ts"
 import { git, type Git } from "./git.ts"
+import { blames, due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep, wish } from "./god.ts"
 import { probe } from "./going.ts"
 import { ended, heard } from "./hear.ts"
@@ -731,6 +732,7 @@ export async function agent(p: Project, tier: Tier, quest: string | undefined, x
       }
       return run
     } catch (e) {
+      if (blames(s.id, p.id, quest, message(e))) return { wait: `${s.id} could not start it. It goes to another server.`, cause: "room" }
       if (!LIMIT.test(message(e))) throw e
       spent(pickedModel, message(e))
       const next = decide()
@@ -4958,7 +4960,17 @@ function once(key: string, f: () => unknown, failed: (why: string, n: number) =>
   }).catch(e => console.error(key, e)).finally(() => busy.delete(key))
 }
 
+/** A server that could not start work gets a small check from time to time, and new work as soon as that passes. */
+function illTick() {
+  for (const { server, project } of illDue()) {
+    const p = get("project", project)
+    if (!p || p.archived) { well(server.id, project); continue }
+    once(`ill ${server.id} ${project}`, async () => { try { await t3.ready(server, p); well(server.id, project) } catch (e) { mark(server.id, project, message(e)) } }, () => {})
+  }
+}
+
 export function tick() {
+  illTick()
   homeTick()
   const { orderedGroupIds, groupIds } = admitLine()
   todosDue()

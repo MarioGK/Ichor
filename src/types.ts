@@ -19,6 +19,8 @@ export type Server = {
   load?: Load
   /** Why Ichor does not hear this server by itself, and looks every few seconds instead. */
   quiet?: string
+  /** Workspaces that it cannot start work for now, see ill.ts. */
+  ill?: Record<string, import("./ill.ts").Ill>
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
@@ -781,7 +783,7 @@ export type Quest = {
 }
 
 export type Suggestion = { title: string; goal: string; quest?: number }
-export type Report = { short: string; text: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string }[] }
+export type Report = { short: string; text: string; ref?: string; suggests: Suggestion[]; parts?: { title: string; model?: string; text: string; ref?: string }[] }
 
 export type Role = "scout" | "builder" | "tester" | "repair"
 export type Task = {
@@ -831,6 +833,7 @@ export type Task = {
   /** One plain sentence describing the result of this task. */
   result?: string
   summary?: string
+  summaryRef?: string
   /** Things a scout found worth doing. */
   suggests?: Suggestion[]
   why?: string

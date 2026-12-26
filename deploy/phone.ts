@@ -15,6 +15,18 @@ import { pathToFileURL } from "node:url"
 import { canSee, fillRoute, routes, type RouteDef } from "../src/web/routes.ts"
 import { findChromium } from "./logo-shots.ts"
 import { seedPhoneDb, type SeededDb } from "./phone-data.ts"
+import {
+  budgetLimits,
+  budgetSummary,
+  checkBudget,
+  formatPhoneReport,
+  type BudgetLimits,
+  type BudgetSpec,
+  type PhoneBudgetSummary,
+  type PhoneCliReport,
+  type PhoneReportInput,
+} from "./phone-weight.ts"
+import { interactionChecks, interactions } from "./phone-interactions.ts"
 import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle.ts"
 import { findWebKit } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
@@ -54,12 +66,6 @@ export type PhoneFault = {
   detail: string
 }
 
-export type BudgetSpec = {
-  rawBytes: number
-  gzipBytes: number
-  maxIncreasePct: number
-}
-
 export type PhoneRunOptions = {
   writeSheet?: boolean
   sheetPath?: string
@@ -78,12 +84,13 @@ export type PhoneRunResult = {
   chromiumRan: boolean
   webkitRan: boolean
   webkitNote: string
-  budget: { rawBytes: number; gzipBytes: number; baselineRaw: number; baselineGzip: number; maxIncreasePct: number }
+  budget: PhoneBudgetSummary
   pagesChecked: number
   elapsedMs: number
 }
 
-export { findChromium, findWebKit }
+export { budgetLimits, budgetSummary, checkBudget, findChromium, findWebKit, formatPhoneReport }
+export type { BudgetLimits, BudgetSpec, PhoneBudgetSummary, PhoneCliReport, PhoneReportInput }
 
 // --- Server lifecycle (ICHOR_PORT=0, empty ICHOR_ORIGIN, real production bundle + CSP) ---
 
@@ -283,6 +290,7 @@ export function buildAuditScript(opts: {
       faults.push({ kind, detail });
     };
 
+    ${interactionChecks}
     if (${opts.openDetails ? "true" : "false"}) {
       for (const d of document.querySelectorAll("details")) d.open = true;
     }
@@ -750,7 +758,17 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
       sendBtn = form.querySelector("button.send, button.go, button[type=submit], button:not([type=button])");
     }
     if (sendBtn && getComputedStyle(sendBtn).display !== "none") {
-      // For multi-field forms (where button sits below other inputs), scroll button into view if not in nearBox.
+      // A form can scroll inside the viewport (Quota). Only scroll containers
+      // a person can scroll, then check the actual hit target as usual.
+      if (!nearBox) {
+        for (let p = sendBtn.parentElement; p; p = p.parentElement) {
+          if (p.scrollHeight <= p.clientHeight || !["auto", "scroll"].includes(getComputedStyle(p).overflowY)) continue;
+          const top = p.getBoundingClientRect().top + p.clientTop;
+          const b = sendBtn.getBoundingClientRect();
+          if (b.bottom > top + p.clientHeight) p.scrollTop += b.bottom - top - p.clientHeight;
+          else if (b.top < top) p.scrollTop += b.top - top;
+        }
+      }
       const br0 = sendBtn.getBoundingClientRect();
       if (!nearBox && (br0.top < -1 || br0.bottom > vh + 1)) {
         sendBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -956,6 +974,9 @@ export class ChromiumBrowser {
           await Bun.sleep(30)
         }
         throw new Error(`Chromium timed out waiting for: ${label}`)
+      },
+      async setFakeVisualViewport(height) {
+        await evalFn(`window.__setFakeVV(${height === null ? "null" : height})`)
       },
       async screenshot() {
         const { data } = await cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })
@@ -1451,35 +1472,6 @@ export function loadBudget(): BudgetSpec {
   return JSON.parse(readFileSync(BUDGET_FILE, "utf8")) as BudgetSpec
 }
 
-export function checkBudget(
-  measured: { rawBytes: number; gzipBytes: number },
-  spec: BudgetSpec,
-): PhoneFault[] {
-  const faults: PhoneFault[] = []
-  const factor = 1 + spec.maxIncreasePct / 100
-  if (measured.gzipBytes > spec.gzipBytes * factor) {
-    const pct = ((measured.gzipBytes / spec.gzipBytes - 1) * 100).toFixed(1)
-    faults.push({
-      engine: "budget",
-      page: "/",
-      context: "first-page weight",
-      kind: "budget",
-      detail: `first-page gzip weight ${measured.gzipBytes} B is +${pct}% over baseline ${spec.gzipBytes} B (limit +${spec.maxIncreasePct}%)`,
-    })
-  }
-  if (measured.rawBytes > spec.rawBytes * factor) {
-    const pct = ((measured.rawBytes / spec.rawBytes - 1) * 100).toFixed(1)
-    faults.push({
-      engine: "budget",
-      page: "/",
-      context: "first-page weight",
-      kind: "budget",
-      detail: `first-page raw weight ${measured.rawBytes} B is +${pct}% over baseline ${spec.rawBytes} B (limit +${spec.maxIncreasePct}%)`,
-    })
-  }
-  return faults
-}
-
 // --- Audit runner for one page state ---
 
 export async function auditPage(
@@ -1531,24 +1523,29 @@ export async function auditPage(
   // On WebKit, also specifically test visualViewport shrink without full layout resize where search.tsx listens to visualViewport.
   if (opts.testVisualViewport && page.setFakeVisualViewport) {
     const remH = Math.max(240, opts.height - 300)
-    await page.setFakeVisualViewport(remH)
-    await Bun.sleep(50)
-    const vvRes = await page.eval<{ ok: boolean; panelH: number; maxH: number }>(`(() => {
-      const p = document.querySelector(".sr-panel");
-      if (!p) return { ok: true, panelH: 0, maxH: ${remH} };
-      const r = p.getBoundingClientRect();
-      return { ok: r.bottom <= ${remH} + 2, panelH: Math.round(r.height), maxH: ${remH} };
-    })()`)
-    if (!vvRes.ok) {
+    try {
+      // Finish restoring layout before simulating a keyboard that only resizes
+      // the visual viewport. React processes the resize asynchronously.
+      await page.waitFor(`innerHeight === ${opts.height} && Math.round(visualViewport.height) === ${opts.height}
+        && document.querySelector(".sr-panel")?.getBoundingClientRect().bottom > ${remH} + 2`, "restored Search panel", 4000)
+      await page.setFakeVisualViewport(remH)
+      await page.waitFor(`(() => {
+        const r = document.querySelector(".sr-panel")?.getBoundingClientRect();
+        return innerHeight === ${opts.height} && Math.round(visualViewport.height) === ${remH}
+          && r && r.height > 0 && r.bottom <= ${remH} + 2;
+      })()`, "Search above the keyboard", 4000)
+    } catch (error) {
+      const sizes = await page.eval(`[innerHeight, visualViewport?.height, document.querySelector(".sr-panel")?.getBoundingClientRect().bottom]`)
       faults.push({
         engine: page.engine,
         page: opts.pageName,
         context: `${opts.context} visualViewport`,
         kind: "keyboard",
-        detail: `search panel height ${vvRes.panelH}px exceeded visualViewport ${vvRes.maxH}px`,
+        detail: `${error} (layout, visualViewport, Search bottom: ${sizes}, keyboard limit ${remH}px)`,
       })
+    } finally {
+      await page.setFakeVisualViewport(null)
     }
-    await page.setFakeVisualViewport(null)
   }
 
   const errs = await page.takeErrors()
@@ -1636,6 +1633,7 @@ async function runRoutedMatrix(opts: {
   openDetails: boolean
   checkKeyboard: boolean
   capturePanels?: SheetPanel[]
+  interactionPanels?: SheetPanel[]
   verifyMemberBlocks?: boolean
   only?: string
 }): Promise<{ faults: PhoneFault[]; checked: number }> {
@@ -1716,6 +1714,13 @@ async function runRoutedMatrix(opts: {
       checkKeyboard,
     })
     faults.push(...res)
+    if (!member && datasetLabel === "much" && ["workspace-chat", "folder-file", "quota"].includes(def.name)) {
+      const extra = await interactions({
+        ...opts, capturePanels: only ? capturePanels : opts.interactionPanels,
+      }, def.name, auditPage)
+      faults.push(...extra.faults)
+      checked += extra.checked
+    }
   }
 
   // Open and audit the made-up pre-"Go live" quests (harmless, payments, data, unsure, reading, long).
@@ -1912,25 +1917,15 @@ async function runNonRouteChecks(opts: {
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
   await Bun.sleep(30)
 
-  // 7. share panel (opened via Cache Storage "ichor-share" + focus event)
-  await page.eval(`void (async () => {
-    const c = await caches.open("ichor-share");
-    await c.put("/__share/meta", new Response(JSON.stringify({
-      at: Date.now(),
-      title: "Shared mobile reading note",
-      text: "Check how shared content looks on a 360px and 390px phone screen.",
-      url: "https://example.invalid/shared-article",
-      files: [],
-      skipped: []
-    }), { headers: { "content-type": "application/json" } }));
-    window.dispatchEvent(new Event("focus"));
-  })()`)
-  await page.waitFor(`document.querySelector(".gt-share-back .gt-share")`, `share panel open (${ctx})`)
-  await Bun.sleep(50)
-  checked++
-  if (capturePanels && page.screenshot) capturePanels.push({ label: `share (${theme})`, png: await page.screenshot() })
-  faults.push(...await auditPage(page, { pageName: "share", context: ctx, width, height, theme, safeArea }))
-  await page.eval(`document.querySelector(".gt-share-foot button")?.click()`)
+  // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
+  const sizes = [{ width, height }]
+  if (page.engine === "webkit") sizes.push({ width: 360, height: 640 })
+  for (const size of sizes) {
+    await page.setViewport(size.width, size.height, theme, safeArea)
+    const share = await interactions({ ...opts, ...size }, "share", auditPage)
+    faults.push(...share.faults)
+    checked += share.checked
+  }
 
   return { faults, checked }
 }
@@ -1995,13 +1990,7 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
       chromiumRan: true,
       webkitRan: false,
       webkitNote: "WebKit skipped: one page only; the whole check runs it.",
-      budget: {
-        rawBytes: measured.rawBytes,
-        gzipBytes: measured.gzipBytes,
-        baselineRaw: spec.rawBytes,
-        baselineGzip: spec.gzipBytes,
-        maxIncreasePct: spec.maxIncreasePct,
-      },
+      budget: budgetSummary(measured, spec),
       pagesChecked: checked,
       elapsedMs: Date.now() - started,
     }
@@ -2054,6 +2043,8 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
 
     const ownerDarkPanels: SheetPanel[] = []
     const ownerLightPanels: SheetPanel[] = []
+    const interactions360: SheetPanel[] = []
+    const interactions390: SheetPanel[] = []
     const memberDarkPanels: SheetPanel[] = []
     const memberLightPanels: SheetPanel[] = []
     const nonRouteDarkPanels: SheetPanel[] = []
@@ -2084,12 +2075,14 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
             page: pMuch390Light, server: much, role: "owner", datasetLabel: "much",
             width: 390, height: 664, theme: "light", safeArea: true, openDetails: true, checkKeyboard: false,
             capturePanels: wantSheet ? ownerLightPanels : undefined,
+            interactionPanels: wantSheet ? interactions390 : undefined,
           }),
           // MUCH owner: 360x640 dark & light + open <details> + keyboard
           (async () => {
             const a = await runRoutedMatrix({
               page: pMuch360, server: much, role: "owner", datasetLabel: "much",
               width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
+              interactionPanels: wantSheet ? interactions360 : undefined,
             })
             const b = await runRoutedMatrix({
               page: pMuch360, server: much, role: "owner", datasetLabel: "much",
@@ -2215,13 +2208,14 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     }
     const sheetPanels = [
       ...pairThemes(ownerDarkPanels, ownerLightPanels),
+      ...pairThemes(interactions360, interactions390),
       ...pairThemes(memberDarkPanels, memberLightPanels),
       ...pairThemes(nonRouteDarkPanels, nonRouteLightPanels),
     ]
     const sheet = wantSheet ? await writeProofSheet(ch, sheetPanels, tmp, faults, opts.sheetPath) : {}
 
     const webkitNote = wk
-      ? `${wkInfo.why}. Note: Linux WPE WebKit tests Safari's layout/CSS/JS engine and simulated visualViewport resize (search.tsx), but cannot prove physical iOS Safari software-keyboard panning, iOS auto-zoom heuristics, or real iPhone notch/home-indicator safe-area insets.`
+      ? `${wkInfo.why}. Note: Linux WPE WebKit tests Safari's layout/CSS/JS engine and simulated visualViewport resize (search and folder editing), but cannot prove physical iOS Safari software-keyboard panning, iOS auto-zoom heuristics, or real iPhone notch/home-indicator safe-area insets.`
       : wkInfo.why
 
     return {
@@ -2230,13 +2224,7 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
       chromiumRan: true,
       webkitRan: !!wk,
       webkitNote,
-      budget: {
-        rawBytes: measured.rawBytes,
-        gzipBytes: measured.gzipBytes,
-        baselineRaw: spec.rawBytes,
-        baselineGzip: spec.gzipBytes,
-        maxIncreasePct: spec.maxIncreasePct,
-      },
+      budget: budgetSummary(measured, spec),
       pagesChecked: chRes.checked + wkRes.checked,
       elapsedMs: Date.now() - started,
     }
@@ -2283,21 +2271,8 @@ if (import.meta.main) {
   }
 
   const res = await runPhoneCheck({ writeSheet, sheetPath: outPath, skipWebKit, page: onePage })
-  console.log(
-    `Phone check (${(res.elapsedMs / 1000).toFixed(1)}s): ${res.pagesChecked} page audits across Chromium${res.webkitRan ? " + WebKit" : ""}, ` +
-    `first-page weight ${(res.budget.gzipBytes / 1024).toFixed(1)} KB gz / ${(res.budget.rawBytes / 1024).toFixed(1)} KB raw ` +
-    `(baseline ${(res.budget.baselineGzip / 1024).toFixed(1)} KB gz, limit +${res.budget.maxIncreasePct}%).`,
-  )
-  console.log(`WebKit: ${res.webkitNote}`)
-  if (res.sheetPath && res.sheetBytes !== undefined) {
-    console.log(`Phone sheet: ${res.sheetPath} (${(res.sheetBytes / 1048576).toFixed(2)} MB)`)
-  }
-  if (res.faults.length > 0) {
-    console.error(`\nFound ${res.faults.length} phone fault(s):`)
-    for (const f of res.faults) {
-      console.error(`  [${f.engine}] ${f.page} (${f.context}) [${f.kind}]: ${f.detail}`)
-    }
-    process.exit(1)
-  }
-  console.log("All phone checks passed.")
+  const report = formatPhoneReport(res)
+  for (const line of report.stdout) console.log(line)
+  for (const line of report.stderr) console.error(line)
+  if (report.exitCode !== 0) process.exit(report.exitCode)
 }

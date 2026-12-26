@@ -4,7 +4,8 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { StoredTranscript } from "../../src/agents.ts"
 import type { Message } from "../../src/types.ts"
-import { citeAttr, MessageCites, readCiteSource } from "../../src/web/cite.tsx"
+import { citeAttr, readCiteSource } from "../../src/web/cite.tsx"
+import { MessageCites } from "../../src/web/game/cite-cards.tsx"
 import { clock } from "../../src/web/ui.tsx"
 import { assertNoOverflow, eq, need, parseShotsDir, seen, selectSubstring } from "../cite-helpers.ts"
 import { project } from "../made-up.ts"
@@ -18,8 +19,7 @@ const legacy = { message: source.id, project: project.id, from: "god", where: "T
 const god = { project: project.id, from: "god", turn, where: "God's turn, 03:42 UTC", text: "Watch the pier" } as const
 const shots = parseShotsDir()
 
-// Exercise the existing component before loading any new module. On the old tree
-// the failure reports the actual UTC label, even on a machine without Chromium.
+// Static rendering has no effects to load the deferred cards.
 process.env.TZ = timezoneId
 const html = renderToStaticMarkup(createElement(MessageCites, { cites: [{ ...legacy, sourceAt: at }, god] }))
 eq(html.match(/class="cite-card-where">([^<]+)/)?.[1], `The God, ${clock(at)}`, "saved message card")
@@ -72,7 +72,7 @@ const chat = async (page: BrowserPage, app: IchorApp) => {
   await page.goto(`${app.url}/open/${encodeURIComponent(app.key)}`)
   await page.waitFor(get(".mn-scroll .mn-row"), "owner signed in", 25_000)
   await page.eval(`location.hash = "#w/lantern/chat"`)
-  await page.waitFor(get(row("legacy")), "chat loaded")
+  await page.waitFor(get(row("legacy") + " .cite-card-where"), "chat citations loaded")
 }
 
 async function reload(page: BrowserPage, selector: string) {
