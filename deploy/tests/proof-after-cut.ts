@@ -9,6 +9,7 @@ import type { Proof, Prove, Task } from "../../src/types.ts"
 const root = mkdtempSync(join(tmpdir(), "ichor-proof-after-cut-"))
 process.env.ICHOR_HOME = root
 process.env.ICHOR_EMPTY = "1"
+process.env.ICHOR_TEST = "1"
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 
@@ -55,7 +56,7 @@ try {
   ]
   const q38 = put("q38", 38, {
     plan: { summary: "Deliver recordings and transcripts", tests: [`\`${proxy}\``, "Recordings play in the chat"], risks: [], hard: 1 },
-    rest: { quest: 126, what: ["Direct model audio"], movedFindings: [] },
+    rest: { quest: 126, what: ["Direct model audio. True when done: the live comparison passes."], movedFindings: [] },
     events: [{ at: 1, what: "planned" }, { at: 2, what: "done", n: 1 }, { at: 3, what: "done", n: 2 }, { at: 4, what: "planned" }, { at: 5, what: "done", n: 4 }, { at: 6, what: "done", n: 3 }],
     proofs: [{ ...ran(sound, 0), id: "P1", n: 1 }, { ...ran(live, 1), id: "P9", n: 2 }],
     findings: [{ n: 1, text: `$ ${live}\nNow: exit 1 in 54.0s`, weight: "must", rounds: [8], open: true }],
@@ -127,12 +128,30 @@ try {
   eq([starting.runWants.map(w => w.run), starting.entries.filter(e => e.after).map(e => e.what.run)], [["bun run starts", proxy], ["bun test", "bun run phone"]], "the whole checks run after delivery")
 
   // No cut, or an old cut whose plan names no command exactly: everything stays.
-  for (const [id, more] of [["plain", {}], ["unclear", { rest: { what: [], movedFindings: [] }, events: [{ at: 1, what: "done", n: 1 }, { at: 2, what: "done", n: 2 }, { at: 3, what: "planned" }], plan: { tests: [`${proxy} prints both transcripts`] } }]] as const) {
+  for (const [id, more] of [["plain", {}], ["unclear", { rest: { what: ["Later. True when done: it is there."], movedFindings: [] }, events: [{ at: 1, what: "done", n: 1 }, { at: 2, what: "done", n: 2 }, { at: 3, what: "planned" }], plan: { tests: [`${proxy} prints both transcripts`] } }]] as const) {
     const q = put(id, id === "plain" ? 1 : 2, more, before(id))
     govern?.(q as never)
     const now = reload(store.get("quest", id) as Kept)
     eq([now.scope, chosen(tasksOf(id), now.proofs, now.scope)], [undefined, [live, proxy, sound].sort()], `${id}: the intended checks stay`)
   }
+  // The hour cuts by itself: the old plan is not a revised one, and what it named for the moved part stays away.
+  store.save("project", { id: "p", name: "p", url: "", branch: "main", rule: "any", servers: [], push: "ask", models: { god: "", leader: "", party: "", judge: "", helper: "" } })
+  const late = put("hour", 40, {
+    state: "working", clock: { from: Date.now() - 46 * 60_000 }, events: [{ at: 1, what: "planned" }, { at: 2, what: "done", n: 1 }],
+    plan: { summary: "Both ways", tests: [`\`${proxy}\``, live], risks: [], hard: 1 },
+  }, [part("hour", 1, "builder", [{ run: proxy }], [ran(proxy, 0)]), { ...part("hour", 2, "builder", [{ run: live }]), state: "waiting" }])
+  eq(quests.keepHour(store.get("project", "p")!, late), true, "the hour moves the unfinished part away")
+  const cut = reload(store.get("quest", "hour") as Kept)
+  need(cut.rest?.quest, "and it is the next quest")
+  govern?.(cut as never)
+  const next = reload(store.get("quest", "hour") as Kept)
+  eq(chosen(tasksOf("hour"), next.proofs, next.scope), [proxy], "after an automatic cut and a reload only the finished part's check is required")
+  // As it was stored before scopes were kept.
+  store.save("quest", reload({ ...next, scope: undefined }))
+  govern?.(next as never)
+  const stored = reload(store.get("quest", "hour") as Kept)
+  eq([stored.scope, chosen(tasksOf("hour"), stored.proofs, stored.scope)], [undefined, [proxy]], "an automatic cut of before is not read as a revised plan")
+
   console.log(`After a smaller cut these run: ${chosen(tasksOf("q38").filter(t => t.n < 5), after.proofs, after.scope).join(" · ")}`)
 } finally {
   rmSync(root, { recursive: true, force: true })

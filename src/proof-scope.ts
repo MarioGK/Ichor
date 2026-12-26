@@ -17,6 +17,9 @@ export type ProofScope = {
   history: Proof[]
 }
 
+/** A scope that changes nothing. It is kept with an automatic cut, so that its old plan is never read as a revised one. */
+export const unchangedScope = (): ProofScope => ({ tasks: [], retired: [], planned: [], history: [] })
+
 type Part = Pick<Task, "n" | "state" | "role" | "prove" | "proofs">
 
 export function proveKey(what: Prove, n?: number): string {
@@ -91,14 +94,15 @@ export function cutScope(x: { tasks: readonly Part[]; keep: readonly string[]; t
   return { tasks: [...new Set([...(x.before?.tasks ?? []), ...done.map(t => t.n)])], retired: [...retired], planned, history }
 }
 
-type Older = { rest?: object; plan?: { tests?: string[] }; events?: Happened[]; proofs?: Proof[] }
+type Older = { rest?: { what?: string[]; movedFindings?: number[] }; plan?: { tests?: string[] }; events?: Happened[]; proofs?: Proof[] }
 
 /**
- * The scope of a cut that was accepted before scopes were kept. Only a cut records "movedFindings"; the last plan is the one in
+ * The scope of a cut that was accepted before scopes were kept. A cut records "movedFindings", and what a plan moved away says
+ * "True when done"; what the hour moved by itself does not, and its plan is still the old one. The last plan is the one in
  * force, and its tests name what stays. Only commands are superseded, and nothing when the plan names no command exactly.
  */
 export function olderScope(q: Older, tasks: readonly Part[]): ProofScope | undefined {
-  if (!q.rest || !("movedFindings" in q.rest) || !q.rest.movedFindings) return
+  if (!q.rest?.movedFindings || !q.rest.what?.some(w => /True when done:\s*\S/i.test(w))) return
   const events = q.events ?? [], last = events.findLastIndex(e => e.what === "planned")
   if (last < 0) return
   const earlier = new Set(events.slice(0, last).flatMap(e => e.what === "done" && e.n !== undefined ? [e.n] : []))
