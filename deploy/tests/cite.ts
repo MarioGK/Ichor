@@ -449,7 +449,7 @@ try {
       { at: now - 42_000, what: "step", step: "branch", why: "SKIPPED_STEP_EVENT_SECRET_TEXT" },
       { at: now - 40_000, what: "begun", n: 1 },
       { at: now - 35_000, what: "added", who: guest1Id, why: "TIMELINE_NOTE_VISIBLE_EXCERPT for Alpha" },
-      { at: now - 30_000, what: "back", n: 1, why: "See [the timeline checklist](https://hidden-timeline-link.example/secret-path) and fix **spacing** against Beta" },
+      { at: now - 30_000, what: "back", n: 1, why: "See [the timeline checklist](https://hidden-timeline-link.example/private-ref) and fix **spacing** against Beta" },
       { at: now - 25_000, what: "added", who: userOutsider.id, why: "Outsider event note" },
       { at: now - 20_000, what: "taken", who: leaderAlpha.id },
       { at: now - 15_000, what: "delivered" },
@@ -515,7 +515,7 @@ try {
     large: { at: now - 85_000, why: "LEGACY_LARGE_VISIBLE_WHY without [secret guide](https://legacy-hidden-href.example/private-doc) and Alpha" },
     leader: { server: "local", thread: "thr-leg-1", link: "", model: "claude/opus", started: now - 80_000, ended: now - 70_000 },
     judge: { server: "local", thread: "thr-leg-j", link: "", model: "claude/opus", started: now - 30_000, ended: now - 20_000 },
-    found: ["LEGACY_UNDATED_FOUND_VISIBLE with [link text](https://undated-hidden.example/secret) and Beta"],
+    found: ["LEGACY_UNDATED_FOUND_VISIBLE with [link text](https://undated-hidden.example/private-note) and Beta"],
     state: "delivered", round: 1, at: now - 90_000, ended: now - 10_000,
   }
   const tLegacy1: Task = {
@@ -985,7 +985,7 @@ try {
     ["member-task-proof-bypass-brief", { quest: qHallProof.id, part: "proof", task: tProof1.id, text: "TASK_ONE_BRIEF_ONLY_MARKER" }],
     ["member-timeline-invented", { quest: qHallProof.id, part: "timeline", text: "Invented timeline event never happened" }],
     ["member-timeline-skipped-step", { quest: qHallProof.id, part: "timeline", text: "SKIPPED_STEP_EVENT_SECRET_TEXT" }],
-    ["member-timeline-hidden-href", { quest: qHallProof.id, part: "timeline", text: "hidden-timeline-link.example/secret-path" }],
+    ["member-timeline-hidden-href", { quest: qHallProof.id, part: "timeline", text: "hidden-timeline-link.example/private-ref" }],
     ["member-timeline-hidden-god", { quest: qHallProof.id, part: "timeline", text: "TIMELINE_NOTE_VISIBLE_EXCERPT for Alpha" }],
     ["member-timeline-hidden-outsider-user", { quest: qHallProof.id, part: "timeline", text: "HiddenOutsiderUser" }],
     ["member-timeline-hidden-other-leader", { quest: qHallProof.id, part: "timeline", text: "SecretAlphaLeader" }],
@@ -993,7 +993,7 @@ try {
     ["member-plan-task-bypass", { quest: qHallProof.id, part: "plan", task: tProof1.id, text: "TASK_ONE_BRIEF_ONLY_MARKER" }],
     ["member-legacy-timeline-invented", { quest: qHallLegacy.id, part: "timeline", text: "Invented legacy timeline sentence" }],
     ["member-legacy-timeline-hidden-large-href", { quest: qHallLegacy.id, part: "timeline", text: "legacy-hidden-href.example/private-doc" }],
-    ["member-legacy-timeline-hidden-found-href", { quest: qHallLegacy.id, part: "timeline", text: "undated-hidden.example/secret" }],
+    ["member-legacy-timeline-hidden-found-href", { quest: qHallLegacy.id, part: "timeline", text: "undated-hidden.example/private-note" }],
     ["member-legacy-timeline-hidden-task-title", { quest: qHallLegacy.id, part: "timeline", text: "Legacy task Alpha" }],
   ]
   const refusedIds: string[] = refusalCases.map(([, , payload]) => (payload as { id: string }).id)
