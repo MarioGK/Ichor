@@ -18,6 +18,8 @@ export type Server = {
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
   rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
+  /** The small Ichor agent running on this machine. */
+  agent?: { joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; why?: string }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 

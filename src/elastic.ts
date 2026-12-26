@@ -7,7 +7,9 @@
  * What belongs to an account at Agent 37, the wallet and the list of machines, is looked at for each key. A machine is
  * only ever touched with the key it was made with.
  */
+import { readFileSync } from "node:fs"
 import * as a37 from "./agent37.ts"
+import * as agents from "./agents.ts"
 import { origin } from "./auth.ts"
 import { ready } from "./github.ts"
 import * as relay from "./relay.ts"
@@ -20,6 +22,7 @@ import type { RentLimit } from "./rent-words.ts"
 import { running, takes, wanting } from "./servers.ts"
 import * as use from "./rent-use.ts"
 import { hot, shopJobs, shopOpen, shopWaiting } from "./shop.ts"
+import * as skills from "./skills.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
 import type { Project, Server, Settings } from "./types.ts"
@@ -37,6 +40,7 @@ const WAKE_MS = 20_000
 const PING_MS = 8 * 60_000
 /** Below this part of its cores a machine is not worth its money. */
 const LITTLE = 0.1
+const AGENT_WAIT_MS = 30_000
 /** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
 const ALONE_MS = 15 * 60_000
 /** An order whose answer was lost can still make a machine for a while. Until then it counts as one. */
@@ -287,12 +291,20 @@ const missing = () => {
   if (lacking.length) return `No machine can be made. Ichor still needs ${new Intl.ListFormat("en").format(lacking)}.`
 }
 
+const BUN_VERSION = (() => {
+  try {
+    const m = readFileSync(new URL("../deploy/Containerfile", import.meta.url), "utf8").match(/oven\/bun:([0-9]+\.[0-9]+\.[0-9]+)/)
+    if (m) return m[1]!
+  } catch {}
+  return "1.5.0"
+})()
+
 /**
  * Makes a machine ready, and does it again after each wake: a fresh boot has lost the running programs. The base image
  * is Debian 12 with Node 24, git and curl; the user `node` has no root, so everything goes into the home folder.
  * No key of the owner comes here: models and GitHub are reached through the relay of Ichor, with the machine's token.
  */
-const SETUP = `set -e
+export const SETUP = `set -e
 umask 077
 export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"
 mkdir -p ~/.ichor ~/.codex ~/.config/opencode
@@ -312,7 +324,7 @@ printf '%s://ichor:%s@%s\\n' "\${ICHOR_ORIGIN%%://*}" "$ICHOR_MODEL_KEY" "\${ICH
 code=$(curl -s -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" "$ANTHROPIC_BASE_URL/v1/models") || true
 [ "$code" = 200 ] || { echo "The machine cannot use the models through Ichor at $ICHOR_ORIGIN (HTTP $code)." >&2; exit 3; }
 [ "$(command -v t3 claude codex opencode bun | wc -l)" = 5 ] ||
-  npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai,bun "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai bun >~/.ichor/npm.log 2>&1 ||
+  npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai,bun "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai bun@${BUN_VERSION} >~/.ichor/npm.log 2>&1 ||
   { tail -3 ~/.ichor/npm.log >&2; exit 4; }
 # The one of npm is called bun.exe inside, and a program that looks for itself then finds no bun.
 b=$(readlink -f "$(command -v bun)"); [ "\${b##*/}" = bun ] || { mkdir -p ~/.ichor/bin; cp -f "$b" ~/.ichor/bin/bun.new; mv ~/.ichor/bin/bun.new ~/.ichor/bin/bun; ln -sf bun ~/.ichor/bin/bunx; }
@@ -328,6 +340,54 @@ up || { . ~/.ichor/env; cd ~; nohup setsid t3 serve --host 127.0.0.1 --port 3773
 for i in $(seq 90); do up && break; sleep 1; done
 up || { echo "T3 Code did not start." >&2; exit 5; }
 t3 thread list --project "$HOME" --json >/dev/null 2>&1 || t3 project add "$HOME" --title Home >/dev/null`
+
+const INSTALL_AGENT = `set -eo pipefail
+export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"
+curl -fsS --max-redirs 0 "$ICHOR_ORIGIN/agent/install" | bash
+echo "@agent-ok"`
+
+function noteAgent(serverId: string, why: string) {
+  const s = get("server", serverId)
+  if (!s) return
+  save("server", { ...s, agent: { joined: s.agent?.joined ?? 0, ...s.agent, connected: agents.connected(serverId), why } })
+}
+
+/** Installs or restarts the Ichor agent on a rented machine; falls back to Agent 37 exec with a plain note if it cannot connect. */
+async function attachAgent(serverId: string, instance: string, opts: Timing) {
+  if (agents.connected(serverId)) return
+  const waitMs = opts.agentWaitMs ?? AGENT_WAIT_MS
+  try {
+    const { code } = agents.code(serverId, "rented")
+    const r = await a37.exec(instance, INSTALL_AGENT, { ICHOR_ORIGIN: origin, ICHOR_CODE: code }, "", 120_000)
+    if (halted) return
+    if (!r.ok || !/^@agent-ok$/m.test(r.out)) {
+      const detail = r.err ? ` (${r.err.slice(0, 140)})` : ""
+      noteAgent(serverId, `The Ichor agent could not be installed; using Agent 37 exec instead.${detail}`)
+      return
+    }
+    for (const end = Date.now() + waitMs; Date.now() < end && !halted; await Bun.sleep(100)) {
+      if (agents.connected(serverId)) return
+    }
+    if (halted || agents.connected(serverId)) return
+    noteAgent(serverId, "The Ichor agent did not connect in time; using Agent 37 exec instead.")
+  } catch (e) {
+    noteAgent(serverId, `The Ichor agent could not be installed; using Agent 37 exec instead. (${why(e).slice(0, 140)})`)
+  }
+}
+
+/** Brings accepted rented skills before a machine takes work. Retries once; throws like a failed setup if bringing still fails. */
+async function bringSkills(serverId: string) {
+  const s = get("server", serverId)
+  if (!s) throw new Error("The machine is gone.")
+  try {
+    await skills.bring(s)
+  } catch (e) {
+    if (halted) return
+    const s2 = get("server", serverId)
+    if (!s2) throw e
+    await skills.bring(s2)
+  }
+}
 
 async function setup(instance: string) {
   const lacking = missing()
@@ -376,7 +436,7 @@ async function started(key: a37.KeyId, instance: string) {
 
 // --- Steps ---
 
-async function make(l: Lane, p: Project) {
+async function make(l: Lane, p: Project, opts: Timing) {
   const lacking = missing()
   if (lacking) throw new Error(lacking)
   const k = keyNow(p.id).id
@@ -399,6 +459,8 @@ async function make(l: Lane, p: Project) {
     await started(k, instance)
     void net.join(id)
     if (!halted) await setup(instance)
+    if (!halted) await attachAgent(id, instance, opts)
+    if (!halted) await bringSkills(id)
     if (halted) return
     change(id, { on: true }, { state: "awake", made: Date.now() })
     fitOut(id)
@@ -406,13 +468,14 @@ async function make(l: Lane, p: Project) {
     l.problem = undefined
   } catch (e) {
     // Nothing ran on it yet, so nothing is lost. A lost answer to the create is found again by comparing with the list.
+    agents.revoke(id)
     if (instance) { relay.revoke(instance); await a37.remove(k, instance); remove("server", id) }
     else if (e instanceof a37.Refused) remove("server", id)
     throw e
   }
 }
 
-async function wake(l: Lane, s: Machine) {
+async function wake(l: Lane, s: Machine, opts: Timing) {
   const id = s.rented.instance, k = s.rented.key
   const lacking = missing()
   if (lacking) throw new Error(lacking)
@@ -430,6 +493,8 @@ async function wake(l: Lane, s: Machine) {
     await started(k, id)
     void net.join(s.id)
     if (!halted) await setup(id)
+    if (!halted) await attachAgent(s.id, id, opts)
+    if (!halted) await bringSkills(s.id)
     if (halted) return
     change(s.id, { on: true }, { state: "awake", why: undefined })
     fitOut(s.id)
@@ -461,6 +526,7 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   // Said before the call, so that nothing wakes it with a command meanwhile.
   use.forget(id)
   change(id, { load: undefined }, { state: "asleep", drain: undefined, job: undefined, net: undefined, idle_since: Date.now(), why: unsaved })
+  agents.drop(id)
   a37.wanted.delete(s.rented.instance)
   try { await a37.sleep(s.rented.key, s.rented.instance) } catch (e) {
     change(id, {}, { state: "awake", why: why(e) })
@@ -472,6 +538,7 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
 async function leave(s: Machine) {
   if (s.rented.state === "awake") await net.leave(s.rented.instance, s.rented.net?.ip)
   change(s.id, { on: false }, { state: "leaving" })
+  agents.revoke(s.id)
   relay.revoke(s.rented.instance)
   await a37.remove(s.rented.key, s.rented.instance)
   remove("server", s.id)
@@ -490,7 +557,10 @@ function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, numbe
     else if (s.rented.key !== k) continue
     const found = list.find(i => s.rented.instance ? i.id === s.rented.instance : i.metadata?.ichor === NAME && i.metadata.server === s.id)
     if (!found) {
-      if (s.rented.instance || Date.now() - s.rented.made > LATE_MS) remove("server", s.id)
+      if (s.rented.instance || Date.now() - s.rented.made > LATE_MS) {
+        agents.revoke(s.id)
+        remove("server", s.id)
+      }
       continue
     }
     mine.set(found.id, s.rented.project ?? "")
@@ -498,8 +568,14 @@ function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, numbe
     if (!s.rented.instance || (now && JSON.stringify(now) !== JSON.stringify(s.rented.size))) change(s.id, {}, { instance: found.id, size: now ?? s.rented.size })
     // A step was cut off. It goes to sleep like an idle one.
     if (s.rented.state === "making") change(s.id, { on: false }, { state: "awake", idle_since: 0 })
-    else if (s.rented.state === "awake" && (found.status === "sleeping" || found.status === "stopped")) change(s.id, { on: false }, { state: "asleep", idle_since: Date.now(), why: "It is kept: it fell asleep before its work was saved." })
-    else if (s.rented.state === "asleep" && found.status === "running") step(lane(s.rented.project), () => a37.sleep(s.rented.key, found.id))
+    else if (s.rented.state === "awake" && (found.status === "sleeping" || found.status === "stopped")) {
+      agents.drop(s.id)
+      change(s.id, { on: false }, { state: "asleep", idle_since: Date.now(), why: "It is kept: it fell asleep before its work was saved." })
+    }
+    else if (s.rented.state === "asleep" && found.status === "running") {
+      agents.drop(s.id)
+      step(lane(s.rented.project), () => a37.sleep(s.rented.key, found.id))
+    }
   }
   for (const i of list) {
     const m = i.metadata
@@ -562,7 +638,7 @@ function waitingProjects(now = Date.now()): Project[] {
   return now - w.at < 15_000 ? w.projects.flatMap(id => get("project", id) ?? []) : []
 }
 
-export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number; shopMs?: number }
+export type Timing = { tickMs?: number; patienceMs?: number; retryMs?: number; lookMs?: number; settleMs?: number; pingMs?: number; agentWaitMs?: number; shopMs?: number }
 
 /** One look at one workspace: at most one step begins. */
 function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: number; many: number }>, now: number, opts: Timing) {
@@ -617,7 +693,7 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   if (!r.on || halted || spent || !ready) return
   // A thread on a sleeping machine wants to go on.
   const called = list.find(s => s.rented.state === "asleep" && (a37.wanted.has(s.rented.instance) || busyRuns(s.id).length))
-  if (called) return step(l, () => wake(l, called))
+  if (called) return step(l, () => wake(l, called, opts))
 
   if (!l.waitsSince || now - l.grown < (opts.settleMs ?? SETTLE_MS)) return
   // Own servers come first, for as long as the owner says. Where none is allowed there is nothing to wait for. Waking costs some
@@ -626,8 +702,8 @@ function laneTick(l: Lane, waiting: Project[], tests: Map<string, { since: numbe
   const wait = !own ? 0 : agents || several ? patience / 3 : patience
   const waited = (n: number) => (agents && now - l.waitsSince >= (opts.patienceMs ?? n)) || (test !== undefined && test >= (opts.shopMs ?? n))
   if (!waited(sleeper && several ? Math.min(WAKE_MS, wait) : wait)) return
-  if (sleeper) step(l, () => wake(l, sleeper))
-  else if (grows && !list.some(s => s.rented.state === "making" || fitting.has(s.id))) step(l, () => make(l, grows))
+  if (sleeper) step(l, () => wake(l, sleeper, opts))
+  else if (grows && !list.some(s => s.rented.state === "making" || fitting.has(s.id))) step(l, () => make(l, grows, opts))
 }
 
 /** What is wrong with an older key, for the settings of its workspace. */
@@ -647,9 +723,10 @@ function tick(opts: Timing) {
   // The tokens of the machines that are awake go on, and what has lost its right is cut off.
   for (const s of awakeOnes) relay.keep(s.rented.instance)
   relay.sweep()
+  const pingMs = opts.pingMs ?? PING_MS
   for (const s of awakeOnes.filter(s => s.rented.state === "awake" && inUse(s.id))) {
     if (s.rented.idle_since !== undefined) change(s.id, {}, { idle_since: undefined })
-    if (now - (s.rented.pinged ?? 0) > PING_MS) {
+    if (now - (s.rented.pinged ?? 0) > pingMs) {
       change(s.id, {}, { pinged: now })
       void a37.exec(s.rented.instance, "true")
     }
@@ -727,12 +804,14 @@ export async function stopAll() {
       try {
         if (s.rented.state === "awake") await Promise.race([Promise.all(running(s.id).map(r => stop(r).catch(e => console.error("A run could not be stopped:", why(e))))), Bun.sleep(20_000)])
         if (s.rented.state !== "asleep") await rest(s.id, "force", 30_000)
+        else agents.drop(s.id)
       } catch (e) { fail(l, e) }
     })).then(() => {}).finally(() => { if (l.busy === sleeping) l.busy = undefined; l.steps++ })
     l.busy = sleeping
     l.steps++
     await sleeping
   }))
+  for (const s of machines()) agents.drop(s.id)
   for (const a of accounts.values()) a.looked = 0
 }
 
@@ -754,6 +833,7 @@ export function forgetMachine(id: string) {
   const s = get("server", id) as Machine | undefined
   if (!s?.rented) return
   if (keyOf(s.rented.key) && !account(s.rented.key).bad) throw new Error("This server is rented. Stop renting, and Ichor ends it itself.")
+  agents.revoke(id)
   relay.revoke(s.rented.instance)
   remove("server", id)
 }
