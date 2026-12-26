@@ -475,10 +475,7 @@ async function microphones(page: Page, ichor: Ichor, speech: { text: string; cal
     await touch.press(page, `${box}.querySelector(".voice-btn")`)
     await page.waitFor(`${mic}?.dataset.state === "on"`, { label: "recording in " + field })
     await Bun.sleep(1700)
-    const stop = `${box}.querySelector(".voice-stop")`
-    // Stop disappears on pointerup. A follow-up touch click can hit the wish switch in its place.
-    if (field === wish) await page.eval(`${stop}.click()`)
-    else await touch.press(page, stop)
+    await touch.press(page, `${box}.querySelector(".voice-stop")`)
     await page.waitFor(`${mic}?.dataset.state === "done" && !${mic}.innerText.includes("Tidying up")`, { label: "finished recording in " + field })
     need(speech.calls > calls, "No audio reached local speech for " + field)
   }
@@ -500,10 +497,14 @@ async function microphones(page: Page, ichor: Ichor, speech: { text: string; cal
   await page.waitFor(matches(expected, ""), { label: "only the new example changed" })
   const saved = () => rulesOf(ichor)?.find(r => r.id === id)
   await until("dictated purpose and examples", () => saved()?.for === purposeWords && q(saved()?.examples) === q(expected))
+  const auto = element(".teach-try .voice-auto input")
   await touch.press(page, wish)
+  need(await page.eval(`!${auto}.checked && !triesSent.length`), "Expected an unsent wish with Send right away off")
   await say(wish, wishWords)
   await page.waitFor(`${matches(expected, wishWords)} && localStorage.getItem("text teach.try") === ${q(wishWords)}`, { label: "only the wish draft changed" })
-  const auto = element(".teach-try .voice-auto input")
+  await Bun.sleep(150)
+  need(await page.eval(`!${auto}.checked && localStorage.getItem("ichor.voice.autoSend") !== "1"`), "Stop enabled Send right away")
+  need(await page.eval("!triesSent.length"), "Stop sent the wish with Send right away off")
   await page.eval(`if (!${auto}.checked) ${auto}.click()`)
   await page.waitFor(`${auto}.checked`, { label: "send right away enabled" })
   await say(wish, "Much longer words ".repeat(60))

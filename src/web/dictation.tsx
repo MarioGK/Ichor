@@ -1195,6 +1195,13 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         <button
           type="button"
           className="voice-btn voice-stop"
+          ref={button => {
+            if (!button) return
+            // Pointerup replaces Stop with the switch. Cancel the synthetic click before it can land there.
+            const preventClick = (e: TouchEvent) => e.preventDefault()
+            button.addEventListener("touchstart", preventClick, { passive: false })
+            return () => button.removeEventListener("touchstart", preventClick)
+          }}
           aria-label={slidingCancel ? "Release to cancel recording" : "Stop dictation"}
           title={`Stop (${SHORTCUT_TEXT})`}
           onPointerDown={onPointerDown}
