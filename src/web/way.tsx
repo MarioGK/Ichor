@@ -3,6 +3,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } fr
 import { taskSay } from "../status.ts"
 import type { Quest, Role, Task } from "../types.ts"
 import { Icon, RoleIcon } from "./icons.tsx"
+import { ScoutNote } from "./report-body.tsx"
 import { Markdown } from "./markdown.tsx"
 
 export { RoleIcon }
@@ -65,7 +66,7 @@ export const Way = memo(function Way({
   const [hovered, setHovered] = useState<number | null>(null)
   const [focused, setFocused] = useState<number | null>(null)
   const [dismissed, setDismissed] = useState<number | null>(null)
-  const [fullResult, setFullResult] = useState(false)
+  const [expanded, setExpanded] = useState<string>()
   const [box, setBox] = useState<{ w: number; h: number; lines: Line[] }>({ w: 0, h: 0, lines: [] })
   const prevBoxRef = useRef<{ w: number; h: number; sig: string }>({ w: 0, h: 0, sig: "" })
 
@@ -90,7 +91,9 @@ export const Way = memo(function Way({
     if (hovered !== null && !tasks.some(t => t.n === hovered)) setHovered(null)
   }, [tasks, pinned, focused, hovered])
 
-  useEffect(() => { setFullResult(false) }, [activeTask?.n])
+  const resultKey = JSON.stringify([activeTask?.id, activeTask?.summaryRef])
+  const fullResult = expanded === resultKey
+  useEffect(() => { setExpanded(undefined) }, [resultKey])
 
   // Draw crisp SVG blood-vein curves between measured start, task buttons, and goal.
   const measureLines = () => {
@@ -254,7 +257,8 @@ export const Way = memo(function Way({
     if (focused !== null) setDismissed(focused)
   }
 
-  const summary = activeTask?.summary ?? ""
+  const deferred = activeTask?.summaryRef && !activeTask.summary
+  const summary = deferred ? activeTask?.result ?? "" : activeTask?.summary ?? ""
   const longSummary = summary.length > 260 || summary.split("\n").length > 5
   const shownSummary = longSummary && !fullResult ? `${summary.slice(0, 240).trimEnd()}…` : summary
 
@@ -360,11 +364,11 @@ export const Way = memo(function Way({
         {!!activeTask.held?.length && <div><dt>Held for file</dt><dd>{activeTask.held.map(h => `#${h.n} (${h.file})`).join(", ")}</dd></div>}
       </dl>}
 
-      {summary && <div className="way-result">
-        <Markdown text={shownSummary} />
-        {longSummary && <button type="button" className="quiet more-btn" aria-expanded={fullResult} onClick={() => setFullResult(v => !v)}>{fullResult ? "Show less" : "Show all"}</button>}
+      {(summary || deferred) && <div className="way-result">
+        {deferred && fullResult ? <ScoutNote task={activeTask} /> : <Markdown text={shownSummary} />}
+        {(longSummary || deferred) && <button type="button" className="quiet more-btn" aria-expanded={fullResult} onClick={() => setExpanded(fullResult ? undefined : resultKey)}>{fullResult ? "Show less" : "Show all"}</button>}
       </div>}
-      {!summary && activeTask.done_means && <p className="way-hint"><b>Done means:</b> {activeTask.done_means}</p>}
+      {!summary && !deferred && activeTask.done_means && <p className="way-hint"><b>Done means:</b> {activeTask.done_means}</p>}
     </div>}
   </div>
 })
