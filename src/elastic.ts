@@ -16,6 +16,7 @@ import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
 import * as net from "./rent-net.ts"
+import { npmTools } from "./rent-image.ts"
 import { reach } from "./rent-reach.ts"
 import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
@@ -277,7 +278,9 @@ function laneStatus(id: string): { why?: string; owner: boolean } {
   if (k.own && account(k.id).bad) return { why: REFUSED, owner: true }
   const s = l.spent ?? l.refused?.spent
   if (s && !s.shared) return { why: s.why, owner: s.owner }
-  return { why: l.problem ?? (k.own ? account(k.id).problem : undefined), owner: false }
+  // While another machine of this workspace works, one that failed holds up nobody.
+  const works = inLane(id).some(s => s.on && s.rented.state === "awake")
+  return { why: (works ? undefined : l.problem) ?? (k.own ? account(k.id).problem : undefined), owner: false }
 }
 
 // --- A new machine ---
@@ -308,6 +311,8 @@ export const SETUP = `set -e
 umask 077
 export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"
 mkdir -p ~/.ichor ~/.codex ~/.config/opencode
+# One at a time: after a new version of Ichor the setup of the old one may still run here.
+exec 9>~/.ichor/setup.lock; flock -w 240 9 || { echo "Another setup still runs on the machine." >&2; exit 6; }
 { echo 'export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"'
   for k in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ICHOR_MODEL_KEY; do printf 'export %s=%q\\n' "$k" "\${!k}"; done
 } > ~/.ichor/env.new
@@ -323,9 +328,21 @@ git config --global user.email >/dev/null || git config --global user.email icho
 printf '%s://ichor:%s@%s\\n' "\${ICHOR_ORIGIN%%://*}" "$ICHOR_MODEL_KEY" "\${ICHOR_ORIGIN#*://}" > ~/.git-credentials
 code=$(curl -s -m 20 -o ~/.ichor/models.json -w '%{http_code}' -H "Authorization: Bearer $ICHOR_MODEL_KEY" "$ANTHROPIC_BASE_URL/v1/models") || true
 [ "$code" = 200 ] || { echo "The machine cannot use the models through Ichor at $ICHOR_ORIGIN (HTTP $code)." >&2; exit 3; }
-[ "$(command -v t3 claude codex opencode bun | wc -l)" = 5 ] ||
-  npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai,bun "t3@$T3_VERSION" @anthropic-ai/claude-code @openai/codex opencode-ai bun@${BUN_VERSION} >~/.ichor/npm.log 2>&1 ||
-  { tail -3 ~/.ichor/npm.log >&2; exit 4; }
+# The image has everything already. Without it the programs are fetched here. One that was cut off half-way, such as by a new version of
+# Ichor, leaves half a folder on which every later try fails, so each try begins with an empty one.
+have() { [ ! -e ~/.ichor/installing ] && [ "$(command -v t3 claude codex opencode bun | wc -l)" = 5 ]; }
+if ! have; then
+  g=$(npm prefix -g)
+  for n in 1 2 3; do
+    : > ~/.ichor/installing
+    case "$g" in "$HOME"/?*) rm -rf "$g/lib/node_modules"; mkdir -p "$g/lib";; esac
+    [ $n = 1 ] || rm -rf ~/.npm/_cacache
+    if npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code,opencode-ai,bun ${npmTools(BUN_VERSION)} >~/.ichor/npm.log 2>&1; then rm ~/.ichor/installing; have && break; fi
+    echo "@try $n"; grep -E '^npm (error|ERR!)' ~/.ichor/npm.log | grep -v 'complete log' | head -12
+    sleep $((n * 2))
+  done
+  have || { echo "@tools" >&2; exit 4; }
+fi
 # The one of npm is called bun.exe inside, and a program that looks for itself then finds no bun.
 b=$(readlink -f "$(command -v bun)"); [ "\${b##*/}" = bun ] || { mkdir -p ~/.ichor/bin; cp -f "$b" ~/.ichor/bin/bun.new; mv ~/.ichor/bin/bun.new ~/.ichor/bin/bun; ln -sf bun ~/.ichor/bin/bunx; }
 printf 'model_provider = "ichor"\\n[model_providers.ichor]\\nname = "Ichor"\\nbase_url = "%s/v1"\\nenv_key = "ICHOR_MODEL_KEY"\\nwire_api = "responses"\\n' "$ANTHROPIC_BASE_URL" > ~/.codex/config.toml
@@ -336,7 +353,7 @@ fs.writeFileSync(home + "/.config/opencode/opencode.json", JSON.stringify({ prov
   options: { baseURL: process.env.ANTHROPIC_BASE_URL + "/v1", apiKey: "{env:ICHOR_MODEL_KEY}" }, models: Object.fromEntries(ids.map(id => [id, {}])) } } }))'
 up() { [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)" = 200 ]; }
 [ -z "$changed" ] || pkill -f 't3 serve' && sleep 2 || true
-up || { . ~/.ichor/env; cd ~; nohup setsid t3 serve --host 127.0.0.1 --port 3773 --no-browser >~/.ichor/t3.log 2>&1 </dev/null & }
+up || { . ~/.ichor/env; cd ~; nohup setsid t3 serve --host 127.0.0.1 --port 3773 --no-browser >~/.ichor/t3.log 2>&1 </dev/null 9>&- & }
 for i in $(seq 90); do up && break; sleep 1; done
 up || { echo "T3 Code did not start." >&2; exit 5; }
 t3 thread list --project "$HOME" --json >/dev/null 2>&1 || t3 project add "$HOME" --title Home >/dev/null`
@@ -393,8 +410,10 @@ async function setup(instance: string) {
   const lacking = missing()
   if (lacking) throw new Error(lacking)
   const token = relay.issue(instance)
-  const r = await a37.exec(instance, SETUP, { ICHOR_ORIGIN: origin, ANTHROPIC_BASE_URL: `${origin}/relay/model`, ANTHROPIC_AUTH_TOKEN: token, ICHOR_MODEL_KEY: token, T3_VERSION: process.env.RENT_T3_VERSION || "nightly" }, "", 600_000)
-  if (!r.ok) throw new Error(`The machine could not be set up: ${r.err}`)
+  const r = await a37.exec(instance, SETUP, { ICHOR_ORIGIN: origin, ANTHROPIC_BASE_URL: `${origin}/relay/model`, ANTHROPIC_AUTH_TOKEN: token, ICHOR_MODEL_KEY: token }, "", 600_000)
+  // What npm said, with the file that was missing, is for the log. The owner reads one sentence.
+  if (/^@try /m.test(r.out)) console.error("Agent 37:", instance, "npm failed.", r.out.slice(-3_000))
+  if (!r.ok) throw new Error(/^@tools$/m.test(r.err) ? "A new rented machine could not install its programs, three times. It was given back, and Ichor orders another one by itself." : `The machine could not be set up: ${r.err}`)
 }
 
 /** The same browser as on our servers, and the same fonts: pages are measured to the pixel. This version of Playwright brings build 1243. */
