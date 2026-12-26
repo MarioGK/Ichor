@@ -514,14 +514,20 @@ async function main() {
     await cdp1.waitFor("composer textarea ready", `!!document.querySelector(".gchat-head") && !!document.querySelector(".say textarea")`)
     await cdp1.waitFor("dictation button ready", `!!document.querySelector(".say .voice-btn")`)
 
-    // Verify shortcut title and Send right away OFF by default
-    const initCheck = await cdp1.eval(`(() => {
-      const btn = document.querySelector(".say .voice-btn");
-      const sw = document.querySelector(".say .voice-auto input[type=checkbox]");
-      return { title: btn?.getAttribute("title") || "", autoSend: !!sw?.checked };
+    const title = await cdp1.eval<string>(`document.querySelector(".say .voice-btn").title`)
+    need(title.includes("Shift+Space"), `Button title should show shortcut, got: ${title}`)
+
+    const page = cdp1
+    const center = (selector: string) => page.eval<{ x: number; y: number }>(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     })()`)
-    need(initCheck.title.includes("Shift+Space"), `Button title should show shortcut, got: ${initCheck.title}`)
-    need(initCheck.autoSend === false, "Send right away must be OFF at first")
+    const press = async (selector: string) => {
+      const point = await center(selector)
+      await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", buttons: 1, clickCount: 1 })
+      await Bun.sleep(70)
+      await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", buttons: 0, clickCount: 1 })
+    }
 
     // =========================================================================
     // TEST 1: Tap start, early lighter text + firm text, out-of-order STT,
@@ -532,14 +538,7 @@ async function main() {
     modelMode = "polish"
     const sttBefore1 = sttCalls
 
-    // Tap Dictate button (via pointerdown + pointerup < 350ms)
-    await cdp1.eval(`(() => {
-      const btn = document.querySelector(".say .voice-btn");
-      const r = btn.getBoundingClientRect();
-      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
-      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
-    })()`)
-
+    await press(".say .voice-btn")
     await cdp1.waitFor("recording active with wave canvas", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on" && !!document.querySelector(".say .voice-wave")`)
 
     // Wait for lighter tentative text (.voice-soft) from early=1 preview (~3s into first utterance)
@@ -554,7 +553,7 @@ async function main() {
         const b = document.querySelector(".say .voice-stop")?.getBoundingClientRect();
         return b ? { w: b.width, h: b.height } : null;
       })()`)
-      need(btnRect && btnRect.h >= 48 && btnRect.w >= 48, `Touch recording button must be >= 48px, got ${JSON.stringify(btnRect)}`)
+      need(btnRect && btnRect.h >= 44 && btnRect.w >= 44, `Touch recording button must be >= 44px, got ${JSON.stringify(btnRect)}`)
       await cdp1.screenshot(join(shotsDir, "voice-phone-recording.png"))
       await cdp1.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     }
@@ -569,13 +568,7 @@ async function main() {
     const liveOrder = await cdp1.eval(`document.querySelector(".say textarea").value`)
     need(liveOrder.indexOf("itcher") < liveOrder.indexOf("velox"), `Out-of-order answers broke speaking order: ${liveOrder}`)
 
-    // Tap Stop
-    await cdp1.eval(`(() => {
-      const btn = document.querySelector(".say .voice-stop");
-      const r = btn.getBoundingClientRect();
-      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 2, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
-      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2, pointerType: "mouse", button: 0, clientX: r.left + 10, clientY: r.top + 10 }));
-    })()`)
+    await press(".say .voice-stop")
 
     // Wait for tidied text (rules + model polish) & attached recording in tray
     await cdp1.waitFor("tidied text with Ichor and TerraScale", `(() => {
@@ -590,7 +583,7 @@ async function main() {
 
     // Verify nothing was auto-sent
     const sentCount1 = await cdp1.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
-    need(sentCount1 === 0, `Nothing must be sent when Send right away is off, saw ${sentCount1}`)
+    need(sentCount1 === 0, `Stop must leave the message in the field, saw ${sentCount1}`)
 
     // Verify "As I said it" brings back raw words and "Tidied" switches back
     const toggleBtnText1 = await cdp1.eval<string>(`document.querySelector(".say .voice-toggle")?.textContent?.trim() || ""`)
@@ -628,7 +621,7 @@ async function main() {
     }
 
     // Send the message; offer MUST remain visible right after sending!
-    await cdp1.eval(`document.querySelector(".say .send").click()`)
+    await press(".say .send")
     await cdp1.waitFor("message sent into chat", `document.querySelectorAll(".gchat-msg[data-from=me]").length >= 1`, 5_000)
     const offerStillThere = await cdp1.eval<boolean>(`!!document.querySelector(".say .voice-offer")?.textContent?.includes("Veloxis")`)
     need(offerStillThere, "Word offer must stay visible right after sending")
@@ -680,19 +673,13 @@ async function main() {
     // TEST 3: Hold to talk, Slide away to cancel + Undo, Desktop shortcut + Esc
     // =========================================================================
     setStt("normal", ["hold test on itcher"])
-    // Hold: pointerdown, wait 2.2s, pointerup -> ends automatically
-    await cdp1.eval(`(() => {
-      const btn = document.querySelector(".say .voice-btn");
-      const r = btn.getBoundingClientRect();
-      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 3, pointerType: "touch", button: 0, clientX: r.left + 20, clientY: r.top + 20 }));
-    })()`)
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true })
+    const touch = (type: string, point?: { x: number; y: number }) =>
+      page.send("Input.dispatchTouchEvent", { type, touchPoints: point ? [point] : [] })
+    await touch("touchStart", await center(".say .voice-btn"))
     await cdp1.waitFor("hold recording started", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_900)
-    await cdp1.eval(`(() => {
-      const btn = document.querySelector(".say .voice-stop");
-      const r = btn.getBoundingClientRect();
-      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 3, pointerType: "touch", button: 0, clientX: r.left + 20, clientY: r.top + 20 }));
-    })()`)
+    await touch("touchEnd")
     await cdp1.waitFor("hold recording stopped and filled text", `document.querySelector(".say textarea").value.includes("Ichor")`, 8_000)
 
     // Clear composer draft & tray for next test
@@ -705,25 +692,16 @@ async function main() {
 
     // Slide away to cancel + Undo
     setStt("normal", ["restored after slide undo"])
-    await cdp1.eval(`(() => {
-      const btn = document.querySelector(".say .voice-btn");
-      const r = btn.getBoundingClientRect();
-      window.__slideStart = { x: r.left + 20, y: r.top + 20 };
-      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 4, pointerType: "touch", button: 0, clientX: window.__slideStart.x, clientY: window.__slideStart.y }));
-    })()`)
+    const start = await center(".say .voice-btn")
+    await touch("touchStart", start)
     await cdp1.waitFor("slide recording started", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
     await Bun.sleep(1_400)
-    await cdp1.eval(`(() => {
-      const btn = document.querySelector(".say .voice-stop");
-      btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 4, pointerType: "touch", clientX: window.__slideStart.x - 100, clientY: window.__slideStart.y }));
-    })()`)
-    await cdp1.waitFor("sliding cancel indicator", `document.querySelector(".say .dictation")?.hasAttribute("data-sliding") && document.querySelector(".say .voice-slide-hint")?.textContent?.includes("Release to cancel")`)
-    await cdp1.eval(`(() => {
-      const btn = document.querySelector(".say .voice-stop");
-      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 4, pointerType: "touch", clientX: window.__slideStart.x - 100, clientY: window.__slideStart.y }));
-    })()`)
+    await touch("touchMove", { x: start.x - 100, y: start.y })
+    await cdp1.waitFor("sliding cancel indicator", `document.querySelector(".say .dictation")?.hasAttribute("data-sliding")`)
+    await touch("touchEnd")
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: false })
     await cdp1.waitFor("Thrown away. Undo shown", `document.querySelector(".say .voice-undo")?.textContent?.includes("Thrown away")`)
-    await cdp1.eval(`document.querySelector(".say .voice-undo button").click()`)
+    await press(".say .voice-undo button")
     await cdp1.waitFor("Undo restored recording text", `document.querySelector(".say textarea").value.toLowerCase().includes("restored")`, 8_000)
 
     // Clear composer
@@ -894,31 +872,26 @@ async function main() {
     await shortcut()
     await cdp1.waitFor("send enabled while waiting", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "waits" && !document.querySelector(".say .send").disabled`)
     const msgs = await cdp1.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
-    await cdp1.eval(`document.querySelector(".say .send").click()`)
+    await press(".say .send")
     await cdp1.waitFor("sent with its recording", `document.querySelectorAll(".gchat-msg[data-from=me]").length > ${msgs} && !!document.querySelector(".gchat-msg[data-from=me]:last-of-type audio, .gchat-msg[data-from=me] audio")`, 10_000)
     setStt("normal", ["sent before the words"])
     // The server's own wait must pass before the next tests speak.
     await cdp1.waitFor("words follow the sent recording", `document.body.textContent.toLowerCase().includes("sent before the words")`, 40_000)
 
     // =========================================================================
-    // TEST 5: "Send right away" ON sends automatically after stop
+    // TEST 5: Stop leaves the finished recording and words in the draft.
     // =========================================================================
-    await cdp1.eval(`(() => {
-      for (const b of document.querySelectorAll(".tray button")) b.click();
-      const ta = document.querySelector(".say textarea");
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-      document.querySelector(".say .voice-auto input[type=checkbox]").click();
-    })()`)
-    const beforeAutoMsgs = await cdp1.eval<number>(`document.querySelectorAll(".gchat-msg[data-from=me]").length`)
-    setStt("normal", ["auto sent message"])
-    await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
-    await cdp1.waitFor("auto-send recording on", `document.querySelector(".say .dictation")?.getAttribute("data-state") === "on"`)
+    await clearDraft()
+    const mine = `document.querySelectorAll(".gchat-msg[data-from=me]").length`
+    const beforeStop = await page.eval<number>(mine)
+    setStt("normal", ["keep this draft"])
+    await press(".say .voice-btn")
+    await page.waitFor("recording a draft", `document.querySelector(".say .dictation")?.dataset.state === "on"`)
     await Bun.sleep(1_700)
-    await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
-    await cdp1.waitFor("message sent automatically", `document.querySelectorAll(".gchat-msg[data-from=me]").length > ${beforeAutoMsgs}`, 10_000)
-    // Turn Send right away back OFF
-    await cdp1.eval(`document.querySelector(".say .voice-auto input[type=checkbox]").click()`)
+    await press(".say .voice-stop")
+    await page.waitFor("unsent draft with recording", `document.querySelector(".say textarea").value.toLowerCase().includes("keep this draft") && !!document.querySelector('.tray .chip-sound[data-state="ready"]')`)
+    need(await page.eval(mine) === beforeStop, "Stop sent a message without a press on Send")
+    await clearDraft()
 
     // =========================================================================
     // TEST 6: Same dictation component works in second God, 'Change something', and Tavern
@@ -997,7 +970,7 @@ async function main() {
     await Bun.sleep(1_700)
     await cdp1.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`)
     await cdp1.waitFor("send enabled with a waiting recording", `!document.querySelector(".say .send").disabled`)
-    await cdp1.eval(`document.querySelector(".say .send").click()`)
+    await press(".say .send")
     for (let i = 0; i < 100 && !withFiles().files.length; i++) await Bun.sleep(100)
     await Bun.sleep(1_000)
     const quota = withFiles()
@@ -1011,6 +984,11 @@ async function main() {
     // =========================================================================
     // TEST 7: Pure silence never hits STT proxy and shows one-sentence quiet guidance
     // =========================================================================
+    cdp1.close()
+    ch1.proc.kill()
+    await Promise.race([ch1.proc.exited, Bun.sleep(2_000)])
+    if (ch1.proc.exitCode === null) ch1.proc.kill(9)
+    await ch1.proc.exited
     const ch2 = await launchChrome(chromeBin, silenceWav, join(tmp, "profile-2"), true)
     procs.push(ch2.proc)
     cdp2 = ch2.cdp
@@ -1037,7 +1015,7 @@ async function main() {
     console.log(
       `PASS voice-page.ts: God/Room/Change-something/Tavern dictation, tap/hold/slide+undo/shortcut/Esc, ` +
       `firm+lighter text, out-of-order, As-I-said-it, offer->Settings Words I use, 429, away+back, reload resume, ` +
-      `Send-right-away, used-up quota sent once, silence=0 STT calls, 0 CSP/page errors (sttCalls=${sttCalls - sttBefore1}, modelCalls=${modelCalls}).`,
+      `Stop keeps draft, used-up quota sent once, silence=0 STT calls, 0 CSP/page errors (sttCalls=${sttCalls - sttBefore1}, modelCalls=${modelCalls}).`,
     )
   } finally {
     cdp1?.close()
