@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
@@ -400,12 +401,7 @@ re_tok='"token"[[:space:]]*:[[:space:]]*"([^"]+)"'
 unset out
 [ -n "$tok" ] || { echo "@err auth"; exit 1; }
 
-mcp_out=$("$T3" mcp url --json 2>/dev/null) || { echo "@err url"; exit 1; }
-re_url='"url"[[:space:]]*:[[:space:]]*"([^"]+)"'
-url=""
-[[ "$mcp_out" =~ $re_url ]] && url="\${BASH_REMATCH[1]}"
-unset mcp_out
-[ -n "$url" ] || { echo "@err url"; exit 1; }
+${mcpEndpointScript}
 
 if [ "$rt_kind" = "js" ]; then
   origin=$(ICHOR_URL="$url" "$rt" -e 'console.log(new URL(process.env.ICHOR_URL).origin)' 2>/dev/null) || { echo "@err url"; exit 1; }

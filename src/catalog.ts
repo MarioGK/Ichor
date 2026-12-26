@@ -1,4 +1,5 @@
 /** Reads the real model catalog and usage limits from each server over T3 Code's MCP endpoint, and caches the last good list. */
+import { mcpEndpointScript } from "./t3-mcp.ts"
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import {
   CATALOG_FRESH_MS,
@@ -145,12 +146,7 @@ re_tok='"token"[[:space:]]*:[[:space:]]*"([^"]+)"'
 unset out
 [ -n "$tok" ] || { echo "@err auth"; exit 1; }
 
-mcp_out=$("$T3" mcp url --json 2>/dev/null) || { echo "@err url"; exit 1; }
-re_url='"url"[[:space:]]*:[[:space:]]*"([^"]+)"'
-url=""
-[[ "$mcp_out" =~ $re_url ]] && url="\${BASH_REMATCH[1]}"
-unset mcp_out
-[ -n "$url" ] || { echo "@err url"; exit 1; }
+${mcpEndpointScript}
 
 bs='\\'
 dq='"'
