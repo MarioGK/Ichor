@@ -72,24 +72,30 @@ await scenario("going live delivers on matching or later main commit, ignores no
   const done1 = await c.waitFor(q1.id, x => x.state === "delivered" && !!x.cleaned)
   need(done1.state === "delivered", "Quest 1 must deliver on shortened matching commit.")
 
-  // 2) Later commit on origin/main delivers Quest 2.
-  runningCommit = initialCommit
-  const q2 = c.post(p, { title: "Live later commit on main", goal: "live.txt updated again" })
-  const g2 = await c.waitFor(q2.id, x => x.state === "going" && !!x.commit)
-  const tmpLater = `${root}/later-${Date.now()}`
-  gitCmd(["clone", "-q", p.url, tmpLater])
-  writeFileSync(join(tmpLater, "later.txt"), "newer on main\n")
-  gitCmd(["add", "later.txt"], tmpLater)
-  gitCmd(["commit", "-q", "-m", "Later commit on main"], tmpLater)
-  const laterCommit = gitCmd(["rev-parse", "HEAD"], tmpLater).trim()
-  runningCommit = laterCommit.slice(0, 9)
-  await c.waitUntil("the live host is ahead of main", () => !!c.store.get("quest", q2.id)?.why?.includes(runningCommit))
-  need(c.store.get("quest", q2.id)?.state === "going", "An unpublished descendant cannot confirm delivery.")
-  gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], tmpLater)
-  rmSync(tmpLater, { recursive: true, force: true })
-  const published = probes
-  await c.waitUntil("rechecked the same live version", () => probes >= published + 5 || c.store.get("quest", q2.id)?.state === "delivered")
-  need(c.store.get("quest", q2.id)?.state === "delivered", "The live commit reached main but verification kept the earlier negative result.")
-  const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
-  need(done2.state === "delivered", "Quest 2 must deliver when a later commit on origin/main runs.")
+  // Check the same version again during normal polling and on the final poll.
+  for (const phase of ["during polling", "at timeout"]) {
+    runningCommit = initialCommit
+    const q2 = c.post(p, { title: `Live later commit on main ${phase}`, goal: `live.txt updated ${phase}` })
+    await c.waitFor(q2.id, x => x.state === "going" && !!x.commit)
+    const tmpLater = `${root}/later-${Date.now()}`
+    gitCmd(["clone", "-q", p.url, tmpLater])
+    writeFileSync(join(tmpLater, "later.txt"), `newer on main ${phase}\n`)
+    gitCmd(["add", "later.txt"], tmpLater)
+    gitCmd(["commit", "-q", "-m", "Later commit on main"], tmpLater)
+    if (phase === "at timeout") gitCmd(["push", "-q", "origin", "HEAD:refs/heads/candidate"], tmpLater)
+    const laterCommit = gitCmd(["rev-parse", "HEAD"], tmpLater).trim()
+    runningCommit = laterCommit.slice(0, 9)
+    await c.waitUntil("the live host is ahead of main", () => !!c.store.get("quest", q2.id)?.why?.includes(runningCommit))
+    need(c.store.get("quest", q2.id)?.state === "going", "An unpublished descendant cannot confirm delivery.")
+    gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], tmpLater)
+    rmSync(tmpLater, { recursive: true, force: true })
+    if (phase === "at timeout") quests.liveTiming.waitMs = 0
+    const published = probes
+    await c.waitUntil("rechecked the same live version", () => probes >= published + 5 || c.store.get("quest", q2.id)?.state === "delivered")
+    need(c.store.get("quest", q2.id)?.state === "delivered", "The live commit reached main but verification kept the earlier negative result.")
+    const done2 = await c.waitFor(q2.id, x => x.state === "delivered" && !!x.cleaned)
+    quests.liveTiming.waitMs = 30_000
+    need(!done2.events?.some(e => e.what === "stuck"), "The final check must refresh ancestry before recording a timeout.")
+    need(done2.state === "delivered", "A quest must deliver when a later commit on origin/main runs.")
+  }
 })
