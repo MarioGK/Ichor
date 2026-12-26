@@ -778,6 +778,11 @@ try {
         return r.width < 1 || r.height < 1;
       };
       if (${mobile}) {
+        const scrollers = [...document.querySelectorAll(".page, .sv-page")].filter(el => {
+          const cs = getComputedStyle(el);
+          return cs.display !== "none" && cs.visibility !== "hidden" && el.clientHeight > 0;
+        });
+        const controls = [];
         for (const el of document.querySelectorAll("button, a.gk-btn, summary, input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea")) {
           if (isHidden(el)) continue;
           const r = el.getBoundingClientRect();
@@ -787,8 +792,30 @@ try {
             const fs = parseFloat(getComputedStyle(el).fontSize);
             if (fs < 15.95) smallFields.push(name + ":" + fs + "px");
           }
-          if (tabRect && !tabbar.contains(el) && r.top >= 0 && r.top < vh && r.bottom > tabRect.top + 1.5 && r.top < tabRect.top) {
+          controls.push({ el, name });
+          if (tabRect && !tabbar.contains(el) && !el.closest(".page, .sv-page") && r.top >= 0 && r.top < vh && r.bottom > tabRect.top + 1.5 && r.top < tabRect.top) {
             covered.push(name);
+          }
+        }
+        if (tabRect) {
+          for (const sc of scrollers) {
+            const sr = sc.getBoundingClientRect();
+            if (sr.bottom > tabRect.top + 1.5) {
+              covered.push("scroller:" + Math.round(sr.bottom) + ">" + Math.round(tabRect.top));
+              continue;
+            }
+            const prevTop = sc.scrollTop;
+            sc.scrollTop = sc.scrollHeight;
+            let lowest = null;
+            for (const c of controls) {
+              if (!sc.contains(c.el)) continue;
+              const cr = c.el.getBoundingClientRect();
+              if (!lowest || cr.bottom > lowest.bottom) lowest = { name: c.name, bottom: cr.bottom };
+            }
+            if (lowest && lowest.bottom > tabRect.top + 1.5) {
+              covered.push(lowest.name);
+            }
+            sc.scrollTop = prevTop;
           }
         }
       }
@@ -818,7 +845,7 @@ try {
   await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=guest#skills` })
   await waitFor(`window.__helloRole === "guest" && document.querySelector(".app") && document.body.innerText.includes("No God yet")`, "guest fallback on #skills")
   need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-skills]"))`)), "Guest must never see Skills page")
-  need(!(await evalPage<boolean>(`document.body.innerText.includes("Waiting for you")`)), "Guest must never see Skills content")
+  need(!(await evalPage<boolean>(`/waiting for you/i.test(document.body.textContent || "")`)), "Guest must never see Skills content")
   await evalPage(`location.hash = "#servers"`)
   await Bun.sleep(100)
   need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-servers]"))`)), "Guest must never see Servers page")
@@ -833,7 +860,7 @@ try {
 
   // Open #skills -> skills.list loads, waiting skill is at top without scrolling!
   await evalPage(`location.hash = "#skills"`)
-  await waitFor(`document.querySelector("[data-skills]") && document.body.innerText.includes("Waiting for you")`, "Skills page loaded")
+  await waitFor(`document.querySelector("[data-skills] .sk-waiting-card") && /waiting for you/i.test(document.body.innerText)`, "Skills page loaded")
   const sentOnSkills = await evalPage<any[]>(`window.__sentOrders.filter(o => o.order === "skills.list")`)
   need(sentOnSkills.length >= 1, "skills.list must be sent when #skills opens")
 
