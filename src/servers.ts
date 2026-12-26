@@ -1,4 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
+import { illWait, isIll, shuns } from "./ill.ts"
 import { answers, rentedCan } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
@@ -326,7 +327,10 @@ export function firstClaimActive(now = Date.now()): FirstClaim | undefined {
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
 export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false): Server | { full: string; cause?: WaitCause; none?: boolean } {
   const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
-  const fit = can ? may.filter(can) : may
+  const able = can ? may.filter(can) : may, well = able.filter(s => !isIll(s, p.id))
+  if (able.length && !well.length) return { full: illWait(p.id) ?? "No server can start work for this workspace right now.", cause: "room" }
+  // Where this quest was refused twice it goes last.
+  const others = well.filter(s => !shuns(s.id, p.id, quest)), fit = others.length ? others : well
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
   if (!quest) {
     const best = bestOf(fit.map(s => ({ s, r: room(s) })))
