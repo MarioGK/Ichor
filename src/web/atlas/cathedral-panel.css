@@ -1,13 +1,13 @@
-.gk-sheet-backdrop[data-centered]:has(.atlas-cathedral) .gk-sheet {
+.gk-sheet-backdrop[data-centered]:has(.atlas-cathedral-panel) .gk-sheet {
   width: min(680px, 100%);
   max-height: 100%;
 }
 
-.gk-sheet-backdrop[data-centered]:has(.atlas-cathedral) .gk-sheet-foot {
+.gk-sheet-backdrop[data-centered]:has(.atlas-cathedral-panel) .gk-sheet-foot {
   padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
 }
 
-.atlas-cathedral {
+.atlas-cathedral-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);

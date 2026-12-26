@@ -469,6 +469,7 @@ export const WorldMap = memo(function WorldMap(props: WorldMapProps) {
 
   const cathedralPanel = cathedralOpen ? (
     <CathedralPanel
+      portalTarget={dialog.current}
       project={props.project}
       reviews={props.reviews ?? EMPTY_REVIEWS}
       onClose={closeCathedral}

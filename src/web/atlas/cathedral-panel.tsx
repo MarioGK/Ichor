@@ -16,6 +16,7 @@ export type CathedralPanelProps = {
   project: Project
   reviews: readonly CathedralReview[]
   onClose: () => void
+  portalTarget?: HTMLElement | null
 }
 
 function stateLabel(state: CathedralReview["state"]): string {
@@ -30,7 +31,7 @@ function stateTone(state: CathedralReview["state"]): Tone {
   return "bad"
 }
 
-export function CathedralPanel({ project, reviews, onClose }: CathedralPanelProps) {
+export function CathedralPanel({ project, reviews, onClose, portalTarget }: CathedralPanelProps) {
   const scope = { at: "w" as const, id: project.id }
   const reviewingCount = reviews.filter(r => r.state === "reviewing").length
   const waitingCount = reviews.filter(r => r.state === "waiting").length
@@ -45,6 +46,7 @@ export function CathedralPanel({ project, reviews, onClose }: CathedralPanelProp
   return (
     <Dialog
       open
+      portalTarget={portalTarget}
       onClose={onClose}
       title={`${project.name} Cathedral`}
       tone={dialogTone}
@@ -54,7 +56,7 @@ export function CathedralPanel({ project, reviews, onClose }: CathedralPanelProp
         </Button>
       }
     >
-      <div className="atlas-cathedral" data-place="cathedral" data-count={reviews.length}>
+      <div className="atlas-cathedral-panel" data-place="cathedral" data-count={reviews.length}>
         <style>{css}</style>
 
         <section className="atlas-cathedral-hero" aria-label="About the Cathedral">

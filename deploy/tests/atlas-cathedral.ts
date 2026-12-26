@@ -17,6 +17,7 @@ import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
 import { leaders, NOW, project, quests, tasks } from "../made-up.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
+import { findChromium, startIchor, withPage } from "../page-kit.ts"
 
 const noop = () => {}
 
@@ -318,6 +319,8 @@ const { Cathedral, cathedralLayout, cathedralSummary, pixelCathedral } = await i
   assert.ok(mapSrc.includes("<CathedralPanel"), "world-map.tsx must render CathedralPanel")
   assert.ok(mapSrc.includes("project.id"), "world-map.tsx must clear stale Cathedral state on workspace change")
   assert.ok(mapSrc.includes("cathedralPanel"), "world-map.tsx must forward cathedralPanel into WorldView inside the expanded dialog")
+  assert.match(mapSrc, /<CathedralPanel\s+portalTarget=\{dialog\.current\}/,
+    "The Cathedral portal must target the expanded map's native dialog")
 
   assert.ok(mapCss.includes(".atlas-cathedral"), "world-map.css must style .atlas-cathedral")
   assert.ok(mapCss.includes("min-height: 44px"), "world-map.css must enforce >= 44px tap target")
@@ -326,6 +329,38 @@ const { Cathedral, cathedralLayout, cathedralSummary, pixelCathedral } = await i
   for (const m of mapCss.matchAll(/font-size:\s*([0-9.]+)px/g)) {
     assert.ok(Number(m[1]) >= 12, `world-map.css has font-size ${m[1]}px below 12px`)
   }
+}
+
+// SSR renders portals inline, so check actual focus and touch in the browser's top layer.
+const chromeBin = findChromium()
+if (chromeBin) {
+  const app = await startIchor({ docs: [{ kind: "project", id: project.id, doc: project }] })
+  try {
+    await withPage({ chromeBin, viewport: "phone" }, async page => {
+      await app.signIn(page, "w/" + project.id)
+      await page.waitFor('!!document.querySelector(".atlas-size")')
+      await page.eval('document.querySelector(".atlas-size").click()')
+      await page.waitFor('!!document.querySelector("dialog:modal button.atlas-cathedral")')
+      await page.eval('document.querySelector("dialog:modal button.atlas-cathedral").focus()')
+      await page.press("Enter")
+      await page.waitFor('!!document.querySelector(".atlas-cathedral-close")')
+      assert.ok(await page.eval('!!document.querySelector("dialog:modal [role=dialog] .atlas-cathedral-empty")'),
+        "The review panel must be inside the active map dialog")
+      await page.waitFor('document.querySelector("dialog:modal [role=dialog]").contains(document.activeElement)')
+      assert.notEqual(await page.eval('getComputedStyle(document.querySelector(".atlas-cathedral-empty").parentElement).position'),
+        "absolute", "Review content must stay in the dialog scroll flow")
+      const center = await page.eval<[number, number]>(`(() => {
+        const b = document.querySelector(".atlas-cathedral-close").getBoundingClientRect()
+        return [b.left + b.width / 2, b.top + b.height / 2]
+      })()`)
+      await page.tap(center)
+      await page.waitFor('!document.querySelector(".atlas-cathedral-close") && document.activeElement.matches("dialog:modal button.atlas-cathedral")')
+    })
+  } finally {
+    await app.close()
+  }
+} else {
+  console.log("Expanded Cathedral touch check skipped (Chromium unavailable).")
 }
 
 console.log("All atlas-cathedral checks passed.")
