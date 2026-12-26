@@ -12104,7 +12104,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     const p = c.project({ push: "alone" }, { "shared.txt": "base\n", "free.txt": "0\n" })
     const joins: Turn[] = [], models: string[] = []
     const who = (t: Turn) => /Turn quest (\w+)/.exec(t.title)?.[1] ?? /Turn quest (\w+)/.exec(t.message)![1]!
-    const hold = new Set<string>(["two"])
+    const hold = new Set<string>(["two"]), looks: string[] = []
     const waiting = new Map<string, Turn>()
     const verdict = json({ passed: true, evidence: ["ok"], problems: [] })
     const write = (t: Turn, w: string) => { t.write(w === "free" ? "free.txt" : "shared.txt", `${w}\n`); t.ship(`Write ${w}`); return json({ done: true, summary: `Wrote ${w}` }) }
@@ -12112,7 +12112,7 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
       leader: t => { const w = who(t); return json({ summary: w, hard: 1, tasks: [{ n: 1, title: `Turn quest ${w}`, brief: "x", role: "builder", done_means: "ok", files: [w === "free" ? "free.txt" : "shared.txt"], after: [] }], tests: ["ok"], ask: false }) },
       builder: t => { const w = who(t); if (hold.has(w)) { waiting.set(w, t); return { status: "running", text: "" } } return write(t, w) },
       repair: t => { joins.push(t); models.push(t.model); return { status: "running", text: "" } },
-      judge: verdict,
+      judge: t => { looks.push(`${who(t)}${/You passed this quest already/.test(t.message) ? " short" : /joined afterwards/.test(t.message) ? " early" : ""}`); return verdict },
     }))
     const join_ = (t: Turn, text: string) => {
       t.git("fetch", "-q", "origin")
@@ -12143,7 +12143,9 @@ throw new Error("Restarted child2 did not finish quest + question (${mode}): " +
     await c.waitUntil("then three has the turn", () => joins.length === 2)
     join_(joins[1]!, "one\ntwo\nthree\n")
     await c.waitFor(three.id, x => x.state === "delivered" && !!x.cleaned)
-    need(joins.length === 2 && models.every(m => m === defaultModels.judge), `Each is joined once, by the strongest model: ${joins.length}, ${models.join()}`)
+    need(Number(joins.length) === 2 && models.every(m => m === defaultModels.judge), `Each is joined once, by the strongest model: ${joins.length}, ${models.join()}`)
+    need(looks.filter(l => l.startsWith("two")).join() === "two" && looks.filter(l => l === "three early").length === 1 && looks.filter(l => l === "three short").length === 1,
+      `With a free turn it is joined at once and looked at once. The one that waits is tried meanwhile, and then only the join: ${looks.join(", ")}`)
     need(c.mainFile(p, "shared.txt") === "one\ntwo\nthree\n" && c.mainFile(p, "free.txt") === "free\n", "Nothing of anybody is lost.")
   })
 
@@ -15130,7 +15132,7 @@ process.exit(0)
     need(done.state === "delivered", "Quest must deliver after God repairs held builder.")
     need(godWakes === 1, `Expected God woken exactly once, got ${godWakes}`)
     need(leaderStarts === 1, `No replan should have happened, got leaderStarts=${leaderStarts}`)
-    need(builderStarts === 3, `Expected 3 builder starts total, got ${builderStarts}`)
+    need(Number(builderStarts) === 3, `Expected 3 builder starts total, got ${builderStarts}`)
     need(wakePrompt.includes("read 00-start.md first") && !wakePrompt.includes("It ended without a result."),
       `Wake prompt must point to files and keep reasons out of prompt:\n${wakePrompt}`)
     need(startMd.includes("- now.md") && nowMd.includes("Cause: answer") && nowMd.includes("It ended without a result."),
@@ -15215,7 +15217,7 @@ process.exit(0)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.state === "delivered", "Quest must deliver after God repairs held Leader.")
     need(godWakes === 1, `Expected 1 God wake, got ${godWakes}`)
-    need(leaderStarts === 3, `Expected 3 Leader starts total, got ${leaderStarts}`)
+    need(Number(leaderStarts) === 3, `Expected 3 Leader starts total, got ${leaderStarts}`)
     need(thirdLeaderSawText, "Third Leader must receive the God's text under 'The God says:'.")
     need(nowMd.includes("Cause: answer") && nowMd.includes("The Leader made no plan"), `now.md must name causes and reasons:\n${nowMd}`)
     need(saidMd.includes("Still drafting the plan on try two, forgot JSON again."), `said/leader.md must hold last words:\n${saidMd}`)
@@ -15476,7 +15478,7 @@ process.exit(0)
     quests.add(qAsked, "Yes")
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.state === "delivered", "Quest must deliver after owner answers via add().")
-    need(builderStarts === 3 && leaderStarts === 1, `Expected 3 builder starts and no replan, got b=${builderStarts} l=${leaderStarts}`)
+    need(Number(builderStarts) === 3 && Number(leaderStarts) === 1, `Expected 3 builder starts and no replan, got b=${builderStarts} l=${leaderStarts}`)
     need(thirdSawQA, "Next try after owner answer must receive both question and answer in its words.")
     need(c.mainFile(p, "asked.txt") === "skip-cache\n", "Delivered file must land on main.")
   })
@@ -15557,7 +15559,7 @@ process.exit(0)
     const done = await c.waitFor(q.id, x => x.state === "delivered")
     need(done.state === "delivered", "Quest must deliver after God answers post-restart.")
     need(godWakes === 1, `God must still have been woken only once, got ${godWakes}`)
-    need(builderStarts === 3 && thirdSawText, "Third builder must run with God's repair text after restart.")
+    need(Number(builderStarts) === 3 && thirdSawText, "Third builder must run with God's repair text after restart.")
     need(c.mainFile(p, "resumed.txt") === "after-restart\n", "Delivered file must land on main.")
   })
 } finally {
