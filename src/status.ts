@@ -877,8 +877,23 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   const { act: _, ...rest } = s
   return rest
 }
+/** A quest that was taken back is over until the owner has it repaired. Only the owner may ask for that. */
+function takenBackSay(q: Quest, opts: SayOpts): Status {
+  const now = "This quest was taken back. It is not live any more."
+  if (opts.guest || !can(q, "back")) {
+    return { now, next: "Nothing more will run.", you: "The owner decides whether to have it repaired.", needs: false, group: "done" }
+  }
+  if (opts.archived) {
+    return { now, next: "Nothing runs while the workspace is archived.", you: "Restore the workspace to have it repaired.", needs: false, group: "done" }
+  }
+  if (q.undo?.state === "bringing") {
+    return { now, next: "Its work is brought back for the repair.", you: "You have nothing to do.", needs: false, group: "done" }
+  }
+  return { now, next: "Nothing more runs until you have it repaired.", you: "Open the quest to have it repaired.", needs: false, group: "done" }
+}
 function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
   if (q.joined !== undefined && q.state === "stopped") return { now: `Joined with quest ${q.joined}, which does it now.`, next: "Nothing more will run here.", you: "You have nothing to do.", needs: false, group: "done" }
+  if (q.state === "stopped" && q.undo) return takenBackSay(q, opts)
   if (opts.archived) {
     const done = q.state === "delivered" || q.state === "stopped"
     const now = q.state === "delivered"
@@ -1195,7 +1210,7 @@ const stateBadges: Record<QuestState, string> = {
 
 /** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
-  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "may">,
+  q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "help" | "may" | "undo">,
   opts?: { guest?: boolean },
 ): string {
   if (!opts?.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
@@ -1209,6 +1224,7 @@ export function badge(
     if (q.help!.state === "looking") return "Looking"
     if (q.help!.state === "asked") return q.may && !needsYou(q) ? "Waiting" : "Needs you"
   }
+  if (q.state === "stopped" && q.undo) return "Taken back"
   return stateBadges[q.state]
 }
 
@@ -1727,7 +1743,7 @@ export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
   const word = q.state === "delivered"
     ? "Done"
     : q.state === "stopped"
-      ? "Stopped"
+      ? q.undo ? "Taken back" : "Stopped"
       : proving
         ? "Being proven"
         : t.state === "done"
