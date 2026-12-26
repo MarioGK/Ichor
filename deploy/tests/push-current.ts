@@ -124,8 +124,27 @@ try {
   await silent(day + 79 * hour - 1)
   assert.equal((await alert(owner, day + 79 * hour)).tag, renewed.tag)
   await silent(day + 103 * hour)
-  disk(false)
+  now = day + 117 * hour
+  quest = store.save("quest", {
+    ...quest, why: "Waiting for room",
+    events: [...quest.events!, { at: now, what: "waits", cause: "room" }],
+  })
   await close(owner, renewed.tag)
+  now += 58 * 60_000
+  disk(false)
+  await silent()
+  now += 8 * hour
+  // Allow the 06:00 alert so the one-hour threshold falls exactly at morning.
+  push.setPrefs(auth.live(owner.hash)!, owner.endpoint, { quiet: false })
+  const returned = await newWait()
+  assert.notEqual(returned.tag, renewed.tag)
+  const morning = now + hour
+  await silent(morning - 1)
+  assert.equal((await alert(owner, morning)).tag, returned.tag)
+  await silent(morning + 24 * hour)
+  disk(false)
+  await close(owner, returned.tag)
+  push.setPrefs(auth.live(owner.hash)!, owner.endpoint, { quiet: true })
   console.log("Disk waits restart at zero, send at 120 seconds and remind once per cycle.")
 
   function ask(id: string, to?: string, text = "Round or square?", answers = ["Round", "Square"]) {
@@ -158,7 +177,7 @@ try {
   await silent()
   assert.equal(seen.get("ask:" + offline.id), null)
 
-  now = day + 118 * hour // 22:00 UTC
+  now = day + 166 * hour // 22:00 UTC
   ask("member", "ann")
   await silent()
   const memberAt = now
@@ -166,8 +185,8 @@ try {
   await silent(now + 120_000)
   assert.equal(seen.get("ask:member")?.at, memberAt)
   auth.db.run("UPDATE push_devices SET session = ? WHERE user = 'ann'", [member.hash])
-  await silent(day + 127 * hour - 1)
-  const question = await alert(member, day + 127 * hour)
+  await silent(day + 175 * hour - 1)
+  const question = await alert(member, day + 175 * hour)
   assert.deepEqual(question.keys, ["ask:member"])
   assert.equal(await tap(owner, question, question.actions![0]!.action), false)
   store.save("project", { ...project, fresh: [{ id: "reset", at: now }] })
@@ -184,14 +203,20 @@ try {
     ["messages", "May I permanently clear all chat messages?", "Yes"],
     ["discard", "May I discard all uncommitted changes?", "Yes"],
     ["trash", "May I permanently empty the trash?", "Yes"],
+    ["downloads", "May I permanently empty the downloads directory?", "Yes"],
+    ["backups", "May I permanently shred all the backups?", "Yes"],
+    ["inbox", "May I permanently clear the entire inbox?", "Yes"],
+    ["old-db", "May I permanently get rid of the old database?", "Yes"],
+    ["apagar", "Posso apagar o banco de dados antigo?", "Sim"],
     ["reset", "May I factory reset your phone?", "Proceed"],
   ] as const) {
     now += 24 * hour // Keep each case independent of the daily close limit.
-    ask(id, undefined, text, [approval, "No"])
+    const refusal = approval === "Sim" ? "Não" : "No"
+    ask(id, undefined, text, [approval, refusal])
     await silent()
     const notification = await alert(owner, now + 120_000)
     assert.deepEqual(notification.keys, ["ask:" + id])
-    assert.deepEqual(notification.actions, [{ action: "1", title: "No" }])
+    assert.deepEqual(notification.actions, [{ action: "1", title: refusal }])
     assert.equal(await tap(owner, notification, "0"), false)
     assert.deepEqual(replies(), [])
     store.remove("message", id)

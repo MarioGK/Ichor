@@ -454,7 +454,8 @@ export function decide(input: {
         const firstSeen = seen.get(n.key) ?? now
         if (now - firstSeen >= waitMs) mature.push(n)
       } else if (r.told > 0 && r.reminded === 0) {
-        const remindAt = nextMorning(r.told + REMIND_MIN_MS, device.tz, device.prefs.to)
+        const minimum = n.renewedDisk ? 3_600_000 : REMIND_MIN_MS
+        const remindAt = nextMorning(r.told + minimum, device.tz, device.prefs.to)
         if (now >= remindAt) dueReminders.push(n)
       }
     }

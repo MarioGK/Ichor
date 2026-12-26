@@ -40,6 +40,10 @@ assert.equal(key(start, { why: "Permission denied" }), "q:owner:git-access:2")
 const returned: Happened[] = [...start, { what: "on", at: 4 }, disk(gap + 4)]
 const renewed = key(returned)
 assert.ok(renewed?.startsWith(original + ":") && renewed.includes(String(gap + 4)), "renew at the return event")
+const room: Happened = { what: "waits", cause: "room", at: gap + 5 }
+assert.equal(key([...returned, room, disk(3 * gap)]), renewed)
+assert.equal(key([...returned, room, { what: "on", at: 2 * gap }, disk(3 * gap - 1)]), renewed)
+assert.notEqual(key([...returned, room, { what: "on", at: 2 * gap }, disk(3 * gap)]), renewed)
 assert.equal(key([...returned, disk(3 * gap)]), renewed)
 assert.equal(key([...returned, { what: "on", at: gap + 5 }, disk(gap + 6), disk(4 * gap)]), renewed)
 assert.notEqual(key([...returned, { what: "on", at: gap + 5 }, disk(3 * gap)]), renewed)

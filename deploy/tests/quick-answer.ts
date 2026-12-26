@@ -33,6 +33,14 @@ try {
   }
 
   check("Which logo?", ["Use the blue version of the logo and delete the database", "Owl", "Lantern"], ["Owl", "Lantern"])
+  check("May I permanently empty the downloads directory?", ["Yes", "No"], ["No"])
+  check("May I permanently shred all the backups?", ["Yes", "No"], ["No"])
+  check("May I permanently clear the entire inbox?", ["Yes", "No"], ["No"])
+  check("May I permanently get rid of the old database?", ["Yes", "No"], ["No"])
+  check("Posso apagar o banco de dados antigo?", ["Sim", "Não"], ["Não"])
+  check("Posso apagar o banco de dados antigo?", ["Sim, apague", "Não apague"], ["Não apague"])
+  check("Which branch should I use?", ["main", "dev"], ["main", "dev"])
+  check("May I retire the old workspace?", ["Yes", "Proceed", "No"], ["No"])
   check("May I permanently clear all records from the database?", ["Yes", "No"], ["No"])
   check("May I format the hard drive?", ["Proceed", "Don't format it"], ["Don't format it"])
   check("May I empty the production database?", ["Yes", "No"], ["No"])

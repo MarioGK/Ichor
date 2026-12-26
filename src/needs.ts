@@ -22,6 +22,7 @@ export type Need = {
   body: string
   url: string
   answers: NeedAnswer[]
+  renewedDisk?: boolean
 }
 
 export type RuleEntry = { readonly yes: boolean; readonly why: string }
@@ -241,8 +242,9 @@ function ownerCycle(q: Quest): string {
   let ended: number | undefined
   for (const e of q.events ?? []) {
     if (e.what === "waits") {
-      owner = e.cause === "owner"
-      if (!owner) continue
+      // A change of cause continues the same wait until it explicitly ends.
+      if (e.cause !== "owner") continue
+      owner = true
       if (ended !== undefined && e.at - ended >= 8 * 60 * 60_000) cycle = `:${e.at}`
       ended = undefined
     } else if (e.what === "on" || e.what === "stopped" || e.what === "delivered" || e.what === "stuck" || e.what === "large") {
@@ -427,6 +429,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         key,
         kind,
         at: questNeedAt(q, kind, messageById),
+        ...(cycle && detail === "disk" && { renewedDisk: true }),
         project: q.project,
         quest: q.id,
         title,
