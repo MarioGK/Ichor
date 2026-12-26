@@ -10,7 +10,7 @@ import { say } from "../src/status.ts"
 import type { Message, Quest } from "../src/types.ts"
 import { ownTmp } from "./own-tmp.ts"
 import { startupWork, childEnv } from "./startup-work.ts"
-import { within } from "./pace.ts"
+import { waitForEvent, within } from "./pace.ts"
 import { freePort } from "./side.ts"
 import { todoStaysTheOwners } from "./smoke-todo.ts"
 
@@ -112,9 +112,10 @@ function live(cookie: string) {
   ws.onmessage = e => { told.push(JSON.parse(String(e.data))) }
   return {
     told,
-    async until<T>(what: string, find: (m: any, all: any[]) => T): Promise<NonNullable<T>> {
-      for (const end = Date.now() + 6_000; Date.now() < end; await Bun.sleep(5)) for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
-      throw new Error(what)
+    until<T>(what: string, find: (m: any, all: any[]) => T): Promise<NonNullable<T>> {
+      return waitForEvent<NonNullable<T>>(what, work.exited, () => {
+        for (const m of told) { const x = find(m, told); if (x) return x as NonNullable<T> }
+      }, { pollMs: 5 })
     },
     order: (order: string, x: object) => ws.send(JSON.stringify({ order, ...x })),
     close: () => ws.close(),
@@ -468,13 +469,16 @@ try {
     const tickCheck = Bun.spawnSync([process.execPath, "-e", `
       import { get, save } from "./src/store.ts"
       import { tick } from "./src/quests.ts"
+      import { waitForEvent } from "./deploy/pace.ts"
       const models = { god: "p/m", leader: "p/m", party: "p/m", judge: "p/m", helper: "p/m" }
       save("project", { id: "p-active", name: "Active", url: "https://example.invalid/a.git", branch: "main", rule: "any", servers: [], push: "ask", models })
       save("project", { id: "p-arch", name: "Archived", url: "https://example.invalid/b.git", branch: "main", rule: "any", servers: [], push: "ask", models, archived: Date.now() })
       save("quest", { id: "q-active", n: 1, project: "p-active", title: "Active quest", goal: "Still goes on", state: "posted", round: 1, at: Date.now() })
       save("quest", { id: "q-proj-arch", n: 2, project: "p-arch", title: "Workspace quest", goal: "Stays held", state: "posted", round: 1, at: Date.now() })
-      tick()
-      for (const end = Date.now() + 8_000; Date.now() < end && get("quest", "q-active")?.state === "posted";) { await Bun.sleep(20); tick() }
+      await waitForEvent("Active quest stayed posted.", undefined, () => {
+        if (get("quest", "q-active")?.state !== "posted") return true
+        tick()
+      }, { pollMs: 20 })
       const a = get("quest", "q-active")?.state, b = get("quest", "q-proj-arch")?.state
       if (a !== "planning" || b !== "posted") { console.error("Unexpected states:", { a, b }); process.exit(1) }
     `], { cwd: `${import.meta.dir}/..`, env: childEnv(work.other) })

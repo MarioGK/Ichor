@@ -16,6 +16,7 @@ import { alike } from "./leaders.ts"
 import { allowedFor, godModelLine, LIMIT, limitHit, noServer, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { proofLine } from "./proven.ts"
+import { quickAnswers } from "./quick-answer.ts"
 import { act, bringWithSound, clean, list, patient, post, tellChat, tellRun, type KeptRun, buildsOnNumbers } from "./quests.ts"
 import { exact, snippet } from "./reply.ts"
 import { alsoFor, improve, nearLines, naming, postHeld, postNear, stage, twin, joinCampaign } from "./same.ts"
@@ -2698,10 +2699,6 @@ function applyStep(
 
   const fromPerson = notePool.some(m => !otherGodNote(m))
   const asks = fromPerson && !replacedByFirst && a.asks === true
-  const answers = asks
-    ? [...new Set(list(a.answers, 10).map(x => clean(x, 30).replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 2)
-    : []
-
   const withFirstReply = firstRefusal
     ? firstRefusal.text
     : firstOk
@@ -2716,6 +2713,8 @@ function applyStep(
     : newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
       : withFirstReply
+
+  const answers = asks && finalReply && finalReply === reply ? quickAnswers(a.answers) : []
 
   // What is said to another God, or because of it, is not for members who do not belong to that one.
   // What answers a to-do wake is only for the owner, never for members of a shared God.

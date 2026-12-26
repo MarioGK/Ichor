@@ -7,6 +7,7 @@
 }
 
 .say .write .icon-button,
+.say .write .voice-btn,
 .say .write .send {
   width: 44px;
   height: 44px;
@@ -14,9 +15,11 @@
   min-height: 44px;
 }
 
-.say .write .rec {
-  min-width: 78px;
-  min-height: 44px;
+.say .write .voice-btn {
+  flex: none;
+  margin: 0 4px 0 0;
+  padding: 0;
+  border-radius: 12px;
 }
 
 .say .outbox-actions button {
