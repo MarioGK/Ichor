@@ -428,6 +428,8 @@ try {
     ["look", prompts.look(proj, qBase, { files: "" })],
   ] as const
   for (const [name, text] of allPrompts) {
+    need(text.includes("AGENTS.md") && text.includes("requires approval") && text.includes("already approved"),
+      `${name} prompt must honor repository approval rules and prior decisions`)
     need(text.includes(prompts.ASK_RULE), `${name} prompt missing ASK_RULE`)
     need(text.includes("Questions already answered:") && text.includes("Keep high contrast?") && text.includes("Yes, AA contrast."),
       `${name} prompt missing answered questions block`)
@@ -471,8 +473,8 @@ try {
     need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(msg), `message must have no chat/thread/T3 Code/link:\n${msg}`)
     need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(`${st.now} ${st.next} ${st.you}`), `status must have no chat/thread/T3 Code/link: ${JSON.stringify(st)}`)
   }
-  need(!/\bchat\b/i.test(ownerStatus.you) && ownerStatus.you.includes("God's conversation"),
-    `owner status must say God's conversation, never chat: ${ownerStatus.you}`)
+  need(!/\bchat\b/i.test(ownerStatus.you) && /map.*Inbox.*quest/.test(ownerStatus.you),
+    `owner status must name the map, Inbox and quest, never chat: ${ownerStatus.you}`)
   need(!/\bchat\b/i.test(SECRET_NOTICE), `SECRET_NOTICE must never say chat: ${SECRET_NOTICE}`)
   need(prompts.steer("extra").includes("not an answer to a question"), "prompts.steer must say added words are not an answer to a question")
   eq(badge(qWithOpen, { now }), "Question", "badge shows Question")
