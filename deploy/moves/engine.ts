@@ -46,7 +46,7 @@ export const move: Move = {
     live: ["Step 6: is it live, does the page open, and back when it is broken.",
       "liveTiming goingState LOOKING hostOf mates liveTries afterLive giveBack backTick baseline checkPagesAndDeliver going noticeTiming"],
     lane: ["The fast lane for small wishes, and leaving it.", "eventsAfterLarge lastTryBranch leaveLane questFilesOf keptParked"],
-    cut: ["A wish that is too big is cut into several quests, and what is left of one becomes the next.", "restOf campaignSiblings applySplit makeLeft leftTick leaveOver"],
+    cut: ["A wish that is too big is cut into several quests, and what is left of one becomes the next.", "restOf campaignSiblings applySplit makeLeft leftTick leaveOver Cut readCut applyCut"],
     undo: ["A live quest is taken back, or brought in again.", "takeItBack undoing undoQuest undoTarget laterThan worse notTaken tookOut lookAtUndo takeOut NOT_BROUGHT bringIn undoTick"],
     hour: ["No quest takes longer than an hour: what is finished goes live, the rest becomes the next quest.", "nextQuest keepHour"],
   }),
