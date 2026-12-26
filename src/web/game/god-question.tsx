@@ -61,7 +61,7 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
         current.text !== note.text || JSON.stringify(current.answers) !== JSON.stringify(note.answers) ||
         person !== live.me?.id || live.me?.role === "guest" ||
         !live.project.some(p => p.id === note.project && !p.archived)) return "stale"
-      if (sentId && live.message.some(m => m.id === sentId && m.from === "you" &&
+      if (sentId && live.message.some(m => m.id === sentId && m.from === "you" && m.by === person &&
         m.project === note.project && m.re?.message === note.id)) return "sent"
       return openNeeds({
         projects: live.project, users: live.user, quests: [],
@@ -87,16 +87,16 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
     </div>}
     connected={connected} error={pending?.wrong} queued={!!pending && !pending.wrong}
     onAnswer={(_, text) => {
-      if (queuedReply(person, note.id)) return "Your reply is already queued."
+      if (queuedReply(person, note.project, note.id)) return "Your reply is already queued."
       const result = reply(person, note, who, answers.get(text) ?? text)
-      if (result === true) sentId = queuedReply(person, note.id)?.id
+      if (result === true) sentId = queuedReply(person, note.project, note.id)?.id
       return result
     }} />
 }
 
 export function GodQuestion({ note, connected }: { note: Message; connected: boolean }) {
   const { person, projects, quests } = useLiveSlice(s => ({ person: s.me?.id, projects: s.project, quests: s.quest }))
-  const pending = useOutbox().find(item => item.person === person && item.re?.message === note.id)
+  const pending = useOutbox().find(item => item.person === person && item.target.project === note.project && item.re?.message === note.id)
   return <GodQuestionView note={note} connected={connected} person={person} projects={projects}
     quests={quests} pending={pending} reply={replyToGod} />
 }

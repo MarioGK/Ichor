@@ -261,7 +261,9 @@ function parse(raw: string | null): OutboxItem[] {
         : undefined
       const re = parseDraftReply(o.re)
       const cites = parseDraftCites(o.cites)
-      const wrong = typeof o.wrong === "string" && o.wrong ? o.wrong : undefined
+      const wrong = o.chat !== project || (o.re != null && !re)
+        ? "Could not verify the original reply target."
+        : typeof o.wrong === "string" && o.wrong ? o.wrong : undefined
       out.push({
         id: o.id,
         person: o.person,
@@ -312,7 +314,8 @@ function refresh(stored = readStored()) {
 }
 refresh()
 
-export const queuedReply = (person: string | undefined, message: string) => snapshot.find(item => item.person === person && item.re?.message === message && !item.wrong)
+export const queuedReply = (person: string | undefined, project: string, message: string) =>
+  snapshot.find(item => item.person === person && item.target.project === project && item.re?.message === message && !item.wrong)
 export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot)
 export const hasVolatile = () => volatile.some(m => !m.wrong)
 
@@ -402,18 +405,11 @@ export function onClose() {
 }
 
 export function onGot(id: string) {
-  if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
-  retries.delete(id)
-  retryAt.delete(id)
-  volatile = volatile.filter(m => m.id !== id)
-  const stored = readStored()
-  const next = stored.filter(m => m.id !== id)
-  if (next.length !== stored.length) writeStored(next)
-  refresh(next)
-  drain()
+  removeQueued(id)
 }
 
 export function onRefused(id: string, why: string, again: boolean) {
+  if (!snapshot.some(m => m.id === id && m.person === who)) return
   if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
   if (again) {
     const n = (retries.get(id) ?? 0) + 1
@@ -425,22 +421,23 @@ export function onRefused(id: string, why: string, again: boolean) {
   }
   retries.delete(id)
   retryAt.delete(id)
-  volatile = volatile.map(m => m.id === id ? { ...m, wrong: why } : m)
+  volatile = volatile.map(m => m.id === id && m.person === who ? { ...m, wrong: why } : m)
   const stored = readStored()
   let changed = false
-  const next = stored.map(m => m.id === id ? (changed = true, { ...m, wrong: why }) : m)
+  const next = stored.map(m => m.id === id && m.person === who ? (changed = true, { ...m, wrong: why }) : m)
   if (changed) writeStored(next)
   refresh(next)
   drain()
 }
 
 export function removeQueued(id: string) {
+  if (!snapshot.some(m => m.id === id && m.person === who)) return
   if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
   retries.delete(id)
   retryAt.delete(id)
-  volatile = volatile.filter(m => m.id !== id)
+  volatile = volatile.filter(m => m.id !== id || m.person !== who)
   const stored = readStored()
-  const next = stored.filter(m => m.id !== id)
+  const next = stored.filter(m => m.id !== id || m.person !== who)
   if (next.length !== stored.length) writeStored(next)
   refresh(next)
   drain()
@@ -463,6 +460,9 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
   const files = input.files.map(parseStoredFile).filter((f): f is StoredFile => f !== undefined)
   const media = files.length ? files.map(f => f.id) : undefined
   const parsedRe = parseDraftReply(input.re)
+  if (target.project !== input.chat || (input.re && !parsedRe)) {
+    return { ok: false, note: "Check the original workspace and reply target before sending." }
+  }
   const re = parsedRe ? { ...parsedRe, text: hide(parsedRe.text) } : undefined
   const cleanedCites: DraftCite[] = []
   for (const raw of input.cites ?? []) {

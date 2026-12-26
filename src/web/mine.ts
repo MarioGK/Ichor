@@ -28,7 +28,7 @@ export function useWithMine(live: State): Message[] {
     return [...live.message, ...mine.map((m, n): Message => ({
       id: m.id, project: m.target.project ?? "", from: "you", by: m.person, text: m.text, at: Math.max(m.at, last + 1 + n),
       ...(m.media && { media: m.media }),
-      ...(m.re && { re: { ...(m.re.message && { message: m.re.message }), ...(m.re.quest && { quest: m.re.quest }), from: m.re.quest && !m.re.message ? "quest" : live.message.find(x => x.id === m.re!.message)?.from === "god" ? "god" : "you", text: m.re.text } }),
+      ...(m.re && { re: { project: m.target.project, ...(m.re.message && { message: m.re.message }), ...(m.re.quest && { quest: m.re.quest }), from: m.re.quest && !m.re.message ? "quest" : live.message.find(x => x.project === m.target.project && x.id === m.re!.message)?.from === "god" ? "god" : "you", text: m.re.text } }),
       ...(m.cites?.length && {
         cites: m.cites.map((c): Cite => ({
           ...(c.message && { message: c.message }),

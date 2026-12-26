@@ -133,7 +133,7 @@ export const Message = memo(function Message({
   const fromProject = projects.find(p => p.id === m.by)
   const mine = !fromProject && isMine(m, meId, users)
   const author = fromProject ? `The God of ${fromProject.name}` : god ? "God" : user?.name ?? "Somebody"
-  const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
+  const quest = m.quest ? quests.find(q => q.id === m.quest && q.project === m.project) : undefined
   const agentQuestion = m.question && quest ? quest.questions?.find(x => x.id === m.question) : undefined
   const isAsk = god && !!m.asks && (!agentQuestion || agentQuestion.state === "open")
   const ownerAsk = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"

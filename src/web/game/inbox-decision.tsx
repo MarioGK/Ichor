@@ -8,6 +8,7 @@ import { Icon, questPath } from "../ui.tsx"
 import { injectStyleOnce } from "../style-once.ts"
 import { RejectQuest } from "./reject-quest.tsx"
 import { GoLiveCard } from "./golive.tsx"
+import { readerKey } from "../reply-draft.ts"
 import { Button, Field, Plate } from "./kit.tsx"
 import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
 import type { Move } from "./types.ts"
@@ -156,7 +157,7 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
       }}
       header={<DecisionHeader workspace={workspace} title={title} since={since} href={href} linkLabel="Open quest" />}
       composer={writing ? <InlineNote
-        draftKey={`act:${quest.id}`}
+        draftKey={readerKey(`act:${quest.id}`)}
         label="What to change"
         placeholder="What should be different?"
         submitLabel="Send change"
@@ -230,7 +231,7 @@ export function InboxDecision({ need, quest, project, since, connected, error, a
 
     {writing && quest && (isPlan || isStuck) && (
       <InlineNote
-        draftKey={`act:${quest.id}`}
+        draftKey={readerKey(`act:${quest.id}`)}
         label={isPlan ? "What to change" : "Note for the Leader"}
         placeholder={isPlan ? "What should change in the plan?" : "What should the Leader try?"}
         submitLabel={isPlan ? "Send change" : "Send note"}

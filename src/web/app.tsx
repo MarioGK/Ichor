@@ -378,7 +378,7 @@ function App() {
 
   return <>
   <NoticesHost />
-  <div className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
+  <div key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={viewRoute.view} quest={viewRoute.quest} /></aside>}

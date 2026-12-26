@@ -16,6 +16,8 @@ If the connection is slow or offline, unsent messages stay in the browser outbox
 
 Every God text reply opens expanded by default—short, long, streamed, completed, newly received or previously unseen—so nothing important hides behind a fold. Each God text reply includes a keyboard- and touch-accessible **Fold message** / **Show full message** button (`aria-expanded`, 44 px minimum height, visible focus ring, focus kept on the toggle). Individual fold choices are remembered per reader, workspace and message through [saying.ts](../../src/web/saying.ts) and survive live updates and reconnect replays; jumping to a message by citation or search reopens it. Long human wishes keep their existing folded preview by default. See [message rendering](../../src/web/game/chat.tsx), [rendering checks](../../deploy/tests/chat-look.ts) and [browser checks](../../deploy/tests/game-chat.ts).
 
+A [saved chat reply](../../src/web/reply-draft.ts) keeps its words and target together for the signed-in reader and workspace. Switching workspaces or reconnecting leaves the reply with the original message or quest, even when both workspaces have a Quest 1. Older chat drafts without a reader ID reopen only for the local owner in a private workspace. See the [two-workspace checks](../../deploy/tests/reply-project.ts).
+
 In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. The first unseen entry is marked for each reader across devices. Use **To the end** to skip a long backlog. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
 
 ## One wish, one place to follow it

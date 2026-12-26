@@ -9,6 +9,7 @@ import { canRejectQuest } from "../../reject-quest.ts"
 import { looksSecret } from "../../secret.ts"
 import { whoLabel } from "../../status.ts"
 import type { Quest, Question, QuestionPart } from "../../types.ts"
+import { readerKey } from "../reply-draft.ts"
 import { activeAnswer } from "../answer-session.ts"
 import { liveSnapshot, type State } from "../live.ts"
 import { isOwner } from "../../rights.ts"
@@ -173,7 +174,7 @@ function discardDraft(questionId: string) {
   writeStorage(PARTS_PREFIX + questionId, undefined)
 }
 
-function getStoredPicks(questionId: string): Record<number, string[]> {
+export function getStoredPicks(questionId: string): Record<number, string[]> {
   const mem = picksStore.get(questionId)
   if (mem) return mem
   const raw = readStorage(PICKS_PREFIX + questionId)
@@ -189,7 +190,7 @@ function getStoredPicks(questionId: string): Record<number, string[]> {
   return {}
 }
 
-function setStoredPicks(questionId: string, next: Record<number, string[]>) {
+export function setStoredPicks(questionId: string, next: Record<number, string[]>) {
   const hasAny = Object.values(next).some(arr => arr.length > 0)
   if (hasAny) {
     picksStore.set(questionId, next)
@@ -252,7 +253,7 @@ export type QuestionCardProps = {
 }
 
 export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps) {
-  const editor = useAnswerEditor(props.question.id, props)
+  const editor = useAnswerEditor(readerKey(props.question.id), props)
   const {
     question,
     quest,
@@ -269,6 +270,7 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
     onAnswer,
     onTryAgain,
   } = editor.original
+  const draftKey = readerKey(question.id)
   const { queued, error } = props
   const submitted = useRef<string | undefined>(undefined)
   const revised = useRef(false)
@@ -295,19 +297,19 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
   const connected = status !== "offline"
   const stale = status === "stale"
   useEffect(() => {
-    if (stale) recovering.add(question.id)
+    if (stale) recovering.add(draftKey)
     if (status === "sent") {
-      discardDraft(question.id)
+      discardDraft(draftKey)
       editor.finish()
     }
-  }, [status, question.id])
+  }, [status, draftKey])
   const inputId = useId()
   const isSecret = secretQuestion(question)
   const [busyTag, setBusyTag] = useState<string | null>(null)
   const [localError, setLocalError] = useState(error ?? "")
-  const [draft, setDraft] = useState(() => (!isSecret && question.state === "open" ? getQuestionDraft(question.id) : ""))
-  const [picks, setPicks] = useState<Record<number, string[]>>(() => (!isSecret && question.state === "open" ? getStoredPicks(question.id) : {}))
-  const [partTexts, setPartTexts] = useState<Record<number, string>>(() => (!isSecret && question.state === "open" ? getQuestionPartDrafts(question.id) : {}))
+  const [draft, setDraft] = useState(() => (!isSecret && question.state === "open" ? getQuestionDraft(draftKey) : ""))
+  const [picks, setPicks] = useState<Record<number, string[]>>(() => (!isSecret && question.state === "open" ? getStoredPicks(draftKey) : {}))
+  const [partTexts, setPartTexts] = useState<Record<number, string>>(() => (!isSecret && question.state === "open" ? getQuestionPartDrafts(draftKey) : {}))
   const pendingTagRef = useRef<string | null>(null)
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -325,15 +327,15 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
       setLocalError(error)
       if (error.includes(SECRET_NOTICE)) {
         if (pendingTag === "__free__" || looksSecret(draftRef.current)) {
-          setQuestionDraft(question.id, "")
+          setQuestionDraft(draftKey, "")
           setDraft("")
         }
         if (pendingTag === "__picks__" || Object.values(partTextsRef.current).some(looksSecret)) {
-          setQuestionPartDrafts(question.id, {})
+          setQuestionPartDrafts(draftKey, {})
           setPartTexts({})
         }
         if (pendingTag && pendingTag !== "__free__" && pendingTag !== "__picks__") {
-          clearDraftTexts(question.id)
+          clearDraftTexts(draftKey)
           setDraft("")
           setPartTexts({})
         }
@@ -344,17 +346,17 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
   // Clear local drafts once the question is no longer open, or sync when switching question id.
   useEffect(() => {
     if (isSecret || question.state !== "open") {
-      clearQuestionDraft(question.id)
+      clearQuestionDraft(draftKey)
       setDraft("")
       setPicks({})
       setPartTexts({})
       setLocalError("")
     } else {
-      setDraft(getQuestionDraft(question.id))
-      setPicks(getStoredPicks(question.id))
-      setPartTexts(getQuestionPartDrafts(question.id))
+      setDraft(getQuestionDraft(draftKey))
+      setPicks(getStoredPicks(draftKey))
+      setPartTexts(getQuestionPartDrafts(draftKey))
     }
-  }, [question.id, question.state, isSecret])
+  }, [draftKey, question.state, isSecret])
 
   const isOpen = question.state === "open"
   const isAnswered = question.state === "answered"
@@ -394,19 +396,19 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
     if (!clean || disabled || pendingTagRef.current || inspect(liveSnapshot()) !== "open") return
     if (looksSecret(clean)) {
       if (tag === "__free__") {
-        setQuestionDraft(question.id, "")
+        setQuestionDraft(draftKey, "")
         setDraft("")
       } else if (tag === "__picks__") {
         const { clean: kept } = cleanPartDrafts(partTextsRef.current)
         if (Object.keys(kept).length > 0 && !looksSecret(formatMultiAnswer(parts, picks, kept))) {
-          setQuestionPartDrafts(question.id, kept)
+          setQuestionPartDrafts(draftKey, kept)
           setPartTexts(kept)
         } else {
-          setQuestionPartDrafts(question.id, {})
+          setQuestionPartDrafts(draftKey, {})
           setPartTexts({})
         }
       } else {
-        clearDraftTexts(question.id)
+        clearDraftTexts(draftKey)
       }
       setLocalError(SECRET_NOTICE)
       return
@@ -438,7 +440,7 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
         ? (cur.includes(choice) ? cur.filter(x => x !== choice) : [...cur, choice])
         : (cur.length === 1 && cur[0] === choice ? [] : [choice])
       const next = { ...prev, [partIdx]: nextList }
-      setStoredPicks(question.id, next)
+      setStoredPicks(draftKey, next)
       return next
     })
   }
@@ -446,7 +448,7 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
   const updateDraft = (val: string) => {
     revised.current = true
     setDraft(val)
-    setQuestionDraft(question.id, val)
+    setQuestionDraft(draftKey, val)
     if (localError) setLocalError("")
   }
 
@@ -454,7 +456,7 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
     revised.current = true
     setPartTexts(prev => {
       const next = { ...prev, [partIdx]: val }
-      setQuestionPartDrafts(question.id, next)
+      setQuestionPartDrafts(draftKey, next)
       return next
     })
     if (localError) setLocalError("")
