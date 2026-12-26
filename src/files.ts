@@ -21,7 +21,6 @@ import type { Server, Went } from "./types.ts"
 import { peekZipFileCount, unpackSafe, type SafeUnpackOptions, type SafeUnpackResult } from "./unpack.ts"
 import { kindOfFile, view } from "./view.ts"
 import { isLateVoice, waitForWords } from "./voice.ts"
-import { fold } from "./words.ts"
 
 const MAX_FILES = 10
 const MAX_CONCURRENT_FILES = 3
@@ -782,6 +781,23 @@ function cleanTranscript(words: string): string {
   return hide(cleaned)
 }
 
+const WORD_CHAR = /[\p{L}\p{M}\p{N}_-]/u
+
+function foldCompare(text: string): string {
+  return text.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim()
+}
+
+/** True when `noteText` already contains the full transcript on word boundaries (never inside an unrelated word). */
+function noteContainsTranscript(noteText: string | undefined, words: string): boolean {
+  const text = noteText ? foldCompare(noteText) : ""
+  const full = foldCompare(words)
+  if (!text || !full) return false
+  for (let at = text.indexOf(full); at >= 0; at = text.indexOf(full, at + 1)) {
+    if (!WORD_CHAR.test(text[at - 1] ?? "") && !WORD_CHAR.test(text[at + full.length] ?? "")) return true
+  }
+  return false
+}
+
 function formatSoundLine(
   info: SoundSlotInfo,
   way: "sound" | "words",
@@ -826,7 +842,6 @@ export async function bringFilesWithSound(
   const attachments: SoundAttachment[] = []
   const went: Went[] = []
   const waitMs = opts.waitMs ?? 60_000
-  const noteFold = opts.noteText ? fold(opts.noteText) : ""
   const directSound = opts.directSound
 
   const validIds = (ids ?? []).filter(id => typeof id === "string" && /^[\w-]+$/.test(id))
@@ -900,7 +915,7 @@ export async function bringFilesWithSound(
         const latest = get("media", slot.sound.id)
         const words = latest?.words?.trim() || (isLateVoice(latest?.voice) ? latest.voice.text?.trim() : undefined)
         const cleanWords = words ? cleanTranscript(words) : ""
-        const alreadyInNote = !!cleanWords && !!noteFold && noteFold.includes(fold(cleanWords))
+        const alreadyInNote = !!cleanWords && noteContainsTranscript(opts.noteText, cleanWords)
         let transcriptPath: string | undefined
         let inlineWords = cleanWords
         if (cleanWords && !alreadyInNote && cleanWords.length > inlineLeft) {

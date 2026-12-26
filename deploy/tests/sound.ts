@@ -811,7 +811,38 @@ try {
   need(bCopyFail.attachments.length === 0, `Failed transfer must not attach remote path: ${JSON.stringify(bCopyFail)}`)
   need(bCopyFail.went.length === 1 && bCopyFail.went[0]?.media === copyFailDoc.id && bCopyFail.went[0]?.way === "words", `Failed transfer must preserve went=words: ${JSON.stringify(bCopyFail)}`)
   need(bCopyFail.text.includes("meeting.wav") && bCopyFail.text.includes("Send the invoice."), `Failed transfer must still deliver stored transcript: ${bCopyFail.text}`)
-  console.log("PASS 5: wait for late words, full long transcript, honest missing/obtained words with caption, and words delivery on copy failure")
+
+  // 5e. Complete-transcript matching requires word boundaries (short English and Portuguese words inside unrelated captions)
+  const boundaryCases: [string, string, string][] = [
+    ["stop-en.wav", "Stop.", "Nonstop."],
+    ["stop-hyphen.wav", "Stop.", "non-stop."],
+    ["nao-pt.wav", "Não.", "Senão."],
+    ["para-pt.wav", "Para", "Paralelepípedo."],
+    ["acao-pt.wav", "Ação.", "Coração."],
+    ["e-pt.wav", "É.", "Café."],
+  ]
+  for (const [name, spoken, caption] of boundaryCases) {
+    const doc = await keep(makeToneWav(0.6), { name, by: "owner", project: proj.id, type: "audio/wav" })
+    save("media", { ...doc, words: spoken })
+    const res = await bringFilesWithSound(localServer, [doc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: caption })
+    need(
+      !res.text.includes("words already in the message") && res.text.includes(`"${spoken}"`) && res.went[0]?.way === "words",
+      `Unrelated caption "${caption}" must not swallow transcript "${spoken}": ${res.text}`,
+    )
+  }
+  for (const [name, spoken, caption] of [
+    ["stop-ok.wav", "Stop.", "Urgent: Stop. Thanks."],
+    ["nao-ok.wav", "Não.", "Aviso: Não. Volte depois."],
+  ] as const) {
+    const doc = await keep(makeToneWav(0.6), { name, by: "owner", project: proj.id, type: "audio/wav" })
+    save("media", { ...doc, words: spoken })
+    const res = await bringFilesWithSound(localServer, [doc.id], { model: "claudeAgent/claude-opus-5-6:medium", noteText: caption })
+    need(
+      res.text.includes("words already in the message") && !res.text.includes(`"${spoken}"`) && res.went[0]?.way === "words",
+      `Whole-word match in "${caption}" should deduplicate "${spoken}": ${res.text}`,
+    )
+  }
+  console.log("PASS 5: wait for late words, full long transcript, honest missing/obtained words with caption, copy failure fallback, and word-boundary transcript matching")
 
   // =========================================================================
   // 6. 30 MB WAV cut into <24 MB pieces at quiet place, transcribed in order & joined
