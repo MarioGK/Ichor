@@ -1375,6 +1375,19 @@ a.gchat-sline-text {
     gap: 4px;
   }
 
+  /* A long count line stands under the name row, from the sign to the edge, so that all of it is read.
+     It stays inside the name button: a tap on it opens the sheet. */
+  .gchat-head[data-wide] {
+    padding-bottom: 20px;
+  }
+
+  .gchat-head[data-wide] .gchat-head-line {
+    position: absolute;
+    left: 56px;
+    right: 10px;
+    bottom: 4px;
+  }
+
   .gchat-icon-btn.gchat-back {
     display: inline-flex;
   }

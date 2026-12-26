@@ -881,7 +881,7 @@ const LiveWorkers = memo(function LiveWorkers({
         return tip ? <Tip key={d.key} text={tip} title={d.who}>{row}</Tip> : row
       })}
       {items.length > 4 && (
-        <small className="gk-num" style={{ color: "var(--dim)" }}>+{items.length - 4} more active</small>
+        <small className="gk-num" style={{ color: "var(--dim)" }}>+{items.length - 4} more {items.length - 4 === 1 ? "agent" : "agents"}</small>
       )}
     </div>
   )

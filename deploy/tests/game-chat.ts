@@ -822,7 +822,9 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(res.smallInput.length === 0, `[${label}] Phone input font-size < 16px: ${res.smallInput.join(", ")}`)
     need(res.tallLiveRows.length === 0, `[${label}] Live quest row exceeded 56px: ${res.tallLiveRows.join(", ")}`)
     if (mobile) {
-      need(res.headHeight <= 60, `[${label}] Phone head must be one compact row <= 60px, got ${res.headHeight}px`)
+      // A long count line has a row of its own under the name.
+      const most = await evalPage<number>(`document.querySelector(".gchat-head")?.hasAttribute("data-wide") ? 70 : 60`)
+      need(res.headHeight <= most, `[${label}] Phone head must be compact <= ${most}px, got ${res.headHeight}px`)
     }
   }
 
