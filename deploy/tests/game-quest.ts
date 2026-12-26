@@ -1008,7 +1008,7 @@ try {
       };
     })()`)
     const tag = `priority_wait@${vp.w}x${vp.h}`
-    need(initial.level === "high" && initial.text.includes("High") && initial.reasonText.includes(${JSON.stringify(LONG_PRIORITY_REASON)}),
+    need(initial.level === "high" && initial.text.includes("High") && initial.reasonText.includes(LONG_PRIORITY_REASON),
       `${tag}: expected High with full long reason, got ${JSON.stringify(initial)}`)
     need(initial.docOverflow <= 1 && initial.scrollOverflow <= 1,
       `${tag}: horizontal overflow (doc=${initial.docOverflow}px, scroll=${initial.scrollOverflow}px)`)
@@ -1028,7 +1028,7 @@ try {
       level: document.querySelector(".gq-priority")?.getAttribute("data-priority") ?? null,
       text: document.querySelector(".gq-priority")?.textContent ?? "",
     })`)
-    need(liveUpdated.level === "critical" && liveUpdated.text.includes("Critical") && liveUpdated.text.includes(${JSON.stringify(UPDATED_PRIORITY_REASON)}),
+    need(liveUpdated.level === "critical" && liveUpdated.text.includes("Critical") && liveUpdated.text.includes(UPDATED_PRIORITY_REASON),
       `${tag}: live priority update did not appear without reloading: ${JSON.stringify(liveUpdated)}`)
 
     // Persist after reload
@@ -1044,7 +1044,7 @@ try {
       level: document.querySelector(".gq-priority")?.getAttribute("data-priority") ?? null,
       text: document.querySelector(".gq-priority")?.textContent ?? "",
     })`)
-    need(afterReload.level === "critical" && afterReload.text.includes("Critical") && afterReload.text.includes(${JSON.stringify(UPDATED_PRIORITY_REASON)}),
+    need(afterReload.level === "critical" && afterReload.text.includes("Critical") && afterReload.text.includes(UPDATED_PRIORITY_REASON),
       `${tag}: updated priority did not persist after reload: ${JSON.stringify(afterReload)}`)
 
     // Default legacy owner record
@@ -1072,7 +1072,7 @@ try {
         hasPriority: Boolean(document.querySelector(".gq-priority")),
         bodyText: document.body.innerText,
       })`)
-      need(!restricted.hasPriority && !restricted.bodyText.includes(${JSON.stringify(PRIVATE_PRIORITY_REASON)}) && !restricted.bodyText.includes("Default priority."),
+      need(!restricted.hasPriority && !restricted.bodyText.includes(PRIVATE_PRIORITY_REASON) && !restricted.bodyText.includes("Default priority."),
         `${rs}@${vp.w}x${vp.h}: restricted view leaked priority or invented default`)
     }
   }
