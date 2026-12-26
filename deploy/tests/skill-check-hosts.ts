@@ -1,7 +1,7 @@
 // Run unchanged on both revisions. The only fake boundary is ssh, which executes
 // the actual command and stdin against a different temporary HOME for each host.
 import { strict as assert } from "node:assert"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 if (!process.env.ICHOR_HOST_TEST) {
@@ -9,7 +9,7 @@ if (!process.env.ICHOR_HOST_TEST) {
   let code = 1
   try {
     writeFileSync(join(dir, "ssh"), `#!/usr/bin/env bash
-set -eu
+set -euo pipefail
 while [[ "$1" != -- ]]; do shift; done
 shift
 id=$1
@@ -21,6 +21,7 @@ event start
 trap 'event end' EXIT
 mode=$(cat "$HOME/mode")
 case "$mode" in
+  measure) bash -c "$cmd" | tee "$HOME/scan"; exit 0 ;;
   slow) sleep 1 ;;
   down) sleep .08; echo "ssh: $id: Connection refused" >&2; exit 255 ;;
   timeout) bash -c "\${cmd%%bash *}sleep 8"; exit 1 ;;
@@ -72,8 +73,8 @@ function events() {
     return { ms: Math.round(Number(time) * 1000), id, kind }
   })
 }
-async function until(test: () => boolean) {
-  const end = Date.now() + 15_000
+async function until(test: () => boolean, timeout = 15_000) {
+  const end = Date.now() + timeout
   while (!test()) {
     if (Date.now() > end) throw new Error("Timed out: " + readFileSync(log, "utf8"))
     await Bun.sleep(10)
@@ -82,7 +83,9 @@ async function until(test: () => boolean) {
 
 let rentalCalls = 0
 let throwOn = ""
-byAgent.run = async s => {
+let scanStart: { full: boolean; at: number } | undefined
+byAgent.run = async (s, _script, env) => {
+  if (s.id === "measure") scanStart = { full: env.FULL_SCAN === "1", at: performance.now() }
   if (s.rented) {
     rentalCalls++
     return { ok: false, out: "", err: "Unexpected rental contact" }
@@ -91,7 +94,65 @@ byAgent.run = async s => {
   return undefined
 }
 store.show("server", { id: "sleep", ssh: null, on: true, load, rented: { state: "asleep", instance: "sleep", made: 1 } })
-skills.skillsTiming.tickMs = 60_000
+// Match gamma's entry and hash counts without reading the real HOME. Four
+// extra places and one differently spelled link must disqualify ownership.
+async function measureQuick() {
+  const home = join(root, "measure")
+  const manifest: Record<string, { hash: string }> = {}
+  for (const dir of [".ichor", ".claude/skills", ".gemini/config/skills", ".codex/skills"]) {
+    mkdirSync(join(home, dir), { recursive: true })
+  }
+  for (let i = 0; i < 37; i++) {
+    const name = "example-" + i
+    const dir = join(home, ".agents/skills", name)
+    mkdirSync(dir, { recursive: true })
+    const data = Buffer.from(`---\nname: ${name}\ndescription: Quick check example\n---\n`)
+    writeFileSync(join(dir, "SKILL.md"), data)
+    manifest[name] = { hash: skills.skillHash([{ path: "SKILL.md", data }]) }
+    symlinkSync("../../.agents/skills/" + name, join(home, ".claude/skills", name))
+    symlinkSync("../../../.agents/skills/" + name, join(home, ".gemini/config/skills", name))
+    if (i < 4) symlinkSync("../../.agents/skills/" + name, join(home, ".codex/skills", name))
+  }
+  writeFileSync(join(home, ".ichor/skills.json"), JSON.stringify({ skills: manifest }))
+  mode("measure", "measure")
+  writeFileSync(log, "")
+  store.show("server", { id: "measure", ssh: "measure", on: true, load })
+  const controller = new AbortController()
+  const samples: { full: boolean; ms: number; entries: number; hashes: number; foreign: string[]; why?: string }[] = []
+  const off = skills.listenSkills(() => {
+    if (!scanStart) return
+    const { full, at } = scanStart
+    scanStart = undefined
+    const ms = Math.round(performance.now() - at)
+    const output = readFileSync(join(home, "scan"), "utf8")
+    const entries = output.match(/^@entry\t/gm)?.length ?? 0
+    const hashes = output.match(/^@hash\t/gm)?.length ?? 0
+    const foreign = skills.view().skills.filter(row => row.on.some(o => o.server === "measure" && !o.ours)).map(row => row.name)
+    samples.push({ full, ms, entries, hashes, foreign, why: server("measure").why })
+    if (samples.length === 1) {
+      // Same destination, different literal target. Only the quick scan can detect this change.
+      const link = join(home, ".claude/skills/example-4")
+      rmSync(link)
+      symlinkSync("./../../.agents/skills/example-4", link)
+    }
+    if (samples.length === 6) controller.abort()
+  })
+  skills.skillsTiming.tickMs = 20
+  skills.skillsTiming.quickMs = 0
+  const loop = skills.skillsLoop(controller.signal)
+  try {
+    await until(() => samples.length === 6, 90_000)
+    console.log("115 entries, transport to notification (ms)", JSON.stringify(samples))
+    return samples
+  } finally {
+    controller.abort()
+    await loop
+    off()
+    store.remove("server", "measure")
+    skills.skillsTiming.quickMs = 30_000
+    skills.skillsTiming.tickMs = 60_000
+  }
+}
 
 async function round(n: number) {
   writeFileSync(log, "")
@@ -138,8 +199,16 @@ async function round(n: number) {
   return result
 }
 
+const samples = await measureQuick()
 const rounds = []
 for (let n = 1; n <= 5; n++) rounds.push(await round(n))
+for (const [i, sample] of samples.entries()) {
+  assert.equal(sample.why, undefined)
+  assert.equal(sample.full, i === 0)
+  assert.equal(sample.entries, 115)
+  assert.equal(sample.hashes, i === 0 ? 37 : 0)
+  assert.deepEqual(sample.foreign, Array.from({ length: i === 0 ? 4 : 5 }, (_, n) => "example-" + n))
+}
 for (const r of rounds) {
   assert.equal(r.peak, 4)
   assert.equal(r.overlap, false)
