@@ -2,7 +2,9 @@ import assert from "node:assert/strict"
 import { buildForecast, ETA_STEP_MS } from "../../src/eta.ts"
 import { eta } from "../../src/status/eta.ts"
 import type { Happened, Quest, Task } from "../../src/types.ts"
-import { reconstruct } from "../eta-reconstruct.ts"
+
+assert.ok(await Bun.file(new URL("../eta-reconstruct.ts", import.meta.url)).exists(), "The audit must support first ETA reconstruction")
+const { reconstruct } = await import("../eta-reconstruct.ts")
 
 const minute = 60_000
 const at = 1_800_000_000_000 + ETA_STEP_MS - 1
