@@ -23,7 +23,7 @@ import { remember, worldModel, type City, type SlotMemory } from "./cities.ts"
 import { activateCity, questSheet } from "./city-activation.ts"
 import { cityCards } from "./city-model.ts"
 import { CityView } from "./city-view.tsx"
-import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
+import { angelCopy, atlasModel, shortEtaSeen, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { GrowthPanel, useGrowth } from "./growth.tsx"
 import { MapPriorities } from "./map-priorities.tsx"
 import { messageProgress } from "./message-progress.ts"
@@ -213,6 +213,7 @@ export function buildAtlasOverview(
       const qDetail = detail?.kind === "quest" ? detail : undefined
       const st: AtlasState = qDetail ? qDetail.state : "building"
       const qEta = qDetail?.eta
+      const etaSeen = qEta?.short ? shortEtaSeen(qEta, qg.id) : undefined
       const etaMin = qEta?.known ? qEta.middle / 60_000 : (st === "judging" ? 15 : 999)
       return {
         id: qg.id,
@@ -220,7 +221,8 @@ export function buildAtlasOverview(
         title: qg.title,
         state: st,
         stateText: angelCopy(qg.state),
-        eta: qEta?.short,
+        ...(qEta?.short ? { eta: qEta.short } : {}),
+        ...(etaSeen && etaSeen.text === qEta?.short ? { etaSeen } : {}),
         etaMin,
       }
     })
@@ -854,6 +856,7 @@ export default function Atlas({ project }: { project: Project }) {
           cards={city ? cityCards(city, questById, model.byId, allCounts.questGroup, !!project.archived, world) : []}
           marked={route.quest || undefined}
           hidden={pageHidden}
+          owner={isOwner(live.me)}
         /> : <p role="status">Opening city…</p>) : <WorldMap
           project={project}
           world={world}
@@ -866,7 +869,7 @@ export default function Atlas({ project }: { project: Project }) {
           onClearSelection={clearSelection}
         />}
 
-        {!inCity && !project.archived && <QuestProgress key={project.id} model={model} select={selectQuest} />}
+        {!inCity && !project.archived && <QuestProgress key={project.id} model={model} owner={isOwner(live.me)} select={selectQuest} />}
         {unseen && unseen.id !== stripEntries[0]?.messageQuestion?.note.id && <a className="atlas-reply" href={`#w/${project.id}/chat/${unseen.id}`}>
           <Glyph name="chat" size={14} />
           <span className="atlas-reply-who">God</span>
