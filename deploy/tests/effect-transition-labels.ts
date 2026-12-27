@@ -1,7 +1,6 @@
 import { deepStrictEqual as same, ok } from "node:assert/strict"
 import type { Proof, Quest, QuestHelp, Question, Task } from "../../src/types.ts"
 import { questMoments, taskMoments } from "../../src/web/effects/happened.ts"
-import { transitionLabel } from "../../src/web/effects/transition-label.ts"
 import type { MomentDetail, MomentName } from "../../src/web/effects/types.ts"
 
 const quest = (state: Quest["state"], more: Partial<Quest> = {}) => ({
@@ -9,6 +8,11 @@ const quest = (state: Quest["state"], more: Partial<Quest> = {}) => ({
 }) as Quest
 const work = quest("working")
 const changes = (old: Quest | undefined, q: Quest) => questMoments(old, q, [q], "Sable")
+
+// Check the event on both revisions before loading the new playback helper.
+same(changes(work, quest("judging")).map(d => d.stateLabel), ["Angel review"])
+const { transitionLabel } = await import("../../src/web/effects/transition-label.ts")
+
 function expect(list: MomentDetail[], label: string, scenes: MomentName[] = []) {
   same(list.filter(x => !x.captionOnly).map(x => x.name), scenes)
   same(list.map(transitionLabel).filter(Boolean), [label])
