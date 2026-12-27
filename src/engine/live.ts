@@ -128,7 +128,7 @@ export async function backTick(p: Project) {
   const c = p.backCheck
   if (!c || !p.live) return
   const quests = c.quests.map(n => ({ n })), say = (well?: boolean) => {
-    const now = get("project", p.id)
+    const now = currentTarget(p)
     if (now?.backCheck?.commit !== c.commit) return
     save("project", { ...now, backCheck: undefined })
     // The owner took it back: the quest says that the live page runs without it.
@@ -136,6 +136,7 @@ export async function backTick(p: Project) {
     tellChat(`takeback-${p.id}-${c.commit.slice(0, 12)}`, p.id, c.asked ? liveTry.takenOut(c.quests[0]!, well === undefined ? "unseen" : well ? "well" : "bad") : liveTry.takenBack(quests, c.saw, well))
   }
   const res = await probe.running(p.live), runs = "commit" in res ? res.commit.trim().toLowerCase() : ""
+  if (currentTarget(p)?.backCheck?.commit !== c.commit) return
   if (runs.length >= 7 && c.commit.startsWith(runs)) { const r = await liveTry.tryLive(p, p.tried); return say(!r.hard.length) }
   if (Date.now() - c.at > liveTry.tryTiming.checkMs) return say()
   await Bun.sleep(liveTiming.pollMs)
@@ -188,10 +189,9 @@ export async function checkPagesAndDeliver(p: Project, q: Quest, verified = fals
       pr.what.page && pr.state !== "ok" ? { ...pr, state: "none" as const, why: "It took too long." } : pr,
     )
     const after = tracking(p, now)
-    if (!after || after.proofs !== proofs) return
+    if (!after || after.proofs !== proofs || (after.commit && requestedBack(p, after.commit))) return
     save("quest", { ...after, proofs: updated } as Kept)
-  }
-  if (now.commit && requestedBack(p, now.commit)) return
+  } else if (now.commit && requestedBack(p, now.commit)) return
   return deliver(p, now, verified ? "live" : undefined)
 }
 

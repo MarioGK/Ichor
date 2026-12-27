@@ -814,7 +814,7 @@ export type Quest = {
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */
   rest?: { quest?: number; what: string[] }
-  /** Optional campaign grouping this quest into a vein on the Blood Atlas. */
+  /** Optional campaign grouping related quests. */
   campaign?: { id: string; name: string; order: number }
   title: string
   goal: string

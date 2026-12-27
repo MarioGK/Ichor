@@ -106,8 +106,8 @@ When one owner request has several independent edits, the [planner](../../src/en
 
 1. Check which server can perform the role. A successful worker probe does not prove that the dedicated review environment can use the same provider.
 2. Check provider access for that project. When a provider reports overload, Ichor skips that model for [one minute](../../src/model-capacity.ts). Disabled access and project setup errors still require attention.
-3. Check the quota page. Owners can inspect account details. Members receive a filtered summary. A usage limit lasts until its reset. All thinking levels of one model share that limit.
-4. For a model that appears unavailable, the owner can run a hearing check. Probes are worker jobs. Verify the actual role’s next attempt as well.
+3. Check the quota page. Owners can inspect account details. Members receive a filtered summary. A usage limit lasts until its reset. All thinking levels of one model share that limit. On a failed turn, [quota detection](../../src/models.ts) ignores [unrelated retry dates](../../deploy/tests/limits.ts) in the previous reply.
+4. For a model that appears unavailable, the owner can run a hearing check. Probes are worker jobs. Putting a [rented machine](../../src/rent-answers.ts) to sleep stops pending retries. After wake, [fresh answers](../../deploy/tests/rent-answers.ts) are required even on the same machine. Verify the actual role’s next attempt as well.
 
 New workspaces start with **Go on with another**. A usage limit or overload sends work to the next eligible model. A [God keeps the request and a builder keeps unfinished work](../../deploy/trials/model-capacity.ts). If every option is busy, Ichor waits and retries. **Ask me** keeps the selected model until you choose another or it becomes available again. **Only with a rule** switches when a rule fits and keeps explicit owner choices.
 

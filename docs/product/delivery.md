@@ -6,7 +6,7 @@ For a [Grand Quest](planning.md), check each brief’s required proof and the in
 
 ## Build and prove
 
-In **Quests**, open a quest and inspect **Proof**. The global owner can also expand **Lv** and choose **Proof** from an [Angel review](../../src/web/game/board/reviews.ts). A [passing check](../../deploy/tests/workspace-reviews.ts) cannot hide another linked failure or missing result. Each planned check needs [matching evidence](../../src/proven.ts). A saved picture can satisfy a picture request. [Proven](../../deploy/tests/quest-summary.ts) also requires a verified command or page.
+In **Quests**, open a quest and inspect **Proof**. The global owner can also expand **Lv** and choose **Proof** from an [Angel review](../../src/web/game/board/reviews.ts). A [passing check](../../deploy/tests/workspace-reviews.ts) cannot hide another linked failure or missing result. Each planned check needs [matching evidence](../../src/proven.ts). A planned repair comparison needs a conclusive failure on the old code and a passing result on the new code. A saved picture can satisfy a picture request. [Proven](../../deploy/tests/quest-summary.ts) also requires a verified command or page.
 
 1. Each task specifies a result and a way to demonstrate it. Ichor collects the branches against current main and resolves conflicts before review. Builders finishing together can [share a fresh fetch](../../src/engine/part-refs.ts). Each result still uses its [own commit and merge base](../../deploy/tests/part-refs.ts). A builder needing new upstream work can receive it earlier.
 2. A [workshop](../../src/shop.ts) serializes heavy installs, builds, tests and browsers per server across workspaces, including after a restart. Release work takes priority. Up to six finished quests in a workspace can be [checked together](../../src/together.ts). When a batch fails, file names or smaller batches isolate the cause. The responsible agents get the failure in their own threads.
@@ -102,7 +102,7 @@ For older shared releases missing the push event, [recovery](../../src/engine/de
 
 As the global owner, open a live quest and choose **Take it back**. Review later dependencies and data warnings before confirming. Ichor creates a reversing commit. Stored data changes remain. If the quest shipped in a group, Ichor tries to remove just its changes. When they cannot be separated safely, it names the related quests and offers follow-up work to preserve them.
 
-During a [shared rollback](../../src/engine/live.ts), a late page or proof result cannot mark a [quest being rolled back](../../deploy/tests/reconcile-live.ts) as delivered.
+During a [shared rollback](../../src/engine/live.ts), a late page or proof result cannot mark a [quest being rolled back](../../deploy/tests/reconcile-live.ts) as delivered or replace its evidence. A check for a previous live address cannot clear verification for a new address.
 
 For Ichor, [Take back](../../src/takeback.ts) checks startup and TypeScript on the exact rollback commit before pushing. If main moves, the [new rollback is checked again](../../deploy/tests/ichor-takeback.ts).
 

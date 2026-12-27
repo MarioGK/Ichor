@@ -1544,10 +1544,17 @@ createRoot(document.getElementById("app")!).render(<Harness />)
 
     await p.eval(`(() => {
       const scroller = document.querySelector(".chat");
+      // A resize can arrive before the scroll event. Mark the reader's gesture
+      // so Scroll can distinguish it from WebKit clamping a changed viewport.
+      scroller.dispatchEvent(${mobile} ? new Event("touchmove", { bubbles: true }) :
+        new WheelEvent("wheel", { bubbles: true, deltaY: scroller.scrollHeight }));
       scroller.scrollTop = scroller.scrollHeight;
       scroller.dispatchEvent(new Event("scroll"));
     })()`)
-    await Bun.sleep(100)
+    await p.waitFor(`(() => {
+      const scroller = document.querySelector(".chat")
+      return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2 && !document.querySelector(".fresh")
+    })()`, `${label} following before bottom reply`)
     await p.eval(`window.__appendGodReply("m-god-new-bottom", ${JSON.stringify(bottomText)})`)
     await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-new-bottom"]'))`, `${label} bottom reply`)
     await Bun.sleep(120)

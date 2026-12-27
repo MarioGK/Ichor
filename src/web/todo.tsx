@@ -45,11 +45,11 @@ export function summarizeTodoLines(items: readonly TodoLine[]): string {
 
 /** Extracts the short to-do sentence for a wake message (field `todo`). */
 export function wakeTodoTitle(
-  m: Pick<Message, "text" | "todo">,
+  m: Pick<Message, "project" | "text" | "todo">,
   todos?: readonly Todo[],
 ): string {
   if (m.todo?.id && todos?.length) {
-    const found = todos.find(t => t.id === m.todo!.id)
+    const found = todos.find(t => t.project === m.project && t.id === m.todo!.id)
     if (found?.text.trim()) return found.text.trim()
   }
   const firstLine = (m.text || "").split(/\r?\n/).map(s => s.trim()).find(Boolean) ?? ""
@@ -80,7 +80,7 @@ export type TodoListViewProps = {
 export function TodoListView({
   project,
   todos,
-  quests,
+  quests: allQuests,
   guest = false,
   connected = true,
   now: overrideNow,
@@ -105,12 +105,16 @@ export function TodoListView({
     [projectTodos, now],
   )
   const dueN = useMemo(() => dueCount(open), [open])
+  const quests = useMemo(
+    () => allQuests.filter(q => q.project === project.id),
+    [allQuests, project.id],
+  )
   const openQuests = useMemo(
     () =>
       quests
-        .filter(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
+        .filter(q => q.state !== "delivered" && q.state !== "stopped")
         .sort((a, b) => a.n - b.n),
-    [quests, project.id],
+    [quests],
   )
   const full = open.length >= MAX_OPEN_TODOS
 

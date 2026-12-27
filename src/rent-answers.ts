@@ -5,7 +5,7 @@
  */
 import * as a37 from "./agent37.ts"
 import { onRented, probeKey, wished } from "./rent-models.ts"
-import { all, get, save } from "./store.ts"
+import { all, get, listen, save } from "./store.ts"
 import type { Server } from "./types.ts"
 
 /** After no answer the next question comes so much later. Permanent rejections (400/missing) and rate limits (429) back off longer. What answered is asked again after some hours. */
@@ -51,7 +51,14 @@ probe().then(console.log, () => console.log("failed"))' "$tool" "$m")
   [ "$c" = ok ] && echo "@answers $k" || echo "@silent $k $c"; }
 while read -r k p m; do [ -z "$k" ] || one "$k" "$p" "$m" & done; wait`
 
-const asking = new Set<string>(), asked = new Map<string, number>(), waitUntil = new Map<string, number>(), lastWarn = new Map<string, string>()
+const asking = new Map<string, { instance: string }>(), asked = new Map<string, number>(), waitUntil = new Map<string, number>(), lastWarn = new Map<string, string>()
+// Sleep and wake retain the instance id. Retire the old check before a new wake can reuse it.
+listen(c => {
+  if (c.kind !== "server") return
+  if ("gone" in c) return void asking.delete(c.gone)
+  const check = asking.get(c.doc.id), r = c.doc.rented
+  if (check && (r?.instance !== check.instance || r.recoveryUntil !== undefined || (r.state !== "awake" && r.state !== "making"))) asking.delete(c.doc.id)
+})
 /** The models that somebody of this workspace may want there, by the names that everybody knows. */
 export const wants = (project: string | undefined): string[] => {
   const p = project ? get("project", project) : undefined
@@ -84,13 +91,16 @@ export async function ask(id: string, now = Date.now(), retry = false) {
   // Leave half the relay slots for running agents. The next look picks up models still waiting.
   const open = due.sort((a, b) => (asked.get(`${instance} ${a}`) ?? 0) - (asked.get(`${instance} ${b}`) ?? 0)).slice(0, 8)
   if (!open.length) { if (retry) throw new Error("No failed model is due for a retry. Wait at least 15 seconds."); return }
-  asking.add(id)
+  const check = { instance }
+  asking.set(id, check)
+  // Agent 37 exec retries can wake an already sleeping machine.
+  const recheck = () => { if (asking.get(id) !== check) throw new Error("This rental model check has ended.") }
   for (const k of open) asked.set(`${instance} ${k}`, now)
   try {
     const lines = open.map(k => { const there = onRented(k)!, i = there.indexOf("/"); return `${k} ${there.slice(0, i)} ${there.slice(i + 1).replace(/^cliproxy\//, "")}` })
-    const r = await a37.exec(instance, ASK, {}, `${lines.join("\n")}\n`, 60_000), cur = get("server", id)
+    const r = await a37.exec(instance, ASK, {}, `${lines.join("\n")}\n`, 60_000, recheck), cur = get("server", id)
     // It may be another machine by now, or asleep again.
-    if (cur?.rented?.instance !== instance || cur.rented.state === "asleep") return
+    if (asking.get(id) !== check || cur?.rented?.instance !== instance || cur.rented.state === "asleep") return
     const silentCodes = new Map<string, string>()
     for (const m of r.out.matchAll(/^@silent (\S+) (\S+)$/gm)) silentCodes.set(m[1]!, m[2]!)
     const answered = new Set(r.out.split("\n").filter(l => l.startsWith("@answers ")).map(l => l.slice(9)))
@@ -111,7 +121,7 @@ export async function ask(id: string, now = Date.now(), retry = false) {
       lastWarn.delete(instance)
     }
     save("server", { ...cur, rented: { ...cur.rented, answers: { ...cur.rented.answers, ...said } } })
-  } finally { asking.delete(id) }
+  } finally { if (asking.get(id) === check) asking.delete(id) }
 }
 export function look(now: number) {
   for (const s of all("server") as Server[]) if (s.rented?.state === "awake") void ask(s.id, now).catch(e => console.error("Agent 37: the models of", s.id, e instanceof Error ? e.message : e))

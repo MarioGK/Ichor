@@ -113,6 +113,8 @@ export function ContextMenu({ project }: { project?: string }) {
     setPopup(undefined)
   }
   function keys(e: ReactKey<HTMLDialogElement>) {
+    // Keep page shortcuts behind the modal from consuming Enter and other menu keys.
+    e.stopPropagation()
     const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")]
     const index = buttons.indexOf(document.activeElement as HTMLElement)
     const n = buttons.length
@@ -123,7 +125,6 @@ export function ContextMenu({ project }: { project?: string }) {
     else if (e.key === "End") buttons[n - 1]?.focus()
     else return
     e.preventDefault()
-    e.stopPropagation()
   }
   return <>
     <style>{css}</style>
