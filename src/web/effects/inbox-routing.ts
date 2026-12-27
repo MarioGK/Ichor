@@ -2,7 +2,7 @@ import { hasInbox } from "../decisions.ts"
 import { liveSnapshot, projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
-import { captionFor, captionMs, questPhrase } from "./captions.ts"
+import { captionMs, captionParts } from "./captions.ts"
 import { MOMENT_INFO, type MomentDetail } from "./types.ts"
 
 export function inboxCandidate(d: MomentDetail) {
@@ -23,10 +23,8 @@ export function inboxAccess(d: MomentDetail) {
 
 // Prefer the destination captured at event time. A recovery transition can
 // reuse the stuck artwork without saying the quest is still stuck.
-export function inboxCaption(d: MomentDetail & { stateLabel?: string; stateExplanation?: string }) {
-  const state = d.stateLabel || MOMENT_INFO[d.name].label
-  const caption = d.stateExplanation
-    ? `${questPhrase(d)} — ${d.stateExplanation}`
-    : captionFor(d)
+export function inboxCaption(d: MomentDetail) {
+  const { heading, body: caption } = captionParts(d)
+  const state = heading ?? MOMENT_INFO[d.name].label
   return { state, caption, durationMs: captionMs(state + " " + caption) }
 }
