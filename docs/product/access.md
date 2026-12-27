@@ -31,6 +31,12 @@ Keep secrets in the appropriate settings. Each person has their own drafts and r
 
 [Planning drafts](planning.md) belong to their author. Members and project Owners can plan within their workspace. Only the global owner can combine projects. Each resulting quest is visible in its own workspace under the usual rules.
 
+## Private skill drafts
+
+Only the global owner sees **Make skill** on a delivered quest in an unarchived workspace. The [server](../../src/orders/skill-drafts.ts) checks that access and the quest’s eligibility on every `skills.draft` request. Guests, Members and project Owners cannot open, save, cancel or accept a draft, even if they know the quest ID. Permission to approve a release grants no access to the draft.
+
+Saved drafts stay outside shared workspace history, Git and worker synchronization. The global owner can reopen one from the same quest. Canceling shares nothing. Only **Accept and share** sends the [reviewed revision](automation.md#make-a-skill-from-a-delivered-quest) to the shared library for owned and rented workers. See the [permission and privacy checks](../../deploy/tests/skill-drafts.ts).
+
 ## Project ownership
 
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
