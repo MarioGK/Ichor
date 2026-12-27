@@ -5,16 +5,18 @@ import { accuracy } from "../eta-accuracy.ts"
 import { readEvidence, type Evidence, type Finish, type PromiseEvidence } from "../eta-evidence.ts"
 import { auditRows } from "../eta-outcomes.ts"
 import { pairedReplay } from "../eta-paired.ts"
-import {
+import type { EtaBoundary, RealInput } from "../eta-reliability.ts"
+
+const cli = join(import.meta.dir, "..", "eta-reliability.ts")
+assert.ok(await Bun.file(cli).exists(), "The ETA audit needs the reliability report command")
+const {
   formatReliability,
   historicalOnlyReliability,
   parseCutoffIso,
   reliability,
   runReliability,
   SUFFICIENCY_RULE,
-  type EtaBoundary,
-  type RealInput,
-} from "../eta-reliability.ts"
+} = await import("../eta-reliability.ts")
 
 const MIN = 60_000
 const T0 = 1_800_000_000_000
@@ -760,7 +762,6 @@ const pinnedHistorical = readEvidence()
   assert.equal(parsedZero.verdict.liveImprovement, "unproven")
 
   // Subprocess CLI smoke check for --historical-only offline
-  const cli = join(import.meta.dir, "..", "eta-reliability.ts")
   const proc = Bun.spawnSync([process.execPath, cli, "--historical-only", "--json"], {
     env: { PATH: process.env.PATH!, HOME: process.env.HOME ?? "/tmp", ICHOR_URL: "offline:" },
     stdout: "pipe",
