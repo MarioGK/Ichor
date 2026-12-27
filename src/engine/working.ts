@@ -185,7 +185,7 @@ export function rightCommands(q: Kept, fixes: CommandFix[]) {
   for (const t of tasksOf(q)) { const next = withCommands(t, fixes); if (next) save("task", next) }
   const now = fresh(q)
   const scope = now?.scope && { ...now.scope, planned: now.scope.planned?.map(run => fixes.find(f => f.was === run)?.use ?? run) }
-  if (now) save("quest", { ...now, ...(scope && { scope }), proofs: correctedQuestProofs(now.proofs, fixes), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
+  if (now) save("quest", { ...now, ...(scope && { scope }), ...correctedQuestProofs(now, fixes), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
 }
 
 // Collect quests only after their branch and admission checks. Each task keeps

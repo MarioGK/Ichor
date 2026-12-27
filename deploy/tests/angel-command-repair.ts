@@ -6,6 +6,7 @@ import { join } from "node:path"
 import type { Kept } from "../../src/engine/kept.ts"
 import type { Proof } from "../../src/types.ts"
 import { angelProofMinutes } from "../../src/angel-proof-minutes.ts"
+import { correctedQuestProofs } from "../../src/command-fix.ts"
 import { collectQuestProofs } from "../../src/proof-comparison.ts"
 
 const home = mkdtempSync(join(tmpdir(), "ichor-command-repair-"))
@@ -43,7 +44,15 @@ try {
 
   // A replacement that is already required must not take that check's ID or result.
   rightCommands(current, [{ was: use, use: "compare", why: "Duplicate" }])
-  assert.deepEqual(get("quest", q.id)?.proofs, [other])
+  const merged = get("quest", q.id) as Kept
+  assert.deepEqual(merged.asked?.[0]?.proofs, ["P8"])
+  assert.deepEqual(merged.proofs, [{ ...other, what: { ...other.what, minutes: 8 } }])
+  assert.deepEqual([...angelProofMinutes([merged], false)], ["compare"])
+  assert.deepEqual(collectQuestProofs(tasksOf(q), merged.proofs, merged.scope).runIds, ["P8"])
+  const compiler: Proof = { ...other, id: "ichor-tsc", what: { run: "bun x tsc --noEmit" } }
+  const separate = correctedQuestProofs({ proofs: [old, compiler], asked: q.asked }, [{ was, use: compiler.what.run!, why: "Use tsc" }])
+  assert.deepEqual(separate.proofs?.map(p => p.id), ["P7", "ichor-tsc"])
+  assert.deepEqual(separate.proofs?.[1], compiler)
   console.log("The repaired check keeps its Angel citation and budget. The existing duplicate keeps its result.")
 } finally {
   rmSync(home, { recursive: true, force: true })
