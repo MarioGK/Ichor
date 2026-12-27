@@ -1,4 +1,4 @@
-import { safeSuggestion } from "../../answer-suggestion.ts"
+import { restrictedMetadata, safeSuggestion } from "../../answer-suggestion.ts"
 import { suggestedReply } from "../../god-suggestion.ts"
 import { openGodQuestion, questionVersion } from "../decisions.ts"
 import { snippet } from "../../reply.ts"
@@ -16,12 +16,15 @@ export function replySuggestion(s: Pick<State, "project" | "message" | "quest" |
     !s.project.some(p => p.id === m.project && !p.archived)) return
   if (m.question) {
     const q = s.quest.find(q => q.id === m.quest && q.project === m.project)
-    const question = q?.questions?.find(x => x.id === m.question)
+    const matches = q?.questions?.filter(x => x.id === m.question)
+    const question = matches?.length === 1 ? matches[0] : undefined
     if (!q || q.state === "paused" || q.state === "stopped" || q.state === "delivered" || !question ||
       question.state !== "open" || question.parts.length !== 1) return
     const part = question.parts[0]!
-    if (part.choices.length || !part.suggestion) return
-    const suggestion = safeSuggestion(part.suggestion, question)
+    if (part.choices.length || !part.suggestion || restrictedMetadata(m)) return
+    // A persisted chat card can predate the current question. Check the full message, including its heading.
+    if (m.text !== part.text && !m.text.endsWith("\n" + part.text)) return
+    const suggestion = safeSuggestion(part.suggestion, { ...question, parts: [part, { text: m.text, choices: [] }] })
     if (suggestion) return { suggestion, identity: JSON.stringify([s.me.id, m, question]) }
     return
   }

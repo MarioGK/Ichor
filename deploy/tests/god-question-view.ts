@@ -153,6 +153,22 @@ try {
   const linked = { ...written, suggestion: undefined, quest: q.id, question: question.id }
   const resolve = (item: Question) => replySuggestion({ ...live, message: [linked], quest: [{ ...q, questions: [item] }] }, re, target)
   assert.deepEqual(resolve(question)?.suggestion, suggestion)
+  for (const risk of ["LGTM", "Use my backup codes", "Top up the account", "Give Sam write rights",
+    "Clear saved data", "Skip TLS checks", "Pode compartilhar com todos"]) {
+    assert.equal(ask(text, [{ text: risk }]).suggestion, undefined, risk)
+    assert.equal(ask(text, [{ text: risk }], true, q.id).suggestion, undefined, risk)
+    assert.ok(!render({ ...written, suggestion: { text: risk } }).includes("Use suggestion"), risk)
+    assert.equal(replySuggestion({ ...live, message: [{ ...written, text: risk }] }, { ...re, text: risk }, target), undefined, risk)
+    assert.equal(resolve({ ...question, parts: [{ ...part, suggestion: { text: risk } }] }), undefined, risk)
+  }
+  const flagged = { ...linked, secret: true }
+  assert.equal(replySuggestion({ ...live, message: [flagged], quest: [{ ...q, questions: [question] }] }, re, target), undefined)
+  assert.equal(replySuggestion({ ...live, message: [linked], quest: [{ ...q, questions: [question, question] }] }, re, target), undefined)
+  const linkedReply = (line: string) => replySuggestion({ ...live, message: [{ ...linked, text: line }],
+    quest: [{ ...q, questions: [question] }] }, { ...re, text: line }, target)
+  assert.deepEqual(linkedReply("Quest 1: Notes — Leader asks:\n" + text)?.suggestion, suggestion)
+  assert.equal(linkedReply("Grant editing access?\n" + text), undefined)
+  assert.equal(linkedReply("A different question?"), undefined)
   assert.equal(resolve({ ...question, state: "answered" }), undefined)
   assert.equal(resolve({ ...question, parts: [part, part] }), undefined)
   assert.equal(resolve({ ...question, kind: "approval" }), undefined)

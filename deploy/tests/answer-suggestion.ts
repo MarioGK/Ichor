@@ -47,6 +47,13 @@ try {
   }
   assert.equal(safeSuggestion(title, { ...context, secret: true }), undefined)
   for (const risk of [
+    "LGTM", "Do this now", "That works for me", "Use my recovery phrase", "Use the backup codes",
+    "Use my GitHub PAT", "Use the database connection string", "My TOTP is 1234", "Make Alice an owner",
+    "Give Sam write rights", "Add Tom as an editor", "Let Bob edit the repo", "Open port 22", "Skip TLS checks",
+    "Ignore SSL errors", "Turn off two-step checks", "Turn off the audit log", "Upgrade to the premium plan",
+    "Top up the account", "Use the company card", "Add more credits", "Clear saved data", "Empty my inbox",
+    "Wiping the drive", "Pode fazer", "Limpar dados", "Desligar autenticação", "Dar direitos de edição",
+    "Renovar o plano", "Pode convidar um editor", "Pode compartilhar com todos",
     "Give the green light", "Go ahead", "ＡＰＰＲＯＶＥ", "d e l e t e", "Erase all records",
     "Rent another worker", "€10", "Spend more", "Push to main", "Roll out tonight", "Ship it",
     "Turn off MFA", "Invite another admin", "Grant write access", "Who can edit this?",
@@ -58,6 +65,13 @@ try {
       const result = parseAsk({ about: "other", ask: [first, sibling] })
       assert.ok(result && !result.parts[0]?.suggestion, risk)
     }
+  }
+  const { writtenAsk } = await import("../../src/god-suggestion.ts")
+  for (const marker of [{ secret: true }, { kind: "approval" }, { type: "grant" }, { about: "money" }, { requiresApproval: true }]) {
+    assert.equal(safeSuggestion(title, { ...context, ...marker }), undefined)
+    assert.equal(writtenAsk(first.question, { reply: first.question, asks: true, answers: [title], ...marker }), undefined)
+    assert.equal(parseAsk({ ask: [first], ...marker })?.parts[0]?.suggestion, undefined)
+    assert.equal(parsePendingRequests([{ input: { questions: [first], ...marker } }])?.parts[0]?.suggestion, undefined)
   }
   const longest = { text: "a".repeat(400), why: "b".repeat(160) }
   assert.deepEqual(safeSuggestion(longest, context), longest)

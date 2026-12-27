@@ -1,11 +1,31 @@
 import { asksForSecret, secretQuestion } from "./ask-risk.ts"
+import { isApprovalRequest } from "./pending.ts"
 import { looksSecret } from "./secret.ts"
 import type { AnswerSuggestion, QuestionPart } from "./types.ts"
 
 type Context = { kind: string; about: string; secret?: boolean; parts: readonly QuestionPart[] }
 
+// A later provider envelope or option can carry a restriction absent from the first request.
+export function restrictedMetadata(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(restrictedMetadata)
+  if (!value || typeof value !== "object") return false
+  const obj = value as Record<string, unknown>
+  return isApprovalRequest(obj) || obj.secret === true || obj.approval === true || obj.requiresApproval === true
+    || obj.requiresPermission === true || obj.sensitive === true
+    || (obj.about !== undefined && (typeof obj.about !== "string" || obj.about.trim().toLowerCase() !== "other"))
+    || (obj.kind !== undefined && (typeof obj.kind !== "string" || !/^(asked|question|ask|request_user_input|AskUserQuestion)$/i.test(obj.kind)))
+    || (typeof obj.type === "string" && /approv|permission|grant|security|access|unread|secret|credential|money|spend|delet|release|deploy/i.test(obj.type))
+    || ["ask", "questions", "choices", "options", "input", "args", "arguments", "payload", "params"].some(k => restrictedMetadata(obj[k]))
+}
+
 // Classify the words independently of the provider's category. Keep the original spelling for display.
 const protectedTopics = [
+  /\b(?:lgtm|works for me|fine with (?:it|me|this|that)|do this|let s do (?:it|this)|you can go|sounds fine|sounds great)\b/,
+  /\b(?:premium plan|upgrade (?:to|the|my|our)|top up|credits?|(?:company|corporate|debit|bank) card|free trial)\b/,
+  /\b(?:wiping|purging|truncating|overwriting|(?:clear|empty) (?:my|our|saved|existing|old|data|files|records|logs))\b/,
+  /\b(?:totp|pats?|(?:backup|recovery|seed|one time) (?:codes?|words?|phrases?)|connection strings?|database urls?|two step|tls|ssl|https|open port|audit logs?)\b/,
+  /\b(?:owners?|ownership|members?|(?:write|edit|read|viewer|editor) rights?|(?:as|an?|new) (?:editors?|viewers?)|let .{1,60} (?:read|write|edit|view))\b/,
+  /\b(?:pode fazer|limpar (?:os |meus )?(?:dados|arquivos)|autentic\w*|direitos de edicao|renovar\w*|convid\w*|compartilh\w*|plano premium)\b/,
   /\b(?:approv\w*|authori[sz]\w*|permission\w*|consent\w*|confirm\w*|accept\w*|agree\w*|allow\w*|proceed|green\s*light|sign\s*off|go\s*ahead|do it|looks good|yes|ok(?:ay)?|sure|go for it|move forward|carry on|do that|fine by me|sounds good|go on|continue|proceeding|go for launch|you may|you have my|i authorize|make it so)\b/,
   /\b(?:spen[dt]\w*|buy\w*|bought|purchas\w*|rent\w*|pay\w*|paid|bill\w*|charg\w*|cost\w*|pric\w*|fees?|renew\w*|checkout|credit card|card details|per month|budget\w*|money|fund\w*|invoice\w*|subscri\w*|refund\w*|transfer\w*|dollars?|euros?|pounds?|usd|eur|gbp|brl|reais)\b|\p{Sc}/u,
   /\b(?:delet\w*|remov\w*|eras\w*|destroy\w*|destruct\w*|purge\w*|wipe\w*|drop\w*|discard\w*|clear (?:all|the|out)|empty (?:all|the)|reset\w*|overwrite\w*|truncate\w*|irreversible|permanent\w*|trash|rm|unlink|clean up|clean out|nuke|scrub|shred|format the drive)\b/,
@@ -41,7 +61,8 @@ export function safeSuggestion(raw: unknown, context: Context): AnswerSuggestion
   const { kind, about, secret, parts } = context
   // Recovered provider questions have no category and are stored as unknown.
   if (kind !== "asked" || (about !== "other" && about !== "unknown") || secret
-    || parts.some(p => !p || typeof p.text !== "string" || !Array.isArray(p.choices) || p.choices.some(c => typeof c !== "string"))
+    || restrictedMetadata({ ...context, about: "other" })
+    || parts.some(p => !p || restrictedMetadata(p) || typeof p.text !== "string" || !Array.isArray(p.choices) || p.choices.some(c => typeof c !== "string"))
     || !parts.some(p => !p.choices.length) || secretQuestion({ about, parts: [...parts] })
     || parts.some(p => unsafe(p.text) || p.choices.some(unsafe))) return
   return typeof why === "string" ? { text: text.trim(), why: why.trim() } : { text: text.trim() }

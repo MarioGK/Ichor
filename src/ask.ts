@@ -6,7 +6,7 @@ import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeat
 import { commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
-import { safeSuggestion } from "./answer-suggestion.ts"
+import { restrictedMetadata, safeSuggestion } from "./answer-suggestion.ts"
 import { cancelQuestionRepair, escalated, prepareRepairRecord, unsentRepair } from "./engine/repair-questions.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -163,18 +163,6 @@ function finalizeParsedAsk(
     })
   }
   return { parts, about: said }
-}
-
-// A later provider envelope or option can carry a restriction absent from the first request.
-function restrictedMetadata(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(restrictedMetadata)
-  if (!value || typeof value !== "object") return false
-  const obj = value as Record<string, unknown>
-  return isApprovalRequest(obj)
-    || (obj.about !== undefined && (typeof obj.about !== "string" || obj.about.trim().toLowerCase() !== "other"))
-    || (obj.kind !== undefined && (typeof obj.kind !== "string" || !/^(asked|question|ask|request_user_input|AskUserQuestion)$/i.test(obj.kind)))
-    || (typeof obj.type === "string" && /approval|permission|security|access|unread|secret|money|delete|release/i.test(obj.type))
-    || ["ask", "questions", "choices", "options", "input", "args", "arguments", "payload", "params"].some(k => restrictedMetadata(obj[k]))
 }
 
 // Providers may put the flag on the request, its input, a part or an option.
