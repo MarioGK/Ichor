@@ -141,38 +141,41 @@ await scenario("builder rounds shared capacity", async c => {
     const qs: Quest[] = [qWide, qSecond, qThird]
     for (const q of qs) await c.waitFor(q.id, x => x.state === "asking", 45_000)
 
-    // Replay the planned work with one slot left after a lost start reply.
-    // Separate IDs keep the dispatcher tickets out of the timed run below.
-    const { queueBuilder } = await import("../../src/engine/builder-dispatch.ts")
-    const { attemptKey } = await import("../../src/engine/worker-start.ts")
-    const at = Date.now()
-    const replay = (q: Quest): Kept => ({
-      ...q, id: c.store.newId(), n: q.n + qs.length, state: "working", began: at, ready: at,
-    })
-    const wide = replay(qWide), waiting = replay(qSecond)
-    const copy = (q: Quest, task: KeptTask): KeptTask => ({ ...task, id: `${q.id}-${task.n}`, quest: q.id })
-    const [first, next] = c.tasks(qWide.id)
-    const submitted = copy(wide, first!), sibling = copy(wide, next!), peer = copy(waiting, c.tasks(qSecond.id)[0]!)
-    submitted.workerStart = {
-      key: attemptKey(wide, submitted), token: c.store.newId(), title: t3.titles.party(wide, submitted),
-      server: "alpha", model: p.models.party, branch: `ichor/q${wide.n}-1`, base: `origin/ichor/q${wide.n}`, had: 0,
-    }
-    try {
-      for (const q of [wide, waiting]) c.store.save("quest", q)
-      c.store.save("task", submitted)
-      const offers: KeptTask[] = []
-      await Promise.all([sibling, peer].map(task => queueBuilder(c.store.save("task", task), async reserve => {
-        offers.push(task)
-        if (offers.length > 1) return { wait: "Last slot taken" }
-        reserve()
-        return { server: "delta", thread: task.id, model: p.models.party, link: "", started: at }
-      })))
-      need(offers[0]?.id === peer.id,
-        `Expected ${peer.title} to get the last slot during recovery of ${submitted.title}, got ${offers[0]?.title ?? "no offer"}`)
-      console.log("Builder offers during recovery:", offers.map(t => t.title).join(", "))
-    } finally {
-      for (const t of [submitted, sibling, peer]) c.store.remove("task", t.id)
-      for (const q of [wide, waiting]) c.store.remove("quest", q.id)
+    // Engines before shared dispatch must still run the three-slot trial below.
+    // Only the lost-reply replay needs the dispatcher's reservation callback.
+    if (await Bun.file(new URL("../../src/engine/builder-dispatch.ts", import.meta.url)).exists()) {
+      // Separate IDs keep the dispatcher tickets out of the timed run below.
+      const { queueBuilder } = await import("../../src/engine/builder-dispatch.ts")
+      const { attemptKey } = await import("../../src/engine/worker-start.ts")
+      const at = Date.now()
+      const replay = (q: Quest): Kept => ({
+        ...q, id: c.store.newId(), n: q.n + qs.length, state: "working", began: at, ready: at,
+      })
+      const wide = replay(qWide), waiting = replay(qSecond)
+      const copy = (q: Quest, task: KeptTask): KeptTask => ({ ...task, id: `${q.id}-${task.n}`, quest: q.id })
+      const [first, next] = c.tasks(qWide.id)
+      const submitted = copy(wide, first!), sibling = copy(wide, next!), peer = copy(waiting, c.tasks(qSecond.id)[0]!)
+      submitted.workerStart = {
+        key: attemptKey(wide, submitted), token: c.store.newId(), title: t3.titles.party(wide, submitted),
+        server: "alpha", model: p.models.party, branch: `ichor/q${wide.n}-1`, base: `origin/ichor/q${wide.n}`, had: 0,
+      }
+      try {
+        for (const q of [wide, waiting]) c.store.save("quest", q)
+        c.store.save("task", submitted)
+        const offers: KeptTask[] = []
+        await Promise.all([sibling, peer].map(task => queueBuilder(c.store.save("task", task), async reserve => {
+          offers.push(task)
+          if (offers.length > 1) return { wait: "Last slot taken" }
+          reserve()
+          return { server: "delta", thread: task.id, model: p.models.party, link: "", started: at }
+        })))
+        need(offers[0]?.id === peer.id,
+          `Expected ${peer.title} to get the last slot during recovery of ${submitted.title}, got ${offers[0]?.title ?? "no offer"}`)
+        console.log("Builder offers during recovery:", offers.map(t => t.title).join(", "))
+      } finally {
+        for (const t of [submitted, sibling, peer]) c.store.remove("task", t.id)
+        for (const q of [wide, waiting]) c.store.remove("quest", q.id)
+      }
     }
 
     // Release all three quests into working simultaneously so they compete for the 3 scarce builder slots.
