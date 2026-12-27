@@ -48,9 +48,11 @@ await scenario("Flash verdict bounded recovery starts a fresh text-only review a
   let poisoned = ""
   const { first, calls } = await review(c, false, t => {
     if (!poisoned) { poisoned = t.thread; return image }
-    need(t.thread !== poisoned && /text[- ]only|only text/i.test(t.message), "No fresh text-only instructions")
     return supported(t)
   })
+  // An assertion inside the fake provider becomes a failed launch and the engine retries it.
+  const retry = await c.waitUntil("second Flash review", () => calls[1])
+  need(retry.thread !== poisoned && /text[- ]only|only text/i.test(retry.message), "No fresh text-only instructions")
   const done = await c.waitFor(first.id, q => q.state === "delivered") as Kept
   need(calls.length === 2 && done.judge?.thread === calls[1]?.thread && done.threads?.includes(poisoned), "Lost or reused poisoned thread")
   need(done.evidence?.[0]?.includes("greeting.txt") && done.passed === first.commit, "Missing independent verdict")
