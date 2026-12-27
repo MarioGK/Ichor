@@ -284,6 +284,23 @@ try {
   })
 
   await withPage({ viewport: "phone" }, async page => {
+    await page.cdp("Page.addScriptToEvaluateOnNewDocument", {
+      source: `
+        class FakeWebSocket {
+          static OPEN = 1
+          static CLOSED = 3
+          readyState = 1
+          onopen = null
+          onclose = null
+          onmessage = null
+          onerror = null
+          constructor(url) { this.url = url }
+          send() {}
+          close() { this.readyState = 3 }
+        }
+        Object.defineProperty(window, "WebSocket", { configurable: true, writable: true, value: FakeWebSocket })
+      `,
+    })
     const fresh = async (): Promise<Meta> => {
       requests.length = 0
       await page.goto(server!.url)
