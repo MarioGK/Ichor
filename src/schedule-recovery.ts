@@ -63,7 +63,13 @@ export function recoveries(): Recovery[] {
   const latest = new Map<string, Routine>()
   const successes = new Map<string, number>()
   const history = all("routine")
+  const resumed = new Set(history.flatMap(r => r.kind === "threads" && r.resumes ? [r.resumes] : []))
+  let newestTimed = -1
   for (const r of history) {
+    if (r.kind === "threads") {
+      if (r.manual === false) newestTimed = Math.max(newestTimed, r.slot ?? r.at)
+      if (resumed.has(r.id)) continue
+    }
     const group = r.kind + "/" + r.project
     if (r.state === "done" || r.state === "undone") {
       successes.set(group, Math.max(successes.get(group) ?? 0, r.at))
@@ -79,6 +85,8 @@ export function recoveries(): Recovery[] {
     if ((successes.get(group) ?? -1) > r.at) continue
     const id = schedules[r.kind]
     const launch = identity(r, id)
+    // A later timed pass has already claimed the clock. A failed Run now does not cancel a wait.
+    if (id === "threads" && !launch.manual && launch.slot < newestTimed) continue
     const project = id === "threads" ? undefined : get("project", r.project)
     const due = recoveryTime(r, history, get("schedule", id), project, launch)
     if (due === undefined) continue
