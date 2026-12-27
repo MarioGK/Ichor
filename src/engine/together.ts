@@ -127,7 +127,7 @@ export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
   const typecheck = needsIchorTypecheck(p)
-  if (typecheck && !sameGitObjectFormat(j.head, j.tree, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
+  if (typecheck && !sameGitObjectFormat(j.head, j.tree, j.main, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
     return { wait: "Waiting for matching Git object IDs for TypeScript verification." }
   }
   const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
@@ -262,7 +262,7 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
   const j = was ?? (ready.length === 1 && ready[0]!.clash ? await ownVersion(p, ready[0]!) : await joinAll(p, ready))
   if (typecheck && (!ready.every(same) || !ready.every(unchanged))) return
   if ("wait" in j) { for (const q of ready) if (same(q)) wait(q, j); return }
-  if (typecheck && !sameGitObjectFormat(j.head, j.tree, ...ready.map(q => q.commit))) {
+  if (typecheck && !sameGitObjectFormat(j.head, j.tree, j.main, ...ready.map(q => q.commit))) {
     for (const q of ready) waitForIds(q)
     return
   }
