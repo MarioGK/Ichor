@@ -63,15 +63,18 @@ export function PlanReview({ draft, reply, projects, close }: { draft: PlanDraft
   const started = !!draft.quests?.length
   const count = briefs.length
   const ready = briefs.filter(b => !b.after.length).length
+  const launched = started ? briefs.map((b, i) => quests.find(q => q.id === draft.quests?.[i] && q.project === b.project)) : []
+  const delivered = launched.filter(q => q?.state === "delivered").length
   return <>
-    <p>{reply.text}</p>
+    {!started && <p>{reply.text}</p>}
     <div className="brain-line">
       <b>{count} {count === 1 ? "quest" : "quests"}</b>
-      {!started && <small>{ready} can begin{ready < count && " · " + (count - ready) + " waiting"}</small>}
+      {started ? <small>{delivered} of {count} delivered</small> :
+        <small>{ready} can begin{ready < count && " · " + (count - ready) + " waiting"}</small>}
     </div>
     {briefs.map((brief, index) => {
       const p = projects.find(p => p.id === brief.project)
-      const q = quests.find(q => q.id === draft.quests?.[index] && q.project === brief.project)
+      const q = launched[index]
       return <details key={index} className="brain-brief">
         <summary>
           <WorkspaceLogo projectId={brief.project} logoId={p?.logo?.show?.id} size={32} surface="plate" />
@@ -80,7 +83,8 @@ export function PlanReview({ draft, reply, projects, close }: { draft: PlanDraft
             <strong>{brief.title}</strong>
             {q ? <State q={q} /> : <small>{brief.reviewOnly ? "Research only · No release" :
               p?.push === "ask" ? "Approval before release" : p?.push === "alone" ? "Automatic release" : "Workspace release rules apply"}</small>}
-            {brief.after.length > 0 && <small>After {brief.after.map(i => briefs[i]?.title).join(", ")}</small>}
+            {q?.state === "delivered" && q.report?.short && <small>{q.report.short}</small>}
+            {brief.after.length > 0 && (!started || q?.state === "posted") && <small>After {brief.after.map(i => briefs[i]?.title).join(", ")}</small>}
           </span>
         </summary>
         <div className="brain-reading">
