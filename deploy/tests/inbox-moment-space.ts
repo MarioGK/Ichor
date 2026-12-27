@@ -1,7 +1,8 @@
 /** Deterministic geometry and placement tests for offscreen Inbox moments.
- * Covers phone (360, 390), desktop (1440 with sidebar and free gutter),
+ * Covers phone (360, 390), desktop (1440 with sidebar and free gutters),
  * keyboard / visualViewport offsets, long unbroken titles, constrained
- * text-only fallback, and strength scaling (none, calm, strong, wild). */
+ * text-only fallback, fully occupied deferral (never overlapping), restored
+ * space after reservation, and strength scaling (none, calm, strong, wild). */
 import assert from "node:assert/strict"
 import {
   estimateCaptionSize,
@@ -10,6 +11,7 @@ import {
   rectInside,
   rectsOverlap,
   type InboxLayoutInput,
+  type InboxPlacementMode,
   type InboxRect,
 } from "../../src/web/effects/inbox-moment.ts"
 import type { Strength } from "../../src/web/effects/types.ts"
@@ -21,10 +23,9 @@ type Case = {
   state: string
   caption: string
   input: Omit<InboxLayoutInput, "measureText">
-  expectMode?: "beside" | "band-bottom" | "band-top" | "text-only"
+  expectMode?: InboxPlacementMode
   expectArt: boolean
   expectCaption: boolean
-  allowCaptionOverlap?: boolean
 }
 
 const SHORT_STATE = "Wound found"
@@ -145,6 +146,24 @@ const cases: Case[] = [
     expectCaption: true,
   },
   {
+    name: "desktop-1440-left-gutter-only",
+    state: SHORT_STATE,
+    caption: SHORT_CAPTION,
+    input: {
+      viewport: { x: 0, y: 0, width: 1440, height: 844 },
+      safe: NO_SAFE,
+      occupied: [
+        { x: 0, y: 0, width: 1440, height: 56 }, // .ib-head
+        { x: 1220, y: 56, width: 220, height: 788 }, // occupied right rail
+      ],
+      content: { x: 290, y: 56, width: 920, height: 788 }, // only left gutter (270px) is free
+      strength: "strong",
+    },
+    expectMode: "beside",
+    expectArt: true,
+    expectCaption: true,
+  },
+  {
     name: "desktop-1440-long-title",
     state: LONG_STATE,
     caption: LONG_CAPTION,
@@ -188,13 +207,73 @@ const cases: Case[] = [
       safe: NO_SAFE,
       occupied: [
         { x: 0, y: 0, width: 390, height: 48 },
-        { x: 12, y: 56, width: 366, height: 112 }, // focused editor leaves < 72px free
+        { x: 12, y: 56, width: 366, height: 112 }, // focused editor leaves 64px free below
       ],
       content: { x: 12, y: 48, width: 366, height: 192 },
       strength: "strong",
     },
     expectMode: "text-only",
     expectArt: false,
+    expectCaption: true,
+  },
+  {
+    name: "fully-occupied-defers",
+    state: SHORT_STATE,
+    caption: SHORT_CAPTION,
+    input: {
+      viewport: { x: 0, y: 0, width: 390, height: 844 },
+      safe: NO_SAFE,
+      occupied: [
+        { x: 0, y: 0, width: 390, height: 48 }, // .ib-head
+        { x: 12, y: 48, width: 366, height: 244 }, // .ib-item #1
+        { x: 12, y: 292, width: 366, height: 244 }, // .ib-item #2
+        { x: 12, y: 536, width: 366, height: 244 }, // .ib-item #3
+        { x: 0, y: 780, width: 390, height: 64 }, // .tabbar
+      ],
+      content: { x: 12, y: 48, width: 366, height: 732 },
+      strength: "strong",
+    },
+    expectMode: "deferred",
+    expectArt: false,
+    expectCaption: false,
+  },
+  {
+    name: "occupied-text-only-rejected",
+    state: SHORT_STATE,
+    caption: SHORT_CAPTION,
+    input: {
+      viewport: { x: 0, y: 0, width: 390, height: 200 },
+      safe: NO_SAFE,
+      occupied: [
+        { x: 0, y: 0, width: 390, height: 48 }, // .ib-head
+        { x: 12, y: 52, width: 366, height: 100 }, // focused editor
+        { x: 12, y: 156, width: 366, height: 40 }, // footer controls
+      ],
+      content: { x: 12, y: 48, width: 366, height: 148 },
+      strength: "strong",
+    },
+    expectMode: "deferred",
+    expectArt: false,
+    expectCaption: false,
+  },
+  {
+    name: "restored-space-after-reservation",
+    state: SHORT_STATE,
+    caption: SHORT_CAPTION,
+    input: {
+      viewport: { x: 0, y: 0, width: 390, height: 844 },
+      safe: NO_SAFE,
+      occupied: [
+        { x: 0, y: 196, width: 390, height: 48 }, // .ib-head shifted down by reservation
+        { x: 12, y: 244, width: 366, height: 268 }, // .ib-item #1
+        { x: 12, y: 512, width: 366, height: 268 }, // .ib-item #2
+        { x: 0, y: 780, width: 390, height: 64 }, // .tabbar
+      ],
+      content: { x: 12, y: 196, width: 366, height: 584 },
+      strength: "strong",
+    },
+    expectMode: "band-top",
+    expectArt: true,
     expectCaption: true,
   },
   {
@@ -229,6 +308,7 @@ for (const c of cases) {
       gap: result.gap,
       art: result.art,
       caption: result.caption,
+      region: result.region,
     }),
   )
 
@@ -238,17 +318,15 @@ for (const c of cases) {
 
   if (result.art) {
     assert.ok(rectInside(result.art, result.container), `${c.name}: art inside safe container`)
-    assert.ok(result.art.width >= 128 && result.art.height >= 68, `${c.name}: art minimum size`)
+    assert.ok(result.art.width >= 148 && result.art.height >= 74, `${c.name}: art minimum size`)
     for (const o of c.input.occupied) {
       assert.equal(rectsOverlap(result.art, o), false, `${c.name}: art overlaps occupied ${JSON.stringify(o)}`)
     }
   }
   if (result.caption) {
     assert.ok(rectInside(result.caption, result.container), `${c.name}: caption inside safe container`)
-    if (!c.allowCaptionOverlap) {
-      for (const o of c.input.occupied) {
-        assert.equal(rectsOverlap(result.caption, o), false, `${c.name}: caption overlaps occupied ${JSON.stringify(o)}`)
-      }
+    for (const o of c.input.occupied) {
+      assert.equal(rectsOverlap(result.caption, o), false, `${c.name}: caption overlaps occupied ${JSON.stringify(o)}`)
     }
   }
   if (result.art && result.caption) {

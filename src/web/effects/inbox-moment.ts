@@ -38,7 +38,7 @@ export type InboxLayoutInput = {
   strength: Strength
 }
 
-export type InboxPlacementMode = "beside" | "band-bottom" | "band-top" | "text-only"
+export type InboxPlacementMode = "beside" | "band-bottom" | "band-top" | "text-only" | "deferred"
 
 export type InboxPlacement = {
   mode: InboxPlacementMode
@@ -69,10 +69,11 @@ type QueuedMoment = {
 
 const PAD = 8
 const GAP = 12
-const MIN_ART_W = 128
-const MIN_ART_H = 68
+const MIN_ART_W = 148
+const MIN_ART_H = 74
 const MIN_TEXT_W = 160
 const GUTTER_MIN_W = 200
+const MIN_CONTENT_H = 140
 const STRENGTH_SCALE: Record<Strength, number> = {
   none: 0,
   calm: 0.82,
@@ -131,6 +132,15 @@ function unionRect(a: InboxRect, b: InboxRect): InboxRect {
     width: Math.max(a.x + a.width, b.x + b.width) - x,
     height: Math.max(a.y + a.height, b.y + b.height) - y,
   }
+}
+
+function intersectRect(a: InboxRect, b: InboxRect): InboxRect | null {
+  const x = Math.max(a.x, b.x)
+  const y = Math.max(a.y, b.y)
+  const right = Math.min(a.x + a.width, b.x + b.width)
+  const bottom = Math.min(a.y + a.height, b.y + b.height)
+  if (right <= x || bottom <= y) return null
+  return { x, y, width: right - x, height: bottom - y }
 }
 
 function isClear(rect: InboxRect, occupied: readonly InboxRect[]): boolean {
@@ -205,20 +215,33 @@ function bestTextOnly(
   container: InboxRect,
   occupied: readonly InboxRect[],
   measureText: InboxLayoutInput["measureText"],
-): InboxRect {
+): InboxRect | null {
   const maxW = Math.max(120, container.width)
   const measured = measureText(maxW)
   const w = Math.min(maxW, Math.max(120, Math.ceil(measured.width)))
-  const h = Math.min(container.height, Math.max(36, Math.ceil(measured.height)))
-  const bands = freeVerticalBands(container.x, container.x + container.width, container.y, container.y + container.height, occupied)
-  const fitting = bands.filter(([t, b]) => b - t >= h)
-  const chosen = fitting.at(-1) ?? bands.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0]
-  const y = chosen
-    ? chosen[1] - chosen[0] >= h
-      ? chosen[1] - h
-      : chosen[0]
-    : container.y + container.height - h
-  return clampRect({ x: container.x + (container.width - w) / 2, y, width: w, height: h }, container)
+  const h = Math.max(36, Math.ceil(measured.height))
+  if (h > container.height) return null
+  const bands = freeVerticalBands(
+    container.x,
+    container.x + container.width,
+    container.y,
+    container.y + container.height,
+    occupied,
+  )
+  const fitting = bands
+    .filter(([t, b]) => b - t >= h)
+    .sort((a, b) => {
+      const aBottom = a[1] >= container.y + container.height / 2 ? 1 : 0
+      const bBottom = b[1] >= container.y + container.height / 2 ? 1 : 0
+      if (aBottom !== bBottom) return bBottom - aBottom
+      return (b[1] - b[0]) - (a[1] - a[0])
+    })
+  for (const [bt, bb] of fitting) {
+    const y = bb >= container.y + container.height / 2 ? bb - h : bt
+    const candidate = clampRect({ x: container.x + (container.width - w) / 2, y, width: w, height: h }, container)
+    if (rectInside(candidate, container) && isClear(candidate, occupied)) return candidate
+  }
+  return null
 }
 
 function horizontalFreeSpan(container: InboxRect, occupied: readonly InboxRect[]): { left: number; right: number } {
@@ -264,9 +287,22 @@ export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
     height: Math.max(0, Math.round(bottom - top)),
   }
 
-  if (strength === "none" || container.width < 120 || container.height < 40) {
+  if (strength === "none") {
     return {
       mode: "text-only",
+      axis: "column",
+      container,
+      art: null,
+      caption: null,
+      region: null,
+      scale: 0,
+      gap: 0,
+    }
+  }
+
+  if (container.width < 120 || container.height < 40) {
+    return {
+      mode: "deferred",
       axis: "column",
       container,
       art: null,
@@ -432,8 +468,21 @@ export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
     }
   }
 
-  // 3. Constrained space: prioritize readable wrapping text and defer artwork.
+  // 3. Constrained space: keep readable wrapping text only when a clear band fits;
+  // otherwise defer until safe rather than painting over Inbox content.
   const caption = bestTextOnly(container, occupied, measureText)
+  if (!caption) {
+    return {
+      mode: "deferred",
+      axis: "column",
+      container,
+      art: null,
+      caption: null,
+      region: null,
+      scale: 0,
+      gap: 0,
+    }
+  }
   return {
     mode: "text-only",
     axis: "column",
@@ -501,33 +550,33 @@ function drawWoundMotif(
   const pulse = 1 + 0.08 * Math.sin(clamp(t / len) * Math.PI * 2)
   const cx = w / 2
   const cy = h / 2
-  const rx = w * 0.44
-  const ry = h * 0.4
+  const rx = w * 0.45
+  const ry = h * 0.45
 
   // Local arterial origin glow (no dark veil).
-  halo(c, cx, cy, Math.min(w, h) * 0.52 * pulse, `rgba(255, 58, 82, ${clamp(0.36 * power, 0.22, 0.55)})`)
+  halo(c, cx, cy, Math.min(w, h) * 0.56 * pulse, `rgba(255, 58, 82, ${clamp(0.36 * power, 0.22, 0.55)})`)
 
   // Primary jagged fault + 3 branching secondary fissures sized from both axes.
   const branches: readonly [number, number][][] = [
     [
-      [cx - rx, cy - ry * 0.72],
-      [cx - rx * 0.42, cy - ry * 0.12],
-      [cx - rx * 0.08, cy + ry * 0.28],
-      [cx + rx * 0.34, cy - ry * 0.18],
-      [cx + rx, cy + ry * 0.68],
+      [cx - rx, cy - ry * 0.86],
+      [cx - rx * 0.42, cy - ry * 0.14],
+      [cx - rx * 0.08, cy + ry * 0.3],
+      [cx + rx * 0.34, cy - ry * 0.2],
+      [cx + rx, cy + ry * 0.82],
     ],
     [
-      [cx - rx * 0.42, cy - ry * 0.12],
-      [cx - rx * 0.68, cy + ry * 0.46],
-      [cx - rx * 0.86, cy + ry * 0.78],
+      [cx - rx * 0.42, cy - ry * 0.14],
+      [cx - rx * 0.68, cy + ry * 0.48],
+      [cx - rx * 0.88, cy + ry * 0.88],
     ],
     [
-      [cx - rx * 0.08, cy + ry * 0.28],
-      [cx + rx * 0.06, cy + ry * 0.84],
+      [cx - rx * 0.08, cy + ry * 0.3],
+      [cx + rx * 0.06, cy + ry * 0.92],
     ],
     [
-      [cx + rx * 0.34, cy - ry * 0.18],
-      [cx + rx * 0.62, cy - ry * 0.76],
+      [cx + rx * 0.34, cy - ry * 0.2],
+      [cx + rx * 0.62, cy - ry * 0.88],
     ],
   ]
 
@@ -612,9 +661,9 @@ function drawBackMotif(
 
   // Fracture rays behind the return arrow.
   const rays: readonly [number, number][][] = [
-    [[cx + w * 0.14, cy], [cx + w * 0.32, cy - h * 0.32], [cx + w * 0.42, cy - h * 0.22]],
-    [[cx + w * 0.14, cy], [cx + w * 0.3, cy + h * 0.3], [cx + w * 0.4, cy + h * 0.36]],
-    [[cx - w * 0.08, cy - h * 0.06], [cx - w * 0.3, cy - h * 0.32]],
+    [[cx + w * 0.14, cy], [cx + w * 0.32, cy - h * 0.38], [cx + w * 0.44, cy - h * 0.26]],
+    [[cx + w * 0.14, cy], [cx + w * 0.3, cy + h * 0.36], [cx + w * 0.42, cy + h * 0.42]],
+    [[cx - w * 0.08, cy - h * 0.06], [cx - w * 0.38, cy - h * 0.38]],
   ]
   c.save()
   c.lineCap = "square"
@@ -641,11 +690,11 @@ function drawBackMotif(
   }
 
   // Large, unmistakable leftward return arrow sliding cleanly left.
-  const shift = lerp(w * 0.09, -w * 0.04, slide)
-  const tipX = cx - w * 0.28 + shift
-  const tailX = cx + w * 0.26 + shift
-  const headW = Math.min(w * 0.2, h * 0.34)
-  const headH = Math.min(h * 0.34, 40 * s)
+  const shift = lerp(w * 0.06, -w * 0.04, slide)
+  const tipX = cx - w * 0.36 + shift
+  const tailX = cx + w * 0.34 + shift
+  const headW = Math.min(w * 0.22, h * 0.38)
+  const headH = Math.min(h * 0.41, 46 * s)
 
   const traceArrow = () => {
     c.beginPath()
@@ -692,14 +741,44 @@ function drawStuckMotif(
   const thump = Math.exp(-(((k - 0.14) / 0.14) ** 2)) + Math.exp(-(((k - 0.45) / 0.18) ** 2)) * 0.65
   const cx = w / 2
   const cy = h / 2
-  const baseR = Math.min(w * 0.34, h * 0.38)
-  const r = Math.max(22, baseR * (0.94 + 0.12 * Math.sin(Math.min(1, k * 1.4) * Math.PI * 0.65)))
+  const baseR = Math.min(w * 0.38, h * 0.42)
+  const r = Math.max(24, baseR * (0.94 + 0.1 * Math.sin(Math.min(1, k * 1.4) * Math.PI * 0.65)))
   const s = clamp(Math.min(w / 220, h / 100), 0.72, 1.55)
 
   // Local crimson warning halo (no dark veil, no roundRect perimeter).
-  halo(c, cx, cy, r * 1.6, `rgba(212, 19, 40, ${clamp(0.36 * power + 0.16 * thump, 0.24, 0.58)})`)
+  halo(c, cx, cy, r * 1.65, `rgba(212, 19, 40, ${clamp(0.36 * power + 0.16 * thump, 0.24, 0.58)})`)
 
   c.save()
+  // Flanking stall barrier bars so the ring reads wide and unmistakably halted.
+  const armOuterX = w * 0.43
+  const armInnerX = Math.min(armOuterX - 10, r + 14 * s)
+  if (armOuterX > armInnerX) {
+    const traceArms = () => {
+      c.beginPath()
+      c.moveTo(cx - armOuterX, cy)
+      c.lineTo(cx - armInnerX, cy)
+      c.moveTo(cx + armInnerX, cy)
+      c.lineTo(cx + armOuterX, cy)
+      c.moveTo(cx - armOuterX, cy - r * 0.36)
+      c.lineTo(cx - armOuterX, cy + r * 0.36)
+      c.moveTo(cx + armOuterX, cy - r * 0.36)
+      c.lineTo(cx + armOuterX, cy + r * 0.36)
+    }
+    c.lineCap = "square"
+    traceArms()
+    c.lineWidth = 8.5 * s
+    c.strokeStyle = "rgba(212, 19, 40, 0.85)"
+    c.stroke()
+    traceArms()
+    c.lineWidth = 4.2 * s
+    c.strokeStyle = "#ff6279"
+    c.stroke()
+    traceArms()
+    c.lineWidth = 1.8 * s
+    c.strokeStyle = "#fff4ee"
+    c.stroke()
+  }
+
   // Heavy stalled dashed outer ring.
   c.setLineDash([14 * s, 9 * s])
   c.lineDashOffset = -t * 14 * (1 - inOut(span(t, 0.1, len * 0.75)))
@@ -799,16 +878,34 @@ function toRect(r: DOMRect | DOMRectReadOnly): InboxRect {
 
 function collectOccupied(viewport: InboxRect): { occupied: InboxRect[]; content?: InboxRect } {
   const occupied: InboxRect[] = []
-  const add = (el: Element | null | undefined, pad = 0) => {
+  const add = (el: Element | null | undefined, pad = 0, clip?: InboxRect | null) => {
     if (!el || !el.isConnected) return
     const r = el.getBoundingClientRect()
     if (r.width <= 0 || r.height <= 0) return
-    occupied.push({ x: r.left - pad, y: r.top - pad, width: r.width + pad * 2, height: r.height + pad * 2 })
+    const expanded: InboxRect = {
+      x: r.left - pad,
+      y: r.top - pad,
+      width: r.width + pad * 2,
+      height: r.height + pad * 2,
+    }
+    const final = clip ? intersectRect(expanded, clip) : intersectRect(expanded, viewport)
+    if (final && final.width > 0 && final.height > 0) occupied.push(final)
   }
 
-  for (const el of document.querySelectorAll(".tabbar, .ib-head, .effect-captions, dialog[open], [aria-modal='true'], nav, .rail, .menu")) {
+  for (const el of document.querySelectorAll(".tabbar, .effect-captions, dialog[open], [aria-modal='true'], nav, .rail, .menu")) {
     if (el.closest(".ib-page") && el.matches("nav")) continue
     add(el, 2)
+  }
+
+  const pageEl = document.querySelector(".ib-page")
+  const pageClip = pageEl ? intersectRect(toRect(pageEl.getBoundingClientRect()), viewport) : null
+  if (pageEl && pageClip) {
+    add(pageEl.querySelector(".ib-head"), 2, pageClip)
+    for (const el of pageEl.querySelectorAll(".ib-item, .ib-body > p[role='status'], .ib-body > button, .ib-empty")) {
+      add(el, 2, pageClip)
+    }
+  } else {
+    add(document.querySelector(".ib-head"), 2)
   }
 
   const focused = document.activeElement
@@ -821,11 +918,18 @@ function collectOccupied(viewport: InboxRect): { occupied: InboxRect[]; content?
   if (contentEl) {
     const cr = contentEl.getBoundingClientRect()
     if (cr.width > 0 && cr.height > 0 && cr.right > viewport.x && cr.left < viewport.x + viewport.width) {
-      content = toRect(cr)
+      content = {
+        x: cr.left,
+        y: pageClip ? pageClip.y : Math.max(viewport.y, cr.top),
+        width: cr.width,
+        height: pageClip ? pageClip.height : Math.max(0, Math.min(viewport.y + viewport.height, cr.bottom) - Math.max(viewport.y, cr.top)),
+      }
     }
   }
   return { occupied, content }
 }
+
+let windowFocused = typeof document === "undefined" || typeof document.hasFocus !== "function" ? true : document.hasFocus()
 
 class ActiveInboxScene {
   readonly item: QueuedMoment
@@ -843,8 +947,14 @@ class ActiveInboxScene {
   private animElapsedS = 0
   private lastFrameAt = 0
   private still = false
+  private started = false
   private ended = false
   private placement: InboxPlacement | null = null
+  private reservedPage: HTMLElement | null = null
+  private reservedSide: "top" | "bottom" | null = null
+  private reservedPx = 0
+  private prevMarginTop = ""
+  private prevMarginBottom = ""
 
   constructor(item: QueuedMoment) {
     this.item = item
@@ -936,6 +1046,108 @@ class ActiveInboxScene {
     document.documentElement.append(this.box)
   }
 
+  private clearReservation() {
+    if (!this.reservedPage) return
+    this.reservedPage.style.marginTop = this.prevMarginTop
+    this.reservedPage.style.marginBottom = this.prevMarginBottom
+    this.reservedPage = null
+    this.reservedSide = null
+    this.reservedPx = 0
+    this.prevMarginTop = ""
+    this.prevMarginBottom = ""
+  }
+
+  private applyReservation(page: HTMLElement, side: "top" | "bottom", px: number) {
+    if (this.reservedPage && this.reservedPage !== page) this.clearReservation()
+    if (!this.reservedPage) {
+      this.reservedPage = page
+      this.prevMarginTop = page.style.marginTop
+      this.prevMarginBottom = page.style.marginBottom
+    }
+    this.reservedSide = side
+    this.reservedPx = px
+    if (side === "top") {
+      page.style.marginTop = `${px}px`
+      page.style.marginBottom = this.prevMarginBottom
+    } else {
+      page.style.marginTop = this.prevMarginTop
+      page.style.marginBottom = `${px}px`
+    }
+  }
+
+  private tryReserveBand(viewport: InboxRect, safe: InboxSafeInsets, strength: Strength): boolean {
+    const page = document.querySelector<HTMLElement>(".ib-page")
+    if (!page || !page.isConnected) return false
+    const factor = STRENGTH_SCALE[strength]
+    if (factor <= 0) return false
+
+    const rawTop = viewport.y + safe.top + PAD
+    const rawBottom = viewport.y + viewport.height - safe.bottom - PAD
+    const rawLeft = viewport.x + safe.left + PAD
+    const rawRight = viewport.x + viewport.width - safe.right - PAD
+    const chrome: InboxRect[] = []
+    for (const el of document.querySelectorAll(".tabbar, .effect-captions, dialog[open], [aria-modal='true'], nav, .rail, .menu")) {
+      if (el.closest(".ib-page") && el.matches("nav")) continue
+      const r = el.getBoundingClientRect()
+      if (r.width <= 0 || r.height <= 0) continue
+      const clipped = intersectRect(toRect(r), viewport)
+      if (clipped) chrome.push(clipped)
+    }
+
+    const rawContainer: InboxRect = {
+      x: Math.round(rawLeft),
+      y: Math.round(rawTop),
+      width: Math.max(0, Math.round(rawRight - rawLeft)),
+      height: Math.max(0, Math.round(rawBottom - rawTop)),
+    }
+    const { left, right } = horizontalFreeSpan(rawContainer, chrome)
+    const availW = Math.max(0, right - left)
+    if (availW < 120) return false
+
+    let needed = 0
+    if (availW >= 560) {
+      const targetArtW = Math.floor(clamp(availW * 0.28 * factor, 180, Math.min(360 * factor, availW * 0.44)))
+      const capMaxW = Math.min(520, availW - targetArtW - GAP)
+      if (capMaxW >= MIN_TEXT_W) {
+        const measured = this.measureCaption(capMaxW)
+        const textH = Math.ceil(measured.height)
+        const artH = Math.floor(clamp(Math.max(MIN_ART_H, textH + 16, 136 * factor), MIN_ART_H, 176 * factor))
+        needed = Math.max(artH, textH) + PAD * 2
+      }
+    }
+    if (needed === 0) {
+      const measured = this.measureCaption(availW)
+      const textH = Math.ceil(measured.height)
+      const artH = Math.floor(clamp(Math.min(availW * 0.38, 108 * factor), MIN_ART_H, 128 * factor))
+      needed = artH + GAP + textH + PAD * 2
+    }
+
+    const pageRect = page.getBoundingClientRect()
+    const currentReserve = this.reservedPage === page ? this.reservedPx : 0
+    const visibleTop = Math.max(pageRect.top - (this.reservedSide === "top" ? currentReserve : 0), rawTop)
+    const visibleBottom = Math.min(pageRect.bottom + (this.reservedSide === "bottom" ? currentReserve : 0), rawBottom)
+    const visiblePageH = Math.max(0, visibleBottom - visibleTop)
+    const focused = document.activeElement?.matches("input, textarea, select, [contenteditable]")
+      ? document.activeElement.getBoundingClientRect()
+      : null
+    const minKeep = focused ? Math.max(MIN_CONTENT_H, Math.ceil(focused.height) + 48) : MIN_CONTENT_H
+    if (needed > visiblePageH - minKeep) return false
+
+    let side: "top" | "bottom" = "top"
+    if (focused) {
+      const unshiftedBottom = focused.bottom - (this.reservedSide === "top" ? currentReserve : 0)
+      if (unshiftedBottom + needed > rawBottom - 16) {
+        if (unshiftedBottom <= rawBottom - needed - 16) side = "bottom"
+        else return false
+      }
+    }
+    if (this.reservedPage === page && this.reservedSide === side && Math.abs(this.reservedPx - needed) <= 4) {
+      return false
+    }
+    this.applyReservation(page, side, needed)
+    return true
+  }
+
   private measureCaption = (maxWidth: number): { width: number; height: number } => {
     const prevMax = this.words.style.maxWidth
     const prevWidth = this.words.style.width
@@ -977,8 +1189,12 @@ class ActiveInboxScene {
       height: vv?.height ?? innerHeight,
     }
     const safe = readSafeInsets()
-    const { occupied, content } = collectOccupied(viewport)
-    const placement = planInboxPlacement({
+
+    const currentPage = document.querySelector(".ib-page")
+    if (this.reservedPage && this.reservedPage !== currentPage) this.clearReservation()
+
+    let { occupied, content } = collectOccupied(viewport)
+    let placement = planInboxPlacement({
       viewport,
       safe,
       occupied,
@@ -986,6 +1202,35 @@ class ActiveInboxScene {
       measureText: this.measureCaption,
       strength,
     })
+
+    if (placement.mode === "beside" && this.reservedPage) {
+      this.clearReservation()
+      ;({ occupied, content } = collectOccupied(viewport))
+      placement = planInboxPlacement({
+        viewport,
+        safe,
+        occupied,
+        content,
+        measureText: this.measureCaption,
+        strength,
+      })
+    } else if (placement.mode === "deferred" || placement.mode === "text-only") {
+      if (this.tryReserveBand(viewport, safe, strength)) {
+        ;({ occupied, content } = collectOccupied(viewport))
+        placement = planInboxPlacement({
+          viewport,
+          safe,
+          occupied,
+          content,
+          measureText: this.measureCaption,
+          strength,
+        })
+      }
+      if (placement.mode === "deferred" && this.reservedPage) {
+        this.clearReservation()
+      }
+    }
+
     this.placement = placement
     this.box.dataset.mode = placement.mode
     this.box.dataset.axis = placement.axis
@@ -1020,10 +1265,21 @@ class ActiveInboxScene {
       this.canvas.height = 0
       this.canvas.style.display = "none"
     }
+
+    if (this.started) {
+      if (!placement.caption || !this.isReadable()) {
+        this.pauseHold()
+      } else {
+        this.scheduleHold()
+        if (!this.still && this.animElapsedS < MOTIF_LENGTH_S[this.item.kind]) {
+          this.startAnimationLoop()
+        }
+      }
+    }
   }
 
   private isReadable(): boolean {
-    return !document.hidden
+    return !document.hidden && windowFocused
   }
 
   private spendVisibleTime() {
@@ -1033,12 +1289,21 @@ class ActiveInboxScene {
     }
   }
 
-  private scheduleHold() {
+  private pauseHold() {
+    this.spendVisibleTime()
     if (this.holdTimer !== undefined) {
       clearTimeout(this.holdTimer)
       this.holdTimer = undefined
     }
-    if (this.ended || !this.isReadable()) return
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId)
+      this.rafId = 0
+    }
+  }
+
+  private scheduleHold() {
+    if (this.ended || !this.isReadable() || !this.placement?.caption) return
+    if (this.holdTimer !== undefined) return
     const left = this.item.durationMs - this.elapsedVisibleMs
     if (left <= 0) {
       this.finish()
@@ -1054,28 +1319,25 @@ class ActiveInboxScene {
   }
 
   start() {
+    this.started = true
     this.still = reducedMotion()
+    windowFocused = typeof document.hasFocus === "function" ? document.hasFocus() : true
     this.animElapsedS = this.still ? MOTIF_STILL_S[this.item.kind] : 0
     this.layoutAndDraw(this.animElapsedS)
-    this.scheduleHold()
-    if (!this.still && this.isReadable()) {
-      this.startAnimationLoop()
-    }
   }
 
   private startAnimationLoop() {
-    if (this.rafId || this.ended || this.still) return
+    if (this.rafId || this.ended || this.still || !this.isReadable() || !this.placement?.art || !this.ctx) return
+    const ctx = this.ctx
     this.lastFrameAt = performance.now()
     const totalLen = MOTIF_LENGTH_S[this.item.kind]
     const tick = (now: number) => {
       this.rafId = 0
-      if (this.ended || this.still || !this.isReadable()) return
+      if (this.ended || this.still || !this.isReadable() || !this.placement?.art) return
       const dt = clamp((now - this.lastFrameAt) / 1000, 0, 0.1)
       this.lastFrameAt = now
       this.animElapsedS = Math.min(totalLen, this.animElapsedS + dt)
-      if (this.placement?.art && this.ctx) {
-        drawMotif(this.ctx, this.item.kind, this.placement.art.width, this.placement.art.height, this.animElapsedS, POWER[prefs().strength])
-      }
+      drawMotif(ctx, this.item.kind, this.placement.art.width, this.placement.art.height, this.animElapsedS, POWER[prefs().strength])
       if (this.animElapsedS < totalLen) {
         this.rafId = requestAnimationFrame(tick)
       }
@@ -1087,18 +1349,8 @@ class ActiveInboxScene {
     if (this.ended) return
     if (this.isReadable()) {
       this.layoutAndDraw()
-      this.scheduleHold()
-      if (!this.still && this.animElapsedS < MOTIF_LENGTH_S[this.item.kind]) this.startAnimationLoop()
     } else {
-      this.spendVisibleTime()
-      if (this.holdTimer !== undefined) {
-        clearTimeout(this.holdTimer)
-        this.holdTimer = undefined
-      }
-      if (this.rafId) {
-        cancelAnimationFrame(this.rafId)
-        this.rafId = 0
-      }
+      this.pauseHold()
     }
   }
 
@@ -1119,7 +1371,7 @@ class ActiveInboxScene {
       this.layoutAndDraw(this.animElapsedS)
     } else {
       this.layoutAndDraw()
-      if (wasStill) {
+      if (wasStill && this.isReadable() && this.placement?.art) {
         this.animElapsedS = Math.min(this.animElapsedS, MOTIF_STILL_S[this.item.kind] * 0.5)
         this.startAnimationLoop()
       }
@@ -1134,15 +1386,8 @@ class ActiveInboxScene {
   end() {
     if (this.ended) return
     this.ended = true
-    this.spendVisibleTime()
-    if (this.rafId) {
-      cancelAnimationFrame(this.rafId)
-      this.rafId = 0
-    }
-    if (this.holdTimer !== undefined) {
-      clearTimeout(this.holdTimer)
-      this.holdTimer = undefined
-    }
+    this.pauseHold()
+    this.clearReservation()
     this.canvas.width = 0
     this.canvas.height = 0
     this.box.remove()
@@ -1159,6 +1404,14 @@ function ensureWatching() {
   if (stopWatching || typeof window === "undefined" || typeof document === "undefined") return
   const onLayout = () => active?.onEnvironmentChange()
   const onVis = () => active?.onVisibilityChange()
+  const onBlur = () => {
+    windowFocused = false
+    active?.onVisibilityChange()
+  }
+  const onFocus = () => {
+    windowFocused = true
+    active?.onVisibilityChange()
+  }
   const onClear = () => clearInboxMoments()
   const onPref = () => {
     if (POWER[prefs().strength] <= 0) return clearInboxMoments()
@@ -1181,13 +1434,26 @@ function ensureWatching() {
   let ro: ResizeObserver | undefined
   if (typeof ResizeObserver === "function") {
     ro = new ResizeObserver(onLayout)
-    const body = document.querySelector(".ib-body")
-    if (body) ro.observe(body)
+    for (const sel of [".ib-page", ".ib-body", ".effect-captions"]) {
+      const el = document.querySelector(sel)
+      if (el) ro.observe(el)
+    }
   }
+  let mo: MutationObserver | undefined
+  const captionsEl = document.querySelector(".effect-captions")
+  if (captionsEl && typeof MutationObserver === "function") {
+    mo = new MutationObserver(onLayout)
+    mo.observe(captionsEl, { childList: true, subtree: true, characterData: true })
+  }
+  const pageEl = document.querySelector(".ib-page")
+  pageEl?.addEventListener("scroll", onLayout, { passive: true })
   const vv = window.visualViewport
   vv?.addEventListener("resize", onLayout)
   vv?.addEventListener("scroll", onLayout)
   window.addEventListener("resize", onLayout)
+  window.addEventListener("scroll", onLayout, { passive: true })
+  window.addEventListener("blur", onBlur)
+  window.addEventListener("focus", onFocus)
   window.addEventListener("hashchange", onClear)
   window.addEventListener("pagehide", onClear)
   document.addEventListener("visibilitychange", onVis)
@@ -1199,9 +1465,14 @@ function ensureWatching() {
     offDevice()
     offLive()
     ro?.disconnect()
+    mo?.disconnect()
+    pageEl?.removeEventListener("scroll", onLayout)
     vv?.removeEventListener("resize", onLayout)
     vv?.removeEventListener("scroll", onLayout)
     window.removeEventListener("resize", onLayout)
+    window.removeEventListener("scroll", onLayout)
+    window.removeEventListener("blur", onBlur)
+    window.removeEventListener("focus", onFocus)
     window.removeEventListener("hashchange", onClear)
     window.removeEventListener("pagehide", onClear)
     document.removeEventListener("visibilitychange", onVis)
