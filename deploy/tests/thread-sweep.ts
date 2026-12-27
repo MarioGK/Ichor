@@ -86,7 +86,7 @@ mock.module("../../src/thread-safety.ts", () => ({
     if (id === "changed") rows.find(t => t.threadId === id)!.status = "running"
     if (id === "late-keep") save("schedule", { ...get("schedule", "threads")!, keep: ["back", id] })
     if (id === "race") save("task", { ...race, workerStart: pending(branch) } as KeptTask)
-    if (id === "dirty") return { ok: false, why: "unsaved changes token=123456789" }
+    if (id === "dirty") return { ok: false, why: "unsaved changes token=fixture123456789" }
     return { ok: true }
   },
 }))
@@ -98,7 +98,7 @@ const failed = { ok: false, out: "", err: "unavailable" }
 byAgent.run = async (s, script, env) => {
   if (script.includes("thread list")) {
     probes.push(s.id)
-    if (s.id === "away" && away) throw Error("token=123456789")
+    if (s.id === "away" && away) throw Error("token=fixture123456789")
     return ok(JSON.stringify(rows.filter(t => t.server === s.id)))
   }
   if (env.SQL) return ok('@projects [{"id":"t3-p","dir":""}]')
