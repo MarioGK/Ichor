@@ -761,3 +761,8 @@
     display: inline-flex;
   }
 }
+
+.sv-rental-divider {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--seam-2);
+}

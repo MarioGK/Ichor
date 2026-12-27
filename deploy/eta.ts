@@ -6,6 +6,7 @@
  * and all candidate ways, counting both moments and each quest once.
  *
  * Usage: bun run eta [WORKSPACE] [--file F] [--save F] [--json]
+ *        bun run eta --audit [--file F] [--json]
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -790,6 +791,11 @@ function loadFromFile(path: string): { quests: Quest[]; tasks: Task[]; source: s
 }
 
 async function main(argv: string[]) {
+  if (argv.some(arg => arg === "--audit" || arg.startsWith("--audit="))) {
+    const { runAudit } = await import("./eta-audit.ts")
+    return runAudit(argv)
+  }
+
   let fileArg: string | undefined
   let saveArg: string | undefined
   let asJson = false

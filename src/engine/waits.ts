@@ -10,6 +10,7 @@ import { type Kept, type KeptTask, tasksOf, fresh } from "./kept.ts"
 import { type Event, writeQuest, move, times } from "./record.ts"
 import { short, about } from "./say.ts"
 import { checking } from "./worker-start.ts"
+import { previousWorkerWait } from "./worker-terminal.ts"
 import { decisionFor } from "./threads.ts"
 
 export const MEASURING = "The servers are being measured."
@@ -50,6 +51,10 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
       if (!t.after.every(done) || stepIsHeld(q, "task", t.n)) continue
       if (t.workerStart) {
         pending ??= launchCheck(t.workerStart.server)
+        continue
+      }
+      if (t.parked?.verifyTerminal && w?.wait === previousWorkerWait.wait) {
+        pending ??= previousWorkerWait
         continue
       }
       const m = decisionFor(p, q, t)

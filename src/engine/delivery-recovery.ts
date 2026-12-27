@@ -22,7 +22,11 @@ function attempted(q: Kept) {
   if (cause === "live" && !/still runs|does not answer/i.test(why)) return false
   const last = q.events?.findLast(e => e.what === "pushing" || e.step === "send" ||
     ["back", "stopped", "added", "begun", "again", "judge", "passed", "delivered", "large"].includes(e.what))
-  return last ? last.what === "pushing" || last.step === "send" : q.pushed !== undefined
+  if (last) return last.what === "pushing" || last.step === "send"
+  if (q.pushed !== undefined) return true
+  // Older shared pushes can retain the send failure and tested range without the pushing event.
+  return q.events?.findLast(e => e.what === "stuck")?.cause === "send" && q.passed === q.commit &&
+    !!q.tested?.with.includes(q.n) && tasksOf(q).every(t => t.state === "done")
 }
 
 const retries = new Map<string, { episode: string; count: number; at: number }>()

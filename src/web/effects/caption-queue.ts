@@ -1,14 +1,16 @@
 import { leaderHeard, onLive, projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
-import { captionFor, captionMs } from "./captions.ts"
+import { captionMs, captionParts } from "./captions.ts"
 import { captionQueue } from "./caption-clock.ts"
 import type { News } from "./happened.ts"
+import { inboxNoticeTop } from "./inbox-position.ts"
 import { prefs, subscribePrefs } from "./prefs.ts"
 import type { MomentDetail } from "./types.ts"
 
 type Caption = { node: HTMLElement; project?: string; questId?: string; leaderId?: string }
 let strip: HTMLElement | undefined
+let place: (() => void) | undefined
 const announced = new WeakSet<HTMLElement>()
 const queue = captionQueue<Caption>(rows => {
   if (!strip) return
@@ -20,7 +22,7 @@ const queue = captionQueue<Caption>(rows => {
     strip.append(row.node)
     announced.add(row.node)
   }
-  reserve()
+  place?.()
 })
 
 function allowed({ project, questId, leaderId }: Omit<Caption, "node">) {
@@ -37,10 +39,11 @@ function allowed({ project, questId, leaderId }: Omit<Caption, "node">) {
 const deliveries = new Map<string, number>()
 const highlights = new Map<string, number>()
 
-export function captionMoment(detail: MomentDetail) {
+export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElement, d: MomentDetail) => void) {
   if (prefs().strength === "none") return false
-  const delivery = detail.name === "delivered" || detail.name === "live"
-  const ids = delivery && detail.questIds?.length ? new Set(detail.questIds) : [detail.questId]
+  if (detail.name === "wound" && detail.repairCount) return true
+  const delivery = !detail.captionOnly && (detail.name === "delivered" || detail.name === "live")
+  const ids = new Set(delivery && detail.questIds?.length ? detail.questIds : [detail.questId])
   let covered = false
   for (const questId of ids) {
     const q = questId ? questHeard(questId) : undefined
@@ -55,25 +58,42 @@ export function captionMoment(detail: MomentDetail) {
       if (deliveries.get(questId) === ended) { covered = true; continue }
       deliveries.set(questId, ended)
     }
-    if (!delivery && q && document.hidden) {
+    if (!detail.captionOnly && !delivery && q && document.hidden) {
       const last = q.events?.findLast(e => e.what !== "step")
       if (last && (last.what === detail.name || (last.what === "done" && (detail.name === "task" || detail.name === "vein"))
         || (detail.name === "asks" && (q.state === "asking" || q.state === "push?")))) highlights.set(q.id, last.at)
     }
-    const text = captionFor({
+    const parts = captionParts({
       ...detail, project, questId, leaderId,
       questN: (primary ? detail.questN : undefined) ?? q?.n,
       questTitle: (primary ? detail.questTitle : undefined) ?? q?.title,
       leaderName: (primary ? detail.leaderName : undefined) ?? leader?.name,
       count: delivery && questId ? 1 : detail.count,
+      report: delivery && questId ? (primary ? (detail.report ?? !!q?.report) : (q ? !!q.report : detail.report)) : detail.report,
+      stateLabel: delivery && ids.size > 1 ? undefined : (primary ? detail.stateLabel : undefined),
+      stateExplanation: primary ? detail.stateExplanation : undefined,
       questIds: undefined,
     })
     const node = document.createElement("p")
     node.dataset.effectCaption = ""
     node.dataset.moment = detail.name
     if (questId) node.dataset.quest = questId
-    node.textContent = text
-    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(text))
+    if (parts.heading) {
+      const heading = document.createElement("strong")
+      heading.dataset.effectState = ""
+      heading.textContent = parts.heading
+      node.append(heading)
+      if (parts.body) {
+        const body = document.createElement("span")
+        body.dataset.effectText = ""
+        body.textContent = parts.body
+        node.append(" ", body)
+      }
+    } else {
+      node.textContent = parts.body
+    }
+    illustrate?.(node, detail)
+    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
     covered = true
   }
   return covered
@@ -86,15 +106,18 @@ export function captionNews(n: News) {
   const what = event?.what
   const name = n.kind === "live" ? "delivered" : n.kind === "you" ? q.state === "stuck" ? "stuck" : "asks"
     : what === "taken" || what === "passed" || what === "back" ? what : "vein"
-  if (captionMoment({ name, questId: q.id, project: q.project, ended: n.at, taskN: n.kind === "part" ? event?.n : undefined }))
+  const decision = name === "asks" ? (q.state === "push?" ? "release" : q.state === "asking" ? "plan" : undefined) : undefined
+  const why = name === "stuck" || name === "asks" ? q.why : undefined
+  if (captionMoment({
+    name,
+    questId: q.id,
+    project: q.project,
+    ended: n.at,
+    taskN: n.kind === "part" ? event?.n : undefined,
+    ...(decision ? { decision } : {}),
+    ...(why ? { why } : {}),
+  }))
     highlights.set(q.id, n.at)
-}
-
-function reserve() {
-  const app = strip?.parentElement
-  if (!strip || !app) return
-  if (strip.childElementCount) app.style.setProperty("--caption-height", strip.offsetHeight + "px")
-  else app.style.removeProperty("--caption-height")
 }
 
 export function mountCaptions(host: HTMLElement) {
@@ -104,32 +127,53 @@ export function mountCaptions(host: HTMLElement) {
   const modal = 'dialog[open]:not(.atlas-full), [aria-modal="true"]'
   const full = "dialog.atlas-full[open]"
   const watched = modal + ", .atlas-full"
+  const obstacles = ".mn-phonebar, .tabbar, .atlas-controls, .gb-actions, .write, .toast, textarea, input:not([type=hidden])"
   const home = host.parentElement!
+  // Position only the floating notice. The workspace and fullscreen map keep
+  // their original coordinates, even when a long title wraps or the keyboard opens.
+  const position = () => {
+    if (!host.childElementCount) return
+    const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
+    const width = viewport?.width ?? innerWidth
+    let bottom = top + (viewport?.height ?? innerHeight)
+    host.style.width = width + "px"
+    host.style.left = left + "px"
+    const box = host.firstElementChild!.getBoundingClientRect()
+    // Move above stacked controls from the bottom up, independent of DOM order.
+    const controls = document.querySelectorAll(obstacles + ", :focus")
+    const rects = [...controls].filter(el => !host.contains(el)).map(el => el.getBoundingClientRect())
+      .filter(r => r.height && r.width && r.left < box.right && r.right > box.left && r.top >= top + host.offsetHeight)
+      .sort((a, b) => b.top - a.top)
+    for (const r of rects) if (r.top < bottom && r.bottom > bottom - host.offsetHeight) bottom = r.top
+    let y = Math.max(top, bottom - host.offsetHeight)
+    if (host.firstElementChild!.matches(".inbox-moment")) {
+      const inset = box.top - host.getBoundingClientRect().top
+      y = inboxNoticeTop(box, top + inset, y + inset) - inset
+    }
+    host.style.top = y + "px"
+  }
+  place = position
   const refresh = () => {
     filter()
     const parent = document.querySelector(full) ?? home
-    if (host.parentElement !== parent) {
-      host.parentElement?.style.removeProperty("--caption-height")
-      parent.append(host)
-      reserve()
-    }
-    const height = viewport?.height ?? innerHeight
-    host.style.top = (viewport?.offsetTop ?? 0) + "px"
-    host.style.left = (viewport?.offsetLeft ?? 0) + "px"
-    host.style.width = (viewport?.width ?? innerWidth) + "px"
+    if (host.parentElement !== parent) parent.append(host)
     const paused = document.hidden || !document.hasFocus() || document.querySelector(modal)
-    queue.capacity(paused ? 0 : height < 560 ? 1 : 2)
+    queue.capacity(paused ? 0 : 1)
+    position()
   }
   const preference = () => { if (prefs().strength === "none") queue.clear() }
   const off = subscribePrefs(preference)
   const stop = onLive(filter)
-  const size = new ResizeObserver(reserve)
+  const size = new ResizeObserver(position)
   size.observe(host)
+  document.addEventListener("focusin", position)
   const dialogs = new MutationObserver(records => {
     for (const r of records) {
       if (r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(n =>
         n instanceof Element && (n.matches(watched) || n.querySelector(watched)))) return refresh()
     }
+    if (host.childElementCount && records.some(r => [...r.addedNodes, ...r.removedNodes].some(n =>
+      n instanceof Element && (n.matches(obstacles) || n.querySelector(obstacles))))) position()
   })
   dialogs.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open", "aria-modal"] })
   document.addEventListener("visibilitychange", refresh)
@@ -141,6 +185,8 @@ export function mountCaptions(host: HTMLElement) {
     off()
     stop()
     size.disconnect()
+    document.removeEventListener("focusin", position)
+    place = undefined
     dialogs.disconnect()
     document.removeEventListener("visibilitychange", refresh)
     for (const event of ["hashchange", "focus", "blur", "pageshow"]) window.removeEventListener(event, refresh)

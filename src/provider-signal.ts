@@ -29,6 +29,6 @@ export function providerSignal(value: unknown, runs?: number): ProviderSignal | 
   if (maxAttempts === null) signal.maxAttempts = null
   else if (typeof maxAttempts === "number" && Number.isSafeInteger(maxAttempts) && maxAttempts > 0)
     signal.maxAttempts = maxAttempts
-  if (kind === "stalled" && (!signal.retryAt || (signal.repeats ?? 0) < 2)) return
+  if (kind === "stalled" && (!signal.retryAt || signal.retryAt - at < 1_799_000 || (signal.repeats ?? 0) < 2)) return
   return signal
 }

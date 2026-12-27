@@ -113,7 +113,15 @@ async function layout(page: Page, label: string, recording = false) {
     for (const el of document.querySelectorAll(".say *")) {
       if (el.contains(m) || el.contains(s) || m.contains(el) || s.contains(el)) continue;
       const r = el.getBoundingClientRect();
-      if (r.width && r.height && r.left < b.left && r.right > a.right && r.bottom > a.top && r.top < a.bottom &&
+      // Scrolled-away message rows can extend past their visible scrollport.
+      let { left, right, top, bottom } = r
+      for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent)
+        const box = parent.getBoundingClientRect()
+        if (style.overflowX !== "visible") { left = Math.max(left, box.left); right = Math.min(right, box.right) }
+        if (style.overflowY !== "visible") { top = Math.max(top, box.top); bottom = Math.min(bottom, box.bottom) }
+      }
+      if (left < right && top < bottom && left < b.left && right > a.right && bottom > a.top && top < a.bottom &&
           getComputedStyle(el).visibility === "visible" && getComputedStyle(el).opacity !== "0")
         throw Error("Something stands between Dictate and Send: " + el.outerHTML.slice(0,120));
     }
