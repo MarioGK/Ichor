@@ -216,7 +216,7 @@ export const agentServer = Bun.serve({
           ? readdirSync(sd).filter(f => f.endsWith(".json")).flatMap(f => { try { return [JSON.parse(readFileSync(`${sd}/${f}`, "utf8"))] } catch { return [] } })
           : []
         if (!sessions.some(s => s.token === tok && s.subject === "mcp-client")) return new Response("Unauthorized", { status: 401 })
-        const rpc = await r.json() as { id?: unknown; method?: string; params?: { name?: string; arguments?: { threadId?: string } } }
+        const rpc = await r.json() as { id?: unknown; method?: string; params?: { name?: string; arguments?: { threadId?: string; runId?: string } } }
         if (rpc.method === "initialize") return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } }, { headers: { "mcp-session-id": "trial-mcp-1" } })
         if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 })
         if (rpc.method === "tools/call" && rpc.params?.name === "orchestrator_capabilities") {
@@ -225,9 +225,12 @@ export const agentServer = Bun.serve({
           return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(caps) }] } })
         }
         if (rpc.method === "tools/call" && rpc.params?.name === "t3_thread_interrupt") {
-          const threadId = rpc.params.arguments?.threadId
-          if (threadId) finishFakeThread(threadId, "")
-          return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify({ threadId, status: "interrupted" }) }] } })
+          const { threadId, runId } = rpc.params.arguments ?? {}
+          const current = threadId && readFakeThread(threadId)
+          if (!current || current.status !== "running" || !runId || current.messages?.at(-1)?.runId !== runId)
+            return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32602, message: "No matching active turn" } })
+          finishFakeThread(threadId!, "")
+          return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify({ threadId, runId, status: "interrupted" }) }] } })
         }
         return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Unknown method" } })
       }
@@ -334,7 +337,7 @@ export function refuseConfigure(threadId: string) {
 export function clearRefuseConfigure() {
   if (existsSync(refuseConfigureFile)) rmSync(refuseConfigureFile, { force: true })
 }
-export function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: unknown[] | number | null; status?: string; title?: string; runCount?: number; messages?: { role: string; text: string }[]; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null; [k: string]: unknown } | undefined {
+export function readFakeThread(threadId: string): { settled?: boolean; pendingBackgroundTasks?: unknown[] | number | null; status?: string; title?: string; runCount?: number; messages?: { role: string; text: string; runId?: string }[]; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null; [k: string]: unknown } | undefined {
   const p = `${t3Home}/threads/${threadId}.json`
   return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : undefined
 }

@@ -107,7 +107,8 @@ export function isFlash(model: string): boolean {
 
 const GO_FLASH_ROUTES = [FLASH_ANGEL, OPEN_CODE_FLASH, API_FLASH]
 export const OPEN_CODE_GLM = "opencode/zai-coding-plan/glm-5.4"
-export const OPEN_CODE_CHOICE = "OpenCode offers only DeepSeek V4.1 Flash through OpenCode Go and GLM 5.4 through Z.ai Coding Plan."
+export const GLM_53_FAST = "opencode/cliproxy/opencode-go/glm-5.3-fast"
+export const OPEN_CODE_CHOICE = "OpenCode offers DeepSeek V4.1 Flash and GLM 5.3 Fast through OpenCode Go and GLM 5.4 through Z.ai Coding Plan."
 
 /** This is a model selection policy. A thinking level does not change the provider route. */
 export function modelRouteAllowed(value: string): boolean {
@@ -115,7 +116,7 @@ export function modelRouteAllowed(value: string): boolean {
   // Rental Codex clients also list the proxy's Go catalog. Those aliases
   // bypass the chosen account and duplicate Flash in provider searches.
   if (/^codex\/opencode-go\//i.test(key)) return false
-  return provider.toLowerCase() !== "opencode" || key === OPEN_CODE_GLM || GO_FLASH_ROUTES.includes(key)
+  return provider.toLowerCase() !== "opencode" || key === OPEN_CODE_GLM || key === GLM_53_FAST || GO_FLASH_ROUTES.includes(key)
 }
 
 /** Prefer CLI Proxy for Go Flash when available. Keep each account's limits and servers separate. */

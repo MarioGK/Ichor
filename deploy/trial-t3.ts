@@ -209,7 +209,8 @@ if (cmd === "thread" && sub === "show") {
   }
   const messages = n > 0 ? (d.messages ?? []).slice(-n) : []
   console.log(JSON.stringify({
-    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks), pendingQuestionRequestIds: d.pendingQuestionRequestIds ?? null, ...(Array.isArray(d.pendingRequests) ? { pendingRequests: d.pendingRequests } : {}) },
+    thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt,
+      activeRunId: d.status === "running" ? d.messages?.at(-1)?.runId : null, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks), pendingQuestionRequestIds: d.pendingQuestionRequestIds ?? null, ...(Array.isArray(d.pendingRequests) ? { pendingRequests: d.pendingRequests } : {}) },
     messages,
     ...(d.error !== undefined ? { error: d.error } : {}),
   }))

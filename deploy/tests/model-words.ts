@@ -153,8 +153,8 @@ const FULL: Pickable[] = [
   sameJson(bal.models, Object.fromEntries(Object.entries(BALANCED).filter(([tier]) => tier !== "judge")), "Balanced must leave the Angel unchanged when Flash is unavailable")
   // Best uses strongest available (Fable) with max for Leader/Judge.
   need(best.models.leader === "claudeAgent/claude-fable-5-2:max" && best.models.judge === undefined, `Best leader/judge wrong: ${JSON.stringify(best.models)}`)
-  // Saving uses light models for Party and Helpers while keeping Judge strong.
-  need(sav.models.party === "antigravity/gemini-helium:low" && sav.models.helper === "claudeAgent/claude-haiku-5-5:low", `Saving party/helper wrong: ${JSON.stringify(sav.models)}`)
+  // Saving picks a worker Flash route and keeps the workspace helper.
+  need(sav.models.party === "opencode/opencode-go/deepseek-v4.1-flash:low" && sav.models.helper === undefined, `Saving party/helper wrong: ${JSON.stringify(sav.models)}`)
   need(sav.models.judge === undefined, `Saving must leave the Angel unchanged while Flash is unavailable: ${JSON.stringify(sav.models)}`)
 
   // Provider preference (claudeAgent over antigravity) and newest version wins.
