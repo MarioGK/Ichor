@@ -5,6 +5,7 @@ import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
+import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
@@ -273,14 +274,25 @@ type ShownThread = {
 }
 
 export type ThreadShown = {
+  provider?: ProviderSignal
   thread: ShownThread
   messages?: ThreadMessage[]
   error?: unknown
 }
 
-async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false): Promise<ThreadShown | Ran> {
-  const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", ms)
-  const d = read(r.out) as ThreadShown | undefined
+async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false, observe = false): Promise<ThreadShown | Ran> {
+  // One remote request, with optional read-only evidence after a successful show.
+  const command = `"$T3" thread show "$ID" --messages "$N" --json`
+  const env: Record<string, string> = { ID: thread, N: `${messages}` }
+  if (observe) env.PROVIDER_SIGNAL = await providerScript() + "\ndirect_signal(os.environ['ID'])"
+  const r = await cli(s, observe ? `${command} && { python3 -I -c "$PROVIDER_SIGNAL" 2>/dev/null || :; }` : command, env, "", ms)
+  const marker = "\nICHOR_PROVIDER="
+  const split = observe ? r.out.lastIndexOf(marker) : -1
+  const d = read(split < 0 ? r.out : r.out.slice(0, split)) as ThreadShown | undefined
+  if (d?.thread && observe) {
+    const evidence = split < 0 ? undefined : read(r.out.slice(split + marker.length))
+    d.provider = !d.thread.threadId || d.thread.threadId === thread ? providerSignal(evidence, d.thread.runCount) : undefined
+  }
   return d?.thread && (!strict || (r.ok && !r.lost && !d.error)) ? d : r
 }
 
@@ -1485,6 +1497,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
 }
 
 export type Look = {
+  provider?: ProviderSignal
   providerLimited?: boolean
   providerBusy?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
@@ -1555,7 +1568,7 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
 export async function look(r: Run, fresh = false): Promise<Look> {
   if (!serverOf(r)) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   const h = !fresh && r.link ? hear.heard(r) : undefined
-  if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
+  if (h) return { ...(h.provider && { provider: h.provider }), state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
   hear.compare(r, before, real)
   return real
@@ -1564,7 +1577,7 @@ export async function look(r: Run, fresh = false): Promise<Look> {
 async function reallyLook(r: Run): Promise<Look> {
   const s = serverOf(r)
   if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
-  const d = await show(s, r.thread, 1)
+  const d = await show(s, r.thread, 1, 25_000, false, true)
   if (!("thread" in d)) {
     const raw = said(d)
     const gone = GONE.test(raw)
@@ -1600,7 +1613,7 @@ async function reallyLook(r: Run): Promise<Look> {
     }
   }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
-  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt, ...(d.provider && { provider: d.provider }) }
   if (status !== "completed" && status !== "idle") {
     const rawErr = errorText(d.error)
     if (GONE.test(rawErr)) {
