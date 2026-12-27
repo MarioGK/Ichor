@@ -7,7 +7,6 @@ import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
-import { chatArrivals } from "../../src/web/game/chat/arrivals.ts"
 import { lookKey } from "../../src/reply.ts"
 import type { Message, User } from "../../src/types.ts"
 import { project as sampleProject } from "../made-up.ts"
@@ -45,8 +44,10 @@ function eq<T>(actual: T, expected: T, what: string) {
 }
 
 // Arrival follows message identities, including messages folded inside a quest row.
-{
-  const check = chatArrivals()
+async function checkArrivals() {
+  const arrivals = await import("../../src/web/game/chat/arrivals.ts").catch(() => null)
+  if (!arrivals) throw new Error("chat arrival rule module is missing")
+  const check = arrivals.chatArrivals()
   const a = { id: "a", at: 100 }
   const old = { id: "old", at: 20 }
   const grouped = { id: "grouped", at: 100, quest: "q" }
@@ -704,6 +705,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 const chromeBin = findChromium()
 if (!chromeBin) {
+  await checkArrivals()
   console.log("seen.ts passed (pure rules + live store; Chromium not installed, skipping browser checks).")
   process.exit(0)
 }
@@ -1058,7 +1060,12 @@ if (!chromeBin) {
     })()`
     {
       await phone.eval(`location.hash = "#w/many/chat"`)
-      await phone.waitFor(`document.querySelector('[data-msg="m-many-new-24"]') && document.querySelector(".new-line") && ${atBottom}`, "phone opened many at end")
+      await phone.waitFor(`document.querySelector('[data-msg="m-many-new-24"]') && document.querySelector(".new-line")`, "phone loaded many with unread divider")
+      {
+        const end = Date.now() + 4_000
+        while (Date.now() < end && !(await phone.eval<boolean>(atBottom))) await Bun.sleep(30)
+        need(await phone.eval<boolean>(atBottom), "opening many with unread messages must scroll to the latest message")
+      }
       await Bun.sleep(120)
       eq(readOwnerMark("w:many"), manyMark, "automatic opening leaves skipped entries unread")
       await phone.eval(`document.querySelector(".chat").scrollTop -= 550`)
@@ -1398,4 +1405,5 @@ if (!chromeBin) {
   }
 }
 
+await checkArrivals()
 console.log("seen.ts passed (pure rules + live store + Chromium two-device checks).")

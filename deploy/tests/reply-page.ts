@@ -1224,12 +1224,20 @@ try {
       return chat.scrollHeight - chat.clientHeight - chat.scrollTop <= 2 &&
         er.top >= cr.top - 1 && er.bottom <= Math.min(cr.bottom, innerHeight) + 1;
     })()`
-    await guestDeep.waitFor(visibleEnd, "new owner message visible at the end after guest quote jump")
+    const waitVisibleEnd = async (what: string) => {
+      const end = Date.now() + 10_000
+      while (Date.now() < end) {
+        if (await guestDeep.eval<boolean>(visibleEnd)) return
+        await Bun.sleep(30)
+      }
+      throw new Error(what)
+    }
+    await waitVisibleEnd("new owner message did not follow to the end after guest quote jump")
 
     await guestDeep.eval(`document.querySelector(".chat").scrollTop -= 500`)
     await guestDeep.waitFor(`document.querySelector(".fresh")?.textContent.includes("To the end")`, "guest browsed up again")
     await guestDeep.eval(`document.querySelector(".fresh").click()`)
-    await guestDeep.waitFor(visibleEnd, "guest returned manually to the latest message")
+    await waitVisibleEnd("guest did not return manually to the latest message")
 
     // Missing sources cannot establish that an old owner quote was shared.
     eq(await guestDeep.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-msg="m-rdeep-reply-gone"]'))`), false, "guest cannot read a reply quoting a missing owner note")
