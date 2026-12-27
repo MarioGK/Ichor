@@ -509,7 +509,13 @@ const pinnedHistorical = readEvidence()
   assert.equal(report.real.sampleSizes.byOutcome.invalid, 1)
 
   assert.equal(report.real.openOverdue.pending, 1)
-  assert.equal(report.real.openOverdue.unfinished, 1)
+  assert.equal(report.real.openOverdue.unfinished, 2)
+  // Waiting for Go leaves the quest open without starting either deadline.
+  const pending = report.real.rows.find(r => r.id === "mx-pend")
+  assert.ok(pending?.unfinished && pending.outcome === "pending")
+  assert.equal(pending.startAt, null)
+  assert.equal(pending.midOverdue, false)
+  assert.equal(pending.highOverdue, false)
   assert.equal(report.real.openOverdue.midOverdue, 1)
   assert.equal(report.real.openOverdue.highOverdue, 1)
 
