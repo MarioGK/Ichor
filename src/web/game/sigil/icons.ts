@@ -90,8 +90,8 @@ export type UiIconName =
   | "send" | "clip" | "mic" | "stop"
   | "tune" | "server" | "gear" | "out"
   | "file" | "quests" | "chat" | "list"
-  // 7 new primary destinations & media (settings = gear)
-  | "inbox" | "map" | "heroes" | "trophy"
+  // Primary destinations & media (settings = gear)
+  | "inbox" | "heroes" | "trophy"
   | "search" | "voice" | "picture"
   // 10 game-kit Glyphs (from origin/ui/game-kit kit.tsx) + first
   | "check" | "bolt" | "clock" | "repair"
@@ -320,17 +320,6 @@ export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ⢸⣿⣿⣿⣿⣿⣿⣦⣤⣤⣴⣿⣿⣿⣿⣿⣿⡇
     ⠘⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠃
     ⠀⠀⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠀⠀
-  `),
-  map: pixelIcon(`
-    ⠀⠀⠀⠀⢀⠀⢀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡀
-    ⠀⣀⣤⣾⣿⠀⢸⣿⣶⣤⣀⠀⠀⢀⣠⣶⣿⡇
-    ⢸⣿⣿⣿⣿⠀⢸⣿⣿⣿⣿⡇⠀⣿⣿⣿⣿⡇
-    ⢸⣿⣿⣀⣀⠀⢸⡏⠉⢹⣿⡇⠀⣿⣿⡇⠀⠀
-    ⢀⣀⣸⣿⣿⠀⢸⣷⣶⡾⠿⠇⠀⠉⠉⣿⣿⡇
-    ⢸⣿⣿⣿⣿⠀⢸⣿⣿⣧⣤⡄⠀⣶⣶⣿⣿⡇
-    ⢸⣿⣿⣿⣿⠀⢸⣿⣿⣿⣿⡇⠀⣿⣿⣿⣿⡇
-    ⢸⣿⣿⠟⠋⠀⠈⠛⠿⣿⣿⡇⠀⣿⣿⠿⠛⠁
-    ⠘⠉⠀⠀⠀⠀⠀⠀⠀⠀⠉⠃⠀⠋⠁⠀⠀⠀
   `),
   heroes: pixelIcon(`
     ⠀⠀⠀⠀⠀⠀⠀⣠⣶⣶⣄⠀⠀⠀⠀⠀⠀⠀

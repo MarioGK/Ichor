@@ -473,8 +473,7 @@ try {
     need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(msg), `message must have no chat/thread/T3 Code/link:\n${msg}`)
     need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(`${st.now} ${st.next} ${st.you}`), `status must have no chat/thread/T3 Code/link: ${JSON.stringify(st)}`)
   }
-  need(!/\bchat\b/i.test(ownerStatus.you) && /map.*Inbox.*quest/.test(ownerStatus.you),
-    `owner status must name the map, Inbox and quest, never chat: ${ownerStatus.you}`)
+  eq(ownerStatus.you, "Answer in Inbox or on the quest.", "owner status names available answer locations")
   need(!/\bchat\b/i.test(SECRET_NOTICE), `SECRET_NOTICE must never say chat: ${SECRET_NOTICE}`)
   need(prompts.steer("extra").includes("not an answer to a question"), "prompts.steer must say added words are not an answer to a question")
   eq(badge(qWithOpen, { now }), "Question", "badge shows Question")

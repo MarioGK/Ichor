@@ -371,9 +371,13 @@ for (let offset = 0; offset < 256; offset++) {
 
 // 1. Required new icons in icons-more.ts
 const copyCommands = ["copy-link", "copy-text", "copy-name", "copy-number", "copy-path", "copy-code"]
-const openCommands = ["open-tab", "open-chat", "open-map", "open-quest", "open-board", "open-settings", "open-files", "open-inbox"]
+const openCommands = ["open-tab", "open-chat", "open-quest", "open-board", "open-settings", "open-files", "open-inbox"]
 for (const req of ["folder", "more", "gauge", ...copyCommands, ...openCommands, "search-here"]) {
   if (!(req in tables.ext)) failures.push(`Missing required icon "${req}" in src/web/game/sigil/icons-more.ts`)
+}
+
+for (const name of ["map", "open-map", "find-map"]) {
+  if (name in tables.ui || name in tables.ext || name in commandSubjects) failures.push(`Retired map icon "${name}"`)
 }
 
 // Independent parts must compose into distinct silhouettes without erasing one another.
@@ -631,7 +635,7 @@ if (!existsSync(iconsTsxPath)) {
     "open commands": openCommands.filter(name => name in tables.ext).map(label => ({ label, ...resolveUi(label) })),
     states: ALL_QUEST_STATES.map(st => ({ label: st, shapes: STATE_ICONS[st].shapes, grid: STATE_ICONS[st].grid })),
     roles: ALL_ROLES.map(r => ({ label: r, shapes: ROLE_ICONS[r].shapes, grid: ROLE_ICONS[r].grid })),
-    tabs: ["list", "chat", "quests", "map", "heroes", "trophy", "inbox", "server", "gear", "folder", "gauge"]
+    tabs: ["list", "chat", "quests", "heroes", "trophy", "inbox", "server", "gear", "folder", "gauge"]
       .filter(n => n in tables.ui || n in tables.ext)
       .map(n => ({ label: n, ...resolveUi(n) })),
     "writing-box": ["clip", "folder", "mic", "stop", "close", "send"]
