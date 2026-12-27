@@ -1,15 +1,14 @@
-import { deepStrictEqual, equal, notEqual } from "node:assert/strict"
+import { deepStrictEqual, equal } from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { openNeeds } from "../../src/needs.ts"
 import type { Message, Quest, User } from "../../src/types.ts"
-import { atlasModel } from "../../src/web/atlas/model.ts"
 import { counts } from "../../src/web/counts.ts"
 import { collectGoldItems, GodHead, NeedsBar } from "../../src/web/game/chat.tsx"
 import { PhoneBar } from "../../src/web/game/menu.tsx"
 import { liveSnapshot } from "../../src/web/live.ts"
 import { parseRoute } from "../../src/web/routes.ts"
-import { byKey, leaders, NOW, project } from "../made-up.ts"
+import { byKey, NOW, project } from "../made-up.ts"
 
 const help = { n: 3, reasons: [], total: 1 }
 const failed = byKey.stuck_error!
@@ -23,39 +22,12 @@ const blocked: Quest = { ...byKey.planning!, behind: [looking.n], leader: undefi
 const override: Quest = { ...byKey.planning!, id: "override", n: 55, behind: [looking.n], anyway: true }
 const plan = { ...byKey.asking!, n: 56 }
 
-function mapOf(quests: Quest[]) {
-  return atlasModel({ project, quests, leaders, tasks: [], messages: [], sending: [], now: NOW })
-}
-
 const mixed = [blocked, waiting, failed, override, plan, looking, asked]
-const map = mapOf(mixed)
-deepStrictEqual(map.places.map(p => [p.id, p.state, p.sub.split(" · ")[0], p.needs, p.hero]), [
-  [blocked.id, "waiting", "Waiting", false, undefined],
-  [failed.id, "stuck", "Stuck", true, undefined],
-  [asked.id, "stuck", "Stuck", true, undefined],
-  [looking.id, "building", "Looking", false, undefined],
-  [waiting.id, "waiting", "Waiting", false, undefined],
-  [override.id, "building", "Planning", false, override.hero],
-  [plan.id, "needs-plan", "Plan ready", true, undefined],
-])
-deepStrictEqual(map.list.map(p => [p.id, p.group]), [
-  [asked.id, "needs"], [failed.id, "needs"], [plan.id, "needs"],
-  [override.id, "running"], [looking.id, "running"],
-  [waiting.id, "waiting"], [blocked.id, "waiting"],
-])
-deepStrictEqual(map.needs.map(p => p.id), [asked.id, failed.id, plan.id])
-deepStrictEqual(map.citadel.stuckIds, [failed.id, asked.id])
-equal(map.citadel.stuck, 2)
-equal(map.citadel.active, 2)
-notEqual(map.modelKey, mapOf(mixed.map(q => q === blocked ? { ...q, anyway: true } : q)).modelKey)
-// The two places exchange symbols without changing any citadel totals.
-const swapped = mapOf(mixed.map(q => {
-  if (q === looking) return { ...q, help: { ...help, state: "waiting" as const } }
-  if (q === waiting) return { ...q, help: looking.help }
-  return q
-}))
-deepStrictEqual(swapped.citadel, map.citadel)
-notEqual(swapped.modelKey, map.modelKey)
+
+const groups = counts({ projects: [project], quests: mixed, tasks: [], messages: [], users: [], now: NOW }).forProject(project.id)
+deepStrictEqual(groups.youQuests.map(q => q.id), [failed.id, plan.id, asked.id])
+deepStrictEqual(groups.runningQuests.map(q => q.id), [override.id, looking.id])
+deepStrictEqual(groups.waitingQuests.map(q => q.id), [blocked.id, waiting.id])
 
 const owner: User = { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: NOW - 1000 }
 const mirror: Message = {
@@ -108,4 +80,4 @@ function checkChat(messages: Message[], expected: number) {
 
 checkChat([mirror], 1)
 checkChat([mirror, other], 2)
-console.log("Atlas waits, owner priority and citadel damage agree. Chat and phone show one linked need, then two.")
+console.log("Waiting, running and owner decisions are counted separately. Chat and phone show one linked need, then two.")

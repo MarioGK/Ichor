@@ -1,6 +1,6 @@
 /**
  * Verifies that the chat row (QuestLineView), chat head (GodHead), board card (QuestCardView),
- * map (src/web/atlas/index.tsx), and StepLine (src/web/now.tsx) all read the shared 30-second
+ * and StepLine (src/web/now.tsx) all read the shared 30-second
  * clock from useSlowClock() in src/web/game/kit.tsx rather than Date.now() or 60-second rounding.
  */
 import { readFileSync } from "node:fs"
@@ -166,23 +166,6 @@ try {
   Date.now = realDateNow
 }
 
-// Map (src/web/atlas/index.tsx) needs a browser to render; verify in source that etaNow comes from useSlowClock()
-// and that no 60_000 clock rounding remains.
-const atlasPath = join(import.meta.dir, "..", "..", "src", "web", "atlas", "index.tsx")
-const atlasSrc = readFileSync(atlasPath, "utf8")
-need(
-  /import\s*\{[^}]*\buseSlowClock\b[^}]*\}\s*from\s*["']\.\.\/game\/kit\.tsx["']/.test(atlasSrc),
-  "src/web/atlas/index.tsx must import useSlowClock from ../game/kit.tsx",
-)
-need(
-  /\bconst\s+etaNow\s*=\s*useSlowClock\s*\(\s*\)/.test(atlasSrc),
-  "src/web/atlas/index.tsx must set etaNow from useSlowClock()",
-)
-need(
-  !/Math\.(?:floor|round|ceil)\([^)]*60_000\)/.test(atlasSrc) && !/\bclockNow\s*\/\s*60_000\b/.test(atlasSrc),
-  "src/web/atlas/index.tsx must not round the clock to 60_000",
-)
-
 // Also verify src/web/now.tsx StepLine uses useSlowClock() for live eta().
 const nowPath = join(import.meta.dir, "..", "..", "src", "web", "now.tsx")
 const nowSrc = readFileSync(nowPath, "utf8")
@@ -192,4 +175,4 @@ need(
   "src/web/now.tsx must use useSlowClock() for live eta()",
 )
 
-console.log(`eta-clock checks passed (${target.id}: "${expected.short}" at shared clock vs "${later.short}" at Date.now; map and now.tsx use useSlowClock).`)
+console.log(`eta-clock checks passed (${target.id}: "${expected.short}" at shared clock vs "${later.short}" at Date.now; now.tsx uses useSlowClock).`)

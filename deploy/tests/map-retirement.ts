@@ -41,6 +41,18 @@ function source(path: string) {
   // Recorded filenames in queue replay and simulated check output, never executed.
   if (path === "deploy/line-replay.ts") text = text.replace(/const RAW_PATHS = `[^`]*`/, "")
   if (path === "deploy/tests/repairs.ts") text = text.replaceAll('text("deploy/tests/atlas-perf.ts",', 'text("",')
+  // Migration notes cite the old filenames. Only the provenance comments are exempt.
+  if (path === "deploy/tests/workspace-priorities.ts" || path === "deploy/tests/workspace-reviews.ts") {
+    text = text.replace(/^( *(?:\*|\/\/)[^\n]*?)\(ported from [^()\n]+\)/gm, "$1")
+  }
+  // These negative assertions explicitly reject the retired renderer and selectors.
+  if (path === "deploy/tests/gods-directory.ts") {
+    text = text.replace("without GodFort, PixelTerrain or canvas", "")
+      .replace('assert(!html.includes("pixelFort"), `${where}: must not leak pixelFort`)', "")
+  }
+  if (path === "deploy/tests/retained-effects.ts") {
+    text = text.replace(String.raw`/mapOpen|onMap\b|mapBox|map-stage|map-place|\.atlas-|data-(city|place|holds)|citadel|journey|fx-map/i`, "")
+  }
   return text
 }
 

@@ -1,6 +1,5 @@
 /**
  * Pure live Angel review selection and stuck recovery classification for the workspace board.
- * Replaces atlas/cathedral-model.ts without any map or city dependencies.
  */
 import { failedProof, proofProgress, provenRows } from "../../../proven.ts"
 import { inferStuckCause } from "../../../status.ts"

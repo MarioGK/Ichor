@@ -69,13 +69,13 @@ try {
   const { recoverDeliveries, recoveryBatch } = await import("../../src/engine/delivery-recovery.ts")
   const deliveryDue = (q: Quest) => recoveryBatch([q]).has(p.id)
   const timedOut: Partial<Quest> = { pushed: at, why: "It is on main, but app.example.com still runs an older version.", events: [{ what: "stuck", cause: "live", at }] }
-  const { cathedralReviews } = await import("../../src/web/atlas/cathedral-model.ts")
+  const { workspaceReviews } = await import("../../src/web/game/board/reviews.ts")
   const proofs: Quest["proofs"] = [{ id: "earlier", what: { run: "check" }, state: "bad" }]
   const group = [seed(8, a), seed(11, b, { proofs }), seed(13, release, { ...timedOut, proofs })]
   const review = seed(16, release, { proofs, events: [{ what: "stuck", cause: "rounds", at }] })
   assert.equal(deliveryDue(review), false)
-  assert.deepEqual(cathedralReviews(p.id, [...group, review], []).map(r => [r.quest.n, r.state]),
-    [[16, "failed"]], "Only the stalled review belongs in the Cathedral while push and deployment await recovery")
+  assert.deepEqual(workspaceReviews(p.id, [...group, review], []).map(r => [r.quest.n, r.state]),
+    [[16, "failed"]], "Only the stalled review belongs in workspace reviews while push and deployment await recovery")
   probe.running = async () => ({ commit: base })
   assert.deepEqual(recoveryBatch(group).get(p.id), group)
   await recoverDeliveries(p, [group[0]!])

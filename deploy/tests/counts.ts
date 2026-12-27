@@ -1,6 +1,6 @@
 /**
  * One count everywhere: renders Menu, World (start page), Board, Chat head,
- * Blood Atlas (head + needs strip + citadel panel), Servers (head + machines + serverGlance)
+ * Servers (head + machines + serverGlance)
  * and History from the exact same data and moment, reads the rendered numbers out of the HTML
  * text, prints one comparison table, and asserts they agree with each other and with expected numbers.
  *
@@ -12,11 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import { past } from "../../src/history.ts"
 import type { Leader, Message, Project, Quest, Routine, Server, Task, User } from "../../src/types.ts"
-import * as AtlasMod from "../../src/web/atlas/index.tsx"
-import { atlasModel } from "../../src/web/atlas/model.ts"
-import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
 import { resolveView } from "../../src/web/workspace-view.ts"
-import { AtlasSheetView, type CitadelOverview } from "../../src/web/atlas/sheet.tsx"
 import * as BoardMod from "../../src/web/game/board.tsx"
 import { collectGoldItems, GodHead, NeedsBar } from "../../src/web/game/chat.tsx"
 import { serverGlance } from "../../src/web/game/glance.ts"
@@ -952,115 +948,6 @@ const chatForgeHtml = renderToStaticMarkup(createElement(GodHead as any, {
   now: NOW,
 }))
 
-// Blood Atlas (head + needs strip + citadel panel) for Lantern and Forge
-const buildAtlasFor = (p: Project) => {
-  const m = atlasModel({
-    project: p,
-    quests: live.quest,
-    tasks,
-    messages: live.message,
-    sending: [],
-    leaders: live.leader,
-    servers: live.server,
-    now: NOW,
-  } as any)
-  const buildOverview = (AtlasMod as Record<string, unknown>).buildAtlasOverview as
-    | ((project: Project, live: State, tasks: readonly Task[], now: number, byId: typeof m.byId) => {
-        citadelOverview: CitadelOverview
-        runningCount: number
-        agentsCount: number
-        needsCount: number
-      })
-    | undefined
-  const AtlasHeadComp = (AtlasMod as Record<string, unknown>).AtlasHead as
-    | ((props: { project: Project; runningCount: number }) => ReturnType<typeof createElement>)
-    | undefined
-
-  const entries = (needsEntries as any)(p, live.quest, tasks, NOW, {
-    messages: live.message,
-    users: live.user,
-    settings: live.settings[0],
-  })
-  const stripHtml = renderToStaticMarkup(createElement(NeedsStripView, {
-    entries,
-    onOpen: () => {},
-    onAct: () => {},
-  }))
-
-  let overview: CitadelOverview
-  let runningCount: number
-  let headHtml: string
-  if (buildOverview && AtlasHeadComp) {
-    const built = buildOverview(p, live, tasks, NOW, m.byId)
-    overview = built.citadelOverview
-    runningCount = built.runningCount
-    headHtml = renderToStaticMarkup(createElement(AtlasHeadComp, { project: p, runningCount }))
-  } else {
-    // Fallback for running this test against the code before this task: mirror old atlas/index.tsx
-    const g = projectGodGlance(p, live, tasks, NOW)
-    const nowItems = g.running.flatMap(qg => qg.now)
-    const srvHits = new Map<string, number>()
-    for (const d of nowItems) if (d.server) srvHits.set(d.server, (srvHits.get(d.server) ?? 0) + 1)
-    overview = {
-      now: nowItems,
-      nowQuestByKey: {},
-      nextLive: [],
-      liveToday: [],
-      servers: live.server.map(s => ({
-        name: s.id,
-        up: s.on && (s.load ? s.load.online : true),
-        active: srvHits.get(s.id) ?? 0,
-        busy: s.load?.turns ?? 0,
-      })),
-      stats: g.stats,
-      clockNow: NOW,
-    }
-    runningCount = g.running.length
-    headHtml = `<header class="atlas-head"><h1>${p.name}</h1><span>${runningCount} active</span></header>`
-  }
-
-  const sheetHtml = renderToStaticMarkup(createElement(AtlasSheetView, {
-    data: {
-      kind: "citadel",
-      project: p,
-      delivered: m.citadel.delivered,
-      stuck: [],
-      archived: !!p.archived,
-      overview,
-    },
-    open: true,
-    canClose: false,
-    onClose: () => {},
-    onTell: () => true,
-    onAct: () => {},
-    onSelectQuest: () => {},
-  }))
-  const statAgents = Number(sheetHtml.match(/Agents<\/span><span[^>]*>(\d+)<\/span>/i)?.[1] ?? overview.stats.find(s => s.key === "agents")?.value ?? 0)
-  const srvChipText = (srv: string) => {
-    const m2 = sheetHtml.match(new RegExp(`<span class="atlas-srv-name">${srv}</span><span class="atlas-srv-meta[^"]*">([^<]*)</span>`, "i"))
-    return m2 ? m2[1]! : ""
-  }
-  const headText = stripTags(headHtml)
-  const stripNeeds = Number(stripHtml.match(/class="atlas-needs-count">(\d+)</)?.[1] ?? 0)
-  return {
-    model: m,
-    headHtml,
-    headText,
-    headRunning: parseCount(headText, /(\d+)\s+running\b/i),
-    hasOldActiveTag: /\b\d+\s+active\b/i.test(headText) || /\b\d+\s+active\b/i.test(stripTags(sheetHtml)),
-    stripNeeds,
-    overview,
-    sheetHtml,
-    statAgents,
-    nowAgents: overview.now.length,
-    northChip: srvChipText("north"),
-    southChip: srvChipText("south"),
-  }
-}
-
-const mapLantern = buildAtlasFor(lantern)
-const mapForge = buildAtlasFor(forge)
-
 // Servers page + serverGlance
 const serversHtml = renderToStaticMarkup(createElement(Servers, { live, tasks, now: NOW }))
 const serversRead = readServersNumbers(serversHtml)
@@ -1119,7 +1006,7 @@ const worldAgentsHeader = parseCount(stripTags(worldAgentsSec), /Agents at work\
 const worldAgentChips = [...worldAgentsSec.matchAll(/class="wd-being-chip"/g)].length
 const worldAll = { ...parseWords(worldHeadText), agents: worldAgentsHeader }
 
-// Read per-God numbers from Menu row, World citadel, Board, and Chat head
+// Read per-God numbers from Menu row, World directory, Board, and Chat head
 const menuLanternText = stripTags(extractButtonsContaining(menuHtml, ">Lantern<"))
 const menuForgeText = stripTags(extractButtonsContaining(menuHtml, ">Forge Billing<"))
 const worldLanternText = stripTags(extractButtonsContaining(worldHtml, ">Lantern<"))
@@ -1127,8 +1014,8 @@ const worldForgeText = stripTags(extractButtonsContaining(worldHtml, ">Forge Bil
 
 const menuLantern = parseWords(menuLanternText)
 const menuForge = parseWords(menuForgeText)
-const citadelLantern = { ...parseWords(worldLanternText), agents: parseAgents(worldLanternText) }
-const citadelForge = { ...parseWords(worldForgeText), agents: parseAgents(worldForgeText) }
+const directoryLantern = { ...parseWords(worldLanternText), agents: parseAgents(worldLanternText) }
+const directoryForge = { ...parseWords(worldForgeText), agents: parseAgents(worldForgeText) }
 const boardLantern = readBoardNumbers(lanternBoardHtml)
 const boardForge = readBoardNumbers(forgeBoardHtml)
 const chatLantern = readGodHeadNumbers(chatLanternHtml)
@@ -1150,22 +1037,18 @@ console.log([
   "+------------+--------------+---------+---------+---------+---------+",
   row("Lantern", "Expected", EXPECTED.lantern),
   row("Lantern", "Menu row", menuLantern),
-  row("Lantern", "Citadel", citadelLantern),
+  row("Lantern", "Directory", directoryLantern),
   row("Lantern", "Board", boardLantern),
   row("Lantern", "Chat head", chatLantern.status),
   row("Lantern", "Chat bar", { needs: chatBarLantern }),
-  row("Lantern", "Map head", { needs: mapLantern.stripNeeds, running: mapLantern.headRunning }),
-  row("Lantern", "Map citadel", { agents: mapLantern.nowAgents }),
   row("Lantern", "History", { needs: histLantern.youBadges, running: histLantern.runBadges, waiting: histLantern.waitBadges }),
   "+------------+--------------+---------+---------+---------+---------+",
   row("Forge", "Expected", EXPECTED.forge),
   row("Forge", "Menu row", menuForge),
-  row("Forge", "Citadel", citadelForge),
+  row("Forge", "Directory", directoryForge),
   row("Forge", "Board", boardForge),
   row("Forge", "Chat head", chatForge.status),
   row("Forge", "Chat bar", { needs: chatBarForge }),
-  row("Forge", "Map head", { needs: mapForge.stripNeeds, running: mapForge.headRunning }),
-  row("Forge", "Map citadel", { agents: mapForge.nowAgents }),
   row("Forge", "History", { needs: histForge.youBadges, running: histForge.runBadges, waiting: histForge.waitBadges }),
   "+------------+--------------+---------+---------+---------+---------+",
 ].join("\n"))
@@ -1198,18 +1081,12 @@ for (const [label, html] of [
   ["Forge Board", forgeBoardHtml],
   ["Lantern Chat head", chatLanternHtml],
   ["Forge Chat head", chatForgeHtml],
-  ["Lantern Map head", mapLantern.headHtml],
-  ["Lantern Map citadel", mapLantern.sheetHtml],
-  ["Forge Map head", mapForge.headHtml],
-  ["Forge Map citadel", mapForge.sheetHtml],
   ["Servers", serversHtml],
 ] as const) {
   const txt = stripTags(html)
   need(!/\b\d+\s+building\b/i.test(txt), `${label} must never say "N building": ${txt.match(/\b\d+\s+building\b/i)?.[0]}`)
 }
 need(!/\b\d+\s+active\b/i.test(menuServersText), `Menu Servers line must say "N agents", not "N active": "${menuServersText}"`)
-need(!mapLantern.hasOldActiveTag, `Lantern Map must say "running"/"agents", not "N active": "${mapLantern.headText}"`)
-need(!mapForge.hasOldActiveTag, `Forge Map must say "running"/"agents", not "N active": "${mapForge.headText}"`)
 
 need(worldNeedsHeader === EXPECTED.all.needs, `Start page Needs you header=${worldNeedsHeader}, expected ${EXPECTED.all.needs}`)
 need(worldNeedRows === worldNeedsHeader, `Start page Needs you rows (${worldNeedRows}) must equal header number (${worldNeedsHeader})`)
@@ -1217,14 +1094,14 @@ need(worldAgentChips === worldAgentsHeader, `Start page Agents at work chips (${
 need(worldNeedsSec.includes("Should we keep the dark header on print?"), "Start page Needs you must show the God question")
 need(worldNeedsSec.includes("Check invoice rounding on edge cases"), "Start page Needs you must show the unread note")
 
-// Compare per-God Menu row, Citadel, Board, Chat head, Map head/citadel, and History against Expected
-for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo, hist] of [
-  ["Lantern", EXPECTED.lantern, menuLantern, citadelLantern, boardLantern, lanternBoardHtml, chatLantern, mapLantern, histLantern],
-  ["Forge", EXPECTED.forge, menuForge, citadelForge, boardForge, forgeBoardHtml, chatForge, mapForge, histForge],
+// Compare per-God Menu row, Directory, Board, Chat head, and History against Expected
+for (const [godName, exp, menuRow, directory, board, boardHtml, chatHead, hist] of [
+  ["Lantern", EXPECTED.lantern, menuLantern, directoryLantern, boardLantern, lanternBoardHtml, chatLantern, histLantern],
+  ["Forge", EXPECTED.forge, menuForge, directoryForge, boardForge, forgeBoardHtml, chatForge, histForge],
 ] as const) {
   for (const [surface, got] of [
     ["Menu row", menuRow],
-    ["Citadel", citadel],
+    ["Directory", directory],
     ["Board tabs", board],
     ["Board summary", board.summary],
     ["Chat head status", chatHead.status],
@@ -1238,14 +1115,6 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
   need(chatHead.chipNeeds === exp.needs, `${godName} Chat head Needs you chip=${chatHead.chipNeeds}, expected ${exp.needs}`)
   need(chatHead.questsBadge === exp.needs, `${godName} Chat head Quests badge=${chatHead.questsBadge}, expected ${exp.needs}`)
 
-  need(mapInfo.headRunning === exp.running, `${godName} Map head running=${mapInfo.headRunning}, expected ${exp.running}`)
-  need(mapInfo.model.citadel.active === exp.running, `${godName} atlasModel.citadel.active=${mapInfo.model.citadel.active}, expected ${exp.running}`)
-  need(mapInfo.stripNeeds === exp.needs, `${godName} Map Needs strip=${mapInfo.stripNeeds}, expected ${exp.needs}`)
-  need(mapInfo.statAgents === exp.agents, `${godName} Map Citadel Agents stat=${mapInfo.statAgents}, expected ${exp.agents}`)
-  need(mapInfo.nowAgents === exp.agents, `${godName} Map Citadel Now list length (${mapInfo.nowAgents}) must equal Agents (${exp.agents})`)
-  need(parseAgents(mapInfo.northChip) === exp.northAgents, `${godName} Map Citadel north agents="${mapInfo.northChip}", expected ${exp.northAgents}`)
-  need(parseAgents(mapInfo.southChip) === exp.southAgents, `${godName} Map Citadel south agents="${mapInfo.southChip}", expected ${exp.southAgents}`)
-
   need(!hist.hasOldRunningTab, `${godName} History filter must be 'Not finished', not 'Running'`)
   need(!hist.hasOldStillRunning, `${godName} History must not show 'Still running' badge`)
   need(hist.notFinishedTab === exp.openQuests, `${godName} History Not finished tab=${hist.notFinishedTab}, expected ${exp.openQuests}`)
@@ -1253,21 +1122,12 @@ for (const [godName, exp, menuRow, citadel, board, boardHtml, chatHead, mapInfo,
   need(hist.waitBadges === exp.waiting, `${godName} History Waiting badges=${hist.waitBadges}, expected ${exp.waiting}`)
   need(hist.youBadges === exp.questNeeds, `${godName} History Needs you badges=${hist.youBadges}, expected ${exp.questNeeds}`)
 
-  need(citadel.agents === exp.agents, `${godName} Citadel agents=${citadel.agents}, expected ${exp.agents}`)
+  need(directory.agents === exp.agents, `${godName} Directory agents=${directory.agents}, expected ${exp.agents}`)
   need(board.agents === exp.agents, `${godName} Board agents=${board.agents}, expected ${exp.agents}`)
   need(board.needRows === exp.needs, `${godName} Board Needs you rows (${board.needRows}) must equal number (${exp.needs})`)
   need(board.runRows === exp.running, `${godName} Board Running rows (${board.runRows}) must equal number (${exp.running})`)
   need(board.suggestionsCount === exp.suggestions, `${godName} Board Suggestions count=${board.suggestionsCount}, expected ${exp.suggestions}`)
   need(!stripTags(boardHtml).includes("Archived Vault"), `${godName} Board must not show archived workspace`)
-}
-
-// Map Citadel click targets: quest agents open their quest; God / memberGod / routine lead to chat
-{
-  const ov = mapLantern.overview
-  need(ov.nowQuestByKey["task:t-l1-1"] === "q-l-run-1", "Map Citadel quest agent must map to its quest")
-  need(ov.nowHrefByKey?.["god:lantern"] === "w/lantern/chat", `Map Citadel God agent must lead to chat, got ${ov.nowHrefByKey?.["god:lantern"]}`)
-  need(ov.nowHrefByKey?.["god:lantern:members"] === "w/lantern/chat", `Map Citadel memberGod agent must lead to chat, got ${ov.nowHrefByKey?.["god:lantern:members"]}`)
-  need(ov.nowHrefByKey?.["routine:rt-lantern"] === "w/lantern/chat", `Map Citadel routine agent must lead to chat, got ${ov.nowHrefByKey?.["routine:rt-lantern"]}`)
 }
 
 // Chat gold bar (collectGoldItems + NeedsBar) must match counts.ts everywhere:
@@ -1774,4 +1634,4 @@ function checkGodRow(state: State, project: Project, expected: number, more: num
   need(guestGold.length === 0, `Guest Chat gold bar must stay empty, got ${guestGold.length} items`)
 }
 
-console.log("All counts.ts checks passed (Menu, Start, Boards, Chat heads & gold bars, Map head & citadel, Servers, History, conservation, money need, away server, archived places, quiet workspace, member & guest privacy).")
+console.log("All counts.ts checks passed (Menu, Start, Boards, Chat heads & gold bars, Servers, History, conservation, money need, away server, archived places, quiet workspace, member & guest privacy).")
