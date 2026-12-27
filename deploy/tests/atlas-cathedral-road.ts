@@ -68,7 +68,7 @@ for (const [name, width, height, count] of [
   const land = territory(layout, world.citadel.delivered)
   const props = { project, world, layout, selectedId: null, onSelectCitadel: noop, onSelectCity: noop }
   const html = renderToStaticMarkup(createElement(WorldView, props))
-  const links = Array.from(html.matchAll(/<path class="atlas-trade" d="([^"]+)"/g), m => m[1]!)
+  const links = Array.from(html.matchAll(/<path\b(?=[^>]*\sclass="atlas-trade")[^>]*\sd="([^"]+)"/g), m => m[1]!)
   // On the original map the only links were city-to-city trade roads.
   assert.equal(links.length, tradeRoads(layout).length + 1, name + ": missing Cathedral road")
 
