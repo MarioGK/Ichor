@@ -1,5 +1,5 @@
 /** Orders of the page: people. */
-import { check, pipe, strictObject, string } from "valibot"
+import { check, pipe, strictObject, unknown } from "valibot"
 import type { Orders } from "../orders.ts"
 import * as access from "../access.ts"
 import { id, email, parse, vEmail, vId, vOne, vInt } from "../asked.ts"
@@ -7,7 +7,7 @@ import { id, email, parse, vEmail, vId, vOne, vInt } from "../asked.ts"
 const ownerInvite = strictObject({
   project: vId,
   // Sign-in folds ASCII capitals only. Reject addresses vEmail would map to a different identity.
-  email: pipe(string(), check(s => s.toLowerCase() === s.replace(/[A-Z]/g, c => c.toLowerCase()), "Check the email address."), vEmail),
+  email: pipe(unknown(), check(s => typeof s === "string" && s.toLowerCase() === s.replace(/[A-Z]/g, c => c.toLowerCase()), "Check the email address."), vEmail),
   peopleRev: vInt(0, Number.MAX_SAFE_INTEGER),
 })
 
