@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import type { Me } from "../../src/auth.ts"
 import { BALANCED } from "../../src/model-sets.ts"
-import { questConfirmation } from "../../src/quest-confirmation.ts"
 import type { Quest } from "../../src/types.ts"
 
 const home = mkdtempSync("/tmp/ichor-decision-orders-")
@@ -43,7 +42,6 @@ try {
       title: "Work " + n, goal: "Prepare release", ...patch })
   }
   const current = (q: Quest) => get("quest", q.id)!
-  const review = (q: Quest, me: Me) => questConfirmation(view(me, "quest", q)!, get("project", q.project)!)
   const send = (q: Quest, me: Me, what: string, fields: object = {}) => orders.quest({ id: q.id, what, ...fields }, me)
   function deny(q: Quest, me: Me, what: string, fields: object = {}) {
     const before = structuredClone(current(q))
@@ -57,6 +55,13 @@ try {
     assert.ok(events[0]!.at >= q.at && events[0]!.at <= Date.now())
   }
 
+  // Exercise an existing order before loading the new confirmation helper.
+  const stop = make("posted")
+  send(stop, ada, "stop")
+  accepted(stop, ada, "stop", "global")
+
+  const { questConfirmation } = await import("../../src/quest-confirmation.ts")
+  const review = (q: Quest, me: Me) => questConfirmation(view(me, "quest", q)!, get("project", q.project)!)
   const plan = { summary: "First", tests: [], assumed: [], risks: [] }
   const draft = make("asking", { plan })
   const original = { confirmation: review(draft, kim) }
@@ -85,9 +90,6 @@ try {
   send(reject, sam, "stop", rejection)
   deny(reject, ada, "stop", rejection)
   accepted(reject, sam, "reject", "global")
-  const stop = make("posted")
-  send(stop, ada, "stop")
-  accepted(stop, ada, "stop", "global")
   const amendment = make("asking", { plan })
   send(amendment, ada, "change", { text: "Include the route", confirmation: review(amendment, ada) })
   accepted(amendment, ada, "change", "global")
