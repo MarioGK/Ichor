@@ -28,8 +28,61 @@ function cobbleDash(key: string): { dashArray: string; dashOffset: number } {
   }
 }
 
+type Endpoint = { x: number; y: number }
+
 function cleanId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, "")
+}
+
+/** Extract the start and end coordinates from an SVG path string (M/L/C/H/V). */
+function pathEndpoints(d: string): [Endpoint, Endpoint] | null {
+  const tokens = d.match(/[MLCHV]|-?[\d.]+(?:e[-+]?\d+)?/gi)
+  if (!tokens || tokens.length < 3) return null
+  let i = 0
+  let cmd = ""
+  let x = 0
+  let y = 0
+  let start: Endpoint | null = null
+  let end: Endpoint | null = null
+  while (i < tokens.length) {
+    const t = tokens[i]!
+    if (/^[MLCHV]$/i.test(t)) {
+      cmd = t.toUpperCase()
+      i++
+      continue
+    }
+    if (cmd === "M" && i + 1 < tokens.length) {
+      x = Number(tokens[i]!)
+      y = Number(tokens[i + 1]!)
+      i += 2
+      if (!start) start = { x, y }
+      end = { x, y }
+      cmd = "L"
+    } else if (cmd === "L" && i + 1 < tokens.length) {
+      x = Number(tokens[i]!)
+      y = Number(tokens[i + 1]!)
+      i += 2
+      end = { x, y }
+    } else if (cmd === "C" && i + 5 < tokens.length) {
+      x = Number(tokens[i + 4]!)
+      y = Number(tokens[i + 5]!)
+      i += 6
+      end = { x, y }
+    } else if (cmd === "H") {
+      x = Number(tokens[i]!)
+      i += 1
+      end = { x, y }
+    } else if (cmd === "V") {
+      y = Number(tokens[i]!)
+      i += 1
+      end = { x, y }
+    } else {
+      i++
+    }
+  }
+  if (!start || !end) return null
+  if (![start.x, start.y, end.x, end.y].every(Number.isFinite)) return null
+  return [start, end]
 }
 
 /** Shared pixel-aligned cobble grain pattern and stone bank-abutment marker. */
@@ -42,14 +95,14 @@ function RoadDefs({ id }: { id: string }) {
         height="8"
         patternUnits="userSpaceOnUse"
       >
-        <rect width="8" height="8" fill="#523d46" />
+        <rect width="8" height="8" fill="#3a2a33" />
         <rect x="0" y="0" width="3" height="2" fill="#6b505a" />
-        <rect x="4" y="0" width="3" height="2" fill="#46333d" />
-        <rect x="1" y="3" width="4" height="2" fill="#775b65" />
-        <rect x="6" y="3" width="2" height="2" fill="#3c2b35" />
-        <rect x="0" y="6" width="2" height="2" fill="#46333d" />
-        <rect x="3" y="6" width="4" height="2" fill="#634954" />
-        <rect x="7" y="6" width="1" height="1" fill="#896c75" />
+        <rect x="4" y="0" width="3" height="2" fill="#4f3943" />
+        <rect x="1" y="3" width="4" height="2" fill="#7c606a" />
+        <rect x="6" y="3" width="2" height="2" fill="#42303a" />
+        <rect x="0" y="6" width="2" height="2" fill="#4f3943" />
+        <rect x="3" y="6" width="4" height="2" fill="#674d58" />
+        <rect x="7" y="6" width="1" height="1" fill="#8f727b" />
       </pattern>
       <marker
         id={`${id}-abutment`}
@@ -101,7 +154,12 @@ export const BridgeLayers = memo(function BridgeLayers({
   const plankW = deckWidth - 0.8
 
   return (
-    <g className="atlas-bridges" fill="none" aria-hidden="true">
+    <g
+      className="atlas-bridges"
+      data-bridge-prefix={prefix}
+      fill="none"
+      aria-hidden="true"
+    >
       {bridges.map((d, i) => (
         <path
           key={`sh-${prefix}-${i}`}
@@ -111,6 +169,7 @@ export const BridgeLayers = memo(function BridgeLayers({
           strokeOpacity="0.65"
           strokeWidth={shadowW}
           strokeLinecap="butt"
+          strokeLinejoin="round"
         />
       ))}
       {bridges.map((d, i) => (
@@ -123,6 +182,7 @@ export const BridgeLayers = memo(function BridgeLayers({
           strokeDasharray="1.8 9.2"
           strokeDashoffset="2"
           strokeLinecap="butt"
+          strokeLinejoin="round"
         />
       ))}
       {bridges.map((d, i) => (
@@ -133,6 +193,7 @@ export const BridgeLayers = memo(function BridgeLayers({
           stroke="#170f21"
           strokeWidth={railW}
           strokeLinecap="butt"
+          strokeLinejoin="round"
           markerStart={marker}
           markerEnd={marker}
         />
@@ -145,16 +206,19 @@ export const BridgeLayers = memo(function BridgeLayers({
           stroke="#4f352f"
           strokeWidth={edgeW}
           strokeLinecap="butt"
+          strokeLinejoin="round"
         />
       ))}
       {bridges.map((d, i) => (
         <path
           key={`deck-${prefix}-${i}`}
           className="atlas-bridge-deck"
+          data-bridge-deck={i}
           d={d}
           stroke="#6b493c"
           strokeWidth={deckWidth}
           strokeLinecap="butt"
+          strokeLinejoin="round"
         />
       ))}
       {bridges.map((d, i) => (
@@ -166,6 +230,7 @@ export const BridgeLayers = memo(function BridgeLayers({
           strokeWidth={plankW}
           strokeDasharray="1.2 2.4"
           strokeLinecap="butt"
+          strokeLinejoin="round"
         />
       ))}
       {bridges.map((d, i) => (
@@ -178,6 +243,7 @@ export const BridgeLayers = memo(function BridgeLayers({
           strokeDasharray="0.9 2.7"
           strokeDashoffset="1.3"
           strokeLinecap="butt"
+          strokeLinejoin="round"
           strokeOpacity="0.55"
         />
       ))}
@@ -185,7 +251,7 @@ export const BridgeLayers = memo(function BridgeLayers({
   )
 })
 
-/** Heartland radial and trade road surfaces painted in shared layers so intersections join cleanly. */
+/** Heartland radial and trade/Cathedral connector road surfaces painted in shared layers so intersections join cleanly. */
 export const RoadLayers = memo(function RoadLayers({
   roads,
   links,
@@ -199,7 +265,7 @@ export const RoadLayers = memo(function RoadLayers({
   const cobbleFill = `url(#${id}-cobble)`
 
   return (
-    <g className="atlas-roads" fill="none">
+    <g className="atlas-roads" data-layered="true" fill="none">
       <RoadDefs id={id} />
 
       {/* 1. Worn shoulders / trampled verges for all roads before any beds */}
@@ -210,6 +276,7 @@ export const RoadLayers = memo(function RoadLayers({
           <path
             key={`lsh-${i}`}
             className="atlas-road-shoulder atlas-trade-shoulder"
+            data-link-index={i}
             d={d}
             stroke="#1b1222"
             strokeOpacity="0.55"
@@ -245,6 +312,7 @@ export const RoadLayers = memo(function RoadLayers({
         <path
           key={`lb-${i}`}
           className="atlas-road-bed atlas-trade-bed"
+          data-link-index={i}
           d={d}
           strokeWidth={5.2 * widthFactor(`link-b-${i}-${d}`, 0.06)}
           strokeLinecap="round"
@@ -267,6 +335,7 @@ export const RoadLayers = memo(function RoadLayers({
         <path
           key={`ls-${i}`}
           className="atlas-road-surface atlas-trade-surface"
+          data-link-index={i}
           d={d}
           stroke="#46343e"
           strokeWidth={3.6 * widthFactor(`link-s-${i}-${d}`, 0.06)}
@@ -286,13 +355,49 @@ export const RoadLayers = memo(function RoadLayers({
         />
       ))}
 
-      {/* 4. Broken cobble / grit texture pass */}
+      {/* 4. Gate and junction stone approach aprons (blended beneath cobbles, never covering entry steps) */}
+      {(roads.length > 0 || links.length > 0) && (
+        <g className="atlas-gate-approaches" aria-hidden="true">
+          {links.map((d, i) => {
+            const pts = pathEndpoints(d)
+            if (!pts) return null
+            return pts.map((p, end) => (
+              <circle
+                key={`lg-${i}-${end}`}
+                className="atlas-gate-apron"
+                data-link-gate={`${i}-${end}`}
+                cx={p.x}
+                cy={p.y}
+                r={3.2}
+              />
+            ))
+          })}
+          {roads.map(r => {
+            const pts = pathEndpoints(r.d)
+            if (!pts) return null
+            const gate = pts[1]
+            return (
+              <circle
+                key={`rg-${r.id}`}
+                className="atlas-gate-apron"
+                data-gate-hook={r.id}
+                cx={gate.x}
+                cy={gate.y}
+                r={4.2}
+              />
+            )
+          })}
+        </g>
+      )}
+
+      {/* 5. Broken cobble / grit texture pass */}
       {links.map((d, i) => {
         const dash = cobbleDash(`link-c-${i}-${d}`)
         return (
           <path
             key={`lc-${i}`}
             className="atlas-road-cobble atlas-trade-cobble"
+            data-link-index={i}
             d={d}
             stroke={cobbleFill}
             strokeWidth={2.8}
@@ -320,9 +425,14 @@ export const RoadLayers = memo(function RoadLayers({
         )
       })}
 
-      {/* 5. Trade hierarchy line and ordered radial state paths */}
+      {/* 6. Trade / Cathedral connector line and ordered radial state paths */}
       {links.map((d, i) => (
-        <path key={`lt-${i}`} className="atlas-trade" d={d} />
+        <path
+          key={`lt-${i}`}
+          className="atlas-trade"
+          data-link-index={i}
+          d={d}
+        />
       ))}
       {roads.map(r => (
         <path
@@ -334,7 +444,7 @@ export const RoadLayers = memo(function RoadLayers({
         />
       ))}
 
-      {/* 6. Timber/stone bridges over river crossings */}
+      {/* 7. Timber/stone bridges over river crossings */}
       <BridgeLayers
         bridges={bridges}
         prefix="heartland"

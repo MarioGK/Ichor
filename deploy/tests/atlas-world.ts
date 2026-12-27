@@ -526,9 +526,11 @@ for (const tone of ["you", "run", "calm"] as const) {
   }
   const heartBridge = "M 40 120 C 90 118 140 122 190 120"
   const outerBridge = "M 20 260 C 60 250 100 270 140 260"
+  const tradeLink = "M 180 120 C 260 108 340 108 420 120"
+  const cathedralLink = "M 420 120 C 460 114 500 102 540 96"
   const crossingNetwork = {
     layout,
-    links: [] as string[],
+    links: [tradeLink, cathedralLink],
     outer: ["M 10 260 C 60 248 110 272 160 260"],
     bridges: [heartBridge],
     outerBridges: [outerBridge],
@@ -546,10 +548,37 @@ for (const tone of ["you", "run", "calm"] as const) {
   const bodyHtml = html.replace(/<style>[\s\S]*?<\/style>/g, "")
 
   need(bodyHtml.includes("<pattern "), "Crossing fixture missing reusable cobble <pattern>")
+  need(bodyHtml.includes('class="atlas-roads" data-layered="true"'), "Crossing fixture missing layered .atlas-roads hook")
   need(bodyHtml.includes('class="atlas-road-shoulder"'), "Crossing fixture missing worn road shoulders")
+  need(bodyHtml.includes('class="atlas-road-bed"'), "Crossing fixture missing recessed road beds")
   need(bodyHtml.includes('class="atlas-road-surface"'), "Crossing fixture missing joined road surfaces")
   need(bodyHtml.includes('class="atlas-road-cobble"'), "Crossing fixture missing cobble texture paths")
   need(bodyHtml.includes('class="atlas-outer-roads"'), "Crossing fixture missing outer territory roads")
+
+  // Cathedral connector and trade links supplied through network.links share every surface layer.
+  for (const [idx, d] of crossingNetwork.links.entries()) {
+    need(bodyHtml.includes(`class="atlas-road-shoulder atlas-trade-shoulder" data-link-index="${idx}" d="${d}"`),
+      `Crossing fixture missing shared shoulder layer for network.links[${idx}]`)
+    need(bodyHtml.includes(`class="atlas-road-bed atlas-trade-bed" data-link-index="${idx}" d="${d}"`),
+      `Crossing fixture missing shared bed layer for network.links[${idx}]`)
+    need(bodyHtml.includes(`class="atlas-road-surface atlas-trade-surface" data-link-index="${idx}" d="${d}"`),
+      `Crossing fixture missing shared surface layer for network.links[${idx}]`)
+    need(bodyHtml.includes(`class="atlas-road-cobble atlas-trade-cobble" data-link-index="${idx}" d="${d}"`),
+      `Crossing fixture missing shared cobble layer for network.links[${idx}]`)
+    need(bodyHtml.includes(`class="atlas-trade" data-link-index="${idx}" d="${d}"`),
+      `Crossing fixture missing .atlas-trade line for network.links[${idx}]`)
+  }
+
+  // Gate alignment hooks for radial city destinations and link endpoints.
+  const gateGroup = bodyHtml.match(/<g\b[^>]*class="atlas-gate-approaches"[^>]*>/)?.[0]
+  need(gateGroup && readAttr(gateGroup, "aria-hidden") === "true", "Crossing fixture missing aria-hidden .atlas-gate-approaches group")
+  for (const city of world.cities) {
+    need(bodyHtml.includes(`data-gate-hook="${city.id}"`), `Crossing fixture missing gate hook for city "${city.id}"`)
+  }
+  for (let i = 0; i < crossingNetwork.links.length; i++) {
+    need(bodyHtml.includes(`data-link-gate="${i}-0"`) && bodyHtml.includes(`data-link-gate="${i}-1"`),
+      `Crossing fixture missing endpoint gate hooks for network.links[${i}]`)
+  }
 
   for (const cls of [
     "atlas-bridges",
@@ -565,15 +594,26 @@ for (const tone of ["you", "run", "calm"] as const) {
   }
   need(bodyHtml.includes(`d="${heartBridge}"`), "Crossing fixture missing heartland bridge centerline")
   need(bodyHtml.includes(`d="${outerBridge}"`), "Crossing fixture missing outer bridge centerline")
+  need(bodyHtml.includes('data-bridge-deck="0"'), "Crossing fixture missing bridge deck alignment hook")
   need(bodyHtml.includes('marker-start="url(#') && bodyHtml.includes('marker-end="url(#'), "Crossing fixture missing bridge bank abutment markers")
 
   const bridgeGroups = [...bodyHtml.matchAll(/<g\b[^>]*class="atlas-bridges"[^>]*>/g)].map(m => m[0]!)
   need(bridgeGroups.length === 2, `Expected 2 bridge groups (heartland + outer), got ${bridgeGroups.length}`)
+  const bridgePrefixes = new Set(bridgeGroups.map(g => readAttr(g, "data-bridge-prefix")))
+  need(bridgePrefixes.has("heartland") && bridgePrefixes.has("outer"),
+    "Bridge groups must label data-bridge-prefix heartland and outer")
   for (const g of bridgeGroups) {
     need(readAttr(g, "aria-hidden") === "true", "Bridge layers must be aria-hidden")
   }
   const outerRoadsTag = bodyHtml.match(/<g\b[^>]*class="atlas-outer-roads"[^>]*>/)?.[0]
   need(outerRoadsTag && readAttr(outerRoadsTag, "aria-hidden") === "true", "Outer road layers must be aria-hidden")
+
+  // Retained city, citadel and cathedral destinations
+  const retainedPlaces = new Set([...bodyHtml.matchAll(/data-place="([^"]+)"/g)].map(m => m[1]!))
+  need(retainedPlaces.has("citadel") && retainedPlaces.has("cathedral"), "Crossing fixture must retain citadel and cathedral destinations")
+  for (const city of world.cities) {
+    need(retainedPlaces.has(city.id), `Crossing fixture dropped city destination "${city.id}"`)
+  }
 
   const roadTags = [...bodyHtml.matchAll(/<path\b[^>]*class="atlas-road"[^>]*>/g)].map(m => m[0]!)
   need(roadTags.length === world.cities.length, "Crossing fixture altered road count")
@@ -653,7 +693,10 @@ for (const tone of ["you", "run", "calm"] as const) {
     }
   }
 
-  need(/\.atlas-roads[\s\S]*?pointer-events:\s*none/.test(css), "world-map.css must keep road and bridge layers noninteractive")
+  need(/\.atlas-roads[\s\S]*?\.atlas-gate-approaches[\s\S]*?\.atlas-gate-apron[\s\S]*?pointer-events:\s*none/.test(css),
+    "world-map.css must keep road, gate apron and bridge layers noninteractive")
+  need(/\.atlas-road-shoulder[\s\S]*?stroke-linejoin:\s*round/.test(css),
+    "world-map.css must keep round joins on road surface layers for blended junctions")
 
   for (const file of ["world-map.tsx", "world-map.css", "citadel.tsx", "road-surface.tsx"]) {
     const src = readFileSync(join(atlasDir, file), "utf8")
