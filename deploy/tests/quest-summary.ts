@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
 import { say } from "../../src/status.ts"
 import type { Proof, Quest, QuestState, Task } from "../../src/types.ts"
-import { questSummary } from "../../src/web/game/quest/summary.ts"
+
+const summary = new URL("../../src/web/game/quest/summary.ts", import.meta.url)
+assert.ok(await Bun.file(summary).exists(), "Quests need a summary of the current work and proof")
+const { questSummary } = await import("../../src/web/game/quest/summary.ts")
 
 const base: Quest = { id: "mail", n: 7, project: "letters", at: 1, round: 1, state: "posted", title: "Drafts", goal: "Keep unfinished letters." }
 const q = { ...base }
