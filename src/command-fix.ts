@@ -3,6 +3,7 @@
  * Whoever repairs then names the right one, and it is run at once. Before, the whole quest was planned anew for it: 25 December 2026, a
  * quest had the right command after 67 seconds and lost more than 15 minutes. Pure: what was said, and what it changes.
  */
+import { PROOF_COMMAND_MAX, tooLongCommand } from "./proof-command.ts"
 import type { Proof, Prove, Task } from "./types.ts"
 
 export type CommandFix = { was: string; use: string; why: string; files?: string[] }
@@ -16,8 +17,9 @@ export function readCommandFixes(raw: unknown, failed: readonly (string | Prove)
   const out: CommandFix[] = []
   const checks: Prove[] = failed.map(f => typeof f === "string" ? { run: f } : f)
   for (const x of Array.isArray(raw) ? raw.slice(0, 5) : []) {
-    const said = one(x?.was, 2_000), use = typeof x?.use === "string" ? x.use.trim().slice(0, 2_000) : ""
-    const named = checks.find(f => one(f.run, 2_000) === said)
+    if (tooLongCommand(x?.was) || tooLongCommand(x?.use)) continue
+    const said = one(x?.was, PROOF_COMMAND_MAX), use = typeof x?.use === "string" ? x.use.trim() : ""
+    const named = checks.find(f => !tooLongCommand(f.run) && one(f.run, PROOF_COMMAND_MAX) === said)
     const was = named?.run ?? (checks.length === 1 ? checks[0]?.run : undefined)
     if (!was || !use || EMPTY.test(use) || out.some(o => o.was === was)) continue
     const why = one(x.why, 300)

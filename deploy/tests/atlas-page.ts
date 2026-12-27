@@ -169,7 +169,8 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const idxRun = heading("run")
   need(idxYou >= 0 && idxRun > idxYou, "Board must have Needs you and Running groups in made-up data.")
   const boardNeedsSection = boardHtml.slice(idxYou, idxRun)
-  const boardNeedsIds = [...boardNeedsSection.matchAll(/data-quest="([^"]+)"/g)].map(m => m[1]!)
+  // Compare the actual quest rows in order. Their progress bars also carry data-quest.
+  const boardNeedsIds = [...boardNeedsSection.matchAll(/<article\b[^>]*\bdata-quest="([^"]+)"/g)].map(m => m[1]!)
 
   const stripEntries = needsEntries(project, quests, tasks, NOW)
   const stripIds = stripEntries.map(e => e.id)
@@ -221,7 +222,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
 }
 
 // =========================================================================
-// 3. WorldView SSR smoke check (cities, citadel, data-place, never data-quest)
+// 3. WorldView SSR smoke check (cities, citadel, data-place, party captions)
 // =========================================================================
 
 {
@@ -238,7 +239,10 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
     onSelectCity: noop,
     onSelectCitadel: noop,
   }))
-  need(!mapHtml.includes("data-quest"), "WorldView must never render data-quest.")
+  for (const [tag, id] of mapHtml.matchAll(/<[^>]+\bdata-quest="([^"]*)"[^>]*>/g)) {
+    need(tag.includes('class="atlas-journey-label"') && tag.includes('data-motion-caption="party"')
+      && quests.some(q => q.id === id), "WorldView quest marker outside a party caption.")
+  }
   need(/\bclass="(?:[^"]*\s)?atlas-svg(?:\s[^"]*)?"/.test(mapHtml), "WorldView missing atlas-svg.")
   need(mapHtml.includes('data-place="citadel"'), "WorldView missing citadel with data-place='citadel'.")
 
@@ -441,7 +445,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const entryJs = await entryOut.text()
   // Effects query a few .atlas-city* selectors from the entry bundle; assert Atlas UI/code/CSS stays lazy.
   need(
-    !entryJs.includes("atlas-needs")
+    !entryJs.includes("atlas-needs-bar")
     && !entryJs.includes("atlas-city-body")
     && !entryJs.includes("atlas-city-groups")
     && !entryJs.includes("atlas-citadel-body")
@@ -465,7 +469,7 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
 }
 
 // =========================================================================
-// 7. Source hygiene: Composer reuse, chat key, no data-quest in atlas/, OpenNotes link
+// 7. Source hygiene: Composer reuse, chat key, data-quest only for motion captions, OpenNotes link
 // =========================================================================
 
 {
@@ -474,7 +478,9 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   const atlasFiles = readdirSync(atlasDir).filter(f => f.endsWith(".ts") || f.endsWith(".tsx") || f.endsWith(".css"))
   for (const f of atlasFiles) {
     const src = readFileSync(join(atlasDir, f), "utf8")
-    need(!src.includes("data-quest"), `src/web/atlas/${f} must never use data-quest (use data-place).`)
+    const caption = f === "party-journey.tsx" ? "party" : f === "quest-progress.tsx" ? "progress" : null
+    const rest = caption ? src.replace(new RegExp(`data-motion-caption="${caption}"\\s+data-quest=\\{id\\}`), "") : src
+    need(!rest.includes("data-quest"), `src/web/atlas/${f} must only use data-quest on motion captions (otherwise use data-place).`)
   }
 
   const indexSrc = readFileSync(join(atlasDir, "index.tsx"), "utf8")

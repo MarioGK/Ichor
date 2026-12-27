@@ -10,11 +10,83 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 
 | Need | Where to look |
 | --- | --- |
-| Readiness, version, store status and pause flag | `GET /health` returns 503 during startup or shutdown. Check the returned store status separately. |
+| Readiness, version, store status and pause flag | `GET /health` returns 503 during startup or shutdown. Check the returned store status separately; it does not confirm an individual save or private durability. |
 | Current work and timing | `bun deploy/ichor.ts state` and `bun deploy/ichor.ts history WORKSPACE` |
 | A single quest | `bun deploy/ichor.ts quest Q` or `bun deploy/ichor.ts watch Q --details`. Replace Q with the quest number. Watch exits 0 on delivery or 3 when intervention is needed. |
 | Programmatic inspection | Authenticated `/api/state`, `/api/history`, `/api/events` and individual quest, message and media endpoints. Keep responses private. |
 | Actions | Read `bun deploy/ichor.ts help` first. Sending a wish, answering, changing a plan and approving a push affect real work. |
+
+## Audit first estimates against delivery logs
+
+`bun run eta --audit` compares each quest’s first evidenced estimate with finish from the pinned, sanitized historical snapshot. `bun run eta --audit --json` returns the same report as JSON, and `--file PATH` reads the pinned manifest or a byte-identical copy of the pinned snapshot. The command is offline and never uses network credentials. [The audit command](../../deploy/eta-audit.ts) accepts records only through [the evidence reader](../../deploy/eta-evidence.ts), which verifies the manifest’s `sha256`, projected cutoff and source; a made-up source label or edited record is rejected. See [the offline audit test](../../deploy/tests/eta-audit.ts) and [the evidence tests](../../deploy/tests/eta-evidence.ts).
+
+### Authorized refresh
+
+Refresh only through Ichor’s existing authorized access with the owner API key and CLI. Work in a private directory outside the checkout with `umask 077`; never publish the intermediate export. Run `bun run eta WORKSPACE --save "$PRIVATE/export.json" >/dev/null`, then `bun deploy/eta-evidence.ts "$PRIVATE/export.json" > "$PRIVATE/candidate.json"`. The first command reads `/api/state` and `/api/quest/:id`; a keyless fallback fails the second command’s `live-ichor-api` source check. Review the candidate, replace the snapshot as a unit, pin its `sha256` and projected cutoff in [the manifest](../../deploy/eta-evidence.json), and update gap codes and repair counts. A new export renumbers IDs: review original displays and receipts with `questFacts` before renumbering, never by guessed snapshot number. [The evidence reader](../../deploy/eta-evidence.ts) holds the capture rules and [its tests](../../deploy/tests/eta-evidence.ts) cover privacy and rejection.
+
+### Committed record and limits
+
+The committed snapshot has source `live-ichor-api`, numeric cutoff 1798234187216 and UTC cutoff 2026-12-25T21:29:47.216Z. It covers 64 quests, 327 tasks and 3368 recorded events. Rows use neutral snapshot IDs such as `p1-q1`; those are not real quest numbers. Quest numbers in the snapshot were renumbered, so the verified repair references Q17, Q19 and Q47 below come independently from repository history.
+
+The manifest records these evidence gaps:
+
+- `unauthorized`: State refresh returned HTTP 401. No authorized quest detail or message refresh was available.
+- `last-observed`: Cutoff is the last observed timestamp, not the capture time. Event histories may be incomplete.
+- `no-display`: Original displayed estimates, issuance times, conditions and triggers were not retained.
+- `no-receipts`: Delivery markers lack historical live verification, repository receipts and report records.
+- `renumbered`: Quest numbers were renumbered. Repair references come independently from Ichor repository history.
+
+### Coverage and evidence
+
+Of the 64 quests, there are 0 observed, 53 reconstructed and 11 missing estimates. Outcomes are 0 completed, 30 unfinished, 2 stopped, 21 unverified, 11 missing, and 0 pending, invalid or mismatched. At the cutoff 12 unfinished quests are past their midpoint and 15 past their upper bound. Gaps counted in the audit are Original display unavailable: 64, Missing posting event: 6, Delivery type unverified: 32, missing observed first estimate: 64, unverified delivery: 32, missing midpoint: 14 and unknown promise target: 53. Uncertainty counts 64 quests without an observed midpoint, 64 without an observed upper bound and 30 censored because unfinished. Rates describe verified completions with known deadlines; missing estimates and unfinished quests can bias them, and overdue work has no final error yet.
+
+### How estimates and deadlines are counted
+
+Each quest enters once. An **observed** estimate is a contemporaneous owner-facing display with its first revision in the same ID namespace, transcribed by [the evidence reader](../../deploy/eta-evidence.ts); a **reconstructed** estimate replays events and prior delivered quests with [the reconstructor](../../deploy/eta-reconstruct.ts). Reconstructed forecasts cannot establish what the owner saw, and their promise target stays unknown without historical settings. Displayed minutes are already rounded: the midpoint comes from **about** wording and the upper bound from **at most**; an upper-only promise has no midpoint. Deadlines start at issuance, or at the recorded Go or decision trigger for a conditional promise. A condition without an evidenced trigger stays pending and is not scored. Finish kinds stay separate: **live** verification, **repository** delivery and **report** publication. A receipt must match the recorded end time and commit or report reference; conflicting kinds become unknown. A delivered quest without a matching receipt is unverified, not a hit. See [outcome resolution](../../deploy/eta-outcomes.ts), [accuracy arithmetic](../../deploy/eta-accuracy.ts), [reconstruction](../../deploy/eta-reconstruct.ts), [their fixtures](../../deploy/tests/eta-outcomes.ts), [accuracy fixtures](../../deploy/tests/eta-accuracy.ts) and [reconstruction tests](../../deploy/tests/eta-reconstruct.ts).
+
+### Delay attribution and limits
+
+[Elapsed intervals](../../deploy/eta-intervals.ts) partition each quest window once, so overlapping waits are never double-counted. A global pause suspends everything. Otherwise productive work takes precedence over retry, check, Angel review, deployment, unknown, owner, dependency and capacity; an owner wait is charged only when no productive run remains. Unpaired spans stay unknown instead of running to the cutoff. Midpoint and upper-bound overruns overlap inside promise time and are never added to elapsed time. [Cause rankings](../../deploy/eta-rank.ts) order causes by elapsed time and by distinct quests for all rows and for observed, reconstructed, missing and unfinished cohorts; verified repair links do not prove that a delay was avoidable. See [interval fixtures](../../deploy/tests/eta-intervals.ts) and [ranking fixtures](../../deploy/tests/eta-rank.ts).
+
+### Findings from the committed snapshot
+
+No hit percentage is published and every evidence/finish cohort has 0 eligible estimates, because no original owner-facing promise and no delivery finish kind is verified. No observed hit or overrun can be established from this snapshot; reconstructed rows are all unfinished, stopped or unverified and cannot establish completion accuracy. By elapsed time the attributed causes are:
+
+| Cause | Elapsed ms | Quests | Midpoint overrun ms | Upper overrun ms | Repair |
+| --- | --- | --- | --- | --- | --- |
+| dependency | 303320622 | 40 | 85701771 | 62431579 | none |
+| retry | 192214967 | 36 | 135717163 | 107693858 | Q19 |
+| unknown | 171094717 | 64 | 70243924 | 61145000 | none |
+| work | 156958590 | 50 | 37518841 | 24861411 | none |
+| capacity | 42939907 | 37 | 32655153 | 24218153 | Q17 |
+| Angel | 38927224 | 30 | 10949436 | 7767969 | none |
+| check | 24400173 | 33 | 6522223 | 4798312 | none |
+| deployment | 637244 | 28 | 207995 | 215258 | Q47 |
+| owner | 1503 | 1 | 0 | 0 | none |
+
+By frequency the order is unknown (64), work (50), dependency (40), capacity (37), retry (36), check (33), Angel (30), deployment (28), owner (1). These totals are attributed elapsed time, not removable time or proven avoidable delay.
+
+Verified repair references from repository history are Q17 for capacity (builder turns, commit `eeda56728`), Q19 for retry (dispatch, commit `d3995b84e`) and Q47 for deployment (live tracking, commit `c6c863b9c`). [The manifest](../../deploy/eta-evidence.json) pins these references, and [the operations guide check](../../deploy/tests/eta-audit-guide.ts) compares this section with the committed evidence and audit JSON.
+
+## Storage, visibility and failures
+
+[The store](../../src/store.ts) and [private records](../../src/private-store.ts) follow the shared persistence rules in [the write queue](../../src/write-queue.ts).
+
+- **Immediate local visibility.** A saved change updates process memory and notifies local listeners or private readers synchronously, before TerraScale answers. The interface can show the change while storage is slow or unavailable; seeing it does not mean it is durable.
+- **Independent persistence.** Pending writes are tracked per document. A document that storage refuses, or whose request fails, stays pending without blocking writes to other documents in either queue. Against a responsive local fixture, an unrelated write enqueued 80 ms after a failed one reaches storage in under 250 ms in both the public and private queues, including while the failed item keeps failing. This compares with about 17–18 ms when healthy and the roughly 9940 ms delay that motivated the fix.
+- **Deferred failures and uncertain outcomes.** Failures are retried with backoff rather than in a hot loop. A permanent rejection is reported in the store status and log; other documents keep flowing, and the rejected document is never confirmed. Newer edits replace older pending versions of the same document, a delete is never overtaken by an older update, and a retry after an uncertain outcome does not apply twice, overwrite a newer edit or delete, or report success before storage acknowledges it. A timeout or error is never treated as success.
+- **Worker-start confirmation.** [Worker-start confirmation](../../src/store.ts) waits for the specific queued save to be acknowledged by storage, bounded by its deadline. If it times out or the write is rejected, the start is not confirmed; a failed confirmation is never permission to submit the work.
+- **Private isolation.** Private records use their own queue and `private_kv` collection. They share the same immediate-memory, independent-retry and confirmation rules, but never enter the public schema, live feed, `/api/state` or member views.
+- **Bounded shutdown.** Clean shutdown waits a bounded time for pending writes and then exits, so unavailable storage cannot trap the process. Pending work exists only in process memory until storage confirms it.
+- **Limits across restart.** A crash, restart or failed write before confirmation can lose the latest unconfirmed change. Once confirmed, a change survives a restart and is loaded with the other stored documents; unconfirmed pending work from the previous process is not replayed.
+
+`GET /health` reports readiness (503 during startup or shutdown) and, when ready, the pause flags and the store’s kind and `ok` status. That status describes the storage connection and recent queue health; it does not establish that a particular save arrived, that private records are durable, or that in-memory pending work will survive a restart. A healthy response and an updated page can both be true while a specific write is still pending or has been rejected.
+
+### Check storage behavior
+
+Run the local [arrival comparison](../../deploy/tests/store-arrival.ts) with `bun deploy/tests/store-arrival.ts` and the [failure, recovery and shutdown checks](../../deploy/tests/store-recovery.ts) with `bun deploy/tests/store-recovery.ts`. Both use [the local fake TerraScale server](../../deploy/fake-ts.ts) with the real SDK and a responsive local fixture. They cover interrupted submissions, dropped responses after commit, unavailable storage, permanent rejection, coalescing, recovery, deletion ordering, both queues and bounded shutdown. Report medians and individual results from repeated runs. Fixture timings show Ichor’s local behavior under controlled loss, not beta network latency or TerraScale durability.
+
+On beta, verify read-only: inspect `GET /health` (using `store.ok` only as queue status), `bun deploy/ichor.ts state`, the service logs and the affected page or quest through the API. Do not inject storage faults or send synthetic writes to production to test recovery.
 
 ## Audit two project Owner invitations
 

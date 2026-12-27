@@ -567,25 +567,27 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     })()`, "4 valid logos loaded and 404 fell back to sigil")
     await Bun.sleep(200)
 
-    const darkRail = await cdp.eval<Record<string, { kind: string; plate: string | null; current: boolean }>>(`(() => {
+    const readRail = () => cdp.eval<Record<string, { kind: string; plate: string | null; current: boolean }>>(`(() => {
       const out = {};
       for (const btn of document.querySelectorAll(".rail .mn-row")) {
         const name = btn.querySelector(".mn-row-name")?.textContent?.trim() || "";
         const tile = btn.querySelector(".logo-tile");
         const sigil = btn.querySelector("svg.sigil, .gk-sigil");
+        const fort = btn.querySelector(':scope > img[src^="data:image/svg+xml"][width="36"][height="36"]');
         out[name] = {
-          kind: tile ? "logo" : sigil ? "sigil" : "none",
+          kind: tile ? "logo" : sigil ? "sigil" : fort?.complete && fort.naturalWidth > 0 ? "fort" : "none",
           plate: tile?.getAttribute("data-plate") ?? null,
           current: btn.getAttribute("aria-current") === "page",
         };
       }
       return out;
     })()`)
+    const darkRail = await readRail()
     need(darkRail.Amber?.kind === "logo" && darkRail.Amber.plate === null, `Amber dark rail mismatch: ${JSON.stringify(darkRail.Amber)}`)
     need(darkRail.Obsidian?.kind === "logo" && darkRail.Obsidian.plate === "light" && darkRail.Obsidian.current, `Obsidian dark rail mismatch: ${JSON.stringify(darkRail.Obsidian)}`)
     need(darkRail.Ivory?.kind === "logo" && darkRail.Ivory.plate === null, `Ivory dark rail mismatch: ${JSON.stringify(darkRail.Ivory)}`)
     need(darkRail.Meridian?.kind === "logo" && darkRail.Meridian.plate === "light", `Meridian dark rail mismatch: ${JSON.stringify(darkRail.Meridian)}`)
-    need(darkRail.Hearth?.kind === "sigil", `Hearth must show sigil: ${JSON.stringify(darkRail.Hearth)}`)
+    need(darkRail.Hearth?.kind === "fort", `Hearth must show its fort when no logo is configured: ${JSON.stringify(darkRail.Hearth)}`)
     need(darkRail.Zephyr?.kind === "sigil", `Zephyr (404) must fall back to sigil: ${JSON.stringify(darkRail.Zephyr)}`)
 
     // Check chat head, board head, and no logo inside .face. The chat and the board are files of their own, so they come a moment later.
@@ -615,19 +617,10 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     // 2. A phone that is set to light changes nothing: Ichor is always dark.
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] })
     await Bun.sleep(400)
-    const lightRail = await cdp.eval<Record<string, { kind: string; plate: string | null }>>(`(() => {
-      const out = {};
-      for (const btn of document.querySelectorAll(".rail .mn-row")) {
-        const name = btn.querySelector(".mn-row-name")?.textContent?.trim() || "";
-        const tile = btn.querySelector(".logo-tile");
-        const sigil = btn.querySelector("svg.sigil, .gk-sigil");
-        out[name] = { kind: tile ? "logo" : sigil ? "sigil" : "none", plate: tile?.getAttribute("data-plate") ?? null };
-      }
-      return out;
-    })()`)
+    const lightRail = await readRail()
     for (const name of ["Amber", "Obsidian", "Ivory", "Meridian", "Hearth", "Zephyr"])
       need(lightRail[name]?.kind === darkRail[name]?.kind && lightRail[name]?.plate === darkRail[name]?.plate, `${name} changed on a phone that is set to light: ${JSON.stringify(lightRail[name])}`)
-    need(await cdp.eval<string>("getComputedStyle(document.body).backgroundColor") === "rgb(5, 6, 8)", "The page must stay dark on a phone that is set to light")
+    need(await cdp.eval<string>("getComputedStyle(document.body).backgroundColor") === "rgb(16, 13, 21)", "The page must stay dark on a phone that is set to light")
 
     const deskLightPng = join(tmp, "desk-light.png")
     if (writeShots) await cdp.shot(deskLightPng)
