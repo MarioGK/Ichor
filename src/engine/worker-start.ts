@@ -1,3 +1,4 @@
+import { legacyUnclaimed } from "./legacy-start.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
 import { rentOf } from "../rent-money.ts"
@@ -10,6 +11,7 @@ import type { Kept, KeptTask } from "./kept.ts"
 
 export type Selection = Pick<Task, "model" | "modelSource" | "modelWhy" | "rule" | "stands">
 export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "went"> & {
+  phase?: "lookup" | "submit"
   key: string
   token: string
   title: string
@@ -65,7 +67,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     } else if (!t && now) save("quest", { ...now, workerStart } as Kept)
   }
   const confirm = () => t ? confirmWrite("task", t.id) : confirmWrite("quest", q.id)
-  function submission(data: Omit<WorkerStart, "key" | "token">, allowed: () => boolean) {
+  function submission(data: Omit<WorkerStart, "key" | "token" | "phase">, allowed: () => boolean) {
     const record = { ...data, key, token: newId() }
     let submitted = false
     const owns = () => pending()?.token === record.token
@@ -73,21 +75,21 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     // A preflight lookup can itself be ambiguous. Pin that identity too.
     const uncertain = async () => {
       if (!pending() && current()) {
-        write(record)
+        write({ ...record, phase: submitted ? "submit" : "lookup" })
         await confirm()
       }
     }
     const cancel = () => { if (owns()) write(undefined) }
     async function beforeSubmit() {
       if (!guard()) throw new t3.SendCancelled("The worker assignment changed.")
-      write(record)
+      write({ ...record, phase: "submit" })
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
       if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       submitted = true
     }
     return { guard, beforeSubmit, cancel, uncertain, submitted: () => submitted }
   }
-  return { current, unchanged, eligible, submission, pending }
+  return { current, unchanged, eligible, submission, pending, clear: () => write(undefined) }
 }
 
 export type WorkerSlot = ReturnType<typeof workerSlot>
@@ -99,6 +101,16 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   const same = () => slot.current() && slot.pending()?.token === record.token && attemptKey(q, t) === record.key
   if (!server || !same()) return checking(record.server)
   const run = await t3.findWorkerStart(server, p, record).catch(() => undefined)
+  const current = get("server", record.server)
+  if (!current || current.ssh !== server.ssh || current.rented?.instance !== server.rented?.instance || !same()) return checking(record.server)
+  if ((run === null && record.phase === "lookup") ||
+      (!record.phase && await legacyUnclaimed(current, p, record, run === null))) {
+    const latest = get("server", record.server)
+    if (same() && latest && latest.ssh === current.ssh && latest.rented?.instance === current.rented?.instance) {
+      slot.clear()
+      return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
+    }
+  }
   if (!run || run.server !== record.server || run.branch !== record.branch || !same()) return checking(record.server)
   return { ...run, here: record.here, picked: record.picked, went: record.went }
 }

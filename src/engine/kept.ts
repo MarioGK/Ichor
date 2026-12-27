@@ -26,6 +26,8 @@ export const PLAN_TASKS_MAX = 20
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  /** A recovered release must never be reverted automatically for a later page failure. */
+  recoveredRelease?: string
   workerStart?: WorkerStart
   rest?: prompts.Rest
   /** Work taken back before this quest was repaired. */
@@ -68,7 +70,7 @@ export type Kept = Quest & {
   /** Exact release attempted for this tip, in case the push succeeds before its reply is recorded. */
   landing?: { tip: string; head: string; base: string }
   /** The exact version that was compiled and tested, and the quests that were in it. */
-  tested?: { commit: string; tree: string; ref?: string; with: number[] }
+  tested?: { commit: string; base?: string; tree: string; ref?: string; with: number[] }
   /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
   trying?: { join: string; commits: string; server?: string }
   /** It is finished and clashes with main. It is joined once, when it has the turn. */

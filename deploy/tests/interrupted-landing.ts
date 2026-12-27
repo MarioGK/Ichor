@@ -45,12 +45,15 @@ try {
     return save("quest", { id, n, project: p.id, title: id, goal: id, state: "pushing",
       round: 1, at: Date.now(), commit: git("rev-parse", "HEAD") })
   })
-  let pushes = 0
+  let pushes = 0, offline = false
   byAgent.run = async (_, script, vars) => {
+    // The immediate history check also loses contact until the next landing attempt.
+    if (offline) return { ok: false, out: "", err: "Worker offline" }
     const r = Bun.spawnSync(["bash", "-c", script], { env: { ...env, ...vars } })
     assert.equal(r.exitCode, 0, r.stderr.toString())
-    if (r.stdout.toString().includes("@base ")) {
+    if (r.stdout.toString().includes("@pushed")) {
       pushes++
+      offline = true
       return { ok: false, out: "", err: "Connection lost after push" }
     }
     return { ok: true, out: r.stdout.toString(), err: r.stderr.toString() }
@@ -63,6 +66,7 @@ try {
   git("switch", "-qc", "later", release)
   git("commit", "--allow-empty", "-qm", "unrelated later release")
   git("push", "origin", "HEAD:main")
+  offline = false
   await land(p)
   assert.equal(pushes, 1)
   for (const q of quests) {

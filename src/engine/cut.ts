@@ -8,7 +8,7 @@ import { unchangedScope } from "../proof-scope.ts"
 import { all, get, newId, save } from "../store.ts"
 import type { Project, Quest, Run } from "../types.ts"
 import { leftGoal, leftTitle, leftWords, makesNone, takenBy, type Pick_ } from "../leftovers.ts"
-import { type Kept, clean, list, texts, fresh, sameNums, tasksOf } from "./kept.ts"
+import { type Kept, clean, list, texts, fresh, sameNums, tasksOf, unchanged } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
 import { about } from "./say.ts"
 import { settle } from "./threads.ts"
@@ -28,6 +28,9 @@ export const campaignSiblings = (q: Quest) =>
 
 /** Cuts a quest into 2–5 campaign parts synchronously (crash-safe: creates other parts first, updates original last). */
 export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: ParsedSplit): boolean {
+  // The plan belongs to this exact stored revision and Leader turn.
+  if (now.project !== p.id || fresh(now) !== now || get("project", p.id)?.archived) return false
+  if (now.state !== "planning" || !now.leader || now.leader.ended || !unchanged(now.leader, r)) return false
   const doneCount = tasksOf(now).filter(t => t.state === "done").length
   if (now.reviewOnly || !canCut({ ...now, isRest: isRestChild(now) }, doneCount)) return false
   const projectQuests = all("quest").filter(o => o.project === p.id) as Kept[]
@@ -37,12 +40,16 @@ export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: Parsed
   const campName = existingCamp?.name ?? split.campaign
   const baseOrder = now.campaign?.order ?? 1
 
+  // Check the whole list before moving even the first sibling.
+  const shifts: Quest[] = []
   if (now.campaign) {
     for (const s of orderShifts(projectQuests, campId, baseOrder, split.parts.length, now.id)) {
-      const target = get("quest", s.id) as Kept | undefined
-      if (target?.campaign) save("quest", { ...target, campaign: { ...target.campaign, order: s.order } } as Kept)
+      const target = get("quest", s.id)
+      if (!target || target.project !== p.id || target.campaign?.id !== campId) return false
+      shifts.push({ ...target, campaign: { ...target.campaign, order: s.order } })
     }
   }
+  for (const target of shifts) save("quest", target)
 
   const wholePart = { from: now.id, goal: now.goal, words: now.words?.length ?? 0 }
   const numByPos = new Map<number, number>([[1, now.n]])

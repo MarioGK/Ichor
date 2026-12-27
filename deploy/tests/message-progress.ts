@@ -117,6 +117,10 @@ for (const [kind, stage] of [["steer", "updated"], ["same", "matched"], ["answer
   assert.deepEqual(row.quests, [one])
 }
 
+const dropped = (why: string) => rows({ messages: [{ ...done, became: { kind: "dropped", why } }] })[0]!
+assert.equal(dropped("Already covered").reason, "Already covered", "The map must explain why a message was dropped")
+assert.doesNotMatch(dropped("Already covered token=secret1234").reason!, /secret1234/)
+
 const history = Array.from({ length: 8 }, (_, at) => ({ ...done, id: String(at), at }))
 assert.deepEqual(stages({ messages: [...history, note], outbox: [second] }), [
   ["b", "waiting"], ["a", "waiting"], ["7", "answered"], ["6", "answered"], ["5", "answered"],

@@ -33,6 +33,7 @@ const quest = (id: string, n: number, project: string, title: string) => ({ kind
 const HARBOR = "0190000000010000000000aa", QUARRY = "0190000000020000000000bb"
 const server = await startIchor({
   docs: [god(HARBOR, "Harbor", { members: ["mem"], was: ["old-room"] }), god(QUARRY, "Quarry"), quest("q-83", 83, HARBOR, "Paint the long pier"), quest("q-84", 84, QUARRY, "Cut the stone"),
+    quest("harbor-one", 1, HARBOR, "Mend the sail"), quest("quarry-one", 1, QUARRY, "Polish the marble"),
     { kind: "user", id: "mem", doc: { id: "mem", name: "Mem", email: "mem@example.com", role: "guest", at: 1 } }],
   env: { ICHOR_PORT: `${port}`, ICHOR_ORIGIN: url, ICHOR_OWNER: "owner@example.com", TS_URL: `http://127.0.0.1:${fake.port}`, TS_OAUTH: JSON.stringify({ client_id: "ichor", client_secret: "secret" }) },
   beforeStart: (_home, ts) => {
@@ -92,6 +93,51 @@ async function tryIt(name: string, page: PageHandle, width: number) {
   await open(`${url}/harbor/83`)
   await at("/harbor/83", QUEST)
 
+  const harborOne = `document.querySelector(".gq-page")?.textContent.includes("Mend the sail")`
+  const quarryOne = `document.querySelector(".gq-page")?.textContent.includes("Polish the marble")`
+  async function checkScope(owner: boolean) {
+    await open(url + "/harbor/1-old-title")
+    await at("/harbor/1", harborOne)
+    await page.eval("window.before = true; location.reload()")
+    await page.waitFor("!window.before", said("reloading Harbor Q1"))
+    await at("/harbor/1", harborOne)
+    await page.eval(owner ? `location.hash = "#w/${QUARRY}/quest/quarry-one"` : `location.hash = "#w/${HARBOR}/quest/q-83"`)
+    await at(owner ? "/quarry/1" : "/harbor/83", owner ? quarryOne : QUEST)
+    await page.eval("history.back()")
+    await at("/harbor/1", harborOne)
+
+    // Even inside a valid row a mismatched link must not inherit the row's actions.
+    await page.eval(`(() => {
+      const row = document.createElement("div")
+      row.dataset.quest = "harbor-one"
+      const link = document.createElement("a")
+      link.textContent = "Quest"
+      row.append(link)
+      document.querySelector(".app").append(row)
+      window.tryMenu = href => {
+        link.href = href
+        return !(href ? link : row).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }))
+      }
+    })()`)
+    for (const href of ["", "/harbor/1"]) {
+      await page.waitFor(`window.tryMenu(${JSON.stringify(href)})`, said("quest menu ready"))
+      await page.waitFor(`document.querySelector(".context-menu [data-action=copy-number]") && document.querySelector(".context-menu strong").textContent.includes("Mend the sail")`, said("Harbor Q1 actions"))
+      await page.eval(`document.querySelector('.context-menu [aria-label="Close menu"]').click()`)
+      await page.waitFor(`!document.querySelector(".context-menu")`, said("menu closed"))
+    }
+    const wrong = ["/harbor/quest/quarry-one", "/harbor/84-cut-the-stone"]
+    for (const path of wrong) {
+      need(!await page.eval<boolean>(`window.tryMenu(${JSON.stringify(path)})`), said("unexpected actions for " + path))
+    }
+    for (const path of wrong) {
+      await open(url + path)
+      await at(path, `document.querySelector(".gq-page[data-missing]")?.textContent.includes("This quest is gone")`)
+    }
+  }
+  await checkScope(true)
+  await open(url + "/#r/old-room/quest/harbor-one")
+  await at("/harbor/1", harborOne)
+
   // Links from before turn into words, on a fresh page and inside of an open one, and leave no step of their own behind.
   await open(`${url}/#w/${HARBOR}/quest/q-83`)
   await at("/harbor/83", QUEST)
@@ -131,12 +177,13 @@ async function tryIt(name: string, page: PageHandle, width: number) {
 
   // A workspace that one may not see looks like one that never was.
   await page.clearCookies(); await page.setCookie("ichor", "mem", url)
+  await checkScope(false)
   const seen: string[] = []
-  for (const path of ["/quarry", "/never-was", "/quarry/84-cut-the-stone", "/never-was/84-cut-the-stone"]) {
+  for (const path of ["/quarry", "/never-was", "/quarry/84-cut-the-stone", "/never-was/84-cut-the-stone", "/quarry/1", "/never-was/1"]) {
     await open(url + path); await at(path, NOWHERE)
     seen.push(await page.eval<string>(`document.querySelector("main").innerText`))
   }
-  need(seen[0] === seen[1] && seen[2] === seen[3] && !/quarry|stone/i.test(seen.join()), said(`a workspace of somebody else: ${JSON.stringify(seen)}`))
+  need(seen[0] === seen[1] && seen[2] === seen[3] && seen[4] === seen[5] && !/quarry|stone|marble/i.test(seen.join()), said(`a workspace of somebody else: ${JSON.stringify(seen)}`))
   await open(`${url}/harbor/83-x`); await at("/harbor/83", QUEST)
   // WebKit calls a load that ended with its page a matter of access control.
   const faults = (await page.takeErrors()).filter(e => !/401|403|404|WebSocket|due to access control checks/i.test(e))
