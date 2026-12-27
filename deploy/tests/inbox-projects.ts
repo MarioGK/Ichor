@@ -1,13 +1,19 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import { createElement, type ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Need } from "../../src/needs.ts"
 import type { Message, Quest, User } from "../../src/types.ts"
-import { entry, inboxProjects, selectInbox } from "../../src/web/game/inbox-projects.ts"
-import { InboxView, reconcileInboxProject, replyToGod, saveInboxProject } from "../../src/web/game/inbox.tsx"
 import { getQuestionDraft, questionDraftKey, setQuestionDraft } from "../../src/web/game/question.tsx"
 import { useLiveStore } from "../../src/web/live.ts"
 import { NOW, project, quests } from "../made-up.ts"
+
+assert.ok(existsSync(new URL("../../src/web/game/inbox-projects.ts", import.meta.url)),
+  "Inbox project filtering is missing")
+assert.ok(existsSync(new URL("../../src/web/game/inbox-project-picker.tsx", import.meta.url)),
+  "Inbox project picker is missing")
+const { entry, inboxProjects, selectInbox } = await import("../../src/web/game/inbox-projects.ts")
+const { InboxView, reconcileInboxProject, replyToGod, saveInboxProject } = await import("../../src/web/game/inbox.tsx")
 
 const me: User = { id: "owner", role: "owner", at: NOW, name: "Owner", email: "" }
 const river = { ...project, id: "river", name: "River" }
