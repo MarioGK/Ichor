@@ -68,6 +68,32 @@ By frequency the order is unknown (64), work (50), dependency (40), capacity (37
 
 Verified repair references from repository history are Q17 for capacity (builder turns, commit `eeda56728`), Q19 for retry (dispatch, commit `d3995b84e`) and Q47 for deployment (live tracking, commit `c6c863b9c`). [The manifest](../../deploy/eta-evidence.json) pins these references, and [the operations guide check](../../deploy/tests/eta-audit-guide.ts) compares this section with the committed evidence and audit JSON.
 
+## Track first estimate reliability
+
+From the repository root, run `bun deploy/eta-reliability.ts [--json] [--as-of ISO] [--historical-only]`. Omit the brackets when choosing options. An unknown option prints usage on stderr and exits with status 2.
+
+- Run `bun deploy/eta-reliability.ts` in Ichor’s existing authorized server environment. The [trusted store reader](../../deploy/eta-real.ts) reads across workspaces at one cutoff. Ordinary API exports omit private observations. If access is unavailable or capture fails partway, record the failure, restore authorized access and retry. Never report a failed capture as zero deliveries. Keep credentials and raw records private.
+- Save the sanitized `--json` output. To repeat the comparison, pass the recorded cutoff to `--as-of` as an ISO timestamp with time zone. Invalid or future cutoffs are rejected. Later displays, actions and finishes cannot count at that cutoff.
+- Run `bun deploy/eta-reliability.ts --historical-only --json` offline to reproduce the pinned comparison. Real data is **uncaptured** in this mode.
+
+### Read the three sources separately
+
+1. **Historical observations.** The [manifest](../../deploy/eta-evidence.json) pins the original snapshot bytes. Compare `historicalAudit.sourceDigest` across reruns to check that the projected evidence and repair references are unchanged. The [Q52 audit](#audit-first-estimates-against-delivery-logs) has 64 quests, 0 observed first estimates, 53 reconstructed and 11 missing, with 0 verified completions. Its projected cutoff and renumbered IDs cannot identify real releases or quests.
+2. **Historical replay.** Q54’s [paired replay](../../deploy/eta-paired.ts) compares the same eligible rows per bound in a chronological holdout, using only information available at prediction time. Record the split. Reconstructed estimates and unverified delivery markers are exploratory proxies. They establish neither what the owner saw nor a verified finish. The [completion simulations](delivery.md#compare-estimates-and-completion-time) also cannot establish live improvement.
+3. **Subsequent real deliveries.** Count each quest once using the immutable [first observation](../../src/first-eta.ts). Match its original issuance time and estimator version to [verified activation evidence](../../src/eta-release.ts). Record the activation time and release reference. A later revision, restart or finish across a release never changes the cohort. The legacy `eta-1` label alone cannot locate the Q54 change. Leave ambiguous versions and activation gaps unscored.
+
+### Compare like workloads
+
+Keep all qualifying deliveries visible. Compare before and after only within shared workload groups known at issuance, matching workload class, target, start condition and displayed bounds. Keep unmatched groups separate. Apply the same rules on both sides.
+
+- Start at display or at the matching Go or decision after display. Without the required action the promise stays pending. Add the displayed minutes to that start. Require a finish receipt matching the timestamp, reference and promised target. Separate live verification, repository inclusion and report publication. A push cannot verify live delivery.
+- Show exclusions for missing observations, stopped work, invalid evidence, unverified finishes and target mismatches. Give the midpoint and upper bound separate denominators. Each uses only verified completions with that deadline. An upper-only promise contributes no midpoint. A hit finishes by the deadline, including equality. Signed error is finish minus deadline, positive for late and negative for early (overestimation). Read the median signed and absolute errors alongside the worst overruns.
+- Report hits, eligible counts, rates and uncertainty intervals together. `null` means unavailable. Count open overdue quests separately at each bound. They have no final error yet. Missing evidence and unfinished work can bias the rates. Read remaining causes by elapsed time and affected quests. Disjoint intervals prevent double counting. An overrun alone cannot establish avoidable delay.
+
+**Nonblocking follow-up.** Live improvement remains unproven without sufficient comparable verified observations. Check the report’s sufficiency rule before drawing conclusions. After new verified deliveries, rerun the default command with `--json` and record the cutoff, release references, sample sizes by workload and bound, exclusions and results, including uncertainty, open overdue counts and remaining causes. Keep this follow-up open without delaying release.
+
+See the [report command](../../deploy/eta-reliability.ts), [release checks](../../deploy/tests/eta-release.ts), [capture checks](../../deploy/tests/eta-real.ts), [comparison fixtures](../../deploy/tests/eta-reliability.ts) and [guide check](../../deploy/tests/eta-reliability-guide.ts).
+
 ## Storage, visibility and failures
 
 [The store](../../src/store.ts) and [private records](../../src/private-store.ts) follow the shared persistence rules in [the write queue](../../src/write-queue.ts).
