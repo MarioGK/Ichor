@@ -78,7 +78,6 @@ function makeRichSkillsView(count = 36): SkillsView {
       name: "phone-audit",
       description: "Check every changed page at 360 and 390 px with touch.",
       library: true,
-      to: "own",
       accepted: true,
       waiting: {
         hash: HASH_WAITING_CHANGED,
@@ -90,7 +89,7 @@ function makeRichSkillsView(count = 36): SkillsView {
       on: [
         { server: "gamma", state: "different", ours: true, hash: HASH_SAME },
         { server: "delta", state: "unknown", ours: false, why: "Connection timed out." },
-        { server: "a37-01", state: "not-allowed", ours: false },
+        { server: "a37-01", state: "same", ours: true, hash: HASH_SAME },
       ],
     },
     {
@@ -120,7 +119,6 @@ function makeRichSkillsView(count = 36): SkillsView {
       name: "shared-style",
       description: "Consistent dark forged layout rules.",
       library: true,
-      to: "rented",
       accepted: true,
       on: [
         { server: "gamma", state: "same", ours: true, hash: HASH_SAME },
@@ -129,15 +127,14 @@ function makeRichSkillsView(count = 36): SkillsView {
       ],
     },
     {
-      name: "own-only-notes-with-an-unusually-long-name-to-check-wrapping-01",
-      description: "Private team notes kept only on own servers.",
+      name: "shared-notes-with-an-unusually-long-name-to-check-wrapping-01",
+      description: "Team notes shared across all servers.",
       library: true,
-      to: "own",
       accepted: true,
       on: [
         { server: "gamma", state: "same", ours: true, hash: HASH_SAME },
         { server: "delta", state: "same", ours: true, hash: HASH_SAME },
-        { server: "a37-01", state: "not-allowed", ours: false },
+        { server: "a37-01", state: "same", ours: true, hash: HASH_SAME },
       ],
     },
   ]
@@ -338,7 +335,7 @@ function makeServersFixture(now = NOW): State {
   const richView = makeRichSkillsView(36)
   const grouped = groupSkills(richView.skills, "")
   need(grouped.waiting.length === 2, `Expected 2 waiting skills, got ${grouped.waiting.length}`)
-  need(grouped.same.some(s => s.name === "shared-style") && grouped.same.some(s => s.name.startsWith("own-only-notes")),
+  need(grouped.same.some(s => s.name === "shared-style") && grouped.same.some(s => s.name.startsWith("shared-notes")),
     "Accepted skills matching all allowed servers must fold into Same everywhere")
   need(grouped.differs.some(s => s.name === "broken-link-skill") && grouped.differs.some(s => s.name === "terrascale-ts-sdk"),
     "Bad and differing/server-only skills must appear in the first group")
@@ -354,7 +351,6 @@ function makeServersFixture(now = NOW): State {
         files: [{ path: "SKILL.md", was: "Check 360px.\n", text: "Check 360px.\nCheck open keyboard.\n" }],
       },
     },
-    confirmWhere: "own-only-notes-with-an-unusually-long-name-to-check-wrapping-01",
     takeOpen: "terrascale-ts-sdk",
     takeErrors: { "terrascale-ts-sdk": "Refused: this skill contains text that looks like a key or secret." },
     onLook: () => {},
@@ -372,8 +368,8 @@ function makeServersFixture(now = NOW): State {
     need(cardsHtml.includes(word), `Skills view must show state word "${word}"`)
   }
   need(cardsHtml.includes("kept by TerraScale/workspace"), "Foreign skill must show 'kept by TerraScale/workspace'")
-  need(cardsHtml.includes("Own servers only") && cardsHtml.includes("Rented machines too"), "Where-it-goes choices missing")
-  need(cardsHtml.includes("copies this skill to rented Agent 37 machines"), "Rented machines too must have a clear explanation")
+  need(!cardsHtml.includes("sk-where") && !cardsHtml.includes("Own servers only"), "Obsolete server controls")
+  need(cardsHtml.includes("all servers, including Agent 37 rentals"), "Explain the scope of acceptance")
   need(cardsHtml.includes("Yes, take into the library") && cardsHtml.includes("Refused: this skill contains text that looks like a key or secret."),
     "Take into the library confirmation and refusal reason missing")
   need(cardsHtml.includes("delta") && cardsHtml.includes("last looked"), "Away server must show last look time")
@@ -384,6 +380,7 @@ function makeServersFixture(now = NOW): State {
 
   const tableHtml = renderToStaticMarkup(createElement(SkillsContent, { view: richView, layout: "table" }))
   need(tableHtml.includes('<table class="sk-table">'), "Desktop layout must render skills-by-server table")
+  need(!tableHtml.includes("Where it may go") && !tableHtml.includes("sk-where"), "Desktop targeting controls remain")
   checkNoGitJargon(tableHtml, "skills table")
 
   // 3d. Servers page: .invalid never shown, agent statuses, agent.why, agent.only warning, rented has no Install button,
@@ -707,14 +704,8 @@ try {
           SKILLS_VIEW = {
             ...SKILLS_VIEW,
             skills: SKILLS_VIEW.skills.map(s =>
-              s.name === msg.name ? { ...s, accepted: true, to: msg.to || s.to || "own", waiting: undefined } : s
+              s.name === msg.name ? { ...s, accepted: true, waiting: undefined } : s
             ),
-          };
-          reply({ skills: SKILLS_VIEW });
-        } else if (msg.order === "skills.where") {
-          SKILLS_VIEW = {
-            ...SKILLS_VIEW,
-            skills: SKILLS_VIEW.skills.map(s => (s.name === msg.name ? { ...s, to: msg.to } : s)),
           };
           reply({ skills: SKILLS_VIEW });
         } else if (msg.order === "skills.take") {
@@ -960,6 +951,7 @@ try {
   })()`)
   await waitFor(`window.__sentOrders.some(o => o.order === "skills.accept" && o.name === "show-proof")`, "skills.accept sent")
   const acceptOrder = await evalPage<any>(`window.__sentOrders.find(o => o.order === "skills.accept" && o.name === "show-proof")`)
+  need(!("to" in acceptOrder), "Accept must not select a server")
   need(acceptOrder.hash === HASH_WAITING, `Accept must send the exact shown hash ${HASH_WAITING}, got ${acceptOrder.hash}`)
 
   // Live skillsRev change makes an open Skills page request skills.list again.
@@ -967,13 +959,13 @@ try {
   await evalPage(`window.__pushLive({ skillsRev: 2, skillsWaiting: 1 })`)
   await waitFor(`window.__sentOrders.filter(o => o.order === "skills.list").length > ${listBeforeRev}`, "skillsRev triggers skills.list reload")
 
-  // Take into the library: asks once first, mentions Own servers only, then sends skills.take and shows refusal error!
+  // Take into the library: asks once first, explains distribution, then sends skills.take and shows refusal error!
   await evalPage(`(() => {
     const card = [...document.querySelectorAll(".sk-card")].find(c => c.textContent?.includes("terrascale-ts-sdk"));
     const btn = [...card.querySelectorAll("button")].find(b => b.textContent?.includes("Take into the library"));
     btn.click();
   })()`)
-  await waitFor(`document.querySelector(".sk-take-confirm") && document.body.innerText.includes("Own servers only")`, "Take confirmation shown")
+  await waitFor(`document.querySelector(".sk-take-confirm") && document.querySelector(".sk-take-confirm").innerText.includes("all servers, including Agent 37 rentals")`, "Take confirmation shown")
   need(!(await evalPage<boolean>(`window.__sentOrders.some(o => o.order === "skills.take")`)), "First tap on Take must only ask, not send")
   await evalPage(`(() => {
     const btn = [...document.querySelectorAll(".sk-take-confirm button")].find(b => b.textContent?.includes("Yes, take into the library"));
