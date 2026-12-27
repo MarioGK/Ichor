@@ -1,0 +1,116 @@
+/* Route-local styles for QuestSummary on active, approval, delivered and report pages. */
+.gq-summary {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gq-summary[data-variant="victory"] {
+  background: var(--plate);
+}
+
+.gq-summary[data-connected="false"] {
+  border-color: var(--wait-border);
+  border-left: 3px solid var(--wait);
+}
+
+.gq-summary-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  min-width: 0;
+}
+
+.gq-summary-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-half) var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.gq-summary-item[data-field="blocker"],
+.gq-summary-item[data-field="wish"],
+.gq-summary-item[data-field="changed"] {
+  grid-column: 1 / -1;
+}
+
+.gq-summary-item[data-field="blocker"] {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-left: 3px solid var(--wait);
+  border-radius: var(--round);
+  background: var(--plate);
+}
+
+.gq-summary-item[data-field="blocker"][data-tone="bad"] {
+  border-color: var(--bad-border);
+  border-left-color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.gq-summary-item[data-field="blocker"][data-tone="you"] {
+  border-color: var(--gold-border);
+  border-left-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.gq-summary-term {
+  font-family: var(--mono);
+  font-size: var(--size-1);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.gq-summary-val {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--size-2);
+  line-height: 1.35;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.gq-summary-item[data-field="wish"] .gq-summary-val,
+.gq-summary-item[data-field="blocker"] .gq-summary-val,
+.gq-summary-item[data-field="next"] .gq-summary-val {
+  color: var(--text);
+}
+
+.gq-summary-item[data-field="blocker"] .gq-summary-val,
+.gq-summary-item[data-field="next"] .gq-summary-val {
+  font-weight: 600;
+}
+
+.gq-summary-item[data-field="proof"][data-tone="done"] .gq-summary-val {
+  color: var(--done-ink);
+}
+
+.gq-summary-item[data-field="proof"][data-tone="bad"] .gq-summary-val {
+  color: var(--bad-bright);
+}
+
+@media (max-width: 600px) {
+  .gq-summary {
+    padding: var(--space-2);
+  }
+
+  .gq-summary-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .gq-summary-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
