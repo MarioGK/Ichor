@@ -106,6 +106,21 @@ function verify(layout: WorldLayout, items: typeof entries) {
   return placed
 }
 
+// A single northern city leaves open ground below its label. Its working
+// party must have room to advance there, even before expanding the map.
+for (const width of [360, 390]) {
+  const city = { ...world.cities[0]!, slot: 0, name: "Pages", running: 1, needs: 0, waiting: 0, eta: undefined }
+  const raw = landmarkLayout({ ...world, cities: [city] }, { width, height: 558 })
+  const { layout } = roadNetwork(raw, territory(raw, world.citadel.delivered), [], [])
+  let last = -1
+  for (const checkpoint of [.2355, .45, .8, 1]) {
+    const entry = { id: "working", cityId: city.id, checkpoint }
+    const stop = verify(layout, [entry]).get(entry.id)!
+    assert.ok(!stop.overflow && stop.slot > last, `northern approach at ${width}px must allow progress`)
+    last = stop.slot
+  }
+}
+
 for (const width of [360, 390, 1440]) {
   const raw = landmarkLayout(world, { width, height: 844 })
   const { layout } = roadNetwork(raw, territory(raw, world.citadel.delivered), [], [])
