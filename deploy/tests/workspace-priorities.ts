@@ -72,6 +72,7 @@ assert.deepEqual(rows(render([...open, question])), ["q1", "q4", "q3"])
 assert.deepEqual(rows(render([...open, quest(9, "push?")])), ["q9", "q4", "q3"])
 const chooseModel: Quest = { ...quest(10, "working"), wants: { tier: "party", model: "a", models: [{ model: "b" }] } }
 assert.deepEqual(rows(render([...open, chooseModel])), ["q10", "q4", "q3"])
+assert.deepEqual(rows(render([chooseModel, quest(9, "push?"), quest(11, "asking")])), ["q11", "q10", "q9"])
 assert.deepEqual(rows(render([open[0]!, open[3]!, ...ended])), ["q2", "q5"])
 assert.deepEqual(rows(render(ended)), [])
 assert.deepEqual(importantQuests(project, [...open, question], [], NOW).map(q => q.id), ["q1", "q4", "q3"])

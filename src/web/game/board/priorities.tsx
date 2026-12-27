@@ -40,13 +40,8 @@ function shortEtaSeenInfo(est: QuestEta | undefined, questId: string) {
 
 function priorityGroupRank(q: Quest, hasQuestion: boolean, needsDecision: boolean): number {
   if (hasQuestion) return 0
-  if (needsDecision) {
-    if (q.wants) return 1
-    if (q.state === "asking") return 2
-    if (q.state === "push?") return 3
-    if (q.state === "stuck") return 4
-    return 5
-  }
+  // Model, plan and release decisions share one group, newest quest number first.
+  if (needsDecision) return 1
   if (q.state === "stuck") return 6
   if (q.state === "judging") return 7
   if (q.state === "planning" || q.state === "working" || q.state === "pushing" || q.state === "going") {
