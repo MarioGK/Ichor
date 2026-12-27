@@ -215,10 +215,11 @@ export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep
 }
 
 /** Builds the workspace history forecast used by eta(), from at least 5 delivered quests starting with "posted". */
-export function usual(quests: Quest[], tasks: Task[] = [], project?: string, opts?: { live?: boolean }): Usual {
+export function usual(quests: Quest[], tasks: Task[] = [], project?: string, opts?: { live?: boolean; slots?: number; freeSlots?: number }): Usual {
   const forecast = buildForecast(quests, tasks, project)
   const out: Usual = {}
-  if (forecast) out.forecast = forecast
+  if (forecast) out.forecast = opts?.slots !== undefined || opts?.freeSlots !== undefined
+    ? { ...forecast, slots: opts.slots, freeSlots: opts.freeSlots } : forecast
   if (opts?.live !== undefined) out.live = opts.live
   return out
 }
