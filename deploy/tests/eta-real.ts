@@ -6,8 +6,11 @@ import type { EtaBoundary, EtaReceipt } from "../../src/eta-release.ts"
 import type { FirstEta } from "../../src/first-eta.ts"
 import type { Quest, Task } from "../../src/types.ts"
 import { auditRows } from "../eta-outcomes.ts"
-import { collectReal, readReal, type RealInput } from "../eta-real.ts"
+import type { RealInput } from "../eta-real.ts"
 import { fakeTs } from "../fake-ts.ts"
+
+assert.ok(await Bun.file(join(import.meta.dir, "../eta-real.ts")).exists(), "The audit needs a reader for real ETA observations")
+const { collectReal, readReal } = await import("../eta-real.ts")
 
 const at = 1_790_000_000_000
 const end = at + 600_000
