@@ -1,6 +1,6 @@
 /**
  * Manual browser tool for the Blood Atlas world of cities (dark-only, headless Chromium).
- * Seeds made-up.ts plus madeUpWorld({ cities, quests }) for 0, 1, 8 and 20 cities with 3 and 150 quests,
+ * Seeds made-up.ts plus madeUpMapWorld({ cities, quests }) for 0, 1, 8 and 20 cities with 3 and 150 quests,
  * audits 360x640, 390x664, 390x844 and 1440x900 (overlaps, controls clearance, full city names, no sideways scroll,
  * >= 44 px targets, city pages, zoom controls, reduced motion, chat/draft/Back, open keyboard,
  * blocked Atlas script) and writes PNG pictures outside the repository ($HOME/ichor/shots/atlas).
@@ -15,7 +15,7 @@ import { words } from "../src/address.ts"
 import type { Leader, Message, Project, Quest, Task } from "../src/types.ts"
 import { leaders as madeUpLeaders, NOW as MADE_UP_NOW, project as madeUpProject, quests as madeUpQuests, tasks as madeUpTasks } from "./made-up.ts"
 import { atlasFit } from "./atlas-fit.ts"
-import { madeUpWorld } from "./made-up-worlds.ts"
+import { madeUpMapWorld } from "./made-up-worlds.ts"
 import { findChromium, startBrowser, startIchor, type BrowserPage, type SeedDoc } from "./page.ts"
 
 const DEFAULT_OUT = join(process.env.HOME || homedir(), "ichor", "shots", "atlas")
@@ -136,7 +136,8 @@ function buildDatasets(now: number): WorldDataset[] {
       quests: shiftTimes(madeUpQuests, shift),
       tasks: shiftTimes(madeUpTasks, shift),
       messages: [wishMsg],
-      expectedFields: uniqueFields(baseProject.id, baseLeaders),
+      // The four unassigned founders in made-up.ts also create settlements.
+      expectedFields: [...uniqueFields(baseProject.id, baseLeaders), ...[38, 50, 47, 57].map(n => `Outpost Q${n}`)],
       shotWorld: true,
       shotDetail: true,
     },
@@ -155,7 +156,7 @@ function buildDatasets(now: number): WorldDataset[] {
 
   for (const sp of specs) {
     const name = `${sp.cities}c-${sp.quests}q`
-    const shifted = shiftTimes(madeUpWorld({ cities: sp.cities, quests: sp.quests }), shift)
+    const shifted = shiftTimes(madeUpMapWorld({ cities: sp.cities, quests: sp.quests }), shift)
     const ns = namespaceWorld(`mw-${name}`, shifted)
     datasets.push({
       name,
@@ -206,13 +207,14 @@ async function openWorld(page: BrowserPage, ds: WorldDataset, label: string) {
       const stage = document.querySelector(".atlas-stage");
       const world = document.querySelector(".atlas-world");
       const cit = document.querySelector("button.atlas-citadel");
-      const cities = document.querySelectorAll("button.atlas-city");
-      return Boolean(nav && stage && world && cit && cit.getBoundingClientRect().width > 0 && cities.length === ${ds.expectedFields.length});
+      return Boolean(nav && stage && world && cit && cit.getBoundingClientRect().width > 0);
     })()`,
     `${label} world ready`,
     15_000,
   )
   await settle(page)
+  const count = await page.eval<number>('document.querySelectorAll("button.atlas-city").length')
+  if (count !== ds.expectedFields.length) throw new Error(`${label} expected ${ds.expectedFields.length} cities, got ${count}`)
 }
 
 const WORLD_SCALE_EXPR = `(() => {
@@ -275,13 +277,15 @@ async function checkPartialCity(page: BrowserPage, touch: boolean) {
   await settle(page)
   const scale = await page.eval<number>(WORLD_SCALE_EXPR)
   if (Math.abs(scale / fit - 1.5) > 0.001) throw new Error("Expected 1.5× zoom before city tap")
-  // Bring the centre near the top edge if this viewport left the city fully visible.
+  // Center horizontally to clear the party list, then straddle the top edge.
   await page.eval(`${zoomOut}.focus({preventScroll:true})`)
-  const steps = await page.eval<number>(`(() => {
-    const r = ${city}.getBoundingClientRect();
-    return Math.round((r.top + r.height / 2 - ${stage}.top) / 80);
+  const { dx, dy } = await page.eval<{ dx: number; dy: number }>(`(() => {
+    const r = ${city}.getBoundingClientRect(), view = ${stage};
+    return { dx: Math.round((r.left + r.width / 2 - view.left - view.width / 2) / 80),
+      dy: Math.round((r.top + r.height / 2 - view.top) / 80) };
   })()`)
-  for (let i = 0; i < Math.abs(steps); i++) await page.key(steps > 0 ? "ArrowDown" : "ArrowUp")
+  for (let i = 0; i < Math.abs(dx); i++) await page.key(dx > 0 ? "ArrowRight" : "ArrowLeft")
+  for (let i = 0; i < Math.abs(dy); i++) await page.key(dy > 0 ? "ArrowDown" : "ArrowUp")
   await settle(page)
   const point = await page.eval<{ x: number; y: number }>(`(() => {
     const button = ${city}, r = button.getBoundingClientRect(), top = ${stage}.top;
@@ -553,8 +557,11 @@ const WORLD_AUDIT_EXPR = (opts: {
     if (city.querySelectorAll(".atlas-city-glow").length > 1) {
       glowErrors.push(place + " has >1 .atlas-city-glow");
     }
-    if (city.scrollWidth > city.clientWidth + 1) {
-      nameErrors.push(place + " button clipped (" + city.scrollWidth + ">" + city.clientWidth + ")");
+    // Pin artwork sits above the button and may be wider than its label.
+    // Measure the label itself. atlasFit also checks every glyph against the button.
+    const label = city.hasAttribute("data-pin") ? city.querySelector(".atlas-city-body") : city;
+    if (!label || label.scrollWidth > label.clientWidth + 1) {
+      nameErrors.push(place + " missing or clipped label (" + label?.scrollWidth + ">" + label?.clientWidth + ")");
     }
     for (const el of city.querySelectorAll("*")) {
       if (el.closest("svg") || el.classList.contains("atlas-city-glow")) continue;
@@ -584,6 +591,12 @@ const WORLD_AUDIT_EXPR = (opts: {
     const covered = r => controlRect && hits(r, controlRect) || expand && hits(r, expand);
     const layer = stage.querySelector(".atlas-world");
     const initial = getComputedStyle(layer).transform;
+    const scale = new DOMMatrix(initial).a;
+    const fits = boxes.every(({ rect }) => !outside(rect) && !covered(rect));
+    // Original grid gutters in layout pixels, keyed by the rendered row spacing
+    // (compact, tight, normal). A whole grid redistributes its outer margins.
+    const rowGap = cities[0]?.querySelector(".atlas-city-body")?.style.rowGap;
+    const [oldX, oldY] = rowGap === "1px" ? [3, 2] : rowGap === "2px" ? [8, 8] : [12, 12];
     for (let i = 0; i < boxes.length; i++) {
       const a = boxes[i];
       let rect = a.rect;
@@ -603,10 +616,15 @@ const WORLD_AUDIT_EXPR = (opts: {
       for (let j = i + 1; j < boxes.length; j++) {
         const b = boxes[j].rect;
         if (city && !city.hasAttribute("data-pin")) {
-          // Even the tight grid leaves 32 screen pixels between city cards.
-          const gap = Math.hypot(Math.max(0, a.rect.left - b.right, b.left - a.rect.right),
-            Math.max(0, a.rect.top - b.bottom, b.top - a.rect.bottom));
-          if (gap < 32 - tol) worldOverlaps.push(a.id + " only " + gap + "px from " + boxes[j].id);
+          const dx = Math.max(0, a.rect.left - b.right, b.left - a.rect.right);
+          const dy = Math.max(0, a.rect.top - b.bottom, b.top - a.rect.bottom);
+          const gap = Math.hypot(dx, dy);
+          // Pannable grids have room for 32px. On whole grids both axes must
+          // improve on the old gutters at the same scale, even on a short phone.
+          const wider = (dx === 0 || dx > oldX * scale + 0.03) && (dy === 0 || dy > oldY * scale + 0.03);
+          if (fits ? gap <= tol || !wider : gap < 32 - tol) {
+            worldOverlaps.push(a.id + " too close to " + boxes[j].id + " (x " + dx + "px, y " + dy + "px)");
+          }
         }
         if (hits(a.rect, b)) {
           worldOverlaps.push(a.id + " overlaps " + boxes[j].id);
