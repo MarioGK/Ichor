@@ -34,6 +34,14 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
   if (q.state !== "working") return
   const tasks = tasksOf(q) as KeptTask[]
   const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
+  for (const t of tasks) {
+    const recovery = t.providerRecovery
+    if (t.state === "running" && recovery?.why && recovery.thread === t.run?.thread)
+      return { wait: recovery.why, cause: recovery.phase === "waiting" ? "limit" : "room" }
+    if (t.state === "waiting" && !t.workerStart && recovery?.why &&
+        (recovery.phase !== "waiting" || (recovery.retryAt ?? 0) > Date.now()))
+      return { wait: recovery.why, cause: "room" }
+  }
   let owner: Wait | undefined, pending: Wait | undefined, queued: Wait | undefined
   let model: Wait | undefined, other: Wait | undefined
   for (const t of tasks) {

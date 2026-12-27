@@ -9,6 +9,7 @@ import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
+import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
 import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
@@ -278,6 +279,7 @@ type ShownThread = {
 }
 
 export type ThreadShown = {
+  provider?: ProviderSignal
   thread: ShownThread
   messages?: ThreadMessage[]
   items?: ErrorActivity[]
@@ -285,9 +287,19 @@ export type ThreadShown = {
   error?: unknown
 }
 
-async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false): Promise<ThreadShown | Ran> {
-  const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", ms)
-  const d = read(r.out) as ThreadShown | undefined
+async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false, observe = false): Promise<ThreadShown | Ran> {
+  // One remote request, with optional read-only evidence after a successful show.
+  const command = `"$T3" thread show "$ID" --messages "$N" --json`
+  const env: Record<string, string> = { ID: thread, N: `${messages}` }
+  if (observe) env.PROVIDER_SIGNAL = await providerScript() + "\ndirect_signal(os.environ['ID'])"
+  const r = await cli(s, observe ? `${command} && { python3 -I -c "$PROVIDER_SIGNAL" 2>/dev/null || :; }` : command, env, "", ms)
+  const marker = "\nICHOR_PROVIDER="
+  const split = observe ? r.out.lastIndexOf(marker) : -1
+  const d = read(split < 0 ? r.out : r.out.slice(0, split)) as ThreadShown | undefined
+  if (d?.thread && observe) {
+    const evidence = split < 0 ? undefined : read(r.out.slice(split + marker.length))
+    d.provider = !d.thread.threadId || d.thread.threadId === thread ? providerSignal(evidence, d.thread.runCount) : undefined
+  }
   return d?.thread && (!strict || (r.ok && !r.lost && !d.error)) ? d : r
 }
 
@@ -725,7 +737,7 @@ if (cmd === "final_req") {
   let tool, args;
   if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
-    args = { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
+    args = req.runId ? { threadId: req.threadId, runId: req.runId, reason: "Superseded builder turn." } : { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
   } else if (mode === "send") {
     tool = "t3_thread_send_attachments";
     args = { threadId: req.threadId, message: req.message, attachments: prepared, clientRequestId: req.clientRequestId };
@@ -752,7 +764,7 @@ if (cmd === "final_parse") {
     if (!id(tid) || typeof link !== "string") process.exit(1);
     console.log(JSON.stringify({ ok: true, threadId: String(tid), link: String(link) }));
   } else if (req.mode === "interrupt") {
-    if (data.threadId !== req.threadId || !id(data.status)) process.exit(1);
+    if (data.threadId !== req.threadId || (req.runId && data.runId !== req.runId) || !id(data.status)) process.exit(1);
     console.log(JSON.stringify({ ok: true }));
   } else {
     if (!(data.ok === true && !("threadId" in data)) &&
@@ -924,7 +936,7 @@ if cmd == "final_req":
     prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
     if mode == "interrupt":
         tool = "t3_thread_interrupt"
-        args = {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
+        args = {"threadId": req["threadId"], "runId": req["runId"], "reason": "Superseded builder turn."} if req.get("runId") else {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
     elif mode == "send":
         args = {"threadId": req["threadId"], "message": req["message"], "attachments": prepared, "clientRequestId": req["clientRequestId"]}
         tool = "t3_thread_send_attachments"
@@ -955,7 +967,7 @@ if cmd == "final_parse":
             sys.exit(1)
         print(json.dumps({"ok": True, "threadId": str(tid), "link": str(link)}))
     elif req["mode"] == "interrupt":
-        if data.get("threadId") != req["threadId"] or not valid_id(data.get("status")):
+        if data.get("threadId") != req["threadId"] or (req.get("runId") and data.get("runId") != req["runId"]) or not valid_id(data.get("status")):
             sys.exit(1)
         print(json.dumps({"ok": True}))
     else:
@@ -1068,7 +1080,7 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
   const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
-  if (okLine) {
+  if (okLine && (!payload.runId || (r.ok && !r.lost))) {
     try {
       const parsed = JSON.parse(okLine.slice("@ichor-mcp-ok ".length)) as { ok?: boolean; threadId?: string; link?: string }
       if (parsed?.ok === true && (payload.mode === "send" || payload.mode === "interrupt" || (typeof parsed.threadId === "string" && parsed.threadId.trim())))
@@ -1589,6 +1601,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
 }
 
 export type Look = {
+  provider?: ProviderSignal
   providerLimited?: boolean
   providerBusy?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
@@ -1659,7 +1672,7 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
 export async function look(r: Run, fresh = false): Promise<Look> {
   if (!serverOf(r)) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   const h = !fresh && r.link ? hear.heard(r) : undefined
-  if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
+  if (h) return { ...(h.provider && { provider: h.provider }), state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
   hear.compare(r, before, real)
   return real
@@ -1668,7 +1681,7 @@ export async function look(r: Run, fresh = false): Promise<Look> {
 async function reallyLook(r: Run): Promise<Look> {
   const s = serverOf(r)
   if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
-  const d = await show(s, r.thread, 1)
+  const d = await show(s, r.thread, 1, 25_000, false, true)
   if (!("thread" in d)) {
     const raw = said(d)
     const gone = GONE.test(raw)
@@ -1704,7 +1717,7 @@ async function reallyLook(r: Run): Promise<Look> {
     }
   }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
-  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt, ...(d.provider && { provider: d.provider }) }
   if (status !== "completed" && status !== "idle") {
     const image = isFlash(r.model) && flashImageDiagnostic(d)
     if (image) return { state: "failed", text: "", link, runCount, updatedAt, why: "The agent failed.", diagnostic: image }
@@ -1850,4 +1863,10 @@ export function answer<T>(text: string): T | undefined {
   }
   const from = text.indexOf("{")
   return from < 0 ? undefined : object(text.slice(from, text.lastIndexOf("}") + 1))
+}
+
+/** Acknowledgement alone never proves that the worker stopped. */
+export async function interruptWriter(s: Server, threadId: string, runId: string) {
+  if (!threadId || !runId) return false
+  return (await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)).ok
 }

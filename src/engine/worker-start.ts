@@ -83,6 +83,10 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     let submitted = false, stoppedByGuard = false
     const owns = () => pending() === record
     const valid = () => {
+      const recovery = task()?.providerRecovery
+      if (t?.run && !recovery) return false
+      if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
+          recovery.phase !== "waiting" || recovery.why || (recovery.retryAt ?? 0) > Date.now())) return false
       const latest = get("server", record.server)
       return !!latest && originOf(latest, p) === origin && unchanged() && (owns() || (!submitted && !pending()))
     }
