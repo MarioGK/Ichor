@@ -358,7 +358,7 @@ for (const name of ["one.wav", "two.wav"]) {
   const paused = save("quest", { ...get("quest", q.id)!, state: "paused", before: "planning" })
   const next = add(paused, "", [extra.id])
   save("quest", { ...next, state: "planning", before: undefined })
-  const n = turns.length
+  const n: number = turns.length
   await step()
   assertDirect("See the attached files.", extra.id)
   await step()
