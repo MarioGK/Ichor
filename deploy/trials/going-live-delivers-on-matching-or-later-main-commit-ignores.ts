@@ -2,13 +2,21 @@
 import { rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { need, root } from "../trial-root.ts"
-import { gitCmd, quests, scenario, passCheck } from "../trial-kit.ts"
+import { gitCmd, quests, scenario, passCheck, serversMod } from "../trial-kit.ts"
 import { json, byRole } from "../trial-t3.ts"
 
 await scenario("going live delivers on matching or later main commit, ignores non-main commits", async c => {
   quests.liveTiming.pollMs = 20
   quests.liveTiming.waitMs = 30_000
   const p = c.project({ push: "alone", live: "https://app.example.com/health" })
+  // The isolated trial has a fake Angel and no real beta provider database.
+  const run = serversMod.byAgent.run
+  serversMod.byAgent.run = async (...args) => {
+    const [server, , env] = args
+    if (server.id === "beta-gods" && env.ID === p.id && env.INSTANCE === "claudeAgent")
+      return { ok: true, out: "enabled", err: "" }
+    return run?.(...args)
+  }
   const initialCommit = c.mainCommit(p)
   let runningCommit = initialCommit
   let probes = 0
@@ -98,4 +106,5 @@ await scenario("going live delivers on matching or later main commit, ignores no
     need(!done2.events?.some(e => e.what === "stuck"), "The final check must refresh ancestry before recording a timeout.")
     need(done2.state === "delivered", "A quest must deliver when a later commit on origin/main runs.")
   }
+  serversMod.byAgent.run = run
 })
