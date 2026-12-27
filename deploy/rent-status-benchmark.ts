@@ -9,7 +9,7 @@
 import { join } from "node:path"
 import { list as listInstances, type Instance } from "../src/agent37.ts"
 import { hideKeys, keyOf } from "../src/rent-keys.ts"
-import { createRentalPoller, pollRental } from "../src/rent-status.ts"
+import { createRentalPoller } from "../src/rent-status.ts"
 import { worker } from "../src/server-role.ts"
 import { run, type Ran } from "../src/servers.ts"
 import { all, get, openStore } from "../src/store.ts"
@@ -754,11 +754,12 @@ export async function runOfflineBenchmark(opts: {
   const rng = createRng(seed)
   const anon = new Anonymizer()
 
+  const epoch = 1_700_000_000_000
   const makeThreads = (hostIdx: number, projectId: string, count: number): WorkloadThread[] =>
     Array.from({ length: count }, (_, i) => ({
       threadId: `offline-h${hostIdx}-t${String(i + 1).padStart(2, "0")}`,
       status: "running",
-      updatedAt: `2026-12-26T22:${String(hostIdx).padStart(2, "0")}:${String(59 - i).padStart(2, "0")}Z`,
+      updatedAt: new Date(epoch - i * 1000).toISOString(),
       runCount: 1 + (i % 3),
       projectId,
     }))
@@ -804,7 +805,6 @@ export async function runOfflineBenchmark(opts: {
     }
   }
 
-  let virtualNow = 1_700_000_000_000
   const rawRounds: RoundResult[] = []
 
   const jitter = (base: number, spread: number) => Math.max(0.5, base + (rng() - 0.5) * spread)
@@ -819,6 +819,7 @@ export async function runOfflineBenchmark(opts: {
     })
     if (!eligible.ok) continue
 
+    let virtualNow = epoch
     let roundProjectionMs: number[] = []
     let roundExecMs: number[] = []
     let roundReadCalls = 0
@@ -858,7 +859,7 @@ export async function runOfflineBenchmark(opts: {
       thread: threadId,
       link: `http://local.invalid/${threadId}`,
       model: "opencode/deepseek-v4.1-flash",
-      started: virtualNow - 30_000,
+      started: epoch - 30_000,
     })
 
     for (let r = 1; r <= rounds; r++) {
@@ -972,7 +973,7 @@ export async function runOfflineBenchmark(opts: {
         if (transitionThread) {
           const truth = threadTruth.get(`${server.id}:${transitionThread}`)!
           truth.runCount += 1
-          truth.updatedAt = `2026-12-26T22:59:${String(10 + r).padStart(2, "0")}Z`
+          truth.updatedAt = new Date(virtualNow).toISOString()
         }
 
         const wallStart = performance.now()
@@ -1413,11 +1414,11 @@ export async function runLiveBenchmark(opts: {
       `printf '%s\\n' "$out"`,
       `exit $c`,
     ].join("\n")
-    const r: Ran = await run(s, script, { PY: rentStatusPy }, JSON.stringify({ project: projectId, threads }), 20_000)
+    const r: Ran = await run(s, script, { PY: rentStatusPy }, JSON.stringify({ project: projectId, threads }), 5_000)
     const apiWallMs = round2(performance.now() - apiStart)
     const procs = Number(parseMetricLine(r.out, "t3_procs"))
     const bg = parseBackgroundLoad(r.out)
-    const payload = r.ok ? parseJsonOutput<ProjectionPayload>(r.out, "{") : undefined
+    const payload = r.ok && !r.lost ? parseJsonOutput<ProjectionPayload>(r.out, "{") : undefined
     return {
       ok: r.ok && Boolean(payload && typeof payload.elapsedMs === "number" && Array.isArray(payload.rows)),
       payload,
@@ -1430,6 +1431,7 @@ export async function runLiveBenchmark(opts: {
 
   // Discover frozen workloads for eligible awake hosts.
   const hostInputs: WorkloadHostInput[] = []
+  const runsByHost = new Map<string, Map<string, Run>>()
   for (const s of eligibleServers) {
     const projectId = s.rented!.project!
     const gate = await recheckBeforeSample(s.id, projectId)
@@ -1439,6 +1441,17 @@ export async function runLiveBenchmark(opts: {
     }
     const listed = await runTimedList(s, projectId)
     if (!listed.ok || !listed.threads.length) continue
+    // Preserve the thread identity across rounds without inventing a fresh activity time.
+    const runs = new Map<string, Run>()
+    for (const t of listed.threads) {
+      const started = Date.parse(t.updatedAt)
+      runs.set(t.threadId, {
+        server: s.id, thread: t.threadId, model: "",
+        link: Number.isFinite(started) ? t.link : "",
+        started: Number.isFinite(started) ? started : 0,
+      })
+    }
+    runsByHost.set(s.id, runs)
     hostInputs.push({
       serverId: s.id,
       projectId,
@@ -1460,6 +1473,13 @@ export async function runLiveBenchmark(opts: {
   const rawRounds: RoundResult[] = []
 
   for (const host of workload.hosts) {
+    const runs = runsByHost.get(host.serverId)!
+    let readBatch: (s: Server, threads: string[]) => Promise<ProjectionPayload | undefined>
+    const poller = createRentalPoller({
+      now: Date.now,
+      current: s => get("server", s.id) === s && !s.rented?.drain && s.rented?.project === host.projectId,
+      read: (s, threads) => readBatch(s, threads),
+    })
     for (let r = 1; r <= rounds; r++) {
       const phase: RoundPhase = r === 1 ? "cold" : "warm"
       const authoritativeBefore = new Map<string, AuthoritativeSnapshot>()
@@ -1553,12 +1573,12 @@ export async function runLiveBenchmark(opts: {
         })
       }
 
-      // 2) Candidate round: production projection timing + real `pollRental` coordinator.
+      // 2) Candidate round: time the actual batches requested by the coordinator.
       {
         const acc = emptyFailureAccounting()
         const showSamples: number[] = []
         const execSamples: number[] = []
-        let projectionMs: number | null = null
+        const projectionSamples: number[] = []
         let candStarts = 0
         let candApiCalls = 0
         let candReadCalls = 0
@@ -1566,20 +1586,22 @@ export async function runLiveBenchmark(opts: {
         let peakT3 = 0
         let bgLoad: BackgroundLoadSample = { observed: false }
 
-        const projGate = await recheckBeforeSample(host.serverId, host.projectId)
-        if (!projGate.ok) {
-          recordFailure(acc, "refusal", projGate.reason)
-        } else {
-          const curServer = get("server", host.serverId)!
+        readBatch = async (curServer, threads) => {
+          const projGate = await recheckBeforeSample(host.serverId, host.projectId)
+          if (!projGate.ok) {
+            recordFailure(acc, "refusal", projGate.reason)
+            return
+          }
           candReadCalls++
           candApiCalls++
           candStarts++
-          const proj = await runTimedProjection(curServer, host.projectId, host.threads.map(t => t.threadId))
+          const proj = await runTimedProjection(curServer, host.projectId, threads)
           execSamples.push(proj.apiWallMs)
           peakT3 = Math.max(peakT3, proj.observedProcs)
           if (proj.bg.observed) bgLoad = proj.bg
           if (proj.ok && proj.payload) {
-            projectionMs = round2(proj.payload.elapsedMs)
+            projectionSamples.push(proj.payload.elapsedMs)
+            return proj.payload
           } else {
             recordFailure(acc, TIMEOUT_RE.test(proj.err) ? "timeout" : "error", "projection_failed")
           }
@@ -1593,15 +1615,9 @@ export async function runLiveBenchmark(opts: {
             return undefined
           }
           const curServer = get("server", host.serverId)!
-          const runObj: Run = {
-            server: curServer.id,
-            thread: req.threadId,
-            link: "",
-            model: "",
-            started: Date.now(),
-          }
+          const runObj = runs.get(req.threadId)!
           try {
-            return await pollRental(curServer, runObj, async () => {
+            return await poller(curServer, runObj, async () => {
               const directGate = await recheckBeforeSample(host.serverId, host.projectId)
               if (!directGate.ok) {
                 recordFailure(acc, "refusal", directGate.reason)
@@ -1679,7 +1695,7 @@ export async function runLiveBenchmark(opts: {
           uniqueThreads: host.threads.length,
           concurrency: host.concurrency,
           timing: {
-            projectionMs,
+            projectionMs: percentile(projectionSamples, 50),
             cliListMs: null,
             cliShowMs: summarizeSamples(showSamples),
             execApiWallMs: summarizeSamples(execSamples),
@@ -1728,7 +1744,7 @@ export async function runLiveBenchmark(opts: {
         recordFailure(acc, "refusal", gate.reason)
       } else {
         const curServer = get("server", host.serverId)!
-        const runObj: Run = { server: curServer.id, thread: target.threadId, link: "", model: "", started: Date.now() }
+        const runObj = runs.get(target.threadId)!
         await fallbackPoller(curServer, runObj, async () => {
           const directGate = await recheckBeforeSample(host.serverId, host.projectId)
           if (!directGate.ok) {

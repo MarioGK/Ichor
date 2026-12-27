@@ -219,6 +219,8 @@ const check = (name: string, ok: unknown, detail = "") => {
   // 8 unique threads + 4 duplicates = 12 concurrent requests per round.
   const requestIds = [...threadIds, "ct-1", "ct-2", "ct-3", "ct-4"]
   let nowMs = 1_700_000_000_000
+  const started = nowMs - 10_000
+  const updatedAt = new Date(nowMs).toISOString()
   let workerCurrent = true
   let failRead = false
   let omitThread: string | undefined
@@ -236,23 +238,25 @@ const check = (name: string, ok: unknown, detail = "") => {
         elapsedMs: 3.2,
         rows: threads
           .filter(t => t !== omitThread)
-          .map(t => ({ thread: t, state: "busy" as const, runs: 2, updatedAt: "2026-12-26T22:00:00Z" })),
+          .map(t => ({ thread: t, state: "busy" as const, runs: 2, updatedAt })),
       }
     },
   })
 
   const callOne = (threadId: string) => {
-    const r: Run = { server: srv.id, thread: threadId, link: `http://x/${threadId}`, model: "m/m", started: nowMs - 10_000 }
+    const r: Run = { server: srv.id, thread: threadId, link: `http://x/${threadId}`, model: "m/m", started }
     return poller(srv, r, async (): Promise<Look> => {
       directCalls++
       await Bun.sleep(4)
-      return { state: "busy", text: "", link: r.link, runCount: 2, updatedAt: "2026-12-26T22:00:00Z" }
+      return { state: "busy", text: "", link: r.link, runCount: 2, updatedAt }
     })
   }
 
   // Cold round (round 1: trust establishment)
   const coldLooks = await runBounded(requestIds, 4, callOne)
   check("coordinator cold round returns busy for all requests", coldLooks.every(l => l.state === "busy"))
+
+  check("cold round confirms each unique thread once", directCalls === threadIds.length)
 
   // Warm rounds (rounds 2..4)
   let warmReadCalls = 0
@@ -277,7 +281,7 @@ const check = (name: string, ok: unknown, detail = "") => {
   )
   check(
     "coordinator warm rounds avoid per-request direct calls",
-    warmDirectCalls < warmTotalRequests,
+    warmDirectCalls === 0,
     `direct=${warmDirectCalls}, reqs=${warmTotalRequests}`,
   )
 
@@ -297,13 +301,15 @@ const check = (name: string, ok: unknown, detail = "") => {
   failRead = false
   check("coordinator falls back to direct when projection fails", errLook.state === "busy" && directCalls > dBeforeErr)
 
-  // Fallback when current(s) is false
+  // An obsolete worker must receive neither kind of request.
   nowMs += 6_000
   workerCurrent = false
+  const readsBeforeStale = readCalls
   const dBeforeStale = directCalls
   const staleLook = await callOne("ct-3")
   workerCurrent = true
-  check("coordinator falls back to direct when server not current", staleLook.state === "busy" && directCalls > dBeforeStale)
+  check("coordinator refuses a non-current worker",
+    staleLook.state === "unknown" && directCalls === dBeforeStale && readCalls === readsBeforeStale)
 }
 
 // 6. Full offline benchmark reproducibility, separated metrics, and anonymization
