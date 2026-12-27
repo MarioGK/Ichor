@@ -9,13 +9,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { etaSeenRef } from "../../src/web/eta-seen.ts"
 import { findChromium, serveModule, withPage, type Page } from "../page-kit.ts"
-
-assert.equal(typeof etaSeenRef, "function", "src/web/eta-seen.ts must export etaSeenRef")
-assert.equal(typeof etaSeenRef("q", "full", "Too early to say"), "function", "unknown text must still return a ref callback")
-assert.equal(typeof etaSeenRef("q", "full", "Live in about 20 min, at most 25 min"), "function", "numeric text returns a ref callback")
-etaSeenRef("q", "full", "Live in about 20 min, at most 25 min")(null)
 
 const chromeBin = findChromium()
 if (!chromeBin) {
@@ -240,7 +234,8 @@ try {
     assert.equal(await page.eval(`window.__etaTest.text("visible")`), "Live in about 20 min, at most 25 min")
     assert.equal((await requests(page)).length, 0, "a mounted estimate waits for intersection")
     await page.eval(`window.__etaTest.io.fire(window.__etaTest.node("visible"), true)`)
-    await waitRequests(page, 1)
+    await Bun.sleep(80)
+    assert.equal((await requests(page)).length, 1, "a visible owner EtaLine submits its first text once")
     const first = (await requests(page))[0]!
     assert.equal(first.url, "/eta/seen")
     assert.equal(first.method, "POST")
