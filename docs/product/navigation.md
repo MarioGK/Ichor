@@ -39,7 +39,9 @@ On both the regular and expanded maps, a [broader river of blood](../../src/web/
 
 Sharp ridges, spindly woodland and subdued mist frame the cities and the Citadel.
 
-Use the [bottom-right controls](../../src/web/atlas/world-map.tsx) to zoom out or in. Tap the map icon between them to return to the central cities. [Small screens](../../deploy/tests/atlas-sky.ts) keep the same three controls. When the cities need more space, the map switches to a grid you can pan.
+The [Blood Atlas](../../src/web/atlas/landmarks.ts) places [cities farther apart](../../src/web/atlas/city-spacing.ts), leaving more landscape between them. At the same zoom, buildings, labels and tap targets [keep their size](../../deploy/tests/atlas-city-spacing.ts).
+
+When the cities need more room, the map switches to a grid. Drag the landscape to pan, then tap a city to see its quests. Use **−** and **+** at the [bottom right](../../src/web/atlas/world-map.tsx) to zoom out and in. Tap **Whole world**, the map icon between them, to return to the central cities. [Small screens](../../deploy/tests/atlas-sky.ts) keep the same three controls.
 
 Every quest starts at the Citadel, even before a Leader takes it. [Traveling parties](../../src/web/atlas/party-journey.tsx) walk the roads and bridges to their city as work progresses. The [party layout](../../src/web/atlas/party-layout.ts) keeps tap targets separate even when [several quests share a city](../../deploy/tests/atlas-parties.ts). An assigned party displays its Leader, up to six distinct active workers (with the exact crew total in a badge for larger parties), quest number and actual progress. Roomy maps include the Leader and quest number on city labels when they fit. Tap, focus or hover over a party to see its quest, workers, roles and progress, then use **Open quest** to open it; press Escape or tap outside to dismiss and return focus. From **Open quest**, press Tab to inspect the next visible party or Shift+Tab to return to its own party.
 

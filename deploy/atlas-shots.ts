@@ -409,6 +409,24 @@ async function checkCityReturn(page: BrowserPage, ds: WorldDataset, projects: Pr
   })()`)
 }
 
+// Runs in Chromium with reduced motion, so each arrow pans synchronously.
+// Use the stage's keyboard controls without changing the zoom or moving DOM nodes.
+function panToCity(city: Element) {
+  const stage = city.closest(".atlas-stage")!
+  const view = stage.getBoundingClientRect()
+  const bottom = stage.querySelector(".atlas-controls")!.getBoundingClientRect().top
+  const r = city.getBoundingClientRect()
+  const step = 80 // CSS pixels per arrow key
+  const dx = Math.round((r.left + r.right - view.left - view.right) / (2 * step))
+  const dy = Math.round((r.top + r.bottom - view.top - bottom) / (2 * step))
+  function move(steps: number, key: string) {
+    for (let i = 0; i < Math.abs(steps); i++) stage.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+  }
+  move(dx, dx > 0 ? "ArrowRight" : "ArrowLeft")
+  move(dy, dy > 0 ? "ArrowDown" : "ArrowUp")
+  return city.getBoundingClientRect()
+}
+
 type WorldAudit = {
   fitErrors: string[]
   overflows: string[]
@@ -567,16 +585,48 @@ const WORLD_AUDIT_EXPR = (opts: {
   const hits = (a, b) => !(a.right <= b.left + tol || b.right <= a.left + tol || a.bottom <= b.top + tol || b.bottom <= a.top + tol);
 
   if (checkWorldFit && stageRect && (!sheetOpen || wide)) {
+    const outside = r => r.left < stageRect.left - 1 || r.top < stageRect.top - 1 ||
+      r.right > stageRect.right + 1 || r.bottom > stageRect.bottom + 1;
+    const expand = stage.querySelector(".atlas-size")?.getBoundingClientRect();
+    const covered = r => controlRect && hits(r, controlRect) || expand && hits(r, expand);
+    const layer = stage.querySelector(".atlas-world");
+    const initial = getComputedStyle(layer).transform;
+    const scale = new DOMMatrix(initial).a;
+    const fits = boxes.every(({ rect }) => !outside(rect) && !covered(rect));
+    // Original grid gutters in layout pixels, keyed by the rendered row spacing
+    // (compact, tight, normal). A whole grid redistributes its outer margins.
+    const rowGap = cities[0]?.querySelector(".atlas-city-body")?.style.rowGap;
+    const [oldX, oldY] = rowGap === "1px" ? [3, 2] : rowGap === "2px" ? [8, 8] : [12, 12];
     for (let i = 0; i < boxes.length; i++) {
       const a = boxes[i];
-      if (a.rect.left < stageRect.left - 1 || a.rect.top < stageRect.top - 1 || a.rect.right > stageRect.right + 1 || a.rect.bottom > stageRect.bottom + 1) {
-        worldOverlaps.push(a.id + " outside .atlas-stage");
+      let rect = a.rect;
+      // Only the pannable grid may extend beyond the opening view. Keep the
+      // Citadel and pinned sites in view, and compare all pairs before panning.
+      const city = cities[i - 1];
+      if (citadel && city && !city.hasAttribute("data-pin") && (outside(rect) || covered(rect))) {
+        rect = (${panToCity.toString()})(city);
+        if (Math.abs(rect.width - a.rect.width) > tol || Math.abs(rect.height - a.rect.height) > tol) {
+          worldOverlaps.push(a.id + " changed size while panning");
+        }
+        stage.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+        if (getComputedStyle(layer).transform !== initial) worldOverlaps.push(a.id + " failed to recenter");
       }
-      if (controlRect && hits(a.rect, controlRect)) {
-        worldOverlaps.push(a.id + " under .atlas-controls");
-      }
+      if (outside(rect)) worldOverlaps.push(a.id + " outside .atlas-stage");
+      if (covered(rect)) worldOverlaps.push(a.id + " under map controls");
       for (let j = i + 1; j < boxes.length; j++) {
-        if (hits(a.rect, boxes[j].rect)) {
+        const b = boxes[j].rect;
+        if (city && !city.hasAttribute("data-pin")) {
+          const dx = Math.max(0, a.rect.left - b.right, b.left - a.rect.right);
+          const dy = Math.max(0, a.rect.top - b.bottom, b.top - a.rect.bottom);
+          const gap = Math.hypot(dx, dy);
+          // Pannable grids have room for 32px. On whole grids both axes must
+          // improve on the old gutters at the same scale, even on a short phone.
+          const wider = (dx === 0 || dx > oldX * scale + 0.03) && (dy === 0 || dy > oldY * scale + 0.03);
+          if (fits ? gap <= tol || !wider : gap < 32 - tol) {
+            worldOverlaps.push(a.id + " too close to " + boxes[j].id + " (x " + dx + "px, y " + dy + "px)");
+          }
+        }
+        if (hits(a.rect, b)) {
           worldOverlaps.push(a.id + " overlaps " + boxes[j].id);
         }
       }
@@ -831,7 +881,8 @@ async function run(): Promise<number> {
             }
             if (ds.shotDetail && ds.expectedFields.length > 0) {
               const point = await page.eval<{ x: number; y: number }>(`(() => {
-                const r = document.querySelector("button.atlas-city").getBoundingClientRect();
+                const city = document.querySelector("button.atlas-city");
+                const r = city.hasAttribute("data-pin") ? city.getBoundingClientRect() : (${panToCity.toString()})(city);
                 return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
               })()`)
               if (vp.touch) await page.touchTap(point.x, point.y)
