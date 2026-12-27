@@ -1,3 +1,4 @@
+import { reviewed } from "../../quest-confirmation.ts"
 /**
  * The Blood Atlas: start page of a God (kit.tsx head, needs strip, world map with cities and Citadel,
  * city pages, desktop priorities / phone bottom sheet, clean unseen God reply, shared Composer).
@@ -751,12 +752,12 @@ export default function Atlas({ project }: { project: Project }) {
   }, [selection, closeSheet])
 
   const onTell = useCallback((id: string, what: string, text?: string) => {
-    return order("quest", { id, what, ...(text !== undefined ? { text } : {}) })
-  }, [])
+    return order("quest", { id, what, ...reviewed(questById.get(id), project), ...(text !== undefined ? { text } : {}) })
+  }, [questById, project])
 
   const onAct = useCallback((id: string, act: StatusAction) => {
-    order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })
-  }, [])
+    order("quest", { id, what: act.what, ...reviewed(questById.get(id), project), ...(act.text !== undefined ? { text: act.text } : {}) })
+  }, [questById, project])
 
   const buildQuestSheet = useCallback((questId: string) => {
     const sheet = questSheet(questId, questById, model.byId, !!project.archived)

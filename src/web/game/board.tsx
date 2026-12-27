@@ -1,3 +1,4 @@
+import { reviewed } from "../../quest-confirmation.ts"
 /**
  * Forged Quest Board & Command View for a God (Round 2).
  * Entry module composing src/web/game/board/* modules and re-exporting
@@ -244,8 +245,12 @@ export const QuestsView = memo(function QuestsView({
   })
 
   const handleTell = useCallback(
-    (id: string, what: string, text?: string) => (tell ? tell(id, what, text) : order("quest", { id, what, text })),
-    [tell],
+    (id: string, what: string, text?: string) => {
+      if (tell) return tell(id, what, text)
+      const q = quests.find(item => item.id === id)
+      return !!q && order("quest", { id, what, text, ...reviewed(q, data.projectById.get(q.project)) })
+    },
+    [tell, quests, data.projectById],
   )
   const historyBtn = !guest && project && onHistory ? (
     <Button size="sm" feelKind={false} type="button" className="gb-history-link board-history" onClick={onHistory}>History</Button>

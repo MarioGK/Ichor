@@ -1,3 +1,4 @@
+import { questConfirmation } from "../../quest-confirmation.ts"
 import { useState } from "react"
 import { asksForSecret } from "../../ask-risk.ts"
 import { isOwner } from "../../rights.ts"
@@ -74,7 +75,9 @@ function HelpReply({ quest: current }: { quest: Quest }) {
       setError("Put credentials in Settings.")
       return
     }
-    if (inspect(liveSnapshot()) !== "open") return
+    const snapshot = liveSnapshot()
+    const project = snapshot.project.find(p => p.id === quest.project)
+    if (!project || inspect(snapshot) !== "open") return
     sending.add(key)
     setPending(true)
     setError("")
@@ -83,6 +86,7 @@ function HelpReply({ quest: current }: { quest: Quest }) {
         id: quest.id,
         what: text === undefined ? "again" : "say",
         ...(text !== undefined && { text: text.trim() }),
+        confirmation: questConfirmation(quest, project),
         helpWake: help.n,
         helpQuestion: help.question,
       })

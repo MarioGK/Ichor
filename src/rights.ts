@@ -22,7 +22,7 @@ export const ORDERS = {
   say: all, older: all, search: all, typing: all, feast: all, news: all, look: all, "push.look": all,
   "note.retry": owner,
   // The daily work.
-  quest: member("quest", "id", "what", "text"),
+  quest: member("quest", "id", "what", "text", "confirmation"),
   project: member("project", "id", ...SETTINGS),
   places: member("project", "project", "places"),
   logo: member("project", "project", "pick", "file"),
