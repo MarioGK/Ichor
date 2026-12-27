@@ -300,9 +300,9 @@ async function checkPartialCity(page: BrowserPage, touch: boolean) {
   const after = await page.eval<string>(camera)
   if (after !== before) throw new Error(`Pointer focus moved the world from ${before} to ${after}`)
 
-  // Shift+Tab from the first map control must still reveal the city.
-  await page.eval(`${zoomOut}.focus({preventScroll:true})`)
-  await page.key("Tab", { modifiers: 8 })
+  // The Cathedral immediately precedes the cities. Parties and Expand map follow them.
+  await page.eval('document.querySelector("button.atlas-cathedral").focus({preventScroll:true})')
+  await page.key("Tab")
   await page.waitFor(`document.activeElement === ${city} && ${city}.getBoundingClientRect().top >= ${stage}.top`, "keyboard reveals Interface")
   await page.eval(clickControlExpr("Whole world"))
   await settle(page)
@@ -403,6 +403,24 @@ async function checkCityReturn(page: BrowserPage, ds: WorldDataset, projects: Pr
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "");
     ta.dispatchEvent(new Event("input", { bubbles: true }));
   })()`)
+}
+
+// Runs in Chromium with reduced motion, so each arrow pans synchronously.
+// Use the stage's keyboard controls without changing the zoom or moving DOM nodes.
+function panToCity(city: Element) {
+  const stage = city.closest(".atlas-stage")!
+  const view = stage.getBoundingClientRect()
+  const bottom = stage.querySelector(".atlas-controls")!.getBoundingClientRect().top
+  const r = city.getBoundingClientRect()
+  const step = 80 // CSS pixels per arrow key
+  const dx = Math.round((r.left + r.right - view.left - view.right) / (2 * step))
+  const dy = Math.round((r.top + r.bottom - view.top - bottom) / (2 * step))
+  function move(steps: number, key: string) {
+    for (let i = 0; i < Math.abs(steps); i++) stage.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+  }
+  move(dx, dx > 0 ? "ArrowRight" : "ArrowLeft")
+  move(dy, dy > 0 ? "ArrowDown" : "ArrowUp")
+  return city.getBoundingClientRect()
 }
 
 type WorldAudit = {
@@ -560,16 +578,37 @@ const WORLD_AUDIT_EXPR = (opts: {
   const hits = (a, b) => !(a.right <= b.left + tol || b.right <= a.left + tol || a.bottom <= b.top + tol || b.bottom <= a.top + tol);
 
   if (checkWorldFit && stageRect && (!sheetOpen || wide)) {
+    const outside = r => r.left < stageRect.left - 1 || r.top < stageRect.top - 1 ||
+      r.right > stageRect.right + 1 || r.bottom > stageRect.bottom + 1;
+    const expand = stage.querySelector(".atlas-size")?.getBoundingClientRect();
+    const covered = r => controlRect && hits(r, controlRect) || expand && hits(r, expand);
+    const layer = stage.querySelector(".atlas-world");
+    const initial = getComputedStyle(layer).transform;
     for (let i = 0; i < boxes.length; i++) {
       const a = boxes[i];
-      if (a.rect.left < stageRect.left - 1 || a.rect.top < stageRect.top - 1 || a.rect.right > stageRect.right + 1 || a.rect.bottom > stageRect.bottom + 1) {
-        worldOverlaps.push(a.id + " outside .atlas-stage");
+      let rect = a.rect;
+      // Only the pannable grid may extend beyond the opening view. Keep the
+      // Citadel and pinned sites in view, and compare all pairs before panning.
+      const city = cities[i - 1];
+      if (citadel && city && !city.hasAttribute("data-pin") && (outside(rect) || covered(rect))) {
+        rect = (${panToCity.toString()})(city);
+        if (Math.abs(rect.width - a.rect.width) > tol || Math.abs(rect.height - a.rect.height) > tol) {
+          worldOverlaps.push(a.id + " changed size while panning");
+        }
+        stage.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+        if (getComputedStyle(layer).transform !== initial) worldOverlaps.push(a.id + " failed to recenter");
       }
-      if (controlRect && hits(a.rect, controlRect)) {
-        worldOverlaps.push(a.id + " under .atlas-controls");
-      }
+      if (outside(rect)) worldOverlaps.push(a.id + " outside .atlas-stage");
+      if (covered(rect)) worldOverlaps.push(a.id + " under map controls");
       for (let j = i + 1; j < boxes.length; j++) {
-        if (hits(a.rect, boxes[j].rect)) {
+        const b = boxes[j].rect;
+        if (city && !city.hasAttribute("data-pin")) {
+          // Even the tight grid leaves 32 screen pixels between city cards.
+          const gap = Math.hypot(Math.max(0, a.rect.left - b.right, b.left - a.rect.right),
+            Math.max(0, a.rect.top - b.bottom, b.top - a.rect.bottom));
+          if (gap < 32 - tol) worldOverlaps.push(a.id + " only " + gap + "px from " + boxes[j].id);
+        }
+        if (hits(a.rect, b)) {
           worldOverlaps.push(a.id + " overlaps " + boxes[j].id);
         }
       }
@@ -824,7 +863,8 @@ async function run(): Promise<number> {
             }
             if (ds.shotDetail && ds.expectedFields.length > 0) {
               const point = await page.eval<{ x: number; y: number }>(`(() => {
-                const r = document.querySelector("button.atlas-city").getBoundingClientRect();
+                const city = document.querySelector("button.atlas-city");
+                const r = city.hasAttribute("data-pin") ? city.getBoundingClientRect() : (${panToCity.toString()})(city);
                 return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
               })()`)
               if (vp.touch) await page.touchTap(point.x, point.y)
