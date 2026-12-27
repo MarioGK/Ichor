@@ -27,9 +27,15 @@ Keep secrets in the appropriate settings. Each person has their own drafts and r
 
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
 
-In **Settings → People**, find the person and check their current role. To promote a Member, choose **Owner**. To keep them in the workspace while ending their Owner permissions, choose **Member**. To end access entirely, remove them. Only the global owner can remove a project Owner. Check the person, project and intended change in the confirmation before you proceed.
+In **Settings → People**, the global owner sees **Member** and **Owner** beside each person who has joined. The selected button shows the saved role. The global owner’s own row is permanent. Pending invitations show the intended role and grant no access until the person joins.
 
-If the server rejects a change because the list has changed, refresh **People**. Check the current role or pending invitation again. If the change is still needed, select it again and confirm. An invitation may already have been accepted.
+- Choose **Owner** to let someone answer **all project questions**, including sensitive ones, alongside the global owner. They can also approve releases and manage Members in this project.
+- Choose **Member** to end those permissions while keeping access to shared chat and quests.
+- Use the separate **Take out** action to end workspace access entirely. Only the global owner can remove a project Owner.
+
+Check the person, project and intended access, then confirm with **Make owner**, **Make member** or **Take out**. **Cancel** keeps the saved access. Choosing the selected role does nothing.
+
+If the list changes while you’re confirming, the dialog can close. Review the updated list. If the server rejects a stale change, refresh **People** and check the saved role or pending invitation again. Someone may already have joined. Choose and confirm the change again only if it’s still needed.
 
 The global owner approved Member management and [release approval](delivery.md#release) within each owned project. For Bryta, the global owner explicitly approved Rafael answering **all** Bryta questions alongside the global owner, including sensitive approvals. Q32 handles the account assignments. Access follows the saved project role, never an email exception.
 
@@ -47,7 +53,7 @@ The `people.role` order takes exactly the workspace ID (`project`), an existing 
 
 An old Owner entry for someone who has left gives them no access. The next membership or role change drops that entry in the same write, advancing the revision once. Rejected requests and choosing the current role leave the record untouched.
 
-See the [People controls](../../src/web/settings/tabs/people.tsx), [server orders](../../src/orders/people.ts) and [access rules](../../src/access.ts). Focused checks cover [invitations and membership](../../deploy/tests/people.ts), [People and release controls](../../deploy/tests/project-owner-controls.ts), [conflicting requests](../../deploy/tests/rights.ts) and [live revocation and restart](../../deploy/tests/project-owner-live.ts).
+See [PeopleView](../../src/web/settings/tabs/people.tsx), [server orders](../../src/orders/people.ts) and [access rules](../../src/access.ts). Focused checks cover the [browser role flow](../../deploy/tests/settings-page.ts), [invitations and membership](../../deploy/tests/people.ts), [People and release controls](../../deploy/tests/project-owner-controls.ts), [conflicting requests](../../deploy/tests/rights.ts) and [live revocation and restart](../../deploy/tests/project-owner-live.ts).
 
 ## When a control is missing
 

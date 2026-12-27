@@ -138,14 +138,34 @@ function inviteRowOf(html: string, email: string): string {
   return html.slice(liStart, liEnd + 5)
 }
 
+function roleGroupOf(row: string): string {
+  const start = row.indexOf('role="group"')
+  need(start >= 0, "Missing role toggle group in row")
+  const divStart = row.lastIndexOf("<div", start)
+  const divEnd = row.indexOf("</div>", start)
+  need(divStart >= 0 && divEnd > divStart, "Malformed role toggle group")
+  return row.slice(divStart, divEnd + 6)
+}
+
+function roleButtonOf(group: string, role: "member" | "owner"): string {
+  const marker = `data-role-option="${role}"`
+  const start = group.indexOf(marker)
+  need(start >= 0, `Missing "${role}" button in role toggle group`)
+  const btnStart = group.lastIndexOf("<button", start)
+  const btnEnd = group.indexOf("</button>", start)
+  need(btnStart >= 0 && btnEnd > btnStart, `Malformed "${role}" button in role toggle group`)
+  return group.slice(btnStart, btnEnd + 9)
+}
+
 // ==========================================================================
 // 1. PeopleView action matrix & protected rows
 // ==========================================================================
 
 {
-  // Global owner: permanent protected global owner, role-editable & removable project Owners and Member,
-  // invite form with Member default and Owner option, and pending Member/Owner invites.
+  // Global owner: permanent protected global owner, segmented role controls & separated removal
+  // on project Owners and Member, invite form with Member default and Owner option, and pending invites.
   const html = renderPeople(baseProject, globalOwnerUser, users, ["owner", "powner1", "member1"])
+  const preTap = visibleOutsideDetails(html)
   const ownerRow = rowOf(html, "owner")
   const p1Row = rowOf(html, "powner1")
   const p2Row = rowOf(html, "powner2")
@@ -160,46 +180,88 @@ function inviteRowOf(html: string, email: string): string {
     ownerRow.includes("Owner · Permanent") &&
     ownerRow.includes("Here now") &&
     !ownerRow.includes("Take out") &&
+    !ownerRow.includes('role="group"') &&
     !ownerRow.includes("Make member") &&
     !ownerRow.includes("Make owner"),
     "Permanent global owner must be unmistakable, protected, and show presence",
   )
+
+  const p1Group = roleGroupOf(p1Row)
   need(
+    p1Row.includes('data-role="owner"') &&
+    p1Row.includes('class="people-remove"') &&
     p1Row.includes("Take out") &&
-    p1Row.includes("Make member") &&
-    !p1Row.includes("Make owner") &&
-    p1Row.includes("Owner") &&
+    p1Group.includes('aria-label="Role for Rafael"') &&
+    !p1Row.includes("gk-tag") &&
+    roleButtonOf(p1Group, "member").includes('aria-pressed="false"') &&
+    roleButtonOf(p1Group, "member").includes('aria-label="Make member"') &&
+    roleButtonOf(p1Group, "member").includes(">Member<") &&
+    roleButtonOf(p1Group, "owner").includes('aria-pressed="true"') &&
+    roleButtonOf(p1Group, "owner").includes(">Owner<") &&
     p1Row.includes("rafael@example.invalid") &&
     p1Row.includes("Here now"),
-    "Global owner must be able to demote or remove project Owners and see their role, email, and presence",
+    "Global owner must see Rafael's saved Owner selection in a two-button group with separated removal, email, and presence",
   )
+
+  const p2Group = roleGroupOf(p2Row)
   need(
+    p2Row.includes('data-role="owner"') &&
+    p2Row.includes('class="people-remove"') &&
     p2Row.includes("Take out") &&
-    p2Row.includes("Make member") &&
-    p2Row.includes("Owner") &&
+    p2Group.includes('aria-label="Role for Clara"') &&
+    roleButtonOf(p2Group, "member").includes('aria-pressed="false"') &&
+    roleButtonOf(p2Group, "owner").includes('aria-pressed="true"') &&
     p2Row.includes("clara@example.invalid"),
     "Global owner must keep ability to demote or remove peer project Owners",
   )
+
+  const memGroup = roleGroupOf(memRow)
   need(
+    memRow.includes('data-role="member"') &&
+    memRow.includes('class="people-remove"') &&
     memRow.includes("Take out") &&
-    memRow.includes("Make owner") &&
-    !memRow.includes("Make member") &&
-    memRow.includes("Member") &&
+    memGroup.includes(`aria-label="Role for ${LONG_NAME}"`) &&
+    !memRow.includes("gk-tag") &&
+    roleButtonOf(memGroup, "member").includes('aria-pressed="true"') &&
+    roleButtonOf(memGroup, "member").includes(">Member<") &&
+    roleButtonOf(memGroup, "owner").includes('aria-pressed="false"') &&
+    roleButtonOf(memGroup, "owner").includes('aria-label="Make owner"') &&
+    roleButtonOf(memGroup, "owner").includes(">Owner<") &&
     memRow.includes(LONG_NAME) &&
     memRow.includes(LONG_EMAIL),
-    "Global owner must see long member name/email with Member label, Make owner, and Take out",
+    "Global owner must see long member name/email with saved Member selection, Owner action, and separated Take out",
   )
-  need(memInv.includes('data-role="member"') && memInv.includes("Invited as Member") && memInv.includes("Take back"), "Global owner must see pending Member invite and Take back")
-  need(ownInv.includes('data-role="owner"') && ownInv.includes("Invited as Owner") && ownInv.includes("Take back"), "Global owner must see pending Owner invite and Take back")
+
+  need(
+    memInv.includes('data-role="member"') &&
+    memInv.includes("Member · Pending") &&
+    memInv.includes("Invited as Member") &&
+    memInv.includes('class="people-remove"') &&
+    memInv.includes("Take back"),
+    "Global owner must see pending Member invite distinctly with separated Take back",
+  )
+  need(
+    ownInv.includes('data-role="owner"') &&
+    ownInv.includes("Owner · Pending") &&
+    ownInv.includes("Invited as Owner") &&
+    ownInv.includes('class="people-remove"') &&
+    ownInv.includes("Take back"),
+    "Global owner must see pending Owner invite distinctly with separated Take back",
+  )
   need(html.includes("Let somebody in") && html.includes('class="joined add-person people-invite-form"'), "Global owner must see invite form")
   need(/<select\b[^>]*name="role"/.test(html) && /<option(?=[^>]*value="member")(?=[^>]*selected)[^>]*>/.test(html) && /<option[^>]*value="owner"/.test(html), "Global owner invite form must default to Member and offer Owner")
   need(
-    html.includes("Shared history:") &&
-    html.includes("same chat from the first message") &&
-    html.includes("Member:") &&
-    html.includes("Project Owner:") &&
-    html.includes("Global owner only:"),
-    "PeopleView must explain shared history, Member access, project Owner powers, and global-only role assignment",
+    preTap.includes('class="people-guide"') &&
+    preTap.includes("Shared history:") &&
+    preTap.includes("same chat from the first message") &&
+    preTap.includes("Member:") &&
+    preTap.includes("Project Owner:") &&
+    preTap.includes("answering all project questions alongside the global owner") &&
+    preTap.includes("including sensitive questions") &&
+    preTap.includes("approving releases") &&
+    preTap.includes("managing Members here") &&
+    preTap.includes("Global owner only:"),
+    "PeopleView must visibly explain shared history, Member access, all four project Owner consequences, and global-only role assignment before tapping",
   )
 }
 
@@ -220,12 +282,12 @@ function inviteRowOf(html: string, email: string): string {
   need(p2Row.includes('data-protected="true"') && !p2Row.includes("Take out"), "Peer project Owner row must be protected from project Owner")
   need(memRow.includes("Take out") && memRow.includes("Member") && memRow.includes(LONG_NAME), "Project Owner must be able to remove ordinary Member with long name")
   need(!memRow.includes(LONG_EMAIL), "Project Owner must not expose member email when global owner did not provide it")
-  need(memInv.includes('data-role="member"') && memInv.includes("Invited as Member") && memInv.includes("Take back"), "Project Owner must see Member pending invite and Take back")
-  need(ownInv.includes('data-role="owner"') && ownInv.includes('data-protected="true"') && ownInv.includes("Invited as Owner") && !ownInv.includes("Take back"), "Project Owner must see Owner pending invite as protected and must not be able to cancel it")
+  need(memInv.includes('data-role="member"') && memInv.includes("Member · Pending") && memInv.includes("Invited as Member") && memInv.includes("Take back"), "Project Owner must see Member pending invite and Take back")
+  need(ownInv.includes('data-role="owner"') && ownInv.includes('data-protected="true"') && ownInv.includes("Owner · Pending") && ownInv.includes("Invited as Owner") && !ownInv.includes("Take back"), "Project Owner must see Owner pending invite as protected and must not be able to cancel it")
   need(html.includes("Let somebody in") && html.includes('class="joined add-person people-invite-form"'), "Project Owner must see invite form")
   need(count(html, />Take out</g) === 1, "Project Owner must see exactly one Take out button (ordinary Member only)")
   need(count(html, />Take back</g) === 1, "Project Owner must see exactly one Take back button (Member invite only)")
-  need(!/<select\b|Make owner|Make member/i.test(html), "Project Owner view must hide role-editing controls")
+  need(!/<select\b|people-role-group|Make owner|Make member/i.test(html), "Project Owner view must hide role-editing controls")
 }
 
 {
@@ -258,7 +320,7 @@ function inviteRowOf(html: string, email: string): string {
   for (const [label, html] of [["demoted", demotedHtml], ["member", memberHtml]] as const) {
     need(!html.includes("Take out"), `${label}: must not see Take out`)
     need(!html.includes("Take back"), `${label}: must not see Take back`)
-    need(!html.includes("Make owner") && !html.includes("Make member"), `${label}: must not see role-change buttons`)
+    need(!html.includes("people-role-group") && !html.includes("Make owner") && !html.includes("Make member"), `${label}: must not see role-change controls`)
     need(!html.includes("pending.invite@example.invalid") && !html.includes("pending.owner@example.invalid"), `${label}: must not see pending invitations`)
     need(!html.includes("Let somebody in"), `${label}: must not see invite form`)
     need(html.includes("Who shares this God"), `${label}: must still see the member list`)
