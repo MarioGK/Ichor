@@ -152,7 +152,9 @@ try {
         const minRed = Math.max(4, Math.floor(sample.spanLength * 0.45))
         assert.ok(sample.redPixels >= minRed, `River bend at y=${sample.y} must have substantial crimson body width (${sample.redPixels}/${sample.spanLength}px, need >= ${minRed})`)
         assert.equal(sample.blueWater, 0, `River bend at y=${sample.y} must not contain blue water pixels`)
-        assert.ok(sample.bank[0] <= 42 && sample.contrast >= 100, `River bend at y=${sample.y} must show dark bank contrast (${sample.bank} vs ${sample.peak})`)
+        // A tinted lip can cover the ink. Use the same RGB sum as the bank search (frost 103, ember 103).
+        const [br, bg, bb] = sample.bank
+        assert.ok(br + bg + bb <= 108 && sample.contrast >= 100, `River bend at y=${sample.y} must show dark bank contrast (${sample.bank} vs ${sample.peak})`)
       }
       const riverXs = result.river.map(s => s.peakX)
       const spanCenters = result.river.map(s => s.spanCenter)
