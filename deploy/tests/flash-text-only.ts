@@ -21,6 +21,7 @@ const failure = 'unsupported tool output part type "input_image"; tool messages 
 
 function textOnly(message: string) {
   assert.match(message, /All tool output must be text only/, failure)
+  assert.match(message, /Skip tools that automatically attach images.*save-to-file/, failure)
   assert.match(message, /Never use image-reading tools .*view_image.* or return inline screenshots, image attachments, binary output or base64 image content in tool results/)
 }
 
@@ -38,6 +39,7 @@ for (const [name, message] of Object.entries({
     "360 and 390 px with touch and 1440 px", "browser from the shell",
     "DOM text", "computed layout", "overflow", "touch-target sizes", "interaction results",
     "save screenshots to $HOME/ichor/shots/", "existing PNGs and new screenshots with shell pixel measurements",
+    "inspect phone-sheet.png, measure it in the shell",
     "A screenshot path alone is not evidence", 'absolute paths in "shots"', '"pair":{"before":"/abs.png","after":"/abs.png"}',
     'one short "asked" result per numbered wish', "actual proof IDs or []", "could not verify",
     "path and observed failure", "Pass only with evidence",
