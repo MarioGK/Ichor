@@ -16,8 +16,7 @@ git diff --quiet "$before" HEAD -- package.json bun.lock
 old=$(mktemp -d)
 trap 'rm -rf "$old"' EXIT
 fixture=deploy/tests/reconcile-delivery.ts
-git archive "$before" src package.json tsconfig.json | tar -x -C "$old"
-mkdir -p "$old/deploy/tests"
+git archive "$before" | tar -x -C "$old"
 cp "$fixture" "$old/$fixture"
 ln -s "$PWD/node_modules" "$old/node_modules"
 
