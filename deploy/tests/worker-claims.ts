@@ -12,9 +12,9 @@ process.env.ICHOR_HOME = dir
 
 try {
   const { save } = await import("../../src/store.ts")
-  const { agentsFit, claimWorker, crowd, firstClaimActive, wanting, wave } = await import("../../src/servers.ts")
+  const { agentsFit, claimWorker, crowd, firstClaimActive, wanting, wave, outstandingWorkerDemand, forgetWaiting, place } = await import("../../src/servers.ts")
   const { defaults } = await import("../../src/rent-sizes.ts")
-  const { wished } = await import("../../src/rent-models.ts")
+  const { wished, answers } = await import("../../src/rent-models.ts")
   const p = save("project", { id: "claims", name: "Claims", url: "https://example.invalid/claims.git",
     branch: "main", rule: "only", servers: ["large", "small"], push: "ask",
     models: { god: "", leader: "", party: "", judge: "", helper: "" } })
@@ -88,8 +88,59 @@ try {
   assert.ok("full" in last && last.cause === "room" && !last.none)
   assert.ok(!wanting().projects.includes(p.id) && !wished.has(p.id))
   save("server", { ...measure("paid", 7), rented: { instance: "trial", state: "awake", project: p.id, made: Date.now() } })
-  take(claim([], eligible, any), "paid")()
+  take(claim([], eligible, any), "large")()
   take(claim(["paid"], eligible, any), "large")()
+
+  const pool = { ...p, rule: "but" as const, servers: ["outside"] }
+  const paid = (load1: number) => save("server", { ...measure("paid", 7, { cores: 2, load1 }),
+    rented: { instance: "trial", state: "awake", project: p.id, made: Date.now() } })
+  paid(2)
+  measure("large", 8, { online: false })
+  measure("small", 8, { at: Date.now() - 120_000 })
+  const need = (title: string, can: (s: Server) => boolean, quest = "q") =>
+    claimWorker(pool, quest, "codex/test", can, title, new Set())
+  const flexible = () => true
+  const local = (s: Server) => s.id === "large"
+  const demand = () => outstandingWorkerDemand(pool)
+  assert.ok("full" in place(pool, "q", "codex/test", flexible, true))
+  assert.equal(demand(), 0)
+  for (let i = 0; i < 3; i++) assert.ok("full" in need("A", flexible))
+  assert.ok("full" in need("B", local))
+  assert.ok("full" in need("A", flexible, "other"))
+  assert.equal(demand(), 3)
+  assert.equal(outstandingWorkerDemand(pool, Date.now() + 16_000), 0)
+  measure("large", 2.4)
+  assert.equal(demand(), 2)
+  assert.equal(crowd("large").agents, 0)
+  paid(1) // One projected CPU slot. The second flexible request still needs room.
+  assert.equal(demand(), 1)
+  measure("small", 2.4)
+  assert.equal(demand(), 0)
+  const release = take(need("B", local), "large")
+  assert.equal(demand(), 0)
+  paid(2)
+  measure("small", 1)
+  assert.equal(demand(), 2)
+  release()
+  take(need("A", flexible), "large")()
+  measure("large", 1)
+  assert.equal(demand(), 1)
+  assert.deepEqual(wanting().projects, [p.id])
+  forgetWaiting(p.id)
+  assert.equal(demand(), 0)
+  assert.deepEqual(wanting().projects, [])
+
+  // A newly awake rental needs a positive model answer. Reading demand cannot request a probe.
+  const model = "codex/missing"
+  const testModel = (s: Server) => s.rented ? answers(s, model) === true : s.id === "large"
+  assert.ok("full" in claimWorker(pool, "q", model, testModel, "Model", new Set()))
+  wished.delete(p.id)
+  const awake = paid(0)
+  assert.equal(demand(), 1)
+  assert.ok(!wished.has(p.id))
+  save("server", { ...awake, rented: { ...awake.rented!, answers: { [model]: Date.now() } } })
+  assert.equal(demand(), 0)
+  forgetWaiting(p.id)
 
   save("quest", { id: "priority", n: 1, project: p.id, title: "First", goal: "First", state: "working",
     round: 1, at: 1, first: { at: 1, with: [] } })
