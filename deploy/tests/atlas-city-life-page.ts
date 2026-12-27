@@ -291,10 +291,9 @@ try {
 
     // 1. Initial deadline is scheduled for API Core (delivered at BASE_NOW - 1_800_000).
     const firstDeadline = BASE_NOW - 1_800_000 + DAY_MS
-    await page.waitFor(
-      `globalThis.__clock.pending().some(t => Math.abs(t.due - ${firstDeadline}) <= 5000)`,
-      { label: "initial expiry deadline timer for API Core" },
-    )
+    // waitCities has settled the map. A missing timer is a lifecycle failure, not a page timeout.
+    const deadlines = await page.eval<number[]>("globalThis.__clock.pending().map(t => t.due)")
+    assert.ok(deadlines.includes(firstDeadline), `API Core must expire at ${firstDeadline}, scheduled deadlines: ${JSON.stringify(deadlines)}`)
 
     // Record initial positions of Atlas & Maps and API Core.
     const initialSnap = await readSnapshot(page)
