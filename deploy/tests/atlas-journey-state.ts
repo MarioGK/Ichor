@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { Quest } from "../../src/types.ts"
 import { worldModel } from "../../src/web/atlas/cities.ts"
-import { journeyState, type JourneyState } from "../../src/web/atlas/journey-state.ts"
+import type { JourneyState } from "../../src/web/atlas/journey-state.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { counts } from "../../src/web/counts.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
@@ -28,12 +28,14 @@ const finished = quest(2, { state: "delivered", ended: NOW })
 const older = quest(4, { state: "delivered", ended: NOW - 100 })
 const hidden = quest(5)
 const initial = world([posted, work, sibling, quest(6, { project: "away" }), quest(7, { state: "stopped" }), hidden], hidden.id)
+assert.ok(initial.journeys?.has(posted.id), "A visible posted quest must have a journey before Leader assignment")
 assert.deepEqual([...initial.journeys.keys()].sort(), ["q1", "q2", "q3"])
 const start = initial.journeys.get(posted.id)!
 assert.equal(start.cityId, "citadel")
 assert.equal(start.party.hero, "Unassigned")
 assert.deepEqual(start.party.workers, [])
 assert.equal(start.party.progress, .02)
+const { journeyState } = await import("../../src/web/atlas/journey-state.ts")
 assert.equal(journeyState(posted, start.party.progress).checkpoint, 0)
 const together = world([older, sibling, finished])
 assert.deepEqual([...together.journeys.keys()].sort(), ["q2", "q3"])
