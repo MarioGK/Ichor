@@ -315,21 +315,27 @@ async function journeys(page: Page, width: number) {
         assert.ok(row?.inside,name+" missing visible party "+state)
         return row
       }
-      const confirmed = async () => {
-        // Delivery changes the landmark counts and the available road space.
-        // A compact map can move the finished party into the list, including on reload.
-        await page.waitFor(`${stage} && ${stage}.querySelector(".atlas-citadel")?.ariaLabel.includes("1 delivered,") &&
-          (${party} || ${stage}.querySelector(".atlas-overflow-toggle")) !== null`, {label:name+" Citadel delivery"})
+      const checkReturn = async (state: "stuck" | "delivered") => {
+        // Either change can reflow the road into overflow. A failed push shows
+        // the completed build (78%) while the Angel holds the home checkpoint.
+        const pct = state==="stuck" ? 78 : 100
+        const summary = state==="stuck" ? "0 delivered, 1 stuck" : "1 delivered,"
+        await page.waitFor(`${stage} && ${stage}.querySelector(".atlas-citadel")?.ariaLabel.includes("${summary}") &&
+          (${party} || ${stage}.querySelector(".atlas-overflow-toggle")) !== null`, {label:name+" Citadel "+state})
         if (await page.eval(`!!${party}`)) {
-          await expect("delivered","home",100)
+          const row = await expect(state,"home",pct)
+          assert.equal(row.feet[0]?.role,"angel")
+          assert.equal(await page.eval(`${party}.hasAttribute("data-held")`),state==="stuck")
           return
         }
         await page.eval(`${stage}.querySelector(".atlas-overflow-toggle").click()`)
         const item = `${stage}.querySelector('.atlas-overflow-item[data-party="${id}"]')`
         await page.waitFor(`${item}?.querySelector(".atlas-overflow-num").innerText==="#${n}" &&
-          ${item}.querySelector(".atlas-overflow-pct").innerText==="100%" && ${item}.getBoundingClientRect().height>=44`,
-          {label:name+" confirmed party in overflow"})
+          ${item}.querySelector(".atlas-overflow-pct").innerText==="${pct}%" && ${item}.getBoundingClientRect().height>=44`,
+          {label:name+" "+state+" party in overflow"})
+        assert.equal(await page.eval(`${item}.getAttribute("href")`),"#w/"+project+"/quest/"+id)
         console.log(name,await page.eval(`${item}.ariaLabel`))
+        if (record && state==="stuck") await Bun.sleep(1200)
         await page.press("Escape")
       }
       const caption = async (state: string, count=1) => {
@@ -398,20 +404,24 @@ async function journeys(page: Page, width: number) {
         assert.ok(home.feet.some(f=>f.role==="angel"),"Angel carries the return")
         await caption("Finishing")
         if (repair) {
+          const checkpoint = await page.eval<number>(`Number(${party}.dataset.checkpoint)`)
+          assert.ok(checkpoint>0 && checkpoint<1)
           live.change("quest",id,{state:"stuck",why:"Push failed",events:[...events,{what:"stuck",cause:"send",at:Date.now()}]})
-          await expect("stuck","home")
+          await checkReturn("stuck")
           assert.equal(await page.eval('document.querySelector(".atlas-cathedral").dataset.failed'),"0")
-          assert.ok(await page.eval(`${party}.hasAttribute("data-held")`))
           await caption("Stuck")
+          assert.equal(await page.eval(arrivals),0,"Failed push celebrated")
           change("pushing","pushing")
-          await expect("pushing","home",92)
+          const retry = await expect("pushing","home",92)
+          assert.equal(retry.feet[0]?.role,"angel")
+          assert.equal(await page.eval(`Number(${party}.dataset.checkpoint)`),checkpoint,"Push retry lost the return checkpoint")
         }
         change("going","step",{pushed:Date.now()})
         await expect("going","home",96)
         await caption("Going live")
         assert.equal(await page.eval(arrivals),0)
         change("delivered","delivered",{ended:Date.now()})
-        await confirmed()
+        await checkReturn("delivered")
         await page.waitFor(arrivals+"===1")
         live.change("quest",id,{state:"delivered"})
         await caption("Delivered")
@@ -423,7 +433,7 @@ async function journeys(page: Page, width: number) {
       mark(name)
       // A fresh visit to the same workspace must not celebrate its previous delivery again.
       await page.reload()
-      await confirmed()
+      await checkReturn("delivered")
       await Bun.sleep(500)
       assert.equal(await page.eval(arrivals),0)
       live.drop("quest",id)
