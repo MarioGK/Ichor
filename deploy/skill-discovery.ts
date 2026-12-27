@@ -18,10 +18,14 @@ export async function discover(home: string, name: string, description: string, 
   function verify(client: string, list: Skill[]) {
     const matches = list.filter(s => s.name === name)
     const entry = matches[0]
-    if (matches.length !== 1 || !entry || entry.enabled === false || entry.description !== description ||
-        !entry.path || realpathSync(entry.path) !== realpathSync(file) || readFileSync(entry.path, "utf8") !== expected ||
-        (client === "OpenCode" && entry.content?.trim() !== expected.slice(expected.indexOf("\n---\n") + 5).trim())) {
-      throw new Error(`${client}: missing, disabled, ambiguous or stale skill`)
+    if (!entry) throw new Error(`${client}: skill missing from listing`)
+    if (matches.length !== 1) throw new Error(`${client}: ambiguous skill`)
+    if (entry.enabled === false) throw new Error(`${client}: disabled skill`)
+    if (entry.description !== description) throw new Error(`${client}: stale skill description`)
+    if (!entry.path || realpathSync(entry.path) !== realpathSync(file)) throw new Error(`${client}: wrong skill path`)
+    if (readFileSync(entry.path, "utf8") !== expected) throw new Error(`${client}: stale skill file`)
+    if (client === "OpenCode" && entry.content?.trim() !== expected.slice(expected.indexOf("\n---\n") + 5).trim()) {
+      throw new Error("OpenCode: stale listed skill body")
     }
     console.log(client, "discovered", name, description)
   }
@@ -46,13 +50,21 @@ export async function discover(home: string, name: string, description: string, 
       }
       reader.releaseLock()
       if (!address) throw new Error("OpenCode listing service unavailable")
-      const response = await fetch(address + "/api/skill", {
-        headers: { authorization: "Basic " + Buffer.from("opencode:" + password).toString("base64") },
-        signal: AbortSignal.timeout(15_000), redirect: "error",
-      })
-      if (!response.ok) throw new Error(`OpenCode skill listing failed (${response.status})`)
-      const result = await response.json() as { data: Skill[] }
-      verify("OpenCode", result.data)
+      // The listener can answer before the compatibility plugin registers ~/.agents/skills.
+      // Retry absence only. A listed but stale or conflicting revision fails immediately.
+      for (let attempt = 0; ; attempt++) {
+        const response = await fetch(address + "/api/skill", {
+          headers: { authorization: "Basic " + Buffer.from("opencode:" + password).toString("base64") },
+          signal: AbortSignal.timeout(15_000), redirect: "error",
+        })
+        if (!response.ok) throw new Error(`OpenCode skill listing failed (${response.status})`)
+        const result = await response.json() as { data: Skill[] }
+        if (result.data.some(skill => skill.name === name) || attempt === 3) {
+          verify("OpenCode", result.data)
+          break
+        }
+        await Bun.sleep(1000 * 2 ** attempt)
+      }
     } finally {
       clearTimeout(timeout)
       p.kill("SIGKILL")
