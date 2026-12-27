@@ -21,7 +21,7 @@ type Quest = Evidence["quests"][number]
 
 function resolve(q: Quest, quests: Quest[], { facts, tasks, cutoff }: Evidence): AuditRow {
   const fact = facts[q.id]
-  const first = fact?.first ?? reconstruct(q, quests, tasks, cutoff)
+  const first = fact?.first ?? reconstruct(q, quests, tasks, cutoff, { estimationVersion: "baseline" })
   const finish = fact?.finish && fact.finish.at <= cutoff ? fact.finish : undefined
   const verified = finish && finish.kind !== "unknown" ? finish : undefined
   // A terminal snapshot with no timestamp still rules out counting it as open.

@@ -1,35 +1,174 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { isOwner } from "../../../rights.ts"
 import type { Project, User } from "../../../types.ts"
-import { Button } from "../../game/kit.tsx"
-import { change, order, useLiveSlice } from "../../live.ts"
-import { Person, Sure } from "../../ui.tsx"
+import { Button, Dialog, Tag } from "../../game/kit.tsx"
+import { change, useLiveSlice, type Answer } from "../../live.ts"
+import { Person } from "../../ui.tsx"
 import { Own, Section } from "../row.tsx"
 import { items, type Role, type Tab, type ViewProps } from "../tab.ts"
 
 const S = items({
   people: {
     name: "Who shares this God",
-    what: "The same chat from the first message, and the same quests.",
-    help: "Everybody here sees who else is in. Owners can invite and remove Members; only the global owner can change Owners.",
-    words: "members users team share access remove",
+    what: "Shared chat from the first message, quests, and roles for this God.",
+    help: "Members share history and quests. Project Owners manage Members and approve releases here. Only the global owner can assign or change Owners.",
+    words: "members users team share access remove role owner promote demote permissions",
   },
   add: {
     name: "Let somebody in",
     what: "They sign in with TerraScale and this address.",
-    help: "They get in as soon as they sign in as a Member. They get no keys, and nothing of other Gods.",
-    words: "invite email member person share access",
+    help: "New invitations default to Member. Members share this God's history from the first message without keys or other Gods. Only the global owner can invite an Owner.",
+    words: "invite email member owner person share access role",
     who: "projectOwner",
   },
 })
 
+type PeopleProject = Project & { expectedOwners?: string[] }
+type ProjectRole = "owner" | "member"
+
 type PeopleRow = {
   id: string
   name?: string
-  what: string
+  email?: string
+  role?: ProjectRole
   isHere: boolean
   isGlobalOwner: boolean
   isProtected: boolean
+}
+
+type InviteRow = {
+  email: string
+  role: ProjectRole
+  isProtected: boolean
+}
+
+type PendingAction =
+  | {
+      kind: "invite"
+      email: string
+      role: ProjectRole
+      project: string
+      projectName: string
+      peopleRev?: number
+      snapshot: string
+    }
+  | {
+      kind: "role"
+      userId: string
+      person: string
+      currentRole: ProjectRole
+      nextRole: ProjectRole
+      project: string
+      projectName: string
+      peopleRev: number
+      snapshot: string
+    }
+  | {
+      kind: "remove"
+      userId: string
+      person: string
+      currentRole?: ProjectRole
+      project: string
+      projectName: string
+      snapshot: string
+    }
+  | {
+      kind: "uninvite"
+      email: string
+      intendedRole: ProjectRole
+      project: string
+      projectName: string
+      snapshot: string
+    }
+
+function peopleSnapshot(p: PeopleProject | undefined, canManage: boolean, globalOwner: boolean): string {
+  if (!p) return "none"
+  return JSON.stringify({
+    id: p.id,
+    name: p.name,
+    rev: p.peopleRev ?? 0,
+    canManage,
+    globalOwner,
+    members: p.members ?? [],
+    owners: p.owners ?? [],
+    expected: p.expected ?? [],
+    expectedOwners: p.expectedOwners ?? [],
+    archived: !!p.archived,
+  })
+}
+
+async function normalizeAnswer(raw: unknown): Promise<Answer> {
+  if (raw && typeof raw === "object" && "ok" in raw) return raw as Answer
+  if (raw === false) return { ok: false, why: "Could not save the change. Try again." }
+  return { ok: true }
+}
+
+function personLabel(name: string | undefined, email: string | undefined): string {
+  if (name && email) return `${name} (${email})`
+  return name || email || "this person"
+}
+
+function confirmCopy(action: PendingAction): {
+  title: string
+  confirmLabel: string
+  danger: boolean
+  person: string
+  intended: string
+  consequence: string
+} {
+  switch (action.kind) {
+    case "invite":
+      return {
+        title: action.role === "owner" ? "Invite as Owner?" : "Invite as Member?",
+        confirmLabel: action.role === "owner" ? "Invite Owner" : "Invite Member",
+        danger: false,
+        person: action.email,
+        intended: action.role === "owner" ? "Owner (when they sign in)" : "Member (when they sign in)",
+        consequence: action.role === "owner"
+          ? `They will see all shared history in ${action.projectName} from the first message, manage Members, cancel Member invitations, answer questions, and approve releases.`
+          : `They will see all shared history in ${action.projectName} from the first message and work on shared quests, without keys or access to other Gods.`,
+      }
+    case "role":
+      return action.nextRole === "owner"
+        ? {
+            title: "Make project Owner?",
+            confirmLabel: "Make owner",
+            danger: false,
+            person: action.person,
+            intended: "Owner",
+            consequence: `They will immediately be able to invite and remove Members, cancel Member invitations, answer questions, and approve releases in ${action.projectName}.`,
+          }
+        : {
+            title: "Change to Member?",
+            confirmLabel: "Make member",
+            danger: true,
+            person: action.person,
+            intended: "Member",
+            consequence: `They will immediately lose Owner powers in ${action.projectName}, including managing Members, answering Owner questions, and approving releases. They keep Member access.`,
+          }
+    case "remove":
+      return {
+        title: "Take person out?",
+        confirmLabel: "Take out",
+        danger: true,
+        person: action.person,
+        intended: "No access",
+        consequence: action.currentRole === "owner"
+          ? `They will lose both Owner and Member access to ${action.projectName} immediately, including on open pages. Inviting them back restores Member access only.`
+          : `They will lose access to ${action.projectName} immediately, including on open pages. Any pending invitation for their address is also removed.`,
+      }
+    case "uninvite":
+      return {
+        title: "Take invitation back?",
+        confirmLabel: "Take back",
+        danger: true,
+        person: action.email,
+        intended: "Invitation cancelled",
+        consequence: action.intendedRole === "owner"
+          ? `This pending Owner invitation for ${action.projectName} will be cancelled before they sign in.`
+          : `This pending Member invitation for ${action.projectName} will be cancelled before they sign in.`,
+      }
+  }
 }
 
 export type PeopleViewProps = {
@@ -37,46 +176,79 @@ export type PeopleViewProps = {
   liveMe?: User
   hereUsers?: readonly string[]
   users: readonly User[]
-  onRemove?: (project: string, user: string) => unknown
-  onUninvite?: (project: string, email: string) => unknown
-  onInvite?: (project: string, email: string) => Promise<{ ok: true } | { ok: false; why: string }>
+  onRemove?: (project: string, user: string) => Promise<Answer> | unknown
+  onUninvite?: (project: string, email: string) => Promise<Answer> | unknown
+  onInvite?: (project: string, email: string, role: ProjectRole, peopleRev?: number) => Promise<Answer>
+  onRole?: (project: string, user: string, role: ProjectRole, peopleRev: number) => Promise<Answer>
 }
 
 export function PeopleView({
-  p,
+  p: rawProject,
   liveMe,
   hereUsers,
   users,
-  onRemove = (project, user) => order("people.remove", { project, user }),
-  onUninvite = (project, email) => order("people.unadd", { project, email }),
-  onInvite = (project, email) => change("people.add", { project, email }),
+  onRemove = (project, user) => change("people.remove", { project, user }),
+  onUninvite = (project, email) => change("people.unadd", { project, email }),
+  onInvite = (project, email, role, peopleRev) =>
+    change("people.add", peopleRev === undefined ? { project, email, role } : { project, email, role, peopleRev }),
+  onRole = (project, user, role, peopleRev) =>
+    change("people.role", { project, user, role, peopleRev }),
 }: PeopleViewProps) {
-  const [why, say] = useState("")
+  const p = rawProject as PeopleProject | undefined
+  const [inviteEmail, setInviteEmail] = useState("")
+  const [inviteRole, setInviteRole] = useState<ProjectRole>("member")
+  const [inviteError, setInviteError] = useState("")
+  const [actionError, setActionError] = useState("")
+  const [pending, setPending] = useState<PendingAction>()
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const globalOwner = isOwner(liveMe)
   const canManage = !!p && (globalOwner || p.projectOwner === true)
+  const snapshot = peopleSnapshot(p, canManage, globalOwner)
 
   useEffect(() => {
-    if (!canManage) say("")
+    if (!canManage) {
+      setInviteError("")
+      setActionError("")
+      setPending(undefined)
+      setInviteRole("member")
+    }
   }, [canManage, p?.id])
+
+  useEffect(() => {
+    if (pending && pending.snapshot !== snapshot) {
+      setPending(undefined)
+      setActionError("People changed before you confirmed. Review the updated list and try again.")
+    }
+  }, [pending, snapshot])
 
   if (!p) return null
   const here = hereUsers ?? []
   const viewRole: Role = globalOwner ? "owner" : liveMe?.role ?? "guest"
+  const roleKnown = globalOwner || p.projectOwner === true || Array.isArray(p.owners)
   // The owner may be signed in in more than one way, and is one person.
   const owners = users.filter(u => u.role === "owner")
   const globalOwnerIds = new Set(owners.map(u => u.id))
   const primaryOwner = owners.find(u => u.id === liveMe?.id) ?? owners.find(u => here.includes(u.id)) ?? owners[0]
   const projectOwnerIds = new Set(p.owners ?? [])
+  const expectedOwnerSet = new Set(p.expectedOwners ?? [])
   const isGlobalOwnerRow = (id: string, role?: User["role"]) =>
     id === "owner" || role === "owner" || globalOwnerIds.has(id)
   const isProjectOwnerRow = (id: string) =>
     projectOwnerIds.has(id) || (p.projectOwner === true && id === liveMe?.id)
 
+  const authorizedEmail = (id: string, user?: User): string | undefined => {
+    if (globalOwner && user?.email) return user.email
+    if (id === liveMe?.id && liveMe?.email) return liveMe.email
+    return undefined
+  }
+
   const rows: PeopleRow[] = [
     ...(primaryOwner ? [{
       id: primaryOwner.id,
       name: primaryOwner.name,
-      what: "Owner",
+      email: authorizedEmail(primaryOwner.id, primaryOwner),
+      role: "owner" as const,
       isHere: owners.some(u => here.includes(u.id)),
       isGlobalOwner: true,
       isProtected: true,
@@ -87,14 +259,12 @@ export function PeopleView({
         const u = users.find(x => x.id === id)
         const isGlobal = isGlobalOwnerRow(id, u?.role)
         const isProjOwner = !isGlobal && isProjectOwnerRow(id)
-        const email = globalOwner && u?.email ? u.email : undefined
-        const what = isGlobal || isProjOwner
-          ? (email ? `Owner · ${email}` : "Owner")
-          : (email || "Member")
+        const role: ProjectRole | undefined = isGlobal ? "owner" : roleKnown ? (isProjOwner ? "owner" : "member") : undefined
         return {
           id,
           name: u?.name,
-          what,
+          email: authorizedEmail(id, u),
+          role,
           isHere: here.includes(id),
           isGlobalOwner: isGlobal,
           isProtected: isGlobal || isProjOwner,
@@ -102,41 +272,249 @@ export function PeopleView({
       }),
   ]
 
+  const invites: InviteRow[] = canManage
+    ? (p.expected ?? []).map(email => {
+        const role: ProjectRole = expectedOwnerSet.has(email) ? "owner" : "member"
+        return { email, role, isProtected: !globalOwner && role === "owner" }
+      })
+    : []
+
   const canRemove = (r: PeopleRow) => globalOwner ? !r.isGlobalOwner : canManage && !r.isProtected
+  const canChangeRole = (r: PeopleRow) => globalOwner && !r.isGlobalOwner && !!r.role
+  const canUninvite = (inv: InviteRow) => globalOwner || (canManage && inv.role !== "owner")
+
+  async function runInvite(email: string, role: ProjectRole, peopleRev?: number) {
+    if (!p || busyRef.current || !canManage) return
+    busyRef.current = true
+    setBusy(true)
+    setInviteError("")
+    setActionError("")
+    try {
+      const res = await onInvite(p.id, email, role, peopleRev)
+      if (!res.ok) {
+        setInviteError(res.why)
+        return
+      }
+      setInviteEmail("")
+      setInviteRole("member")
+      setPending(undefined)
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  async function confirmPending() {
+    if (!pending || busyRef.current || !canManage) return
+    if (pending.snapshot !== snapshot) {
+      setPending(undefined)
+      setActionError("People changed before you confirmed. Review the updated list and try again.")
+      return
+    }
+    const action = pending
+    busyRef.current = true
+    setBusy(true)
+    setActionError("")
+    if (action.kind === "invite") setInviteError("")
+    try {
+      let res: Answer
+      if (action.kind === "invite") {
+        res = await onInvite(action.project, action.email, action.role, action.peopleRev)
+      } else if (action.kind === "role") {
+        res = await onRole(action.project, action.userId, action.nextRole, action.peopleRev)
+      } else if (action.kind === "remove") {
+        res = await normalizeAnswer(await onRemove(action.project, action.userId))
+      } else {
+        res = await normalizeAnswer(await onUninvite(action.project, action.email))
+      }
+      if (!res.ok) {
+        if (action.kind === "invite") setInviteError(res.why)
+        else setActionError(res.why)
+        setPending(undefined)
+        return
+      }
+      if (action.kind === "invite") {
+        setInviteEmail("")
+        setInviteRole("member")
+      }
+      setPending(undefined)
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const dialog = pending ? confirmCopy(pending) : undefined
 
   return <Section>
-    <Own s={S.people} p={p} role={viewRole}><ul className="st-list people-section">
-      {rows.map(r => <li key={r.id} data-person={r.id} data-role={r.isProtected ? "owner" : "member"} data-protected={r.isProtected || undefined}>
-        <Person id={r.id} />
-        <span className="st-grow">
-          <b>{r.name || "Somebody"}{r.id === liveMe?.id && " (you)"}</b>
-          <small>{r.what}{r.isHere && p.members?.length ? ", here now" : ""}</small>
-        </span>
-        {canRemove(r) && <Sure key={`remove:${p.id}:${r.id}`} ask={`Take out ${r.name || "this person"}?`} onYes={() => onRemove(p.id, r.id)}>Take out</Sure>}
-      </li>)}
-      {canManage && p.expected?.map(email => <li key={email} data-invite={email}>
-        <Person id={email} />
-        <span className="st-grow">
-          <b>{email}</b>
-          <small>Invited, has not signed in yet</small>
-        </span>
-        <Sure key={`unadd:${p.id}:${email}`} ask="Take the invitation back?" onYes={() => onUninvite(p.id, email)}>Take back</Sure>
-      </li>)}
-    </ul></Own>
-    <Own s={S.add} p={p} role={viewRole}><form className="joined add-person" onSubmit={e => {
-      e.preventDefault()
-      if (!canManage) return
-      const f = e.currentTarget, email = String(new FormData(f).get("email")).trim()
-      if (email) void onInvite(p.id, email).then(a => {
-        if (!canManage) return
-        say(a.ok ? "" : a.why)
-        if (a.ok) f.reset()
-      })
-    }}>
-      <input name="email" type="email" required maxLength={254} placeholder="name@example.com" aria-label="Email address of the person" autoCapitalize="none" autoComplete="off" spellCheck={false} enterKeyHint="done" />
-      <Button kind="main" type="submit" className="go">Add</Button>
-    </form>
-      {why && <p className="st-note" data-bad="" role="alert">{why}</p>}</Own>
+    <Own s={S.people} p={p} role={viewRole}>
+      <div className="people-guide">
+        <p><strong>Shared history:</strong> Everyone here sees the same chat from the first message and the same quests.</p>
+        <p><strong>Member:</strong> Can participate and edit shared quests here, with no keys or access to other Gods.</p>
+        <p><strong>Project Owner:</strong> Member access plus inviting or removing Members, cancelling Member invitations, answering questions, and approving releases in this project.</p>
+        <p><strong>Global owner only:</strong> Only the permanent global owner can invite, promote, demote, or remove Owners. The permanent global owner cannot be demoted or removed.</p>
+      </div>
+      {actionError && <p className="st-note" data-bad="" role="alert">{actionError}</p>}
+      <ul className="st-list people-section">
+        {rows.map(r => {
+          const presence = r.isHere ? "Here now" : ""
+          const detailParts = r.isGlobalOwner
+            ? ["Permanent global owner", r.email, presence, "Cannot be demoted or removed"]
+            : [r.email, presence]
+          const detail = detailParts.filter(Boolean).join(" · ")
+          const roleLabel = r.role === "owner" ? "Owner" : r.role === "member" ? "Member" : undefined
+          return <li
+            key={r.id}
+            data-person={r.id}
+            data-role={r.role}
+            data-protected={r.isProtected || undefined}
+            data-global-owner={r.isGlobalOwner || undefined}
+          >
+            <Person id={r.id} />
+            <span className="st-grow people-identity">
+              <span className="people-name-row">
+                <b>{r.name || "Somebody"}{r.id === liveMe?.id && " (you)"}</b>
+                {roleLabel && <Tag tone={r.role === "owner" ? "wait" : "calm"} shape="none">{r.isGlobalOwner ? "Owner · Permanent" : roleLabel}</Tag>}
+              </span>
+              {detail && <small>{detail}</small>}
+            </span>
+            {(canChangeRole(r) || canRemove(r)) && <div className="people-actions">
+              {canChangeRole(r) && <Button
+                disabled={busy}
+                onClick={() => setPending({
+                  kind: "role",
+                  userId: r.id,
+                  person: personLabel(r.name, r.email),
+                  currentRole: r.role!,
+                  nextRole: r.role === "owner" ? "member" : "owner",
+                  project: p.id,
+                  projectName: p.name,
+                  peopleRev: p.peopleRev ?? 0,
+                  snapshot,
+                })}
+              >{r.role === "owner" ? "Make member" : "Make owner"}</Button>}
+              {canRemove(r) && <Button
+                kind="danger"
+                asksFirst={false}
+                disabled={busy}
+                onClick={() => setPending({
+                  kind: "remove",
+                  userId: r.id,
+                  person: personLabel(r.name, r.email),
+                  currentRole: r.role,
+                  project: p.id,
+                  projectName: p.name,
+                  snapshot,
+                })}
+              >Take out</Button>}
+            </div>}
+          </li>
+        })}
+        {invites.map(inv => <li
+          key={inv.email}
+          data-invite={inv.email}
+          data-role={inv.role}
+          data-protected={inv.isProtected || undefined}
+        >
+          <Person id={inv.email} />
+          <span className="st-grow people-identity">
+            <span className="people-name-row">
+              <b>{inv.email}</b>
+              <Tag tone={inv.role === "owner" ? "wait" : "calm"} shape="none">{inv.role === "owner" ? "Owner" : "Member"}</Tag>
+            </span>
+            <small>Invited as {inv.role === "owner" ? "Owner" : "Member"} · has not signed in yet{inv.isProtected ? " · only the global owner can cancel" : ""}</small>
+          </span>
+          {canUninvite(inv) && <div className="people-actions">
+            <Button
+              kind="danger"
+              asksFirst={false}
+              disabled={busy}
+              onClick={() => setPending({
+                kind: "uninvite",
+                email: inv.email,
+                intendedRole: inv.role,
+                project: p.id,
+                projectName: p.name,
+                snapshot,
+              })}
+            >Take back</Button>
+          </div>}
+        </li>)}
+      </ul>
+    </Own>
+    <Own s={S.add} p={p} role={viewRole}>
+      <form className="joined add-person people-invite-form" onSubmit={e => {
+        e.preventDefault()
+        if (!canManage || busyRef.current) return
+        const email = inviteEmail.trim()
+        if (!email) return
+        const role: ProjectRole = globalOwner ? inviteRole : "member"
+        const peopleRev = globalOwner ? (p.peopleRev ?? 0) : undefined
+        if (role === "owner") {
+          setPending({
+            kind: "invite",
+            email,
+            role,
+            project: p.id,
+            projectName: p.name,
+            peopleRev,
+            snapshot,
+          })
+          return
+        }
+        void runInvite(email, role, peopleRev)
+      }}>
+        <input
+          name="email"
+          type="email"
+          required
+          maxLength={254}
+          value={inviteEmail}
+          onChange={e => setInviteEmail(e.target.value)}
+          placeholder="name@example.com"
+          aria-label="Email address of the person"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="done"
+          disabled={busy}
+        />
+        {globalOwner && <select
+          name="role"
+          className="people-role-select"
+          aria-label="Role for invitation"
+          value={inviteRole}
+          onChange={e => setInviteRole(e.target.value === "owner" ? "owner" : "member")}
+          disabled={busy}
+        >
+          <option value="member">Member</option>
+          <option value="owner">Owner</option>
+        </select>}
+        <Button kind="main" type="submit" className="go" disabled={busy} loading={busy}>Add</Button>
+      </form>
+      {inviteError && <p className="st-note" data-bad="" role="alert">{inviteError}</p>}
+    </Own>
+    <Dialog
+      open={!!pending && !!dialog}
+      onClose={() => { if (!busyRef.current) setPending(undefined) }}
+      title={dialog?.title ?? ""}
+      tone={dialog?.danger ? "bad" : "calm"}
+      footer={dialog && <div className="people-confirm-actions">
+        <Button disabled={busy} onClick={() => setPending(undefined)}>Cancel</Button>
+        <Button kind={dialog.danger ? "danger" : "main"} asksFirst={false} disabled={busy} loading={busy} onClick={() => void confirmPending()}>
+          {dialog.confirmLabel}
+        </Button>
+      </div>}
+    >
+      {pending && dialog && <div className="people-confirm-body">
+        <dl className="people-confirm-facts">
+          <div><dt>Person</dt><dd>{dialog.person}</dd></div>
+          <div><dt>Project</dt><dd>{pending.projectName}</dd></div>
+          <div><dt>Intended access</dt><dd>{dialog.intended}</dd></div>
+          <div><dt>What happens</dt><dd>{dialog.consequence}</dd></div>
+        </dl>
+      </div>}
+    </Dialog>
   </Section>
 }
 

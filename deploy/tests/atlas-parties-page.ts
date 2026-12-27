@@ -31,16 +31,36 @@ if (process.env.ICHOR_PROOF && !await Bun.file(react).exists()) {
 // after the automated proof checkout and its temporary HOME are removed.
 const shots = process.env.SHOTS || resolve(homedir(), "ichor", "shots")
 const project = "Lantern"
+const BASE_NOW = Date.UTC(2026, 11, 25, 18, 0, 0)
 const run = (thread: string) => ({
-  started: Date.now() - 2000,
+  started: BASE_NOW - 2000,
   server: "north",
   thread,
   model: "a/b",
   link: "",
 })
 
+type QuestSpec = {
+  n: number
+  hero: string
+  field: string
+  title: string
+  state: string
+  tasks: ReturnType<typeof part>[]
+}
+
+// Repeatable screenshot-like two-city scene matching the Cathedral/Scheduling/General layout.
+const twoCitySpecs: QuestSpec[] = [
+  { n: 78, hero: "Ada", field: "Scheduling", title: "Route parties onto roads", state: "working", tasks: [part(78, 1, "done"), part(78, 2, "running", { run: run("s1") }), part(78, 3, "waiting")] },
+  { n: 17, hero: "Ada", field: "Scheduling", title: "Blend river crossings", state: "working", tasks: [part(17, 1, "done"), part(17, 2, "done"), part(17, 3, "running", { run: run("s2") }), part(17, 4, "waiting")] },
+  { n: 33, hero: "Mina", field: "Scheduling", title: "Stabilize gate steps", state: "working", tasks: [part(33, 1, "done"), part(33, 2, "done"), part(33, 3, "running", { run: run("s3") })] },
+  { n: 80, hero: "Nils", field: "General", title: "Connect Cathedral road", state: "asking", tasks: [part(80, 1, "done"), part(80, 2, "waiting")] },
+  { n: 7, hero: "Nils", field: "General", title: "Keep cobbles legible", state: "working", tasks: [part(7, 1, "done"), part(7, 2, "done"), part(7, 3, "done"), part(7, 4, "running", { run: run("g1") })] },
+  { n: 10, hero: "Bram", field: "General", title: "Clear Cathedral label", state: "judging", tasks: [part(10, 1, "done"), part(10, 2, "done"), part(10, 3, "done"), part(10, 4, "done"), part(10, 5, "running", { run: run("g2") })] },
+]
+
 const sameCityIds = ["q1", "q2", "q3"]
-const allQuestSpecs = [
+const allQuestSpecs: QuestSpec[] = [
   { n: 1, hero: "Mara", field: "pages", title: "Tighten header spacing", state: "working", tasks: [part(1, 1, "running", { run: run("b1") }), part(1, 2, "waiting")] },
   { n: 2, hero: "Vale", field: "pages", title: "Add mobile shortcut", state: "working", tasks: [part(2, 1, "done"), part(2, 2, "running", { run: run("b2") }), part(2, 3, "waiting")] },
   { n: 3, hero: "Sora", field: "pages", title: "Polish empty screen", state: "planning", tasks: [part(3, 1, "waiting")] },
@@ -53,43 +73,66 @@ const allQuestSpecs = [
   { n: 10, hero: "Faye", field: "fleet", title: "Report disk space", state: "working", tasks: [part(10, 1, "running", { run: run("b10") }), part(10, 2, "waiting")] },
 ]
 
-const leaders = allQuestSpecs.map((spec, idx) =>
-  leader(spec.hero, project, {
-    field: spec.field,
-    avatar: (idx % 8) + 1,
-    quest: `q${spec.n}`,
-    at: idx + 1,
-  }),
-)
-const quests = allQuestSpecs.map((spec, idx) =>
-  quest(spec.n, project, spec.state, {
-    hero: spec.hero,
-    title: spec.title,
-    at: Date.now() - (20 - idx) * 60_000,
-    ...(spec.state === "planning" ? { leader: run(`plan-${spec.n}`) } : {}),
-  }),
-)
-const tasks = allQuestSpecs.flatMap(spec => spec.tasks)
+function buildFixture(name: string, specs: readonly QuestSpec[]) {
+  const seenHeroes = new Set<string>()
+  const leaders = specs.flatMap((spec, idx) => {
+    if (seenHeroes.has(spec.hero)) return []
+    seenHeroes.add(spec.hero)
+    return [leader(spec.hero, name, {
+      field: spec.field,
+      avatar: (idx % 8) + 1,
+      quest: `q${spec.n}`,
+      at: idx + 1,
+    })]
+  })
+  const quests = specs.map((spec, idx) =>
+    quest(spec.n, name, spec.state, {
+      hero: spec.hero,
+      title: spec.title,
+      at: BASE_NOW - (20 - idx) * 60_000,
+      ...(spec.state === "planning" ? { leader: run(`plan-${spec.n}`) } : {}),
+    }),
+  )
+  const tasks = specs.flatMap(spec => spec.tasks)
+  const projects = [god(name)]
+  return { projects, leaders, quests, tasks }
+}
 
-const projects = [god(project)]
+const crowded = buildFixture(project, allQuestSpecs)
+const twoCity = buildFixture(project, twoCitySpecs)
+
 const atRoute = (route: string) => {
-  const path = words(route, projects, quests)
+  const path = words(route, crowded.projects, crowded.quests)
   assert.ok(path, `unknown fixture route ${route}`)
   return `location.pathname === ${JSON.stringify(path)}`
 }
 
 const live = await fakeLive({
-  project: projects,
-  leader: leaders,
-  quest: quests,
-  task: tasks,
+  project: crowded.projects,
+  leader: crowded.leaders,
+  quest: crowded.quests,
+  task: crowded.tasks,
 })
+
+const activeStage = `document.querySelector('dialog.atlas-full[open] .atlas-stage') || document.querySelector('.atlas-stage')`
 
 const waitMapReady = async (page: Page) => {
   await page.waitFor(
-    "document.querySelectorAll('.atlas-journey').length + document.querySelectorAll('.atlas-overflow-item').length >= 1 && !!document.querySelector('.atlas-city')",
+    `(() => {
+      const s = ${activeStage};
+      return !!s && (s.querySelectorAll('.atlas-journey').length + document.querySelectorAll('.atlas-overflow-item').length >= 1) && !!s.querySelector('.atlas-city');
+    })()`,
     { label: "Atlas with traveling parties" },
   )
+  await page.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
+}
+
+const resetCamera = async (page: Page) => {
+  await page.eval(`(() => {
+    const s = ${activeStage};
+    const btn = s?.querySelector('button[aria-label="Whole world"]');
+    if (btn && !btn.disabled) btn.click();
+  })()`)
   await page.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
 }
 
@@ -106,6 +149,10 @@ type PartyBox = {
   y: number
   w: number
   h: number
+  footX: number
+  footY: number
+  footVisible: boolean
+  offsetPath: string
   distance: string
   dx: string
   dy: string
@@ -113,23 +160,81 @@ type PartyBox = {
   aria: string
 }
 
+type MapAudit = {
+  stage: { x: number; y: number; w: number; h: number }
+  scrollOverflow: boolean
+  roads: { id: string; d: string; len: number }[]
+  cities: string[]
+  hasCathedral: boolean
+  layeredRoads: boolean
+  tradeLinks: number
+  bridgeGroups: number
+  gateHooks: number
+  controlsOk: { label: string; w: number; h: number }[]
+}
+
 const readVisibleParties = (page: Page) =>
-  page.eval<PartyBox[]>(`[...document.querySelectorAll('.atlas-journey')].map(el => {
-    const r = el.getBoundingClientRect()
-    const cs = getComputedStyle(el)
+  page.eval<PartyBox[]>(`(() => {
+    const stage = ${activeStage};
+    if (!stage) return [];
+    const sr = stage.getBoundingClientRect();
+    return [...stage.querySelectorAll('.atlas-journey')].map(el => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const travelers = [...el.querySelectorAll('.atlas-traveler')];
+      const feet = travelers.map(t => t.getBoundingClientRect()).filter(b => b.width > 0 && b.height > 0);
+      const footX = feet.length ? feet.reduce((s, b) => s + b.left + b.width / 2, 0) / feet.length : r.left + r.width / 2;
+      const footY = feet.length ? Math.max(...feet.map(b => b.bottom)) : r.top + r.height * 0.7;
+      const footVisible = feet.length > 0
+        && Number(cs.opacity || '1') > 0
+        && footX >= sr.left - 2 && footX <= sr.right + 2
+        && footY >= sr.top - 2 && footY <= sr.bottom + 2;
+      return {
+        id: el.dataset.party ?? '',
+        x: r.left,
+        y: r.top,
+        w: r.width,
+        h: r.height,
+        footX,
+        footY,
+        footVisible,
+        offsetPath: cs.offsetPath || '',
+        distance: cs.offsetDistance,
+        dx: cs.getPropertyValue('--dx').trim(),
+        dy: cs.getPropertyValue('--dy').trim(),
+        tag: el.querySelector('.atlas-party-tag')?.textContent?.trim() ?? '',
+        aria: el.getAttribute('aria-label') ?? '',
+      };
+    });
+  })()`)
+
+const auditMap = (page: Page) =>
+  page.eval<MapAudit>(`(() => {
+    const stage = ${activeStage};
+    const sr = stage.getBoundingClientRect();
+    const roads = [...stage.querySelectorAll('path.atlas-road')].map(p => ({
+      id: p.getAttribute('data-road') ?? '',
+      d: p.getAttribute('d') ?? '',
+      len: typeof p.getTotalLength === 'function' ? p.getTotalLength() : 0,
+    }));
+    const cities = [...stage.querySelectorAll('.atlas-city')].map(c => c.getAttribute('data-place') ?? '');
+    const controls = [...stage.querySelectorAll('.atlas-ctrl, .atlas-size')].map(el => {
+      const r = el.getBoundingClientRect();
+      return { label: el.getAttribute('aria-label') ?? el.className, w: r.width, h: r.height };
+    });
     return {
-      id: el.dataset.party ?? '',
-      x: r.left,
-      y: r.top,
-      w: r.width,
-      h: r.height,
-      distance: cs.offsetDistance,
-      dx: cs.getPropertyValue('--dx').trim(),
-      dy: cs.getPropertyValue('--dy').trim(),
-      tag: el.querySelector('.atlas-party-tag')?.textContent?.trim() ?? '',
-      aria: el.getAttribute('aria-label') ?? '',
-    }
-  })`)
+      stage: { x: sr.left, y: sr.top, w: sr.width, h: sr.height },
+      scrollOverflow: document.documentElement.scrollWidth > innerWidth,
+      roads,
+      cities,
+      hasCathedral: !!stage.querySelector('.atlas-cathedral'),
+      layeredRoads: !!stage.querySelector('.atlas-roads[data-layered="true"]'),
+      tradeLinks: stage.querySelectorAll('.atlas-trade').length,
+      bridgeGroups: stage.querySelectorAll('.atlas-bridges').length,
+      gateHooks: stage.querySelectorAll('.atlas-gate-apron').length,
+      controlsOk: controls,
+    };
+  })()`)
 
 const assertNoOverlapAndTapSize = (parties: PartyBox[], label: string) => {
   for (const p of parties) {
@@ -149,13 +254,99 @@ const assertNoOverlapAndTapSize = (parties: PartyBox[], label: string) => {
   }
 }
 
+const normPath = (d: string) =>
+  d.replace(/([MLCHV])/gi, " $1 ").replace(/,/g, " ").replace(/\s+/g, " ").trim()
+
+const assertGeometry = (audit: MapAudit, parties: PartyBox[], label: string) => {
+  assert.ok(!audit.scrollOverflow, `${label}: must not scroll horizontally`)
+  for (const ctrl of audit.controlsOk) {
+    assert.ok(ctrl.w >= 44 && ctrl.h >= 44, `${label}: control "${ctrl.label}" too small (${ctrl.w.toFixed(1)}x${ctrl.h.toFixed(1)})`)
+  }
+  assert.equal(audit.roads.length, audit.cities.length, `${label}: expected one road per city (${audit.roads.length} vs ${audit.cities.length})`)
+  for (const road of audit.roads) {
+    assert.ok(road.d.length > 0 && road.len > 0, `${label}: road "${road.id}" is empty or discontinuous`)
+  }
+  const roadDs = new Set(audit.roads.map(r => normPath(r.d)))
+  for (const p of parties) {
+    assert.ok(p.footVisible, `${label}: party ${p.id} feet clipped or hidden at (${p.footX.toFixed(1)}, ${p.footY.toFixed(1)})`)
+    const m = p.offsetPath.match(/^path\("(.+)"\)$/)
+    if (m && roadDs.size > 0) {
+      assert.ok(roadDs.has(normPath(m[1]!)), `${label}: party ${p.id} offsetPath does not match any rendered road`)
+    }
+  }
+  console.log(
+    `${label}: cathedral=${audit.hasCathedral} layered=${audit.layeredRoads} links=${audit.tradeLinks} bridges=${audit.bridgeGroups} gates=${audit.gateHooks} parties=${parties.length}`,
+  )
+}
+
+const VIEWPORTS = [[360, 640], [390, 844], [1440, 844]] as const
+
+const captureScene = async (page: Page, scene: string, checkExpanded: boolean) => {
+  for (const [width, height] of VIEWPORTS) {
+    await resize(page, width, height)
+    await resetCamera(page)
+    const normalAudit = await auditMap(page)
+    const normalParties = await readVisibleParties(page)
+    assertNoOverlapAndTapSize(normalParties, `${scene} normal ${width}px`)
+    assertGeometry(normalAudit, normalParties, `${scene} normal ${width}px`)
+    const normalFile = resolve(shots, `parties-${scene}-${width}.png`)
+    await page.shot(normalFile)
+    assert.ok(statSync(normalFile).size > 0, `missing screenshot ${normalFile}`)
+    if (scene === "crowded") {
+      const legacyFile = resolve(shots, `parties-${width}.png`)
+      await page.shot(legacyFile)
+      assert.ok(statSync(legacyFile).size > 0, `missing legacy screenshot ${legacyFile}`)
+    }
+
+    if (checkExpanded) {
+      const hasExpand = await page.eval<boolean>("!!document.querySelector('button[aria-label=\"Expand map\"]')")
+      if (hasExpand) {
+        await page.eval("document.querySelector('button[aria-label=\"Expand map\"]').click()")
+        await page.waitFor("!!document.querySelector('dialog.atlas-full[open]')", { label: `expanded map at ${width}px` })
+        await waitMapReady(page)
+        await resetCamera(page)
+        const expAudit = await auditMap(page)
+        const expParties = await readVisibleParties(page)
+        assertNoOverlapAndTapSize(expParties, `${scene} expanded ${width}px`)
+        assertGeometry(expAudit, expParties, `${scene} expanded ${width}px`)
+        const expFile = resolve(shots, `parties-${scene}-expanded-${width}.png`)
+        await page.shot(expFile)
+        assert.ok(statSync(expFile).size > 0, `missing expanded screenshot ${expFile}`)
+        await page.eval("document.querySelector('button[aria-label=\"Exit full map\"]').click()")
+        await page.waitFor("!document.querySelector('dialog.atlas-full[open]')", { label: `close expanded map at ${width}px` })
+        await waitMapReady(page)
+      }
+    }
+  }
+}
+
 try {
+  // A. Repeatable screenshot-like two-city scene (normal + expanded at 360, 390, 1440 px)
+  const twoCityLive = await fakeLive({
+    project: twoCity.projects,
+    leader: twoCity.leaders,
+    quest: twoCity.quests,
+    task: twoCity.tasks,
+  })
+  try {
+    await withPage({ chromeBin, viewport: "desktop" }, async page => {
+      await page.goto(`${twoCityLive.url}/#w/${project}`)
+      await waitMapReady(page)
+      await captureScene(page, "two-city", true)
+    })
+  } finally {
+    twoCityLive.close()
+  }
+
+  // B. Crowded grid scene (normal + expanded at 360, 390, 1440 px + interactions)
   await withPage({ chromeBin, viewport: "desktop" }, async page => {
     await page.goto(`${live.url}/#w/${project}`)
     await waitMapReady(page)
+    await captureScene(page, "crowded", true)
 
     // 1. Desktop 1440px: verify crowded map beyond 8, same-city crews, labels, no overlaps
     await resize(page, 1440, 844)
+    await resetCamera(page)
     const initial = await readVisibleParties(page)
     assertNoOverlapAndTapSize(initial, "1440px")
     assert.ok(initial.length >= 2, `expected multiple visible parties at 1440px, got ${initial.length}`)
@@ -204,7 +395,7 @@ try {
       assert.equal(p.distance, before.distance, `unaffected party ${p.id} offsetDistance shifted`)
     }
 
-    // 2. Check all three widths: 1440, 390, 360
+    // 2. Check interactions at all three widths: 1440, 390, 360
     for (const [width, height] of [[1440, 844], [390, 844], [360, 640]] as const) {
       await resize(page, width, height)
       const mobile = width < 600
@@ -218,10 +409,6 @@ try {
         const onMap = parties.filter(p => p.x >= 0 && p.y >= 0 && p.x + p.w <= width && p.y + p.h <= height)
         assert.ok(new Set(onMap.map(p => p.id)).size >= 2, `expected concurrent parties in the ${width}px screenshot`)
       }
-      const file = resolve(shots, `parties-${width}.png`)
-      await page.shot(file)
-      assert.ok(statSync(file).size > 0, `missing Atlas screenshot at ${width}px`)
-      console.log(`Atlas parties ${parties.map(p => p.id).join(", ")} saved to ${file}`)
 
       // Inspect first visible party, verify Open quest >= 44px, Escape returns focus
       const first = parties[0]!

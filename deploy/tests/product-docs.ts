@@ -238,9 +238,9 @@ for (const row of [
   "| `first` | owner |",
   "| `back` | owner |",
   "| `people.role` | owner |  |  |",
-  "| `people.add` | projectOwner | project | `project`, `email` |",
-  "| `people.unadd` | projectOwner | project | `project`, `email` |",
-  "| `people.remove` | projectOwner | project | `project`, `user` |",
+  "| `people.add` | projectOwner | project | `project`, `email`, `role`, `peopleRev` |",
+  "| `people.unadd` | projectOwner | project | `project`, `email`, `peopleRev` |",
+  "| `people.remove` | projectOwner | project | `project`, `user`, `peopleRev` |",
   "| `answer` | projectOwner | quest | `quest`, `question`, `text` |",
 ]) assert.ok(reference.includes(row), `Missing permission row: ${row}`)
 

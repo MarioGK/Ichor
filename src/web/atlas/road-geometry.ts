@@ -220,18 +220,19 @@ function normal(p: Point, water: Water) {
 
 function crossings(water: Water) {
   const decks: Point[][] = []
-  function trace(parts: Segment[]) {
-    const points = samples(parts, .9)
+  function trace(parts: Segment[], coverEnds = false) {
+    const points = samples(parts, coverEnds ? .4 : .9)
     let start = -1
-    for (const [i,p] of points.entries()) {
-      if (water(p.x,p.y)) {
+    for (let i = 0; i <= points.length; i++) {
+      const p = points[i]
+      if (p && water(p.x,p.y)) {
         if (start < 0) start = i
         continue
       }
-      if (start > 0) {
+      if (start >= 0 && (coverEnds || (start > 0 && p))) {
         const first = points[start]!, last = points[i-1]!
         const a = normal(first,water), b = normal(last,water)
-        if (distance(first,last) >= 3 && a.x*b.x+a.y*b.y < 0) {
+        if (coverEnds || (distance(first,last) >= 3 && a.x*b.x+a.y*b.y < 0)) {
           const line = points.slice(Math.max(0,start-4),i+4)
           const near = (q: Point, path: Point[]) => path.some(r => distance(q,r) < 2)
           if (!decks.some(deck => near(first,deck) && near(last,deck) && near(line[line.length>>1]!,deck))) decks.push(line)
@@ -243,7 +244,8 @@ function crossings(water: Water) {
   return { trace, paths: () => decks.map(line => "M " + line.map(p => pair(round(p))).join(" L ")) }
 }
 
-export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territory>, links: string[], outer: string[]) {
+export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territory>, links: string[], outer: string[],
+  entrance?: { path: string; walls: Box[]; height: number }) {
   const sky = layout.citadel.art.y < 0
   const river = riverField(land,sky)
   const water: Water = (x,y) => river(x+land.offset,y)
@@ -268,8 +270,9 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
   function route(path: string, outside: boolean, party = false) {
     const original = parse(path)
     const start = original[0]!.a, end = original.at(-1)!.b
-    const obstacles = outside ? full : boxes
-    const bounds = outside ? land : layout
+    const approach = !outside && !party && path === entrance?.path ? entrance : undefined
+    const obstacles = outside ? full : approach ? [...boxes, ...approach.walls] : boxes
+    const bounds = outside ? land : approach ? { width: layout.width, height: approach.height } : layout
     const floor = sky ? Math.min(ground,start.y,end.y) : 0
     const exit = gate(start,end,obstacles,bounds,floor)
     const entry = gate(end,start,obstacles,bounds,floor)
@@ -278,9 +281,11 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
     const parts = original.flatMap(part => refine(part,obstacles,outside ? river : water,
       bounds.width,bounds.height,floor,party))
     const spans = outside ? abroad : home
-    spans.trace(parts)
+    if (!approach) spans.trace(parts)
     if (exit !== start) parts.unshift({ a:start,b:exit })
     if (entry !== end) parts.push({ a:entry,b:end })
+    // A permanent entrance can meet the river at the gate itself.
+    if (approach) spans.trace(parts, true)
     return svg(parts)
   }
   // Split at every branch before bending a shared trunk. Even a route

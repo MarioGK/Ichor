@@ -56,8 +56,25 @@ function pastRun(run: Run | undefined, end: number) {
   return run && run.started <= end && (run.ended ?? end) <= end ? run : undefined
 }
 
-export function reconstruct(q: Quest, quests: readonly Quest[], tasks: readonly Task[], cutoff: number): PromiseEvidence | undefined {
+export type EstimationVersion = "baseline" | "corrected"
+export type ReconstructOptions = {
+  estimationVersion?: EstimationVersion
+  at?: number
+}
+
+export function reconstruct(
+  q: Quest,
+  quests: readonly Quest[],
+  tasks: readonly Task[],
+  cutoff: number,
+  options?: ReconstructOptions,
+): PromiseEvidence | undefined {
+  const estimationVersion: EstimationVersion = options?.estimationVersion ?? "baseline"
+  const fixedAt = options?.at
   if (!Number.isFinite(cutoff) || q.at > cutoff || q.small || !beginsWithPosted(q)) return
+  if (fixedAt !== undefined && (!Number.isFinite(fixedAt) || fixedAt < q.at || fixedAt > cutoff || (q.ended !== undefined && fixedAt >= q.ended))) {
+    return
+  }
   const workspace = quests.filter(o => o.project === q.project && o.id !== q.id && o.at <= cutoff)
   const peers = [...new Map(workspace.map(o => [o.id, o])).values()]
   const history = peers.flatMap(o => {
@@ -82,18 +99,25 @@ export function reconstruct(q: Quest, quests: readonly Quest[], tasks: readonly 
   // Clock ticks change durations, but eligibility changes only on a state
   // event or a new training result. eta itself floors its clock to 30 seconds.
   const start = Math.max(q.at, enough.ended)
-  const moments = new Set([start])
-  const dependencies = q.events?.some(e => e.what === "waits" && e.cause === "quest" && e.at <= cutoff)
-  for (const o of [q, ...peers]) {
-    if (o === q || dependencies) {
-      for (const e of o.events ?? []) if (e.at >= start && e.at <= cutoff) moments.add(e.at)
+  if (fixedAt !== undefined && fixedAt < start) return
+  let sortedMoments: number[]
+  if (fixedAt !== undefined) {
+    sortedMoments = [fixedAt]
+  } else {
+    const moments = new Set([start])
+    const dependencies = q.events?.some(e => e.what === "waits" && e.cause === "quest" && e.at <= cutoff)
+    for (const o of [q, ...peers]) {
+      if (o === q || dependencies) {
+        for (const e of o.events ?? []) if (e.at >= start && e.at <= cutoff) moments.add(e.at)
+      }
+      if (o.large && o.large.at >= start && o.large.at <= cutoff) moments.add(o.large.at)
+      if (o.ended !== undefined && o.ended >= start && o.ended <= cutoff) moments.add(o.ended)
     }
-    if (o.large && o.large.at >= start && o.large.at <= cutoff) moments.add(o.large.at)
-    if (o.ended !== undefined && o.ended >= start && o.ended <= cutoff) moments.add(o.ended)
+    sortedMoments = [...moments].sort((a, b) => a - b)
   }
   let model: Forecast["model"] | undefined
   let trained = 0
-  for (const at of [...moments].sort((a, b) => a - b)) {
+  for (const at of sortedMoments) {
     if (at > cutoff || (q.ended !== undefined && at >= q.ended)) break
     const snap = snapshot(q, at)
     if (!snap) continue
@@ -104,16 +128,24 @@ export function reconstruct(q: Quest, quests: readonly Quest[], tasks: readonly 
     }
     const openQuests: Quest[] = []
     const openTasksByQuest = new Map<string, Task[]>()
-    if (snap.quest.behind?.length) {
+    if (snap.quest.behind?.length || estimationVersion === "corrected") {
       for (const peer of peers) {
         if (peer.at > at) continue
         const blocker = snapshot(peer, at)
-        if (!blocker) continue
+        if (!blocker || blocker.quest.state === "delivered" || blocker.quest.state === "stopped") continue
         openQuests.push(blocker.quest)
         openTasksByQuest.set(peer.id, blocker.tasks)
       }
     }
-    const forecast: Forecast = { project: q.project, count: model.fullCount, chosen: "kept", model, openQuests, openTasksByQuest }
+    const forecast: Forecast = {
+      project: q.project,
+      count: model.fullCount,
+      chosen: "kept",
+      model,
+      openQuests,
+      openTasksByQuest,
+      estimationVersion,
+    }
     const shown = eta(snap.quest, snap.tasks, { forecast }, { now: at })
     if (shown?.known) return displayed(shown.text, at)
   }
