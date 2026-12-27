@@ -22,6 +22,8 @@ const first: FirstEta = {
 const next = { version: "eta-3", ref: later, at: rollout.at + 1000 }
 
 if (!role) {
+  const { ETA_ESTIMATOR_VERSION } = await import("../../src/status/eta.ts")
+  assert.equal(ETA_ESTIMATOR_VERSION, "eta-2")
   const home = mkdtempSync(join(tmpdir(), "eta-release-"))
   const ts = fakeTs()
   try {
@@ -51,7 +53,6 @@ if (!role) {
   const { probe } = await import("../../src/going.ts")
   const { firstEta, recordFirstEta } = await import("../../src/first-eta.ts")
   const { bodyRef } = await import("../../src/report-preview.ts")
-  const { ETA_ESTIMATOR_VERSION } = await import("../../src/status/eta.ts")
   const { etaBoundaries, etaReceipts, verifyEtaRelease, recordEtaReceipt } = await import("../../src/eta-release.ts")
   await openStore()
   const check = (quest: string, kind: EtaReceipt["kind"], ref: string) => {
@@ -65,7 +66,6 @@ if (!role) {
   }
   const healthy = async () => Response.json({ version: later })
   if (role === "write") {
-    assert.equal(ETA_ESTIMATOR_VERSION, "eta-2")
     await verifyEtaRelease("", release, healthy)
     await verifyEtaRelease("", release, async () => new Response(null, { status: 503 }))
     assert.deepEqual(etaBoundaries(), [])
