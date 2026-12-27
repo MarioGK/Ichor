@@ -263,7 +263,7 @@ export function QuestActiveView({
             </div>
             {!decisionFirst && summary}
             {(() => {
-              const firstLine = q.state !== "paused" && (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
+              const firstLine = q.state !== "paused" && (isFirst || isMovedUp || (q.projectFirst && q.may)) && status.group === "wait" ? status.now : undefined
               const rawWhy = firstLine ?? glance.why
               if (!rawWhy) return null
               const reason = angelWords(rawWhy)

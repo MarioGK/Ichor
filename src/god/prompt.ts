@@ -3,7 +3,7 @@ import { validSource } from "./targets.ts"
 import { todoReview, todoScope } from "./todo-review.ts"
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
-import { PRIORITY_RULE } from "./quest-priority.ts"
+import { PRIORITY_RULE, projectFirstAuthor } from "./quest-priority.ts"
 import { CHAT_RULE, questContext } from "./quest-chat.ts"
 import { DELETE_RULE } from "./delete-quest.ts"
 import { noticePrompt } from "./notice-prompt.ts"
@@ -332,6 +332,9 @@ export function buildTurn(
 
   const dec = decidePromptData(p, notes, qInfo.hasOpen)
   const noteLines = formatNotes(p, notes, wakeDir)
+  if (theirs) noteLines.unshift(projectFirstAuthor(p.id, notes)
+    ? "Only put work first in this workspace on explicit request. For a new quest with first:true, include firstRequest quoting the exact queue instruction from the note."
+    : "Create requested quests normally. Omit first and priority for this turn.")
   const priorityRule = isOwnerTurn(notes) ? shortHash(PRIORITY_RULE) : prevTold?.priorityRule
   if (priorityRule !== prevTold?.priorityRule) noteLines.unshift(PRIORITY_RULE)
   if (isOwnerTurn(notes) && notes.some(m => /\bdelete\b/i.test(m.text))) noteLines.unshift(DELETE_RULE)

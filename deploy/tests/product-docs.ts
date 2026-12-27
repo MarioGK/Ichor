@@ -237,7 +237,7 @@ for (const row of [
   "| `inbox-entry` | `#inbox/:entry` | Owner, project Owner |",
   "| `push` | projectOwner |",
   "| `join` | owner |",
-  "| `first` | owner |",
+  "| `first` | projectOwner |",
   "| `back` | owner |",
   "| `people.role` | owner |  |  |",
   "| `people.add` | projectOwner | project | `project`, `email`, `role`, `peopleRev` |",

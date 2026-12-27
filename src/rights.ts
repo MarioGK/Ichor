@@ -59,7 +59,7 @@ export type OrderName = keyof typeof ORDERS
 export const MOVES = {
   say: "member", change: "member", pause: "member", resume: "member", again: "member", anyway: "member", later: "member", make: "member",
   go: "own", model: "own", stop: "own",
-  push: "projectOwner", join: "owner", first: "owner", back: "owner",
+  push: "projectOwner", join: "owner", first: "projectOwner", back: "owner",
 } as const satisfies Record<ActionWhat, "member" | "own" | "projectOwner" | "owner">
 const NAMES = Object.keys(MOVES) as ActionWhat[]
 

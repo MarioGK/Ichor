@@ -463,6 +463,10 @@ async function journeys(page: Page, width: number) {
       mark(name)
       // A fresh visit to the same workspace must not celebrate its previous delivery again.
       await page.reload()
+      // loadEventFired precedes the live snapshot. Allow its 15s connection window
+      // before measuring the settled return on the new map.
+      await page.waitFor(`${stage}?.querySelector(".atlas-citadel") != null`,
+        {timeout:20_000,label:name+" live map after reload"})
       await checkReturn("delivered")
       await Bun.sleep(500)
       assert.equal(await page.eval(arrivals),0)
@@ -675,6 +679,21 @@ async function crowded(page:Page,width:number) {
     await Bun.sleep(450)
     await capture("reset")
     assert.notEqual(await camera(),zoomed,"Whole world did not restore the camera")
+    if (width===1440) {
+      // Free the approach occupied by #11 so the returning Angel can reach the bridge.
+      live.change("quest","q11",{state:"stopped"})
+      live.change("quest","q10",{state:"pushing",judge:undefined})
+      await page.waitFor(`${button(10)}?.dataset.state==="pushing"`)
+      live.change("quest","q10",{state:"going",pushed:Date.now()})
+      await page.waitFor(`${button(10)}?.dataset.state==="going"`)
+      live.change("quest","q10",{state:"delivered",ended:Date.now()})
+      await page.waitFor(`${button(10)}?.hasAttribute("data-confirmed") && !${button(10)}.getAnimations().length`)
+      await settle(page)
+      const before = bridgeHits
+      const angel = (await capture("bridge")).find(row=>row.id==="q10")
+      assert.ok(angel?.inside && angel.feet.some(f=>f.role==="angel" && f.deck && !f.gate) && bridgeHits>before,
+        "The returning Angel must stand on a bridge over water")
+    }
   } finally { live.close() }
 }
 

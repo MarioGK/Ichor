@@ -138,6 +138,12 @@ export function firstGroup<T extends FirstQuest>(
   if (!marked) {
     return { marked: undefined, groupIds: new Set(), movedUpIds: new Set(), movedUpNums: [] }
   }
+  return dependencyGroup(marked, quests, opts)
+}
+
+export function dependencyGroup<T extends FirstQuest>(
+  marked: T, quests: readonly T[], opts?: { archived?: ReadonlySet<string> },
+): FirstGroup<T> {
   const openByN = new Map<number, T>()
   for (const o of quests) {
     if (o.project !== marked.project || o.archived || opts?.archived?.has(o.project)) continue

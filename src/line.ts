@@ -1,6 +1,7 @@
 /**
  * Pure decisions about the line of quests: who waits for whom, how many may run, and in which order. No store, no git.
  */
+import { projectOrder } from "./project-first.ts"
 import { firstGroup, orderGroup } from "./first.ts"
 import { WAIT_PLACE } from "./status.ts"
 import type { QuestPriority, QuestState } from "./types.ts"
@@ -38,7 +39,8 @@ export type LineQuest = {
   buildsOn?: number[]
   /** Quest numbers that must land on main before this quest (quest.after). */
   after?: number[]
-  /** Marked "This one first". */
+  projectFirst?: boolean
+  /** Marked "This one first" across workspaces. */
   first?: { at: number; with: number[] }
   /** Moved up for this marked quest number. */
   firstFor?: number
@@ -137,7 +139,7 @@ export function decideLine(
     ? orderGroup(rawCandidates.filter(q => group.groupIds.has(q.id)), allQuests, cmp)
     : []
   const others = rawCandidates.filter(q => !group.groupIds.has(q.id)).sort(cmp)
-  const candidates = [...inGroup, ...others]
+  const candidates = [...inGroup, ...projectOrder(others, allQuests)]
 
   const decisions: LineDecision[] = []
   const starting = new Map<string, number>()
