@@ -1318,7 +1318,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
 
     // 1b. Four proactive notice types: expanded defaults, labels, valid/stale links, single reply control, 44px touch targets, 16px inputs, bottom clearance.
     const noticesCheck = await p.eval<{
-      kinds: Record<string, { kind: string | null; label: string; expanded: string | null; hasPreview: boolean; hasTail?: boolean; linkHref: string | null; replyCount: number }>
+      kinds: Record<"message" | "progress" | "warning" | "request", { kind: string | null; label: string; expanded: string | null; hasPreview: boolean; hasTail?: boolean; linkHref: string | null; replyCount: number }>
       smallTargets: string[]
       smallInputs: string[]
       bottomOk: boolean

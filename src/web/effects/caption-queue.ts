@@ -40,7 +40,7 @@ const highlights = new Map<string, number>()
 export function captionMoment(detail: MomentDetail) {
   if (prefs().strength === "none") return false
   const delivery = !detail.captionOnly && (detail.name === "delivered" || detail.name === "live")
-  const ids = delivery && detail.questIds?.length ? new Set(detail.questIds) : [detail.questId]
+  const ids = new Set(delivery && detail.questIds?.length ? detail.questIds : [detail.questId])
   let covered = false
   for (const questId of ids) {
     const q = questId ? questHeard(questId) : undefined

@@ -239,7 +239,7 @@ function wrapChromium(page: Page): Driver {
       await page.waitFor(expr, { label, timeout })
     },
     async capturePng() {
-      const r = await page.cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })
+      const r = await page.cdp("Page.captureScreenshot", { format: "png" })
       return Buffer.from(r.data, "base64")
     },
     async tap(selector) {
