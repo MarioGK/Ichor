@@ -164,11 +164,12 @@ function sendOnce(conn: Conn, script: string, env: Record<string, string>, input
  * Runs a command on the server's connected agent. Returns `undefined` when no agent should handle it
  * (so `servers.ts` falls back to today's way, or returns the agent-only error).
  */
-export async function runOnAgent(server: Server, script: string, env: Record<string, string>, input: string, ms: number): Promise<Ran | undefined> {
+export async function runOnAgent(server: Server, script: string, env: Record<string, string>, input: string, ms: number, recheck?: () => void): Promise<Ran | undefined> {
   let conn = conns.get(server.id)
   if (conn?.welcomed && conn.updating) {
     if (!server.agent?.only) return undefined
     conn = await waitForReady(server.id, Math.min(ms, 15_000))
+    recheck?.()
     if (!conn) return { ok: false, out: "", err: "The Ichor agent there is not connected." }
   }
   if (!conn?.welcomed) return undefined
@@ -182,6 +183,7 @@ export async function runOnAgent(server: Server, script: string, env: Record<str
   if (!retryConn?.welcomed || retryConn.updating) {
     return { ok: false, out: "", err: "The Ichor agent there is not connected." }
   }
+  recheck?.()
   const second = await sendOnce(retryConn, script, env, input, ms)
   if (second === "never-started") {
     return { ok: false, out: "", err: "Connection closed before the agent started the command.", lost: true }

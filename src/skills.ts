@@ -12,7 +12,7 @@ import { skillBringScript } from "./skill-bring.ts"
 import { SkillCheckQueue, type Check } from "./skill-check-queue.ts"
 import { makeSkillScan } from "./skill-scan.ts"
 import { skillDispatch } from "./skill-dispatch.ts"
-import { run } from "./servers.ts"
+import { allowed, run } from "./servers.ts"
 import { all, get, listen } from "./store.ts"
 import type { Server } from "./types.ts"
 
@@ -58,6 +58,7 @@ const EXTRA_KNOWN_DIRS: readonly string[] = [
   ".gemini/antigravity-cli/skills",
   ".config/opencode/skills",
   ".config/opencode/skill",
+  ".opencode/skills",
 ]
 const ALL_KNOWN_DIRS: readonly string[] = [
   CANONICAL_DIR,
@@ -538,7 +539,8 @@ function serverNeedsBring(server: Server, scan: ServerScanState): boolean {
 function canLoopTouch(s: Server): boolean {
   if (!s.on) return false
   if (s.rented && s.rented.state !== "awake") return false
-  return !!s.load?.online
+  // Agent welcome can precede the first (ephemeral) load report after restart.
+  return !!s.load?.online || !!(s.rented && s.agent?.connected && !s.agent.revoked)
 }
 
 // --- Parsing scan output ---
@@ -680,10 +682,14 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
 // have been reused by the time a slow command returns.
 type CurrentServer = () => Server
 
-function currentServer(id: string, removed: AbortSignal, making = false): CurrentServer {
+function currentServer(id: string, removed: AbortSignal, requested?: Server): CurrentServer {
+  const expected = requested ?? get("server", id)
   return () => {
     const s = get("server", id)
-    if (!s || removed.aborted || !(canLoopTouch(s) || (making && s.rented?.state === "making"))) {
+    if (!s || !expected || removed.aborted || s.ssh !== expected.ssh ||
+        !!s.rented !== !!expected.rented || s.rented?.instance !== expected.rented?.instance ||
+        s.rented?.project !== expected.rented?.project || s.rented?.key !== expected.rented?.key ||
+        !(canLoopTouch(s) || (requested?.rented?.state === "making" && s.rented?.state === "making"))) {
       throw new Error("This server is no longer available.")
     }
     return s
@@ -754,13 +760,26 @@ async function checkServer(id: string, check: Check, removed: AbortSignal) {
 
 // --- Bringing accepted skills to one server ---
 
+function safeFiles(name: string, files: homeFolder.LibraryFile[]) {
+  return !looksSecret(name) && files.some(f => f.path === "SKILL.md") && files.every(f =>
+    homeFolder.validReadPath(`skills/${name}/${f.path}`) &&
+    !looksSecret(f.path) && !looksSecret(Buffer.from(f.data).toString("utf8")))
+}
+
 function desiredForServer(server: Server): Map<string, AcceptedSkill> {
   const lib = homeFolder.library()
   const out = new Map<string, AcceptedSkill>()
+  if (server.rented?.project) {
+    const project = get("project", server.rented.project)
+    if (!project || !allowed(project, server)) return out
+  }
   for (const acc of allAccepted().values()) {
-    if (!lib.skills.has(acc.name)) continue
+    if (!lib.skills.has(acc.name) || !/^[a-f0-9]{7,64}$/.test(acc.commit)) continue
     if (server.rented && acc.to !== "rented") continue
-    out.set(acc.name, acc)
+    // A newer HEAD can still be waiting. Validate the accepted snapshot itself.
+    const files = acc.files
+    if (!safeFiles(acc.name, files) || skillHash(files) !== acc.hash) continue
+    out.set(acc.name, { ...acc, files })
   }
   return out
 }
@@ -791,7 +810,7 @@ async function bringSkills(server: Server): Promise<void> {
   reconcileRemovedFromLibrary()
 
   await checks.exclusive(server.id, async removed => {
-    const current = currentServer(server.id, removed, server.rented?.state === "making")
+    const current = currentServer(server.id, removed, server)
     await withFailureState(server.id, current, async () => {
       const scan = await scanServer(current, true)
       await installSkills(current, scan)
@@ -801,9 +820,17 @@ async function bringSkills(server: Server): Promise<void> {
 
 async function installSkills(current: CurrentServer, scan: ServerScanState, signal?: AbortSignal) {
   if (!isLibraryReady()) return
-  async function send(lines: string[]) {
+  async function send(lines: string[], desired: Map<string, AcceptedSkill>) {
+    // Agent fallback and multipart exec may resume after the owner changes a target.
+    function recheck() {
+      if (signal?.aborted || !isLibraryReady()) throw new Error("Skill delivery stopped.")
+      const latest = desiredForServer(current())
+      if (latest.size !== desired.size || [...desired].some(([name, skill]) => latest.get(name)?.hash !== skill.hash)) {
+        throw new Error("Skill selection changed during delivery.")
+      }
+    }
     lines.push("END")
-    const r = await run(current(), BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000)
+    const r = await run(current(), BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000, recheck)
     if (!r.ok || !/^@done$/m.test(r.out)) throw new Error(r.err || "Could not bring skills to this server.")
   }
 
@@ -819,7 +846,7 @@ async function installSkills(current: CurrentServer, scan: ServerScanState, sign
       const want = desired.get(name)
       recovery.push(`RECOVER ${name} ${want?.hash ?? "-"} ${want?.commit || "-"}`)
     }
-    await send(recovery)
+    await send(recovery, desired)
     if (signal?.aborted || !isLibraryReady()) return
     scan = await scanServer(current, true)
     if (scan.unfinished.size) throw new Error("Skill recovery is incomplete.")
@@ -861,7 +888,7 @@ async function installSkills(current: CurrentServer, scan: ServerScanState, sign
 
   if (!needsAction) return
 
-  await send(lines)
+  await send(lines, desired)
   if (signal?.aborted) return
 
   // Verify the actual disk after an install, including any foreign detections.
@@ -952,7 +979,7 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
     if (!m) continue
     const name = m[1]!
     const sk = lib.skills.get(name)
-    if (!sk || sk.bad) continue
+    if (!sk || sk.bad || !safeFiles(name, sk.files)) continue
 
     const headSkillMd = sk.files.find(f => f.path === "SKILL.md")
     if (!headSkillMd || headSkillMd.exec) continue
@@ -1155,7 +1182,7 @@ export function view(): SkillsView {
     } else if (!s.on) {
       online = false
       why = "Off."
-    } else if (!s.load?.online) {
+    } else if (!canLoopTouch(s)) {
       online = false
       why = s.load?.error || "Offline."
     } else if (scan && !scan.online) {
