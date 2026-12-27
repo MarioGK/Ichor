@@ -426,6 +426,8 @@ try {
       if (issue === "unsettled" || (issue === "reopened" && lists > 0)) prior.settled = false
       if (script.includes("thread list")) {
         lists++
+        if (issue === "list pending") prior.pendingRequestCount = 1
+        if (issue === "list mismatch") prior.runCount++
         return reply(JSON.stringify([prior]))
       }
       if (script.includes("thread show")) return reply(JSON.stringify({ thread: prior, messages: [{ runId: prior.latestRunId }] }))
@@ -444,7 +446,7 @@ try {
   }
   const claim: KeptTask = { ...failed, providerRecovery: { phase: "checking", attempts: 0, thread, started,
     why: "Quota", runId: turn(thread), server: server.id, branch, token: "claim" } }
-  for (issue of ["recent", "pending", "unsettled", "reopened", "wrong turn", "CLI failure"]) {
+  for (issue of ["recent", "pending", "list pending", "list mismatch", "unsettled", "reopened", "wrong turn", "CLI failure"]) {
     lists = 0
     restart(claim)
     await concurrent()
