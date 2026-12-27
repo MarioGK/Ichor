@@ -70,7 +70,7 @@ export function useRoutineCatalog(): ModelsHook {
   const settings = useLiveSlice(s => s.settings.find(x => x.id === "main"))
 
   const models = useMemo<CatalogModel[]>(() => {
-    const raw = base.list?.models ?? []
+    const raw = base.list ? [...base.list.models, ...(base.list.routineRoutes ?? [])] : []
     const ownerStars = Array.isArray(settings?.stars) ? new Set(settings.stars) : undefined
     return raw
       .filter(m => isSupportedRoutineRoute(m.key))
