@@ -2,11 +2,15 @@
 # One-off historical proof. Keep current main as the independent Cathedral model baseline.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-# Q47's second merge already had lost-push recovery. Use the first merge's first parent.
+# Q47's first merge has a parent that imports release-inclusion.ts before it exists.
+# Step back once more and verify that the push implementation is identical.
 merge=2f4e47d3d6e277752ab5cd79e82350c14ee877bdb918a0e3c1d36f42609cb615
-before=fc0c3b936199572ab1dace34a92a87c79f468ae3fff6cf715721efbf235951dc
+parent=fc0c3b936199572ab1dace34a92a87c79f468ae3fff6cf715721efbf235951dc
+before=651dca8e115336419707437e29bce4e85175488a6cd73ed336603277ea42a809
 git merge-base --is-ancestor "$merge" HEAD
-[[ $(git rev-parse "$merge^1") == "$before" ]]
+[[ $(git rev-parse "$merge^1") == "$parent" ]]
+[[ $(git rev-parse "$parent^1") == "$before" ]]
+git diff --quiet "$before" "$parent" -- src/engine/land.ts
 git diff --quiet "$before" HEAD -- package.json bun.lock
 
 old=$(mktemp -d)
