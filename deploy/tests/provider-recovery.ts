@@ -12,6 +12,8 @@ const home = mkdtempSync("/tmp/ichor-provider-recovery-")
 Object.assign(process.env, { ICHOR_HOME: home, ICHOR_TEST: "1", T3CODE_HOME: home })
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
+// Initialize the engine through its entry point before loading individual steps.
+const { resetTaskForRetry } = await import("../../src/quests.ts")
 const { get, save } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { taskStep } = await import("../../src/engine/part.ts")
@@ -20,7 +22,6 @@ const { originOf } = await import("../../src/engine/legacy-start.ts")
 const { recoverProvider } = await import("../../src/engine/provider-recovery.ts")
 const { looks } = await import("../../src/engine/threads.ts")
 const { currentWait, taskWaits } = await import("../../src/engine/waits.ts")
-const { resetTaskForRetry } = await import("../../src/quests.ts")
 const { look, titles, interruptWriter, terminalWriter } = await import("../../src/t3.ts")
 const root = join(home, "ichor/projects/demo"), origin = join(home, "origin.git")
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture",
