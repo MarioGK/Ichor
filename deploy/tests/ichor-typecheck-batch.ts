@@ -105,8 +105,6 @@ try {
         last: failure ?? "", server: on.id, ms: 10, at: Date.now(), cache: "fresh" } }
   }
   mock.module("../../src/proving.ts", () => ({ ...proving, prove: planned, independentTypecheck }))
-  const checks = await import("../../src/ichor-typecheck.ts")
-  const { ICHOR_TSC_ID } = checks
   const { testTick, testing } = await import("../../src/engine/together.ts")
   const { busy } = await import("../../src/quests.ts")
   async function tick(...expected: number[]) {
@@ -138,8 +136,11 @@ try {
   const held = takeShop(p, "Occupied")!
   testTick(p)
   assert.equal(testing.size, 0)
-  assert(now(1).wait)
+  assert(now(1).wait, "A small Ichor quest without compiler proof must wait for the occupied workshop")
   held.leave()
+  // Exercise the old scheduler before loading the receipt validator introduced with this gate.
+  const checks = await import("../../src/ichor-typecheck.ts")
+  const { ICHOR_TSC_ID } = checks
   assert.deepEqual(await tick(1), [[1]])
   assert(now(1).wait && now(1).why?.includes("TypeScript"))
   assert.equal(now(1).provedCommit, undefined)
