@@ -11,7 +11,7 @@ import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
 import { all, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import { reconcile, reconcileAll, settleKept } from "./thread-pending.ts"
+import { prepareSettlement, reconcile, reconcileAll } from "./thread-pending.ts"
 import type { LeftOver, Project, Quest, Routine, Run, ScheduleOwn, Server } from "./types.ts"
 
 export const MIN_AGE_MS = 30 * 60_000
@@ -368,11 +368,11 @@ export function checkQuiet(
 
   const updatedMs = typeof t.updatedAt === "string" ? Date.parse(t.updatedAt) : NaN
   if (Number.isNaN(updatedMs)) return { ok: false, unknown: true, why: "last change time is unknown" }
-  if (opts.now - updatedMs <= opts.minUpdatedMs) return { ok: false, why: "changed too recently" }
+  if (opts.now - updatedMs < opts.minUpdatedMs) return { ok: false, why: "changed too recently" }
 
   const createdMs = typeof t.createdAt === "string" ? Date.parse(t.createdAt) : NaN
   if (Number.isNaN(createdMs)) return { ok: false, unknown: true, why: "creation time is unknown" }
-  if (opts.now - createdMs <= opts.minAgeMs) return { ok: false, why: "started too recently" }
+  if (opts.now - createdMs < opts.minAgeMs) return { ok: false, why: "started too recently" }
 
   return { ok: true }
 }
@@ -682,12 +682,13 @@ function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreTh
   return false
 }
 
-function liveSnapshot(): StoreThreads {
+function liveSnapshot(checking?: Routine["pendingThread"]): StoreThreads {
   const snap = collectStoreThreads({
     projects: all("project"),
     quests: all("quest") as Kept[],
     tasks: all("task") as KeptTask[],
-    routines: all("routine"),
+    // Ignore only this candidate's own reservation, retaining every other protection.
+    routines: all("routine").map(r => checking && r.pendingThread === checking ? { ...r, pendingThread: undefined } : r),
   })
   for (const id of sending.keys()) {
     snap.activeRunIds.add(id)
@@ -724,11 +725,11 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
   const settled: NonNullable<Routine["threads"]> = []
   let unsure = !!get("routine", r.id)?.pendingThread
   /** Settles one thread and counts it. Resolves to why it was not cleared, or nothing. */
-  const clear = async (item: (typeof settled)[number]): Promise<string | undefined> => {
+  const clear = async (pending: Awaited<ReturnType<typeof prepareSettlement>>): Promise<string | undefined> => {
     checkActive()
-    const res = await settleKept(r.id, item)
+    const res = await pending.settle()
     if (res.ok) {
-      settled.push(item)
+      settled.push(pending.item)
       return
     }
     if (res.unsure) unsure = true
@@ -742,6 +743,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
   for (const s of ownServers) {
     checkActive()
     const days = s.quietThreads?.days ?? 7
+    const ownQuietMs = days * DAY_MS + 1 // Personal threads must be older than the selected number of days.
     const hostKey = s.ssh ?? "@local"
     if (visitedHosts.has(hostKey)) continue
     const hostServers = serversByHost.get(hostKey) ?? new Set([s.id])
@@ -851,6 +853,8 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         }
         const { branch, worktreePath } = before.thread
         const proof = snap0.completions.get(id)
+        checkActive()
+        using pending = await prepareSettlement(r.id, { server: s.id, thread: id, title: sanitize(t.title, 120) })
         if (!direct || snap0.claims.has(id)) {
           if (!branch?.startsWith("ichor/") || (proof && proof.branch !== branch)) {
             left("work branch could not be confirmed")
@@ -872,7 +876,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         const freshInfo = await inspect(id)
         if (!freshInfo.ok) { if (!freshInfo.gone) left(freshInfo.why); continue }
         const shown = freshInfo.thread
-        const freshSnap = liveSnapshot()
+        const freshSnap = liveSnapshot(pending.item)
         const freshKeep = new Set(get("schedule", "threads")?.keep ?? [])
         const curProj = get("project", p.id)
         const claim = freshSnap.claims.get(id)
@@ -904,7 +908,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         })
         if (!quiet.ok) { left(quiet.why); continue }
 
-        const why = await clear({ server: s.id, thread: t.threadId, title: sanitize(t.title, 120) })
+        const why = await clear(pending)
         if (why === undefined) {
           settledOnServer.add(t.threadId)
           if (recheckDecision.category === "ended-quest") {
@@ -1065,7 +1069,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
           const q = checkQuiet(t, {
             now,
             minAgeMs: MIN_AGE_MS,
-            minUpdatedMs: days * DAY_MS,
+            minUpdatedMs: ownQuietMs,
             checkSnoozed: true,
             activeRunIds: snapOwn.activeRunIds,
             keepIds,
@@ -1082,15 +1086,18 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
           let remainingQuiet = quietOwn.length
           for (const t of quietOwn) {
             if (unsure) break
+            checkActive()
+            using pending = await prepareSettlement(r.id, { server: s.id, thread: t.threadId, title: "", own: true })
             const freshInfo = await inspect(t.threadId)
             if (!freshInfo.ok) {
               if (freshInfo.gone) { remainingQuiet--; continue }
               failedLines.push(`Left your thread ${t.threadId} on ${s.id}: ${sanitize(freshInfo.why)}`)
               continue
             }
-            const freshSnap = liveSnapshot()
+            const freshSnap = liveSnapshot(pending.item)
             const freshKeep = new Set(get("schedule", "threads")?.keep ?? [])
-            if (!available() || !get("server", s.id)?.quietThreads?.on || freshSnap.knownIds.has(t.threadId) ||
+            const settings = get("server", s.id)?.quietThreads
+            if (!available() || !settings?.on || (settings.days ?? 7) !== days || freshSnap.knownIds.has(t.threadId) ||
                 freshSnap.blocked.has(t.threadId) || (freshInfo.thread.title && freshInfo.thread.title !== t.title) ||
                 (freshInfo.thread.threadId && freshInfo.thread.threadId !== t.threadId) ||
                 [...freshSnap.pendingTitles.values()].some(titles => titles.has(t.title)) ||
@@ -1100,7 +1107,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
             const recheck = checkQuiet(merged, {
               now,
               minAgeMs: MIN_AGE_MS,
-              minUpdatedMs: days * DAY_MS,
+              minUpdatedMs: ownQuietMs,
               checkSnoozed: true,
               activeRunIds: freshSnap.activeRunIds,
               keepIds: freshKeep,
@@ -1110,7 +1117,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
               else failedLines.push(`Left your thread ${t.threadId} on ${s.id}: ${recheck.why}`)
               continue
             }
-            const why = await clear({ server: s.id, thread: t.threadId, title: "", own: true })
+            const why = await clear(pending)
             if (why === undefined) {
               settledOnServer.add(t.threadId)
               settledCounts.own++
@@ -1180,13 +1187,14 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
       : "There are no settled threads to take back here. Removed folders do not come back.")
   }
 
-  const okIds: string[] = []
+  const restored = new Set<string>()
+  const key = (item: NonNullable<Routine["threads"]>[number]) => JSON.stringify([item.server, item.thread])
   const failed: string[] = []
 
   for (const item of cur.threads) {
     const res = await t3.unsettle({ server: item.server, thread: item.thread })
     if (res.ok) {
-      okIds.push(item.thread)
+      restored.add(key(item))
       // Protected at once, so that a retry or a restart in the middle of this leaves it alone.
       const sched = get("schedule", "threads")
       if (sched) save("schedule", { ...sched, keep: mergeKeep(sched.keep, [item.thread], KEEP_LIMIT) })
@@ -1199,10 +1207,10 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   }
 
   const parts: string[] = []
-  if (okIds.length === cur.threads.length) {
-    parts.push(`Brought back ${plural(okIds.length, "thread", "threads")}.`)
-  } else if (okIds.length > 0) {
-    parts.push(`Brought back ${okIds.length} of ${cur.threads.length} threads.`)
+  if (restored.size === cur.threads.length) {
+    parts.push(`Brought back ${plural(restored.size, "thread", "threads")}.`)
+  } else if (restored.size > 0) {
+    parts.push(`Brought back ${restored.size} of ${cur.threads.length} threads.`)
     parts.push(`Could not bring back: ${failed.join("; ")}.`)
   } else {
     parts.push(`Could not bring back: ${failed.join("; ")}.`)
@@ -1210,6 +1218,7 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
 
   const latest = get("routine", r.id) ?? cur
   // Taking back a recovery attempt must not turn its failure into a successful schedule slot.
+  const remaining = (latest.threads ?? []).filter(item => !restored.has(key(item)))
   const failedRecovery = latest.state === "failed" && (latest.restartAttempt ?? 0) > 0
   const open = latest.state === "interrupted" || failedRecovery || !!latest.pendingThread
   // Why it was cut off stays in front of what Take back says.
@@ -1220,9 +1229,9 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
 
   return save("routine", {
     ...latest,
-    ...(open
-      ? { threads: (latest.threads ?? []).filter(item => !okIds.includes(item.thread)) }
-      : { state: okIds.length > 0 ? "undone" as const : latest.state }),
+    ...(open || remaining.length
+      ? { threads: remaining }
+      : { state: "undone" as const }),
     why: (report.length > limit ? report.slice(0, limit - 1) + "…" : report) + warning,
   })
 }
