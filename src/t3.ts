@@ -356,11 +356,14 @@ async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: n
 // Share only an outstanding read of the same worker and checkout. Hundreds of
 // historical threads can make a list take seconds. Never cache a negative reply.
 const readingWorkers = new Map<string, Promise<Listed[] | undefined>>()
+const listingKey = (s: Server, p: Project) => JSON.stringify([s.id, s.ssh, s.rented?.instance, p.id, p.url, p.branch])
 function workerList(s: Server, p: Project, ms: number) {
-  const key = JSON.stringify([s.id, s.ssh, s.rented?.instance, p.id, p.url, p.branch])
+  const key = listingKey(s, p)
   const current = readingWorkers.get(key)
   if (current) return current
-  const read = listThreads(s, p, ms, true).finally(() => readingWorkers.delete(key))
+  const read = listThreads(s, p, ms, true).finally(() => {
+    if (readingWorkers.get(key) === read) readingWorkers.delete(key)
+  })
   readingWorkers.set(key, read)
   return read
 }
@@ -370,37 +373,53 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
   const list = await workerList(s, p, left())
   if (!list || Date.now() >= deadline) return
-  let match: Listed | undefined
+  const candidates: Listed[] = []
+  const ids = new Set<string>()
+  const valid = (v: unknown): v is string => typeof v === "string" && !!v.trim()
   let projectId: string | undefined
-  for (const t of list) {
-    if (!t || typeof t.threadId !== "string" || !t.threadId.trim() || typeof t.title !== "string") return
-    if (t.projectId !== undefined) {
-      if (typeof t.projectId !== "string" || !t.projectId || (projectId && projectId !== t.projectId)) return
-      projectId = t.projectId
-    }
-    if (t.title !== x.title || t.settled || retired.has(`${s.id} ${t.threadId}`)) continue
-    if (match || t.status === "preparing") return
-    match = t
+  for (const row of list) {
+    if (!row || !valid(row.threadId) || ids.has(row.threadId) || !valid(row.title) || !valid(row.status) ||
+        !valid(row.projectId) || (projectId && projectId !== row.projectId) ||
+        (row.settled !== undefined && typeof row.settled !== "boolean")) return
+    ids.add(row.threadId)
+    projectId = row.projectId
+    if (row.title !== x.title || row.settled || retired.has(`${s.id} ${row.threadId}`)) continue
+    if (row.status === "preparing" || candidates.length >= 16) return
+    candidates.push(row)
   }
-  if (!match) return null
+  if (!candidates.length) return null
+  let match: ShownThread | undefined
+  for (const row of candidates) {
+    if (Date.now() >= deadline) return
+    const d = await show(s, row.threadId, 0, left(), true)
+    if (!("thread" in d) || Date.now() >= deadline) return
+    const t = d.thread
+    if (!valid(t.status) || t.status === "preparing" || (t.settled !== undefined && t.settled !== false) ||
+        !valid(t.branch) || t.threadId !== row.threadId || t.title !== x.title || t.projectId !== row.projectId ||
+        ("branch" in row && row.branch !== t.branch)) return
+    if (t.branch !== x.branch) continue
+    if (match) return
+    match = { ...t, link: t.link || row.link || "" }
+  }
+  // A title collision alone is insufficient evidence to authorize a send.
+  if (!match?.threadId || typeof match.link !== "string") return
   const id = match.threadId
-  const d = await show(s, id, 0, left(), true)
-  if (!("thread" in d) || Date.now() >= deadline) return
-  const t = d.thread
-  if (t.status === "preparing" || t.settled || !t.branch || t.branch !== x.branch ||
-      (t.threadId !== undefined && t.threadId !== id) || (t.title !== undefined && t.title !== x.title) ||
-      (projectId && t.projectId !== undefined && t.projectId !== projectId)) return
   const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: id }, "", left())
   const value = cfg.ok && !cfg.lost ? read(cfg.out) : undefined
   const there = serverModel(s, x.model), expected = model(there)
-  if (Date.now() >= deadline || value?.instanceId !== expected.provider || value.model !== expected.name) return
+  if (Date.now() >= deadline || value?.instanceId !== expected.provider || value.model !== expected.name ||
+      value.error || (value.threadId !== undefined && value.threadId !== id) ||
+      (value.projectId !== undefined && value.projectId !== projectId)) return
   const opt = optionFor(s.id, there)
   const level = pickLevel(expected.effort, opt.levels)
-  if (level && Array.isArray(value.options) && value.options.some((o: { id?: string; value?: unknown }) =>
-    o?.id === opt.id && String(o.value) !== level)) return
+  if (level) {
+    if (!Array.isArray(value.options)) return
+    const levels = value.options.filter((o: { id?: string }) => o?.id === opt.id)
+    if (levels.length !== 1 || levels[0].value !== level) return
+  }
   const effort = ((s.rented || s.proxied) && rentedName(x.model)?.effort) || level
   const { key } = splitModel(x.model)
-  return { server: s.id, thread: id, link: t.link || match.link || "", branch: x.branch,
+  return { server: s.id, thread: id, link: match.link, branch: x.branch,
     model: effort ? `${key}:${effort}` : key, started: Date.now() }
 }
 
@@ -1190,8 +1209,14 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         }
         throw new WorkerStartUnknown()
       }
+      // A list begun during persistence or transmission can predate the send.
+      const submit = async <T>(send: () => Promise<T>) => {
+        const key = listingKey(s, p)
+        readingWorkers.delete(key)
+        try { return await send() } finally { readingWorkers.delete(key) }
+      }
       if (hasSound) {
-        const res = await launchSound()
+        const res = await submit(launchSound)
         if (res.ok) {
           if (!res.threadId) return await recover()
           const link = res.link || (await show(s, res.threadId).then(d => "thread" in d ? d.thread.link : "", () => ""))
@@ -1212,7 +1237,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         x.sound!.onFallback?.("Could not send sound; sent words instead")
       }
       check()
-      const res = await cliStart(fallback ?? message)
+      const res = await submit(() => cliStart(fallback ?? message))
       if ("thread" in res) return res
       if (res.noProject) known.delete(`${s.id} ${p.id}`)
       if (res.collision) {

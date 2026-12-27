@@ -315,7 +315,7 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
-type Start = { had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+type Start = { onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
@@ -356,7 +356,10 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     dispatching.add(key)
     try {
       const pending = slot.pending()
-      if (pending) return await recoverWorker(p, q, pending, x.task)
+      if (pending) {
+        x.onIntent?.(pending.token)
+        return await recoverWorker(p, q, pending, x.task)
+      }
       // A retry changes the worker, not the checkout prepared for this turn.
       const prepare = x.prepare
       let prepared: Promise<string | Wait> | undefined
@@ -381,6 +384,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
           return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), supports, slot)
         } catch (e) {
           if (!(e instanceof t3.WorkerStartRefused)) throw e
+          x.onIntent?.()
         }
       }
     } finally {
@@ -457,7 +461,12 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     try {
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
       const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt,
-        ...(submission && { guard: submission.guard, beforeSubmit: submission.beforeSubmit }) })
+        ...(submission && { guard: submission.guard, beforeSubmit: async () => {
+          // The intent is written synchronously, before durable confirmation.
+          const confirming = submission.beforeSubmit()
+          x.onIntent?.(slot?.pending()?.token)
+          await confirming
+        } }) })
       hold(); hold = undefined
       const r = await starting
       const run: Run = { ...r, ...metadata }
@@ -473,11 +482,14 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       const failure = modelFailure(message(e), runModel)
       if (submission) {
         if (e instanceof t3.WorkerStartUnknown) {
-          await submission.uncertain()
+          const saving = submission.uncertain()
+          if (!submission.submitted()) x.onIntent?.(slot?.pending()?.token)
+          await saving
           return checking(s.id)
         }
         if (e instanceof t3.SendCancelled) {
           submission.cancel()
+          x.onIntent?.()
           return { wait: e.message, cause: "room" }
         }
         // The adapter reports explicit model rejections separately. An

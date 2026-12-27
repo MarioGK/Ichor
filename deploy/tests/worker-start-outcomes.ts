@@ -24,11 +24,14 @@ try {
     beforeSubmit: async () => { events.push("persist") } }
   const row = { title: x.title, threadId: "accepted", projectId: "t3-uuid", status: "running" }
   const detail = { ...row, branch: x.branch, link: "fake-link" }
-  const identity = { instanceId: "codex", model: "gpt-6.3-astra" }
+  const identity = { instanceId: "codex", model: "gpt-6.3-astra", options: [{ id: "reasoningEffort", value: "medium" }] }
+  const second = { ...row, threadId: "second" }
+  let otherBranch = x.branch
+  let blockList: Promise<void> | undefined
   const ok = (value: unknown) => ({ ok: true, out: JSON.stringify(value), err: "" })
   const fail = (err: string, out = "") => ({ ok: false, out, err })
   let prepare = false, visible = Infinity
-  let listing: unknown = [], shown = detail, config = identity
+  let listing: unknown = [], shown: unknown = detail, config: unknown = identity
   let reply = fail("connection reset")
   const unexpected: string[] = []
   byAgent.run = async (_, script, env, input) => {
@@ -38,8 +41,12 @@ try {
     }
     if (script.includes("thread list") && script.includes('--project "$d"') && env.ID === p.id) {
       events.push("list")
-      return ok(--visible <= 0 ? [row] : listing)
+      const rows = --visible <= 0 ? [row] : listing
+      await blockList
+      return ok(rows)
     }
+    if (script.includes("thread show") && env.ID === second.threadId)
+      return otherBranch ? ok({ thread: { ...detail, ...second, branch: otherBranch } }) : fail("unreadable")
     if (script.includes("thread show") && env.ID === row.threadId) return ok({ thread: shown })
     if (script.includes("thread configure") && !script.includes("--model") && env.ID === row.threadId) return ok(config)
     if (script.includes("thread start") && env.BRANCH === x.branch) {
@@ -103,17 +110,29 @@ try {
   visible = Infinity
   events.length = 0
   assert.equal(await findWorkerStart(s, p, x), null)
-  for (listing of [{}, [{}], [row, { ...row, threadId: "second" }], [{ ...row, status: "preparing" }]]) {
+  for (listing of [{}, [{}], [row, second], [row, row], [row, { ...second, status: "preparing" }],
+    [{ ...row, projectId: undefined }], [{ ...row, status: undefined }], [{ ...row, settled: "false" }],
+    [row, { ...second, projectId: "foreign" }], [{ ...row, branch: "conflict" }]]) {
     assert.equal(await findWorkerStart(s, p, x), undefined)
     await assert.rejects(start(s, p, x), WorkerStartUnknown)
   }
+  otherBranch = "previous-try"
+  for (listing of [[row, second], [second, row]]) {
+    assert.equal((await findWorkerStart(s, p, x))?.thread, row.threadId)
+    assert.equal((await start(s, p, x)).thread, row.threadId)
+  }
+  otherBranch = ""
+  await assert.rejects(start(s, p, x), WorkerStartUnknown)
   listing = [row]
-  for (shown of [{ ...detail, branch: "" }, { ...detail, branch: "elsewhere" }, { ...detail, projectId: "other" },
+  for (shown of [{ ...detail, threadId: undefined }, { ...detail, projectId: undefined }, { ...detail, status: undefined },
+    { ...detail, branch: "" }, { ...detail, branch: "elsewhere" }, { ...detail, projectId: "other" },
     { ...detail, title: "other" }, { ...detail, status: "preparing" }]) {
     assert.equal(await findWorkerStart(s, p, x), undefined)
   }
   shown = detail
-  for (config of [{ ...identity, model: "other" }, { ...identity, instanceId: "other" }]) {
+  for (config of [{ ...identity, options: undefined }, { ...identity, options: [] },
+    { ...identity, options: [{ id: "reasoningEffort", value: "high" }] }, { ...identity, threadId: "foreign" },
+    { ...identity, model: "other" }, { ...identity, instanceId: "other" }]) {
     assert.equal(await findWorkerStart(s, p, x), undefined)
   }
   config = { instanceId: "opencode", model: "cliproxy/gemini-4-neon-high" }
@@ -121,6 +140,26 @@ try {
   const alias = "antigravity/gemini-4-neon:high"
   assert.equal((await findWorkerStart(rented, p, { ...x, model: alias }))?.model, alias)
   assert.deepEqual(launches(), [])
+  config = identity
+  listing = []
+  events.length = 0
+  const release = Promise.withResolvers<void>()
+  const stale: ReturnType<typeof findWorkerStart>[] = []
+  reply = fail("connection reset")
+  const recovered = await start(s, p, { ...x, beforeSubmit: async () => {
+    blockList = release.promise
+    stale.push(findWorkerStart(s, p, x))
+    // Another caller shares the outstanding read while persistence completes.
+    stale.push(findWorkerStart(s, p, x))
+    await Promise.resolve()
+    blockList = undefined
+    listing = [row]
+  } })
+  release.resolve()
+  assert.deepEqual(await Promise.all(stale), [null, null])
+  assert.equal(recovered.thread, row.threadId)
+  assert.equal(events.filter(e => e === "list").length, 3)
+  assert.deepEqual(launches(), ["cli"])
   assert.deepEqual(unexpected, [])
   assert.equal(crowd(s.id).agents, 0)
   console.log("Lost reply stayed unknown, branch collision preserved, conflicting evidence rejected, rental alias verified")
