@@ -568,9 +568,19 @@ try {
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-long"] .cite-more').click()`)
         await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-deep-cite-long"] .cite-card-passage')?.hasAttribute("data-full")`, "Show all expanded cite card")
 
+        // Let chat finish following the expanded card before leaving the end to read older messages.
+        await page.waitFor(`(() => {
+          const chat = document.querySelector(".chat")
+          return chat.scrollHeight - chat.clientHeight - chat.scrollTop <= 2
+        })()`, "chat followed expanded citation")
+
         // 2b. Gone message & changed-words message: NEVER jump (scrollTop unchanged), open full passage with exact plain line
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-gone"]').scrollIntoView({ block: "center" })`)
-        await Bun.sleep(100)
+        await page.waitFor(`(() => {
+          const row = document.querySelector('.gchat-item[data-msg="m-deep-cite-gone"]').getBoundingClientRect()
+          const chat = document.querySelector(".chat").getBoundingClientRect()
+          return !!document.querySelector(".scroller .fresh") && row.top >= chat.top && row.bottom <= chat.bottom
+        })()`, "gone citation visible away from the end")
         const beforeGoneScroll = await page.eval<number>(`document.querySelector(".chat").scrollTop`)
         await page.eval(`document.querySelectorAll('.gchat-item[data-msg="m-deep-cite-gone"] .cite-card-main')[0].click()`)
         await page.waitFor(`document.querySelectorAll('.gchat-item[data-msg="m-deep-cite-gone"] .cite-gone-line')[0]?.textContent?.trim() === "This place is gone. This is what was cited."`, "gone message shows inline gone line")
