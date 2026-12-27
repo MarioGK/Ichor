@@ -43,6 +43,7 @@ export const RULE = {
     planned: progress,
     go: progress,
     added: progress,
+    decision: progress,
     leader: progress,
     begun: progress,
     check: progress,

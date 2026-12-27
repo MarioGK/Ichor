@@ -11,6 +11,7 @@ import { heroFor } from "../leaders.ts"
 import { isActiveState } from "../line.ts"
 import { allow, clearLimits } from "../models.ts"
 import { doubleOf, SURE, touched } from "../near.ts"
+import type { QuestDecision } from "../quest-decision.ts"
 import { newQuestId } from "../quest-id.ts"
 import { nextQuestNumber } from "../quest-numbers.ts"
 import { apart, joinInto } from "../same.ts"
@@ -43,7 +44,15 @@ import { allOf } from "../leftovers.ts"
 
 // --- Posting and steering ---
 
-export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number }): Quest {
+// Only add() can carry a direct instruction onto a newly posted follow-up.
+const followUpDecision = Symbol("followUpDecision")
+
+function decisionEvent(decision?: QuestDecision): Event[] {
+  return decision ? [{ what: "decision", decision }] : []
+}
+
+export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision }): Quest {
+  const decision = x[followUpDecision]
   const id = newQuestId()
   const n = nextQuestNumber(p.id, all("quest")), at = Date.now()
   const small = x.small === true && !x.hero
@@ -65,7 +74,7 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> &
     title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000),
     words: x.words, media: x.media, by: x.by, hero: x.hero, notes: x.notes,
     ...(small && { small: true }), ...(x.wished !== undefined && { wished: x.wished }),
-    state: "posted", round: 1, at, clock: { from: at }, events: [{ at, what: "posted" }],
+    state: "posted", round: 1, at, clock: { from: at }, events: [{ at, what: "posted", ...(decision && { decision }) }],
   } as Kept)
   // A Leader takes it at once (or a small quest enters the fast lane). When that fails, the engine tries again.
   try { return claim(p, q) ?? q } catch (e) { console.error("No Leader took quest", n, message(e)); return q }
@@ -210,9 +219,9 @@ export function archiveProject(project: Project) {
  * What a person adds to a quest. It reaches the agents at once, stays with the quest, and the judge checks it.
  * A quest that is over gets a follow-up. Gives back the quest that now holds the words.
  */
-export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string; note?: boolean; direct?: boolean } = {}): Quest {
+export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string; note?: boolean; direct?: boolean; decision?: QuestDecision } = {}): Quest {
   const q = fresh(quest), p = q && get("project", q.project)
-  if (!q || !p) return quest
+  if (!q || !p || (x.decision && q !== quest)) return quest
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   text = fitAddText(hide(text).trim(), 20_000)
   const newMedia = media?.some(id => !q.media?.includes(id))
@@ -232,20 +241,29 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       media,
       by: x.by ?? q.by,
       ...(campaign && { campaign }),
+      [followUpDecision]: x.decision,
     })
   }
   const askedQuestion = !!askedCase || (q.state === "stuck" && q.help?.state === "asked" && !!q.help.question)
   const sender = x.by ? get("user", x.by) : undefined
   const isNote = !!x.note || sender?.role === "guest"
   const direct = !!x.direct && sender?.role === "guest"
+  const additionEvents = (word: string) => {
+    const last = q.events?.at(-1)
+    if (last?.what === "added" && last.why === clean(text, 300)) {
+      if (!x.decision && (!askedQuestion || !isNote || last.who === x.by)) return q.events
+      // The preview is truncated. Only suppress a retry of the same full instruction.
+      if (x.decision && !newMedia && !x.change && q.words?.includes(word)
+        && last.decision?.action === x.decision.action && last.decision.actor.id === x.decision.actor.id
+        && (q.state !== "asking" || (askedQuestion && isNote))) return q.events
+    }
+    return happened(q, { what: "added", why: text, decision: x.decision, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
+  }
   if (askedQuestion && isNote) {
     const name = oneLine(sender?.name ?? "").slice(0, 60).trim() || "a member"
     const word = !x.note && sender?.role === "guest" ? `Note from ${name}: ${text}` : text
     const attachments = addMedia(q, media)
-    const last = q.events?.at(-1)
-    const events = last?.what === "added" && last.why === clean(text, 300) && last.who === x.by
-      ? q.events
-      : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
+    const events = additionEvents(word)
     const next = save("quest", { ...q, ...withWord(q, word, newMedia), ...attachments, events, passed: undefined } as Kept) as Kept
     if (next.state !== "paused") {
       if (next.leader && !next.leader.ended) wakeQuest(next.id)
@@ -257,8 +275,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   if ((q.state === "stuck" || askedCase) && q.help?.question) text = formatOwnerAnswer(q.help.question, text)
   clearQuestHelp(q.id)
   const attachments = addMedia(q, media)
-  const last = q.events?.at(-1)
-  const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
+  const events = additionEvents(text)
   const nextHelp: QuestHelp | undefined = askedCase
     ? askedCase.what === "twice" || askedCase.step === "prepare"
       ? clearedCaseHelp(q.help)
@@ -373,9 +390,9 @@ export function added(text: string, { reviewOnly, small }: Quest) {
     : { ...x, role: "builder" as const, done_means: "What was added is there, and the checks of the repository pass.", ...(!small && { needsProof: true }) }
 }
 
-export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make" | (string & {}), text = "", by?: string): { note?: string } | void {
+export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make" | (string & {}), text = "", by?: string, decision?: QuestDecision): { note?: string } | void {
   const q = fresh(quest), p = q && get("project", q.project)
-  if (!q || !p) return
+  if (!q || !p || (decision && q !== quest)) return
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   text = hide(text).trim().slice(0, what === "say" ? 20_000 : 8_000)
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, change, ...events)
@@ -383,19 +400,19 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   if (what === "go" && q.state === "asking") {
     const goTasks = tasksOf(q)
     const resuming = (q.began !== undefined || hasBegun(q, goTasks)) && !hasLiveAgent(q, goTasks)
-    set({ state: "working", ...(q.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined }, ...closeWait(q), { what: "go" })
+    set({ state: "working", ...(q.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined }, ...closeWait(q), { what: "go", decision })
   }
-  else if (what === "push" && q.state === "push?") set({ state: "pushing", why: undefined }, ...closeWait(q), { what: "pushing" })
+  else if (what === "push" && q.state === "push?") set({ state: "pushing", why: undefined }, ...closeWait(q), { what: "pushing", decision })
   else if (what === "stop" && q.state !== "delivered" && q.state !== "stopped") {
     clearQuestHelp(q.id)
     dropWaits()
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
-    const stopped = set({ state: "stopped", resuming: undefined, before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, stepFails: undefined, finishFails: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", ...(why && { why }) })
+    const stopped = set({ state: "stopped", resuming: undefined, before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, stepFails: undefined, finishFails: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", decision, ...(why && { why }) })
     closeQuestions(stopped, "The quest was stopped.")
   } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) {
     if (q.help?.case) clearQuestHelp(q.id)
-    set({ state: "paused", before: q.state, ...(q.help?.case && { help: clearedCaseHelp(q.help) }) }, { what: "paused" })
+    set({ state: "paused", before: q.state, ...(q.help?.case && { help: clearedCaseHelp(q.help) }) }, { what: "paused", decision })
   }
   else if (what === "resume" && q.state === "paused") {
     clearLimits(); dropWaits()
@@ -407,7 +424,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const tasks = tasksOf(q)
     const resuming = isActiveState({ state: target, replanned: !!q.replanned })
       && (q.began !== undefined || hasBegun(q, tasks)) && !hasLiveAgent(q, tasks)
-    const resumed = set({ state: target, resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed" }, ...nextStep)
+    const resumed = set({ state: target, resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed", decision }, ...nextStep)
     tickQuest(resumed)
     wakeQuest(resumed.id)
     if (resumed.state === "working") {
@@ -417,20 +434,20 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   // What was taken back comes back only with words about what to repair, never the usual way.
   else if (what === "again" && q.undo) throw new Error("Say what has to be repaired.")
   else if (what === "again" && (q.state === "stuck" || q.state === "stopped")) {
-    if (q.state === "stuck" && q.voiceHold) { void retryVoice(q); return }
+    if (q.state === "stuck" && q.voiceHold) { void retryVoice(q, decision); return }
     clearQuestHelp(q.id)
     if (q.joined !== undefined) apart(q)
-    reopenQuest(p, fresh(q) as Kept, { clearHelp: true })
+    reopenQuest(p, fresh(q) as Kept, { clearHelp: true, decision })
   } else if (what === "back" && q.state === "stuck" && q.broke) {
     // Everything that went live as this version goes back with it.
-    for (const o of all("quest") as Kept[]) if (o.project === q.project && o.state === "stuck" && o.broke && o.commit === q.commit) writeQuest(o, { state: "going", backWanted: true, why: "It is being taken back.", ended: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" })
-  } else if (what === "back") takeItBack(q, text)
+    for (const o of all("quest") as Kept[]) if (o.project === q.project && o.state === "stuck" && o.broke && o.commit === q.commit) writeQuest(o, { state: "going", backWanted: true, why: "It is being taken back.", ended: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed", decision: o.id === q.id ? decision : undefined })
+  } else if (what === "back") takeItBack(q, text, decision)
   else if (what === "join") {
     const into = all("quest").find(o => o.project === p.id && o.n === Number(text))
-    if (into) joinInto(q, into, o => act(o, "stop"))
+    if (into) joinInto(q, into, o => act(o, "stop"), decision)
   } else if (what === "later" && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined) {
     const left = allOf(q)
-    if (left.length) makeLeft(p, left)
+    if (left.length) makeLeft(p, left, decision)
   } else if (what === "make" && q.state === "delivered" && q.report) {
     const i = /^\d$/.test(text) ? Number(text) : -1
     const s = q.report.suggests[i]
@@ -439,11 +456,11 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const open = all("quest").filter(o => o.project === p.id && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
     const near = doubleOf(s, open, SURE)?.q
     const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by ${questName(q)}.`, words: [s.goal], by: q.by, hero: q.hero })
-    set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
+    set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } }, ...decisionEvent(decision))
   } else if (what === "anyway" && restOf(q)) {
     return { note: `This is the rest of quest ${restOf(q)!.n} and needs its code. It begins by itself as soon as that is live.` }
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
-    set({ anyway: true }, ...closeWait(q))
+    set({ anyway: true }, ...closeWait(q), ...decisionEvent(decision))
   } else if (what === "first" && canMarkFirst(q)) {
     const { lineQuests, byId } = lineSnapshot()
     const prevMarked = firstGroup(lineQuests).marked?.id
@@ -452,7 +469,9 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       for (const u of plan.updates) {
         const cur = byId.get(u.id)
         if (!cur) continue
-        save("quest", { ...cur, first: u.first, firstFor: u.firstFor } as Kept)
+        const change = { first: u.first, firstFor: u.firstFor }
+        if (cur.id === q.id && prevMarked !== q.id) set(change, ...decisionEvent(decision))
+        else save("quest", { ...cur, ...change } as Kept)
       }
       if (prevMarked && prevMarked !== q.id) clearFirstClaim(prevMarked)
     }
@@ -463,8 +482,8 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     dropWaits()
     for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
     for (const t of tasksOf(q)) if (t.stepFails) save("task", { ...t, stepFails: undefined })
-    set({ instead: { ...q.instead, [q.wants.tier]: chosen }, stepFails: undefined, why: undefined }, ...closeWait(q))
-  } else if (what === "change" && q.state === "asking" && text) add(q, text, undefined, { by, direct: true })
+    set({ instead: { ...q.instead, [q.wants.tier]: chosen }, stepFails: undefined, why: undefined }, ...closeWait(q), ...decisionEvent(decision))
+  } else if (what === "change" && q.state === "asking" && text) add(q, text, undefined, { by, direct: true, decision })
   else if (what === "say" && text) {
     if (sortsThroughGod(q) && !q.help?.question) {
       const writer = by
@@ -473,15 +492,16 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       const note = wish(p, { text, by: writer, about: q.id })
       return { note: note.id }
     }
-    add(q, text, undefined, { by, direct: true })
+    add(q, text, undefined, { by, direct: true, decision })
   }
 }
 
 /** Sets or clears a quest's own model for a tier, ending a matching model-choice wait. */
-export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: string | null) {
+export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: string | null, decision?: QuestDecision) {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) throw new Error("There is no such quest.")
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
+  if (decision && q !== quest) throw new Error("This quest has changed. Open it again to review it.")
   if (q.state === "delivered" || q.state === "stopped") throw new Error("This quest is already finished.")
   if (tier === "judge" && chosen) checkAngelModels([chosen])
   const own = { ...q.own }
@@ -491,8 +511,8 @@ export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: 
   if (q.wants?.tier === tier) {
     for (const t of tasksOf(q)) taskWaits.delete(t.id)
     for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
-    writeQuest(q, { own: nextOwn, why: undefined }, ...closeWait(q))
-  } else {
-    writeQuest(q, { own: nextOwn })
+    writeQuest(q, { own: nextOwn, why: undefined }, ...closeWait(q), ...decisionEvent(decision))
+  } else if (q.own?.[tier] !== own[tier]) {
+    writeQuest(q, { own: nextOwn }, ...decisionEvent(decision))
   }
 }
