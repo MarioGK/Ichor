@@ -1,4 +1,5 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
+import { captionMoment } from "./caption-queue.ts"
 import { liveSnapshot } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
@@ -707,9 +708,42 @@ function clearSoundOnly(fade = false) {
   }
 }
 
+// The stage may change counts and IDs in place. Preserve the individual
+// events until the combined scene starts or loses its place.
+const explained = new WeakSet<MomentDetail>()
+// A cancelled Atlas delivery is still pending in effects.tsx. Elsewhere
+// deliveries were already accepted, so cancellation needs a fallback.
+const deferred = new WeakSet<MomentDetail>()
+const originals = new WeakMap<MomentDetail, MomentDetail[]>()
+function combineCaptions(target: MomentDetail, a: MomentDetail, b: MomentDetail) {
+  if (deferred.has(a)) {
+    deferred.add(target)
+    return // acceptDelivery supplies the final batch at launch
+  }
+  const events = (d: MomentDetail) => {
+    const prior = originals.get(d)
+    if (prior) return prior
+    const copy = { ...d }
+    arrival.set(copy, arrival.get(d) ?? serial)
+    return [copy]
+  }
+  originals.set(target, [...events(a), ...events(b)])
+}
+function explain(detail: MomentDetail) {
+  if (explained.has(detail)) return true
+  let covered = false
+  for (const event of originals.get(detail) ?? [detail]) if (captionMoment(event)) covered = true
+  if (covered) explained.add(detail)
+  originals.delete(detail)
+  return covered
+}
+
 /** Counts moments that are taken out of the queue without having been seen. */
 function dropped(list: MomentDetail[], why: Missed) {
-  for (const d of list) if (!d.sample) metMoment(d.name, why)
+  for (const d of list) {
+    if (!d.sample) metMoment(d.name, why)
+    if (!deferred.has(d) || why === "away") explain(d)
+  }
 }
 
 function enqueue(detail: MomentDetail) {
@@ -725,9 +759,11 @@ function enqueue(detail: MomentDetail) {
   ) {
     const existing = queue.find(q => q.name === detail.name)
     if (existing) {
+      combineCaptions(existing, existing, detail)
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
       for (const id of detail.questIds ?? (detail.questId ? [detail.questId] : [])) ids.add(id)
       existing.questIds = [...ids]
+      existing.report = (existing.report === true && detail.report === true) || undefined
       existing.silent ||= detail.silent
       existing.count = Math.max((existing.count ?? 1) + (detail.count ?? 1), ids.size)
       existing.ended = Math.max(existing.ended ?? 0, detail.ended ?? 0)
@@ -833,6 +869,7 @@ function launch(detail: MomentDetail, place: Place, replay = false): boolean {
     return true
   }
   if (!detail.sample) metMoment(detail.name, "seen")
+  if (explain(detail)) stage.words?.setAttribute("aria-hidden", "true")
   recordStart(detail, reduced, p.sound)
   stage.start()
   return true
@@ -904,7 +941,8 @@ export function takeWaiting(): MomentDetail[] {
     clearPendingLookup()
     busy = false
   }
-  return waiting.sort((a, b) => (arrival.get(a) ?? 0) - (arrival.get(b) ?? 0))
+  // Replay copies its inputs, so hand it the individual events before losing their identities.
+  return waiting.flatMap(d => originals.get(d) ?? [d]).sort((a, b) => (arrival.get(a) ?? 0) - (arrival.get(b) ?? 0))
 }
 
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
@@ -937,6 +975,7 @@ export function playReplay(detail: MomentDetail): boolean {
 export function triggerMoment(detail: MomentDetail) {
   if (document.hidden) return dropped([detail], "hidden")
   if (mapOpen(detail.project)) {
+    if (detail.delivery) deferred.add(detail)
     // A lookup is still waiting for React. It can be replaced just like the queue head.
     if (looking && mapOpen(looking.project)) {
       queue.unshift(looking)
@@ -946,6 +985,7 @@ export function triggerMoment(detail: MomentDetail) {
     for (const prior of queue.splice(0)) {
       const chosen = combineMap(prior, detail)
       if (chosen === prior || chosen === detail) dropped([chosen === prior ? detail : prior], "newer")
+      else combineCaptions(chosen, prior, detail)
       detail = chosen
     }
     arrival.set(detail, ++serial)
@@ -977,7 +1017,7 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
     sample: el,
   }
   const place = findPlace(sampleDetail)
-  if (!place) return 0
+  if (!place) { captionMoment(sampleDetail); return 0 }
   busy = true
   launch(sampleDetail, place)
   return POWER[prefs().strength] === 0 ? SOUND_LENGTH[name] * 1000 + 200 : reducedMotion() ? 3100 : SCENES[name].length * 1000 + 200
@@ -986,6 +1026,7 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
 export function cancelActive() {
   cancelAnimationFrame(batch)
   batch = 0
+  for (const d of [...(looking ? [looking] : []), ...queue]) if (!deferred.has(d)) explain(d)
   queue.length = 0
   clearPendingLookup()
   clearSoundOnly(true)
@@ -1002,6 +1043,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("pagehide", cancelActive)
   window.addEventListener("hashchange", () => {
     dropped([...(looking ? [looking] : []), ...queue.splice(0)], "left")
+    clearPendingLookup()
     cancelActive()
   })
 }
