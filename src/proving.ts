@@ -341,6 +341,8 @@ if [ -n "\${TRIAL_SCAN:-}" ]; then
     done < <(git -C "$d" -c core.quotepath=false ls-tree -r --full-tree "$ct" deploy 2>/dev/null || true)
     trial_q=()
     dq='"'
+    # A busy worker may be unable to start a thread per CPU. Only exit 1 means no matches.
+    trial_hits=$(git -C "$d" -c core.quotepath=false grep --threads=1 -E '^[[:space:]]*await scenario\\("[^"]+"' "$ct" -- deploy/trial.ts 'deploy/trials/*.ts') || [ "$?" -eq 1 ]
     while IFS= read -r hit; do
       [ -z "$hit" ] && continue
       rest="\${hit#\${ct}:}"
@@ -360,7 +362,7 @@ if [ -n "\${TRIAL_SCAN:-}" ]; then
           done <<< "$TRIAL_FILTERS"
         fi
       fi
-    done < <(git -C "$d" -c core.quotepath=false grep -E '^[[:space:]]*await scenario\\("[^"]+"' "$ct" -- deploy/trial.ts 'deploy/trials/*.ts' 2>/dev/null || true)
+    done <<< "$trial_hits"
     if [ -n "\${CHECK_FILES:-}" ]; then
       while IFS= read -r cf; do
         case "$cf" in
@@ -1270,6 +1272,15 @@ export async function prove(
           limitSec: lim,
           expectedExit,
           bounded: x.most !== undefined && x.most <= limitSeconds(w),
+        }
+
+        if (w.before && x.bases?.[i] === "") {
+          const result = await runOrReuse(target.server, p, nowSpec, job)
+          if ("wait" in result) return result
+          const proof: Proof = { id, ...taskN, what, state: "bad", ...("run" in result && { now: result.run }),
+            why: "bad" in result ? result.bad : "Not proven: no verified version from before this change was found." }
+          publish(i, proof)
+          return { proof }
         }
 
         if (w.before) {

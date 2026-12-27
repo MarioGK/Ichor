@@ -7,6 +7,7 @@ export {
   clearedCaseHelp,
   fixChatId,
   LOST_TASKS_MAX,
+  matchesWake,
   OVERRIDE_LINE,
   slowHelp,
   stuckHelp,

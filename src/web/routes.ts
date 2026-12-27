@@ -70,9 +70,9 @@ export function folderHref(path?: string): string {
   return path ? `#folder/${encodeURIComponent(path)}` : "#folder"
 }
 
-export function canSee(name: RouteName, guest: boolean, member = false): boolean {
+export function canSee(name: RouteName, guest: boolean, member = false, scopedInbox = false): boolean {
   // The God's own folder and its skills library hold things of all Gods, and Schedules, the to-do list and what agents say and change are for the owner alone.
-  if (member && (routeByName[name].page === "inbox" || routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
+  if (member && ((routeByName[name].page === "inbox" && !scopedInbox) || routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }
@@ -275,10 +275,10 @@ export function resolveNoteRoute({
 export function resolveRouteName(
   route: Route,
   guest: boolean,
-  has: { project: boolean },
+  has: { project: boolean; scopedInbox?: boolean },
   member = false,
 ): RouteName {
-  if (!route.matched || !canSee(route.name, guest, member)) return "home"
+  if (!route.matched || !canSee(route.name, guest, member, has.scopedInbox)) return "home"
   if (route.name.startsWith("workspace-") && !has.project) return "home"
   return route.name
 }
