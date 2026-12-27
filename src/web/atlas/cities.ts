@@ -454,7 +454,7 @@ export function worldModel(input: {
       const parties: Party[] = []
       let delivered: Party | undefined
       for (const q of sorted) {
-        if (q.state === "delivered" && (delivered || parties.length)) continue
+        if (q.state === "delivered" && (delivered || unfinishedKeys.has(d.key))) continue
         const detail = model.byId[q.id]
         const hero = q.hero && leaderById.get(q.hero)
         if (!hero || detail?.kind !== "quest") continue

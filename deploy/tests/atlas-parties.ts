@@ -44,6 +44,10 @@ const missing = parties[0]!.id
 const partial = build(data, missing).world
 assert.deepEqual(partial.cities.flatMap(c => c.parties), parties.filter(p => p.id !== missing))
 assert.deepEqual(partial.cities.map(c => c.quests), world.cities.map(c => c.quests))
+const mixed = data.quests.filter(q => q.id === missing || q.state === "delivered")
+const pending = build({ ...data, quests: mixed }, missing).world.cities.find(c => c.quests.includes(missing))
+assert.ok(pending && pending.delivered > 0)
+assert.equal(pending.party, undefined, "Missing details for unfinished work must not bring back an older delivery")
 const finished = build({ ...data, quests: data.quests.filter(q => q.state === "delivered") }).world
 for (const city of finished.cities) {
   assert.deepEqual(city.parties, [])
