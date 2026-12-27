@@ -13,7 +13,6 @@ import { checkChatKeyboard } from "./chat-keyboard.ts"
 const chrome = findChromium()
 const webkit = findWebKit()
 assert(chrome, "Chromium is required")
-assert(webkit.bin, webkit.why)
 const files = await bundleWeb({ fresh: true })
 const route = "#w/" + project.id + "/chat"
 const at = (n: number) => Date.UTC(2026, 0, 10, 15) + n * 1000
@@ -257,8 +256,14 @@ const tmp = mkdtempSync(join(tmpdir(), "chat-follow-"))
 try {
   const chromium = await ChromiumBrowser.launch(chrome, tmp)
   try { await run(chromium) } finally { await chromium.close() }
-  const safari = await WebKitBrowser.launch(webkit.bin)
-  try { await run(safari) } finally { await safari.close() }
+  if (webkit.bin) {
+    const safari = await WebKitBrowser.launch(webkit.bin)
+    try { await run(safari) } finally { await safari.close() }
+  } else if (process.argv.includes("--require-webkit")) {
+    throw new Error(webkit.why)
+  } else {
+    console.log(`WebKit absent; skipping WebKit checks in chat-follow.ts (${webkit.why}).`)
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
