@@ -1,6 +1,7 @@
 import { applySettledCorrection, hideSecretReply, isOwnerNote } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { validSource } from "./targets.ts"
+import { refinement, separateRequest } from "./refinement.ts"
 import { routeReviewEvidence } from "./review-evidence.ts"
 import { directStatus } from "../direct-status.ts"
 import { chatQuest, requireChatQuest } from "./quest-chat.ts"
@@ -10,8 +11,8 @@ import { wakeEngine } from "../hear.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { bindOwnerNote } from "../owner-action.ts"
 import { scrubEngineText } from "../owner-view.ts"
-import { tellChat } from "../quests.ts"
-import { improve } from "../same.ts"
+import { post, tellChat } from "../quests.ts"
+import { improve, joinCampaign, underReview } from "../same.ts"
 import { hide } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
 import { dropQuestCase, fallbackAsk, isWakeActive, matchesWake } from "../stuck.ts"
@@ -219,6 +220,12 @@ function clarifyLostReply(p: Project, m: Note) {
 // A crash can leave several campaign parts saved before the note closes.
 function closeLinked(m: Note) {
   const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
+  const revised = m.about && get("quest", m.about)
+  if (revised && revised.project === m.project && !rest.length && (!first || first.id === revised.id)
+    && revised.better?.some(b => b.notes?.includes(m.id))) {
+    close(m, "steer", revised)
+    return true
+  }
   if (!first) return false
   close(m, "quest", first, undefined, undefined, rest)
   return true
@@ -234,6 +241,19 @@ export function fallbackAbout(p: Project, m: Note): boolean {
   if (closeLinked(cur) || routeReviewEvidence(p, cur)) return true
   const q = aboutQuestOf(p, cur)
   if (!q) return false
+  if (underReview(q)) {
+    if (!isOwnerNote(cur) && !(guest(cur) && project(p.id)?.members?.includes(cur.by!))) return false
+    if (separateRequest(cur.text)) {
+      const target = post(p, { title: "Follow-up quest", goal: `Builds on quest ${q.n}.\n${cur.text}`,
+        words: [cur.text], notes: [cur.id], media: cur.media, by: cur.by, campaign: joinCampaign(p, q) })
+      close(cur, "quest", target)
+      return true
+    }
+    const request = refinement(cur.text, [q.n])
+    // Without a model decision, do not turn an unrelated topic or an owner decision into review work.
+    if (request.kind === "new" && !/^(?:please\s+)?(?:add|include|cover|support|fix|remove|replace)\s+/i.test(cur.text)) return false
+    if (request.kind === "ask" || (request.kind === "target" && request.n !== q.n)) return false
+  }
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
   const privateSource = !cur.wake && ownerOnlyMessage(cur)
   const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })

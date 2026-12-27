@@ -85,8 +85,25 @@ try {
     same.improve(now, { text: "in the inbox i want to swipe to answer" })
     need(get("quest", q.id)!.better!.length === 1, "The same words went in twice.")
   }
+  // The God can steer during review, but neither side of a join can be under review.
+  {
+    const p = project(), q = quest(p, ...INBOX, { state: "judging" })
+    const other = quest(p, "Search", "Find recent answers.")
+    const fail = () => { throw new Error("A rejected join stopped a quest.") }
+    for (const review of [q, { ...q, state: "paused", before: "judging" } as Quest]) {
+      need(same.stage(review) === "late", "Review has the wrong eligibility.")
+      need(!same.joinInto(review, other, fail) && !same.joinInto(other, review, fail), "A review was joined.")
+    }
+    const r = await talk(p, [{ text: "the inbox should have a sound" }], (m, [a]) => {
+      need(m.includes(`${q.n}. An inbox for all questions [open, still takes more]`), "Review was closed to additions.")
+      return { reply: "Added.", notes: [{ id: a, became: "steer", quest: q.n }], steer: [{ quest: q.n, do: "add", text: "A sound." }] }
+    })
+    const now = get("quest", q.id)!
+    need(r.of().length === 2 && now.state === "working" && now.better?.length === 1 && now.better[0]?.notes?.[0] === r.notes[0]?.id,
+      "Review did not accept exactly one sourced improvement.")
+  }
   // Nearly live: held back once, then the next quest that waits for it by name, in the same campaign.
-  for (const state of ["judging", "going"] as const) {
+  for (const state of ["pushing", "going"] as const) {
     const p = project(), q = quest(p, ...INBOX, { state })
     const r = await talk(p, [{ text: "the inbox should have a sound" }],
       (m, [a]) => { need(m.includes("nearly live, too late to change"), "The God is not told that it is too late."); return { reply: "Added.", notes: [{ id: a, became: "steer", quest: q.n }], steer: [{ quest: q.n, do: "add", text: "A sound." }] } },
@@ -105,12 +122,13 @@ try {
   }
   // The guard: a twin is held back once. Then improve, or its word counts.
   for (const then of ["improve", "different", "silent"] as const) {
-    const p = project(), q = quest(p, ...INBOX)
+    const p = project(), q = quest(p, ...INBOX, { state: then === "improve" ? "judging" : "planning" })
     const twin = (a: string) => ({ title: "Answer all questions in an inbox", goal: 'The owner\'s words: "one inbox for all questions".', notes: [a] })
     const r = await talk(p, [{ text: "one inbox for all questions" }],
       (_, [a]) => ({ reply: "New quest.", notes: [{ id: a, became: "quest" }], quests: [twin(a!)] }),
       (m, [a]) => {
         need(m.includes(`looks the same as quest ${q.n}`) && all("quest").filter(x => x.project === p.id).length === 1, "The twin was not held back.")
+        if (then === "improve") need(m.includes(`"steer" quest ${q.n}`), "The God could not reconsider a review duplicate.")
         return then === "improve" ? { reply: "Improved.", notes: [{ id: a, became: "steer", quest: q.n }], steer: [{ quest: q.n, do: "add", text: "One inbox." }] }
           : then === "different" ? { reply: "Two.", notes: [{ id: a, became: "quest", why: "This one is for customers" }], quests: [twin(a!)] }
           : { reply: "Hm.", notes: [{ id: a, became: "answer" }] }
