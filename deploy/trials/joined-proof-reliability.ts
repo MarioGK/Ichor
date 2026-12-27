@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import type { Project, Proof, Prove } from "../../src/types.ts"
+import type { Kept } from "../../src/engine/kept.ts"
 import { gitCmd, provingMod, scenario, type ScenarioContext } from "../trial-kit.ts"
 import { need, root } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
@@ -75,6 +76,37 @@ function useTrialBun() {
   writeFileSync(`${root}/.bash_profile`, 'export PATH="$HOME/bin:$PATH"\n')
 }
 
+await scenario("joined proof reliability same files still require matching candidate and main history at push", async c => {
+  const { land } = await import("../../src/engine/land.ts")
+  for (const stale of ["candidate", "main", "neither"]) {
+    const p = c.project({}, { "value.txt": "base" })
+    const dir = `${root}/work-${stale}`
+    gitCmd(["clone", "-q", p.url, dir])
+    const oldBase = c.mainCommit(p)
+    gitCmd(["commit", "--allow-empty", "-qm", "Advance main without touching files"], dir)
+    const base = gitCmd(["rev-parse", "HEAD"], dir).trim()
+    gitCmd(["push", "-q", "origin", "main"], dir)
+    gitCmd(["switch", "-qc", "ichor/q1"], dir)
+    writeFileSync(`${dir}/value.txt`, "new")
+    gitCmd(["commit", "-qam", "Feature"], dir)
+    const oldCommit = gitCmd(["rev-parse", "HEAD"], dir).trim()
+    gitCmd(["commit", "--allow-empty", "-qm", "Finish feature"], dir)
+    gitCmd(["push", "-q", "origin", "ichor/q1"], dir)
+    const commit = gitCmd(["rev-parse", "HEAD"], dir).trim()
+    const tested = { commit: stale === "candidate" ? oldCommit : commit, base: stale === "main" ? oldBase : base,
+      tree: gitCmd(["rev-parse", "HEAD^{tree}"], dir).trim(), with: [1] }
+    const q = c.store.save("quest", { id: c.store.newId(), project: p.id, n: 1, title: "Check history", goal: "Check exact range",
+      state: "pushing", round: 1, at: Date.now(), commit, passed: commit, tested } as Kept)
+    c.store.save("task", { id: q.id + "-1", quest: q.id, n: 1, title: "History", brief: "Check range", after: [], state: "done",
+      tries: 1, prove: [{ run: `git rev-parse origin/main HEAD >> ${log}` }] })
+    const start = runs().length
+    await land(p)
+    need(c.mainCommit(p) === commit, JSON.stringify(c.store.get("quest", q.id)))
+    const actual = runs().slice(start)
+    need(actual.join() === (stale === "neither" ? "" : [base, commit].join()), `Stale ${stale} checked ${actual}`)
+  }
+})
+
 await scenario("joined proof reliability Bun aliases run once through proveAll and cover the merged check", async c => {
   useTrialBun()
   const { joinAll, proveAll } = await import("../../src/engine/together.ts")
@@ -138,7 +170,8 @@ appendFileSync("${log}", Bun.spawnSync(["git", "rev-parse", "HEAD^{tree}"]).stdo
   need(after?.state === "ok" && after.commit === c.mainCommit(p), "The merged check was not recorded at landing.")
 
   const { coveredChecks, mergedPlan } = await import("../../src/merged-checks.ts")
-  const repo = { checks: [check], checkScript: direct }
+  need(got.now.comparisonMain, "The checked main was lost.")
+  const repo = { checks: [check], checkScript: direct, head: c.mainCommit(p), main: got.now.comparisonMain }
   const key = provingMod.proveKey({ run: check })
   for (const run of [direct, "bun install --frozen-lockfile && bun run check"]) {
     const proof = { ...got, what: { run } }
@@ -243,14 +276,15 @@ await scenario("joined proof reliability a bounded baseline timeout cannot prove
 
 await scenario("joined proof reliability only completed matching now evidence covers a tree", async () => {
   const { coveredChecks } = await import("../../src/merged-checks.ts")
-  const now = { key: "key", tree: "joined", commit: "head", code: 0, ms: 5, at: 1, server: "alpha", last: "" }
+  const repo = { head: "head", main: "main" }
+  const now = { key: "key", tree: "joined", commit: repo.head, comparisonMain: repo.main, code: 0, ms: 5, at: 1, server: "alpha", last: "" }
   const ok: Proof = { id: "P1", state: "ok", what: { run: "make check" }, now }
   const rejected: Proof[] = [
     { ...ok, now: undefined, before: now }, { ...ok, now: { ...now, tree: "old" } },
     { ...ok, now: { ...now, late: true } }, { ...ok, now: { ...now, code: null } },
     { ...ok, now: { ...now, code: 1 } }, { ...ok, state: "bad" }, { ...ok, state: "waits" }, { ...ok, state: "none" },
   ]
-  need(!coveredChecks("joined", rejected).size, "Invalid evidence counted as success.")
+  need(!coveredChecks("joined", rejected, repo).size, "Invalid evidence counted as success.")
   const other = { ...ok, what: { run: "make check", exit: 1 }, now: { ...now, code: 1 } }
-  need(coveredChecks("joined", [ok, other]).size === 2, "Different expected exits were conflated.")
+  need(coveredChecks("joined", [ok, other], repo).size === 2, "Different expected exits were conflated.")
 })

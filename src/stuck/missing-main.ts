@@ -15,6 +15,8 @@ export function missingMainRetry(q: Kept, tasks: KeptTask[], branch: string) {
   const pr = bad[0], run = pr?.what.run
   if (bad.length !== 1 || !run?.includes("origin/main") || !pr?.what.before || pr.now?.commit !== commit
     || pr.now.tree !== j.tree || pr.now.error || pr.now.late || ![1, 128].includes(pr.now.code ?? -1)) return
+  if (pr.before?.commit !== j.main || pr.before.requested !== j.main || pr.before.from !== commit
+    || pr.before.late || pr.before.error || pr.before.code === null) return
   const open = q.findings?.filter(f => f.open && f.weight === "must") ?? []
   const f = open[0]
   if (open.length !== 1 || f?.n !== q.left.findings[0] || !f?.text.startsWith(`$ ${run}\n`)) return

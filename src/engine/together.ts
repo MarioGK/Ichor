@@ -295,7 +295,7 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
     for (const q of inside) if (same(q)) {
       const got = proofs.get(q.id)!
       tellParts(q, got)
-      move(fresh(q)!, { proofs: got, provedCommit: q.commit, trying: undefined, tested: { commit: j.head, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }, why: undefined }, { what: "step", step: "start" })
+      move(fresh(q)!, { proofs: got, provedCommit: q.commit, trying: undefined, tested: { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }, why: undefined }, { what: "step", step: "start" })
     }
     return
   }

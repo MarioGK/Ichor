@@ -377,7 +377,7 @@ export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
   routineModel?: string
-  routineLaunch?: { server: string; branch: string; title: string; model: string }
+  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   /** The workspace whose God is meant. */
   project: string
@@ -507,6 +507,8 @@ export type ProofCache = "fresh" | "store" | "inflight" | "server"
 /** One command run made by Ichor itself at a commit. */
 export type ProofRun = {
   key: string
+  /** Exact main revision exposed as origin/<branch> in this checkout. */
+  comparisonMain?: string
   /** Actual checked-out commit SHA (or ref if unresolved). */
   commit: string
   /** Requested checkout ref or commit before git resolution. */
@@ -1036,7 +1038,7 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
   routineModel?: string
-  routineLaunch?: { server: string; branch: string; title: string; model: string }
+  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   project: string
   kind: "tidy" | "improve" | "fresh" | "threads"

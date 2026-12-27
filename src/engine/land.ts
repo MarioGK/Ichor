@@ -134,8 +134,8 @@ export async function land(p: Project) {
   for (const q of group) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length || !inside.every(same)) return
-  const checked = (q: Kept) => q.tested?.tree === j.tree &&
-    (!ichor || (q.tested.commit === j.head && validIchorTypecheck(q.proofs, j.head, j.tree)))
+  const checked = (q: Kept) => q.tested?.tree === j.tree && q.tested.commit === j.head && q.tested.base === j.main &&
+    (!ichor || validIchorTypecheck(q.proofs, j.head, j.tree))
   if (!inside.every(checked) && !(await testLanding(p, inside, j, same))) return
   // Somebody stopped or paused one of them meanwhile: the others go without it, the next time.
   if (!inside.every(same) || (ichor && !inside.every(q => checked(fresh(q)!)))) return
@@ -206,7 +206,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
       for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, proofs: proofs.get(q.id) } as Kept)
     } finally { shop.leave() }
   }
-  for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, tested: { commit: j.head, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums } } as Kept)
+  for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, tested: { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums } } as Kept)
   return true
 }
 

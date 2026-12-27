@@ -14,6 +14,7 @@ import {
   formatProofText,
   verdict,
 } from "./proof-evidence.ts"
+import { proofShell } from "./proof-shell.ts"
 import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
@@ -991,7 +992,7 @@ async function executeRun(
       ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
-      CMD: spec.cmd,
+      CMD: proofShell(spec.cmd),
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
       EXPECT: String(spec.expectedExit ?? 0),
@@ -1123,6 +1124,7 @@ async function executeRun(
     const proofRun: ProofRun = {
       key: spec.key,
       commit: actualCommit,
+      ...(spec.comparisonMain && { comparisonMain: spec.comparisonMain }),
       requested: spec.requested,
       tree: actualTree,
       code,
@@ -1392,7 +1394,7 @@ export async function prove(
         if ("wait" in target) return target
         const recheck = x.freshRun === cmd
         const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job)
-        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w), ...comparisonKey(p, prep.commitSha, comparisonMain)]))
+        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, proofShell(cmd), limitSeconds(w), ...comparisonKey(p, prep.commitSha, comparisonMain)]))
         const nowSpec: RunSpec = {
           role: "now",
           comparisonMain,
@@ -1481,7 +1483,7 @@ export async function prove(
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
           // Earlier store and server entries may hide a trial timeout behind its summary.
-          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, cmd, lim, ...comparisonKey(p, actualBase, comparisonMain)]))
+          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, proofShell(cmd), lim, ...comparisonKey(p, actualBase, comparisonMain)]))
           const beforeSpec: RunSpec = {
             role: "before",
             comparisonMain,
@@ -1589,7 +1591,7 @@ export async function prove(
       return executeRun(at, p, {
         ...r.spec,
         role: "now",
-        key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec, ...comparisonKey(p, mainSha, r.spec.comparisonMain)])),
+        key: sha256(JSON.stringify(["now", p.id, tree, proofShell(r.spec.cmd), r.spec.limitSec, ...comparisonKey(p, mainSha, r.spec.comparisonMain)])),
         checkout: mainSha,
         requested: main!,
         tree,
