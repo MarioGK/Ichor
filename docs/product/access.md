@@ -4,7 +4,7 @@
 
 ## Sharing a workspace
 
-The global owner or a project Owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. Either can cancel a pending invite or remove a Member. Project Owners cannot remove themselves, another Owner or the global owner. Removal also cuts access on open pages.
+The global owner or a project Owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. Either can cancel a pending Member invite or remove a Member without a pending Owner invitation. Project Owners cannot remove themselves, another Owner or the global owner. Removal also cuts access on open pages.
 
 | Audience | What to expect |
 | --- | --- |
@@ -22,6 +22,10 @@ Several Members can be Owners of the same project. Only the permanent global own
 Role changes are available through the [live order](../../src/orders/people.ts) only. Settings has no role selector yet. The global owner approved Member management and [release approval](delivery.md#release) within each owned project. For Bryta, the global owner explicitly approved Rafael answering **all** Bryta questions alongside the global owner, including sensitive approvals. Q32 handles the account assignments. Access follows the saved project role, never an email exception.
 
 Promotion makes [pending and new questions](recovery.md#work-needs-a-person) available immediately. Demotion removes the extra controls and scoped Inbox access for that project while keeping Member access. Removal ends workspace access. These changes apply across open pages. After a reconnect or server restart, current saved roles determine access. The server refuses replies and release approvals sent with revoked permissions.
+
+To invite an Owner by address, the global owner sends `people.inviteOwner` with exactly `project` (workspace ID), `email` and the current `peopleRev`. A current verified session adds that account to both `members` and `owners` immediately. Otherwise the address stays in `expected` and the global owner’s private `expectedOwners` list. A pending invitation gives no additional access. Sign in with the verified address to activate it, then check the account ID in both lists for each intended workspace.
+
+Only the global owner can cancel a pending Owner invitation with `people.unadd` (project and email). If sign-in already activated it, demote or remove the account instead. A later ordinary invitation grants membership only. See the [invitation checks](../../deploy/tests/project-owner-invite.ts), [verified sign-in](../../src/auth.ts) and [restart checks](../../deploy/tests/store.ts).
 
 Send `people.role` with exactly the workspace ID (`project`), an existing Member’s account ID (`user`), `role` (`owner` or `member`) and the current `peopleRev` (a nonnegative safe integer). The global owner’s project record holds the private `owners` list and revision. Missing values mean an empty list and revision zero. If the revision is stale, reload the project, review who still belongs and submit the intended change with the new revision.
 

@@ -29,7 +29,10 @@ export function QuestProgress({ model, select, owner = true }: { model: AtlasMod
       <span className="atlas-focus-title"><b>#{n} {title}</b><small>{shown
         ? <>{sub.slice(0, sub.length - shown.text.length)}<span ref={etaSeenRef(shown.quest, shown.form, shown.text)}>{shown.text}</span></>
         : sub}</small></span>
-      <span className="atlas-focus-party" aria-label={party + " active party members"}><Icon name="heroes" size={16} />{party}</span>
+      <span className="atlas-focus-party" data-motion-caption="progress" data-quest={id}>
+        <Icon name="heroes" size={16} />
+        {party > 0 ? `${party} working` : "Waiting"}
+      </span>
       <strong>{percent}%</strong>
       <span className="atlas-focus-track" aria-hidden="true"><i key={id} style={{transform: 'scaleX(' + glance.progress + ')'}} /></span>
     </button>
