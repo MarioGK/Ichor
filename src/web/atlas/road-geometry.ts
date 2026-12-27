@@ -1,5 +1,5 @@
 import type { Box, WorldLayout } from "./cities.ts"
-import { riverField } from "./river-field.ts"
+import { riverMap } from "./river-field.ts"
 import { skyline } from "./sky.ts"
 import type { territory } from "./territory.ts"
 
@@ -207,21 +207,10 @@ function refine(part: Segment, boxes: Box[], water: Water, width: number, height
   return best
 }
 
-// Estimate the outward bank normal from the wet half of a small disc.
-// A trip into a bay and back out of the same bank has parallel normals.
-function normal(p: Point, water: Water) {
-  let x = 0, y = 0
-  for (let i = 0; i < 24; i++) {
-    const dx = Math.cos(i*Math.PI/12), dy = Math.sin(i*Math.PI/12)
-    if (!water(p.x+dx*4,p.y+dy*4)) { x += dx; y += dy }
-  }
-  return { x,y }
-}
-
-function crossings(water: Water) {
+function crossings(water: Water, across: ReturnType<typeof riverMap>["across"], offset: number) {
   const decks: Point[][] = []
   function trace(parts: Segment[], coverEnds = false) {
-    const points = samples(parts, coverEnds ? .4 : .9)
+    const points = samples(parts, .4)
     let start = -1
     for (let i = 0; i <= points.length; i++) {
       const p = points[i]
@@ -229,11 +218,15 @@ function crossings(water: Water) {
         if (start < 0) start = i
         continue
       }
-      if (start >= 0 && (coverEnds || (start > 0 && p))) {
-        const first = points[start]!, last = points[i-1]!
-        const a = normal(first,water), b = normal(last,water)
-        if (coverEnds || (distance(first,last) >= 3 && a.x*b.x+a.y*b.y < 0)) {
-          const line = points.slice(Math.max(0,start-4),i+4)
+      if (start >= 0) {
+        const before = points[start-1]
+        if (coverEnds || (before && p && across(before.x+offset,before.y,p.x+offset,p.y))) {
+          const first = points[start]!, last = points[i-1]!
+          // Keep the abutments on dry road, even beside a second bend.
+          let lo = start, hi = i
+          while (lo > 0 && start-lo < 5 && !water(points[lo-1]!.x,points[lo-1]!.y)) lo--
+          while (hi < points.length && hi-i < 5 && !water(points[hi]!.x,points[hi]!.y)) hi++
+          const line = points.slice(lo,hi)
           const near = (q: Point, path: Point[]) => path.some(r => distance(q,r) < 2)
           if (!decks.some(deck => near(first,deck) && near(last,deck) && near(line[line.length>>1]!,deck))) decks.push(line)
         }
@@ -247,9 +240,9 @@ function crossings(water: Water) {
 export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territory>, links: string[], outer: string[],
   entrance?: { path: string; walls: Box[]; height: number }) {
   const sky = layout.citadel.art.y < 0
-  const river = riverField(land,sky)
+  const { wet: river, across } = riverMap(land,sky)
   const water: Water = (x,y) => river(x+land.offset,y)
-  const home = crossings(water), abroad = crossings(river)
+  const home = crossings(water,across,land.offset), abroad = crossings(river,across,0)
   const { ground,sun } = skyline(layout.width,land.homeland.height)
   const places = [layout.citadel,...layout.cities]
   const boxes = places.flatMap(({box,art}) => [box,{ ...art,x: box.x+art.x,y: box.y+art.y }])
@@ -281,11 +274,10 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
     const parts = original.flatMap(part => refine(part,obstacles,outside ? river : water,
       bounds.width,bounds.height,floor,party))
     const spans = outside ? abroad : home
-    if (!approach) spans.trace(parts)
     if (exit !== start) parts.unshift({ a:start,b:exit })
     if (entry !== end) parts.push({ a:entry,b:end })
     // A permanent entrance can meet the river at the gate itself.
-    if (approach) spans.trace(parts, true)
+    spans.trace(parts, !!approach)
     return svg(parts)
   }
   // Split at every branch before bending a shared trunk. Even a route
