@@ -70,6 +70,20 @@ try {
   branch = old.branch
   const check = () => recoverWorker(p, active, task().workerStart!, task())
   const reload = () => save("task", JSON.parse(JSON.stringify(task())))
+  // A local end time is not evidence that the previous writer stopped on T3.
+  const previous = { server: s.id, thread: row.threadId, branch: "ichor/q20-1-prior", model, link: "", started: 1, ended: 2 }
+  save("task", { ...t, run: previous })
+  await workerSlot(p, active, task()).submission({ ...data, branch: old.branch }, () => true).uncertain()
+  const blocked = task().workerStart!
+  branch = previous.branch
+  rows = [row]
+  assert.ok("wait" in await check())
+  assert.equal(task().workerStart, blocked, "a running same-title sibling must block even a proven unsent retry")
+  assert.equal(task().tries, 0)
+  assert.deepEqual(task().parked, t.parked)
+  rows = []
+  branch = old.branch
+  save("task", { ...t, workerStart: old } as KeptTask)
   const now = Date.now
   let clock = now()
   Date.now = () => clock
