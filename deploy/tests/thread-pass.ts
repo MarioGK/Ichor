@@ -158,8 +158,16 @@ assert.deepEqual(settlements, ["a", "b", "c"])
 assert.deepEqual(get("routine", first.id)!.threads?.map(x => x.thread), ["a", "b"])
 const partial = await takeBackThreads(first)
 assert.deepEqual(partial.threads?.map(x => x.thread), ["b"])
+// A fresh cleanup between restoration attempts must preserve the unresolved
+// receipt on its original interrupted record and the restored thread's keep.
+await manual("between-restores")
+const retained = get("routine", first.id)!
+assert.equal(retained.state, "interrupted")
+assert.deepEqual(retained.threads?.map(x => x.thread), ["b"])
+assert.deepEqual(get("schedule", "threads")!.keep, ["a"])
+assert.deepEqual(settlements, ["a", "b", "c"])
 busy = false
-await takeBackThreads(partial)
+await takeBackThreads(retained)
 assert.deepEqual(restores, ["a", "b", "b"])
 await manual("after")
 assert.deepEqual(settlements, ["a", "b", "c"])
