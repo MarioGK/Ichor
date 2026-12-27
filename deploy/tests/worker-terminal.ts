@@ -206,10 +206,27 @@ try {
   save("task", { ...t, id: "other", n: 9 })
   assert.equal((await reconcileWriter(p, q, queued, "inspect")).state, "blocked", "another task owns the same run")
   save("task", { ...t, id: "other", n: 9, state: "done", run: undefined })
+  // The provider recovery path already knows the failed turn's ID before
+  // the rental sleeps. A sleep receipt identifies its files, not a live run.
+  const beforeRetry = get("quest", q.id)!
+  const retry: KeptTask = { ...queued, parked: { ...queued.parked!, snapshot: done.copies![0]!.commit },
+    providerRecovery: { attempts: 1, phase: "waiting", why: "", thread: "old", server: s.id, branch,
+      started: t.run!.started, token: "prior", runId: "old:ordinal:2" } }
+  save("task", { ...retry, sleepCopy: { ...retry.sleepCopy!, commit: "a".repeat(40) } } as KeptTask)
+  await step()
+  assert.equal(sends, 1, "a different sleep snapshot must not launch")
+  save("task", retry)
+  await step()
+  assert.equal(part().run?.thread, "awake-replacement", part().modelWhy)
+  assert.equal(sends, 2)
+  assert.equal(sleepingCalls, 0)
+  console.log("A provider retry with an existing run ID used the exact sleep receipt. No wake or duplicate launch.")
+  save("quest", beforeRetry)
+  save("task", queued)
   await step()
   assert.equal(part().run?.thread, "awake-replacement")
   assert.equal(sleepingCalls, 0)
-  assert.equal(sends, 2)
+  assert.equal(sends, 3)
   save("task", queued)
   save("server", { ...sleeping, rented: { ...sleeping.rented!, idle_since: 43 } })
   assert.equal(await terminalRevision(p, part()), undefined, "receipt must not survive another sleep")
