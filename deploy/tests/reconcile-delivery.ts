@@ -54,7 +54,9 @@ try {
   seed(8, a, { state: "pushing", events: [] })
   await land(p)
   assert.equal(git("rev-parse", "origin/main"), release)
-  assert.equal(get("quest", "8")?.state, "going", "lost acknowledgement must not fail the release")
+  const tracked = get("quest", "8")?.state
+  console.log(`Remote accepted the push, tracking state is ${tracked}`)
+  assert.equal(tracked, "going", "lost acknowledgement must not fail the release")
   assert.equal(get("quest", "8")?.base, base)
 
   const { going, goingState, liveTiming } = await import("../../src/engine/live.ts")
