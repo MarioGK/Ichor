@@ -44,6 +44,31 @@ try {
   assert.deepEqual(result.proofs.map(p => p.state), ["ok", "none"])
   assert.deepEqual(limits.get("build"), ["1500", undefined])
   assert.deepEqual(limits.get("other"), ["240", "1"])
+
+  // The template has the same tools as an owned host, but less memory. Two
+  // identical compiler kills on that one machine cannot establish a code fault.
+  const rental = save("server", { ...server, id: "rental", rented: {
+    instance: "test", state: "awake", made: Date.now(), shop: true, from: "ichor-tools@1", project: project.id,
+  } })
+  const attempts: string[] = []
+  byAgent.run = async (on, _script, env) => {
+    if (!env.CMD) return { ok: true, out: `@commit-sha ${base}\n@commit-tree ${tree}\n@prep-ok\n`, err: "" }
+    attempts.push(on.id)
+    const killed = on.id === rental.id
+    const output = killed ? 'error MSB6006: "csc" exited with code 137.' : "Build succeeded."
+    return { ok: true, out: `@commit ${base}\n@tree ${tree}\n@code ${killed ? 1 : 0}\n@ms 1407724\n@late 0\n@size ${output.length}\n@all ${Buffer.from(output).toString("base64")}\n@proof-done\n`, err: "" }
+  }
+  const rerun = { ...check, on: rental, wants: [{ run: "release", minutes: 25 }], fullMinutes: new Set(["release"]) }
+  const confirmed = await prove(project, rerun)
+  assert.ok("proofs" in confirmed)
+  console.log("Long Angel check after a compiler kill", attempts, confirmed.proofs[0]?.state)
+  assert.deepEqual(attempts, ["rental", "local"])
+  assert.equal(confirmed.proofs[0]?.state, "ok")
+  attempts.length = 0
+  const pinned = await prove(project, { ...rerun, stay: true, wants: [{ run: "pinned", minutes: 25 }], fullMinutes: new Set(["pinned"]) })
+  assert.ok("proofs" in pinned)
+  assert.deepEqual(attempts, ["rental", "rental"])
+  assert.equal(pinned.proofs[0]?.state, "bad")
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }
