@@ -258,7 +258,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   if (!modelRouteAllowed(want)) return { wait: `Choose an available OpenCode model for the ${tierWord(tier)}.`, owner: true, cause: "owner" }
   const routineFlash = x.routineFlash && isFlash(want) && allow(p, tier, want) === want
-  if (deepSeek(want) && !(tier === "judge" && isFlash(want)) && !(tier === "party" && (x.small === true || routineFlash)))
+  if (deepSeek(want) && !isFlash(want) && !(tier === "party" && (x.small === true || routineFlash)))
     return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek needs a small everyday quest or eligible routine work on an allowed Flash route.`, cause: "owner", owner: true }
   const until = (m: string) => limitUntil(m, now) ?? atCapacity(m, now)
   const permitted = (m: string) => !x.skip?.has(m) && (!x.eligible || x.eligible(m))

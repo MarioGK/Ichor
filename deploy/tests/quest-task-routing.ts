@@ -87,11 +87,16 @@ try {
     const byQuest = dispatchTask(selected, task, { ...small, files: [path] })
     const byTask = dispatchTask(selected, { ...task, files: [path] }, small)
     for (const result of [byQuest, byTask]) assert("model" in result && result.model === strong, path)
-    assert("wait" in dispatchTask(selected, { ...task, files: [path] }, { ...small, own: { party: cheap } }))
+    const explicit = dispatchTask(selected, { ...task, files: [path] }, { ...small, own: { party: cheap } })
+    assert("model" in explicit && explicit.model === cheap, path)
   }
   const stale = { ...selected, teach: [{ ...card, model: stalePro }], allowed: { party: [cheap, stalePro] } }
   assert("wait" in dispatchTask(stale, task, small))
-  assert("wait" in dispatchTask({ ...p, models: { ...p.models, party: cheap } }, task, q))
+  const chosenParty = dispatchTask({ ...p, models: { ...p.models, party: cheap } }, task, q)
+  assert("model" in chosenParty && chosenParty.model === cheap, JSON.stringify(chosenParty))
+  assert.deepEqual(pick({ ...p, models: { ...p.models, leader: cheap, helper: cheap, god: cheap } }, "leader"), { model: cheap })
+  assert.deepEqual(pick({ ...p, models: { ...p.models, helper: cheap } }, "helper"), { model: cheap })
+  assert("wait" in pick({ ...p, models: { ...p.models, party: "openrouter/deepseek/deepseek-v4.1-flash" } }, "party"))
   const override = dispatchTask(selected, task, { ...small, own: { party: astra } })
   assert("model" in override && override.model === astra)
   const roles = { ...p, allowed: { party: [cheap, astra], leader: [cheap, astra], helper: [cheap, astra], judge: [cheap, astra] } }
@@ -181,7 +186,7 @@ try {
   assert.equal(routed({ ...ichor, allowed: { party: [m.flash, cheap] } }, edit, { ...q, own: { party: cheap } }).model, cheap)
   assert.equal(routed(ichor, edit, { ...q, files: ["src/auth.ts", ...edit.files] }).model, m.flash)
   assert.equal(routed({ ...ichor, models: { ...ichor.models, party: m.flash }, allowed: { party: [astra] } }, { ...edit, files: ["src/auth.ts"] }).model, astra)
-  assert("wait" in pick(configured, "party", { wanted: m.flash }))
+  assert.deepEqual(pick(configured, "party", { wanted: m.flash }), { model: m.flash })
   spent(m.flash, "429")
   assert.equal(routed(ichor, edit).model, astra)
   assert("wait" in dispatchTask({ ...ichor, fallback: "ask" }, edit, q))
