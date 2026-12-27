@@ -660,7 +660,7 @@ if (cmd === "final_req") {
   let tool, args;
   if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
-    args = { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
+    args = req.runId ? { threadId: req.threadId, runId: req.runId, reason: "Superseded builder turn." } : { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
   } else if (mode === "send") {
     tool = "t3_thread_send_attachments";
     args = { threadId: req.threadId, message: req.message, attachments: prepared, clientRequestId: req.clientRequestId };
@@ -687,7 +687,7 @@ if (cmd === "final_parse") {
     if (!id(tid) || typeof link !== "string") process.exit(1);
     console.log(JSON.stringify({ ok: true, threadId: String(tid), link: String(link) }));
   } else if (req.mode === "interrupt") {
-    if (data.threadId !== req.threadId || !id(data.status)) process.exit(1);
+    if (data.threadId !== req.threadId || (req.runId && data.runId !== req.runId) || !id(data.status)) process.exit(1);
     console.log(JSON.stringify({ ok: true }));
   } else {
     if (!(data.ok === true && !("threadId" in data)) &&
@@ -859,7 +859,7 @@ if cmd == "final_req":
     prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
     if mode == "interrupt":
         tool = "t3_thread_interrupt"
-        args = {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
+        args = {"threadId": req["threadId"], "runId": req["runId"], "reason": "Superseded builder turn."} if req.get("runId") else {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
     elif mode == "send":
         args = {"threadId": req["threadId"], "message": req["message"], "attachments": prepared, "clientRequestId": req["clientRequestId"]}
         tool = "t3_thread_send_attachments"
@@ -890,7 +890,7 @@ if cmd == "final_parse":
             sys.exit(1)
         print(json.dumps({"ok": True, "threadId": str(tid), "link": str(link)}))
     elif req["mode"] == "interrupt":
-        if data.get("threadId") != req["threadId"] or not valid_id(data.get("status")):
+        if data.get("threadId") != req["threadId"] or (req.get("runId") and data.get("runId") != req["runId"]) or not valid_id(data.get("status")):
             sys.exit(1)
         print(json.dumps({"ok": True}))
     else:
@@ -1003,7 +1003,7 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
   const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
-  if (okLine) {
+  if (okLine && (!payload.runId || (r.ok && !r.lost))) {
     try {
       const parsed = JSON.parse(okLine.slice("@ichor-mcp-ok ".length)) as { ok?: boolean; threadId?: string; link?: string }
       if (parsed?.ok === true && (payload.mode === "send" || payload.mode === "interrupt" || (typeof parsed.threadId === "string" && parsed.threadId.trim())))
@@ -1744,4 +1744,10 @@ export function answer<T>(text: string): T | undefined {
   }
   const from = text.indexOf("{")
   return from < 0 ? undefined : object(text.slice(from, text.lastIndexOf("}") + 1))
+}
+
+/** Acknowledgement alone never proves that the worker stopped. */
+export async function interruptWriter(s: Server, threadId: string, runId: string) {
+  if (!threadId || !runId) return false
+  return (await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)).ok
 }
