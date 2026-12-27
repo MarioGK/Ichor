@@ -9,14 +9,16 @@ import { godFailed, godStep } from "./god.ts"
 import { ended } from "./hear.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, automationPaused, get, listen, manualOnly, save } from "./store.ts"
+import { all, automationPaused, get, taskForQuest, listen, manualOnly, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
 import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
 import { todosDue } from "./todos.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
-import { noticeTiming, liveTries, backTick, baseline, going } from "./engine/live.ts"
+import { checkingDelivery, recoverDeliveries, recoveryBatch } from "./engine/delivery-recovery.ts"
+import { reconcileLive, timedOut } from "./engine/reconcile-live.ts"
+import { noticeTiming, liveTries, backTick, baseline, going, reconcileLive as reconcileTimeout } from "./engine/live.ts"
 import { type Kept, type KeptTask, message, tasksOf, fresh } from "./engine/kept.ts"
 import { reportQuest } from "./engine/quest-reports.ts"
 import { writeQuest, move } from "./engine/record.ts"
@@ -147,6 +149,7 @@ export function wakeQuest(id: string) {
 }
 
 export function wakeTask(questId: string, taskId: string) {
+  if (!taskForQuest(questId, taskId)) return
   const key = `task ${taskId}`
   if (busy.has(key)) rerun.set(key, () => wakeTask(questId, taskId))
   else if (get("task", taskId)?.state === "waiting") wakeQuest(questId)
@@ -188,6 +191,13 @@ export function tick() {
     if (groupIds.has(q.id)) continue
     ordered.push(pending.has(q.id) ? ranked[next++]! : q)
   }
+  const recovering = new Set<string>()
+  for (const [id, group] of recoveryBatch(allQuests)) {
+    const p = get("project", id), key = `delivery ${id}`
+    if (!p || p.archived || busy.has(key)) continue
+    once(key, () => recoverDeliveries(p, group), () => {})
+    if (busy.has(key)) for (const q of group) recovering.add(q.id)
+  }
   for (let q of ordered) {
     q = releaseLegacyQuestions(q) as Kept
     if (get("project", q.project)?.archived) continue
@@ -226,7 +236,10 @@ export function tick() {
     } else {
       tickQuest(q)
       if (q.state === "stuck") {
-        if (stuckHelp.on) stuckTick(q)
+        const project = get("project", q.project)
+        if (project?.live && timedOut(q))
+          once(`verify ${project.id} ${q.commit}`, () => reconcileTimeout(project, q), () => {})
+        if (stuckHelp.on && !recovering.has(q.id) && !checkingDelivery(q.id)) stuckTick(q)
       } else if (q.state === "push?") {
       if (get("project", q.project) && q.commit && q.notice?.commit !== q.commit) {
         const commit = q.commit
@@ -256,6 +269,7 @@ export function tick() {
   if (manualOnly) return
   for (const p of open) {
     afterTick(p)
+    if (p.live) once(`reconcile ${p.id}`, () => reconcileLive(p), () => {})
     if (p.backCheck) once(`back ${p.id}`, () => backTick(p), () => {})
     else if (p.live && !p.tried && !liveTries.size && (all("quest") as Kept[]).some(q => q.project === p.id && (q.state === "working" || q.state === "judging"))) once(`look ${p.id}`, () => baseline(p), () => {})
   }

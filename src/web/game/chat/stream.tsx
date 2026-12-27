@@ -40,9 +40,6 @@ export type GoldItem = {
   message?: MessageDoc
 }
 
-/** Whether the God asks the one who looks. `mine` are the ids of the owner, when that is who looks: what the God asks nobody by name is for the owner. */
-const asksMe = (m: MessageDoc, meId: string | undefined, mine?: ReadonlySet<string>) =>
-  m.from === "god" && !!m.asks && !stateLineKind(m) && (m.to ? m.to === meId || !!mine?.has(m.to) : !!mine)
 /** The ids of the owner, when it is the owner who looks. */
 export const ownerIds = (me: Pick<User, "role"> | undefined, users: readonly User[]): ReadonlySet<string> | undefined =>
   isOwner(me) ? new Set(users.filter(u => u.role === "owner").map(u => u.id)) : undefined
@@ -194,7 +191,6 @@ export function buildChatStream(opts: {
     since = 0,
     guest = false,
     meId,
-    focus,
     revealedQuests,
     now,
     scope,
@@ -343,11 +339,12 @@ export function buildChatStream(opts: {
       const qForMsg = m.question && m.quest ? questById.get(m.quest) : undefined
       const needsAnswer = qForMsg
         ? !guest && (() => {
+            if (qForMsg.may && !projects.some(p => p.id === qForMsg.project && p.projectOwner && !p.archived)) return false
             if (qForMsg.state === "delivered" || qForMsg.state === "stopped") return false
             const qn = qForMsg.questions?.find(x => x.id === m.question)
             return !!qn && qn.state === "open"
           })()
-        : unansweredAskIds.has(m.id) || (focus === m.id && asksMe(m, meId, mine))
+        : unansweredAskIds.has(m.id)
       const follows =
         !needsAnswer &&
         !m.asks &&

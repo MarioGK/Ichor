@@ -45,6 +45,7 @@ export type StoreThreads = {
   activeRunIds: Set<string>
   godPresentIds: Set<string>
   openQuestNamedIds: Set<string>
+  pendingTitles: Map<string, Set<string>>
   uncleanedQuestThreadIds: Set<string>
   openQuestNums: Map<string, Set<number>>
   uncleanedQuestNums: Map<string, Set<number>>
@@ -70,6 +71,7 @@ export function collectStoreThreads(docs: {
   const knownIds = new Set<string>()
   const activeRunIds = new Set<string>()
   const godPresentIds = new Set<string>()
+  const pendingTitles = new Map<string, Set<string>>()
   const openQuestNamedIds = new Set<string>()
   const uncleanedQuestThreadIds = new Set<string>()
   const openQuestNums = new Map<string, Set<number>>()
@@ -110,6 +112,10 @@ export function collectStoreThreads(docs: {
     const uncleaned = ended && q.cleaned !== true
     if (!ended) {
       addMapSet(openQuestNums, q.project, q.n)
+      if (q.workerStart) {
+        addMapSet(pendingTitles, q.project, q.workerStart.title)
+        addMapSet(activeBranchesByProject, q.project, q.workerStart.branch)
+      }
     } else if (uncleaned) {
       addMapSet(uncleanedQuestNums, q.project, q.n)
     } else {
@@ -162,7 +168,14 @@ export function collectStoreThreads(docs: {
       linkTaskThread(r.thread)
       if (q && !ended && r.thread) openQuestNamedIds.add(r.thread)
     }
-    if (t.parked?.thread) linkTaskThread(t.parked.thread)
+    if (q && !ended && t.workerStart) {
+      addMapSet(pendingTitles, q.project, t.workerStart.title)
+      addMapSet(activeBranchesByProject, q.project, t.workerStart.branch)
+    }
+    if (t.parked?.thread) {
+      linkTaskThread(t.parked.thread)
+      if (!ended) openQuestNamedIds.add(t.parked.thread)
+    }
   }
 
   for (const r of docs.routines) {
@@ -181,6 +194,7 @@ export function collectStoreThreads(docs: {
     activeRunIds,
     godPresentIds,
     openQuestNamedIds,
+    pendingTitles,
     uncleanedQuestThreadIds,
     openQuestNums,
     uncleanedQuestNums,
@@ -404,6 +418,11 @@ export function chooseIchorThread(
 
   if (ctx.snapshot.uncleanedQuestThreadIds.has(t.threadId)) {
     return { action: "skip", why: "cleanQuest still works on this quest" }
+  }
+  const branchName = ctx.branches.get(t.threadId)
+  if (ctx.snapshot.pendingTitles.get(ctx.project.id)?.has(t.title) ||
+      (branchName && ctx.snapshot.activeBranchesByProject.get(ctx.project.id)?.has(branchName))) {
+    return { action: "skip", why: "worker launch or branch still in use" }
   }
   if (ctx.snapshot.openQuestNamedIds.has(t.threadId)) {
     return { action: "skip", why: "open quest or task still names this thread" }

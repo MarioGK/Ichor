@@ -13,10 +13,11 @@
 const NUM = String.raw`\d+`
 const REF_Q = String.raw`\bq\s*#?\s*${NUM}(?:\s*(?:,|&|/|\band\b|\bor\b)\s*(?:q\s*#?\s*|#)?\s*${NUM})*`
 const REF_QUEST = String.raw`\bquests?\s*(?:#|no\.?|number)?\s*${NUM}(?:\s*(?:,|&|/|\band\b|\bor\b)\s*(?:#|no\.?|number)?\s*${NUM})*`
-const REF = `(?:${REF_Q}|${REF_QUEST})`
+// A comparison or a noun qualified by a quest number belongs in the requirement.
+// Use the same boundary for finding targets and removing routing words.
+const REF = String.raw`(?<!\b(?:similar to|like|compared to|compared with|different from|same as) )(?:${REF_Q}|${REF_QUEST})\b(?!['’]s\b|\s+(?:results?|reports?|logs?|metrics|output|data|history)\b)`
 
 const IMPLICIT_LONG = String.raw`(?:the\s+current\s+quest|the\s+same\s+quest|this\s+quest|that\s+quest|the\s+quest|same\s+quest|current\s+quest|this\s+one|that\s+one)`
-const IMPLICIT_START = `(?:${IMPLICIT_LONG}|it|this|that)`
 const IMPLICIT_TRAIL = `(?:${IMPLICIT_LONG}|it)`
 
 const REQUEST_PREFIX = /^(?:(?:please|kindly|just|also|and\s+also|and|plus|additionally|furthermore|moreover|in\s+addition|on\s+top\s+of\s+that|as\s+well|too|one\s+more\s+thing|while\s+you'?re\s+at\s+it|can\s+you|could\s+you|would\s+you|will\s+you|can\s+we|let'?s)\b[\s,;:–—-]*)/i
@@ -24,6 +25,10 @@ const REQUEST_PREFIX = /^(?:(?:please|kindly|just|also|and\s+also|and|plus|addit
 const UPDATE_VERB = String.raw`(?:update|change|amend|revise|refine|modify|adjust|extend|expand|improve|enhance|redesign|rework)`
 const ACTION_VERB = String.raw`(?:add|adjust|allow|amend|apply|avoid|build|cap|carry|change|check|clarify|clean|close|complete|convert|copy|cover|create|decrease|define|disable|display|document|drop|enable|enhance|ensure|expand|extend|export|filter|fix|focus|format|generate|guard|handle|hide|highlight|honor|honour|ignore|import|improve|include|increase|keep|label|limit|load|localize|log|lower|maintain|make|match|merge|move|offer|open|optimize|organize|preserve|prevent|protect|provide|raise|record|refine|remove|render|rename|replace|report|require|resize|respect|restore|return|revise|save|scroll|search|send|set|show|simplify|sort|split|store|style|support|switch|sync|test|translate|trim|turn|update|use|validate|verify|wait|work|write)`
 const MODAL = String.raw`(?:should|must|needs?\s+to|has\s+to|ought\s+to|can|could|will|would)`
+
+// Bare demonstratives can stand for a quest, but “this button” names its own object.
+const DEMONSTRATIVE = String.raw`(?:this|that)(?=$|[,;:.!?]|\s+(?:${MODAL}|to|also|${ACTION_VERB})\b)`
+const IMPLICIT_START = `(?:${IMPLICIT_LONG}|it|${DEMONSTRATIVE})`
 
 const UI_AFTER = String.raw`(?!\s+(?:button|card|list|page|filter|search|view|panel|tab|name|number|title|workflow|ui|screen|log|history|badge|icon|board|link|menu|item|row|section|field|form|dialog|modal|popup|count|indicator|status|label))`
 
@@ -56,11 +61,19 @@ function controlRequest(clause: string): boolean {
   return after.split(/\s+/).length <= 3 && !CONTROL_WORK.test(after) && !/\w+ing\b/i.test(after)
 }
 
+// Remove only a complete routing instruction. Keep constraints such as
+// “don't create a new quest button” or “don't create a new quest on retry”.
+const NEGATION = String.raw`(?:do not|don['’]?t|never)`
+const CREATE = String.raw`(?:make|create|start|open|post|file|begin)`
+const ROUTING_START = String.raw`(?:^|[,;.!?]\s*(?:(?:and|but)\s+)?|\s+(?:and|but)\s+)(?:please\s+)?`
+const NEW_WORK = String.raw`(?:me\s+)?(?:an?\s+)?(?:(?:brand[- ]new|new|separate|another|different|second|independent)\s+)*(?:quest|wish|request|ticket)`
+const NO_CREATION = new RegExp(String.raw`${ROUTING_START}${NEGATION}\s+(?:${CREATE}|add|track|log)\s+${NEW_WORK}(?=$|[,;.!?])`, "gi")
+
 function separateRequest(raw: string): boolean {
   return [
-    new RegExp(String.raw`\b(?:make|create|start|open|post|file|begin|add|track|log)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:(?:brand[- ])?new|separate|another|different|second|independent|own|its\s+own)\s+(?:separate\s+|new\s+)?(?:quest|wish|request|ticket)\b${UI_AFTER}`, "i"),
+    new RegExp(String.raw`(?<!\b${NEGATION} )\b(?:${CREATE}|add|track|log)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:(?:brand[- ])?new|separate|another|different|second|independent|own|its\s+own)\s+(?:separate\s+|new\s+)?(?:quest|wish|request|ticket)\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?:^|[.!?]\s*)(?:new|separate|another|different|second)\s+(?:quest|wish|request)\b${UI_AFTER}`, "i"),
-    new RegExp(String.raw`\b(?:make|create|start|open|post|file|begin)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:quest|wish|request)\b${UI_AFTER}`, "i"),
+    new RegExp(String.raw`(?<!\b${NEGATION} )\b${CREATE}\s+(?:me\s+)?(?:a\s+|an\s+)?(?:quest|wish|request)\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`\b(?:as|in|into|on)\s+(?:a\s+|an\s+)?(?:separate|new|another|different)\s+(?:quest|wish|request)\b${UI_AFTER}`, "i"),
     /\b(?:its|a)\s+own\s+(?:quest|wish)\b/i,
     /\bindependent\s+(?:work|quest|wish|task|request)\b/i,
@@ -68,7 +81,7 @@ function separateRequest(raw: string): boolean {
     /\b(?:cover|build|add|do|make|create|start|open|post|file|handle|track|keep)\b[^.!?]{0,80}\bseparately\b/i,
     /\bseparately\s+from\s+(?:q\s*#?\s*\d+|quests?\s*#?\s*\d+)\b/i,
     /\bnot\s+(?:in|on|part\s+of)\s+(?:q\s*#?\s*\d+|quests?\s*#?\s*\d+)\b/i,
-    /\bdon'?t\s+(?:update|change|touch|modify)\s+(?:q\s*#?\s*\d+|quests?\s*#?\s*\d+|it|this|that)\b/i,
+    new RegExp(String.raw`\b${NEGATION}\s+(?:${UPDATE_VERB}|touch)\s+(?:${REF}|${IMPLICIT_START})\b`, "i"),
   ].some(p => p.test(raw))
 }
 
@@ -185,7 +198,7 @@ function requirementText(raw: string): string {
 }
 
 export function refinement(text: string, context: readonly number[]): { kind: "new" } | { kind: "ask" } | { kind: "target"; n: number; requirement: string } {
-  const raw = text.replace(/\s+/g, " ").trim()
+  const raw = text.replace(/\s+/g, " ").trim().replace(NO_CREATION, "").replace(/^[,;.!?]\s*/, "").trim()
   if (!raw) return { kind: "new" }
   const targets = [...new Set(context.filter(n => Number.isInteger(n) && n > 0))]
 

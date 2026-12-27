@@ -26,6 +26,7 @@ import { NoticeBanner, NoticeQuestLink, resolveNoticeQuest } from "./chat/notice
 import { MessageOutcome, SavedLine, useInside } from "./chat/status-lines.tsx"
 import { ChatView } from "./chat/view.tsx"
 import { Glyph, SigilFrame, Tag } from "./kit.tsx"
+import { GodQuestion } from "./god-question.tsx"
 import { QuestionCard } from "./question.tsx"
 import chatCss from "./chat.css" with { type: "text" }
 import { injectStyleOnce } from "../style-once.ts"
@@ -135,17 +136,18 @@ export const Message = memo(function Message({
   const mine = !fromProject && isMine(m, meId, users)
   const author = fromProject ? `The God of ${fromProject.name}` : god ? "God" : user?.name ?? "Somebody"
   const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
-  const agentQuestion = m.question && quest ? quest.questions?.find(x => x.id === m.question) : undefined
+  const agentQuestion = m.question && quest && (!quest.may || projects.some(p => p.id === quest.project && p.projectOwner)) ? quest.questions?.find(x => x.id === m.question) : undefined
   const isAsk = god && !!m.asks && (!agentQuestion || agentQuestion.state === "open")
   const notice = god && !agentQuestion && !m.suggest && m.notice ? m.notice : undefined
   const noticeQuest = notice ? resolveNoticeQuest(notice, m.project, quests) : undefined
   const linkedQuest = notice
     ? (notice.quest ? noticeQuest : (quest && quest.project === m.project ? quest : undefined))
     : quest
+  const scopedAsk = isAsk && !guest && needsAnswer && !m.question && projects.some(p => p.id === m.project && p.projectOwner && !p.archived)
   const ownerAsk = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
   const byId = ownerAsk && messages ? new Map(messages.map(msg => [msg.id, msg])) : undefined
   const waitsForOwner = ownerAsk && !(byId && messages?.some(o => o.from === "you"
-    && users.find(u => u.id === o.by)?.role === "owner" && settlesAsk(o, m, byId)))
+    && (o.projectAnswerTo === m.id || users.find(u => u.id === o.by)?.role === "owner") && settlesAsk(o, m, byId)))
 
   const fold = useMemo(() => {
     if (m.suggest || !m.text) return { shouldFold: false, preview: "", extraLines: 0, extraWords: 0 }
@@ -185,7 +187,7 @@ export const Message = memo(function Message({
   const msgCite = !m.suggest && m.text
     ? citeAttr({ message: m.id, sourceAt: m.at, project: m.project, where: mine ? "You" : author, from: god ? "god" : "you" })
     : {}
-  const showBody = isAsk || !!notice || !!m.suggest || !!m.text || !!m.media?.length
+  const showBody = !(m.question && quest?.may && !agentQuestion) && (isAsk || !!notice || !!m.suggest || !!m.text || !!m.media?.length)
 
   return (
     <div
@@ -223,7 +225,7 @@ export const Message = memo(function Message({
                 </button>
               ) : undefined}
             />
-          ) : isAsk && !agentQuestion && (
+          ) : isAsk && !agentQuestion && !scopedAsk && (
             <div className="gchat-ask-banner">
               <span className="gchat-ask-label">
                 <Glyph name="you" size={12} />
@@ -250,7 +252,7 @@ export const Message = memo(function Message({
                 onAnswerQuestion ? onAnswerQuestion(quest.id, questionId, text) : order("answer", { quest: quest.id, question: questionId, text })
               }
             />
-          ) : m.suggest ? (
+          ) : scopedAsk ? <GodQuestion note={m} connected={connected ?? false} /> : m.suggest ? (
             <SuggestionCard m={m} />
           ) : m.text ? (
             <>
