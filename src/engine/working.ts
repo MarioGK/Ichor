@@ -3,7 +3,7 @@ import { closeQuestions } from "../ask.ts"
 import { fixLine, withCommands, type CommandFix } from "../command-fix.ts"
 import { git } from "../git.ts"
 import { proveKey } from "../proving.ts"
-import { get, remove, save } from "../store.ts"
+import { get, taskForQuest, remove, save } from "../store.ts"
 import { recordLostTasks, stepIsHeld } from "../stuck.ts"
 import type { Project, Task } from "../types.ts"
 import { taskFailStore, waitTiming } from "../waits.ts"
@@ -65,7 +65,7 @@ export async function working(p: Project, q: Kept) {
   {
     // When everything else is there, what only measures or tries out is left out: the shared test and the Angel do that.
     const all_ = tasksOf(q), left = all_.filter(t => t.state !== "done" && onlyTries(t, all_))
-    if (left.length && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
+    if (left.length && !left.some(t => (t as KeptTask).workerStart) && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
       for (const t of left) {
         if (t.run && !t.run.ended) void halt(t.run)
         taskWaits.delete(t.id)
@@ -118,7 +118,7 @@ export async function working(p: Project, q: Kept) {
       q = cleared
     }
   }
-  for (const t of tasks) if (t.state === "running") startTask(q.id, t.id)
+  for (const t of tasks) if (t.state === "running" || (t as KeptTask).workerStart) startTask(q.id, t.id)
   // Main comes in early only for parts that have not begun: they start from it. Where all are being written already it would only make them
   // clash with their own quest, so it comes once, at the end.
   if (q.moved && !q.small && !q.reviewOnly && tasks.some(t => t.state === "waiting" && !t.run && t.role !== "repair")) {
@@ -135,7 +135,7 @@ export async function working(p: Project, q: Kept) {
   }
   const pendingSmaller = q.help?.case?.what === "twice" && q.help.pending?.do === "smaller"
   for (const t of cur) if (t.state === "running") startTask(q.id, t.id)
-  if (!pendingSmaller) for (const t of readyTasks(cur)) startTask(q.id, t.id)
+  if (!pendingSmaller && cur.some(t => t.state === "waiting")) offerBuilders(q.id)
   const now = tasksOf(q)
   if (now.every(t => t.state === "done")) {
     const curQ = fresh(q) ?? q
@@ -176,20 +176,38 @@ export function rightCommands(q: Kept, fixes: CommandFix[]) {
   if (now) save("quest", { ...now, ...(scope && { scope }), proofs: now.proofs?.filter(pr => !fixes.some(f => f.was === pr.what.run)), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
 }
 
+// Collect quests only after their branch and admission checks. Each task keeps
+// its own once/backoff guard through preparation and the shared placement round.
+const offered = new Set<string>()
+function offerBuilders(id: string) {
+  if (!offered.size) queueMicrotask(() => {
+    const ids = [...offered]
+    offered.clear()
+    for (const quest of ids) {
+      const q = get("quest", quest)
+      if (q?.state === "working") for (const t of readyTasks(tasksOf(q))) startTask(quest, t.id)
+    }
+  })
+  offered.add(id)
+}
+
 /** Each task is stepped on its own, so that a slow start holds up nobody. */
-export const startTask = (quest: string, id: string) => once(`task ${id}`, () => taskStep(quest, id), (why, n) => {
-  const t = get("task", id)
-  if (!t || t.state === "done") return
-  const curQ = get("quest", quest) as Kept | undefined
-  if (n < waitTiming.stepTries) {
-    wait(curQ, why, id)
-    return
-  }
-  save("task", { ...t, state: "stuck", stepFails: undefined, why, tried: [...(t.tried ?? []), clean(why, 10_000)] })
-  if (curQ && curQ.state !== "delivered" && curQ.state !== "stopped" && curQ.state !== "stuck") {
-    stuck(curQ, `Task ${t.n} failed after ${n} errors: ${why}`, "error")
-  }
-}, taskFailStore(id))
+export function startTask(quest: string, id: string) {
+  if (!taskForQuest(quest, id)) return
+  once(`task ${id}`, () => taskStep(quest, id), (why, n) => {
+    const t = taskForQuest(quest, id)
+    if (!t || t.state === "done") return
+    const curQ = get("quest", quest) as Kept | undefined
+    if (n < waitTiming.stepTries) {
+      wait(curQ, why, id)
+      return
+    }
+    save("task", { ...t, state: "stuck", stepFails: undefined, why, tried: [...(t.tried ?? []), clean(why, 10_000)] })
+    if (curQ && curQ.state !== "delivered" && curQ.state !== "stopped" && curQ.state !== "stuck") {
+      stuck(curQ, `Task ${t.n} failed after ${n} errors: ${why}`, "error")
+    }
+  }, taskFailStore(quest, id))
+}
 
 export function readPair(x: unknown): { before: string; after: string } | undefined {
   if (!x || typeof x !== "object" || Array.isArray(x)) return undefined

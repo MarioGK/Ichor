@@ -5,7 +5,14 @@ import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL } from "
 import { hide } from "../secret.ts"
 import type { CiteChange } from "../types.ts"
 
-export type Target = { project?: string }
+export type Target = { project?: string; questChat?: string }
+
+function normalizeTarget(raw: Record<string, unknown>): Target | undefined {
+  const project = typeof raw.project === "string" && raw.project ? raw.project : undefined
+  if (!project) return undefined
+  const questChat = typeof raw.questChat === "string" && raw.questChat ? raw.questChat : undefined
+  return { project, ...(questChat ? { questChat } : {}) }
+}
 export type StoredFile = { id: string; name: string; type: string; size: number; kind?: Kind; odd?: string; macros?: boolean; seconds?: number; peaks?: number[] }
 
 export const VALID_KINDS: ReadonlySet<Kind> = new Set<Kind>([
@@ -18,6 +25,7 @@ export function parseKind(x: unknown): Kind | undefined {
   return typeof x === "string" && VALID_KINDS.has(x as Kind) ? (x as Kind) : undefined
 }
 export type DraftReply = {
+  question?: string
   message?: string
   quest?: string
   who: string
@@ -74,7 +82,7 @@ export function parseDraftReply(x: unknown): DraftReply | undefined {
   if (Boolean(message) === Boolean(quest)) return undefined
   const who = typeof o.who === "string" ? o.who : ""
   const text = typeof o.text === "string" ? o.text : ""
-  return { ...(message ? { message } : { quest: quest! }), who, text }
+  return { ...(message ? { message } : { quest: quest! }), who, text, ...(typeof o.question === "string" && { question: o.question }) }
 }
 
 export function parseDraftCiteChange(x: unknown): DraftCiteChange | undefined {
@@ -251,9 +259,8 @@ function parse(raw: string | null): OutboxItem[] {
       if (typeof o.text !== "string") continue
       if (typeof o.at !== "number" || !Number.isFinite(o.at)) continue
       if (!o.target || typeof o.target !== "object" || Array.isArray(o.target)) continue
-      const t = o.target as Record<string, unknown>
-      const project = typeof t.project === "string" && t.project ? t.project : undefined
-      if (!project) continue
+      const target = normalizeTarget(o.target as Record<string, unknown>)
+      if (!target) continue
       if (o.media !== undefined && (!Array.isArray(o.media) || o.media.some(m => typeof m !== "string"))) continue
       const media = Array.isArray(o.media) && o.media.length ? o.media as string[] : undefined
       const files = Array.isArray(o.files)
@@ -266,7 +273,7 @@ function parse(raw: string | null): OutboxItem[] {
         id: o.id,
         person: o.person,
         chat: o.chat,
-        target: { project },
+        target,
         text: o.text,
         ...(media ? { media } : {}),
         ...(files?.length ? { files } : {}),
@@ -312,9 +319,11 @@ function refresh(stored = readStored()) {
 }
 refresh()
 
-export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot)
+export const queuedReply = (person: string | undefined, message: string) => snapshot.find(item => item.person === person && item.re?.message === message && !item.wrong)
+export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
 export const hasVolatile = () => volatile.some(m => !m.wrong)
 
+let checkReply: ((item: OutboxItem) => "open" | "sent" | "stale") | undefined
 let sendRaw: (payload: object) => boolean = () => false
 let notify: (text: string) => void = () => {}
 let connected = false
@@ -324,7 +333,17 @@ let timer: ReturnType<typeof setTimeout> | undefined
 const retries = new Map<string, number>()
 const retryAt = new Map<string, number>()
 
-export function attach(send: (payload: object) => boolean, notice: (text: string) => void) {
+const sendingId = () => inFlight?.id
+export const useSendingId = () => useSyncExternalStore(subscribe, sendingId, sendingId)
+
+function setFlight(next: typeof inFlight) {
+  const changed = inFlight?.id !== next?.id
+  inFlight = next
+  if (changed) emit()
+}
+
+export function attach(send: (payload: object) => boolean, notice: (text: string) => void, check?: typeof checkReply) {
+  checkReply = check
   sendRaw = send
   notify = notice
 }
@@ -339,16 +358,16 @@ function clearTimer() {
   timer = undefined
 }
 
-function drain() {
+function drain(): void {
   if (!connected || !who) return
   const mine = snapshot.filter(m => m.person === who && !m.wrong)
-  if (!mine.length) { inFlight = undefined; clearTimer(); return }
+  if (!mine.length) { setFlight(undefined); clearTimer(); return }
 
   const next = mine[0]!
   const now = Date.now()
   if (inFlight) {
     if (inFlight.id !== next.id) {
-      inFlight = undefined
+      setFlight(undefined)
     } else {
       const left = RESEND_MS - (now - inFlight.sentAt)
       if (left > 0) return schedule(left)
@@ -358,26 +377,36 @@ function drain() {
   const wait = (retryAt.get(next.id) ?? 0) - now
   if (wait > 0) return schedule(wait)
 
+  if (next.re?.question && checkReply) {
+    const state = checkReply(next)
+    if (state !== "open") {
+      // The acknowledgement can be lost even when the accepted reply is already in the feed.
+      if (state === "sent") onGot(next.id)
+      else onRefused(next.id, "This question changed or closed. Your reply was not sent.", false)
+      return
+    }
+  }
   const wireCites = next.cites?.length ? fitDraftCites(next.cites).map(toWireCite) : undefined
   const payload = {
     order: "say",
     id: next.id,
     ...(next.target.project ? { project: next.target.project } : {}),
+    ...(next.target.questChat ? { questChat: next.target.questChat } : {}),
     text: next.text,
     ...(next.media?.length ? { media: next.media } : {}),
     ...(next.re?.message ? { re: { message: next.re.message } } : next.re?.quest ? { re: { quest: next.re.quest } } : {}),
     ...(wireCites?.length ? { cites: wireCites } : {}),
   }
   const ok = sendRaw(payload)
-  if (!ok) { inFlight = undefined; clearTimer(); return }
-  inFlight = { id: next.id, sentAt: now }
+  if (!ok) { setFlight(undefined); clearTimer(); return }
+  setFlight({ id: next.id, sentAt: now })
   schedule(RESEND_MS)
 }
 
 export function onHello(person?: string) {
   who = person ?? ""
   connected = !!who
-  inFlight = undefined
+  setFlight(undefined)
   retryAt.clear()
   retries.clear()
   clearTimer()
@@ -387,12 +416,12 @@ export function onHello(person?: string) {
 
 export function onClose() {
   connected = false
-  inFlight = undefined
+  setFlight(undefined)
   clearTimer()
 }
 
 export function onGot(id: string) {
-  if (inFlight?.id === id) { inFlight = undefined; clearTimer() }
+  if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
   retries.delete(id)
   retryAt.delete(id)
   volatile = volatile.filter(m => m.id !== id)
@@ -404,7 +433,7 @@ export function onGot(id: string) {
 }
 
 export function onRefused(id: string, why: string, again: boolean) {
-  if (inFlight?.id === id) { inFlight = undefined; clearTimer() }
+  if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
   if (again) {
     const n = (retries.get(id) ?? 0) + 1
     retries.set(id, n)
@@ -425,7 +454,7 @@ export function onRefused(id: string, why: string, again: boolean) {
 }
 
 export function removeQueued(id: string) {
-  if (inFlight?.id === id) { inFlight = undefined; clearTimer() }
+  if (inFlight?.id === id) { setFlight(undefined); clearTimer() }
   retries.delete(id)
   retryAt.delete(id)
   volatile = volatile.filter(m => m.id !== id)
@@ -449,11 +478,14 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
   let hid = clean !== input.text
   const at = Date.now()
   const rawTarget = input.target(clean)
-  const target: Target = { ...(rawTarget.project ? { project: rawTarget.project } : {}) }
+  const target: Target = {
+    ...(rawTarget.project ? { project: rawTarget.project } : {}),
+    ...(rawTarget.questChat ? { questChat: rawTarget.questChat } : {}),
+  }
   const files = input.files.map(parseStoredFile).filter((f): f is StoredFile => f !== undefined)
   const media = files.length ? files.map(f => f.id) : undefined
   const parsedRe = parseDraftReply(input.re)
-  const re = parsedRe ? { ...parsedRe, text: hide(parsedRe.text) } : undefined
+  const re = parsedRe ? { ...parsedRe, text: parsedRe.question ? "Question" : hide(parsedRe.text) } : undefined
   const cleanedCites: DraftCite[] = []
   for (const raw of input.cites ?? []) {
     const parsed = parseDraftCite(raw)
@@ -484,6 +516,7 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
       order: "say",
       id,
       ...(target.project ? { project: target.project } : {}),
+      ...(target.questChat ? { questChat: target.questChat } : {}),
       text: clean,
       ...(media ? { media } : {}),
       ...(re?.message ? { re: { message: re.message } } : re?.quest ? { re: { quest: re.quest } } : {}),

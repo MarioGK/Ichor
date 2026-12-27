@@ -66,7 +66,7 @@ function viewport(pane: HTMLElement, root: HTMLElement, box: VisibleBox, masks: 
   const inside = intersect(visible, client)
   const clip = inside && intersect(inside, screen)
   if (!clip) return null
-  for (const el of root.querySelectorAll(".atlas-controls, .atlas-sheet, .atlas-empty-note")) {
+  for (const el of root.querySelectorAll(".atlas-controls, .atlas-size, .atlas-sheet, .atlas-empty-note, .atlas-journey, .atlas-party-detail, .atlas-wait-toggle, .atlas-waits, .atlas-city-back, .atlas-needs, .atlas-focus, .atlas-reply, nav")) {
     const r = el.getBoundingClientRect()
     if (r.width && r.height) masks.push(r)
   }
@@ -187,7 +187,7 @@ export function mapPlace(detail: MomentDetail): Place | null {
       const world = el.closest<HTMLElement>(".atlas-world")
       if (world) labels(world, clip, masks)
       const visible = intersect(rect, clip)
-      if (folded || !visible || visible.width < 4 || visible.height < 4) {
+      if (folded || !visible || visible.width < 16 || visible.height < 16) {
         // The list has a 16px gutter, clear even beside the Delivered button.
         if (list) masks.push(new DOMRect(clip.left + 16, clip.top, clip.width - 16, clip.height))
         const frame = edgeFrame(rect, clip, masks, list, folded)
@@ -215,6 +215,26 @@ export function mapPlace(detail: MomentDetail): Place | null {
         }
       }
       return frame
+    },
+  }
+}
+
+/** A quest may have left the map since the event. Use a clear edge on this same map. */
+export function mapReplayFallback(project?: string): Place {
+  const labels = worldMasks()
+  return {
+    small: true,
+    find: () => atlas(project)?.pane ?? null,
+    map() {
+      const current = atlas(project)
+      if (!current) return null
+      const { pane, root, box } = current
+      const masks = writingRects()
+      const clip = viewport(pane, root, box, masks)
+      if (!clip) return null
+      const world = pane.querySelector<HTMLElement>(".atlas-world")
+      if (world) labels(world, clip, masks)
+      return edgeFrame(clip, clip, masks, !world, true)
     },
   }
 }

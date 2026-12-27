@@ -1,3 +1,4 @@
+import { todoScope } from "./todo-review.ts"
 import { parseAnswers } from "../decide.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "../habits.ts"
 import * as home from "../home.ts"
@@ -9,9 +10,10 @@ import { quickAnswers } from "../quick-answer.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
 import { hide, looksSecret } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
-import { applyGodTodos, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, todoClock } from "../todos.ts"
+import { applyGodTodos, pendingWish, releaseWishes, clearHeardTodoNews, emitTodoLine, settleClosedTodoWake, sameTodo, todoClock } from "../todos.ts"
 import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
+import { applyQuestChat } from "./apply-quest-chat.ts"
 import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { wish } from "./notes.ts"
@@ -225,6 +227,10 @@ export function applyStep(
 ): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  if (notes.some(m => m.questChat !== undefined) || allTurnNotes.some(m => m.questChat !== undefined)
+    || notes.some(m => !turn.notes.includes(m.id) && get("message", m.id)?.questChat !== undefined)) {
+    return applyQuestChat(p, notes, a, run, turn)
+  }
   const original = allTurnNotes.length ? allTurnNotes : notes
   const consumed = new Set<string>()
   // Match the whole reference. A foreign ID can end in a valid turn tag.
@@ -250,6 +256,7 @@ export function applyStep(
   }
   const notePool = original.filter(m => !consumed.has(m.id))
   if (consumed.size || deletes.length) {
+    releaseWishes(p.id, consumed)
     notes = notes.filter(m => !consumed.has(m.id))
     if (!notePool.length) return { left: [], turn, nextNotes: [], newlySaved: false }
     // Do not let an unbound action fall back to the sole remaining note.
@@ -334,15 +341,25 @@ export function applyStep(
   const todoTurn = notePool.some(m => !!m.todo)
   const habitTurn = notePool.some(m => !!m.habit)
   const theirs = ofMembers(notePool)
-  const peerOrigin = (m: Note) => otherGodNote(m) || !!m.other || (m.hops ?? 0) > 0
-  const fromPeer = notePool.some(m => {
-    if (peerOrigin(m)) return true
-    const orig = m.todo ? todoOrigin(p, m).orig : undefined
-    return !!orig && peerOrigin(orig)
-  })
   const trusted = !theirs
-  const canTodo = trusted && !fromPeer
-  const hasTodo = canTodo && list(a.todo, 25).length > 0
+  const scope = todoScope(p, notePool)
+  const canTodo = scope !== "none"
+  const todoActions = canTodo ? list(a.todo, 25).filter(x => {
+    if (!x || typeof x !== "object" || Array.isArray(x)) return false
+    const source = x.note === undefined && notePool.length === 1 ? notePool[0] : noteOf(x.note)
+    if (!source || (source.note === "done" && !run.turn)) return false
+    const action = typeof x.do === "string" ? x.do.trim().toLowerCase() : ""
+    if (action && (typeof x.id !== "string" || !x.id.trim() || !["done", "drop", "keep"].includes(action))) return false
+    if (action === "done" && (typeof x.why !== "string" || !x.why.trim() || looksSecret(x.why))) return false
+    if (scope === "shared") {
+      if (x.id || action) return false
+      // An add can otherwise reschedule a private match through text deduplication.
+      if (typeof x.text === "string" && all("todo").some(t =>
+        t.project === p.id && t.state === "open" && !(pendingWish(t) && t.from === source.id) && sameTodo(t.text, x.text))) return false
+    }
+    return true
+  }) : []
+  const hasTodo = todoActions.length > 0
   const reply = hide(clean(a.reply, 8_000))
   const hasOpenNow = notes.some(m => (get("message", m.id) ?? m).note === "open")
   const namesNote = said.length > 0
@@ -396,13 +413,14 @@ export function applyStep(
   const stepTodoLines: TodoLine[] = []
   const explicitTodoIds = new Set<string>()
   let todoApplied = 0
-  if (canTodo && hasTodo) {
+  if (hasTodo) {
     const wakeTodoId = notePool.find(m => m.todo)?.todo?.id
-    const res = applyGodTodos(p, a.todo, {
+    const res = applyGodTodos(p, todoActions, {
       notes: notePool,
       firstNote: first,
       turnStarted: turn.started,
       inWakeTurn: todoTurn || habitTurn,
+      asks: a.asks === true,
       wakeTodoId,
       newQuests,
       doneTodos: turn.done.todos ?? [],
@@ -517,17 +535,23 @@ export function applyStep(
 
   // 9. Final turn: close "answer" notes (never close as answered when a refused save stripped the reply), emit final reply, Not saved lines, decision notices, read failure notice, and answer back.
   const saveStrippedReply = followCapable && newlyRefused.length > 0
+  // Decision notices can also close notes as answers. Only collect the notes answered by this reply.
+  const answered: Note[] = []
+  const answerNote = (m: Note) => {
+    doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+    if (m.from === "you" && !m.wake && !m.todo && !m.habit && !otherGodNote(m)) answered.push(m)
+  }
   if (!saveStrippedReply) {
     for (const s of said) {
       if (closed.has(s.m.id)) continue
       if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || todoApplied > 0 || (turn.done.todos?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || decideNotices.length > 0 || scheduleActivity || firstResults.length > 0)) {
-        doneNote(s.m, "answer", undefined, undefined, reQuestOf(s.m)?.id ?? s.m.re?.quest)
+        answerNote(s.m)
       }
     }
     // A supplied note with a bad or missing id never authorizes answering the whole turn.
-    if (todoApplied > 0 && (a.notes === undefined || (Array.isArray(a.notes) && !a.notes.length))) {
+    if (notes.length === 1 && todoApplied > 0 && (a.notes === undefined || (Array.isArray(a.notes) && !a.notes.length))) {
       for (const m of notes) {
-        if (!closed.has(m.id)) doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+        if (!closed.has(m.id)) answerNote(m)
       }
     }
   }
@@ -554,7 +578,8 @@ export function applyStep(
   const question = unresolved && a.asks === true && reply
     ? reply
     : `I couldn't start “${item?.text}”. Reply here with the quest to use or clarify what to start.`
-  const asks = unresolved || fromPerson && !replacedByFirst && a.asks === true
+  const clarify = qs.clarify.length > 0
+  const asks = clarify || unresolved || fromPerson && !replacedByFirst && a.asks === true
   const withFirstReply = firstRefusal
     ? firstRefusal.text
     : firstOk
@@ -564,7 +589,7 @@ export function applyStep(
       : replyText
 
   // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
-  const finalReply = unresolved ? question : readFailedWhy
+  const finalReply = clarify ? "Which quest should I update? Please give one quest number and the change." : unresolved ? question : readFailedWhy
     ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
     : decideStrippedReply || newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
@@ -579,8 +604,9 @@ export function applyStep(
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const replyId = previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
-    save("message", {
+    const savedReply = save("message", {
       id: replyId,
+      ...(first.questChat && { questChat: first.questChat, ownerOnly: true }),
       project: p.id,
       from: "god",
       text: finalReply,
@@ -594,7 +620,18 @@ export function applyStep(
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
     })
+    // A replacement notice or a save receipt is not the answer to another note in this batch.
+    if (reply && !instead && !replacedByFirst && !readFailedWhy && !decideStrippedReply && !newlyRefused.length) {
+      for (const m of answered) {
+        if (savedReply.to && savedReply.to !== m.by) continue
+        const current = get("message", m.id)
+        if (current?.became?.kind !== "answer" || current.became.replyId) continue
+        save("message", { ...current, became: { ...current.became, replyId: savedReply.id } })
+      }
+    }
   }
+  if (!asks && closed.size) releaseWishes(p.id, new Set([...closed].filter(id => !preClosed.has(id))))
+  for (const m of qs.clarify) doneNote(m, "answer", undefined, finalReply)
   // Scan recovery must see the private question before it sees a closed wake.
   if (unresolved) {
     close(first, "answer", undefined, question)
@@ -632,7 +669,12 @@ export function applyStep(
       if (line) stepTodoLines.push(line)
     }
     if (stepTodoLines.length) emitTodoLine(p.id, stepTodoLines, now)
-    clearHeardTodoNews(p.id, run.heardNews, run.heardMissed)
+    if (scope === "private" && hasOpenNow && notePool.every(m => closed.has(m.id)) && !saveStrippedReply && !readFailedWhy) {
+      // Hearing about overflow is not recovery. Only retire commitments now present on the list.
+      const recovered = run.heardMissed?.filter(text => all("todo").some(t =>
+        t.project === p.id && t.state === "open" && sameTodo(t.text, text)))
+      clearHeardTodoNews(p.id, run.heardNews, recovered)
+    }
   }
 
   // What another God asked gets one answer back at the end of the turn.

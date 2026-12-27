@@ -378,7 +378,7 @@ try {
     eq(td.when, undefined, `${title} must have immediate now trigger stripped`)
   }
   eq(store.get("todo", habitTodo.id)?.when, undefined, "habit edit setting now must have now trigger stripped")
-  eq(store.get("todo", doneByHabitTodo.id)?.state, "done", "habit turn can still close an existing todo")
+  eq(store.get("todo", doneByHabitTodo.id)?.state, "open", "habit assertion cannot prove completion")
   need(store.all("todo").some(t => t.text === "Habit undated follow-up" && t.state === "open"), "habit turn can still add undated todo")
   eq(todos.todosDue(T0 + 12_500).filter(m => !m.id.includes(peerOrigTodo.id)).length, 0, "habit-fired note must not trigger immediate todo wakes")
 
@@ -409,7 +409,7 @@ try {
   const wakes = todos.todosDue(T0 + 13_200)
   need(wakes.some(m => m.todo?.id === ownerNow.id), "direct owner now todo wakes on todosDue")
 
-  // Direct owner wake closes its own todo normally.
+  // An ordinary wake reply does not prove completion.
   const ownerWake = wakes.find(m => m.todo?.id === ownerNow.id)! as Note
   applyStep(
     target,
@@ -423,7 +423,7 @@ try {
     false,
     T0 + 13_300,
   )
-  eq(store.get("todo", ownerNow.id)?.state, "done", "direct owner todo wake settles its own todo done")
+  eq(store.get("todo", ownerNow.id)?.state, "open", "direct owner wake still needs proof")
 
   // Direct owner reply to a peer message still behaves as direct owner.
   const ownerReplyToPeer = god.wish(target, {

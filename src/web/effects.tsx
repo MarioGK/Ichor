@@ -7,7 +7,8 @@ import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { mapCityLeaders, mapOpen } from "./effects/map-place.ts"
-import { claimedByMap, playWhenBack } from "./effects/back.ts"
+import { createReplay } from "./effects/replay.ts"
+import { claimedByMap, claimNews, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
 import { currentFeast, liveSnapshot, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
@@ -43,30 +44,123 @@ export function loadStage(): Promise<void> {
   return coming ??= import("./effects/stage.ts").then(s => {
     stage = s
     s.onDeliveryStart(acceptDelivery, unmatchedDelivery)
+    if (loading.length || replay.pending()) {
+      if (foreground()) resumeEffects()
+      else pauseEffects()
+    }
   }, () => { coming = undefined })
+}
+
+let away = false
+const foreground = () => !away && !document.hidden && document.hasFocus()
+const loading: MomentDetail[] = []
+
+function replayDelivery(m: MomentDetail) {
+  return pendingDeliveries.find(d => d.replaying && d.id === m.questId)
+}
+
+const replay = createReplay(m => {
+  if (!stage || !foreground() || !stage.playReplay(m)) return false
+  const d = m.delivery && replayDelivery(m)
+  if (d) {
+    pendingDeliveries = pendingDeliveries.filter(item => item !== d)
+    markSeen([d])
+  }
+  queueMicrotask(flushDeliveries)
+  return true
+}, () => !!stage && foreground(), m => {
+  if (!m.delivery) return false
+  const d = replayDelivery(m)
+  // A foreground batch away from Atlas was already acknowledged before stage lookup.
+  if (!d) return !m.questId || !bloomedIds.has(m.questId)
+  if (!unseen(d, localFeast)) {
+    pendingDeliveries = pendingDeliveries.filter(item => item !== d)
+    return true
+  }
+  if (mapOpen() && (!mapOpen(d.project) || !cityDeliveries([d]).length)) {
+    // A different city's delivery stays unseen until its destination opens.
+    d.replaying = false
+    d.unmatched = true
+    queueMicrotask(flushDeliveries)
+    return true
+  }
+  return false
+})
+
+function remember(m: MomentDetail) {
+  if (m.questId) claimNews(m.questId, !!m.delivery)
+  replay.push({ ...m, silent: true })
+}
+
+function pauseEffects() {
+  away = true
+  replay.pause()
+  mounting?.disconnect()
+  submitted = undefined
+  const waiting = stage?.takeWaiting() ?? []
+  stage?.cancelActive()
+  for (const m of [...waiting, ...loading.splice(0)]) {
+    if (m.delivery && m.questIds?.some(id => pendingDeliveries.some(d => d.id === id))) {
+      for (const id of m.questIds) {
+        const d = pendingDeliveries.find(item => item.id === id)
+        if (d && !d.replaying) queueDelivery(d)
+      }
+    } else remember(m)
+  }
+  for (const d of pendingDeliveries) {
+    d.silent = true
+    if (!d.past && !d.replaying && !d.unmatched) queueDelivery(d)
+    d.past = true
+  }
+}
+
+function resumeEffects() {
+  if (document.hidden || !document.hasFocus()) return pauseEffects()
+  away = false
+  if (!stage && (replay.pending() || loading.length)) {
+    void loadStage()
+    return
+  }
+  replay.resume()
+  for (const m of loading.splice(0)) triggerMoment(m)
+  flushDeliveries()
 }
 
 /** Plays a moment where its quest is seen. */
 export function triggerMoment(m: MomentDetail) {
+  if (!foreground() || replay.pending()) {
+    if (!foreground() && !away) pauseEffects()
+    remember(m)
+    if (foreground() && !stage) resumeEffects()
+    return
+  }
   if (!soundEligible()) m = { ...m, silent: true }
   if (stage) return stage.triggerMoment(m)
-  if (document.hidden) return metMoment(m.name, "hidden")
-  void loadStage().then(() => stage?.triggerMoment(m))
+  loading.push(m)
+  void loadStage()
 }
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
+type PendingDelivery = { replaying?: boolean; deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
 const bloomedIds = new Set<string>()
 
+function queueDelivery(d: PendingDelivery) {
+  d.replaying = d.silent = d.past = true
+  remember({ name: "delivered", delivery: true, questId: d.id, questIds: [d.id],
+    project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, count: 1 })
+}
+
 function addPending(item: PendingDelivery) {
   if (bloomedIds.has(item.id)) return
   // A repeated hello cannot turn an earlier silent delivery into an audible one.
   if (pendingDeliveries.some(d => d.id === item.id)) return
-  pendingDeliveries.push({ ...item, silent: item.silent || !soundEligible(), past: item.past || document.hidden })
+  const d = { ...item, silent: item.silent || !soundEligible(), past: item.past || !foreground() }
+  pendingDeliveries.push(d)
+  return d
 }
 
 // Hello precedes the first React commit. Feast wakes us after that commit, then
@@ -107,7 +201,7 @@ function restoreDeliveries() {
       }
     } catch { /* No usable saved deliveries. */ }
   }
-  flushDeliveries()
+  if (foreground()) resumeEffects()
 }
 
 function markSeen(list: PendingDelivery[]) {
@@ -143,7 +237,7 @@ function acceptDelivery(detail: MomentDetail) {
   if (!submitted || detail.questId !== submitted) return true
   submitted = undefined
   const batch = cityDeliveries(pendingDeliveries.filter(d =>
-    !d.unmatched && d.project === detail.project && unseen(d, localFeast)))
+    !d.replaying && !d.unmatched && d.project === detail.project && unseen(d, localFeast)))
   queueMicrotask(flushDeliveries)
   if (!batch.some(d => d.id === detail.questId)) return false
   const accepted = new Set(batch)
@@ -179,7 +273,7 @@ function retryDelivery() {
 function flushDeliveries() {
   mounting?.disconnect()
   mounting = undefined
-  if (document.hidden || submitted || !pendingDeliveries.length) return
+  if (!foreground() || replay.pending() || submitted || !pendingDeliveries.length) return
   const app = document.querySelector(".app")
   if (!app) return
   const atlas = app.matches('[data-view="atlas"]')
@@ -249,7 +343,7 @@ function flushDeliveries() {
 }
 
 onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
-  if (typeof feast === "number" && feast > localFeast) localFeast = feast
+  if (typeof feast === "number") updateFeast(feast)
   const newestEnded = delivered.reduce((m, q) => Math.max(m, q.ended ?? 0), 0)
 
   // First time for this user (feast is undefined): record newest ended (or 0) and play nothing.
@@ -275,13 +369,14 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
   flushDeliveries()
 })
 
-onFeastUpdate(feast => {
+function updateFeast(feast: number) {
   if (feast > localFeast) localFeast = feast
   if (pendingDeliveries.length) {
     pendingDeliveries = pendingDeliveries.filter(d => unseen(d, localFeast))
     if (!pendingDeliveries.length) { mounting?.disconnect(); mounting = undefined }
   }
-})
+}
+onFeastUpdate(updateFeast)
 
 onMoment((m: MomentDetail) => {
   if (m.name === "delivered") {
@@ -290,7 +385,13 @@ onMoment((m: MomentDetail) => {
     const cutoff = Math.max(f ?? -1, localFeast)
     if (bloomedIds.has(id)) return
     if (typeof m.ended === "number" && m.ended <= cutoff) return
-    addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended })
+    if (!foreground() && !away) pauseEffects()
+    const d = addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended })
+    if (d && (!foreground() || replay.pending())) {
+      queueDelivery(d)
+      if (foreground() && !stage) resumeEffects()
+      return
+    }
     flushDeliveries()
     return
   }
@@ -298,13 +399,12 @@ onMoment((m: MomentDetail) => {
 })
 
 if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      mounting?.disconnect()
-      submitted = undefined
-      for (const d of pendingDeliveries) { d.silent = true; d.past = true }
-    } else flushDeliveries()
-  })
+  addEventListener("blur", pauseEffects)
+  addEventListener("pagehide", pauseEffects)
+  addEventListener("focus", resumeEffects)
+  addEventListener("pageshow", resumeEffects)
+  addEventListener("online", () => { if (foreground()) resumeEffects() })
+  document.addEventListener("visibilitychange", resumeEffects)
   addEventListener("hashchange", () => { if (submitted || pendingDeliveries.length) retryDelivery() })
   playWhenBack(questsHeard)
   const first = onHello(() => { first(); setTimeout(() => { if (prefs().strength !== "none") void loadStage() }, 4000) })

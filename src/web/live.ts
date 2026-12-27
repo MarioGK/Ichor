@@ -1,11 +1,14 @@
 /** The documents of the server, live. */
-import { create } from "zustand"
+import { createStore } from "zustand"
+import { activeAnswer } from "./answer-session.ts"
+import { answerView } from "./answer-view.ts"
 import { useShallow } from "zustand/react/shallow"
 import { historyStart, REACH_MAX } from "../chat-history.ts"
 import type { AgentJoinEntry } from "../agents.ts"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
 import type { SkillsView } from "../skills.ts"
+import { canAnswerQuest, openGodQuestion, questionVersion } from "./decisions.ts"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
@@ -110,7 +113,7 @@ let leaderMapDirty = false
 let projectMapDirty = false
 
 const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
-export const useLiveStore = create<LiveStore>((_set, get, api) => {
+export const useLiveStore = answerView(createStore<LiveStore>((_set, get, api) => {
   // Ichor is client-rendered only; let static-markup tests read the live store state.
   api.getInitialState = get
   return {
@@ -122,7 +125,7 @@ export const useLiveStore = create<LiveStore>((_set, get, api) => {
     projectById: new Map<string, Project>(),
     marks: new Map<string, number>(),
   }
-})
+}))
 
 export const liveSnapshot = () => useLiveStore.getState().snap
 /** The quests as last heard, also when the page has not drawn them yet. */
@@ -327,10 +330,19 @@ export function clearWrong() { clearTimeout(clear); set({ wrong: "" }) }
 export function clearNotice() { clearTimeout(clearNote); set({ note: "" }) }
 
 holds.add(hasVolatile)
+holds.add(() => !!activeAnswer())
 attach(payload => {
   if (ws?.readyState !== 1) return false
   try { ws.send(JSON.stringify(payload)); return true } catch { return false }
-}, notice)
+}, notice, item => {
+  // A hello replaces the maps before React receives its next snapshot.
+  const note = maps.message.get(item.re?.message ?? "")
+  if (!note || !liveMe || liveMe.id !== item.person || note.project !== item.target.project ||
+      item.re?.question !== questionVersion(note)) return "stale"
+  const sent = maps.message.get(item.id)
+  if (sent?.from === "you" && sent.project === note.project && sent.re?.message === note.id) return "sent"
+  return openGodQuestion(liveMe, [...maps.project.values()], [...maps.user.values()], [...maps.message.values()], note) ? "open" : "stale"
+})
 
 function take(m: Incoming, ready?: () => void) {
   const cur = useLiveStore.getState()
@@ -512,10 +524,21 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
       unanswered()
       dropAsked()
     },
-    report: outage => set({
-      state: outage.status === 401 ? "locked" : outage.status === 403 ? "nogod" : "closed",
-      outage,
-    }),
+    report: outage => {
+      const state = outage.status === 401 ? "locked" : outage.status === 403 ? "nogod" : "closed"
+      if (state !== "closed") {
+        // Access was revoked. Re-enter through the gate with a full snapshot, never replay
+        // against the previous person's documents.
+        mark = ""
+        liveMe = undefined
+        forgetSaying()
+        for (const k of names) { maps[k].clear(); dirty.add(k) }
+        rebuildAllTaskQuests = leaderMapDirty = projectMapDirty = true
+        set({ seen: false, me: undefined, here: {}, home: undefined, first: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
+        useLiveStore.setState({ marks: new Map(), ownUse: undefined })
+      }
+      set({ state, outage })
+    },
   })
 }
 
@@ -534,15 +557,27 @@ function clean(name: string, x: object) {
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
+  const action = x as { id?: string; what?: string; quest?: string; question?: string }
+  if (name === "answer") {
+    const quest = maps.quest.get(action.quest ?? "")
+    if (!canAnswerQuest(liveMe, quest && maps.project.get(quest.project), quest, action.question)) return false
+  }
+  if (name === "quest" && action.what === "push") {
+    const quest = maps.quest.get(action.id ?? "")
+    const project = quest && maps.project.get(quest.project)
+    if (!liveMe || !quest || quest.state !== "push?" || quest.wants || !project || project.archived ||
+        !(isOwner(liveMe) || (liveMe.role === "member" && project.projectOwner && quest.may?.includes("push")))) return false
+  }
   const quiet = QUIET_ORDERS.has(name)
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
   const body = clean(name, x)
   ws.send(JSON.stringify({ order: name, ...body }))
   if (name === "older") {
-    const o = body as { project?: string; before?: number; to?: string; since?: number }
+    const o = body as { project?: string; before?: number; to?: string; since?: number; questChat?: string }
+    const key = typeof o.questChat === "string" && o.questChat ? `${o.project ?? ""}\0${o.questChat}` : (o.project ?? "")
     asked.push({
-      key: o.project ?? "",
+      key,
       before: o.before,
       ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
       ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),

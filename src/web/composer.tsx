@@ -1,6 +1,7 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { Button } from "./game/kit.tsx"
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { beginAnswer, endAnswer } from "./answer-session.ts"
 import { sends as sendsNow, useDevice } from "./device.ts"
 import { hide } from "../secret.ts"
 import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, type FolderHooks } from "./attach-folder.tsx"
@@ -8,7 +9,8 @@ import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
 import { Dictation, notifySent, sendWhenSpoken, type RecordingMeta } from "./dictation.tsx"
-import { holds, useLiveStore } from "./live.ts"
+import { openGodQuestion, questionVersion } from "./decisions.ts"
+import { holds, liveSnapshot, onLive, useLiveStore } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { recordingUploads } from "./voice-upload.ts"
@@ -34,27 +36,34 @@ if (typeof addEventListener === "function") {
 let pendingFocus: { chat: string; atEndOfFirstLine?: boolean } | undefined
 
 const fields = new Map<string, HTMLTextAreaElement>()
+function boxKey(chat: string) {
+  const me = liveSnapshot().me
+  // The global owner's existing drafts and attachment tray keep their original keys.
+  return me && me.role !== "owner" ? JSON.stringify([me.id, chat]) : chat
+}
 function box(chat: string): Box {
-  let b = boxes.get(chat)
+  const key = boxKey(chat)
+  let b = boxes.get(key)
   if (!b) {
     let files: AttachFile[] = [], text = "", re: DraftReply | undefined
-    try { files = parseTrayFiles(JSON.parse(localStorage.getItem(`files ${chat}`) ?? "[]"), makeId) } catch {}
-    try { text = localStorage.getItem(`draft ${chat}`) ?? "" } catch {}
-    try { re = parseDraftReply(JSON.parse(localStorage.getItem(`reply ${chat}`) ?? "null")) } catch {}
-    boxes.set(chat, b = { text, files, re, queued: false, notes: [] })
+    try { files = parseTrayFiles(JSON.parse(localStorage.getItem(`files ${key}`) ?? "[]"), makeId) } catch {}
+    try { text = localStorage.getItem(`draft ${key}`) ?? "" } catch {}
+    try { re = parseDraftReply(JSON.parse(localStorage.getItem(`reply ${key}`) ?? "null")) } catch {}
+    boxes.set(key, b = { text, files, re, queued: false, notes: [] })
   }
   return b
 }
 function change(chat: string, x: Partial<Box>) {
   const next = { ...box(chat), ...x }
-  boxes.set(chat, next)
+  const key = boxKey(chat)
+  boxes.set(key, next)
   if (!unloading) try {
     const draft = hide(next.text)
-    if (draft) localStorage.setItem(`draft ${chat}`, draft); else localStorage.removeItem(`draft ${chat}`)
+    if (draft) localStorage.setItem(`draft ${key}`, draft); else localStorage.removeItem(`draft ${key}`)
     const saved = serializeTrayFiles(next.files)
-    if (saved.length) localStorage.setItem(`files ${chat}`, JSON.stringify(saved)); else localStorage.removeItem(`files ${chat}`)
-    if (next.re) localStorage.setItem(`reply ${chat}`, JSON.stringify({ ...next.re, text: hide(next.re.text) }))
-    else localStorage.removeItem(`reply ${chat}`)
+    if (saved.length) localStorage.setItem(`files ${key}`, JSON.stringify(saved)); else localStorage.removeItem(`files ${key}`)
+    if (next.re) localStorage.setItem(`reply ${key}`, JSON.stringify({ ...next.re, text: next.re.question ? "" : hide(next.re.text) }))
+    else localStorage.removeItem(`reply ${key}`)
   } catch {}
   for (const f of listeners) f()
   if (next.queued && next.files.every(f => f.ready)) sends.get(chat)?.()
@@ -62,6 +71,11 @@ function change(chat: string, x: Partial<Box>) {
 
 /** Sets or clears the chosen reply target for one chat, persisted per chat. */
 export function setReply(chat: string, re: DraftReply | undefined) {
+  const id = re?.message
+  const note = id && liveSnapshot().message.find(m => m.id === id)
+  if (re && note && note.from === "god" && note.asks && !note.question && !note.about) {
+    re = { ...re, question: questionVersion(note) }
+  }
   change(chat, { re: parseDraftReply(re) })
 }
 
@@ -292,16 +306,30 @@ export function fill(chat: string, target: Target, x: { text?: string; files?: F
   if (x.files?.length) take(chat, target, x.files, "shared")
 }
 
-export function Composer({ chat, target, names, placeholder, speech, open, onTyping }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void }) {
-  const b = useSyncExternalStore(subscribe, () => box(chat))
+export function Composer({ chat, target, names, placeholder, speech, open, onTyping, renderOutbox }: { chat: string; target: (text: string) => Target; names: string[]; placeholder: string; speech: boolean; open: boolean; onTyping?: () => void; renderOutbox?: (onEdit: (m: OutboxItem) => void) => ReactNode }) {
+  const b = useSyncExternalStore(subscribe, () => box(chat), () => box(chat))
   const cites = useDraftCites(chat)
+  const form = useRef<HTMLFormElement>(null)
   const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
+  const replyKeyRef = useRef<string | undefined>(undefined)
   const targetRef = useRef(target)
   targetRef.current = target
   const [dragging, setDragging] = useState(false)
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
   const meId = useLiveStore(s => s.me?.id), { enter } = useDevice()
+  const replyMsg = useLiveStore(s => b.re?.message ? s.message.find(m => m.id === b.re!.message) : undefined)
+  const isQuestionReply = !!(b.re?.message && replyMsg?.from === "god" && replyMsg?.asks)
+  const staleReply = useSyncExternalStore(onLive, () => {
+    if (!b.re?.question) return false
+    const live = liveSnapshot()
+    const note = live.message.find(m => m.id === b.re?.message)
+    return !note || note.project !== chat || b.re.question !== questionVersion(note) ||
+      !openGodQuestion(live.me, live.project, live.user, live.message, note)
+  }, () => false)
+  const answerKey = !staleReply && b.re?.message && (isQuestionReply || replyKeyRef.current === `reply:${chat}:${b.re.message}`)
+    ? `reply:${chat}:${b.re.message}`
+    : undefined
   speechOn = speech
 
   useEffect(() => {
@@ -323,6 +351,32 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
 
   const finishing = speech && (activeVoice?.state === "asking" || activeVoice?.state === "on" ||
     activeVoice?.state === "ending" || activeVoice?.state === "waits")
+
+  useEffect(() => {
+    const prev = replyKeyRef.current
+    if (prev && answerKey !== prev && (!b.re?.message || staleReply)) {
+      replyKeyRef.current = undefined
+      endAnswer(prev)
+      return
+    }
+    if (prev && answerKey && prev !== answerKey) {
+      replyKeyRef.current = undefined
+      endAnswer(prev)
+    }
+    if (!answerKey || !form.current) return
+    if (replyKeyRef.current === answerKey) return
+    if (finishing || b.text.length > 0 || document.activeElement === field.current) {
+      replyKeyRef.current = answerKey
+      beginAnswer(answerKey, form.current)
+    }
+  }, [answerKey, b.re?.message, finishing, b.text, chat, staleReply])
+
+  useEffect(() => () => {
+    if (replyKeyRef.current) {
+      endAnswer(replyKeyRef.current)
+      replyKeyRef.current = undefined
+    }
+  }, [chat])
 
   // Show a finished recording in the tray at once after Stop, playable from the device before upload begins.
   useEffect(() => {
@@ -371,6 +425,16 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const submit = () => {
     const now = box(chat), text = now.text.trim(), nowCites = getDraftCites(chat)
     if (!text && !now.files.length && !nowCites.length) return
+    const live = liveSnapshot()
+    if (meId !== live.me?.id) return
+    if (now.re?.question) {
+      const note = live.message.find(m => m.id === now.re?.message)
+      if (live.state !== "open" || !note || note.project !== chat || now.re.question !== questionVersion(note) ||
+          !openGodQuestion(live.me, live.project, live.user, live.message, note)) {
+        addNotes(chat, ["Reconnect and check that this question is still open. Your reply was not sent."])
+        return change(chat, { queued: false })
+      }
+    }
     if (now.files.some(f => f.error)) {
       addNotes(chat, ["Try again or remove the file that failed, then send."])
       return change(chat, { queued: false })
@@ -388,6 +452,10 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     if (!res.ok) {
       addNotes(chat, [res.note])
       return change(chat, { queued: false })
+    }
+    if (replyKeyRef.current) {
+      endAnswer(replyKeyRef.current)
+      replyKeyRef.current = undefined
     }
     notifySent(chat, text)
     // The previews of the browser end here; a file that comes back shows from the server.
@@ -479,14 +547,21 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     requestAnimationFrame(() => { t.focus(); t.selectionStart = t.selectionEnd = at!.from + name.length + 1 })
   }
 
-  return <form className="say" onMouseDown={e => { if ((e.target as Element).closest("button")) e.preventDefault() }} onSubmit={e => { e.preventDefault(); send() }}>
+  return <form ref={form} className="say" onMouseDown={e => { if ((e.target as Element).closest("button")) e.preventDefault() }} onSubmit={e => { e.preventDefault(); send() }}>
     {dragging && <div className="drop">Drop to attach</div>}
     {found.length > 0 && <ul className="mentions" role="listbox" aria-label="People and Gods">
       {found.map((n, i) => <li key={n} role="option" aria-selected={i === at!.on}><button type="button" tabIndex={-1} onMouseDown={e => { e.preventDefault(); pick(n) }}>@{n}</button></li>)}
     </ul>}
-    <Outbox chat={chat} open={open} onEdit={editQueued} />
+    {renderOutbox ? renderOutbox(editQueued) : <Outbox chat={chat} open={open} onEdit={editQueued} />}
     <Tray files={b.files} onDrop={f => drop(chat, f)} onRetry={f => retry(chat, f)} onAttachMarked={file => attachMarked(chat, target(box(chat).text), file)} />
-    {b.re && <ComposerReplyBar re={b.re} onCancel={() => { change(chat, { re: undefined }); field.current?.focus() }} />}
+    {b.re && <ComposerReplyBar re={b.re.question ? { ...b.re, text: !staleReply && isQuestionReply ? replyMsg!.text.slice(0, 120) : "Question unavailable" } : b.re} onCancel={() => {
+      if (replyKeyRef.current) {
+        endAnswer(replyKeyRef.current)
+        replyKeyRef.current = undefined
+      }
+      change(chat, { re: undefined })
+      field.current?.focus()
+    }} />}
     <ComposerCites
       chat={chat}
       projectId={chat}
@@ -526,6 +601,12 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
         <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" size={20} /></button>
         <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
         <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint={enter === "send" ? "send" : "enter"}
+          onFocus={() => {
+            if (answerKey && form.current) {
+              replyKeyRef.current = answerKey
+              beginAnswer(answerKey, form.current)
+            }
+          }}
           onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
           onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
           onKeyDown={e => {
@@ -539,7 +620,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
             if (sendsNow(e)) { e.preventDefault(); send() }
           }} />
         {button}
-        <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={!b.text.trim() && !b.files.length && !cites.length && !finishing}><Icon name="send" size={21} /></button>
+        <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={staleReply || (!!b.re?.question && !open) || (!b.text.trim() && !b.files.length && !cites.length && !finishing)}><Icon name="send" size={21} /></button>
       </div>}
     />
   </form>

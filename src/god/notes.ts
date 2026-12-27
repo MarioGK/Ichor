@@ -1,7 +1,9 @@
 import { applySettledCorrection, hideSecretReply } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { directStatus } from "../direct-status.ts"
+import { chatQuest, requireChatQuest } from "./quest-chat.ts"
 import { freshNote } from "../fresh-notes.ts"
+import { stageQuestWish } from "../todos.ts"
 import { wakeEngine } from "../hear.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { bindOwnerNote } from "../owner-action.ts"
@@ -10,7 +12,7 @@ import { tellChat } from "../quests.ts"
 import { improve } from "../same.ts"
 import { hide } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
-import { dropQuestCase, fallbackAsk, isWakeActive } from "../stuck.ts"
+import { dropQuestCase, fallbackAsk, isWakeActive, matchesWake } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Cite, Fresh, Message, Project, Quest, ReplyRef, Run, Went } from "../types.ts"
 import {
@@ -163,7 +165,12 @@ export function startFresh(x: { project: string; after: string; drop?: string[];
   return line
 }
 
-export function wish(p: Project, m: { id?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; about?: string; hops?: number; back?: boolean; habit?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
+export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; questChat?: string; about?: string; hops?: number; back?: boolean; habit?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
+  if (m.questChat !== undefined) {
+    requireChatQuest(p.id, m.questChat, m.by)
+    if (m.about || m.habit || m.todo || m.back || m.hops) throw new Error("Invalid quest chat message.")
+    p = project(p.id)!
+  }
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
@@ -176,20 +183,23 @@ export function wish(p: Project, m: { id?: string; text: string; by?: string; me
     : hide(m.text).trim().slice(0, 20_000)
   const id = m.id ?? newId()
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about)
-  const note = { id, from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
-  const saved = directStatus(p, note) ?? save("message", note)
-  if (saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
+  const note = { id, ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
+  if (!saved.questChat && saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
     applySettledCorrection(p, [saved], close)
     return get("message", saved.id) ?? saved
   }
-  if (saved.note === "open") wakeEngine()
+  if (saved.note === "open") {
+    if (!hidden && !saved.about && !saved.questChat) stageQuestWish(p, saved)
+    wakeEngine()
+  }
   return saved
 }
 
 /** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
 export function fallbackAbout(p: Project, m: Note): boolean {
   const cur = get("message", m.id) as Note | undefined
-  if (!cur || cur.note !== "open" || !cur.about || cur.wake) return false
+  if (!cur || cur.note !== "open" || !cur.about || cur.wake || cur.questChat !== undefined) return false
   if (project(p.id)?.archived) return false
   if (consumeDeletion(p, cur)) return true
   const existing = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(cur.id))
@@ -211,11 +221,17 @@ export function settleNotes(p: Project) {
   const now = Date.now()
   const currentOpen = openNotes(p)
   // Unrelated pending guest messages are not part of an authenticated correction.
-  for (const m of currentOpen) if (m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
+  for (const m of currentOpen) if (m.questChat === undefined && m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
   for (const m of openNotes(p)) {
+    // Quest Chat must recover the private reply as well as any linked work.
+    if (m.questChat !== undefined) {
+      if (!chatQuest(p.id, m.questChat, m.by)) close(m, "dropped", undefined, "This quest chat is unavailable.")
+      continue
+    }
     if (m.wake) {
       if (!isWakeActive(m)) {
-        const q = get("quest", m.wake.quest)
+        const target = get("quest", m.wake.quest)
+        const q = target?.project === p.id && matchesWake(m, target, m.wake.n) ? target : undefined
         const why = q && q.state !== "stuck" && q.help?.case ? "The step already moved on" : "Quest is no longer stuck"
         close(m, "dropped", q, why)
         if (q && q.state !== "stuck" && q.help?.case && q.help.n === m.wake.n) dropQuestCase(q, why)
@@ -241,7 +257,7 @@ export function miss(p: Project, notes: Note[], why: string) {
   const cleanWhy = scrubEngineText(why)
   for (const m of notes) {
     const now = get("message", m.id) as Note | undefined
-    if (now?.note !== "open") continue
+    if (now?.note !== "open" || now.project !== p.id || (now.wake && !isWakeActive(now))) continue
     const missed = (now.missed ?? 0) + 1
     if (!now.wake && missed >= MISSES && now.about && fallbackAbout(p, now)) continue
     save("message", { ...now, missed, state: missed >= MISSES ? "failed" : undefined })

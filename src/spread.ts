@@ -5,14 +5,15 @@
  * T3 Code cannot end a running turn from outside, so a part that is being written is never torn away: it would be written
  * twice. It moves before it begins, between two turns, or when its server is lost.
  */
+import { AGENT_GB } from "./agent-memory.ts"
 import { worker } from "./server-role.ts"
 import { crowd, place, room, tight } from "./servers.ts"
 import { rentOf } from "./rent-money.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server, Task } from "./types.ts"
 
-/** Cores that a writing agent takes in the long run, and the memory it needs. */
-const AGENT_CORES = 0.5, AGENT_GB = 0.6
+/** Cores that a writing agent takes in the long run. */
+const AGENT_CORES = 0.5
 /** Between two turns a part leaves a server that works above the first number, for one that would stay below the second. */
 const HOT = 1.25, CALM = 0.8
 /** A new thread has to read everything again, for some minutes. So a part moves only so often to make things even. */
@@ -22,24 +23,25 @@ export const spreadTiming = { shortMs: 60_000 }
 
 type Pressure = { cpu: number; memory: number }
 /** How hard a server would work with one more agent. 1 is all of it. */
-export function pressure(s: Server, quest?: string, c = crowd(s.id, quest)): Pressure & { siblings: number; agents: number } {
+export function pressure(s: Server, quest?: string, c = crowd(s.id, quest, s.load)): Pressure & { siblings: number; agents: number } {
   const l = s.load!
   // What has just begun is not in the numbers yet, and a writer that waits for its model needs its cores a moment later.
   // On paid capacity count each starting thread once. Keep the conservative startup weight for spreading owned work.
   const active = s.rented ? c.agents - c.fresh : c.agents
   const cpu = (Math.max(l.load1, active * AGENT_CORES) + (c.fresh + 1) * AGENT_CORES) / Math.max(1, l.cores)
-  const memory = 1 - (l.freeGb - (c.fresh + 1) * AGENT_GB) / Math.max(1, l.totalGb)
+  const memory = 1 - (l.freeGb - (c.memoryPending + 1) * AGENT_GB) / Math.max(1, l.totalGb)
   return { cpu, memory, siblings: c.siblings, agents: c.agents }
 }
 
 /** Keep a paid worker busy while it has headroom. The normal score spreads work across owned servers. */
-export function best<T extends { s: Server; r: number; occupancy?: ReturnType<typeof crowd> }>(list: T[], quest?: string): T | undefined {
+export function best<T extends { s: Server; r: number; occupancy?: ReturnType<typeof crowd>; waveFull?: boolean }>(list: T[], quest?: string): T | undefined {
   const free = list.filter(x => x.r > 0 && x.s.load && (!x.s.rented || (x.s.rented.state === "awake" && !x.s.rented.drain))).map(x => {
     const p = pressure(x.s, quest, x.occupancy)
     const load = Math.max(p.cpu, p.memory)
     return { x, load, agents: p.agents, score: 1 - load - p.siblings * 0.15 }
   }).sort((a, b) => b.score - a.score)
-  const own = free.find(f => !f.x.s.rented)
+  // Keep pressure order within each group, including when every wave is full.
+  const own = free.find(f => !f.x.s.rented && !f.x.waveFull) ?? free.find(f => !f.x.s.rented)
   if (quest) {
     // Fill a running sandbox before spreading onto another so idle rentals can sleep.
     const paid = free.filter(f => f.x.s.rented && f.load <= CALM)

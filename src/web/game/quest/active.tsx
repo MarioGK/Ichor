@@ -27,6 +27,7 @@ import { angelWords, normProse, type QuestTab } from "./helpers.ts"
 import { QuestJourney } from "./journey.tsx"
 import { QuestOrders } from "./orders.tsx"
 import { PartsMap } from "./parts-map.tsx"
+import { QuestPriorityLine } from "./priority.tsx"
 import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
 import { questSummary } from "./summary.ts"
@@ -104,6 +105,7 @@ export function QuestActiveView({
   tell,
   onAnswer,
   onBack,
+  onOpenChat,
   onRestore,
   onMove,
   onOpenDetails,
@@ -183,6 +185,7 @@ export function QuestActiveView({
   tell: (what: string, text?: string) => boolean
   onAnswer: (questionId: string, text: string) => boolean
   onBack: () => void
+  onOpenChat?: () => void
   onRestore?: () => void
   onMove: (m: Move) => void
   onOpenDetails: () => void
@@ -230,12 +233,18 @@ export function QuestActiveView({
                 <Tag tone={effectiveTone} size="sm" pulse={effectiveTone === "run"} shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
                   {angelWords(glance.state)}
                 </Tag>
+                {onOpenChat && (
+                  <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
+                    Chat
+                  </Button>
+                )}
               </div>
             </div>
             <div className="gq-hud-main">
               <QuestSigilArt q={q} size={46} className="face" />
               <div className="gq-hud-titles">
                 <h1 ref={headingRef} tabIndex={-1} className="gq-title" {...questCiteAttr(q, { disabled: citeDisabled })}>{q.title}</h1>
+                <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
                 {!isGoLive && glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (() => {
                   const getsText = angelWords(glance.gets)
                   const getsPart = q.plan?.summary && normProse(getsText) === normProse(q.plan.summary) ? ["plan", "plan"] : q.built && normProse(getsText) === normProse(q.built) ? ["built", "what was built"] : ["asked", "what was asked"]

@@ -7,6 +7,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
+import { projectRole } from "./access.ts"
 import { bearer, live, type Me } from "./auth.ts"
 import { privateTable } from "./private-store.ts"
 import { hide } from "./secret.ts"
@@ -39,6 +40,9 @@ type ActiveOwnerAction = {
   memoryId?: string
   paths?: string[]
   version?: string
+  /** Never persisted. Recheck the socket actor at receipt issuance. */
+  session?: string
+  scoped?: boolean
   consumed: boolean
   issuedId?: string
 }
@@ -205,7 +209,7 @@ function makeAction(via: "socket" | "api", actor: string, action: OwnerActionKin
 
 /**
  * Establishes owner authority for an authenticated WebSocket order after re-checking `auth.live(me.session)`.
- * Rejects forged Me-like objects, expired sessions, guests, and read-only try sessions.
+ * A project Owner may only answer an open question in its stored project.
  */
 export function runWithOwnerSocket<T>(
   me: Me | undefined,
@@ -217,10 +221,28 @@ export function runWithOwnerSocket<T>(
     throw new Error("Only an authenticated owner session can do this.")
   }
   const real = live(me.session)
-  if (!real || !real.owner || real.trying || real.id !== me.id) {
+  if (!real || real.owner !== me.owner || real.trying || me.trying || real.id !== me.id) {
     throw new Error("Only an authenticated owner session can do this.")
   }
-  return als.run(makeAction("socket", real.id, action, target), fn)
+  const ctx = makeAction("socket", real.id, action, target)
+  if (action === "answer") {
+    ctx.session = me.session
+    ctx.scoped = !real.owner
+    if (ctx.scoped && !currentAnswerActor(ctx)) throw new Error("This question is unavailable.")
+  } else if (!real.owner) {
+    throw new Error("Only an authenticated owner session can do this.")
+  }
+  return als.run(ctx, fn)
+}
+
+function currentAnswerActor(ctx: ActiveOwnerAction): boolean {
+  if (ctx.via === "api") return true
+  const actor = ctx.session && live(ctx.session)
+  if (!actor || actor.trying || actor.id !== ctx.actor) return false
+  if (!ctx.scoped) return actor.owner
+  const q = ctx.quest && get("quest", ctx.quest)
+  return !!q && !actor.owner && q.project === ctx.project && projectRole(actor, q.project) === "owner"
+    && q.questions?.find(item => item.id === ctx.question)?.state === "open"
 }
 
 /**
@@ -297,6 +319,7 @@ export function deletionAuthor(m: Message): string | undefined {
   return r.actor
 }
 
+/** Only global direct answers may also issue a quest deletion command. */
 export function directAnswerActor(actionId: string) {
   const r = receiptById(actionId)
   return r?.action === "answer" && !r.target_id ? r.actor : undefined
@@ -357,7 +380,7 @@ export function ownerActionFor(
 
   // Path 2: active authenticated owner socket/API `answer` action bound to exact quest, question, and value.
   const ctx = als.getStore()
-  if (!ctx || ctx.action !== "answer") return undefined
+  if (!ctx || ctx.action !== "answer" || !currentAnswerActor(ctx)) return undefined
   if (ctx.project && ctx.project !== q.project) return undefined
   if (ctx.quest !== questId || ctx.question !== questionId) return undefined
   if (ctx.textHash === undefined) return undefined
@@ -375,7 +398,7 @@ export function ownerActionFor(
   ctx.consumed = true
   ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via })
-  insertReceipt({ id: ctx.id, action: "answer", actor: ctx.actor, project: q.project, quest: questId, question: questionId, target_id: "", path: "", revision: valHash, value_hash: valHash, meta, at: Date.now() })
+  insertReceipt({ id: ctx.id, action: ctx.scoped ? "project.answer" : "answer", actor: ctx.actor, project: q.project, quest: questId, question: questionId, target_id: "", path: "", revision: valHash, value_hash: valHash, meta, at: Date.now() })
   return ctx.id
 }
 
@@ -411,7 +434,7 @@ export function commitCanonicalOwnerAnswer(
     return id
   }
   const ctx = als.getStore()
-  if (!ctx || ctx.action !== "answer") return undefined
+  if (!ctx || ctx.action !== "answer" || !currentAnswerActor(ctx)) return undefined
   if (ctx.project && ctx.project !== q.project) return undefined
   if (ctx.quest !== questId || ctx.question !== questionId) return undefined
   if (ctx.textHash !== contentHash(rawText) && ctx.textHash !== contentHash(rawText.trim())) return undefined
@@ -426,7 +449,7 @@ export function commitCanonicalOwnerAnswer(
   ctx.consumed = true
   ctx.issuedId = ctx.id
   const meta = JSON.stringify({ via: ctx.via })
-  insertReceipt({ id: ctx.id, action: "answer", actor: ctx.actor, project: q.project, quest: questId, question: questionId, target_id: "", path: "", revision: effHash, value_hash: effHash, meta, at: Date.now() })
+  insertReceipt({ id: ctx.id, action: ctx.scoped ? "project.answer" : "answer", actor: ctx.actor, project: q.project, quest: questId, question: questionId, target_id: "", path: "", revision: effHash, value_hash: effHash, meta, at: Date.now() })
   return ctx.id
 }
 
@@ -442,7 +465,10 @@ export function validOwnerAnswer(questId: string, questionId: string): boolean {
   if (!question.ownerAction || typeof question.answer !== "string") return false
   const r = receiptById(question.ownerAction)
   if (!r || r.revoked !== 0) return false
-  if (r.action !== "answer" || r.project !== q.project || r.quest !== questId || r.question !== questionId) return false
+  if (r.action === "project.answer") {
+    if (r.target_id || question.correction || question.repeat) return false
+  } else if (r.action !== "answer") return false
+  if (r.project !== q.project || r.quest !== questId || r.question !== questionId) return false
   const effective = question.correction ? question.correction.text : question.answer
   if (effective !== question.answer) return false
   if (r.value_hash !== contentHash(effective)) return false
@@ -529,7 +555,8 @@ export function verifiedQuestAnswer(
   const question = q?.questions?.find(x => x.id === questionId)
   if (!q || !question || !question.ownerAction || typeof question.answer !== "string") return undefined
   const r = receiptById(question.ownerAction)
-  if (!r || r.revoked !== 0) return undefined
+  // A scoped answer is deliverable once, never evidence for a future automatic answer.
+  if (!r || r.revoked !== 0 || r.action !== "answer") return undefined
   return {
     actionId: r.id,
     answer: question.answer,

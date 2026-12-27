@@ -108,6 +108,16 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass)
  * and pushes it to refs/heads/NEW. Prints `@from <commit>` or `@none`; on a merge conflict parked wins and OLD is named.
  */
 export const PICKUP = `: "\${B:?}" "\${NEW:?}"
+list_parked() {
+  # A failed filtered lookup is not proof of absence. Confirm against the
+  # full advertisement before falling back to OLD or the quest branch.
+  parked_ls=$(git ls-remote --refs origin "$PARKED") && return 0
+  parked_ls=$(git ls-remote --refs origin) || {
+    status=$?
+    echo "Could not look up $PARKED (git ls-remote exited $status)." >&2
+    exit "$status"
+  }
+}
 has_parked() {
   [ -n "\${PARKED:-}" ] || return 1
   printf '%s\\n' "$parked_ls" | awk -v r="$PARKED" '$2 == r { found=1 } END { exit !found }'
@@ -115,7 +125,7 @@ has_parked() {
 del_parked() {
   has_parked || return 0
   if ! git push -q origin --delete "$PARKED" 2>/dev/null; then
-    parked_ls=$(git ls-remote origin -- "$PARKED")
+    list_parked
     if has_parked; then
       echo "Could not remove $PARKED." >&2
       exit 1
@@ -124,7 +134,7 @@ del_parked() {
 }
 parked_ls=
 if [ -n "\${PARKED:-}" ]; then
-  parked_ls=$(git ls-remote origin -- "$PARKED")
+  list_parked
 fi
 old=
 if [ -n "\${OLD:-}" ]; then

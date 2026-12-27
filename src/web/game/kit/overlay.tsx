@@ -212,9 +212,11 @@ export type SheetProps = {
   headerExtra?: ReactNode
   footer?: ReactNode
   children: ReactNode
+  /** A native modal makes portals outside its subtree inert. */
+  portalTarget?: HTMLElement | null
 }
 
-export type DialogProps = Pick<SheetProps, "open" | "onClose" | "title" | "children" | "footer" | "tone">
+export type DialogProps = Pick<SheetProps, "open" | "onClose" | "title" | "children" | "footer" | "tone" | "portalTarget">
 
 export function DialogView(props: DialogProps) {
   return <OverlayFrame {...props} centered />
@@ -224,7 +226,7 @@ export function SheetView(props: SheetProps) {
   return <OverlayFrame {...props} />
 }
 
-function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExtra, footer, children, centered }: SheetProps & { centered?: boolean }) {
+function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExtra, footer, children, centered, portalTarget }: SheetProps & { centered?: boolean }) {
   const titleId = useId()
   const sheetRef = useRef<HTMLDivElement | null>(null)
   const closeRef = useRef(onClose)
@@ -391,5 +393,5 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
       </div>
     </div>
   )
-  return typeof document === "undefined" ? content : createPortal(content, document.body)
+  return typeof document === "undefined" ? content : createPortal(content, portalTarget ?? document.body)
 }

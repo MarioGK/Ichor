@@ -5,7 +5,8 @@ import { looksSecret } from "../../secret.ts"
 import { firstSentence } from "../../status/shared.ts"
 import type { Quest, QuestState } from "../../types.ts"
 import { Icon } from "../icons.tsx"
-import { change, liveSnapshot, useLiveSlice } from "../live.ts"
+import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
+import { change, liveSnapshot, useLiveSlice, type State } from "../live.ts"
 import { Button, Field } from "./kit.tsx"
 import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
 import css from "./help-answer.css" with { type: "text" }
@@ -24,10 +25,12 @@ export function HelpAnswer({ quest }: { quest: Quest }) {
   return <HelpReply key={`help:${quest.id}:${quest.help!.n}`} quest={quest} />
 }
 
-function HelpReply({ quest }: { quest: Quest }) {
+function HelpReply({ quest: current }: { quest: Quest }) {
+  const key = `help:${current.id}:${current.help!.n}`
+  const session = useAnswerEditor(key, current)
+  const quest = session.original
   const help = quest.help!
   const question = help.question!.trim()
-  const key = `help:${quest.id}:${help.n}`
   const { connected, owner, archived } = useLiveSlice(s => ({
     connected: s.state === "open",
     owner: isOwner(s.me),
@@ -49,10 +52,20 @@ function HelpReply({ quest }: { quest: Quest }) {
   const [resume] = useState(!!draft)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
-  if (!owner || archived) return null
+  function inspect(live: State): AnswerState {
+    if (live.state !== "open") return "offline"
+    const q = live.quest.find(q => q.id === quest.id)
+    return isOwner(live.me) && live.project.some(p => p.id === quest.project && !p.archived)
+      && q && q.project === quest.project && hasHelpAnswer(q) && q.help?.n === help.n
+      && q.help.question === help.question && (!canRetry || (q.state === "stuck" && !q.undo && !q.pushed))
+      ? "open" : "stale"
+  }
+  const status = useAnswerState(session.active, connected, inspect)
+  const stale = status === "stale"
+  if (!owner || (archived && !session.active)) return null
 
   async function send(text?: string) {
-    if (!connected || pending || sending.has(key)) return
+    if (status !== "open" || pending || sending.has(key)) return
     if (text !== undefined && !text.trim()) return
     if (text && looksSecret(text)) {
       setDraft("")
@@ -60,11 +73,7 @@ function HelpReply({ quest }: { quest: Quest }) {
       setError("Put credentials in Settings.")
       return
     }
-    const current = liveSnapshot().quest.find(q => q.id === quest.id)
-    if (!current || !hasHelpAnswer(current) || current.help?.n !== help.n || current.help.question?.trim() !== question) {
-      setError("This question has changed. Open the current question to answer.")
-      return
-    }
+    if (inspect(liveSnapshot()) !== "open") return
     sending.add(key)
     setPending(true)
     setError("")
@@ -76,8 +85,10 @@ function HelpReply({ quest }: { quest: Quest }) {
         helpWake: help.n,
         helpQuestion: help.question,
       })
-      if (result.ok) setQuestionDraft(key, "")
-      else {
+      if (result.ok) {
+        if (getQuestionDraft(key) === draft) setQuestionDraft(key, "")
+        session.finish()
+      } else {
         setPending(false)
         setError(result.why)
       }
@@ -91,7 +102,7 @@ function HelpReply({ quest }: { quest: Quest }) {
 
   const editor = <form onSubmit={e => { e.preventDefault(); void send(draft) }}>
     <Field label="Your answer">
-      <textarea className="gask-input" rows={2} maxLength={20000} value={draft} disabled={pending}
+      <textarea className="gask-input" rows={2} maxLength={20000} value={draft} readOnly={pending}
         placeholder={canRetry ? "What should change on this try?" : "Write your answer…"}
         onChange={e => {
           setDraft(e.target.value)
@@ -100,13 +111,12 @@ function HelpReply({ quest }: { quest: Quest }) {
         }} />
     </Field>
     <Button type="submit" full kind="you" icon={<Icon name="send" size={16} />}
-      disabled={!connected || pending || !draft.trim()}>Send answer</Button>
+      disabled={status !== "open" || pending || !draft.trim()}>Send answer</Button>
   </form>
 
-  return <section className="help-answer" aria-label="Answer the quest question">
+  return <section {...session.events} className="help-answer" aria-label="Answer the quest question">
     <style>{css}</style>
     <h3>{question} {canRetry && <span>Recommended</span>}</h3>
-    {!connected && <p role="status">Reconnect to send. Your draft stays here.</p>}
     {needsCredentials ? <>
       <p>Use Settings to provide credentials.</p>
       <a className="gk-btn" data-kind="quiet" href={`#w/${quest.project}/setup`}>Open Settings</a>
@@ -114,7 +124,7 @@ function HelpReply({ quest }: { quest: Quest }) {
       <div className="help-answer-recommended">
         <p>{suggestion ? "Reproduce the issue, fix it and rerun the affected checks." : "Start a fresh attempt at this quest."}</p>
         <Button full kind={draft.trim() ? "quiet" : "you"} icon={<Icon name="retry" size={16} />}
-          asksFirst={!!draft.trim()} confirmLabel="Retry without my draft" disabled={!connected || pending}
+          asksFirst={!!draft.trim()} confirmLabel="Retry without my draft" disabled={status !== "open" || pending}
           onClick={() => void send(suggestion)}>{suggestion ? "Retry with this plan" : "Try again"}</Button>
       </div>
       <details open={resume}>
@@ -129,6 +139,11 @@ function HelpReply({ quest }: { quest: Quest }) {
         {editor}
       </details>
     </> : editor}
+    {status === "offline" && <p data-answer-offline role="status">Reconnect to send. Your draft stays here.</p>}
+    {stale && !pending && <div role="status">
+      This question changed or closed. You can’t send this answer. Copy anything you want to keep before leaving.
+      <Button kind="quiet" onClick={session.finish}>Done</Button>
+    </div>}
     {pending && <p role="status">Sending…</p>}
     {error && <p role="alert">{error}</p>}
     {cause && detail !== question && <details className="help-answer-reason">

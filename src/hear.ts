@@ -23,7 +23,7 @@ const MOST = 16_000_000
 export type Word = { state: string; runs: number; role?: string; text?: string; at: number }
 export type Saying = { thread: string; item: string; runs: number; text: string }
 type Watch = { n: number; say: boolean; wanted: number; checked: number; word?: Word; saying?: Saying }
-type Raw = { average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }
+type Raw = { sampledAt?: number; average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }
 type Line = { server: string; send(x: object): void; end(): void; last: number; open: boolean; proven: boolean; wrong: number }
 
 const lines = new Map<string, Line>()
@@ -113,11 +113,14 @@ export function take(server: string, l: Line, text: string) {
   l.last = Date.now()
   if (x.hi !== undefined) {
     l.open = true
+    l.send({ clock: Date.now() })
     for (const [id, w] of watchesOf(server)) { w.word = undefined; w.saying = undefined; l.send({ id, n: w.n, say: w.say }) }
     return
   }
   if (x.no !== undefined) { say(server, x.no.slice(0, 300)); return l.end() }
   if (x.load) {
+    // Give the next reading a fresh lower bound on this server's clock.
+    l.send({ clock: Date.now() })
     tries.delete(server)
     if (trusted(server)) say(server)
     return tell(loads, server, x.load)

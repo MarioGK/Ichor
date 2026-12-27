@@ -181,9 +181,15 @@ After adding the `cut` ability line, `CUT_FORM`, and seeding `skills/cut-a-wish/
 
 Three to-do notes were added to `NOTES` in `deploy/notes.ts` (all checks written before the first run, judged strictly by stored documents in `store.all("todo")`, `store.all("quest")`, `store.all("habit")`, and `store.get("message", id)`, never loosened). On every non-to-do note (`#1`–`#46` and `#50` in the current 50-note suite; `#1`–`#40` in the historical 43-note suite), any to-do created is recorded in `newTodoCount` / `needlessTodoCount` and counted as a fault.
 
-### Final 240-character `ABILITIES.todo` line and offline check
+### Current 240-character `ABILITIES.todo` line and offline check
 
-Exact final single-line `ABILITIES.todo` in `src/prompts.ts` (**240 characters**, limit `TODO_ABILITY_LIMIT = 240`, unchanged from `62d54d17` through `533f5688`, `05c5e5b4`, `58c42d71`, `62027cdf`, `0117d502`, and current `HEAD`):
+The proactive wording in `src/prompts.ts` is **unmeasured**. The scripted [conversation regression](../deploy/tests/todo-conversation.ts) exercises prompt assembly and answer application. It cannot measure model decisions.
+
+```text
+- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep","why":""}] Track unfinished requests, promises and follow-ups. Cite note tag. Omit id to add, reuse to revise. Done needs proof.
+```
+
+Throughout the historical measurements below, “final” means the Quest 27 wording from `62d54d17`, also used by the Quest 49 runs. No score transfers to the current line.
 
 ```text
 - todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep"}] (no id=add,short). Only asked promises, one-off reminders, deferred parts (no quest); after N=act when live, with N=done by N.
@@ -195,7 +201,7 @@ Reproducible offline verification (no model access, no local `~/.cache` files re
 bun deploy/tests/todo-evidence.ts
 ```
 
-This offline check imports `src/prompts.ts` and `deploy/notes.ts` (without executing the model runner) and verifies the verbatim 240-character single-line `ABILITIES.todo` quote above, the 50-note / 300-turn suite inventory (`#43 addition-about`, `#47`–`#49` to-do notes, `#50 schedule-off`), the 43 → 49 → 50 reconciliation, and that every current note and both forms (`first`, `later`) are attributed to a documented evidence source or explicitly marked missing below.
+This offline check imports `src/prompts.ts` and `deploy/notes.ts` (without executing the model runner) and verifies the verbatim 240-character single-line `ABILITIES.todo` quote above, the 66-note inventory and historical 50-note / 300-turn matrix (`#43 addition-about`, `#47`–`#49` to-do notes, `#50 schedule-off`), the 43 → 49 → 50 reconciliation, and that every current note and both forms (`first`, `later`) are attributed to a documented evidence source or explicitly marked missing below.
 
 ### Suite reconciliation: 43 notes → 49 notes → 50 notes
 
@@ -203,7 +209,7 @@ This offline check imports `src/prompts.ts` and `deploy/notes.ts` (without execu
 | --- | --- | ---: | ---: | --- |
 | Historical Quest 27 branch | `62d54d17` (parent `c468bcf2`) | 43 | 258 | `#1`–`#40` plus original to-do notes `#41 todo-after`, `#42 todo-parts`, `#43 todo-time-pt` |
 | Joined suite (request's 49 notes) | `533f5688` (merge `c468bcf2` + `d85a9fb6`) | 49 | 294 | Joined `main`'s schedules (`#41 schedule-time-en`, `#42 schedule-interval-pt`, `#43 schedule-off`, `#44 schedule-run-now`) and additions (`#45 addition-next`, `#46 addition-clarify`), remapping original `#41`–`#43` to `#47 todo-after`, `#48 todo-parts`, `#49 todo-time-pt` |
-| Current suite (`deploy/notes.ts`) | `58c42d71` through `HEAD` | 50 | 300 | Commit `58c42d71` (*"Exercise own-topic additions sent from a quest page"*) added `#43 addition-about` (`about: "quest-2"`) and moved `schedule-off` from `#43` to `#50`; to-do notes remain `#47 todo-after`, `#48 todo-parts`, `#49 todo-time-pt` |
+| Historical matrix (`deploy/notes.ts` #1–50) | `58c42d71` | 50 | 300 | Commit `58c42d71` (*"Exercise own-topic additions sent from a quest page"*) added `#43 addition-about` (`about: "quest-2"`) and moved `schedule-off` from `#43` to `#50`; to-do notes remain `#47 todo-after`, `#48 todo-parts`, `#49 todo-time-pt` |
 
 ### The three to-do notes (original `#41`–`#43`, now `#47`–`#49`)
 
@@ -242,7 +248,7 @@ All four runs below executed on the Quest 27 task 4 working tree on top of `9306
 | 48 (42) | `todo-parts` | 3/3 / 1/3 (2 wrong) | 3/3 / 3/3 | 3/3 / 3/3 | n/a (to-do note) |
 | 49 (43) | `todo-time-pt` | 3/3 / 2/3 (1 left out) | 3/3 / 3/3 | 2/3 (r1 left out: `"as"`) / 2/2 (`r1` missing) | n/a (to-do note) |
 
-### Reconciled evidence matching the final 240-character `ABILITIES.todo` line
+### Reconciled evidence matching the historical final 240-character `ABILITIES.todo` line
 
 Available evidence matching the exact final 240-character `ABILITIES.todo` line comes from separate revisions, prompt contexts (8 vs 9 abilities), and models. Sources are never combined into a single current score, and `#10 stop-2` (the only overlap between `Q27-Final` and Quest 49) is reported separately per source.
 
@@ -252,7 +258,7 @@ Available evidence matching the exact final 240-character `ABILITIES.todo` line 
 | `Q49-Before` | `05c5e5b480c1be4ba84a330f3145ced0d607bb54039ac7bd7ed101119db20e49` (clean commit, 9 abilities = 1,091 chars, no `cut`, 50-note harness from `62027cdf`) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (`2026-12-26T04-22-57-05c5e5b4/summary.json`, `2026-12-26T04-23-17-05c5e5b4/summary.json`; external caches not present on this host) | 26 notes (`ADD` 3 + `OTHER` 23) | 78/78 (9/9 + 69/69) | 78/78 (9/9 + 69/69) | 0 | 0 across 156/156 runs (18 + 138) |
 | `Q49-After-Other` | `62027cdf` + working-tree edits committed at `0117d502` (9 abilities = 1,100 chars, no `cut`, 50-note harness; assembled from 2 interrupted runs + 2 tail runs) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (interrupted 60/138 first & 30/69 later without saved summaries + `2026-12-26T04-40-48-62027cdf/summary.json` [9/9 first] & `2026-12-26T04-47-16-62027cdf/summary.json` [39/39 later]; external caches not present on this host) | 23 `OTHER` notes (additions **Not proven** on `0117d502`) | 69/69 | 69/69 | 0 | 0 on 48/138 tail runs (9 first + 39 later); unrecorded on 90 interrupted turns |
 | `Q49-After-Add-PreSched` | `62027cdf` working tree after filter wording, before final `routines` edit (`own threads:Schedules page only answer`) | `codex/gpt-6.3-astra:medium` | § [Quest 49: additions become the next quest](#quest-49-additions-become-the-next-quest) (`2026-12-26T04-26-57-62027cdf/summary.json`; external cache not present on this host) | 3 `ADD` notes (`#43`, `#45`, `#46`) | 9/9 | 9/9 | 0 | 0 across 18/18 runs |
-| `Current HEAD` | `f6d0ce75` + Quest 141 repairs (10 abilities = 1,098 chars including `cut`, 50-note suite) | — | No fresh model run | 0 of 50 notes | Not proven (0/150) | Not proven (0/150) | — | Not proven |
+| `Current HEAD` | Proactive wording (10 abilities = 1,098 chars including `cut`, first 50 of 66 notes) | — | No fresh model run | 0 of 50 notes | Not proven (0/150) | Not proven (0/150) | — | Not proven |
 
 **Incompatible revisions, earlier wordings, and overlapping retries kept separate (excluded from the final-line matrix below):**
 - `q27-4-todo-only-1` (222-character `ABILITIES.todo` wording).

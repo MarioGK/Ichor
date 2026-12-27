@@ -129,6 +129,12 @@ export type Project = {
   leaving?: Run[]
   /** Who may use this God besides the owner: ids of users. Only `access.ts` reads and changes it. */
   members?: string[]
+  /** Unique member ids granted ownership here. The global owner is implicit. */
+  owners?: string[]
+  /** Member feed only. The viewer currently owns this workspace. */
+  projectOwner?: boolean
+  /** Revision of members, owners and invitations together. Absent means zero. */
+  peopleRev?: number
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
@@ -136,7 +142,7 @@ export type Project = {
   /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
   names?: string[]
   named?: number
-  /** To-do texts that could not be noted because the workspace already had 20 open, until the God hears them. */
+  /** Private notices of unsaved to-dos until the God hears them. */
   todoMissed?: string[]
 }
 
@@ -144,10 +150,13 @@ export type AbilityKey = "steer" | "leader" | "small" | "tell" | "routines" | "r
 
 /** Short marks of what a God thread has already been told, so later turns send only what changed. */
 export type RunTold = {
+  /** Internal quest ID for a private Chat with the God. */
+  questChat?: string
   /** A thread that started with a diagnostic has not received the ordinary workspace context yet. */
   recoveryOnly?: true
   /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
   rules?: string
+  priorityRule?: string
   lines?: string
   abilities: AbilityKey[]
   quests: Record<string, string>
@@ -185,7 +194,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -373,6 +382,8 @@ export type Message = {
   by?: string
   text: string
   media?: string[]
+  /** Server-accepted targeted answer to a shared God question, independent of later role changes. */
+  projectAnswerTo?: string
   /** What this message answers to. */
   re?: ReplyRef
   /** Cited passages attached to this message. */
@@ -381,7 +392,7 @@ export type Message = {
   /** A person's message is an open note on the God's board until it says what became of it. */
   note?: "open" | "done"
   /** What became of the note. */
-  became?: { kind: BecameKind; quest?: string; why?: string; /** One message can hold several wishes, and each went its own way. */ also?: { kind: BecameKind; quest: string }[] }
+  became?: { kind: BecameKind; replyId?: string; quest?: string; why?: string; /** One message can hold several wishes, and each went its own way. */ also?: { kind: BecameKind; quest: string }[] }
   /** How often the God left it unhandled. */
   missed?: number
   state?: "failed"
@@ -406,6 +417,8 @@ export type Message = {
   answers?: string[]
   /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
+  /** Quest id when this message belongs to that quest's God chat. */
+  questChat?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
   /** The owner explicitly started this routine with Run now. */
@@ -757,6 +770,8 @@ export type Undo = {
   words?: string
 }
 
+export type QuestPriority = "critical" | "high" | "normal" | "low"
+
 export type Quest = {
   id: string
   n: number
@@ -835,6 +850,9 @@ export type Quest = {
   /** True once the current Leader thread was already asked once to cut a big plan. */
   cutAsked?: boolean
   anyway?: boolean
+  /** Missing on older quests means normal. */
+  priority?: QuestPriority
+  priorityReason?: string
   /** Marked "This one first": when it was marked, and numbers of unbegun quests that moved up with it. */
   first?: { at: number; with: number[] }
   /** Number of the marked quest that this quest moved up for. */
@@ -1050,6 +1068,10 @@ export type Todo = {
   text: string
   by: "god" | "you"
   from?: string
+  /** Temporary entry while an incoming owner wish awaits classification or clarification. */
+  pendingWish?: true
+  /** Original wording for recognizing a replay from the same note after a rename. */
+  sourceText?: string
   state: "open" | "done" | "dropped"
   when?: TodoWhen
   /** One pending attempt for a new undated owner request, including its open wake. */

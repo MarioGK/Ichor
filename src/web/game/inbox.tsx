@@ -1,13 +1,15 @@
+import { hasInbox, inboxNeeds } from "../decisions.ts"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
+import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
 import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, questPath, span } from "../ui.tsx"
 import { InboxDecision } from "./inbox-decision.tsx"
 import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
-import { clearQuestionDraft, QuestionCard } from "./question.tsx"
+import { clearQuestionDraft, questionDraftKey, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
 import css from "./inbox.css" with { type: "text" }
@@ -54,15 +56,22 @@ export function Inbox({ focus }: { focus?: string }) {
 }
 
 export function InboxView(props: Props) {
-  return isOwner(props.live.me) ? <OwnerInbox {...props} /> : null
+  const { me, project } = props.live
+  if (!hasInbox(me, project)) return null
+  return <OwnerInbox key={me?.id} {...props} needs={inboxNeeds(me, project, props.needs)} />
 }
 
 function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Props) {
   const page = useRef<HTMLElement>(null)
   const previous = useRef<{ focus?: string; needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
   const active = useRef<string | undefined>(undefined)
+  const deferred = useRef(false)
+  const lastSessionKey = useRef<string | undefined>(undefined)
+  const prevFilterDeps = useRef({ focus: undefined as string | undefined, mixed: undefined as boolean | undefined })
+  const [sessionTick, setSessionTick] = useState(0)
   const [limit, setLimit] = useState(PAGE)
   const [filter, setFilter] = useState("all")
+  useEffect(() => subscribeAnswer(() => setSessionTick(t => t + 1)), [])
   const connected = live.state === "open"
   const quests = new Map(live.quest.map(q => [q.id, q]))
   const isHelp = (n: Need) => {
@@ -90,11 +99,31 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
   const shown = visible.slice(0, limit)
   const runAct = act ?? (() => false)
 
-  useEffect(() => { setFilter("all") }, [focus, mixed])
+  useEffect(() => {
+    const prev = prevFilterDeps.current
+    if (prev.focus === focus && prev.mixed === mixed) return
+    const root = page.current
+    const session = activeAnswer()
+    if (root && session && root.contains(session.root)) return
+    prevFilterDeps.current = { focus, mixed }
+    setFilter("all")
+  }, [focus, mixed, sessionTick])
 
   useEffect(() => {
+    const root = page.current
+    const session = activeAnswer()
+    const guarded = !!root && !!session && root.contains(session.root)
+    if (guarded) {
+      lastSessionKey.current = session.key
+      deferred.current = true
+      return
+    }
+    const catchingUp = deferred.current
+    deferred.current = false
+    const protectedKey = catchingUp ? lastSessionKey.current : undefined
+    if (catchingUp) lastSessionKey.current = undefined
     const before = previous.current
-    const arriving = focus && index >= 0 && (before.focus !== focus ||
+    const arriving = (!catchingUp || before.focus !== focus) && focus && index >= 0 && (before.focus !== focus ||
       !before.needs.some(n => entry(n) === focus || n.key === focus))
     if (arriving && selected !== "all") {
       setFilter("all")
@@ -103,12 +132,15 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     previous.current = { focus, needs, shown: shown.map(entry) }
     const open = new Set(needs.map(entry))
     const gone = before.needs.filter(n => !open.has(entry(n)))
-    if (connected) {
-      for (const n of gone) clearQuestionDraft(draftKey(n))
+    if (connected && isOwner(live.me)) {
+      for (const n of gone) {
+        const dk = questionDraftKey(draftKey(n), live.me?.id)
+        if (protectedKey && (protectedKey === dk || protectedKey === entry(n))) continue
+        clearQuestionDraft(dk)
+      }
     }
     // Another device can answer an unrelated question while the owner is typing.
     // Advance only when the card they were using has actually left the queue.
-    const root = page.current
     if (!root || !root.getClientRects().length) return
     const removed = active.current && !open.has(active.current) ? before.shown.indexOf(active.current) : -1
     if (!arriving && (removed < 0 || (document.activeElement !== document.body && !root.contains(document.activeElement)))) return
@@ -122,7 +154,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     next?.focus({ preventScroll: true })
     if (slot <= 0) root.scrollTop = 0
     else item?.scrollIntoView({ block: "start" })
-  }, [focus, needs, connected, selected, limit])
+  }, [focus, needs, connected, selected, limit, sessionTick])
 
   // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {
@@ -160,7 +192,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     if (n.question && n.quest) {
       const quest = quests.get(n.quest)
       const question = quest?.questions?.find(q => q.id === n.question && q.state === "open")
-      if (!quest || !question) return null
+      if (!quest || !question || (!isOwner(live.me) && (quest.project !== n.project || !quest.may))) return null
       const project = projects.get(quest.project)
       return <QuestionCard question={question} quest={quest} questHref={"#" + questPath(quest)}
         projectName={project?.name} archived={!!project?.archived} since={since}
@@ -168,12 +200,13 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     }
     if (n.kind === "question" && n.message) {
       const m = messages.get(n.message)
-      if (!m) return null
+      if (!m || (!isOwner(live.me) && (m.project !== n.project || m.ownerOnly))) return null
       return <GodQuestionView note={m} connected={connected} person={live.me?.id}
         projects={live.project} quests={live.quest} pending={replies.get(m.id)} since={since} reply={reply} />
     }
     const quest = n.quest ? quests.get(n.quest) : undefined
     const project = projects.get(quest?.project ?? n.project ?? "")
+    if (!isOwner(live.me) && (!quest || quest.project !== n.project || quest.state !== "push?" || !quest.may?.includes("push"))) return null
     if (quest && isHelp(n)) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision">
       <div className="ib-dhead">
         <div className="ib-dmeta"><span>{project?.name ?? "Ichor"}</span><span>{since}</span></div>
@@ -182,7 +215,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
       <HelpAnswer quest={quest} />
       <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
     </Plate>
-    return <InboxDecision need={n} quest={quest} project={project} since={since}
+    return <InboxDecision need={n} draftKey={questionDraftKey(draftKey(n), live.me?.id)} quest={quest} project={project} since={since}
       connected={connected} error={live.wrong} act={runAct} />
   }
 
@@ -198,7 +231,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
             if (page.current) page.current.scrollTop = 0
           }} />}
         {!!needs.length && <p className="ib-description">{mixed
-          ? "Across all workspaces"
+          ? isOwner(live.me) ? "Across all workspaces" : "Projects you own"
           : questions ? "Every question that waits for your answer." : "Decisions waiting for review"}</p>}
       </header>
       {!connected && <p role="status">Offline. Answers wait for the connection.</p>}

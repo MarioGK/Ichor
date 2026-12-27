@@ -4,7 +4,7 @@
  * a line of light around the card, with nothing over its words. The words themselves are told elsewhere.
  */
 import type { Quest } from "../../types.ts"
-import { onHello, onMoment } from "../live.ts"
+import { onHello } from "../live.ts"
 import { newsSince, type News } from "./happened.ts"
 import { mapOpen } from "./map-place.ts"
 import { metMoment } from "./met.ts"
@@ -14,7 +14,9 @@ import { offerSound } from "./say.ts"
 import { playMomentSound, soundEligible } from "./sound.ts"
 
 const KEY = "effects-here", AWAY = 60_000, STEP = 380, LONG = 1100, MOST = 5
-const quiet = () => document.hidden || reducedMotion() || POWER[prefs().strength] === 0
+const quiet = () => document.hidden || !document.hasFocus() || reducedMotion() || POWER[prefs().strength] === 0
+const typing = () => !!document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+const foreground = () => !!document.querySelector("#effect:not([data-still])")
 
 type ReturnNews = News & { silent: boolean }
 let waiting: ReturnNews[] = []
@@ -29,6 +31,17 @@ export function claimedByMap(ids: string[]) {
   for (const id of ids) lit.add(id)
   waiting = waiting.filter(n => !lit.has(n.quest))
 }
+
+// Live moments already have a scene. Only synthesize news missed during a disconnect.
+const claimed = new Set<string>()
+export function claimNews(id: string, delivery: boolean) {
+  if (delivery) claimedByMap([id])
+  else {
+    claimed.add(id)
+    waiting = waiting.filter(n => n.quest !== id || n.kind === "live")
+  }
+}
+const unclaimed = (n: News) => !(n.kind === "live" ? lit : claimed).has(n.quest) && !waiting.some(w => w.quest === n.quest)
 
 /** When Ichor was last in front of this person on this device. */
 const here = () => { try { return Number(localStorage.getItem(KEY)) || undefined } catch { return undefined } }
@@ -83,13 +96,13 @@ function play(lights: Light[], silent: boolean) {
     const ring = node.appendChild(document.createElement("i")), shine = node.appendChild(document.createElement("b"))
     const full = tone === "part" ? .6 : strength === "calm" ? .7 : 1, wide = strength === "wild" ? 1.05 : 1.02
     const time = { delay, duration: LONG, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "both" as const }
-    ring.animate([{ opacity: 0, transform: `scale(${wide})` }, { opacity: full, transform: "scale(1)", offset: .22 }, { opacity: full, transform: "scale(1)", offset: .6 }, { opacity: 0, transform: "scale(1)" }], time)
+    ring.animate([{ opacity: 0, transform: `scale(${wide})` }, { opacity: full, transform: "scale(1)", offset: .18 }, { opacity: full, transform: "scale(1)", offset: .64 }, { opacity: 0, transform: "scale(1)" }], time)
     if (tone === "part") shine.remove()
-    else shine.animate([{ opacity: 0, transform: "translateX(-100%)" }, { opacity: full, transform: "translateX(-40%)", offset: .2 }, { opacity: 0, transform: "translateX(110%)", offset: .75 }, { opacity: 0, transform: "translateX(110%)" }], time)
+    else shine.animate([{ opacity: 0, transform: "translateX(-100%)" }, { opacity: full, transform: "translateX(-35%)", offset: .18 }, { opacity: 0, transform: "translateX(108%)", offset: .72 }, { opacity: 0, transform: "translateX(110%)" }], time)
     if (light.city) {
       const says = node.appendChild(document.createElement("span"))
       says.textContent = light.live ? `+${light.live} live` : light.you === 1 ? "1 needs you" : `${light.you} need you`
-      says.animate([{ opacity: 0, transform: "translate(-50%, 8px)" }, { opacity: 1, transform: "translate(-50%, 0)", offset: .2 }, { opacity: 1, transform: "translate(-50%, 0)", offset: .8 }, { opacity: 0, transform: "translate(-50%, -4px)" }], { ...time, duration: LONG * 1.6 })
+      says.animate([{ opacity: 0, transform: "translate(-50%, 8px)" }, { opacity: 1, transform: "translate(-50%, 0)", offset: .18 }, { opacity: 1, transform: "translate(-50%, 0)", offset: .78 }, { opacity: 0, transform: "translate(-50%, -4px)" }], { ...time, duration: LONG * 1.6 })
     }
     box.append(node)
     shown.push({ node, light })
@@ -97,7 +110,7 @@ function play(lights: Light[], silent: boolean) {
   live.forEach((l, i) => add(l, i * STEP))
   for (const l of rest) add(l, live.length * STEP)
   follow()
-  const sound = live.length && !silent ? playMomentSound("live", .5) : undefined
+  const sound = live.length && !silent && !typing() ? playMomentSound("live", .5) : undefined
 
   const end = (e?: Event) => {
     if (ending !== end) return
@@ -128,6 +141,11 @@ function look(ms = 4000) {
       waiting = waiting.filter(n => n.kind === "live" && !mapOpen(n.project))
       return
     }
+    // Wait quietly while the person is typing or a foreground effect is playing.
+    if (typing() || foreground()) {
+      if (performance.now() < until) looking = setTimeout(again, 240)
+      return
+    }
     const { lights, found } = places(waiting)
     // Twice the same: the page stands.
     if (lights.length && lights.length === before) {
@@ -153,23 +171,26 @@ export function playWhenBack(all: () => Iterable<Quest>) {
   onHello(h => {
     const last = here(), away = last !== undefined && Date.now() - last > AWAY
     // After a short break of the connection only what went live is news.
-    const list = newsSince(quests(), h.feast, away ? last : undefined).filter(n => !lit.has(n.quest) && !waiting.some(w => w.quest === n.quest))
+    const list = newsSince(quests(), h.feast, away ? last : undefined).filter(unclaimed)
     if (first || h.reconnect) waiting.push(...list.map(returning))
     first = false
     // On a slow phone the page takes long to stand.
     if (!document.hidden) { stay(); look(15_000) }
   })
-  // Went live while the page lay in the background, still connected.
-  onMoment(m => {
-    if (m.name === "delivered" && m.questId && m.project && document.hidden && !lit.has(m.questId)) waiting.push({ silent: true, quest: m.questId, project: m.project, kind: "live", at: m.ended ?? Date.now() })
-  })
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { ending?.(new Event("away")); try { localStorage.setItem(KEY, String(Date.now())) } catch {}; return }
+  function back() {
+    if (document.hidden || !document.hasFocus()) return
     const last = here()
     if (last !== undefined && Date.now() - last > AWAY)
-      waiting.push(...newsSince(quests(), undefined, last).filter(n => !waiting.some(w => w.quest === n.quest)).map(returning))
+      waiting.push(...newsSince(quests(), undefined, last).filter(unclaimed).map(returning))
+    claimed.clear()
     stay()
     look()
+  }
+  addEventListener("blur", () => ending?.(new Event("away")))
+  addEventListener("focus", back)
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { ending?.(new Event("away")); try { localStorage.setItem(KEY, String(Date.now())) } catch {}; return }
+    back()
   })
   addEventListener("hashchange", () => { if (waiting.length) look(1500) })
   // Further down on the page it lights up when one gets there.
