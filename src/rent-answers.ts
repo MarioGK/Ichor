@@ -35,7 +35,10 @@ async function probe() {
     method: "POST", signal: AbortSignal.timeout(45000), body: JSON.stringify(body),
     headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", ...(route === "messages" && { "anthropic-version": "2023-06-01" }) }
   })
-  if (!r.ok) return r.status
+  if (!r.ok) {
+    const ra = r.status === 429 ? parseInt(r.headers.get("retry-after") || "", 10) : NaN
+    return Number.isFinite(ra) && ra > 0 ? "429:" + ra : r.status
+  }
   const data = await r.json()
   const call = route === "messages" ? data.content?.find(x => x.type === "tool_use") :
     route === "responses" ? data.output?.find(x => x.type === "function_call") :
@@ -58,6 +61,11 @@ export const wants = (project: string | undefined): string[] => {
 function backoffFor(code: string | undefined): number {
   if (code === "400" || code === "missing") return timing.permanentMs
   if (code === "429") return timing.limitMs
+  if (code?.startsWith("429:")) {
+    const sec = Number(code.slice(4))
+    if (Number.isFinite(sec) && sec > 0) return Math.min(Math.max(sec * 1000, timing.limitMs), timing.freshMs)
+    return timing.limitMs
+  }
   return timing.againMs
 }
 
