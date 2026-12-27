@@ -30,6 +30,7 @@ import { taskWaits } from "./waits.ts"
 import { tickQuest } from "./turn.ts"
 import { retryVoice } from "./voice-hold.ts"
 import { resetTaskForRetry, reopenQuest } from "./again.ts"
+import { closeRetryQuestions, resumePendingPlan } from "./retry-flight.ts"
 import { restOf, makeLeft } from "./cut.ts"
 import { lineSnapshot } from "./line.ts"
 import { goingState } from "./live.ts"
@@ -293,13 +294,15 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   }
   if (at === "stuck" && q.voiceHold) return save("quest", base)
   if (at === "stuck") {
+    const pending = resumePendingPlan(base, { godNote: undefined, twiceReset: undefined })
+    if (pending) return pending
     const tasks = tasksOf(q)
     for (const t of tasks) if (t.state !== "done") resetTaskForRetry(t as KeptTask)
     const leftTexts = base.reviewOnly ? [] : leftProblems(q)
     if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
     if (tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text, base))
     const next = writeQuest(base, { state: "posted", resuming: undefined, leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, godNote: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, stepFails: undefined, finishFails: undefined, why: undefined, clock: nextHour(q.clock) })
-    closeQuestions(next, "Trying the quest again.")
+    closeRetryQuestions(next)
     return fresh(next) ?? next
   }
   if (at !== "posted") {

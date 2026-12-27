@@ -10,13 +10,14 @@ const dir = mkdtempSync("/tmp/ichor-agent-model-"), home = join(dir, "home")
 mkdirSync(join(home, ".ichor"), { recursive: true }); mkdirSync(join(home, "bin"))
 const ASTRA = "codex/gpt-6.3-astra:medium", OPUS = "claudeAgent/claude-opus-5-6:high", NEON = "antigravity/gemini-4-neon"
 /** What the made-up model proxy answers with. The machine really runs its questions. */
-let silent = new Set<string>()
+let silent = new Set<string>(), statuses = new Map<string, number>()
 const asked: string[] = []
 const away = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(r) {
   const u = new URL(r.url)
   if (u.pathname.startsWith("/v1/")) {
     const { model } = await r.json() as { model: string }; asked.push(`${u.pathname.slice(4)} ${model}`)
     if (u.pathname.endsWith("/messages") !== r.headers.has("anthropic-version")) return new Response("Wrong protocol", { status: 400 })
+    if (statuses.has(model)) return new Response("{}", { status: statuses.get(model)! })
     if (silent.has(model)) return new Response("{}", { status: 502 })
     if (model === "empty") return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }] })
     const input = { a: 73, b: 29 }, fn = { name: "sum", arguments: JSON.stringify(input) }
@@ -120,6 +121,22 @@ try {
   spent(ASTRA); need(model() === OPUS, `At its limit: ${model()}`); clearLimits(); need(model() === ASTRA, "The stand-in stays after the limit.")
   // A model that only one quest wants is asked too.
   need(!canRun("far", "claudeAgent/claude-fable-5-2:low") && wants("p").includes("claudeAgent/claude-fable-5-2"), "A model of a single quest is never asked.")
+  // HTTP 400 (excluded/invalid) and 429 (rate-limited) back off longer than transient 502, while manual retry still works after 15 s.
+  statuses.set("claude-fable-5-2", 400)
+  const t0 = Date.now() + timing.againMs * 2
+  await ask("far", t0)
+  const after400 = asked.length
+  await ask("far", t0 + timing.againMs + 1)
+  need(asked.length === after400, "HTTP 400 must back off beyond againMs.")
+  statuses.set("claude-fable-5-2", 429)
+  await ask("far", t0 + 16_000, true)
+  const after429 = asked.length
+  need(after429 === after400 + 1, "Manual retry must bypass 400 backoff after 15 s.")
+  await ask("far", t0 + 16_000 + timing.againMs + 1)
+  need(asked.length === after429, "HTTP 429 must back off beyond againMs.")
+  statuses.delete("claude-fable-5-2")
+  await ask("far", t0 + 16_000 + timing.limitMs + 1)
+  need(canRun("far", "claudeAgent/claude-fable-5-2:low"), "Model must recover once 429 backoff expires.")
   console.log("Model and server of an agent: a machine without the model is no reason for another one, only a limit is.")
 } catch (e) { console.error(e); code = 1 } finally { away.stop(true); rmSync(dir, { recursive: true, force: true }) }
 process.exit(code)
