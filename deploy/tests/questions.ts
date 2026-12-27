@@ -680,7 +680,7 @@ need(gaskQuestPx >= 44, `The full quest anchor must be at least 44px high (got $
     tasks: [],
     quests: [...madeUp.quests, qCompleted],
     allTasks: madeUp.tasks,
-    project: madeUp.project,
+    project: { ...madeUp.project, live: undefined }, // Keep the intentional “Try it” URL out of the full-page leak check.
     leaders: madeUp.leaders,
     users: [],
     media: [],
