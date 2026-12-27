@@ -19,6 +19,8 @@ When several small quests are ready for review, Ichor can [spread their short ch
 
 For Ichor’s [compiler proof](../../src/ichor-typecheck.ts), the worker must confirm the exact requested commit and tree. Both use the same Git format, either 40 hexadecimal digits for SHA-1 or 64 for SHA-256. In **Proof**, a configuration failure names what to fix, such as disabled checking, an excluded file or tracked incremental state. An interrupted install or incomplete worker response waits for a fresh run. See the [checkout and receipt checks](../../deploy/tests/ichor-typecheck-ids.ts).
 
+To reproduce the SHA-256 defect, the Angel overlays only [the compiler fixture](../../deploy/tests/ichor-typecheck.ts) on a disposable checkout of `e8debcdfd` and runs `bun deploy/tests/ichor-typecheck.ts --sha256-positive`. Confirm that the old verifier waits on a real 64-digit commit and tree. Repeat on the joined candidate and require a fresh compiler exit of 0 and `valid true`. A checkout without the verifier cannot demonstrate this defect.
+
 Previously failing checks run first. If more commands remain than the worker can run at once, [recent timings from this workspace](../../src/proof-order.ts) help start longer checks earlier. [Slow retries](../../src/proving.ts) can run alongside short retries within the same capacity. The [ordering](../../deploy/tests/proof-order.ts) and [retry](../../deploy/tests/proof-retry-overlap.ts) tests check the limits and result order.
 
 ## Release
