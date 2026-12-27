@@ -320,16 +320,26 @@ async function runMatrixForEngine(
 
     // 1. INBOX: multi-part selections, simulated composition/dictation, live storm, unrelated removal, reconnect
     await page.gotoHash(origin, "inbox")
-    await page.waitFor(`!!document.querySelector(${JSON.stringify(qInput)})`, `${label} Inbox question input`)
-    await page.eval(`(() => {
-      const card = document.querySelector(${JSON.stringify(qCard)});
-      card?.querySelector('.gask-part:nth-child(1) .gask-choice:first-child[aria-pressed="false"]')?.click();
-      card?.querySelector('.gask-part:nth-child(2) .gask-choice:first-child[aria-pressed="false"]')?.click();
-    })()`)
+    await page.waitFor(`document.querySelector(${JSON.stringify(qInput)}) &&
+      document.querySelector(".app > main")?.getAnimations().length === 0`, `${label} Inbox question input`)
+    // Each tap must reach a visible choice. Later widths can restore saved picks.
+    for (const part of [1, 2]) {
+      const choice = `document.querySelector(${JSON.stringify(`${qCard} .gask-part:nth-child(${part}) .gask-choice:first-child`)})`
+      await page.eval(`${choice}.scrollIntoView({ block: "center", behavior: "instant" })`)
+      await page.waitFor(`(() => {
+        const button = ${choice}
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return !button.disabled && width >= 44 && height >= 44 &&
+          button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      })()`, `${label} Inbox part ${part} tappable`)
+      await page.eval(`if (${choice}.getAttribute("aria-pressed") === "false") ${choice}.click()`)
+      await page.waitFor(`${choice}.getAttribute("aria-pressed") === "true"`, `${label} Inbox part ${part} selected`)
+    }
     const draft = "Keep focus steady while live updates arrive"
     await simulateInputAndComposition(page, qInput, draft, 5, 19, "backward")
     await page.waitFor(`document.querySelector(${JSON.stringify(qCard)})?.querySelectorAll('.gask-choice[aria-pressed="true"]').length === 2`, `${label} Inbox choices selected`)
     const beforeInbox = await page.eval<Snapshot>(captureJs(qCard, qInput, ".ib-page"))
+    if (vp.mobile) assert.ok(beforeInbox.scrollTop > 0, `${label} Inbox must be scrolled before testing reconnect`)
     if (SHOTS && engine === "chromium" && vp.width === 390) {
       await page.shot(join(SHOTS, "answer-stability-inbox-before-390.png"))
     }
@@ -483,6 +493,7 @@ try {
       if (!cookie) throw new Error(`WebKit sign-in failed (HTTP ${login.status})`)
       const { origin } = new URL(app.url)
       await rawWk.setCookie("ichor", cookie.slice("ichor=".length).split(";")[0]!, origin)
+      await rawWk.setViewport(WIDTHS[0].width, WIDTHS[0].height, "dark", false, true)
       await rawWk.navigate(`${origin}/#inbox`)
       const page: EnginePage = {
         engine: "webkit",
