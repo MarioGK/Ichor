@@ -1,4 +1,6 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { pickScheduleModel, supportedRoutineModel } from "./schedule-model.ts"
+import { projectProvider } from "./project-providers.ts"
 import { isFlash } from "./model-sets.ts"
 import { reviewBranch } from "./angel-review.ts"
 import { onlyEarlierWorkers } from "./prior-worker.ts"
@@ -12,11 +14,11 @@ import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
 import { modelRouteAllowed, OPEN_CODE_CHOICE, pickLevel, splitModel } from "./model-list.ts"
-import { reserve, run, wave, type Ran } from "./servers.ts"
+import { allowed, reserve, run, wave, type Ran } from "./servers.ts"
 import { all, get } from "./store.ts"
 import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
-import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
+import type { Leader, Message, Project, Quest, Run, Server, Task } from "./types.ts"
 import { rentedName } from "./rent-models.ts"
 
 /**
@@ -358,11 +360,18 @@ export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity):
   return probeWorker(s, p, x, Date.now() + 20_000)
 }
 
-async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
+type RoutineLaunch = NonNullable<Message["routineLaunch"]>
+
+export async function findRoutineLaunch(s: Server, p: Project, launch: RoutineLaunch): Promise<Run | null | undefined> {
+  if (launch.server !== s.id) return
+  return probeWorker(s, p, launch, Date.now() + 20_000, true)
+}
+
+async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number, routine = false): Promise<Run | null | undefined> {
   // Transport timeouts can include SSH cleanup. Never hold the caller through that grace period.
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), Math.max(1, deadline - Date.now())) })
-  try { return await Promise.race([readWorker(s, p, x, deadline), timeout]) }
+  try { return await Promise.race([readWorker(s, p, x, deadline, routine), timeout]) }
   finally { clearTimeout(timer) }
 }
 
@@ -396,9 +405,12 @@ function endedWorker(t: ShownThread) {
   return background == null || background === 0 || (Array.isArray(background) && !background.length)
 }
 
-async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
+async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number, routine: boolean): Promise<Run | null | undefined> {
   const left = () => Math.max(1, deadline - Date.now())
-  if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
+  if (routine) {
+    if (s.rented || !(x.title.startsWith("[GOD] ") ? forGods(s) : allowed(p, s))) return
+    if (!supportedRoutineModel(x.model) || serverModel(s, x.model) !== x.model) return
+  } else if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
   const list = await workerList(s, p, left())
   if (!list || Date.now() >= deadline) return
   const candidates: Listed[] = []
@@ -426,13 +438,13 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
         !valid(t.branch) || t.threadId !== row.threadId || t.title !== x.title || t.projectId !== row.projectId ||
         ("branch" in row && row.branch !== t.branch)) return
     if (t.branch !== x.branch) {
-      if (!endedWorker(row) || !endedWorker(t)) return
+      if (routine || !endedWorker(row) || !endedWorker(t)) return
       // Quest launches also need proof that this sibling belongs to an earlier attempt.
       if ((x.questId !== undefined || x.key !== undefined) &&
           !await onlyEarlierWorkers(p, x, [row], async () => t)) return
       continue
     }
-    if (match || row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)) return
+    if (match || (!routine && (row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)))) return
     match = { ...t, link: t.link || row.link || "" }
   }
   if (!match) return null
@@ -445,6 +457,14 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
       value.error || (value.threadId !== undefined && value.threadId !== id) ||
       (value.projectId !== undefined && value.projectId !== projectId)) return
   const opt = optionFor(s.id, there)
+  if (routine) {
+    // A catalog refresh must never round a saved effort or hide missing evidence.
+    if (expected.effort) {
+      const options = Array.isArray(value.options) ? value.options.filter((o: { id?: string }) => o?.id === opt.id) : []
+      if (options.length !== 1 || options[0].value !== expected.effort) return
+    }
+    return { server: s.id, thread: id, link: match.link, branch: x.branch, model: x.model, started: Date.now() }
+  }
   const level = pickLevel(expected.effort, opt.levels)
   if (level) {
     if (!Array.isArray(value.options)) return
@@ -1083,17 +1103,28 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
-export async function start(s: Server, p: Project, x: { questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
+const startingRoutines = new Set<string>()
+
+export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
   if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
   const flashReview = review && isFlash(x.model)
   if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
+  const routine = x.exactRoutine === true
+  if (routine && !supportedRoutineModel(x.model)) throw new WorkerStartRefused("Unsupported routine model.")
+  if (routine && (review || x.questId !== undefined || x.sound || s.rented || (!forGods(s) && !allowed(p, s))))
+    throw new WorkerStartRefused("This routine needs an approved own server and a separate text thread.")
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
+  const claim = routine ? JSON.stringify([p.id, x.branch]) : undefined
+  if (claim) {
+    if (startingRoutines.has(claim)) throw new WorkerStartUnknown()
+    startingRoutines.add(claim)
+  }
   const free = reserve(s.id, x.questId), begun = await wave(s.id)
   try {
-    const guarded = worker(s) && !!(x.guard || x.beforeSubmit)
+    const guarded = routine || worker(s) && !!(x.guard || x.beforeSubmit)
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
     check()
     try { await ready(s, p, false, guarded ? 1 : 3) }
@@ -1117,7 +1148,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
     let replaceOld: Listed | undefined
 
     // A workspace has one God, and its God stays in one thread unless configure does not take effect.
-    if (x.title.startsWith("[GOD] ")) {
+    if (!routine && x.title.startsWith("[GOD] ")) {
       const list = await titled(s, p, x.title)
       if (!list) throw new Error(`The server ${s.id} does not list its agents.`)
       const old = list[0]
@@ -1183,12 +1214,14 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, msg, 120_000)
       const id = read(r.out)?.threadId
       if (typeof id === "string" && (!guarded || id.trim())) {
+        if (routine) return made(id, "") // Verify the branch and configuration below.
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
       if (guarded) {
         const raw = said(r), err = cliError(r, there, x.model)
-        if (!r.lost && modelFailure(raw, there) !== "other") throw new Error(err)
+        if (!r.lost && !routine && modelFailure(raw, there) !== "other") throw new Error(err)
+        if (routine && !r.lost && disabledForProject.test(raw)) throw new WorkerStartRefused(err)
         const noProject = !r.lost && /^(?:error: )?no t3 code project\b/i.test(raw)
         const none = !r.lost && /\bNo thread was created\.(?:\s|$)/.test(raw)
         const offline = /^(?:This rented machine sleeps|The Ichor agent there is not connected)\.$/.test(raw)
@@ -1225,23 +1258,33 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
     }, 180_000)
 
     if (guarded) {
-      const lookup = () => findWorkerStart(s, p, x)
+      const lookup = () => routine ? findRoutineLaunch(s, p, { ...x, server: s.id }) : findWorkerStart(s, p, x)
       const prior = await lookup()
       check()
       if (prior) return prior
       if (prior === undefined) throw new WorkerStartUnknown()
+      if (routine) {
+        const choice = pickScheduleModel(p, forGods(s) ? "god" : "helper", x.model,
+          () => there === x.model && effectiveModel === x.model, s)
+        if ("wait" in choice) throw new WorkerStartRefused(choice.wait)
+        const permission = await projectProvider(s, p, x.model)
+        if (permission !== "enabled") throw new WorkerStartRefused(permission === "disabled"
+          ? "Enable the routine provider for this workspace." : "Could not verify the routine provider for this workspace.")
+        check()
+      }
       await x.beforeSubmit?.()
       check()
       // A negative read cannot rule out a launch still becoming visible.
-      const recover = async () => {
+      const recover = async (expectedId?: string, diagnostic?: string) => {
         const deadline = Date.now() + 8_000
         for (const delay of [0, 250, 750, 1_500]) {
           if (Date.now() + delay >= deadline) break
           if (delay) await Bun.sleep(delay)
-          const found = await probeWorker(s, p, x, deadline)
+          const found = await probeWorker(s, p, x, deadline, routine)
+          if (found && expectedId && found.thread !== expectedId) throw new WorkerStartUnknown()
           if (found) return found
         }
-        throw new WorkerStartUnknown()
+        throw new WorkerStartUnknown(diagnostic)
       }
       // A list begun during persistence or transmission can predate the send.
       const submit = async <T>(send: () => Promise<T>) => {
@@ -1272,7 +1315,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
       }
       check()
       const res = await submit(() => cliStart(fallback ?? message))
-      if ("thread" in res) return res
+      if ("thread" in res) return routine ? await recover(res.thread) : res
       if (res.noProject) known.delete(`${s.id} ${p.id}`)
       if (res.collision) {
         const after = await lookup()
@@ -1281,7 +1324,8 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         throw new WorkerStartUnknown()
       }
       if (res.refused) throw new WorkerStartRefused(`The server ${s.id} started nothing: ${res.err}`)
-      return await recover()
+      // A gateway capacity error alone does not prove that nothing was submitted.
+      return await recover(undefined, routine && modelFailure(res.err, there) !== "other" ? res.err : undefined)
     }
 
     let why = `The server ${s.id} does not list its threads.`
@@ -1339,7 +1383,11 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
       if (n < 3) await Bun.sleep(n * 5_000)
     }
     throw new Error(`The server ${s.id} started nothing: ${why}`)
-  } finally { free(); begun() }
+  } finally {
+    if (claim) startingRoutines.delete(claim)
+    free()
+    begun()
+  }
 }
 
 /** Starts a throwaway scratch thread with sound attachments through the exact same MCP upload + launch code (used for hearing probes). */
