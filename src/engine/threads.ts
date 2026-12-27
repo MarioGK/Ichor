@@ -12,7 +12,9 @@ import { bringFilesWithSound, type BringSoundOptions } from "../files.ts"
 import { getHearing, needsTry } from "../hearing.ts"
 import { rentedName } from "../rent-models.ts"
 import { decideSound } from "../sound.ts"
-import { FLASH_ANGEL } from "../model-sets.ts"
+import { flashImageFailure } from "../flash-image-failure.ts"
+import { failedFlash } from "./flash-recovery.ts"
+import { FLASH_ANGEL, isFlash } from "../model-sets.ts"
 import { atLimit, modelFailure, limitHit, noServer, pick, recordModelError, recordModelFailure, type Wait } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
@@ -55,6 +57,7 @@ export type WaitAnswer = {
   requireFresh?: boolean
   /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
+  flashReview?: boolean
   followUp?: string
   /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
   keep: (r: KeptRun) => boolean
@@ -97,6 +100,14 @@ export async function patient(r: KeptRun): Promise<Seen> {
 
 export type TellPayload = string | { text: string; sound?: t3.SoundSendOptions; went?: Went[] }
 
+function imageError(r: Run, e: unknown): Seen | undefined {
+  if (!(e instanceof t3.AgentFailure)) return
+  const error = { diagnostic: e.diagnostic, why: e.message }
+  if (!flashImageFailure(error)) return
+  looks.delete(r.thread)
+  return { state: "failed", text: "", link: r.link, ...error }
+}
+
 /**
  * Like `patient()`, but a turn that finishes without the asked answer waits a quiet time, asks once in the same thread,
  * and waits the quiet time again before counting the loss. One clock covers empty and in-between answers alike.
@@ -111,12 +122,18 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   if (last && now - last.at < pauseTiming.lookMs && !heard(r)) return busy(last.look)
   let look: t3.Look
   try { look = await t3.look(r) } catch (e) {
+    const image = opts.flashReview && imageError(r, e)
+    if (image) return image
     if (e instanceof t3.AgentFailure && e.gone === "agent") return { state: "failed", text: "", link: r.link, gone: "agent", why: e.message }
     if (e instanceof t3.AgentFailure && e.gone === "server") return { state: "failed", text: "", link: r.link, gone: "server", lost: true, why: e.message }
     return { state: "failed", text: "", link: r.link, why: message(e), lost: true }
   }
   if (sending.has(r.thread)) return busy()
   const at = Date.now()
+  if (opts.flashReview && look.state !== "asks" && look.state !== "busy" && flashImageFailure(look)) {
+    looks.delete(r.thread)
+    return { ...look, state: "failed" }
+  }
   if (look.state === "unknown") {
     const lost = last?.lost ?? at
     looks.set(r.thread, { at, look, started: r.started, lost, pause: last?.pause, refused: last?.refused })
@@ -164,7 +181,9 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     looks.delete(r.thread)
     return look
   }
-  const resumeSend = curRun.asked?.state === "sending"
+  // A restart can lose the acknowledgement. Without a turn count a resend could duplicate it.
+  const resumeSend = curRun.asked?.state === "sending" &&
+    (!opts.flashReview || (curRun.asked.count !== undefined && look.runCount === curRun.asked.count))
   const textHash = look.text ? hash(look.text) : ""
   const progressed = !!last?.pause && (
     textHash !== last.pause.text
@@ -177,7 +196,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     looks.set(r.thread, { at, look, started: r.started, pause })
     return busy(look)
   }
-  if (curRun.asked?.state === "sent") {
+  if (curRun.asked && !resumeSend) {
     looks.delete(r.thread)
     return look
   }
@@ -192,9 +211,14 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     await tellRun(marked, () => opts.followUp ?? prompts.askAnswer(), next => {
       const sent: KeptRun = { ...next, asked: { state: "sent", count, since: marked.asked!.since } }
       if (!opts.keep(sent)) void halt(sent)
-    })
+    }, opts.flashReview ? {
+      guardAsk: "judge",
+      guard: current => count === undefined || current === count,
+    } : undefined)
     return busy(look)
   } catch (e) {
+    const image = opts.flashReview && imageError(r, e)
+    if (image) return image
     if (e instanceof t3.AgentFailure && e.gone === "agent") {
       looks.delete(r.thread)
       return { ...look, state: "failed", gone: "agent", why: e.message }
@@ -221,6 +245,7 @@ export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
 export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
   const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const before = await t3.look(r)
+    if (opts?.guardAsk === "judge" && isFlash(r.model) && flashImageFailure(before)) return false
     if (opts?.guardAsk) {
       if (before.state === "asks" || before.state === "unknown" || before.state === "failed") {
         looks.delete(r.thread)
@@ -561,6 +586,11 @@ export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" |
 
 /** A Leader or a judge that gave nothing to go on with. */
 export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
+  const flash = tier === "judge" && isFlash(r.model)
+  if (flash && flashImageFailure(l)) {
+    void t3.retireReview(r)
+    return failedFlash(q, over(r, l.link), true, what)
+  }
   void settle(r)
   const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined, retryShorter: undefined } : {}
   const failure = recordModelFailure(limitModelOf(r), l)
@@ -577,6 +607,7 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
     const why = l.why ?? "The agent is gone."
     return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why })
   }
+  if (flash) return failedFlash(q, over(r, l.link), false, what)
   const tries = (q.tries ?? 0) + 1
   const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`
   const lost: Event = { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why }
