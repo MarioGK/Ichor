@@ -1628,6 +1628,9 @@ a .gchat-qtitle-text {
 @media (max-width: 759px) {
   .gchat-map { display: none }
 
+  /* WebKit does not always invalidate :has(:focus-within), so the viewport hook marks focus directly. */
+  .app[data-chat-focus] .tabbar { display: none }
+
   .gchat[data-chat-viewport]:has(textarea:focus) {
     padding-bottom: env(safe-area-inset-bottom);
   }
