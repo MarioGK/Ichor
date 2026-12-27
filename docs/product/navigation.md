@@ -59,6 +59,21 @@ Effects show what happened without hiding it. **Strength of effects** under Sett
 
 To preview the catalogue, open Settings → **Look and sound** → **All effects** → **See and play all effects** (`#settings/effects`). The [Effects page](../../src/web/game/effects-page.tsx) lists every moment in the [catalogue](../../src/web/effects/catalogue.ts), every answer to a tap and everything that moves, with what each tells, where it is met and today's real counts. **Play all** runs them in order without changing a quest or counting as met. See the [effects page check](../../deploy/tests/effects-page.ts) and the [caption browser check](../../deploy/tests/effect-caption-page.ts).
 
+## Search for quests
+
+Open **Search** from the menu or press Ctrl+K (⌘K on Mac). Try `my delivered quests last week with screenshots`. Search shows four filters. A quest must match all four.
+
+- **My** means you sent the original wish. Owning the workspace or helping refine the quest doesn’t make you its requester.
+- **Delivered** means the quest is in the Delivered state.
+- **Last week** runs from 00:00 on the previous Monday up to, but excluding, 00:00 this Monday in your device’s local time. With Delivered selected, Search checks when the quest was delivered. Without a delivery filter, it checks when the quest was posted.
+- **With screenshots** means you can see at least one screenshot in the quest’s **Proof**. Mentioning a screenshot in the wish doesn’t count.
+
+Select a filter to inspect or change its value. You can also remove individual filters without retyping your query. For example, remove **My** to include other requesters in the [same search scope](access.md#what-search-can-show). Switch to literal search to look for the original words instead. Quoted searches, conflicting filters and ordinary text fall back to regular search. Quest numbers and commands still work.
+
+While offline, results can be incomplete. Leave Search open and it checks again with your current filters when you reconnect.
+
+See the [Search panel](../../src/web/game/search.tsx), [filter checks](../../deploy/tests/search-filter-panel.ts) and [phone keyboard check](../../deploy/tests/webkit-search-keyboard.ts).
+
 ## Settings and links
 
 Use workspace setup for the name, repository, people, models, servers and release policy of one God. Global Settings covers the account, notifications, appearance, sound, voice and fleet. Open **Teach models** directly in Settings. Look under **More settings** (or **Look and sound**) for [effect preferences](../../src/web/effects/prefs.ts) and [controls](../../src/web/game/effects-controls.tsx): choose effect strength (**None**, **Calm**, **Strong**, **Wild**), sound and loudness per device. When your phone or computer requests reduced motion, Ichor stops movement and shows still status pictures unless you choose **Show effects anyway** for Ichor on that device. Open [the Effects page](../../src/web/game/effects-page.tsx) to preview every moment, tap answer and motion cue on demand without changing live counts, verified by [the Effects page check](../../deploy/tests/effects-page.ts) and [effects performance check](../../deploy/tests/effects-fast.ts). With sound enabled, [action cues vary](../../deploy/tests/sound-variety.ts) slightly with each tap. [Switching Gods](../../deploy/tests/sound-gods.ts) by touch or Alt and a number plays a short bell. Use Back to return to the previous screen. Search settings by purpose. See [settings checks](../../deploy/tests/settings-priority.ts). Wait for the server to confirm **Saved** before relying on a change. The owner can put a God to rest and find it under Archive.
