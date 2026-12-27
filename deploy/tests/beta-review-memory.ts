@@ -31,14 +31,14 @@ try {
   assert.equal(room(tight), 0)
   assert(room({ ...worker, load: tight.load }) > 0)
   const deployed = { ...beta, load: { ...beta.load!, freeGb: 4.6, totalGb: 4.9 } }
-  assert(room(deployed, undefined, { agents: 1, fresh: 0, memoryPending: 0, siblings: 0 }) > 0)
+  assert.equal(room(deployed, undefined, { agents: 1, fresh: 0, memoryPending: 0, siblings: 0 }), 0, "Two 2.1 GiB processes exhausted the 5 GiB home")
   assert.equal(room(deployed, undefined, { agents: 2, fresh: 0, memoryPending: 0, siblings: 0 }), 0)
   const larger = { ...beta, load: { ...beta.load!, freeGb: 5, totalGb: 8 } }
   const release = reserve(beta.id)
   assert.equal(room(larger), 0, "A second pending provider needs 3.5 GiB above the reserve")
   assert(room({ ...larger, load: { ...larger.load, freeGb: 5.2 } }) > 0)
   release()
-  console.log("One pending review fits a 3 GB home. A larger home can run two. Worker capacity is unchanged.")
+  console.log("One pending review fits the 3 and 5 GiB homes. A larger home can run two. Worker capacity is unchanged.")
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

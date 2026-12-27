@@ -50,6 +50,16 @@ function borrowedFrom(q: Kept, t: KeptTask) {
   return owner
 }
 
+// mergeAndFinish can fast-forward the quest branch while a sibling waits.
+// q.commit remains the revision that failed the shared check.
+function completedSibling(q: Kept, t: KeptTask) {
+  const siblings = (tasksOf(q) as KeptTask[]).filter(other =>
+    other.id !== t.id && other.role === "repair" && other.state === "done" && other.base === q.commit &&
+    other.run?.ended && other.run.thread !== t.run?.thread && other.run.branch !== t.run?.branch &&
+    other.commit !== q.commit && other.proved === other.commit && sameGitObjectFormat(other.commit, q.commit))
+  return siblings.length === 1 ? siblings[0] : undefined
+}
+
 export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
   const owner = borrowedFrom(q, t)
   if (!owner) return false
@@ -70,18 +80,21 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
     const files = await writerSnapshot(s, p.id, p.url, r.branch!, thread.worktreePath, "", true).catch(() => undefined)
     if (files?.changed !== false || files.saved !== owner.commit) return false
   } else if (!/^a37-[a-f0-9]{6}$/.test(r.server) || (!t.parked?.unsentRepair && t.parked?.why !== `${r.server} did not answer.`)) return false
-  const B = branchOf(q)
+  const B = branchOf(q), sibling = completedSibling(q, t)
   const checked = await gitRead(p, `[ "$(git remote get-url origin)" = "$URL" ]
 git merge-base --is-ancestor "$SOURCE" "$QUEST"
+if [ -n "$ADVANCE" ]; then git merge-base --is-ancestor "$QUEST" "$ADVANCE"; fi
 git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$B-$N-*" "$PARKED"`,
-    { URL: p.url, SOURCE: owner.commit!, QUEST: q.commit!, B, OLD: r.branch!, N: String(t.n), PARKED: parkedRef(r) },
-    { need: [owner.commit!, q.commit!] })
+    { URL: p.url, SOURCE: owner.commit!, QUEST: q.commit!, ADVANCE: sibling?.commit ?? "", B, OLD: r.branch!, N: String(t.n), PARKED: parkedRef(r) },
+    { need: [owner.commit!, q.commit!, sibling?.commit ?? ""] })
   const refs = checked.out.trim().split("\n")
-  if (!checked.ready || !checked.ok || refs.length !== 2 || !refs.includes(`${q.commit}\trefs/heads/${B}`) ||
-      !refs.includes(`${owner.commit}\trefs/heads/${r.branch}`)) return false
+  const advanced = !refs.includes(`${q.commit}\trefs/heads/${B}`)
+  if (!checked.ready || !checked.ok || refs.length !== 2 || !refs.includes(`${owner.commit}\trefs/heads/${r.branch}`) ||
+      (advanced && (!sibling || !refs.includes(`${sibling.commit}\trefs/heads/${B}`)))) return false
   if (s && revision !== await terminalRevision(p, t, true)) return false
   const latest = get("server", r.server)
-  if (!current() || (latest && originOf(latest, p)) !== (s && originOf(s, p))) return true
+  if (!current() || (advanced && completedSibling(q, t) !== sibling) ||
+      (latest && originOf(latest, p)) !== (s && originOf(s, p))) return true
   // Preserve the parked reference for ordinary pickup if the remote advances.
   // Next tick recomputes the attempt key and starts on the repair's own branch.
   save("task", { ...t, run: undefined, together: undefined, providerRecovery: undefined } as KeptTask)

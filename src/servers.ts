@@ -355,11 +355,12 @@ function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd, now = Date
   const headroom = memoryHeadroom(l)
   if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
   const c = occupancy ?? crowd(s.id, quest, l)
-  // One review provider exceeded 1.6 GiB on beta before a previous outage.
+  // Two simultaneous 2.1 GiB compiler processes exhausted the 5 GiB review home.
   // T3 and OpenCode share this small home. Reserve their baseline once and
   // keep room for each turn's peak even after startup readings stabilize.
   if (forGods(s)) {
     const peak = 1.75
+    if ((c.agents + 1) * 2.25 + 0.85 > l.totalGb && c.agents > 0) return undefined
     const available = Math.min(headroom - c.memoryPending * peak, l.totalGb - 0.85 - c.agents * peak)
     if (available < peak) return undefined
     return { l, memHead: available, siblings: c.siblings }

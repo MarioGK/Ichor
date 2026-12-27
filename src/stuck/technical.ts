@@ -53,8 +53,16 @@ function technicalQuestion(text: string, worker: KeptTask | undefined) {
 
 // Legacy cards can paraphrase the saved retry question after a lost review.
 // Require both versions to request the same review of this checked revision.
+function proofReset(q: Kept) {
+  const c = q.help?.case, e = q.events?.at(-1)
+  return q.why === "The Angel needs current TypeScript proof and a fresh review." &&
+    !q.provedCommit && !q.tested && c?.what === "twice" && c.step === "judge" &&
+    e?.what === "lost" && e.who === "judge" && e.cause === "answer" && e.at === c.since &&
+    /^The Angel gave no verdict with proof\b/.test(e.why ?? "")
+}
+
 function resumeReview(q: Kept, text: string) {
-  if (!q.commit || q.provedCommit !== q.commit || text.split("?").length !== 2 || !text.endsWith("?")) return false
+  if (!q.commit || (q.provedCommit !== q.commit && !proofReset(q)) || text.split("?").length !== 2 || !text.endsWith("?")) return false
   const request = `Should Q${q.n} resume Flash review`
   const [facts, rest, extra] = text.split(request)
   if (rest === undefined || extra !== undefined) return false
@@ -94,7 +102,7 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
   } else {
     const run = c ? c.run : q.judge
     if (cause !== "answer" || !run?.ended || !isFlash(run.model) || !q.commit
-      || !/^The Angel gave no verdict with proof\b/.test(q.why ?? "")
+      || (!/^The Angel gave no verdict with proof\b/.test(q.why ?? "") && !proofReset(q))
       || (q.flashFailures?.commit === q.commit && q.flashFailures.stop)) return false
   }
   const resume = !!c && !!text && resumeReview(q, text)
