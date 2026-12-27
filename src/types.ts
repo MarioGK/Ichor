@@ -789,6 +789,10 @@ export type Quest = {
   id: string
   n: number
   project: string
+  /** Stable Atlas home, independent of subsequent Leader and plan changes. */
+  city?: { key: string; name: string; founder: string; at: number }
+  /** Last transition out of outstanding work. Absent while outstanding. */
+  cityIdleAt?: number
   /** Its hour: at most 60 minutes from posting to live. */
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */

@@ -7,6 +7,7 @@ import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
 import { loadPrivate, openPrivateStore, PRIVATE_COLLECTION, privateWritesPending, takePrivateEvent } from "./private-store.ts"
+import { assignCity, cityIdleAt } from "./city-life.ts"
 import { deletedQuests } from "./deleted-quests.ts"
 import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
@@ -56,7 +57,15 @@ export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
     const outcomeId = next.state === "stuck" || next.state === "stopped"
       ? old?.state === next.state ? old.outcomeId : newId()
       : undefined
-    if (next.outcomeId !== outcomeId) return keep(kind, { ...next, outcomeId } as Docs[K])
+    const project = maps.project.get(next.project)
+    const prior = old?.project === next.project ? old : undefined
+    const city = prior?.city ?? (project
+      ? assignCity(project, prior ?? next, all("quest"), all("leader"))
+      : next.city)
+    const idle = cityIdleAt(prior, next, Date.now())
+    if (next.outcomeId !== outcomeId || next.city !== city || next.cityIdleAt !== idle) {
+      return keep(kind, { ...next, outcomeId, city, cityIdleAt: idle } as Docs[K])
+    }
   }
   return keep(kind, preservePeople(kind, doc))
 }
