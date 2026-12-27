@@ -54,12 +54,12 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
   const report = (target: Quest) => {
     if (target.id === selected.id) {
       if (!turn.done.steers?.some(x => x.notes.includes(m.id))) {
-        turn.done.steers = [...(turn.done.steers ?? []), { quest: target.n, do: "add", text: m.text, notes: [m.id] }]
+        turn.done.steers = [...(turn.done.steers ?? []), { quest: target.n, questId: target.id, resultId: target.id, do: "add", text: m.text, notes: [m.id] }]
       }
       return finish(`I added your request to quest ${selected.n}.`, false, target)
     }
     if (!turn.done.quests?.some(x => x.notes.includes(m.id))) {
-      turn.done.quests = [...(turn.done.quests ?? []), { n: target.n, title: target.title, notes: [m.id] }]
+      turn.done.quests = [...(turn.done.quests ?? []), { n: target.n, questId: target.id, title: target.title, notes: [m.id] }]
     }
     return finish(`I opened quest ${target.n} as a follow-up to quest ${selected.n}.`, false, target)
   }

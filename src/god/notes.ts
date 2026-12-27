@@ -1,5 +1,6 @@
-import { applySettledCorrection, hideSecretReply } from "../decide.ts"
+import { applySettledCorrection, hideSecretReply, isOwnerNote } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
+import { validSource } from "./targets.ts"
 import { directStatus } from "../direct-status.ts"
 import { chatQuest, requireChatQuest } from "./quest-chat.ts"
 import { freshNote } from "../fresh-notes.ts"
@@ -14,7 +15,7 @@ import { hide } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
 import { dropQuestCase, fallbackAsk, isWakeActive, matchesWake } from "../stuck.ts"
 import * as t3 from "../t3.ts"
-import type { Cite, Fresh, Message, Project, Quest, ReplyRef, Run, Went } from "../types.ts"
+import type { Cite, Fresh, Message, Project, ReplyRef, Run, Went } from "../types.ts"
 import {
   aboutQuestOf,
   aboutTiming,
@@ -172,6 +173,7 @@ export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; tex
     p = project(p.id)!
   }
   const old = m.id ? get("message", m.id) : undefined
+  if (old && old.project !== p.id) throw new Error("That message is not here.")
   if (old) return old
   if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   const hidden = hideSecretReply(p.id, m.text, m.re?.message)
@@ -185,7 +187,8 @@ export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; tex
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about)
   const note = { id, ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
   const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
-  if (!saved.questChat && saved.note === "open" && saved.re?.message?.startsWith("settled-")) {
+  if (clarifyLostReply(p, saved)) return get("message", saved.id) ?? saved
+  if (!saved.questChat && saved.note === "open" && saved.re?.message?.startsWith("settled-") && validSource(p, saved)) {
     applySettledCorrection(p, [saved], close)
     return get("message", saved.id) ?? saved
   }
@@ -196,17 +199,34 @@ export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; tex
   return saved
 }
 
+// An owner can recover a lost quest reply without sending its contents to
+// the model or allowing any command against the other workspace.
+function clarifyLostReply(p: Project, m: Note) {
+  if (m.project !== p.id || m.note !== "open" || m.questChat !== undefined || !isOwnerNote(m)
+    || !m.re?.quest || m.re.message || get("quest", m.re.quest)?.project === p.id) return false
+  const id = `reply-${m.id}-${m.at}`
+  const text = "Which quest should I update? Please give one quest number and the change."
+  if (!get("message", id)) save("message", { id, project: p.id, from: "god", ownerOnly: true, asks: true, text, at: Date.now() })
+  close(m, "answer", undefined, text)
+  return true
+}
+
+// A crash can leave several campaign parts saved before the note closes.
+function closeLinked(m: Note) {
+  const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
+  if (!first) return false
+  close(m, "quest", first, undefined, undefined, rest)
+  return true
+}
+
 /** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
 export function fallbackAbout(p: Project, m: Note): boolean {
   const cur = get("message", m.id) as Note | undefined
   if (!cur || cur.note !== "open" || !cur.about || cur.wake || cur.questChat !== undefined) return false
   if (project(p.id)?.archived) return false
+  if (!validSource(p, cur)) return false
   if (consumeDeletion(p, cur)) return true
-  const existing = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(cur.id))
-  if (existing) {
-    close(cur, "quest", existing)
-    return true
-  }
+  if (closeLinked(cur)) return true
   const q = aboutQuestOf(p, cur)
   if (!q) return false
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
@@ -221,7 +241,7 @@ export function settleNotes(p: Project) {
   const now = Date.now()
   const currentOpen = openNotes(p)
   // Unrelated pending guest messages are not part of an authenticated correction.
-  for (const m of currentOpen) if (m.questChat === undefined && m.re?.message?.startsWith("settled-")) applySettledCorrection(p, [m], close)
+  for (const m of currentOpen) if (m.questChat === undefined && m.re?.message?.startsWith("settled-") && validSource(p, m)) applySettledCorrection(p, [m], close)
   for (const m of openNotes(p)) {
     // Quest Chat must recover the private reply as well as any linked work.
     if (m.questChat !== undefined) {
@@ -245,8 +265,8 @@ export function settleNotes(p: Project) {
         continue
       }
     }
-    const q = all("quest").find(q => (q as Quest & { notes?: string[] }).notes?.includes(m.id))
-    if (q) { close(m, "quest", q); continue }
+    if (clarifyLostReply(p, m) || !validSource(p, m)) continue
+    if (closeLinked(m)) continue
     if (m.about && !heldTranscript(m) && ((m.missed ?? 0) >= MISSES || now - m.at >= aboutTiming.waitMs)) {
       fallbackAbout(p, m)
     }
