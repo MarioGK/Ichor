@@ -41,8 +41,18 @@ Create `$ICHOR_HOME/automation-paused` before starting the service. Verify `auto
 
 ## Release and verify
 
-Follow the [branch rules](../../AGENTS.md). Quest tasks push only their assigned branch. For an authorized direct release, integrate current main, run the affected tests and `bun run starts`, inspect the diff and push normally. The [follower](../../deploy/follow.ts) watches main on beta and rolls back a version that fails to answer.
+Follow the [branch rules](../../AGENTS.md). Quest tasks push only their assigned branch. Direct shipping to `main` remains limited to the owner asking or Ichor itself being down.
 
-Documentation and test changes can advance the reported version without restarting the application. Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check health, then exercise the changed path on the live service. If the release is broken, revert the offending commit through Git and verify the replacement. For individual quest reversals see [delivery](delivery.md).
+The [ship command](../../deploy/ship.ts) (`bun run ship "what changed"`) checks startup, commits the change, fetches and rebases onto current `origin/main`. On the exact final clean commit the [release check](../../deploy/ship-check.ts) repeats startup and independently runs `bun x tsc --noEmit` from the root across `src` and all `deploy`, including `deploy/tests`. Each attempt records the full clean commit SHA, command, exit code and diagnostics from stdout and stderr, and the outcome. Missing, stale or incomplete coverage, inconclusive results and nonzero exits block shipping. On infrastructure failure, wait and retry without pushing. The check backs off for half a second and then one second, stopping after three attempts.
+
+For an authorized manual push, use the same procedure.
+
+1. Commit, run `git fetch origin main` and `git rebase origin/main`, inspect the final diff and run the affected tests.
+2. Record `git rev-parse HEAD` and confirm `git status --porcelain` is empty. Run `bun run starts` and the full root `bun x tsc --noEmit` with fresh build information. Verify coverage and keep the same evidence as the automated check. You can run both checks with `bun -e 'import { checkedCommit } from "./deploy/ship-check.ts"; console.log(await checkedCommit())'`.
+3. Immediately recheck cleanliness and the unchanged SHA, then push only that explicit checked SHA to `main` without force (`git push origin <full-sha>:main`). After any change or rejected push, fetch, rebase and repeat both checks for fresh evidence.
+
+The [shipping regression](../../deploy/tests/ship.ts) uses a disposable Git remote to exercise a late type error exclusively in `deploy/tests`, failed verification, rejected pushes and recovery.
+
+Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check health, then exercise the changed path on the live service. The [follower](../../deploy/follow.ts) watches `main` on beta and rolls back a version that fails to answer. If the release is broken, run `git revert` on the offending commit, integrate and rebase, run the same fresh startup and `bun x tsc --noEmit` verification on the corrected final clean commit, push that checked SHA without force, verify the live replacement, and say so. Documentation and test changes can advance the reported version without restarting the application. For individual quest reversals see [delivery](delivery.md).
 
 The [full check](../../deploy/check.ts) discovers [the handbook check](../../deploy/tests/product-docs.ts). Run it directly as `bun deploy/tests/product-docs.ts` when editing these pages. See the [handbook workflow](README.md) for handling concurrent changes.
