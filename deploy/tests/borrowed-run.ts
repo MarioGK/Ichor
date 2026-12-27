@@ -32,6 +32,7 @@ try {
   save("server", { id: "delta", ssh: "worker.invalid", on: true,
     load: { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 8, totalGb: 16, diskGb: 100 } })
   const thread = "mcp:former", at = Date.now() - 10_000
+  let cleared = false, settled = false, receipt = true
   let dirty = false, queued = false, race = false, siblingRace = false
   const read = () => get("task", "repair") as KeptTask
   const reply = (out: string) => ({ ok: true, out, err: "" })
@@ -43,8 +44,9 @@ try {
       const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
       return { ok: code === 0, out, err }
     }
-    if (script.includes("@terminal")) return reply(queued ? "" : "@terminal 0123456789abcdef")
-    if (script.includes("thread show")) return reply(JSON.stringify({ thread: { threadId: thread, branch, status: "completed", worktreePath: root }, messages: [] }))
+    if (script.includes("@cleared")) return reply(receipt && !queued && env.COMMIT === tip && env.WORK === root ? "@cleared 0123456789abcdef" : "")
+    if (script.includes("@terminal")) return reply(queued || cleared ? "" : "@terminal 0123456789abcdef")
+    if (script.includes("thread show")) return reply(JSON.stringify({ thread: { threadId: thread, branch, status: "completed", settled, worktreePath: root }, messages: [] }))
     if (script.includes("@writer")) return reply(`@writer ${"a".repeat(64)} ${dirty ? "changed" : "clean"} ${tip}`)
     return { ok: false, out: "", err: "Unexpected worker command" }
   }
@@ -134,6 +136,19 @@ try {
   queued = true
   assert.equal(await detachBorrowedRun(p, live.q, live.t), false)
   queued = false
+  cleared = true
+  const unsent = save("task", { ...live.t, parked: { ...live.t.parked!, unsentRepair: true } } as KeptTask) as KeptTask
+  assert.equal(await detachBorrowedRun(p, live.q, unsent), false, "An unsettled worker needs a checkout")
+  settled = true
+  receipt = false
+  assert.equal(await detachBorrowedRun(p, live.q, unsent), false, "Missing proof of the saved branch")
+  receipt = true
+  assert.equal(await detachBorrowedRun(p, live.q, unsent), true, "Settled builder retained its exact branch after workspace cleanup")
+  assert.equal(read().run, undefined)
+  assert.equal(get("task", live.owner.id), live.owner)
+  console.log("An unsent repair can outlive a settled checkout only with an exact retained branch.")
+  cleared = settled = false
+  save("task", live.t)
   race = true
   await detachBorrowedRun(p, live.q, live.t)
   assert.equal(read().tries, 1)
