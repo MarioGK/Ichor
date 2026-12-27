@@ -9,9 +9,6 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { Message, Project, Quest } from "../../src/types.ts"
 import type { ScopeCounts } from "../../src/web/counts.ts"
 import { GodHead } from "../../src/web/game/chat/head.tsx"
-import { isActiveProgressStage, messageProgress } from "../../src/web/game/chat/message-progress.ts"
-import { MessageProgressList } from "../../src/web/game/chat/message-progress.tsx"
-import { ChatRequestsProgress, openQuestionIds } from "../../src/web/game/chat/requests.tsx"
 import type { GoldItem } from "../../src/web/game/chat/stream.tsx"
 import {
   attach,
@@ -79,6 +76,36 @@ function makeScope(needsYou: number, running = 0, waiting = 0): ScopeCounts {
     agents: [],
   }
 }
+
+// Exercise the same header on both revisions before loading the chat-only progress modules.
+// The former header only displayed Map when its caller supplied the action.
+const legacyActions = { onMap: () => {} }
+const headHtml = renderToStaticMarkup(createElement(GodHead, {
+  project: wsA,
+  gods: [wsA],
+  quests: [],
+  countsScope: makeScope(2, 1, 0),
+  thinking: [],
+  onBack: () => {},
+  onBoard: () => {},
+  ...legacyActions,
+  onPlan: () => {},
+  onDecisions: () => {},
+  onSettings: () => {},
+  now: NOW,
+}))
+assert.doesNotMatch(headHtml, /gchat-map|>Map</, "Map button must be removed from GodHead")
+assert.match(headHtml, /gchat-plan/)
+assert.match(headHtml, /Plan first/)
+assert.match(headHtml, /gchat-decisions/)
+assert.match(headHtml, /Decisions/)
+assert.match(headHtml, /data-you="true"/)
+assert.match(headHtml, /gchat-board/)
+assert.match(headHtml, /Quests/)
+
+const { isActiveProgressStage, messageProgress } = await import("../../src/web/game/chat/message-progress.ts")
+const { MessageProgressList } = await import("../../src/web/game/chat/message-progress.tsx")
+const { ChatRequestsProgress, openQuestionIds } = await import("../../src/web/game/chat/requests.tsx")
 
 function renderList(over: {
   project?: Project
@@ -324,30 +351,8 @@ assert.match(wsBHtml, /data-message-id="beta-1"/)
 assert.doesNotMatch(wsBHtml, /data-message-id="req-1"/)
 
 // ==========================================================================
-// 4. GodHead retained actions (no Map button)
+// 4. Guest and archived GodHead actions
 // ==========================================================================
-const headHtml = renderToStaticMarkup(createElement(GodHead, {
-  project: wsA,
-  gods: [wsA],
-  quests: [],
-  countsScope: makeScope(2, 1, 0),
-  thinking: [],
-  onBack: () => {},
-  onBoard: () => {},
-  onPlan: () => {},
-  onDecisions: () => {},
-  onSettings: () => {},
-  now: NOW,
-}))
-assert.doesNotMatch(headHtml, /gchat-map|>Map</, "Map button must be removed from GodHead")
-assert.match(headHtml, /gchat-plan/)
-assert.match(headHtml, /Plan first/)
-assert.match(headHtml, /gchat-decisions/)
-assert.match(headHtml, /Decisions/)
-assert.match(headHtml, /data-you="true"/)
-assert.match(headHtml, /gchat-board/)
-assert.match(headHtml, /Quests/)
-
 const guestHeadHtml = renderToStaticMarkup(createElement(GodHead, {
   project: wsA,
   gods: [wsA],
