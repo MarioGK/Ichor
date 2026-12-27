@@ -12,6 +12,7 @@ const next = new Map<string, number>()
 const full = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 
 export function timedOut(q: Kept) {
+  if (q.help?.case || q.help?.pending || q.questions?.some(x => x.state === "open")) return false
   if (manualOnly || q.state !== "stuck" || !q.pushed || !q.commit || q.broke || q.backWanted || q.undo || q.reviewOnly || q.joined || q.resuming) return false
   const last = q.events?.findLast(e => e.what === "stuck")
   return last?.cause === "live" && !!last.why?.startsWith("It is on ") && last.why.includes("after 30 minutes")
@@ -21,21 +22,11 @@ export function lateMates(p: Project, commit: string) {
   return (all("quest") as Kept[]).filter(q => q.project === p.id && q.commit === commit && timedOut(q))
 }
 
-export async function onMain(p: Project, want: string, running: string, run = git) {
-  const g = await run(p, `c=$(git rev-parse -q --verify "$RUN^{commit}" 2>/dev/null) || { echo @unknown; exit 0; }
-if git merge-base --is-ancestor "$COMMIT" "$c" && git merge-base --is-ancestor "$c" "origin/$MAIN"; then echo @live
-elif git merge-base --is-ancestor "$c" "$COMMIT"; then echo @older
-else echo @not; fi`,
-    { RUN: running, COMMIT: want })
-  if (!g.ready || !g.ok) return
-  if (/^@live$/m.test(g.out)) return "live"
-  if (/^@older$/m.test(g.out)) return "older"
-}
-
 function candidate(q: Kept) {
-  // Timed-out releases share a page check before any member resumes.
-  if (q.resuming || timedOut(q)) return
   if (q.state !== "stuck" || q.broke || q.backWanted || q.undo || q.reviewOnly || q.joined || !q.commit || !full.test(q.commit)) return
+  // Recorded failures have their own authorization and release checks.
+  if (q.resuming || q.events?.findLast(e => e.what === "stuck")?.cause) return
+  if (q.help?.case || q.help?.pending || q.questions?.some(x => x.state === "open")) return
   if (q.pushed !== undefined) return [q.commit]
   // Without a push receipt, never accept a branch's starting point or an unfinished repair.
   const tasks = tasksOf(q)

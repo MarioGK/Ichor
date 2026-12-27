@@ -37,6 +37,8 @@ try {
   const plan = planProveAll([{ id: "q", tasks }], j)
   assert.deepEqual(plan.bases, [base, main], "Only the task already on main needs its original comparison")
   assert.deepEqual(plan.wants.map(w => w.before), [true, true])
+  const mixed = planProveAll([{ id: "q", tasks, comparisonMain: base }], j)
+  assert.deepEqual(mixed.bases, [base, main], "A verified quest base must not replace main for a pending task")
   console.log("Already shipped feature compared with its original base, pending follow-up compared with current main.")
 } finally {
   rmSync(cwd, { recursive: true, force: true })
