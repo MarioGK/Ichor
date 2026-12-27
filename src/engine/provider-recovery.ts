@@ -150,7 +150,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     if (queued) {
       if (task.parked?.snapshot && task.parked.snapshot !== saved)
         return block("The saved worker edits changed. Checking the original checkout.")
-      task = store(task, { ...claim, phase: "waiting", why: "" })
+      task = store(task, { ...claim, saved, phase: "waiting", why: "" })
       if (await confirm() && owns()) return task
       return
     }

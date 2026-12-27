@@ -21,7 +21,7 @@ const { recoverProvider } = await import("../../src/engine/provider-recovery.ts"
 const { looks } = await import("../../src/engine/threads.ts")
 const { currentWait, taskWaits } = await import("../../src/engine/waits.ts")
 const { resetTaskForRetry } = await import("../../src/quests.ts")
-const { look, titles } = await import("../../src/t3.ts")
+const { look, titles, PICKUP } = await import("../../src/t3.ts")
 const root = join(home, "ichor/projects/demo"), origin = join(home, "origin.git")
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture",
   "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim()
@@ -109,7 +109,7 @@ byAgent.run = async (_, script, env, input) => {
     assert.equal(git(origin, "show", env.BASE!.replace(/^origin\//, "") + ":file"), "edit " + thread)
     return reply(JSON.stringify({ threadId: "replacement" }))
   }
-  assert.ok(script.includes("@writer") || script.includes("has_parked") || script.includes("statev2.sqlite"), script.slice(-150))
+  assert.ok(script.includes("@writer") || script.includes(PICKUP) || script.includes("statev2.sqlite"), script.slice(-150))
   if (env.SAVE) saves++
   const proc = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, ...env, HOME: home } })
   assert.equal(proc.status, 0, proc.stderr)
