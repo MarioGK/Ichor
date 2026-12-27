@@ -116,7 +116,7 @@ const task2: Task = {
   n: 2,
   title: "Keep subject line",
   brief: "Persist the draft subject.",
-  after: ["t-sum-1"],
+  after: [task1.n],
   state: "running",
   tries: 1,
 }
@@ -278,7 +278,7 @@ const task2: Task = {
     ["member-restricted", { tasks: [{ ...task1, result: "Private task result" }] }],
   ] as const) {
     const q = label === "member-restricted" ? { ...privateQuest, may: [] as NonNullable<Quest["may"]> } : privateQuest
-    const html = renderPage(q, over)
+    const html = renderPage(q, { ...over, tasks: [...over.tasks] })
     const region = summaryRegion(html, label)
     assertOutsideClosedFolds(html, region, label)
     assert.doesNotMatch(plainText(region), /Private owner|Private delay|Private amendment|Private original|Private question|Private task result/)
@@ -289,7 +289,7 @@ const task2: Task = {
 
 // 8. Wish identical to heading title is omitted inside Quest summary to avoid verbatim repetition.
 {
-  const sameWishQuest: Quest = { ...baseQuest, wish: undefined, goal: undefined, title: "Fix mobile header" }
+  const sameWishQuest: Quest = { ...baseQuest, wish: undefined, goal: "", title: "Fix mobile header" }
   const html = renderPage(sameWishQuest, { tasks: [] })
   const region = summaryRegion(html, "dedupe-wish")
   assert.equal(field(region, "wish"), undefined, "dedupe-wish: wish matching title must not repeat inside Quest summary")
