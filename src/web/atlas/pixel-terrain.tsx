@@ -232,10 +232,17 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
   }
   function pine(x: number, y: number, size: number, depth = 0) {
     if (size < 3) return
+    // Choose the tree before checking the bend so the rest of the forest stays put.
+    const snag = pick(5) === 0 && size >= 8
+    const halfWidth = Math.ceil(size/4)
+    for (let row = y-size; row < y; row++) {
+      const span = rows[row]
+      if (span && x+halfWidth >= span.start && x-halfWidth < span.start+span.length) return
+    }
     const col = pal.trees[depth]!
     const rim = depth === 2 ? pal.treeRimFar : pal.treeRim
     rect(x, y-size, 1, size, INK)
-    if (pick(5) === 0 && size >= 8) {
+    if (snag) {
       // Bare twisted Gothic snag with angular branches.
       for (let i = 2; i < size-2; i += 3) {
         const dir = (i+x)%2 ? 1 : -1
