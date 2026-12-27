@@ -605,6 +605,12 @@ export type QuestionCorrection = {
   sent?: boolean
   atRunCount?: number
 }
+export type AnswerAttribution = {
+  name: string
+  role: "global" | "project"
+  action: "answered" | "corrected"
+  at: number
+}
 export type Question = {
   id: string
   n: number
@@ -625,6 +631,10 @@ export type Question = {
   ended?: number
   repeat?: RepeatEvidence
   ownerAction?: string
+  /** Private receipt links in acceptance order. */
+  answerActions?: string[]
+  /** Browser projection only. */
+  answerAttribution?: AnswerAttribution[]
   answerRevision?: number
   correction?: QuestionCorrection
   repeatEligible?: boolean

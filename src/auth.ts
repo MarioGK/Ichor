@@ -64,6 +64,15 @@ export function live(hash: string): Me | undefined {
 }
 export const session = (r: Request) => { const t = read(r, "ichor"); return t ? live(sha(t)) : undefined }
 
+/** Only a live account session can supply a human name for an action receipt. */
+export function sessionAccount(hash: string, actor: string) {
+  const s = sessions.get(hash)
+  const user = get("user", actor)
+  if (!s || s.hash !== hash || s.via !== "ts" || s.user !== actor || !s.email || !user || s.email !== user.email || user.id !== actor
+    || actor === "owner" || actor === "ichor-try" || live(hash)?.id !== actor) return
+  return user
+}
+
 /** Returns the cookie of a new session. `email` is only what TerraScale has verified. */
 function openSession(user: string, email: string, via: string) {
   const t = token(), now = Date.now(), hash = sha(t)

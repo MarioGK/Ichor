@@ -359,6 +359,40 @@
   color: var(--silver);
 }
 
+.gask-attribution {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gask-attribution-item {
+  margin: 0;
+  font-size: var(--size-1);
+  line-height: 1.4;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.gask-attribution-action,
+.gask-attribution-name {
+  font-weight: 680;
+  color: var(--silver);
+}
+
+.gask-attribution-role,
+.gask-attribution-time {
+  color: var(--dim);
+}
+
+.gask-attribution-time {
+  font-variant-numeric: tabular-nums;
+}
+
 .gask-answered-text {
   margin: 0;
   font-size: var(--size-3);
