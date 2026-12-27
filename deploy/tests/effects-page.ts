@@ -218,7 +218,7 @@ try {
     await Bun.sleep(100)
 
     await page.eval(`document.querySelector(".fx-lists summary").click()`)
-    await page.waitFor(`document.querySelectorAll(".fx-grow img").length === 38`, { label: "the pictures" })
+    await page.waitFor(`document.querySelectorAll(".fx-grow img").length === 27`, { label: "the pictures" })
     await sized(page, "pictures", [sizes[0], sizes[3]])
 
     // --- Less motion: said, and only the tap changes it ---

@@ -32,7 +32,7 @@ const news = newsSince([won(1), won(5), quest(6, "A", "asking", { events: [{ at:
 same(news.map(n => `${n.quest} ${n.kind}`).sort().join(), "q5 live,q6 you,q7 part", "What is news")
 need(!newsSince([won(5)] as unknown as Quest[], undefined, 500).length, "The first visit ever plays the whole past.")
 const on = (page: string, view: string, more: object = {}) => ({ page, view, ...more })
-need(wayTo(on("chat", "atlas", { id: "A" }), on("chat", "board", { id: "A" })) === 1 && wayTo(on("chat", "board", { id: "A" }), on("chat", "chat", { id: "A" })) === -1, "Pages beside each other come from the wrong side.")
+need(wayTo(on("chat", "chat", { id: "A" }), on("chat", "board", { id: "A" })) === 1 && wayTo(on("chat", "board", { id: "A" }), on("chat", "chat", { id: "A" })) === -1, "Pages beside each other come from the wrong side.")
 need(wayTo(on("chat", "board"), on("chat", "quest", { quest: "q" })) === 1 && wayTo(on("chat", "quest", { quest: "q" }), on("chat", "board")) === -1, "Into a quest and back go the same way.")
 need(wayTo(undefined, on("world", "chat")) === 0 && wayTo(on("chat", "board", { id: "A" }), on("chat", "board", { id: "A" })) === 0, "The same page glides.")
 if (process.env.ONLY === "rules") { console.log(`Moments: ${passed} rules hold.`); process.exit(0) }
@@ -159,29 +159,12 @@ try {
     await Bun.sleep(700)
     same((await played(page)).slice(n).map(p => p.name).join(), "judge,live", "What plays when it goes live")
 
-    // --- On the map of all Gods it plays on the city ---
-    await page.eval(`history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate"))`)
-    await page.waitFor(`!!document.querySelector('[data-city="Harbor"]')`, { label: "the city" })
+    await page.eval('location.hash = "w/Harbor/chat"')
+    await page.waitFor(`!!document.querySelector('.gchat [data-quest="q20"]')`, { label: "Harbor quest in chat" })
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
-    await page.waitFor(`document.querySelector('#effect[data-name="delivered"]')`, { label: "going live on the city" })
-    // The canvas is clipped at the viewport edge. Check the painted crest,
-    // not the center of its transparent backing surface.
-    await page.waitFor(`(() => {
-      const canvas = document.querySelector("#effect canvas")
-      if (!canvas?.width || !canvas.height) return false
-      const c = canvas.getBoundingClientRect(), t = document.querySelector('[data-city="Harbor"]').getBoundingClientRect()
-      const { data, width, height } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height)
-      let x = 0, y = 0, n = 0
-      for (let i = 0; i < width * height; i++) if (data[4 * i + 3] >= 128) {
-        x += i % width
-        y += Math.floor(i / width)
-        n++
-      }
-      const cx = c.left + x / n * c.width / width, cy = c.top + y / n * c.height / height
-      return n > 100 && Math.abs(cx - t.left - t.width / 2) < 40 && cy >= t.top && cy < t.bottom
-    })()`, { label: "going live on its own city", timeout: 2500 })
-    same(await page.eval(`document.querySelector("#effect .effect-words").textContent`), "#20 is live", "The words on the city")
-    if (process.env.SHOTS) { await Bun.sleep(500); await page.shot(`${process.env.SHOTS}/city.png`) }
+    await page.waitFor(`document.querySelector('#effect[data-name="delivered"][data-quest-id="q20"]')`)
+    same(await page.eval(`document.querySelector("#effect .effect-words").textContent`), "Quest 20 is delivered", "Delivery in chat")
+    if (process.env.SHOTS) { await Bun.sleep(500); await page.shot(`${process.env.SHOTS}/chat.png`) }
   })
   console.log(`Moments: ${passed} checks passed.`)
 } finally { live.close() }

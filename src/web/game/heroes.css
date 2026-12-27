@@ -384,7 +384,7 @@
 
 /* Only the selected active hero has a stepped stance. The global reduced-motion rule stops it. */
 .gh-hero-giant[data-state="working"] > img {
-  animation: gh-stance var(--map-pulse) infinite;
+  animation: gh-stance var(--hero-stance) infinite;
 }
 
 .gh-hero-giant[data-state="fighting"] > img {

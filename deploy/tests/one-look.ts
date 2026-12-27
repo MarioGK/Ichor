@@ -37,7 +37,7 @@ const required = `
   hist-planning hist-preparing hist-building hist-repairing hist-judging hist-room hist-quest hist-owner hist-live hist-other hist-unknown
   font-head font-body mono size-1 size-2 size-3 size-4 size-5 size-6
   space-1 space-2 space-3 space-4 space-5 space-6 tap round cut-sm cut-md cut-lg move-fast move
-  space-half space-hair spin pulse sweep flow flash ignite halo highlight map-pulse map-glow map-wave dot-delay saving-delay
+  space-half space-hair spin pulse sweep flow flash ignite halo highlight hero-stance dot-delay saving-delay
 `.trim().split(/\s+/)
 
 async function css(file: string) {
@@ -124,7 +124,7 @@ if (!(await css("src/web/style.css")).startsWith('@import "./design/tokens.css";
   errors.push("src/web/style.css:1 import the shared tokens first")
 }
 
-// Controls such as map cities and the recording pad need native events. Ordinary
+// Controls such as the recording pad need native events. Ordinary
 // actions, panels and tabs must come from the kit, including in lazy pages.
 const parts = "Button|Plate|Field|Tag|Tabs|Sheet|Dialog|List|Empty|Skeleton|Toast|Meter|Tip"
 const duplicate = new RegExp(`\\b(?:function|class|const|let|var)\\s+(?:${parts}|Card|Modal|Badge)\\b`, "g")

@@ -9,7 +9,7 @@ import type { MomentName, MoveFeel } from "./types.ts"
 /** `event`: what a quest writes down when this happens, so that one can count how often it really did. */
 export type MomentFact = { tells: string; where: string; event?: Happened["what"] }
 
-const CARD = "On its card, its page and the map"
+const CARD = "In chat, on the board and on its quest page"
 export const MOMENT_FACTS: Record<MomentName, MomentFact> = {
   posted: { tells: "A new quest appears on the board", where: CARD, event: "posted" },
   taken: { tells: "A Leader takes charge of a quest", where: CARD, event: "taken" },
@@ -48,13 +48,9 @@ export const MOTION_FACTS: readonly MotionFact[] = [
   { look: "spin", label: "Working", tells: "The action you tapped is still running", where: "Buttons" },
   { look: "upload", label: "File progress", tells: "A file is being uploaded or packed", where: "Chat attachments" },
   { look: "sweep", label: "Loading", tells: "Ichor is opening", where: "First page" },
-  { look: "vein", label: "Blood flows", tells: "A working party carries its quest across the map", where: "Map" },
-  { look: "ping", label: "Needs you", tells: "A quest waits for your decision", where: "Map" },
-  { look: "wave", label: "Wave", tells: "A quest just went live", where: "Map", once: true },
-  { look: "ring", label: "Changed", tells: "A quest or city just changed", where: "Map", once: true },
   { look: "flash", label: "Card lights up", tells: "A quest card just changed", where: "Board", once: true },
   { look: "ignite", label: "Went live", tells: "A quest moves into Delivered and stays lit", where: "Board", once: true },
   { look: "jump", label: "Found", tells: "The message you jumped to lights up", where: "Chat", once: true },
   { look: "sheet", label: "Sheet", tells: "A sheet or dialog opens", where: "Everywhere", once: true },
-  { look: "count", label: "Counts up", tells: "A number counts up to its new value", where: "Board, map and history", once: true },
+  { look: "count", label: "Counts up", tells: "A number counts up to its new value", where: "Board and history", once: true },
 ]

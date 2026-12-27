@@ -25,7 +25,6 @@ export type BurstOpts = {
 
 export type StageView = {
   t: number
-  onMap?: boolean
   light: boolean
   power: number
   half: [number, number]
@@ -475,9 +474,9 @@ function sigilMedallion(
   c.restore()
 }
 
-/** Keep the world visible behind the artwork. Only darken the card under a scene. */
+/** Only darken the card under a scene. */
 function cardVeil(c: CanvasRenderingContext2D, s: StageView, alpha: number, tint: "crimson" | "amber" | "silver" = "crimson") {
-  if (s.onMap || alpha <= 0) return
+  if (alpha <= 0) return
   const [hw, hh] = s.half
   c.save()
   c.beginPath()

@@ -1,4 +1,4 @@
-/** A real Angel return with a finding must leave the Atlas and navigation in place. */
+/** A real Angel return with a finding must leave chat and navigation in place. */
 import assert from "node:assert/strict"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
 import { findChromium, withPage } from "../page-kit.ts"
@@ -18,9 +18,9 @@ await withPage(async page => {
     try {
       await page.setViewport({ width, height: 844, mobile: width < 500, touch: width < 500, scale: 1 })
       await page.goto(live.url + "/#w/Lantern")
-      await page.waitFor('document.hasFocus() && !!document.querySelector(".atlas-world")')
+      await page.waitFor('document.hasFocus() && !!document.querySelector(".gchat")')
       await Bun.sleep(350)
-      const layout = `[".atlas-head",".atlas-workspace",".atlas-world",".mn-phonebar"].map(s => {
+      const layout = `[".gchat-head",".gchat .write",".gchat",".mn-phonebar"].map(s => {
         const box = document.querySelector(s)?.getBoundingClientRect()
         return box && [box.x,box.y,box.width,box.height].map(Math.round)
       })`
