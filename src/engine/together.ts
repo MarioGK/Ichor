@@ -134,6 +134,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   if (typecheck && !sameGitObjectFormat(j.head, j.tree, j.main, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
     return { wait: "Waiting for matching Git object IDs for TypeScript verification." }
   }
+  const revised = new Set(group.filter(q => !landing && q.reviewTask !== undefined && !q.provedCommit).map(q => q.id))
   const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
   const quests = await Promise.all(group.map(async q => {
     const now = fresh(q) ?? q
@@ -150,7 +151,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     merged: merged ? {
       plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, repoKey(p.url) === repoKey(ichorRepo())),
       key: what => checkKey(what, j),
-      covered: coveredChecks(j.tree, quests.flatMap(q => q.proofs ?? []), j),
+      covered: revised.size ? new Map<string, Proof>() : coveredChecks(j.tree, quests.flatMap(q => q.proofs ?? []), j),
     } : undefined,
   })
   const byId = new Map(group.map(q => [q.id, q]))
@@ -173,7 +174,8 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   show()
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
-  const res = await prove(p, { freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show })
+  const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
+  const res = await prove(p, { freshChecks, freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show })
   if ("wait" in res) return res
   const shared = share(res.proofs)
   if (typecheck) {
@@ -206,7 +208,7 @@ export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: 
   const texts_ = await Promise.all(bad.map(async pr => await proofText(pr, pr.id === ICHOR_TSC_ID ? 6_000 : budget) || pr.why || "Proof failed."))
   const [parts, files] = await Promise.all([partFiles(p, q), changedFiles(p, q, branchOf(q))])
   const now = fresh(q)
-  if (!current() || get("project", p.id)?.archived || now?.state !== q.state || now.commit !== q.commit || (!landing && now.judge && needsIchorTypecheck(p))) return
+  if (!current() || get("project", p.id)?.archived || now?.state !== q.state || now.reviewTask !== q.reviewTask || now.commit !== q.commit || (!landing && now.judge && needsIchorTypecheck(p))) return
   tellParts(now, proofs)
   const kept = save("quest", { ...now, proofs, ...(newer && { joinedMain: true }) } as Kept) as Kept
   const applied = applyFindings(kept.findings, texts_.map(text => ({ text, weight: "must" as const, was: proofWas(text, kept.findings) })), kept.round, new Set(), !landing)
@@ -239,7 +241,7 @@ export async function suspectsOf(proofs: Map<string, Proof[]>, group: Kept[], fi
 
 /** Tests these quests together in a workshop that is held. When it fails, the guilty one is found by files or by halving, and only that one goes back. */
 export async function sift(p: Project, on: Server, group: Kept[], quick = false): Promise<void> {
-  const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.commit === q.commit }
+  const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.reviewTask === q.reviewTask && now.commit === q.commit }
   const typecheck = needsIchorTypecheck(p)
   const waitForIds = (q: Kept) => {
     save("quest", { ...fresh(q)!, trying: undefined, provedCommit: undefined, tested: undefined } as Kept)

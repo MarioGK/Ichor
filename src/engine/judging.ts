@@ -61,16 +61,19 @@ export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
 export async function judging(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
   const ichor = needsIchorTypecheck(p)
-  if (ichor) {
-    const latest = fresh(q)
-    if (latest?.state !== "judging" || latest.project !== p.id) return
-    q = latest
+  const current = () => {
+    const now = fresh(q)
+    return now?.state === "judging" && now.project === p.id && now.reviewTask === q.reviewTask ? now : undefined
   }
+  const initial = current()
+  if (!initial) return
+  q = initial
   // A finished quest that clashes with main is tried on its own version while it waits. When the Angel has passed it, it waits for its turn.
   if (q.unjoin && !testing.has(q.id)) {
     const back = await git(p, `git push -q -f origin "origin/$B:refs/heads/$B-was"
 git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch -q origin "$BEFORE"
 git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjoin })
+    if (!current()) return
     if (!back.ready) return wait(q, gitWait(back.err))
     if (!back.ok) throw new Error(`The branch could not go back to before the join: ${back.err}`)
     return void move(q, { unjoin: undefined, commit: undefined })
@@ -112,6 +115,7 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
     // What was tested goes to the Angel as it is. What reached the main branch since then is joined before going live.
     if (early && !cur.commit) {
       const own = await git(p, `echo "@head $(git rev-parse "origin/$B")"`, { B })
+      if (!current()) return
       if (!own.ready) return wait(cur, gitWait(own.err))
       const commit = /^@head ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(own.out)?.[1], latest = fresh(cur)
       if (!commit) throw new Error(`The branch of the quest is gone: ${own.err}`)
@@ -146,6 +150,7 @@ if [ "\${SMALL:-0}" = "1" ]; then
   printf '@diff-end\\n'
 fi`, { B, CARS: cars.map(o => `origin/${branchOf(o)}`).join(" "), ...(cur.small && { SMALL: "1" }) })
       if (get("project", p.id)?.archived) return
+      if (!current()) return
       if (!m.ready) return wait(cur, gitWait(m.err))
       const own = /^@own ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1], turn = fresh(cur)?.turn
       if (own && turn?.with?.length && !turn.before) save("quest", { ...fresh(cur)!, turn: { ...turn, before: own } } as Kept)
@@ -182,6 +187,7 @@ printf '@diff-start\\0'
 git diff --name-status -z --no-renames "origin/$MAIN...HEAD"
 printf '@diff-end\\n'`, { COMMIT: cur.commit! })
         if (get("project", p.id)?.archived) return
+        if (!current()) return
         if (!g.ready) return wait(cur, gitWait(g.err))
         if (g.ok) smallRawDiff = extractBlock(g.out, "@diff-start", "@diff-end")
         if (smallRawDiff === undefined) return wait(cur, gitWait(g.err || "Could not read changed files."))
@@ -202,7 +208,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       if (!proven) return
       cur = proven
     }
-    const beforeJudge = fresh(cur)
+    const beforeJudge = current()
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const stop = flashStop(beforeJudge)
     if (stop) return stuck(beforeJudge, stop, "answer")
@@ -211,7 +217,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const starts = (beforeJudge.starts ?? 0) + 1
     let reserved = false
     const canStart = () => {
-      const cur = fresh(beforeJudge)
+      const cur = current()
       return reserved && cur?.state === "judging" && cur.project === p.id && !cur.judge && cur.starts === starts && candidate(cur) === checked
     }
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
@@ -234,7 +240,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
         ))).join("\n") || undefined
         // Reserve the branch before submission. After a crash T3 can otherwise
         // rediscover an earlier thread by title and branch alone.
-        const cur = fresh(beforeJudge)
+        const cur = current()
         if (ichor && flash && cur?.state === "judging" && !cur.judge && cur.starts === beforeJudge.starts &&
             candidate(cur) === checked) reserved = !!move(cur, { starts })
         return {
@@ -250,9 +256,9 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
         }
       },
     })
-    if ("wait" in r) return wait(beforeJudge, r)
-    // Words that were added meanwhile made a new task, so this judge is one too early.
-    const now = fresh(beforeJudge)
+    const now = current()
+    if ("wait" in r) return now && !now.judge ? wait(now, r) : undefined
+    if (!now || now.judge || now.commit !== beforeJudge.commit) return t3.retireReview(r)
     if (ichor && (!canStart() || !isFlash(r.model) || !canResumeReview(r))) return t3.retireReview(r)
     const judge = ichor ? { ...r, candidate: checked, reviewedThread: r.thread } : r
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
@@ -265,10 +271,10 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   if (att.handled) return
   const { q: now, run: r, look: l } = att
   const stillCurrent = () => {
-    const cur = fresh(now)
-    return !!cur && cur.state === "judging" && unchanged(cur.judge, r) && currentReview(cur, r)
+    const cur = current()
+    return !!cur && unchanged(cur.judge, r) && (!ichor || currentReview(cur, r))
   }
-  if (ichor && !stillCurrent()) return
+  if (!stillCurrent()) return
   const flash = isFlash(r.model)
   if (l.state === "busy") {
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...r, link: l.link } }) as Kept : now
@@ -279,7 +285,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const elapsed = Date.now() - runSince(r)
     if (nudgeAt && !cur.slow?.told && elapsed > nudgeAt) {
       save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
-      tellRun(r, () => flash ? FLASH_REVIEW_NOW : prompts.LOOK_NOW, keepJudge(cur), { guardAsk: "judge", guard: ichor ? stillCurrent : undefined })
+      tellRun(r, () => flash ? FLASH_REVIEW_NOW : prompts.LOOK_NOW, keepJudge(cur), { guardAsk: "judge", guard: stillCurrent })
         .catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
       return
     }
@@ -337,7 +343,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       return void leaveLane(now, `Second quick look still found problems: ${applied.musts.map(m => m.text).join("; ")}`, lastTryBranch(now))
     }
     const [files, parts] = await Promise.all([changedFiles(p, now, B), partFiles(p, now)])
-    const after = fresh(now)
+    const after = current()
     if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
     return repair(after, applied.musts.map(m => m.text), judge, false, {
       files,
@@ -379,7 +385,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   if (judgeShots?.length && shotsRoom > 0) {
     takenShots = await fetchBounded(pictures(judge, p.id, judgeShots, shotsRoom), [])
   }
-  const after = fresh(now)
+  const after = current()
   // A report can arrive while pictures are fetched. Keep this Angel available to read it.
   if (after?.state === "judging" && unchanged(after.judge, r) && unheard(after, after.judge).length) return
   void settle(judge)
