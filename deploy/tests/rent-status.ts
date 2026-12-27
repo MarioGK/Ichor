@@ -24,8 +24,10 @@ const gate = () => Promise.withResolvers<void>()
 
 try {
   await import("../../src/quests.ts")
-  const { createRentalPoller } = await import("../../src/rent-status.ts")
   const r = run("t")
+  // Exercise the public API on both revisions before importing the new coordinator.
+  await checkTransport(r)
+  const { createRentalPoller } = await import("../../src/rent-status.ts")
   let reads = 0, shows = 0
   let response: unknown
   const poll = createRentalPoller({ now, current, read: async (_, threads) => {
@@ -143,7 +145,11 @@ try {
   await slow(s, r, direct)
   assert.deepEqual(await slow(s, r, async () => asks), asks)
   console.log("Late turns, stale identities and disabled workers rejected.")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
 
+async function checkTransport(r: Run) {
   const { save } = await import("../../src/store.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { wanted } = await import("../../src/agent37.ts")
@@ -181,6 +187,7 @@ try {
     return ok({})
   }
   await Promise.all([t3.look(r), t3.look(r)])
+  assert.equal(messages.length, 1, "concurrent rental looks must share one T3 show")
   assert.deepEqual(inputs, [{ project: "p", threads: ["t"] }])
   assert.equal((await t3.look(r)).updatedAt, updatedAt)
   assert.deepEqual(messages, ["1"])
@@ -221,6 +228,4 @@ try {
   assert.equal(wanted.size, 0)
   assert.equal(inputs.length, 6)
   console.log("Fake transport verified stdin, strict recovery, send guard, fresh life, completed text, stop and no wake.")
-} finally {
-  rmSync(home, { recursive: true, force: true })
 }
