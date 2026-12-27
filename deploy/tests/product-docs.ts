@@ -70,6 +70,8 @@ for (const [topic, re] of [
   ["20 open limit", /\b20 open\b/i],
   ["200 character limit", /\b200 characters\b/i],
   ["week of ended history", /\bweek of ended history\b/i],
+  ["wish replay during clarification", /replay[^.]*same message[^.]*single entry/i],
+  ["interrupted wish handoff", /restart[^.]*posting the quest[^.]*temporary entry[^.]*next to-do scan removes it/i],
   ["implicit commitments", /implicit commitment/i],
   ["changing instructions", /changing instructions/i],
   ["deferral", /deferral/i],
