@@ -473,17 +473,24 @@ async function setup(instance: string) {
 
 /** The same browser as on our servers, and the same fonts: pages are measured to the pixel. This version of Playwright brings build 1243. */
 const PLAYWRIGHT = "playwright@1.63.0", BUILD = "1243"
-const SHELL = `ls -d "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium_headless_shell-${BUILD}/chrome*/*headless?shell 2>/dev/null | tail -1`
 const FONTS = `[ ! -d /opt/fonts ] || exit 0
 mkdir -p ~/.config/fontconfig ~/.local/share/fonts && cp -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ~/.local/share/fonts/ || exit 1
 echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><selectfont><rejectfont><glob>/usr/share/fonts/*</glob></rejectfont></selectfont></fontconfig>' > ~/.config/fontconfig/fonts.conf
 fc-cache -f >/dev/null 2>&1; [ "$(fc-match -f '%{file}' monospace)" = "$HOME/.local/share/fonts/DejaVuSans.ttf" ]`
-/** What tests need beside bun: a browser. Without it the machine is no workshop, because tests would fail there for nothing. */
+/** Match the Chromium and headless WebKit supplied by deploy/rent/Dockerfile, including on older images. */
 async function tools(s: Machine) {
-  const works = () => a37.exec(s.rented.instance, `b=$(${SHELL}); [ -n "$b" ] && "$b" --version`, {}, "", 60_000)
+  // The image cache can be read-only. Repair into the user's cache and check both.
+  const works = () => a37.exec(s.rented.instance, `for cache in "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" "$HOME/.cache/ms-playwright"; do
+  b=$(ls -d "$cache"/chromium_headless_shell-${BUILD}/chrome*/*headless?shell 2>/dev/null | tail -1)
+  [ -n "$b" ] && "$b" --version || continue
+  for w in "$cache"/webkit-*; do
+    [ -x "$w/pw_run.sh" ] && [ -x "$w/minibrowser-wpe/MiniBrowser" ] && exit 0
+  done
+done
+echo "Chromium or headless WebKit not found" >&2; exit 1`, {}, "", 60_000)
   if (!(await works()).ok) {
-    const got = await a37.exec(s.rented.instance, `cd ~ && rm -rf ~/.cache/ms-playwright && npx -y ${PLAYWRIGHT} install --only-shell chromium 2>&1 | tail -3`, {}, "", 300_000)
-    const libs = await a37.asRoot(s.rented.key, s.rented.instance, `export DEBIAN_FRONTEND=noninteractive; cd /tmp && npx -y ${PLAYWRIGHT} install-deps chromium 2>&1 | tail -3`)
+    const got = await a37.exec(s.rented.instance, `cd ~ && PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" npx -y ${PLAYWRIGHT} install --force --only-shell chromium webkit 2>&1 | tail -3`, {}, "", 300_000)
+    const libs = await a37.asRoot(s.rented.key, s.rented.instance, `export DEBIAN_FRONTEND=noninteractive; cd /tmp && npx -y ${PLAYWRIGHT} install-deps chromium webkit 2>&1 | tail -3`)
     const r = await works()
     if (!r.ok) throw new Error(`The browser for tests could not be installed: ${[got.err || got.out, libs.stdout, r.err].map(x => x.trim()).filter(Boolean).join(" / ").slice(-300)}`)
   }
