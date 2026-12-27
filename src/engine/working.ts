@@ -65,7 +65,7 @@ export async function working(p: Project, q: Kept) {
   {
     // When everything else is there, what only measures or tries out is left out: the shared test and the Angel do that.
     const all_ = tasksOf(q), left = all_.filter(t => t.state !== "done" && onlyTries(t, all_))
-    if (left.length && !left.some(t => (t as KeptTask).workerStart) && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
+    if (left.length && !left.some(t => (t as KeptTask).workerStart || (t as KeptTask).providerRecovery) && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
       for (const t of left) {
         if (t.run && !t.run.ended) void halt(t.run)
         taskWaits.delete(t.id)

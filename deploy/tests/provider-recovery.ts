@@ -41,7 +41,8 @@ try {
   const delayed = reset + 60_000
   await observe({ kind: "quota", at: 3, runCount: 1, reason: "HTTP 429", retryAt: delayed })
   const waiting = restart(read())
-  assert.equal(waiting.providerRecovery?.retryAt, delayed)
+  assert.equal(waiting.providerRecovery?.providerRetryAt, delayed)
+  assert.equal(waiting.providerRecovery?.retryAt, undefined)
   assert.match(currentWait(p, q)!.wait, /HTTP 429/)
   assert.equal(get("quest", q.id)?.why, waiting.providerRecovery?.why)
   await observe({ kind: "stalled", at: 4, runCount: 1, repeats: 2, reason: "HTTP 429" })
@@ -63,7 +64,8 @@ try {
       assert.equal(resetTaskForRetry(task), task)
       writers = 0
     }
-    return { state: "clear", why: "Preserved", evidence: [] }
+    return { state: "clear", why: "Preserved", evidence: [{ ...run, runId: "turn", status: "completed",
+      active: false, ownership: "Original", saved: "a".repeat(40) }] }
   }
   for (const state of ["owned", "blocked"] as const) {
     const task = restart(t)
@@ -125,6 +127,143 @@ try {
   assert.equal(read().run?.thread, "other")
   assert.equal(read().state, "running")
   console.log("Interrupted claims reconciled, fourth recovery blocked, changed identity retained.")
+
+  const { providerWait } = await import("../../src/engine/provider-wait.ts")
+  const { byAgent } = await import("../../src/servers.ts")
+  const { closeRetryQuestions } = await import("../../src/engine/retry-flight.ts")
+  const stall = { kind: "stalled" as const, at: Date.now(), runCount: 1, repeats: 2, failureClass: "usage_limit" as const,
+    retryDelayMs: 1_800_000, maxAttempts: null }
+  const facts = providerWait(stall)
+  const turn = "original:ordinal:1"
+  const originalRun = { ...run, heard: 0 }
+  const due = () => restart({ ...read(), providerRecovery: { ...read().providerRecovery!, retryAt: 1 } })
+  for (const stop of ["denied", "unconfirmed"] as const) {
+    save("quest", q)
+    restart({ ...t, run: originalRun })
+    let interrupts = 0, launches = 0, checks = 0
+    const edits = new Set<string>()
+    let status = "active"
+    const worker: typeof reconcileWriter = async (_, __, task, mode) => {
+      checks++
+      if (mode === "recover") {
+        interrupts++
+        edits.add("uncommitted change")
+      }
+      const runId = status === "changed" ? "other:ordinal:2" : turn
+      const active = status === "active"
+      const evidence = [{ ...run, runId, ownership: "Current task run", active, status: active ? "running" : "completed",
+        saved: status === "unsaved" ? undefined : "a".repeat(40) }]
+      if (mode === "recover") return { state: "blocked", why: "Stop failed.", stop, runId, evidence }
+      assert.equal(task.run?.thread, run.thread)
+      if (status === "unknown") return { state: "blocked", why: "No authoritative status.", evidence: [] }
+      if (active) return { state: "owned", why: "STOP queued.", runId, evidence }
+      return { state: "clear", why: "Terminal.", runId, evidence }
+    }
+    const check = () => recoverProvider(p, q, read(), facts.why, worker, facts.retryAt)
+    const data = { title: "Replacement", model: "codex/gpt-6.3-astra:medium", server: run.server,
+      branch: "ichor/q1-1-new", base: "origin/main", had: 0 }
+    const dispatch = async () => {
+      const next = await check()
+      if (!next) return
+      await workerSlot(p, q, next).submission(data, () => true).beforeSubmit()
+      launches++
+    }
+    await Promise.all([dispatch(), dispatch()])
+    const blocked = restart(read())
+    assert.equal(blocked.providerRecovery?.runId, turn)
+    assert.equal(blocked.providerRecovery?.providerRetryAt, stall.at + stall.retryDelayMs)
+    assert.ok(blocked.providerRecovery!.retryAt! < facts.retryAt!)
+    assert.match(currentWait(p, q)!.wait, /usage_limit.*30 minutes.*No provider retry limit/)
+    assert.ok(currentWait(p, q)!.wait.includes(new Date(facts.retryAt!).toISOString()))
+    await observe(undefined)
+    await observe({ ...stall, kind: "quota" })
+    assert.equal(read().providerRecovery?.stop, stop)
+    assert.equal(checks, 1)
+    for (const reason of ["thread was not found", "unavailable"]) {
+      looks.clear()
+      byAgent.run = async () => ({ ok: false, out: "", err: reason })
+      await taskStep(q.id, t.id)
+      assert.deepEqual(read(), blocked)
+    }
+    for (status of ["active", "unknown", "changed", "unsaved"]) {
+      const before = due()
+      assert.equal(resetTaskForRetry(resetTaskForRetry(before)), before)
+      await Promise.all([dispatch(), dispatch()])
+      const held = restart(read())
+      assert.equal(held.state, "running")
+      assert.deepEqual(held.run, originalRun)
+      assert.equal(held.tries, 1)
+      assert.equal(held.providerRecovery?.attempts, 0)
+      assert.equal(held.providerRecovery?.runId, turn)
+      assert.equal(held.providerRecovery?.stop, stop)
+      assert.equal(held.providerRecovery?.providerRetryAt, facts.retryAt)
+      assert.match(currentWait(p, q)!.wait, stop === "denied" ? /runtime_mode_escalation_denied/ : /unconfirmed/)
+      assert.equal(get("quest", q.id)?.why, currentWait(p, q)?.wait)
+      assert.equal(launches, 0)
+      assert.equal(interrupts, 1)
+      assert.equal(edits.size, 1)
+    }
+    const pending: Kept = { ...q, questions: [{ id: "reply", n: 1, task: 1, who: "task",
+      server: run.server, thread: run.thread, state: "answered", answer: "Continue", at: 1, parts: [], kind: "asked", about: "other" }] }
+    save("quest", pending)
+    closeRetryQuestions(pending)
+    status = "terminal"
+    const held = due()
+    await dispatch()
+    assert.equal(get("quest", q.id)?.questions?.[0]?.answer, "Continue")
+    assert.ok(!get("quest", q.id)?.questions?.[0]?.sent)
+    const words = ["Keep my edits"]
+    save("quest", { ...pending, words, questions: [] })
+    await dispatch()
+    assert.equal(read(), held)
+    assert.deepEqual(get("quest", q.id)?.words, words)
+    assert.equal(launches, 0)
+    save("quest", q)
+    await Promise.all([dispatch(), dispatch()])
+    assert.equal(read().providerRecovery?.attempts, 1)
+    assert.equal(read().parked?.branch, run.branch)
+    assert.equal(read().tries, 0)
+    due()
+    const readyToSend = await check()
+    assert.ok(readyToSend)
+    const stale = workerSlot(p, q, readyToSend).submission(data, () => true)
+    save("quest", pending)
+    await assert.rejects(stale.beforeSubmit())
+    assert.equal(read().workerStart, undefined)
+    save("quest", q)
+    await Promise.all([dispatch(), dispatch()])
+    restart(read())
+    await dispatch()
+    assert.equal(read().workerStart?.phase, "submit")
+    assert.deepEqual({ interrupts, launches, edits: edits.size }, { interrupts: 1, launches: 1, edits: 1 })
+
+    // A late exact match consumes the persisted submit intent without another launch.
+    const row = { threadId: "replacement-" + stop, title: data.title, projectId: "project", status: "running", branch: data.branch }
+    byAgent.run = async (_, script) => {
+      if (script.includes("thread list")) return { ok: true, out: JSON.stringify([row]), err: "" }
+      if (script.includes("thread show")) return { ok: true, out: JSON.stringify({ thread: row }), err: "" }
+      if (script.includes("thread configure")) return { ok: true, out: JSON.stringify({ instanceId: "codex",
+        model: "gpt-6.3-astra", options: [{ id: "reasoningEffort", value: "medium" }] }), err: "" }
+      throw Error("Unexpected command during adoption")
+    }
+    await Promise.all([taskStep(q.id, t.id), taskStep(q.id, t.id)])
+    assert.equal(read().run?.thread, row.threadId)
+    assert.equal(read().workerStart, undefined)
+    assert.equal(read().tries, 1)
+    assert.equal(read().providerRecovery?.attempts, 1)
+    assert.equal(read().providerRecovery?.stop, undefined)
+    console.log(stop, { interrupts, launches, preserved: edits.size, attempts: read().providerRecovery?.attempts })
+
+    restart({ ...blocked, role: "scout" })
+    looks.clear()
+    byAgent.run = async () => ({ ok: true, err: "", out: JSON.stringify({
+      thread: { threadId: run.thread, status: "completed", link: "", runCount: 1 },
+      messages: [{ role: "assistant", text: JSON.stringify({ done: true, summary: "Finished" }) }],
+    }) })
+    await taskStep(q.id, t.id)
+    assert.equal(read().state, "done")
+    assert.equal(read().providerRecovery, undefined)
+  }
 } finally {
   rmSync(home, { recursive: true, force: true })
 }
