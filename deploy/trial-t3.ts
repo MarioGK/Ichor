@@ -132,7 +132,7 @@ const bgTasks = (v: unknown) => Array.isArray(v)
 
 async function askAgent(payload: Record<string, unknown>, onFail?: () => void) {
   const endpoint = readFileSync(urlFile, "utf8").trim()
-  const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })
+  const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...payload, server: process.env.ICHOR_TRIAL_SERVER }) })
   if (!r.ok) { onFail?.(); console.error(await r.text()); process.exit(1) }
   return await r.json() as { text?: string; status?: string; error?: unknown; pendingRequestCount?: number; pendingQuestionRequestIds?: string[] | null; pendingRequests?: unknown[]; pendingQuestionCount?: number }
 }
@@ -434,4 +434,4 @@ process.exit(1)
 `
 
 // In-process handler for turns coming from the make-believe t3 CLI.
-export type RecordedTurn = { thread: string; title: string; model: string; message: string; branch: string; worktree: string; turn: number }
+export type RecordedTurn = { server?: string; thread: string; title: string; model: string; message: string; branch: string; worktree: string; turn: number }
