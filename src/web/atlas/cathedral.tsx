@@ -41,6 +41,7 @@ export type CathedralLayout = {
   font: number
   lineH: number
   fallback: boolean
+  inControls?: boolean
 }
 
 /** The last step ends at row 69 of the 64 × 72 viewBox. The image uses object-fit: contain. */
@@ -305,6 +306,22 @@ export function cathedralLayout(layout: WorldLayout): CathedralLayout {
   // Short maps can leave a wide, shallow gap below the Citadel.
   const beside = placeCathedral(layout, true)
   return beside.fallback ? upright : beside
+}
+
+/** A full phone grid still has a slot between the party list and the zoom
+ * controls. Use the same map coordinates for its gate, label and road. */
+export function cathedralInControls(layout: WorldLayout): CathedralLayout | undefined {
+  const { x, y, z } = layout.fit
+  const width = layout.width * z + 2 * x
+  if (!layout.whole || layout.citadel.art.y < 0 || width < 350) return
+  const site = placeCathedral(layout, true)
+  // Reserve 104px on the left for Expand and Parties, 142px on the right for zoom.
+  const span = (site.box.w + site.art.w) * z
+  if (width < 246 + span) return
+  const left = 104 + (width - 246 - span) / 2
+  const top = (CONTROLS_H - site.box.h * z) / 2
+  const box = { ...site.box, x: (left - x) / z + site.art.w, y: layout.height + (y + top) / z }
+  return { ...site, box, inControls: true }
 }
 
 function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
