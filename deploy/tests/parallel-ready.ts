@@ -17,7 +17,7 @@ const run = spyOn(servers, "run").mockImplementation(async (_, script, env) => {
     env: { ...process.env, ...env, HOME: home, PATH: home + ":" + process.env.PATH },
     stdout: "pipe", stderr: "pipe",
   })
-  const [out, err, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited])
+  const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   return { ok: !code, out, err }
 })
 try {
