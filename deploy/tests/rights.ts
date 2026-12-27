@@ -352,7 +352,11 @@ try {
     await promoted.refused("answer", { ...answer, quest: id }, "There is no such quest.")
     await promoted.refused("quest", { id, what: "push" }, "There is no such quest.")
   }
-  for (const what of ["join", "first", "back"]) await promoted.refused("quest", { id: "h4", what }, ONLY)
+  need(view.docs.quest.find((q: any) => q.id === "h1").may.includes("first"), "Missing project Owner queue control")
+  promoted.send("quest", { id: "h1", what: "first" })
+  await promoted.until("No project queue update", m => m.doc?.id === "h1" && m.doc.projectFirst && !m.doc.first)
+  await promoted.refused("quest", { id: "q1", what: "first" }, "There is no such quest.")
+  for (const what of ["join", "back"]) await promoted.refused("quest", { id: "h4", what }, ONLY)
   await promoted.refused("quest", { id: "h4", what: "push", project: "harbor" }, ONLY)
   owner.send("people.role", demote)
   const one = await changed(4)
@@ -360,6 +364,7 @@ try {
   deepStrictEqual(one.members.slice().sort(), ["mem", "out"])
   await owner.refused("people.role", { ...grant, user: "out", peopleRev: 3 })
   await watch.refused("people.add", invite, ONLY)
+  await watch.refused("quest", { id: "h1", what: "first" }, ONLY)
   await watch.refused("quest", { id: "h4", what: "push" }, ONLY)
   await watch.refused("answer", answer, ONLY)
   watch.told.length = 0
@@ -441,7 +446,7 @@ try {
 
   // 11. The table of moves.
   const release = { by: "owner", state: "push?" } as const
-  deepStrictEqual(moves(release, "mem", true), [...moves(release, "mem"), "push"])
+  deepStrictEqual(moves(release, "mem", true), [...moves(release, "mem"), "push", "first"])
   need(moves({ by: "owner", state: "stopped" }, "mem").join() === "say,change,pause,resume,anyway,later,make" && !moves({ by: "mem", state: "push?" }, "mem").includes("push") && MOVES.push === "projectOwner", "A member may do more with a quest than decided")
   need(!moves({ by: "mem", state: "stopped", undo: { state: "taken", at: 1 } }, "mem").includes("again") && moves({ by: "mem", state: "stopped" }, "mem").includes("again") && MOVES.back === "owner", "What was taken back can be started again the usual way")
   console.log("A member sees their God and nothing else, and may do what the table says.")

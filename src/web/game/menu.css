@@ -432,6 +432,7 @@
   opacity: 0.4;
 }
 
+.mn-ptab:not(:disabled):active,
 .mn-ptab[aria-current="page"] {
   color: var(--text);
   border-top-color: var(--live);

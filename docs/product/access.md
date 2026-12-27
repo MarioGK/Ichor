@@ -18,7 +18,7 @@ Open the workspace you want to share, then go to **Settings → People**. The gl
 | --- | --- |
 | Guest | Home, menu and limited personal settings. Workspace links require access. |
 | Member | Shared history from the first message, presence, map, quests, changes and proof for their workspaces. Some workspace settings and quest actions are editable. |
-| Project Owner | Member access plus managing Members, answering questions and approving releases in that project. |
+| Project Owner | Member access plus putting quests first within the project, managing Members, answering questions and approving releases. |
 | Global owner | All projects, Owner assignments, repository and live policy, private files, schedules, to-dos, agent transcripts, full Inbox and credentials. |
 
 Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
@@ -59,7 +59,7 @@ See the [People controls](../../src/web/settings/tabs/people.tsx), [server order
 
 ## When a control is missing
 
-Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Project Owners can approve a push for their project. Joining, moving a quest first and taking it back require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
+Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Members and project Owners can [send wishes and create quests](conversation.md#what-happens-after-send) directly in each workspace they belong to. Project Owners can approve a push and [put a quest first](quests.md#quest-priority-and-queue-order) within their project. Joining, taking a quest back and choosing the first quest across all workspaces require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
 
 ## When two workspaces have Q1
 

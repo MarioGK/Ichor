@@ -6,6 +6,8 @@
 
 Send from the [map](../../src/web/atlas/index.tsx) or from chat. When a God’s question already leads the [requests strip](../../deploy/tests/atlas-actions.ts), it appears there once. Open **Answer** to respond or follow the link to chat.
 
+Members and project Owners can [send a wish](../../src/orders/say.ts) in each workspace they belong to. Open the intended workspace and write to its God. The quest appears there under your name. Creating a quest needs no queue permission. A project Owner can also ask to put a new or existing quest [first in that workspace](quests.md#quest-priority-and-queue-order). See the [two-workspace check](../../deploy/tests/project-first.ts).
+
 The workspace God receives the speaker’s identity, the conversation and relevant quests. A reply can answer directly, request clarification, update existing work or open a quest. The visible reply streams as it is written. Private reasoning and structured commands stay out of the text stream. In a private workspace try `status Q14` or `what needs me` for a direct lookup from current records.
 
 In Ichor and Bryta, the [God](../../src/god/prompt.ts) checks the conversation, quest history, evidence and available [recovery steps](recovery.md) before asking. It handles routine technical choices and reuses a current answer for the same decision. If two quests still fit “update it”, expect one focused question about which quest you mean. See the [God prompt checks](../../deploy/tests/human-input-god.ts).
@@ -40,7 +42,7 @@ See [answer verification](../../src/conversation-answer.ts), the [chat label](..
 
 ## Reading a conversation
 
-Opening chat, returning to it or reconnecting takes you to the latest message. The end stays visible as a reply streams, content expands or the keyboard changes the space available. The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft; dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
+Opening chat, returning to it or reconnecting takes you to the latest message. On phones, [recent rows appear first](../../src/web/game/chat/use-opening-rows.ts) in long chats. Earlier rows fill in automatically, and a link to an older message opens its target directly. The end stays visible as a reply streams, content expands or the keyboard changes the space available. The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft; dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
 
 Scroll up to read earlier messages, or jump to a quote, search result, notification or question. Loading older history and updates to existing messages keep your place. Sending or receiving a new message resumes following the end. You can also scroll back down or tap **To the end**.
 

@@ -873,6 +873,8 @@ export type Quest = {
   /** Missing on older quests means normal. */
   priority?: QuestPriority
   priorityReason?: string
+  /** First among ordinary starts in this workspace only. */
+  projectFirst?: boolean
   /** Marked "This one first": when it was marked, and numbers of unbegun quests that moved up with it. */
   first?: { at: number; with: number[] }
   /** Number of the marked quest that this quest moved up for. */

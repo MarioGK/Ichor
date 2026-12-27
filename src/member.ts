@@ -470,7 +470,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         : undefined
       const projectOwner = !!s.owned?.has(q.project)
       const questions = projectOwner ? q.questions?.filter(x => x.state === "open").map(x => openPrompt(s, q.project, x)) : undefined
-      return { ...base, ...(better && { better }), ...(by && { by }), ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
+      return { ...base, ...(projectOwner && q.projectFirst && { projectFirst: true }), ...(better && { better }), ...(by && { by }), ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
     }
     case "task": {
       const t = doc as Task
