@@ -74,7 +74,7 @@ if (!root) {
 const { openKey } = await import("../../src/auth.ts")
 const { bringFilesWithSound } = await import("../../src/files.ts")
 const { drop, keep } = await import("../../src/media.ts")
-const { get, home } = await import("../../src/store.ts")
+const { get, home, save } = await import("../../src/store.ts")
 const { mediaWordsPiece, recorded, waitForWords, wakeLateVoice } = await import("../../src/voice.ts")
 const { encodeWav, SAMPLE_RATE } = await import("../../src/wav.ts")
 
@@ -185,4 +185,33 @@ need(gateSlice.includes("await transcribeLargeAudio("), "startAttach() must awai
 need(gateSlice.includes("clearLargeAudioHearing("), "startAttach() must clear server hearing if browser transcription cancels or fails.")
 
 await Promise.all([drop(stored.id), drop(stored2.id)])
+
+// 5. An unrelated audio preference must not suppress the browser pieces needed
+// by the selected God. Exercise the same upload and piece handlers in all modes.
+const { needsBrowserWords } = await import("../../src/web/voice-message.tsx")
+const direct = "claudeAgent/claude-opus-5-6"
+const transcript = "codex/transcript"
+for (const route of ["codex/automatic", transcript, direct]) {
+  const model = route + ":medium"
+  const p = save("project", {
+    id: "mixed", name: "Mixed", url: "https://example.invalid/mixed", branch: "main", rule: "any", servers: [], push: "ask",
+    models: { god: model, leader: direct, party: direct, helper: direct, judge: direct },
+    voiceDelivery: { [direct]: "audio", [transcript]: "transcript" },
+  })
+  const file = await keep(mp3, { name: "mixed.mp3", by: ownerMe.id, project: p.id, type: "audio/mpeg" })
+  const response = await recorded(file, ownerMe, p.id, null)
+  need(needsBrowserWords(response) === (route !== direct), `Wrong browser split decision for ${route}`)
+  if (route === direct) {
+    need(response.skipVoiceSTT && !response.hearing, "Audio must stay out of the speech queue")
+  } else {
+    need(typeof response.hearing === "number", `Missing pending transcript for ${route}`)
+    const url = new URL(`http://127.0.0.1/media/${file.id}/words?n=0&of=1`)
+    const req = new Request(url, { method: "POST", headers: { cookie: ownerCookie, "content-type": "audio/wav" }, body: wavPiece })
+    const result = await mediaWordsPiece(req, url, file.id, true, () => {})
+    need(result.ok && get("media", file.id)?.words?.includes(TRANSCRIPT), `Missing browser words for ${route}`)
+    const delivered = await bringFilesWithSound(server, [file.id], { project: p.id, model, run: stubRun })
+    need(delivered.text.includes(TRANSCRIPT) && !delivered.attachments.length, `Missing delivered transcript for ${route}`)
+  }
+  await drop(file.id)
+}
 console.log("large-audio-hearing: ok")

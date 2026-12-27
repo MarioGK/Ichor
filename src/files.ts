@@ -6,10 +6,10 @@
  */
 import { mkdirSync } from "node:fs"
 import { open, rm } from "node:fs/promises"
-import type { getHearing, scheduleProbe } from "./hearing.ts"
+import { getHearing, needsTry, type scheduleProbe } from "./hearing.ts"
 import { bringFilm } from "./film.ts"
 import { label, type Kind, type Readable } from "./kinds.ts"
-import { read as readMedia } from "./media.ts"
+import { read as readMedia, sniff } from "./media.ts"
 import { isTransient, type ReadableOptions } from "./readable.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
@@ -22,7 +22,8 @@ import { peekZipFileCount, unpackSafe, type SafeUnpackOptions, type SafeUnpackRe
 import { kindOfFile, view } from "./view.ts"
 import { isLateVoice, waitForWords } from "./voice.ts"
 import { voiceDeliveryFor } from "./voice-delivery.ts"
-import { TranscriptUnavailable } from "./transcript-unavailable.ts"
+import { requireAudioFormat } from "./required-audio.ts"
+import { AudioUnavailable, TranscriptUnavailable } from "./transcript-unavailable.ts"
 import { containsWords } from "./transcript.ts"
 
 const MAX_FILES = 10
@@ -282,7 +283,7 @@ type SoundSlotInfo = {
 }
 
 type PreparedSlot =
-  | { kind: "line"; line: string }
+  | { kind: "line"; line: string; copied?: boolean }
   | { kind: "sound"; line: string; sound: SoundSlotInfo }
   | { kind: "rich"; prefixLines: string[]; cleanExcerptSource: string; fullTarget: string }
 
@@ -386,7 +387,8 @@ async function prepareAndCopyOne(
     }
 
     if (s && doc?.type.startsWith("video/")) {
-      return { kind: "line", line: await bringFilm(s, doc, MEDIA_MOST, runFn) }
+      const line = await bringFilm(s, doc, MEDIA_MOST, runFn)
+      return { kind: "line", line, copied: line.startsWith("- /") }
     }
 
     const m = await readMedia(id).catch(() => undefined)
@@ -461,7 +463,7 @@ async function prepareAndCopyOne(
           },
         }
       }
-      return { kind: "line", line: legacy }
+      return { kind: "line", line: legacy, copied: copied.ok }
     }
 
     // Cheap, bounded look at the end of a zip before starting the unpack child.
@@ -733,6 +735,7 @@ export type BringSoundOptions = BringFilesOptions & {
 }
 
 export type BroughtWithSound = {
+  audioRequired?: boolean
   text: string
   attachments: SoundAttachment[]
   went: Went[]
@@ -876,6 +879,41 @@ async function copySoundToServer(
   return { ok: true, path }
 }
 
+/** Keep the verified bytes until the entire batch has passed. Never reopen a
+ * recording between checking it and building the copy stream. */
+async function requiredRecordings(s: Server | undefined, ids: string[], opts: BringSoundOptions) {
+  const recordings = new Map<string, Uint8Array>()
+  let usedBytes = 0, usedCount = 0
+  for (const id of ids) {
+    const doc = get("media", id)
+    if (!doc) throw new AudioUnavailable("An attachment is missing.")
+    if (doc.kind !== "sound" && !doc.type.startsWith("audio/")) continue
+    const route = opts.directSound
+    const hearing = s && route?.getHearing(s.id, opts.model)
+    const now = Date.now()
+    if (!s || !route || !opts.model || hearing?.real !== "heard" || !hearing.at || !Number.isFinite(hearing.at) || hearing.at > now ||
+        now - hearing.at >= 30 * 86_400_000 || (route.getHearing === getHearing && needsTry(s.id, opts.model, now))) {
+      throw new AudioUnavailable("This model has no current successful hearing check on this server.")
+    }
+    if (opts.forceWords) throw new AudioUnavailable("This turn cannot carry audio directly.")
+    const file = { name: safeName(doc.name), type: doc.type, size: doc.size }
+    const mime = requireAudioFormat(file, opts.model, usedCount, usedBytes)
+    const decision = route.decideSound({ file, model: opts.model, server: s.id, hearing, usedCount, usedBytes })
+    if (decision.way !== "sound") throw new AudioUnavailable("This model cannot receive the recording directly.")
+    const media = await readMedia(id).catch(() => undefined)
+    if (!media || media.bytes.length !== file.size || sniff(media.bytes.subarray(0, 4096), mime) !== mime) {
+      throw new AudioUnavailable("A recording is missing, incomplete or in the wrong format.")
+    }
+    if (mime === "audio/wav" && (file.size < 12 || new DataView(media.bytes.buffer, media.bytes.byteOffset, file.size).getUint32(4, true) + 8 > file.size)) {
+      throw new AudioUnavailable("The WAV recording is incomplete.")
+    }
+    recordings.set(id, media.bytes)
+    usedCount++
+    usedBytes += file.size
+  }
+  return recordings
+}
+
 /**
  * Copies non-audio files to `s`. For recordings the default is to wait for transcribed words
  * for up to 60 s without copying raw audio or scheduling probes.
@@ -890,12 +928,24 @@ export async function bringFilesWithSound(
   const went: Went[] = []
   const waitMs = opts.waitMs ?? 60_000
   const project = opts.project && get("project", opts.project)
-  const transcriptOnly = !!project && voiceDeliveryFor(project, opts.model) === "transcript"
+  const mode = project && voiceDeliveryFor(project, opts.model)
+  const transcriptOnly = mode === "transcript"
   const directSound = transcriptOnly ? undefined : opts.directSound
 
   const validIds = (ids ?? []).filter(id => typeof id === "string" && /^[\w-]+$/.test(id))
   const chosen = validIds.slice(0, MAX_FILES)
+  if (mode === "audio" && chosen.length !== (ids?.length ?? 0)) {
+    throw new AudioUnavailable("There are too many attachments or an attachment is invalid.")
+  }
+  const originals = mode === "audio" ? await requiredRecordings(s, chosen, opts) : undefined
   const prepared = await mapLimit(chosen, MAX_CONCURRENT_FILES, id => prepareAndCopyOne(s, id, opts, false))
+  if (originals && prepared.some((slot, i) => slot.kind === "sound" ? !originals.has(slot.sound.id) : originals.has(chosen[i]!))) {
+    throw new AudioUnavailable("A recording could not be verified.")
+  }
+  const audioRequired = !!originals?.size
+  if (audioRequired && prepared.some(slot => slot.kind === "line" && !slot.copied)) {
+    throw new AudioUnavailable("An accompanying file could not be copied.")
+  }
 
   // Decide routing for every sound slot first (the default is the speech proxy)
   // and copy an audio file to the server only when directSound selects direct sound delivery.
@@ -907,6 +957,16 @@ export async function bringFilesWithSound(
   for (let i = 0; i < prepared.length; i++) {
     const slot = prepared[i]!
     if (slot.kind !== "sound") continue
+    if (originals) {
+      const { id, name, mimeType } = slot.sound
+      const bytes = originals.get(id)!
+      const copy = await copyBundle(s!, id, [{ rel: name, bytes }], opts.run ?? run)
+      if (!copy.ok || !copy.dir.startsWith("/")) throw new AudioUnavailable("The recording could not be copied to the server.")
+      const path = slot.sound.path = `${copy.dir}/${name}`
+      attachments.push({ path, name, mimeType, sizeBytes: bytes.length, sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex") })
+      soundDecisions.set(i, { way: "sound", why: "Sent as sound" })
+      continue
+    }
     if (!directSound) {
       soundDecisions.set(i, { way: "words", why: transcriptOnly ? "Transcript only in Models" : PROXY_WORDS_WHY })
       waitList.push(ensureWords(slot.sound.id, waitMs, transcriptOnly))
@@ -966,7 +1026,7 @@ export async function bringFilesWithSound(
         const dec = soundDecisions.get(i) ?? { way: "words" as const, why: directSound ? "Sent as words" : PROXY_WORDS_WHY }
         const way: "sound" | "words" = forceFallback ? "words" : dec.way
         const why = forceFallback && dec.way === "sound" ? "Could not send sound; sent words instead" : dec.why
-        const latest = get("media", slot.sound.id)
+        const latest = audioRequired ? undefined : get("media", slot.sound.id)
         const words = latest?.words?.trim() || (isLateVoice(latest?.voice) ? latest.voice.text?.trim() : undefined)
         const cleanWords = words ? cleanTranscript(words) : ""
         const alreadyInNote = !!cleanWords && !!opts.noteText && containsWords(opts.noteText, cleanWords) && noteContainsTranscript(opts.noteText, cleanWords)
@@ -1032,6 +1092,7 @@ export async function bringFilesWithSound(
   went.push(...initial.wentOut)
 
   const buildFallbackText = async (): Promise<string> => {
+    if (audioRequired) throw new AudioUnavailable("The recording could not be delivered directly.")
     const fbWaits: Promise<void>[] = []
     for (let i = 0; i < prepared.length; i++) {
       const slot = prepared[i]!
@@ -1045,5 +1106,5 @@ export async function bringFilesWithSound(
     return fb.text
   }
 
-  return { text: initial.text, attachments, went, buildFallbackText }
+  return { text: initial.text, attachments, went, buildFallbackText, ...(audioRequired && { audioRequired }) }
 }

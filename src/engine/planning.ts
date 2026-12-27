@@ -63,7 +63,7 @@ export async function planning(p: Project, q: Kept) {
       if (pending && (pending.key !== attemptKey(now) || (!("wait" in r) &&
           (!token || pending.server !== r.server || pending.branch !== r.branch)))) return
       if ("wait" in r) return wait(now, r)
-      const leaderRun = hear(r, pending?.had ?? had)
+      const leaderRun = hear(r, r.heard ?? pending?.had ?? had)
       if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, workerStart: undefined, starts: (now.starts ?? 0) + 1, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: now.hero, server: r.server, model: r.model, why: limitReason(p, now, "leader", r.model) })) return halt(r)
       const afterStart = fresh(q)
       if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)

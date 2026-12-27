@@ -19,7 +19,7 @@ if (!root) {
   const binDir = join(tmp, "bin")
   mkdirSync(binDir, { recursive: true })
   const realPy = Bun.spawnSync(["bash", "-c", "command -v python3"], { stdout: "pipe" }).stdout.toString().trim()
-  const child = Bun.spawn([process.execPath, import.meta.path], {
+  const child = Bun.spawn([process.execPath, process.argv[1]!], {
     cwd: join(import.meta.dir, "../.."),
     stdout: "inherit",
     stderr: "inherit",
@@ -72,7 +72,7 @@ const st = {
   revoked: [] as string[],
   projects: new Map<string, { id: string; title: string; workspaceRoot: string }>(),
   threads: new Map<string, FakeThread>(),
-  uploads: new Map<string, number>(),
+  uploads: new Map<string, Uint8Array>(),
   nextId: 1,
   authCalls: 0,
   mcpSendCalls: 0,
@@ -211,7 +211,7 @@ const server = Bun.serve({
       if (st.failUpload) return new Response("upload failed", { status: st.uploadStatus })
       const aid = p.slice("/upload/".length)
       const bytes = new Uint8Array(await r.arrayBuffer())
-      st.uploads.set(aid, bytes.byteLength)
+      st.uploads.set(aid, bytes)
       return Response.json({ ok: true, id: aid })
     }
     if (p === "/mcp") {
@@ -394,7 +394,14 @@ const mkRun = (thread: string, model = "codex/gpt-6.3-astra:medium"): Run => ({
 const realSleep = Bun.sleep
 Bun.sleep = (async () => {}) as typeof Bun.sleep
 
-try {
+function closeFixture() {
+  Bun.sleep = realSleep
+  server.stop(true)
+}
+
+export const transportFixture = { srv, proj, mkThread, mkRun, st, closeFixture }
+
+if (import.meta.main) try {
   // 1. opts.guard blocks MCP sound send before issuing token, uploading, fallback, or CLI send.
   {
     resetCounters()
@@ -820,6 +827,5 @@ try {
 
   console.log("PASS: voice-send-parity (guard, answers, pending drop, ambiguous safety, quota/LIMIT, python helper)")
 } finally {
-  Bun.sleep = realSleep
-  server.stop(true)
+  closeFixture()
 }

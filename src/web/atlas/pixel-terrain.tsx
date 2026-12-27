@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef } from "react"
-import { HORIZON, SUN_HEIGHT, SUN_RADIUS } from "./sky.ts"
+import { riverShape, terrainSize } from "./river-field.ts"
+import { SUN_HEIGHT, SUN_RADIUS } from "./sky.ts"
 import type { RealmStyle } from "./growth.ts"
 
 // Shared Victorian vampire realm anchors across the blood river and landscape.
@@ -121,10 +122,7 @@ export const PixelTerrain = memo(function PixelTerrain({ width, height, homeland
   sky?: boolean
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const step = Math.max((homeland?.width ?? width) < 600 ? 1.6 : 2, width / (homeland ? 1080 : 680), height / (homeland ? 860 : 510))
-  const w = Math.round(width / step), h = Math.round(height / step)
-  const homeW = homeland ? Math.round(homeland.width / step) : w
-  const homeH = homeland ? Math.round(homeland.height / step) : h
+  const { w, h, homeW, homeH } = terrainSize(width, height, homeland)
   useLayoutEffect(() => {
     const context = canvas.current?.getContext("2d")
     if (context) paint(context, w, h, seed, realmStyle, sky, homeW, homeH)
@@ -149,7 +147,8 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
     rect(0, top, w, bottom-top, colors)
   }
   const pal = palettes[style]
-  const mid = w/2, horizon = Math.round(homeH * HORIZON), base = sky ? horizon + 7 : 0
+  const mid = w/2
+  const { horizon, base, river, bank, rows, branches } = riverShape({ w, h, homeW, homeH }, sky)
   if (sky) {
     gradient(0, base, [INK, "#240a16", "#581124", "#9e1c36"])
     for (let i = 0; i < w/2; i++) rect(pick(w), pick(horizon), 1, 1, pick(3) ? "#f2c6cc66" : "#f5d7dcbb")
@@ -184,38 +183,27 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
     })
   }
   gradient(base, h, pal.land)
-  const river = (y: number) => mid + Math.sin((y-homeH*.42)/23)*homeW*.08 + Math.sin(y/14)*homeW*.045
-  const riverSlope = (y: number) => Math.cos((y-homeH*.42)/23)*(homeW*.08/23) + Math.cos(y/14)*(homeW*.045/14)
-  const bank = (y: number) => Math.round(4+10*y/h+4*Math.sin(y/11))
-  // Two valleys drain toward the main blood river beyond the first screen.
-  if (homeH < h) for (const side of [-1, 1]) {
-    const join = Math.round(homeH + (h-homeH)*(side < 0 ? .35 : .75))
-    const end = river(join)
-    for (let i = 0; i < w; i++) {
-      const x = end + side*i, y = join - i*.42 + Math.sin(i/21)*12 + Math.sin(i/6)*2
-      if (y < base + 10 || x < 0 || x >= w) break
-      const a = Math.max(2, Math.round(3 + pick(2) + Math.sin(i/12)*1.5))
-      const core = Math.max(1, a - 1)
-      rect(x, y-a-2, 1, a*2+5, INK)
-      rect(x, y-a-1, 1, a*2+3, pal.bankLip)
-      rect(x, y-a, 1, a*2+1, pal.deep)
-      rect(x, y-core, 1, core*2+1, pal.blood)
-      // Continuous sinuous crimson current following the tributary bend.
-      const cOff = Math.round(Math.sin(i/8 + side) * Math.max(0, core - 0.5) * 0.5)
-      rect(x, y + cOff, 1, core >= 2 ? 2 : 1, pal.current)
-      if (Math.sin(i/11 + side*2) > 0.76) rect(x, y + cOff, 1, 1, pal.glint)
-    }
-  }
-  for (let y = base; y < h; y++) {
-    const x = river(y), a = bank(y)+pick(3)
-    const core = Math.max(1, a - 2)
-    const inner = Math.max(0, a - 2)
-    const flow = Math.max(-1, Math.min(1, riverSlope(y) * 0.65))
+  // Vary the inner rim while keeping both shores aligned with bridge spans.
+  for (const columns of branches) columns.forEach(({ start, length }, x) => {
+    const rim = 1 + pick(2)
+    rect(x, start-2, 1, length+4, INK)
+    rect(x, start-1, 1, length+2, pal.bankLip)
+    rect(x, start, 1, length, pal.deep)
+    rect(x, start+rim, 1, length-2*rim, pal.blood)
+    const crest = start + Math.floor(length/2) + Math.round(Math.sin(x/8) * length/6)
+    rect(x, crest, 1, length >= 7 ? 2 : 1, pal.current)
+    if (Math.sin(x/11) > 0.76) rect(x, crest, 1, 1, pal.glint)
+  })
+  rows.forEach(({ start, length }, y) => {
+    const a = (length-1)/2, x = start+a
+    const inner = Math.max(2, a - 1 - pick(3))
+    const slope = (river(y+1) - river(y-1))/2
+    const flow = Math.max(-1, Math.min(1, slope * 0.65))
     // Near-black bank, damp burgundy shelf, deep burgundy edge and rich blood body.
     rect(x-a-3, y, 2*a+7, 1, INK)
     rect(x-a-1, y, 2*a+3, 1, pal.bankLip)
     rect(x-a, y, 2*a+1, 1, pal.deep)
-    rect(x-core, y, 2*core+1, 1, pal.blood)
+    rect(x-inner, y, 2*inner+1, 1, pal.blood)
     // Continuous braided crimson currents follow each curve of the river.
     const c1 = Math.round((Math.sin(y/8.5)*0.42 - flow*0.22) * inner)
     rect(x+c1, y, inner >= 3 ? 2 : 1, 1, pal.current)
@@ -235,7 +223,7 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
       const gOff = inner >= 3 ? Math.round((Math.sin(y/11+2.5)*0.58 + flow*0.14) * inner) : c1
       rect(x+gOff, y, 1, 1, pal.glint)
     }
-  }
+  })
   // Dark ground tufts and shale flecks away from the carved river banks.
   const area = w * (h-base) * (homeH < h ? .56 : 1)
   for (let i = 0; i < area/46; i++) {

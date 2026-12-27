@@ -9,10 +9,10 @@ import { MAX_OPEN, MAX_OPEN_BYTES, MOST, OPEN_TTL_MS, PART } from "./limits.ts"
 import { TooBig, upload } from "./media.ts"
 import { recorded } from "./voice.ts"
 import { speech } from "./speech.ts"
-import { automationPaused, home } from "./store.ts"
-import type { Media } from "./types.ts"
+import { automationPaused, get, home } from "./store.ts"
+import { deferVoiceSTT, type VoiceMedia } from "./voice-intent.ts"
 
-export type Uploaded = Media & { text?: string }
+export type Uploaded = VoiceMedia & { text?: string }
 
 export type PartsOptions = {
   stopping?: boolean
@@ -31,6 +31,7 @@ type Meta = {
   size: number
   at: number
   project?: string
+  voiceMode?: "audio"
   created: number
   updated: number
   done?: Uploaded
@@ -211,10 +212,19 @@ async function openUsage(dir: string, by: string, now: number): Promise<{ count:
   return { count, bytes }
 }
 
+/** A retry may read an old completion after the workspace changed routes. Keep any
+ * existing words on the document for delivery, out of the recording upload response. */
+function replay(file: Uploaded): Uploaded {
+  if (!file.type.startsWith("audio/")) return file
+  const current: VoiceMedia | undefined = get("media", file.id)
+  if (!file.skipVoiceSTT && !current?.skipVoiceSTT && !deferVoiceSTT(file.project ? get("project", file.project) : undefined)) return file
+  return { ...file, skipVoiceSTT: true, text: undefined, words: undefined, hearing: undefined, hearingParts: undefined }
+}
+
 /** Streams a finished part file into src/media.ts's upload() without loading it into memory, then transcribes audio. */
 async function storeFromFile(
   filePath: string,
-  meta: { name: string; type: string; size: number; by: string; project?: string },
+  meta: Pick<Meta, "name" | "type" | "size" | "by" | "project" | "voiceMode">,
   me: Me,
 ): Promise<Uploaded> {
   const req = new Request("http://local/media", {
@@ -225,9 +235,9 @@ async function storeFromFile(
     },
     body: Bun.file(filePath).stream(),
   })
-  const file = await upload(req, { name: meta.name, by: meta.by, project: meta.project })
+  const file = await upload(req, { name: meta.name, by: meta.by, project: meta.project, voiceMode: meta.voiceMode })
   if (!speech() || !file.type.startsWith("audio/")) return file
-  return recorded(file, me, meta.project, null)
+  return recorded(file, me, meta.project, meta.voiceMode ?? null)
 }
 
 function storeErrorResponse(e: unknown): { response: Response; permanent: boolean } {
@@ -316,7 +326,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       if (!meta || meta.by !== me.id || !meta.done) return wrong(404, "Nothing here.")
       const denied = checkTarget(me, meta.project)
       if (denied) return denied
-      return Response.json({ done: true, media: meta.done })
+      return Response.json({ done: true, media: replay(meta.done) })
     }
 
     if (r.method !== "POST") return wrong(405, "Method not allowed.")
@@ -334,6 +344,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
 
     const name = q.get("name") ?? "file"
     const type = (q.get("type") ?? r.headers.get("content-type") ?? "application/octet-stream").slice(0, 200)
+    const voiceMode = q.get("voice") === "audio" ? "audio" : undefined
     const oneShot = q.get("done") === "1"
 
     // Small-file single-request path with optional client idempotency token `once`.
@@ -349,7 +360,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
         const oKey = once ? onceKey(me.id, once) : undefined
         if (oKey) {
           const existing = await loadMeta(dir, oKey)
-          if (existing?.by === me.id && existing.done) return Response.json(existing.done)
+          if (existing?.by === me.id && existing.done) return checkTarget(me, existing.project) ?? Response.json(replay(existing.done))
         }
         if (tooMany(`media ${me.id}`, me.owner ? 120 : 10)) {
           return wrong(429, "That was too much at once. Wait a moment.", undefined, 5)
@@ -366,7 +377,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
           if (res.written !== size) {
             return wrong(400, "The upload broke off before it finished.")
           }
-          const stored = await storeFromFile(pPath, { name, type, size, by: me.id, project }, me)
+          const stored = await storeFromFile(pPath, { name, type, size, by: me.id, project, voiceMode }, me)
           if (oKey) {
             const ts = now()
             await saveMeta(dir, {
@@ -415,6 +426,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
         size,
         at: 0,
         project,
+        voiceMode,
         created: ts,
         updated: ts,
       }
@@ -466,7 +478,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
         return wrong(404, "Nothing here.")
       }
       if (meta.done) {
-        return Response.json({ key, at: meta.size, size: meta.size, part: PART, done: true, media: meta.done })
+        return Response.json({ key, at: meta.size, size: meta.size, part: PART, done: true, media: replay(meta.done) })
       }
       // Reconcile disk file size so a crash never reports bytes that are not safely on disk.
       let diskSize = 0
@@ -493,7 +505,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       }
       if (meta.done) {
         return Response.json(
-          { wrong: "This upload is already finished.", at: meta.size, size: meta.size, done: true, media: meta.done },
+          { wrong: "This upload is already finished.", at: meta.size, size: meta.size, done: true, media: replay(meta.done) },
           { status: 409 },
         )
       }
@@ -553,7 +565,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       if (!meta || meta.by !== me.id) return wrong(404, "Nothing here.")
       const denied = checkTarget(me, meta.project)
       if (denied) return denied
-      if (meta.done) return Response.json(meta.done)
+      if (meta.done) return Response.json(replay(meta.done))
       if (now() - meta.updated > OPEN_TTL_MS) {
         await removeUpload(dir, key)
         return wrong(404, "Nothing here.")

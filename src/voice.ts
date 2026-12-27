@@ -9,6 +9,7 @@ import { hide, looksSecret } from "./secret.ts"
 import { makeRight, MEDIA_PIECE_MAX, PROXY_MAX_BYTES, transcribe, transcribeMediaPiece, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
 import { all, get, listen, save } from "./store.ts"
 import type { LateVoice, Media, Message } from "./types.ts"
+import { deferVoiceSTT, type VoiceMedia } from "./voice-intent.ts"
 import { rememberPiece } from "./voice-results.ts"
 import { joinParts } from "./seam.ts"
 import { containsWords } from "./transcript.ts"
@@ -16,6 +17,18 @@ import { fold, type Part, type Word } from "./words.ts"
 
 /** True when `Media.voice` holds a pending/deferred late-voice job object rather than a boolean marker. */
 export const isLateVoice = (v: Media["voice"]): v is LateVoice => typeof v === "object" && v !== null
+
+// A legacy LateVoice object represents explicit deferred dictation. Automatic retries use hearing alone.
+function suppressed(m: VoiceMedia): boolean {
+  return !!m.skipVoiceSTT || (!isLateVoice(m.voice) && !!m.project && deferVoiceSTT(get("project", m.project)))
+}
+
+function recordingOnly(m: VoiceMedia): VoiceMedia {
+  if (m.skipVoiceSTT && m.hearing === undefined && !m.hearingParts && !isLateVoice(m.voice)) return m
+  const kept: VoiceMedia = { ...m, skipVoiceSTT: true, hearing: undefined, hearingParts: undefined,
+    voice: isLateVoice(m.voice) ? true : m.voice }
+  return save("media", kept)
+}
 
 /** True for non-WAV audio over 25 MB, whose words arrive from browser-cut WAV pieces at POST /media/<id>/words. */
 const isBrowserSplitAudio = (m: Pick<Media, "size" | "type">) => {
@@ -139,6 +152,8 @@ function together(before: string, more: string): string {
  * the God gets them once as a new note. False when the message itself has not arrived yet.
  */
 export function deliverText(media: string, raw: string): boolean {
+  const file = get("media", media)
+  if (file && (file.voice === true || suppressed(file))) return false
   const text = hide(raw).trim(), carry = all("message").filter(m => m.media?.includes(media))
   if (!carry.length) return false
   if (text) for (const m of carry) {
@@ -161,7 +176,7 @@ export function deliverText(media: string, raw: string): boolean {
 export function withText(words: string, media: readonly string[], me: Pick<Me, "id" | "owner">): string {
   for (const m of media) {
     const doc = get("media", m)
-    if (!doc) continue
+    if (!doc || suppressed(doc)) continue
     if (isLateVoice(doc.voice) && doc.voice.text && (me.owner || doc.by === me.id)) {
       words = together(words, doc.voice.text)
       save("media", { ...doc, words: doc.words || doc.voice.text, voice: undefined, hearing: undefined })
@@ -175,6 +190,7 @@ export function waitForWords(mediaId: string, maxMs = 60_000): Promise<string | 
   const cur = get("media", mediaId)
   if (!cur) return Promise.resolve(undefined)
   if (cur.words?.trim()) return Promise.resolve(cur.words.trim())
+  if (suppressed(cur)) return Promise.resolve(undefined)
   const pending = typeof cur.hearing === "number" || (isLateVoice(cur.voice) && !cur.voice.text)
   if (!pending || maxMs <= 0) return Promise.resolve(cur.words?.trim() || undefined)
   return new Promise(resolve => {
@@ -261,7 +277,8 @@ export function wakeLateVoice() {
 const activeForeground = new Set<string>()
 
 function pendingTimestamp(m: Media): number | undefined {
-  if (m.words || activeForeground.has(m.id) || m.hearingParts || isBrowserSplitAudio(m)) return undefined
+  if (m.hearing === undefined && !isLateVoice(m.voice)) return undefined
+  if (m.words || activeForeground.has(m.id) || m.hearingParts || isBrowserSplitAudio(m) || suppressed(m)) return undefined
   if (isLateVoice(m.voice)) return m.voice.text ? undefined : m.voice.since
   if (typeof m.hearing === "number" && m.type.startsWith("audio/")) return m.hearing
   return undefined
@@ -274,6 +291,10 @@ async function runLateVoice() {
     while (!ending()) {
       const now = Date.now()
       for (const m of all("media")) {
+        if ((m.hearing !== undefined || m.hearingParts || isLateVoice(m.voice)) && suppressed(m)) {
+          recordingOnly(m)
+          continue
+        }
         if (isBrowserSplitAudio(m) && typeof m.hearing === "number" && now - m.hearing >= MEDIA_PARTS_TTL_MS) {
           clearLateVoice(m.id)
           continue
@@ -471,6 +492,15 @@ export async function mediaWordsPiece(
   if (m.by !== me.id) return wrong(403, "Only who sent the file can add its words.")
   if (!m.type.startsWith("audio/")) return wrong(400, "That is no audio file.")
 
+  const blocked = () => {
+    const current = get("media", mediaId)
+    if (current && suppressed(current)) {
+      recordingOnly(current)
+      return wrong(409, "This recording is kept without transcription.")
+    }
+  }
+  const denied = blocked()
+  if (denied) return denied
   const q = url.searchParams
   if (q.get("failed") === "1") {
     if (m.hearingParts || isBrowserSplitAudio(m)) clearLateVoice(mediaId)
@@ -504,10 +534,14 @@ export async function mediaWordsPiece(
   inFlightPieces.add(key)
   try {
     const bytes = await readBytes(r, MEDIA_PIECE_MAX)
+    const stopped = blocked()
+    if (stopped) return stopped
     text = (await transcribeMediaPiece(bytes, { me, n, project: m.project, signal: r.signal })).text
   } finally {
     inFlightPieces.delete(key)
   }
+  const stopped = blocked()
+  if (stopped) return stopped
   const latest = get("media", mediaId)
   if (!latest?.hearingParts || latest.hearingParts.of !== of) return wrong(409, "This upload has ended.")
   const parts = { ...latest.hearingParts.parts, [n]: { text, overlapped } }
@@ -522,8 +556,11 @@ export async function mediaWordsPiece(
 }
 
 /** A recording that was sent as a file: `later` means that the page asks for its text when it can be had. */
-export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<Media & { text?: string }> {
-  const current = get("media", file.id) ?? file
+export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<VoiceMedia & { text?: string }> {
+  const current: VoiceMedia = get("media", file.id) ?? file
+  if (current.skipVoiceSTT || mode === "audio" || (mode !== "later" && suppressed(current))) {
+    return recordingOnly(current)
+  }
   if (current.words?.trim() || current.hearing !== undefined || isLateVoice(current.voice)) {
     return { ...file, words: current.words, hearing: current.hearing }
   }
@@ -547,6 +584,7 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
     const heard = await transcribe(file.id, { me, project })
     const cleanWords = hide(heard).trim()
     const latest = get("media", file.id) ?? file
+    if (suppressed(latest)) return recordingOnly(latest)
     const saved = save("media", {
       ...latest,
       ...(cleanWords ? { words: cleanWords } : {}),
@@ -557,7 +595,8 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
     if (e instanceof VoiceRetryError) {
       // The worker ignores foreground files. Release it before waking the retry queue.
       activeForeground.delete(file.id)
-      scheduleLateVoice(get("media", file.id) ?? file, { me, project })
+      // Keep the existing hearing timestamp. A file retry must never become deferred dictation.
+      wakeLateVoice()
       return file
     }
     const latest = get("media", file.id)
