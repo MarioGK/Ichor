@@ -323,7 +323,7 @@ function GalleryApp() {
 
                 <strong style={{ fontSize: 13 }}>Forged Glyphs (icons.ts)</strong>
                 <div className="gal-row">
-                  {(["back", "plus", "close", "down", "send", "quests", "map", "heroes", "trophy", "search", "voice", "server", "gear"] as const).map(n => (
+                  {(["back", "plus", "close", "down", "send", "quests", "chat", "heroes", "trophy", "search", "voice", "server", "gear"] as const).map(n => (
                     <span key={n} title={n} style={{ display: "inline-grid", placeItems: "center", width: 32, height: 32, border: "1px solid var(--seam)", borderRadius: 2 }}>
                       <Glyph name={n} size={18} />
                     </span>
