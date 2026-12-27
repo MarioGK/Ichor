@@ -47,6 +47,7 @@ import {
   type PlaceScope,
 } from "../../src/web/places.ts"
 import { findChromium } from "../logo-shots.ts"
+import { threadFixture } from "../full-thread-browser.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
 
@@ -608,6 +609,8 @@ function writeTestHarness(dir: string): string {
   writeFileSync(
     appFile,
     `import ${JSON.stringify(stylePath)}
+import ${JSON.stringify(join(REPO, "src/web/icons.css"))}
+import ${JSON.stringify(join(REPO, "src/web/game/kit.css"))}
 import ${JSON.stringify(agentCssPath)}
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
@@ -771,6 +774,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
       { thread: "th-failed", role: "judge", round: 2, server: "alpha", model: "claudeAgent/claude-opus-5-6:high", started: now - 40_000, ended: now - 10_000, state: "failed", why: "One must finding remained." },
     ]
 
+    const fullThread = threadFixture()
     const port = await freePort()
     const baseUrl = `http://127.0.0.1:${port}`
 
@@ -884,6 +888,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
           })
         }
         if (url.pathname === "/agents/quest/q15/th-leader") {
+          if (url.searchParams.get("full") === "1") return fullThread.fetch(url)
           return Response.json({
             agent: agentList[0]!,
             messages: [
@@ -903,7 +908,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
                   ],
                   tests: ["bun deploy/tests/agent-page.ts", "bun run check"],
                   risks: ["Very long messages slowing phone scrolling"],
-                  assumed: ["Single tool steps are not exposed by the CLI"],
+                  assumed: ["Tool details depend on what the server recorded"],
                 },
               },
             ],
@@ -1238,6 +1243,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
 
     await cdp.eval(`window.__agentTest.setMode('leader')`)
     await waitFor(`document.body.textContent.includes('Leader Ada') && document.body.textContent.includes('Taken for granted')`, "Leader plan rendered")
+    await fullThread.check(cdp, waitFor, writeShots ? shotsDir : undefined)
     const leaderPng = join(tmp, "leader-plan.png")
     if (writeShots) { await Bun.sleep(120); await cdp.shot(leaderPng) }
 

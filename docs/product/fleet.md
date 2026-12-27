@@ -63,6 +63,16 @@ The [agent connection](../../src/agents/machine-socket.ts) follows a running com
 
 For each machine separately, retain anonymized UTC records from beta before and after release. Match observation duration, sampling cadence and workload, starting with three busy hours and extending across several recurrences. Compare Delta and Husk with gamma. Count away readings with a connected agent and healthy T3 separately from socket losses. Record verified coverage, disconnects with deployment causes, heartbeat gaps and work with a stable anonymous ID and confirmed completion count in the [comparison format](../../deploy/delta-stability.ts). Run `bun deploy/delta-stability.ts BEFORE.jsonl AFTER.jsonl` per machine. Check coverage gaps, outage rates and durations, deployment and other losses, longest heartbeat gap and duplicate completions. Confirm one durable result and preserved files for a real job spanning a reconnect. Missing coverage or no such reconnect leaves that evidence open.
 
+## Reading a full thread
+
+As the global owner, open a quest, select **Agents**, choose a run and tap **Full thread**. From God chat, tap **Open** under a reply, then **Full thread**. The ordinary God view shows one turn. Full thread shows the conversation across turns on that same thread. It keeps the owner and member threads separate.
+
+The [reader](../../src/web/game/full-thread.tsx) starts with prompts and replies in time order on the newest page. **Load earlier** adds older entries. On long pages, the arrows jump to the start of loaded messages or the latest entry. Turn on **Tool calls** to see calls where they happened, then tap one to expand its available input and result. **Refresh** gets the latest page. Close the reader to return to the agent and any unsent draft.
+
+The [worker read](../../src/agents/full-thread.py) needs an available machine and a matching project. It does not wake a sleeping rental. Ichor hides detected secrets and leaves out private reasoning. Missing or expired details and individual entries too large for transfer (over 7.5 MB) may appear as notices. If Ichor is paused or the worker cannot supply the thread, retry or close the view to read any saved transcript. The saved copy keeps its existing size limits and does not include tool calls.
+
+Check [project isolation, redaction and long conversations](../../deploy/tests/full-thread.ts), [owner access and offline recovery](../../deploy/tests/agents.ts) and [phone and desktop interactions](../../deploy/full-thread-browser.ts).
+
 ## Thread continuity
 
 Ichor follows agent activity and falls back to direct thread lookups when its server feed is unavailable or disagrees. For a native T3 move, verify the linked destination is the dedicated environment. A handoff gives the imported conversation a new ID. [Adoption](../../src/god-handoff.ts) checks the old God lane, matching branch and imported thread before updating the saved link. A matching title alone is insufficient. Check both owner and member lanes before retrying a move.

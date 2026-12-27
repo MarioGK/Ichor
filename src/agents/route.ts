@@ -11,6 +11,7 @@ import {
   saveQuestAgents,
   turnsOfProject,
 } from "./records.ts"
+import { readFullThread } from "./full-thread.ts"
 import { readTranscriptFile, writeTranscriptFile } from "./storage.ts"
 import { buildTranscript, splitParts, trimMessageText } from "./transcript.ts"
 import {
@@ -98,6 +99,22 @@ async function fetchLiveCoalesced(
 const NO_STORE = { "cache-control": "no-store" }
 const jsonRes = (data: unknown, status = 200) => Response.json(data, { status, headers: NO_STORE })
 const missingRes = () => jsonRes({ wrong: "Nothing here." }, 404)
+
+/** Only resolve a worker from an authorized record. Never wake a rental for a read. */
+async function fullPage(project: string, record: AgentRun | GodTurn, sp: URLSearchParams, before?: number) {
+  const tools = sp.get("tools") ?? "0"
+  if (sp.get("full") !== "1" || (tools !== "0" && tools !== "1") ||
+      (before !== undefined && !Number.isSafeInteger(before))) return missingRes()
+  for (const key of sp.keys()) {
+    if (!["full", "tools", "before"].includes(key) || sp.getAll(key).length !== 1) return missingRes()
+  }
+  const unavailable = () => jsonRes({ wrong: "The full thread is unavailable right now." }, 503)
+  const server = get("server", record.server)
+  if (automationPaused || !server || (server.rented &&
+      (server.rented.state !== "awake" || server.rented.project !== project))) return unavailable()
+  const page = await readFullThread(server, project, record.thread, tools === "1", before).catch(() => undefined)
+  return page ? jsonRes(page) : unavailable()
+}
 
 type PageMessage = {
   i: number
@@ -384,6 +401,7 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
     // The thread must be in the records of exactly this quest.
     const found = list.find(a => a.thread === sub)
     if (!found) return missingRes()
+    if (sp.has("full")) return fullPage(q.project, found, sp, before)
     const loaded = await loadQuestTranscript(q, found)
     const latest = agentsOfQuest(get("quest", q.id) ?? q).find(a => a.thread === sub) ?? found
     return buildPage(publicAgent(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part })
@@ -400,6 +418,7 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
     const started = Number(sub)
     const found = list.find(t => t.started === started)
     if (!found) return missingRes()
+    if (sp.has("full")) return fullPage(p.id, found, sp, before)
     const loaded = await loadGodTranscript(p, found)
     const latest = turnsOfProject(get("project", p.id) ?? p).find(t => t.started === started) ?? found
     return buildPage(publicTurn(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part })

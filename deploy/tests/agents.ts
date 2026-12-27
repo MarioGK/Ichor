@@ -7,6 +7,7 @@
  * - /agents/* HTTP routes (401 unauth, 404 guest/wrong/cross-quest, cache-control: no-store, pagination, parts, have/same, gone)
  * - agent.say guest refusal & non-running refusal
  */
+import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { assignTurns, buildTranscript, splitParts, splitResult, type StoredTranscript } from "../../src/agents.ts"
@@ -406,7 +407,8 @@ try {
   need(apiQuest.leader?.link === "https://t3.codes/t/leader1", "API with bearer key lost Run.link.")
 
   // Auth, guest 404, non-GET, cross-quest isolation, cache-control: no-store
-  for (const path of [`/agents/quest/q-agents-1`, `/agents/quest/q-agents-1/thr-builder-1`, `/agents/god/${proj.id}`, `/agents/god/${proj.id}/1000`]) {
+  const full = "/agents/quest/q-agents-1/thr-builder-1?full=1&tools=1"
+  for (const path of [full, `/agents/god/${proj.id}/1000?full=1`, `/agents/quest/q-agents-1`, `/agents/quest/q-agents-1/thr-builder-1`, `/agents/god/${proj.id}`, `/agents/god/${proj.id}/1000`]) {
     const noSess = await stay(path)
     need(noSess.status === 401, `Expected 401 without session on ${path}, got ${noSess.status}`)
     const asGuest = await stay(path, { headers: { cookie: guestCookie } })
@@ -422,6 +424,42 @@ try {
   // Thread belonging to q-agents-2 cannot be requested via q-agents-1!
   const cross = await stay("/agents/quest/q-agents-1/thr-other-quest", { headers: { cookie: ownerCookie } })
   need(cross.status === 404, `Cross-quest thread access was not 404: ${cross.status}`)
+
+  const ownerGet = (path: string) => stay(path, { headers: { cookie: ownerCookie } })
+  for (const path of [full.replace("thr-builder-1", "thr-other-quest"), full + "&before=9007199254740992",
+    full.replace("tools=1", "tools=yes"), full + "&part=0", `/agents/god/${proj.id}/999?full=1`]) {
+    need((await ownerGet(path)).status === 404, `Invalid full thread request accepted on ${path}`)
+  }
+  const unavailable = await ownerGet(full)
+  need(unavailable.status === 503 && unavailable.headers.get("cache-control") === "no-store",
+    "An unavailable thread must be distinguished from a saved transcript")
+  console.log("Full thread access, cross-quest isolation, cursor validation and offline response passed.")
+
+  // Exercise the entire authenticated route through the local worker, including its project binding.
+  mkdirSync(`${tmp}/.t3/userdata`, { recursive: true })
+  const worker = new Database(`${tmp}/.t3/userdata/statev2.sqlite`, { create: true })
+  worker.exec(`
+    CREATE TABLE projection_projects(project_id TEXT, workspace_root TEXT, deleted_at TEXT);
+    CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, deleted_at TEXT);
+    CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
+    INSERT INTO orchestration_v2_projection_threads VALUES ('thr-god','w',NULL), ('thr-leader-1','w',NULL);
+    INSERT INTO orchestration_v2_projection_turn_items VALUES
+      ('thr-god',1,'user_message','completed',NULL,'{"text":"First turn"}'),
+      ('thr-god',2,'assistant_message','completed',NULL,'{"text":"Second turn"}'),
+      ('thr-leader-1',1,'command_execution','completed',NULL,'{"input":"pwd"}'),
+      ('thr-leader-1',2,'assistant_message','completed',NULL,'{"text":"Ready"}');
+  `)
+  worker.run("INSERT INTO projection_projects VALUES ('w', ?, NULL)", [`${tmp}/ichor/projects/${proj.id}`])
+  worker.close()
+  const leader = "/agents/quest/q-agents-1/thr-leader-1?full=1"
+  const plain = await ownerGet(leader)
+  need(plain.ok && plain.headers.get("cache-control") === "no-store", "Owner full thread missing or cached")
+  need((await plain.json() as any).entries.map((e: any) => e.text).join() === "Ready", "Default mode exposed tool data")
+  const calls = await ownerGet(leader + "&tools=1&before=2")
+  need((await calls.json() as any).entries.map((e: any) => e.text).join() === "pwd", "Wrong tool or cursor")
+  const turns = await ownerGet(`/agents/god/${proj.id}/1000?full=1`)
+  need((await turns.json() as any).entries.map((e: any) => e.text).join() === "First turn,Second turn", "God thread lost earlier turns")
+  console.log("Owner HTTP reads returned both God turns and the selected quest tool call only when requested.")
 
   // Owner: GET /agents/quest/q-agents-1 -> ordered by started (100, 300, 410, 500), no link
   const listRes = await stay("/agents/quest/q-agents-1", { headers: { cookie: ownerCookie } })
