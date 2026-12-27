@@ -149,6 +149,7 @@ export type Forecast = {
   model: EtaModel
   openQuests: readonly Quest[]
   openTasksByQuest: ReadonlyMap<string, readonly Task[]>
+  estimationVersion?: "baseline" | "corrected"
 }
 
 export type CalibratedEstimate = {
