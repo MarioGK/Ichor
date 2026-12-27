@@ -2,6 +2,7 @@
  * Shared constants, state flags, case/step helpers, and chat/note formatters for stuck-quest recovery.
  */
 import { tasksOf, type Kept } from "../quests.ts"
+import { diagnoseRepair } from "../repair-policy.ts"
 import { hide } from "../secret.ts"
 import type { EndedStep } from "../slow.ts"
 import { all, get, manualOnly, save } from "../store.ts"
@@ -227,11 +228,24 @@ export const plainCause: Record<StuckCause, string> = {
   error: "something went wrong",
 }
 
-export function wakeSummaryText(q: Pick<Quest, "n" | "title">, cause: StuckCause, mustAsk: boolean, folderPath: string): string {
+/** Only a complete policy diagnosis can replace the ordinary two-try rule. */
+export function investigatedRepair(q: Quest) {
+  const d = diagnoseRepair(q)
+  if (d?.key.trim() && d.cause.trim() && d.evidence.trim() && d.action.trim()) return d
+}
+
+// Keep the investigation and the resumed task within the same scope as an agent repair.
+export const repairScope = "Use prior replies only for the step they concern. Stop on conflicts or missing approvals. Keep dependencies, model rules, original proof requirements and independent review. A retry does not prove recovery."
+
+export function wakeSummaryText(q: Quest, cause: StuckCause, mustAsk: boolean, folderPath: string): string {
   const title = cutWord(q.title, 100)
   const line1 = `Quest ${q.n} "${title}" is stuck (${cause}).`
   const line2 = `Files: ${folderPath} — read 00-start.md first.${mustAsk ? ' Only "ask" is allowed.' : ""}`
-  return `${line1}\n${line2}`
+  const d = !mustAsk && investigatedRepair(q)
+  const instruction = d
+    ? ` ${repairScope} If the files confirm the failure, include ${JSON.stringify(hide(d.evidence))} in reply and use "repair" with exact fix.text ${JSON.stringify(hide(d.action))}. Otherwise ask.`
+    : ""
+  return `${line1}\n${line2}${instruction}`
 }
 
 export function slowWakeSummaryText(q: Pick<Quest, "n" | "title" | "short">, c: QuestHelpCase, mustAsk: boolean, folderPath: string): string {

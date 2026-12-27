@@ -4,6 +4,7 @@
 import { inferCause } from "../history.ts"
 import { alike } from "../leaders.ts"
 import { tasksOf, type Kept } from "../quests.ts"
+import { repairExhausted } from "../repair-ledger.ts"
 import { endedStepKey, heldStep, slowTiming, type EndedStep } from "../slow.ts"
 import { openWait } from "../status.ts"
 import { all, get } from "../store.ts"
@@ -11,6 +12,7 @@ import type { LostTask, Quest, QuestHelp, QuestHelpCase, Run, StuckCause, Task }
 import {
   EXCLUDED_PREPARE_WAITS,
   hasTwiceStepMovedOn,
+  investigatedRepair,
   LOST_TASKS_MAX,
   nextWakeN,
   oneLine,
@@ -264,12 +266,12 @@ export function onQuestStuck(q: Quest, cause: StuckCause): QuestHelp {
   const n = nextWakeN(q)
   const reasons = (prev?.reasons ?? []).map(r => ({ ...r }))
   const total = prev?.total ?? 0
+  const diagnosis = investigatedRepair(q)
   const key = reasonKey(q, cause)
-  const matchingTries = reasons
-    .filter(r => sameReason(r.key, key, cause))
-    .reduce((max, r) => Math.max(max, r.tries), 0)
   const flash = (q as Kept).flashFailures
-  const mustAsk = (flash?.commit === q.commit && !!flash?.stop) || matchingTries >= REASON_MAX_TRIES || total >= TOTAL_MAX_TRIES
+  const mustAsk = (flash?.commit === q.commit && !!flash?.stop) || total >= TOTAL_MAX_TRIES || (diagnosis
+    ? repairExhausted(q, diagnosis)
+    : reasons.some(r => sameReason(r.key, key, cause) && r.tries >= REASON_MAX_TRIES))
   return {
     state: "looking",
     n,

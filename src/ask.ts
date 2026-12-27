@@ -7,6 +7,7 @@ import { commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
 import { safeSuggestion } from "./answer-suggestion.ts"
+import { cancelQuestionRepair, escalated, prepareRepairRecord, unsentRepair } from "./engine/repair-questions.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
@@ -30,6 +31,7 @@ export const askTiming = { watchMs: 60_000, lostMs: 180_000, retryMs: 2_500 }
 export type KeptQuestion = Question & {
   atRunCount?: number
   atTextHash?: string
+  repairEscalation?: string
 }
 
 function cleanText(x: unknown, max = 1_000): string {
@@ -354,7 +356,8 @@ export function ensureQuestionMessage(q: Quest, question: Question, now = Date.n
   const existing = get("message", id)
   if (existing) {
     if (!questionCard(existing, q, question)) return
-    if (secretQuestion(question) && !existing.text.includes(SECRET_NOTICE)) {
+    if ((secretQuestion(question) && !existing.text.includes(SECRET_NOTICE))
+      || (question.why === escalated && existing.text !== questionMessageText(q, question))) {
       return save("message", { ...existing, text: questionMessageText(q, question) })
     }
     return existing
@@ -439,8 +442,9 @@ export function recordQuestion(
   if (existing) {
     if (existing.server !== x.run.server || existing.who !== x.who || existing.task !== x.task)
       throw new Error("The question belongs to another agent.")
-    ensureQuestionMessage(cur, existing)
-    return { quest: cur, question: existing, created: false }
+    const record = prepareRepairRecord(cur, existing) ?? { quest: cur, question: existing, created: false }
+    ensureQuestionMessage(record.quest, record.question)
+    return record
   }
   const now = Date.now()
   const n = 1 + Math.max(0, ...(cur.questions ?? []).map(item => item.n))
@@ -463,6 +467,16 @@ export function recordQuestion(
     return { quest: committed.quest, question: committed.question, created: true }
   }
   const question: KeptQuestion = { ...draft, ...(x.repeatEligible !== undefined && { repeatEligible: false }) }
+  const pending = cur.questions?.find(item => unsentRepair(item) && item.thread === draft.thread
+    && item.server === draft.server && item.who === draft.who && item.task === draft.task
+    && item.about === draft.about && (item as KeptQuestion).atRunCount === draft.atRunCount
+    && (item as KeptQuestion).atTextHash === draft.atTextHash && JSON.stringify(item.parts) === JSON.stringify(draft.parts))
+  if (pending && draft.kind === "asked") return { quest: cur, question: pending, created: false }
+  const prepared = matchesLiveSlot(cur, x) && prepareRepairRecord(cur, question)
+  if (prepared) {
+    ensureQuestionMessage(prepared.quest, prepared.question, now)
+    return prepared
+  }
   const events = appendEvent(cur, { what: "asks", who: x.who, ...(x.task !== undefined && { n: x.task }), why: x.parts[0]?.text }, now)
   const saved = save("quest", { ...cur, questions: [...(cur.questions ?? []), question], events })
   ensureQuestionMessage(saved, question, now)
@@ -533,7 +547,7 @@ export function answerQuestion(
     }
     return { ok: false, why: q.state === "delivered" ? "This quest is already delivered." : "This quest was stopped." }
   }
-  if (question.state === "closed") {
+  if (question.state === "closed" && !unsentRepair(question)) {
     return { ok: false, why: question.why ? `This question is already closed (${question.why}).` : "This question is already closed." }
   }
 
@@ -563,6 +577,10 @@ export function answerQuestion(
 
   const now = Date.now()
   const updated = buildAnsweredUpdate(question, mode, allowed.text, actionId, noteId, now)
+  if (unsentRepair(question)) {
+    cancelQuestionRepair(q, question)
+    delete updated.why
+  }
   const nextQuestions = list.map((x, i) => (i === idx ? updated : x))
   const events = appendEvent(q, { what: "answered", who: question.who, ...(question.task !== undefined && { n: question.task }), why: allowed.text }, now)
   save("quest", { ...q, questions: nextQuestions, events })
@@ -582,7 +600,8 @@ export function closeQuestions(quest: Quest | string, why: string, filter?: (q: 
   let changed = false
   const next = (cur.questions as KeptQuestion[]).map(q => {
     if (filter && !filter(q)) return q
-    if (q.state === "open") {
+    if (q.state === "open" || unsentRepair(q)) {
+      cancelQuestionRepair(cur, q)
       closed++
       changed = true
       return { ...q, state: "closed" as const, why: reason, ended: now }
