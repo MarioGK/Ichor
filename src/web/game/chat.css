@@ -19,6 +19,12 @@
   color: var(--text);
 }
 
+.gchat[data-chat-viewport] {
+  position: relative;
+  top: var(--gchat-viewport-top, 0px);
+  max-height: var(--gchat-viewport-height, none);
+}
+
 /* ==========================================================================
    1. GOD HEAD — One compact row on phone (~56px), dense HUD bar on desktop
    ========================================================================== */
@@ -1621,6 +1627,10 @@ a .gchat-qtitle-text {
 /* On a phone the bar at the bottom has the map. */
 @media (max-width: 759px) {
   .gchat-map { display: none }
+
+  .gchat[data-chat-viewport]:has(textarea:focus) {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
 
   /* WebKit can keep 100dvh at the pre-keyboard height while typing. */
   .app:has(.gchat textarea:focus) { max-height: var(--vv-height, 100dvh) }

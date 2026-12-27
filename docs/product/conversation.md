@@ -20,13 +20,13 @@ In a shared chat, use a reply to identify the message you mean. A mention or ans
 
 ## Reading a conversation
 
-Opening chat, returning to it or reconnecting takes you to the latest message. The end stays visible as a reply streams, content expands or the keyboard changes the space available. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
+Opening chat, returning to it or reconnecting takes you to the latest message. The end stays visible as a reply streams, content expands or the keyboard changes the space available. The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft; dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
 
 Scroll up to read earlier messages, or jump to a quote, search result, notification or question. Loading older history and updates to existing messages keep your place. Sending or receiving a new message resumes following the end. You can also scroll back down or tap **To the end**.
 
 **New since your last visit** marks the first unread entry for you across devices. Scroll up to find it even in a long conversation. Automatic scrolling and direct jumps leave skipped entries unread. Reading entries in order advances your mark. Deliberately returning to the end acknowledges the backlog. The line stays for the visit.
 
-See [chat scrolling](../../src/web/game/chat/scroll.tsx), [viewport changes](../../src/web/game/chat/use-chat-viewport.ts), [answer visibility](../../src/web/game/chat/chat-answer-visibility.ts), [browser checks](../../deploy/tests/chat-follow.ts), [answer checks](../../deploy/tests/chat-answer.ts), [reading marks](../../src/web/game/chat/use-chat-visit.ts), [arrival and unread checks](../../deploy/tests/seen.ts) and [reply jumps](../../deploy/tests/reply-page.ts).
+See [chat scrolling](../../src/web/game/chat/scroll.tsx), [viewport changes](../../src/web/game/chat/use-chat-viewport.ts), [keyboard layout](../../src/web/game/chat/chat-viewport-layout.ts), [answer visibility](../../src/web/game/chat/chat-answer-visibility.ts), [browser checks](../../deploy/tests/chat-follow.ts), [keyboard checks](../../deploy/tests/chat-keyboard.ts), [answer checks](../../deploy/tests/chat-answer.ts), [reading marks](../../src/web/game/chat/use-chat-visit.ts), [arrival and unread checks](../../deploy/tests/seen.ts) and [reply jumps](../../deploy/tests/reply-page.ts).
 
 ## One wish, one place to follow it
 
