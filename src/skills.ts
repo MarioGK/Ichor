@@ -58,7 +58,6 @@ const EXTRA_KNOWN_DIRS: readonly string[] = [
   ".gemini/antigravity-cli/skills",
   ".config/opencode/skills",
   ".config/opencode/skill",
-  ".opencode/skills",
 ]
 const ALL_KNOWN_DIRS: readonly string[] = [
   CANONICAL_DIR,
@@ -539,8 +538,7 @@ function serverNeedsBring(server: Server, scan: ServerScanState): boolean {
 function canLoopTouch(s: Server): boolean {
   if (!s.on) return false
   if (s.rented && s.rented.state !== "awake") return false
-  // Agent welcome can precede the first (ephemeral) load report after restart.
-  return !!s.load?.online || !!(s.rented && s.agent?.connected && !s.agent.revoked)
+  return !!s.load?.online
 }
 
 // --- Parsing scan output ---
@@ -1182,7 +1180,7 @@ export function view(): SkillsView {
     } else if (!s.on) {
       online = false
       why = "Off."
-    } else if (!canLoopTouch(s)) {
+    } else if (!s.load?.online) {
       online = false
       why = s.load?.error || "Offline."
     } else if (scan && !scan.online) {
@@ -1300,10 +1298,10 @@ export function view(): SkillsView {
             return {
               server: s.id,
               state: "not-allowed",
-              ours: false,
+              ours: info.ours,
               ...(lockBy && { by: lockBy }),
               ...(info.hash && { hash: info.hash }),
-              why: "Own servers only; foreign copy left alone.",
+              why: info.ours ? "Own servers only. Managed copy awaiting removal." : "Own servers only. Foreign copy left alone.",
             }
           }
           return {

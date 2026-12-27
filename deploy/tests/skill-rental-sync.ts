@@ -1,4 +1,4 @@
-/** A fresh process restores the private acceptance rows, without a persisted load reading. */
+/** A fresh process restores the private acceptance rows, then reconciles an already awake rental. */
 import { strict as assert } from "node:assert"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, lstatSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -63,13 +63,17 @@ function inspect(input: string) {
 }
 const peer = () => store.get("server", "rental")!
 function connected(up: boolean) {
-  store.show("server", { ...peer(), agent: { joined: 1, connected: up } })
+  store.show("server", { ...peer(), load: { ...load, online: up }, agent: { joined: 1, connected: up } })
 }
 let withdrawAtFallback = false
 let interrupt = false
 let hold: (() => Promise<void>) | undefined
 byAgent.run = async (server, script, env, input) => {
   if (server.id === "git") return bash(gitHome, script, env, input)
+  if (server.id.startsWith("policy-")) {
+    assert.equal(input, "", "No payload for an own-only library")
+    return bash(join(root, server.id), script, env, input)
+  }
   assert.equal(server.id, "rental")
   if (input && withdrawAtFallback) {
     withdrawAtFallback = false
@@ -151,15 +155,29 @@ if (process.argv[2] === "seed") {
   git("-C", "seed", "-c", "user.name=Fixture", "-c", "user.email=test@localhost", "commit", "-m", "Seed")
   git("clone", "--bare", "seed", repo)
   await refresh()
-  accept()
+  accept(name, "own")
   accept("own", "own")
+  for (let i = 1; i <= 4; i++) {
+    const id = "policy-" + i
+    mkdirSync(join(root, id))
+    const server = store.save("server", { id, ssh: null, on: true, load,
+      rented: { instance: id, state: "awake", made: 1 } })
+    await skills.bring(server)
+    assert(!existsSync(join(root, id, ".ichor/skills.json")))
+    assert(!existsSync(join(root, id, ".agents/skills")))
+  }
+  const accepted = skills.view().skills.filter(skill => skill.accepted)
+  assert.equal(accepted.length, 2)
+  for (const row of accepted) {
+    assert.equal(row.to, "own")
+    const rentals = row.on.filter(item => item.server.startsWith("policy-"))
+    assert.equal(rentals.length, 4)
+    assert(rentals.every(item => item.state === "not-allowed" && !item.ours))
+  }
+  console.log("Two own-only skills, four awake rentals, zero managed copies or payloads")
+  assert(skills.where(name, "rented").ok)
   accept("foreign")
   accept("locked")
-  // Simulate an older private row that passed a less strict secret check.
-  const data = Buffer.from(body(denied[4]!, "waiting"))
-  rows.set("waiting", { ...rows.get(name)!, name: "waiting",
-    hash: skills.skillHash([{ path: "SKILL.md", data }]),
-    files_json: JSON.stringify([{ path: "SKILL.md", b64: data.toString("base64"), exec: false }]) })
   writeFileSync(snapshot, JSON.stringify(rows.entries()))
   process.exit(0)
 }
@@ -175,6 +193,7 @@ connected(true)
 const stop = new AbortController()
 skills.skillsTiming.tickMs = 300_000
 const loop = skills.skillsLoop(stop.signal)
+let withdrawal: import("../../src/skills.ts").SkillOn | undefined
 try {
   await refresh()
   await verified("first")
@@ -201,6 +220,7 @@ try {
   assert.deepEqual(skills.ownerSaved({ [path]: body("third") }), [name])
   await verified("third")
   assert(skills.where(name, "own").ok)
+  withdrawal = skills.view().skills.find(s => s.name === name)!.on.find(s => s.server === "rental")
   await until("managed withdrawal", () => !existsSync(file(name)))
 } finally {
   stop.abort()
@@ -208,12 +228,19 @@ try {
 }
 
 // Provision and wake use the same serialized entry point before load or agent attachment.
-store.show("server", { ...peer(), on: false, agent: undefined, rented: { ...peer().rented!, state: "making" } })
+store.show("server", { ...peer(), on: false, load: undefined, agent: undefined, rented: { ...peer().rented!, state: "making" } })
 assert(skills.where(name, "rented").ok)
 withdrawAtFallback = true
 await assert.rejects(skills.bring(peer()), /selection changed/)
 assert(!withdrawAtFallback && !existsSync(file(name)))
+assert.equal(withdrawal?.state, "not-allowed")
+assert(withdrawal?.ours && withdrawal.why?.includes("awaiting removal"))
 assert(skills.where(name, "rented").ok)
+// Simulate an older private row that passed a less strict secret check.
+const data = Buffer.from(body(denied[4]!, "waiting"))
+rows.set("waiting", { ...rows.get(name)!, name: "waiting",
+  hash: skills.skillHash([{ path: "SKILL.md", data }]),
+  files_json: JSON.stringify([{ path: "SKILL.md", b64: data.toString("base64"), exec: false }]) })
 const before = peer()
 store.show("server", { ...before, rented: { ...before.rented!, project: "other" } })
 await assert.rejects(skills.bring(before), /no longer available/)
