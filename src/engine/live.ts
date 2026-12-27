@@ -210,7 +210,10 @@ export async function going(p: Project, q: Kept, run = git) {
   if (prev && started - prev.at < interval) return
   goingState.set(q.id, { at: started })
 
-  const cached = started - pushed < liveTiming.waitMs && started - (prev?.checked ?? 0) < 60_000 ? prev?.seen : undefined
+  const cacheMs = Math.min(60_000, 6 * liveTiming.pollMs)
+  // A poll that crosses the deadline still needs a fresh final check.
+  const overTime = started - pushed >= liveTiming.waitMs
+  const cached = !overTime && started - (prev?.checked ?? 0) < cacheMs ? prev?.seen : undefined
   const { response: res, included, later, older } = await releaseVersion(proj, commit, run, cached)
   const now = tracking(proj, q), curProj = currentTarget(proj)
   if (!now || !curProj) { goingState.delete(q.id); return }
@@ -228,7 +231,6 @@ export async function going(p: Project, q: Kept, run = git) {
 
   goingState.set(q.id, { at: Date.now(), seen: older, checked: older && older === cached ? prev?.checked : started, answered: "commit" in res })
   const host = hostOf(curProj.live)
-  const overTime = Date.now() - (now.pushed ?? pushed) >= liveTiming.waitMs
   if ("commit" in res) {
     const running = res.commit.trim().toLowerCase().slice(0, 9)
     if (overTime) {
