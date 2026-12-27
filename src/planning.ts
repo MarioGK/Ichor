@@ -1,7 +1,7 @@
 /** A draft is a private conversation. No note, to-do, quest or shared message is created by a turn. */
 import { belongs, myGod } from "./access.ts"
 import { sha, tooMany, type Me } from "./auth.ts"
-import { launchPlan, planLaunched, planReleased } from "./engine/plan-launch.ts"
+import { launchPlan, planLaunched, planReleased, reviewed } from "./engine/plan-launch.ts"
 import { brainstorm, checkEvidence, PlanningIssue, type PlanningReply } from "./god/brainstorm.ts"
 import type { PlanDraft, PlanRequest, PlanTurn } from "./plan-draft.ts"
 import { confirmPrivate, privateTable } from "./private-store.ts"
@@ -29,7 +29,7 @@ function current(d: Stored, reader?: Me): PlanDraft {
     if (quests) return { ...view, starting: false, quests, error: undefined }
   }
   if (reader && !d.quests && d.turns.at(-1)?.reply?.phase === "review" && d.projects.every(id => !get("project", id)?.archived)) {
-    view.scopeKey = scope(d.projects, reader)
+    view.scopeKey = approvalKey(d, reader)
   }
   if (view.busy && !active.has(d.id)) return { ...view, busy: false, error: interrupted }
   if (view.starting && !starting.has(d.id)) return { ...view, error: view.error || "Start was interrupted. Retry to finish the same set." }
@@ -45,6 +45,11 @@ function scope(projects: string[], me: Me) {
     if (p.archived) throw new Error("Bring the archived workspace back before continuing.")
     return [p.id, p.name, p.url, p.branch, p.push, p.live, p.peopleRev, p.members, p.owners]
   })))
+}
+
+// Reading or acknowledging a review must not change its Start key.
+function approvalKey(d: Stored, me: Me) {
+  return sha(JSON.stringify([d.id, d.version, d.turns.at(-1)?.reply, scope(d.projects, me)]))
 }
 
 function changed(d: Stored, patch: Partial<Stored>): Stored {
@@ -91,16 +96,13 @@ async function answer(d: Stored, me: Me, context: string, interview: Interview) 
   }
 }
 
-async function start(d: Stored, me: Me, scopeKey?: string): Promise<PlanDraft> {
-  const reply = d.turns.at(-1)?.reply
-  if (d.busy || reply?.phase !== "review" || !reply.briefs?.length || !reply.proof?.trim()) throw new Error("Review the proposed quests before starting.")
-  if (scope(d.projects, me) !== scopeKey) throw new Error("The workspace or its release rules changed. Refresh the draft before starting.")
+async function start(d: Stored, me: Me, scopeKey: string): Promise<PlanDraft> {
   const locked = { ...d, starting: true, error: undefined }
   drafts.set(d.id, locked)
   try {
     await confirmPrivate(namespace, d.id)
     function recheck() {
-      if (drafts.get(d.id) !== locked || !allowed(d, me) || scope(d.projects, me) !== scopeKey) throw new Error(stale)
+      if (drafts.get(d.id) !== locked || !allowed(d, me) || approvalKey(d, me) !== scopeKey) throw new Error(stale)
     }
     recheck()
     // Recheck once before reserving IDs. An interrupted Start must always finish the same set.
@@ -127,7 +129,10 @@ export async function planning(req: PlanRequest, me: Me, interview: Interview = 
   if (me.trying) throw new Error("This session can only look.")
   if (req.action === "list") {
     return drafts.all().filter(d => allowed(d, me)).sort((a, b) => b.updated - a.updated)
-      .map(d => ({ ...current(d), turns: [{ text: d.turns[0]?.text.slice(0, 160) ?? "" }] }))
+      .map(d => {
+        const { reviewedTurn, compareTurn, scopeKey, ...summary } = current(d)
+        return { ...summary, turns: [{ text: d.turns[0]?.text.slice(0, 160) ?? "" }] }
+      })
   }
   const id = req.id, saved = drafts.get(id)
   if (saved && !allowed(saved, me)) throw new Error(unavailable)
@@ -141,6 +146,8 @@ export async function planning(req: PlanRequest, me: Me, interview: Interview = 
   const d: Stored = saved ?? { id, by: me.id, ownerContext: me.owner, version: 0, updated: Date.now(), projects: [], turns: [] }
   if (req.version !== d.version) throw new Error(stale)
   if (req.action === "start") {
+    reviewed(d)
+    if (req.scopeKey !== approvalKey(d, me)) throw new Error("The review, workspace or its release rules changed. Refresh the draft before starting.")
     if (d.quests || planReleased(d.id)) return current(d)
     const existing = starting.get(id)
     if (existing) return existing
@@ -150,6 +157,18 @@ export async function planning(req: PlanRequest, me: Me, interview: Interview = 
   }
   if (d.quests || d.starting || starting.has(id) || planLaunched(id)) throw new Error("This plan has already started.")
   if (active.has(id)) throw new Error("Wait for the God’s reply before continuing.")
+  if (req.action === "reviewed") {
+    reviewed(d)
+    scope(d.projects, me)
+    const index = d.turns.length - 1
+    // Replace synchronously before yielding. A later send or Start inherits both indices.
+    if (d.reviewedTurn !== index) drafts.set(id, { ...d, compareTurn: d.reviewedTurn, reviewedTurn: index })
+    await confirmPrivate(namespace, id)
+    const latest = drafts.get(id)
+    if (!latest || !allowed(latest, me)) throw new Error(unavailable)
+    if (latest.version !== req.version || latest.reviewedTurn !== index) throw new Error(stale)
+    return current(latest, me)
+  }
   if (req.action === "retry" && !current(d).error) throw new Error("There is no interrupted turn to retry.")
   const projects = req.action === "send" ? req.projects : d.projects
   if (!me.owner && saved && projects[0] !== d.projects[0]) throw new Error(unavailable)
