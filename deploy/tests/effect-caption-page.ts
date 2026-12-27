@@ -601,11 +601,21 @@ async function main() {
   if (!chromium) {
     throw new Error("Chromium is unavailable. Cannot run effect-caption-page.ts.")
   }
-  // Proof jobs keep the browser cache when HOME is replaced.
-  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim() || "/opt/browsers"
+  // The cache preserved by src/proving.ts can contain only Chromium, even
+  // when the worker image supplies WebKit separately in /opt/browsers.
+  const caches = new Set([
+    process.env.PLAYWRIGHT_BROWSERS_PATH?.trim(),
+    process.env.XDG_CACHE_HOME && join(process.env.XDG_CACHE_HOME, "ms-playwright"),
+    "/opt/browsers",
+    "/ms-playwright",
+  ])
   let webkit = findWebKit()
-  if (!webkit.bin && existsSync(cache)) {
-    const wrappers = readdirSync(cache).filter(name => name.startsWith("webkit-"))
+  for (const cache of caches) {
+    if (webkit.bin) break
+    if (!cache) continue
+    let entries: string[]
+    try { entries = readdirSync(cache) } catch { continue }
+    const wrappers = entries.filter(name => name.startsWith("webkit-"))
       .map(name => join(cache, name, "pw_run.sh")).filter(path => existsSync(path))
     if (wrappers.length) webkit = findWebKit(wrappers)
   }
