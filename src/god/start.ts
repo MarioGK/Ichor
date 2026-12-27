@@ -280,6 +280,18 @@ export async function starting(p: Kept, snapshot: Project) {
     setTurn(latest, theirs, { ...run, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
     return
   }
+  function rememberRoutineModel(run: Run) {
+    if (theirs) return
+    for (const note of notes) {
+      if (!note.habit || note.note !== "open") continue
+      const cur = get("message", note.id)
+      if (!cur || cur.project !== p.id || cur.habit !== note.habit || cur.note !== note.note
+        || cur.by !== note.by || cur.text !== note.text || cur.retrySeq !== note.retrySeq
+        || cur.missed !== note.missed || cur.routineModel !== note.routineModel
+        || cur.routineUsedModel !== note.routineUsedModel || cur.routineUsedModel === run.model) continue
+      save("message", { ...cur, routineUsedModel: run.model })
+    }
+  }
   const pin = first.routineModel
   const eligible = (model: string) => canRun(GOD_HOME, model)
   const chosen = pin === undefined ? pick(p, "god", { eligible }) : pickScheduleModel(p, "god", pin, eligible)
@@ -362,6 +374,7 @@ export async function starting(p: Kept, snapshot: Project) {
         godSendRetry.delete(retryKey)
         saveNotesWent(p, notes, turnWent)
         setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+        rememberRoutineModel(r)
       }, { god: true })
       if (leftRun) { godSendRetry.delete(retryKey); addLeaving(p.id, leftRun); return }
       if (stopped) { godSendRetry.delete(retryKey); await t3.stop(stopped).catch(() => {}) }
@@ -521,6 +534,7 @@ export async function starting(p: Kept, snapshot: Project) {
     const turnWent = brought?.went ?? []
     saveNotesWent(now, notes, turnWent)
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+    rememberRoutineModel(run)
     if (old && old.thread !== run.thread && (old.branch?.startsWith("ichor/god-routine-") || (pin === undefined && (!sameAudience || old.server !== run.server)))) {
       void t3.settle(old).catch(() => {})
     }

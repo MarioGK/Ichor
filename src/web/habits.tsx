@@ -6,7 +6,16 @@ import type { Habit, Message, Project, Quest, When } from "../types.ts"
 import { ALL_DAYS, checkWhen, normalizeWhen, readWhen, sayWhen, validZone } from "../when.ts"
 import { Icon } from "./icons.tsx"
 import { change, useLiveSlice } from "./live.ts"
-import { questPath } from "./ui.tsx"
+import {
+  HabitInvocationHistory,
+  RoutineErrorText,
+  RoutineModelField,
+  routineModelPayload,
+  RoutineSavedModel,
+  UNCHANGED_MODEL_DRAFT,
+  useRoutineCatalog,
+  type RoutineModelDraft,
+} from "./routine-model.tsx"
 import css from "./habits.css" with { type: "text" }
 
 export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
@@ -268,6 +277,9 @@ export function HabitRow({
   h,
   onEdit,
   lastMessage,
+  messages,
+  project,
+  messagesById,
   quests,
   projectArchived,
   hidden,
@@ -276,27 +288,31 @@ export function HabitRow({
   h: Habit
   onEdit: () => void
   lastMessage?: Message
+  messages?: readonly Message[]
+  project?: Project
+  messagesById?: ReadonlyMap<string, Message>
   quests?: readonly Quest[]
   projectArchived?: boolean
   hidden?: boolean
   connected?: boolean
 }) {
   const [pending, setPending] = useState(false)
-  const [feedback, setFeedback] = useState("")
+  const [feedback, setFeedback] = useState<{ why: string; offline?: boolean }>()
   const busy = useRef(false)
+  const catalog = useRoutineCatalog()
   const disabled = pending || !connected
-  const isOpen = lastMessage?.note === "open"
-  const became = lastMessage?.became
-  const linkedQuest = became?.quest ? quests?.find(q => q.id === became.quest) : undefined
+  const history = messages ?? (lastMessage ? [lastMessage] : [])
+  const latest = history[0]
+  const isOpen = latest?.note === "open"
 
   async function act(name: string, payload: object, success?: string) {
     if (busy.current || disabled) return
     busy.current = true
     setPending(true)
-    setFeedback("")
+    setFeedback(undefined)
     try {
       const result = await change(name, payload)
-      if (!result.ok) setFeedback(result.why)
+      if (!result.ok) setFeedback({ why: result.why, offline: result.offline })
       else if (success) pushToast(success, { tone: "done" })
     } finally {
       busy.current = false
@@ -322,44 +338,24 @@ export function HabitRow({
       <p className="habit-meta">
         <span>{sayWhen(h.when)}</span>
         <span>{h.tz}</span>
+        <RoutineSavedModel model={h.model} catalog={catalog.models} />
       </p>
       <p className="habit-runs">
         <small>{h.last ? `Last: ${formatRun(h.last, h.tz)}` : "Not run yet"}</small>
         <small>{projectArchived ? "Workspace archived" : !h.on ? "Paused" : h.next ? `Next: ${formatRun(h.next, h.tz)}` : "Next run pending"}</small>
       </p>
-      {lastMessage && (
-        <p className="habit-became">
-          {became?.kind === "quest" ? (
-            <>
-              <span>Last run:</span>
-              {linkedQuest ? (
-                <a href={`#${questPath(linkedQuest)}`}>Quest #{linkedQuest.n}: {linkedQuest.title}</a>
-              ) : (
-                <span>Posted a quest</span>
-              )}
-            </>
-          ) : became?.kind === "steer" ? (
-            <>
-              <span>Last run: steered</span>
-              {linkedQuest ? (
-                <a href={`#${questPath(linkedQuest)}`}>Quest #{linkedQuest.n}: {linkedQuest.title}</a>
-              ) : (
-                <span>a quest</span>
-              )}
-            </>
-          ) : became?.kind === "answer" ? (
-            <>
-              <span>Last run:</span>
-              <a href={`#w/${h.project}/chat/${lastMessage.id}`}>Answered by the God</a>
-            </>
-          ) : became?.kind === "dropped" ? (
-            <span>Last run: dropped{became.why ? ` — ${became.why}` : ""}</span>
-          ) : isOpen ? (
-            <span>Last run: waiting for the God…</span>
-          ) : null}
-        </p>
+      {history.length > 0 && (
+        <HabitInvocationHistory
+          projectId={h.project}
+          tz={h.tz}
+          messages={history}
+          quests={quests}
+          godWait={project?.godWait}
+          messagesById={messagesById}
+          catalog={catalog.models}
+        />
       )}
-      {h.skipped && <p className="why">{h.skipped}</p>}
+      {h.skipped && <RoutineErrorText why={h.skipped} tone="wait" />}
       <div className="orders">
         <Button kind="main"
           type="button"
@@ -373,7 +369,7 @@ export function HabitRow({
         <Button kind="quiet" type="button" className="quiet" asksFirst confirmLabel="Delete routine?" disabled={disabled}
           onClick={() => void act("habit.gone", { id: h.id }, "Routine deleted.")}>Delete</Button>
       </div>
-      {feedback && <p className="why" role="alert">{feedback}</p>}
+      {feedback && <RoutineErrorText why={feedback.why} offline={feedback.offline} />}
     </li>
   )
 }
@@ -396,14 +392,16 @@ export function HabitForm({
   zoneListId?: string
 }) {
   const defaultTz = useMemo(browserZone, [])
+  const routineCatalog = useRoutineCatalog()
   const [saving, setSaving] = useState(false)
-  const [failure, setFailure] = useState("")
+  const [failure, setFailure] = useState<{ why: string; offline?: boolean }>()
   const sending = useRef(false)
   const [selectedProject, setSelectedProject] = useState(initial?.project ?? project ?? projects?.[0]?.id ?? "")
   const [sentence, setSentence] = useState("")
   const [wish, setWish] = useState(initial?.text ?? "")
   const [wishEdited, setWishEdited] = useState(!!initial)
   const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(initial?.when, initial?.tz ?? defaultTz))
+  const [modelDraft, setModelDraft] = useState<RoutineModelDraft>(UNCHANGED_MODEL_DRAFT)
 
   const targetProject = initial?.project ?? (projects ? (projects.some(p => p.id === selectedProject) ? selectedProject : projects[0]?.id ?? "") : (project ?? ""))
   const atLimit = !initial && !!targetProject && (countsByProject?.get(targetProject) ?? 0) >= MAX_HABITS
@@ -426,14 +424,16 @@ export function HabitForm({
     e.preventDefault()
     if (sending.current || !connected || error || !wishText || !targetProject || atLimit) return
     if (looksSecret(wishText)) {
-      setFailure("Use Settings for credentials. Remove them from the routine before saving.")
+      setFailure({ why: "Use Settings for credentials. Remove them from the routine before saving." })
       return
     }
     sending.current = true
     setSaving(true)
-    setFailure("")
+    setFailure(undefined)
+    const modelPatch = routineModelPayload(modelDraft, initial?.model)
     const payload = {
       ...(initial ? { id: initial.id } : { project: targetProject, on: true }),
+      ...modelPatch,
       text: wishText,
       tz: draft.tz.trim(),
       when: normalizeWhen(when),
@@ -441,9 +441,12 @@ export function HabitForm({
     try {
       const result = await change("habit", payload)
       if (!result.ok) {
-        setFailure(result.offline
-          ? "Ichor did not confirm the save. Your draft is still here. Check the routine list before retrying."
-          : result.why)
+        setFailure({
+          why: result.offline
+            ? "Ichor did not confirm the save. Your draft is still here. Check the routine list before retrying."
+            : result.why,
+          offline: result.offline,
+        })
         return
       }
       pushToast(initial ? "Routine saved." : "Routine added.", { tone: "done" })
@@ -452,6 +455,7 @@ export function HabitForm({
         setWish("")
         setWishEdited(false)
         setDraft(draftFromWhen(undefined, defaultTz))
+        setModelDraft(UNCHANGED_MODEL_DRAFT)
       }
       onDone?.()
     } finally {
@@ -491,19 +495,28 @@ export function HabitForm({
         Wish sent to the God
         <input
           value={wish}
-          onChange={e => { setWish(e.target.value); setWishEdited(true); setFailure("") }}
+          onChange={e => { setWish(e.target.value); setWishEdited(true); setFailure(undefined) }}
           placeholder="Tell me what is open"
           maxLength={2_000}
           disabled={saving}
           required
         />
       </label>
+      <RoutineModelField
+        saved={initial?.model}
+        draft={modelDraft}
+        onChange={next => { setModelDraft(next); setFailure(undefined) }}
+        label="Model for this routine"
+        project={targetProject || undefined}
+        disabled={saving}
+        catalog={routineCatalog}
+      />
       <WhenFields draft={draft} onChange={setDraft} zoneListId={zoneListId} disabled={saving} />
       {atLimit && (
         <p className="why" role="alert">This workspace has reached the limit of {MAX_HABITS} routines.</p>
       )}
       {!connected && <p role="status">Reconnect to save. You can keep editing.</p>}
-      {failure && <p className="why" role="alert">{failure}</p>}
+      {failure && <RoutineErrorText why={failure.why} offline={failure.offline} />}
       <div className="orders">
         <Button kind="main" type="submit" className="go" disabled={saving || !connected || !!error || !wishText || !targetProject || atLimit}>
           {saving ? "Saving…" : initial ? "Save routine" : "Add routine"}
@@ -520,15 +533,18 @@ export function Habits({ project }: { project: Project }) {
   const list = habit.filter(h => h.project === project.id).sort((a, b) => a.at - b.at)
   const [editing, setEditing] = useState<string | null>(null)
   const zones = useMemo(allZones, [])
-  const lastMsgByHabit = useMemo(() => {
-    const map = new Map<string, Message>()
+  const messagesById = useMemo(() => new Map(message.map(m => [m.id, m])), [message])
+  const msgsByHabit = useMemo(() => {
+    const map = new Map<string, Message[]>()
     for (const m of message) {
-      if (!m.habit) continue
-      const prev = map.get(m.habit)
-      if (!prev || m.at > prev.at) map.set(m.habit, m)
+      if (!m.habit || m.project !== project.id) continue
+      let arr = map.get(m.habit)
+      if (!arr) map.set(m.habit, arr = [])
+      arr.push(m)
     }
+    for (const arr of map.values()) arr.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
     return map
-  }, [message])
+  }, [message, project.id])
 
   return (
     <section>
@@ -540,7 +556,7 @@ export function Habits({ project }: { project: Project }) {
         <ul className="habits">
           {list.map(h => editing === h.id
             ? <li key={h.id} className="habit"><HabitForm project={project.id} initial={h} onDone={() => setEditing(null)} connected={connected} /></li>
-            : <HabitRow key={h.id} h={h} onEdit={() => setEditing(h.id)} lastMessage={lastMsgByHabit.get(h.id)} quests={quest} projectArchived={!!project.archived} connected={connected} />)}
+            : <HabitRow key={h.id} h={h} onEdit={() => setEditing(h.id)} messages={msgsByHabit.get(h.id) ?? []} project={project} messagesById={messagesById} quests={quest} projectArchived={!!project.archived} connected={connected} />)}
         </ul>
       )}
       {list.length < MAX_HABITS
