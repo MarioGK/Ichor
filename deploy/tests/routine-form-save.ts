@@ -67,7 +67,8 @@ try {
     await page.waitFor(`!!${trigger}`)
     assert.equal(await page.eval(`!!${form}`), false, "Schedules must not show a creation form until New routine is pressed")
     await page.eval(`${trigger}.click()`)
-    await page.waitFor(`!!${form} && !!${modelTrigger}`)
+    await page.waitFor(`!!${form}`)
+    assert.equal(await page.eval(`!!${modelTrigger}`), true, "New routine must offer a model picker")
     for (const width of [360, 390, 1440]) {
       await page.setViewport({ width, height: 844, mobile: width < 1000, touch: width < 1000 })
       assert.equal(await page.eval(`document.documentElement.scrollWidth <= innerWidth &&
