@@ -183,6 +183,11 @@ function enqueue(account: string, quest: string, form: Form, text: string) {
   void attempt(entry).catch(() => {})
 }
 
+function nodeShows(node: HTMLElement, form: Form, text: string): boolean {
+  const shown = node.textContent?.trim() ?? ""
+  return shown === text || (form === "short" && shown === `· ${text}`)
+}
+
 function consider(observation: Observation) {
   if (observation.stopped) return
   checkIdentity()
@@ -193,7 +198,7 @@ function consider(observation: Observation) {
   if (!owner || owner !== observation.account) return
   const node = observation.node
   if (!node.isConnected) return
-  if (node.textContent?.trim() !== observation.text) return
+  if (!nodeShows(node, observation.form, observation.text)) return
   if (!elementVisible(node)) return
   enqueue(observation.account, observation.quest, observation.form, observation.text)
 }
