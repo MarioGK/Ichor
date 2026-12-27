@@ -239,8 +239,9 @@ async function reading(p: Kept) {
   const changed = () => freshId(p) !== lineAtStart
   let run = runOf(p, theirs)
   if (!run || run.ended) return void save("project", { ...p, reading: undefined })
-  if (run.turn && (!validTurn(p, run.turn) || run.turn.notes.some(id => !validSource(p, get("message", id)!))
-    || run.turn.pending?.notes.some(id => !run.turn!.notes.includes(id)))) {
+  const currentTurn = run.turn
+  if (currentTurn && (!validTurn(p, currentTurn) || currentTurn.notes.some(id => !validSource(p, get("message", id)!))
+    || currentTurn.pending?.notes.some(id => !currentTurn.notes.includes(id)))) {
     return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
   }
   // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.

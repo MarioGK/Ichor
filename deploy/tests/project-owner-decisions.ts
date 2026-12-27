@@ -119,13 +119,14 @@ attach(payload => { wire.push(payload); return true }, () => {}, item =>
 onHello(me.id)
 try {
   assert.equal(replyToGod(me.id, incoming, "God", "Decline purchase"), true)
-  const id = queuedReply(me.id, incoming.id)!.id
+  const id = queuedReply(me.id, owned.id, incoming.id)!.id
+  assert.equal(queuedReply(me.id, other.id, incoming.id), undefined)
   assert.deepEqual(wire, [{ order: "say", id, project: owned.id, text: "Decline purchase", re: { message: incoming.id } }])
   onClose()
   place = revoked
   onHello(me.id)
   assert.equal(wire.length, 1)
-  assert.equal(queuedReply(me.id, incoming.id), undefined)
+  assert.equal(queuedReply(me.id, owned.id, incoming.id), undefined)
   removeQueued(id)
 } finally {
   onClose()

@@ -13,7 +13,7 @@ export function validSource(p: Project, m: Message) {
   if (direct && cited.size === 1 && !cited.has(direct)) return false
   if (m.done && !validTurn(p, { notes: [m.id], done: m.done })) return false
   if (m.wake && !localQuest(p.id, m.wake.quest)) return false
-  const reader = m.by && get("user", m.by)?.role === "guest" ? seen({ id: m.by, owner: false, session: "" }) : undefined
+  const reader = m.by && get("user", m.by)?.role === "guest" ? seen({ id: m.by }) : undefined
   if (reader && !reader.gods.has(p.id) && (m.about || m.re || m.cites?.length || m.quest)) return false
   for (const ref of [...(m.re ? [m.re] : []), ...(m.cites ?? [])]) {
     if (!localReference(p.id, ref)) return false
