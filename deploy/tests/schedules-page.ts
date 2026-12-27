@@ -28,9 +28,10 @@ import type { Habit, Message, Project, Quest, Routine, Schedule, Server, Setting
 import { escapeTarget } from "../../src/web/workspace-view.ts"
 import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
 import { scheduleStatus } from "../../src/web/schedule-status.ts"
-import { recoveryFixture } from "../schedule-recovery-fixture.ts"
+import { mixedThreadHistoryFixture, recoveryFixture } from "../schedule-recovery-fixture.ts"
 import { SuggestionCard } from "../../src/web/suggestion.tsx"
 import { findChromium } from "../logo-shots.ts"
+import { findWebKit, WebKitBrowser } from "../phone.ts"
 import { started } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -1110,6 +1111,117 @@ try {
       need(result === "ok", `${state}: ${result}`)
       await browser.waitFor(`document.querySelector('[data-routine="cut-2"] button')?.textContent === "Bring threads back?"`, "confirm interrupted cleanup")
       srv.app.kill("SIGTERM")
+    }
+
+    // --- F. Mixed thread history (>10 records, recovery projection, progressive disclosure, older Take back, Chromium + WebKit) ---
+    {
+      const mixed = mixedThreadHistoryFixture()
+      const srvMixed = await startTestServer(join(tmp, "mixed-threads"), tmp, procs, put => {
+        put("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: min(1000) } satisfies User)
+        put("project", {
+          id: "ichor", name: "Ichor", url: "https://example.invalid/ichor.git",
+          branch: "main", rule: "any", servers: [], push: "alone", models,
+        } satisfies Project)
+        put("schedule", mixed.schedule)
+        for (const r of mixed.routines) put("routine", r)
+      })
+      const verifyMixed = async (
+        evalFn: <T = any>(expr: string) => Promise<T>,
+        waitFn: (expr: string, label: string) => Promise<void>,
+        width: number,
+        engine: string,
+      ) => {
+        await waitFn(`document.querySelector('[data-schedule="threads"]')`, `${engine} ${width}px mixed card`)
+        const step1 = await evalFn<string>(`(() => {
+          const card = document.querySelector('[data-schedule="threads"]');
+          const pill = card.querySelector(".sched-pill")?.textContent?.trim() || "";
+          if (pill !== "Recovering") return "Expected Recovering pill, got " + pill;
+          card.querySelector(".sched-fold:not(.sched-server-settings)").open = true;
+          const initialCount = card.querySelectorAll("[data-routine]").length;
+          if (initialCount !== 10) return "Expected 10 initial rows, got " + initialCount;
+          const moreCount = card.querySelector(".sched-runs-count")?.textContent?.trim() || "";
+          if (moreCount !== "Showing 10 of 15 runs") return "Unexpected count text: " + moreCount;
+          const expandBtn = [...card.querySelectorAll(".sched-runs-more button")].find(b => /older runs/i.test(b.textContent || ""));
+          if (!expandBtn) return "Missing progressive disclosure button";
+          if (innerWidth < 760 && expandBtn.getBoundingClientRect().height < 43.5) return "Disclosure button < 44px on phone";
+          expandBtn.click();
+          return "ok";
+        })()`)
+        need(step1 === "ok", `${engine} ${width}px mixed thread history (initial): ${step1}`)
+        await waitFn(`document.querySelectorAll('[data-schedule="threads"] [data-routine]').length === 15`, `${engine} ${width}px all 15 rows expanded`)
+        const step2 = await evalFn<string>(`(() => {
+          const card = document.querySelector('[data-schedule="threads"]');
+          const status = id => card.querySelector('[data-routine="' + id + '"]')?.dataset.threadStatus || "";
+          if (status("dec-active-running") !== "recovering") return "Active zero-attempt run must be recovering";
+          if (status("dec-active-2") !== "superseded") return "Predecessor of active run must be superseded";
+          if (status("upd-await-0") !== "paused_for_update") return "Unrelated success must not recover upd-await-0";
+          if (status("dec-rec-0") !== "recovered") return "Linked interrupted run dec-rec-0 must be recovered";
+          if (status("dec-fail-exhausted") !== "failed") return "Exhausted failure must stay failed";
+          if (status("old-interrupted") !== "unresolved") return "Old exhausted interruption must be unresolved";
+          const oldRow = card.querySelector('[data-routine="old-interrupted"]');
+          if (!oldRow.innerText.includes("Old Pending Quest")) return "Missing pendingThread uncertainty on old-interrupted";
+          if (document.documentElement.scrollWidth > window.innerWidth + 1) return "Horizontal overflow at " + innerWidth + "px";
+          const btn = oldRow.querySelector("button");
+          if (!btn || btn.textContent.trim() !== "Take back") return "Missing Take back on old-interrupted";
+          window.__mixedUndoSent = [];
+          window.__mixedOrigSend = WebSocket.prototype.send;
+          WebSocket.prototype.send = function(data) {
+            if (typeof data === "string" && data.startsWith("{")) {
+              const msg = JSON.parse(data);
+              if (msg.order === "routine.undo") { window.__mixedUndoSent.push(msg.id); return; }
+            }
+            return window.__mixedOrigSend.call(this, data);
+          };
+          btn.click();
+          return "ok";
+        })()`)
+        need(step2 === "ok", `${engine} ${width}px mixed thread history (expanded): ${step2}`)
+        await waitFn(`document.querySelector('[data-routine="old-interrupted"] button')?.textContent?.trim() === "Bring threads back?"`, `${engine} ${width}px armed old Take back`)
+        const step3 = await evalFn<string>(`(() => {
+          try {
+            if (window.__mixedUndoSent.length !== 0) return "First click on old Take back must arm confirmation";
+            const btn = document.querySelector('[data-routine="old-interrupted"] button');
+            btn.click();
+            if (window.__mixedUndoSent.length !== 1 || window.__mixedUndoSent[0] !== "old-interrupted") {
+              return "Second click must undo old-interrupted, got " + JSON.stringify(window.__mixedUndoSent);
+            }
+            return "ok";
+          } finally {
+            if (window.__mixedOrigSend) WebSocket.prototype.send = window.__mixedOrigSend;
+          }
+        })()`)
+        need(step3 === "ok", `${engine} ${width}px mixed thread history (undo): ${step3}`)
+      }
+      for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
+        await browser.clearCookies()
+        await browser.setViewport(w, h, mobile, "dark")
+        await browser.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
+        await browser.navigate(`${srvMixed.url}/#schedules`)
+        await verifyMixed(browser.evalPage, browser.waitFor, w, "chromium")
+      }
+      const wk = findWebKit()
+      if (!wk.bin) {
+        console.log(`SKIP Schedules WebKit mixed-history check: ${wk.why}`)
+      } else {
+        const wkBrowser = await WebKitBrowser.launch(wk.bin)
+        try {
+          const handle = await wkBrowser.newPage()
+          try {
+            for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
+              await handle.clearCookies()
+              await handle.setViewport(w, h, "dark", false, mobile)
+              await handle.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
+              await handle.navigate(`${srvMixed.url}/#schedules`)
+              await verifyMixed(handle.eval, handle.waitFor, w, "webkit")
+            }
+          } finally {
+            await handle.close()
+          }
+        } finally {
+          await wkBrowser.close()
+        }
+      }
+      srvMixed.app.kill("SIGTERM")
     }
 
     console.log("All schedules-page checks passed (routes, guest isolation, server persistence, wrong-time refusal, live draft preservation, rule/skill cards, waits/skipped, Take back, own servers, 20 routines, no workspace, offline, 360/390px dark & light, 1440px).")

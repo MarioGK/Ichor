@@ -2,7 +2,7 @@
  * Schedules: one owner-only page for Ichor's three built-in schedules (Tighten the memory, Learn, Clear away threads),
  * open care suggestions, own-server quiet thread controls, and all owner routines grouped by workspace.
  */
-import { Button, Tabs } from "./game/kit.tsx"
+import { Button, Tabs, Tag } from "./game/kit.tsx"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { threadText } from "../schedule-text.ts"
 import type { Habit, Message, Project, Routine, Schedule, ScheduleId, ScheduleOwn, Server } from "../types.ts"
@@ -30,7 +30,13 @@ import {
   UNCHANGED_MODEL_DRAFT,
   type RoutineModelDraft,
 } from "./routine-model.tsx"
-import { interruptedReason, scheduleKinds, scheduleStatus } from "./schedule-status.ts"
+import {
+  interruptedReason,
+  scheduleKinds,
+  scheduleStatus,
+  type ThreadRunProjection,
+  type ThreadRunStatus,
+} from "./schedule-status.ts"
 import { SuggestionCard } from "./suggestion.tsx"
 import { go, Icon, span, Sure, Tile } from "./ui.tsx"
 import habitsCss from "./habits.css" with { type: "text" }
@@ -317,6 +323,17 @@ export function SchedulesPage() {
   )
 }
 
+const THREAD_PAGE_INITIAL = 10
+const THREAD_PAGE_STEP = 20
+
+function threadTagTone(status: ThreadRunStatus): "run" | "done" | "bad" | "wait" | "calm" {
+  if (status === "running" || status === "recovering") return "run"
+  if (status === "recovered" || status === "done") return "done"
+  if (status === "failed") return "bad"
+  if (status === "paused_for_update" || status === "waiting" || status === "unresolved") return "wait"
+  return "calm"
+}
+
 function ScheduleCard({
   meta,
   schedule,
@@ -342,10 +359,11 @@ function ScheduleCard({
   const sending = useRef(false)
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean; offline?: boolean }>()
   const [editing, setEditing] = useState(false)
+  const [visibleRuns, setVisibleRuns] = useState(THREAD_PAGE_INITIAL)
   const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(schedule.when, schedule.tz))
   const [modelDraft, setModelDraft] = useState<RoutineModelDraft>(UNCHANGED_MODEL_DRAFT)
 
-  const { running, failed, workspaceWait, retryAt, retryReason, lastAt, summary } = status
+  const { running, recovering, failed, workspaceWait, retryAt, retryReason, lastAt, summary, threadHistory } = status
 
   const placeEntries = useMemo(() => {
     const out: { pid: string; name: string; waits?: { since: number; why: string }; skipped?: { at: number; why: string } }[] = []
@@ -435,7 +453,7 @@ function ScheduleCard({
         <div className="sched-card-title">
           <h3>
             <span>{meta.title}</span>
-            {running && <span className="sched-pill" data-tone="run">Running</span>}
+            {running && <span className="sched-pill" data-tone="run">{meta.id === "threads" && recovering ? "Recovering" : "Running"}</span>}
             {!running && failed && <span className="sched-pill" data-tone="bad">Failed</span>}
             {!running && !failed && (workspaceWait || retryAt !== undefined) && (
               <span className="sched-pill" data-tone={retryAt !== undefined ? "quiet" : "wait"}>Waiting</span>
@@ -587,13 +605,81 @@ function ScheduleCard({
           <p className="dim">{schedule.said
             ? (meta.id === "threads" ? threadText(schedule.said) : schedule.said)
             : "Nothing has run yet."}</p>
-        ) : meta.id === "threads" ? (
-          <ul className="sched-runs" style={{ marginTop: 8 }}>
-            {runs.slice(0, 10).map(r => (
-              <RunItem key={r.id} r={r} tz={schedule.tz} connected={connected} />
-            ))}
-          </ul>
-        ) : (
+        ) : meta.id === "threads" ? (() => {
+          const orderedRuns = threadHistory?.ordered ?? runs
+          const shownCount = Math.min(visibleRuns, orderedRuns.length)
+          const remaining = orderedRuns.length - shownCount
+          const hist = threadHistory?.summary
+          const runById = new Map(orderedRuns.map(item => [item.id, item]))
+          const summaryBits = hist ? [
+            hist.recovering ? `${hist.recovering} recovering` : "",
+            hist.pausedForUpdate ? `${hist.pausedForUpdate} paused for update` : "",
+            hist.waiting ? `${hist.waiting} waiting to retry` : "",
+            hist.recovered ? `${hist.recovered} recovered` : "",
+            hist.superseded ? `${hist.superseded} superseded` : "",
+            hist.unresolved ? `${hist.unresolved} unresolved` : "",
+            hist.failed ? `${hist.failed} failed` : "",
+          ].filter(Boolean) : []
+          return (
+            <div className="sched-thread-history">
+              {summaryBits.length > 0 && (
+                <p className="sched-thread-summary" aria-label="Cleanup history summary">
+                  {summaryBits.join(" · ")}
+                </p>
+              )}
+              <ul className="sched-runs">
+                {orderedRuns.slice(0, shownCount).map(r => (
+                  <RunItem
+                    key={r.id}
+                    r={r}
+                    tz={schedule.tz}
+                    connected={connected}
+                    projection={threadHistory?.byId.get(r.id)}
+                    runById={runById}
+                  />
+                ))}
+              </ul>
+              {orderedRuns.length > THREAD_PAGE_INITIAL && (
+                <div className="sched-runs-more">
+                  <span className="sched-runs-count" role="status">
+                    Showing {shownCount} of {orderedRuns.length} runs
+                  </span>
+                  <div className="sched-actions">
+                    {remaining > 0 && (
+                      <Button
+                        kind="quiet"
+                        size="sm"
+                        onClick={() => setVisibleRuns(v => Math.min(orderedRuns.length, v + THREAD_PAGE_STEP))}
+                      >
+                        {remaining <= THREAD_PAGE_STEP
+                          ? `Show ${remaining} older ${remaining === 1 ? "run" : "runs"}`
+                          : `Show ${THREAD_PAGE_STEP} older runs`}
+                      </Button>
+                    )}
+                    {remaining > THREAD_PAGE_STEP && (
+                      <Button
+                        kind="quiet"
+                        size="sm"
+                        onClick={() => setVisibleRuns(orderedRuns.length)}
+                      >
+                        Show all {orderedRuns.length} runs
+                      </Button>
+                    )}
+                    {shownCount > THREAD_PAGE_INITIAL && (
+                      <Button
+                        kind="quiet"
+                        size="sm"
+                        onClick={() => setVisibleRuns(THREAD_PAGE_INITIAL)}
+                      >
+                        Show fewer
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        })() : (
           <div className="sched-runs-groups">
             {runsByWorkspace.map(group => (
               <div key={group.pid} className="sched-runs-ws">
@@ -612,8 +698,20 @@ function ScheduleCard({
   )
 }
 
-function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: boolean }) {
-  const statusText = r.state === "interrupted" ? (r.pausedForDeploy ? "paused for update" : "interrupted") : r.state === "running"
+function RunItem({
+  r,
+  tz,
+  connected,
+  projection,
+  runById,
+}: {
+  r: Routine
+  tz: string
+  connected: boolean
+  projection?: ThreadRunProjection
+  runById?: ReadonlyMap<string, Routine>
+}) {
+  const defaultStatusText = r.state === "interrupted" ? (r.pausedForDeploy ? "paused for update" : "interrupted") : r.state === "running"
     ? "under way"
     : r.state === "failed"
       ? "failed"
@@ -622,16 +720,32 @@ function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: bool
         : r.ended
           ? `took ${span(r.ended - r.at)}`
           : "done"
+  const statusText = projection
+    ? (projection.status === "done" && r.ended ? `took ${span(r.ended - r.at)}` : projection.label)
+    : defaultStatusText
 
   const undoable = canTakeBack(r)
   const reason = r.state === "interrupted" ? interruptedReason(r) : r.why
+  const recoveredRun = projection?.recoveredBy ? runById?.get(projection.recoveredBy) : undefined
+  const supersededRun = projection?.supersededBy ? runById?.get(projection.supersededBy) : undefined
 
   return (
-    <li className="sched-run-item" data-state={r.state} data-routine={r.id}>
+    <li
+      className="sched-run-item"
+      data-state={r.state}
+      data-routine={r.id}
+      data-thread-status={projection?.status}
+    >
       <div className="sched-run-top">
         <div className="sched-run-who">
           <b>{formatRun(r.at, tz)}</b>
-          <small>{statusText}</small>
+          {projection ? (
+            <Tag tone={threadTagTone(projection.status)} shape={projection.status === "recovered" ? "check" : "none"}>
+              {statusText}
+            </Tag>
+          ) : (
+            <small>{statusText}</small>
+          )}
         </div>
         {undoable && (
           <div className="sched-undo-box">
@@ -647,6 +761,23 @@ function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: bool
           </div>
         )}
       </div>
+
+      {projection?.note && (
+        <p className="sched-run-proj-note">
+          {recoveredRun
+            ? `Interrupted run recovered by ${formatRun(recoveredRun.at, tz)}.`
+            : supersededRun && projection.status === "superseded"
+              ? `${projection.note} (${formatRun(supersededRun.at, tz)})`
+              : projection.note}
+          {projection.retryAt !== undefined && ` Trying again at ${retryTime(projection.retryAt, tz)}.`}
+        </p>
+      )}
+
+      {r.kind === "threads" && r.pendingThread && (
+        <p className="sched-pending-note">
+          Outcome not yet confirmed for {threadText(r.pendingThread.title || r.pendingThread.thread)} on {r.pendingThread.server}.
+        </p>
+      )}
 
       {undoable && r.kind === "threads" && (
         <p className="sched-undo-note">
