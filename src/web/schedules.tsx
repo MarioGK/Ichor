@@ -21,6 +21,15 @@ import {
 } from "./habits.tsx"
 import { change, order, useLiveSlice } from "./live.ts"
 import { RoutineCreateDialog } from "./routine-create.tsx"
+import {
+  CareRunModelDetails,
+  RoutineErrorText,
+  RoutineModelField,
+  routineModelPayload,
+  RoutineSavedModel,
+  UNCHANGED_MODEL_DRAFT,
+  type RoutineModelDraft,
+} from "./routine-model.tsx"
 import { interruptedReason, scheduleKinds, scheduleStatus } from "./schedule-status.ts"
 import { SuggestionCard } from "./suggestion.tsx"
 import { go, Icon, span, Sure, Tile } from "./ui.tsx"
@@ -118,14 +127,19 @@ export function SchedulesPage() {
     [live.schedule],
   )
 
-  // Newest message per owner routine (for "what came of the last run").
-  const lastHabitMsg = useMemo(() => {
-    const map = new Map<string, Message>()
+  const messagesById = useMemo(() => new Map(live.message.map(m => [m.id, m])), [live.message])
+
+  // Group habit messages by workspace and habit, newest first, for recent history and model facts.
+  const habitMsgs = useMemo(() => {
+    const map = new Map<string, Message[]>()
     for (const m of live.message) {
       if (!m.habit) continue
-      const prev = map.get(m.habit)
-      if (!prev || m.at > prev.at) map.set(m.habit, m)
+      const key = `${m.project}\0${m.habit}`
+      let arr = map.get(key)
+      if (!arr) map.set(key, arr = [])
+      arr.push(m)
     }
+    for (const arr of map.values()) arr.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
     return map
   }, [live.message])
 
@@ -163,7 +177,11 @@ export function SchedulesPage() {
       || ownServers.some(server => meta.id === "threads" && !!schedule.own?.[server.id]?.why)))
     return { meta, schedule, status, runs, attention }
   }).sort((a, b) => Number(b.attention) - Number(a.attention)), [scheduleById, live.routine, live.project, projectById, ownServers])
-  const habitAttention = (h: Habit) => !!h.skipped || lastHabitMsg.get(h.id)?.became?.kind === "dropped"
+  const habitAttention = (h: Habit) => {
+    const msgs = habitMsgs.get(`${h.project}\0${h.id}`) ?? []
+    const gw = projectById.get(h.project)?.godWait
+    return !!h.skipped || msgs[0]?.became?.kind === "dropped" || !!gw?.notes?.some(id => msgs.some(m => m.id === id))
+  }
   const show = (attention: boolean, on: boolean) => filter === "all" || (filter === "attention" && attention) || (filter === "paused" && !on)
   const attentionCount = cards.filter(c => c.attention).length + live.habit.filter(habitAttention).length
   const pausedCount = cards.filter(c => !c.schedule.on).length
@@ -274,7 +292,9 @@ export function SchedulesPage() {
                         hidden={!show(habitAttention(h), h.on && !project?.archived)}
                         h={h}
                         onEdit={() => setEditingHabit(h.id)}
-                        lastMessage={lastHabitMsg.get(h.id)}
+                        messages={habitMsgs.get(`${h.project}\0${h.id}`) ?? []}
+                        project={project}
+                        messagesById={messagesById}
                         quests={live.quest}
                         projectArchived={!!project?.archived}
                         connected={connected}
@@ -319,9 +339,10 @@ function ScheduleCard({
   hidden: boolean
 }) {
   const [pending, setPending] = useState<"run" | "save" | "toggle" | null>(null)
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>()
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean; offline?: boolean }>()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(schedule.when, schedule.tz))
+  const [modelDraft, setModelDraft] = useState<RoutineModelDraft>(UNCHANGED_MODEL_DRAFT)
 
   const { running, failed, workspaceWait, retryAt, retryReason, lastAt, summary } = status
 
@@ -345,6 +366,7 @@ function ScheduleCard({
 
   const openEditor = () => {
     setDraft(draftFromWhen(schedule.when, schedule.tz))
+    setModelDraft(UNCHANGED_MODEL_DRAFT)
     setEditing(true)
   }
 
@@ -357,11 +379,12 @@ function ScheduleCard({
     const result = await change(action === "run" ? "schedule.run" : "schedule", { id: schedule.id, ...fields })
     setPending(null)
     if (!result.ok) {
-      setFeedback({ text: result.why, error: true })
+      setFeedback({ text: result.why, error: true, offline: result.offline })
       return
     }
     if (action === "save") {
       feel("send")
+      setModelDraft(UNCHANGED_MODEL_DRAFT)
       setEditing(false)
       setFeedback({ text: "Schedule saved." })
     } else if (action === "run") {
@@ -372,7 +395,8 @@ function ScheduleCard({
   const saveTime = (e: FormEvent) => {
     e.preventDefault()
     if (error) return
-    void send("save", { when: normalizeWhen(when), tz: draft.tz.trim() })
+    const modelPatch = needsWorkspace ? routineModelPayload(modelDraft, schedule.model) : {}
+    void send("save", { when: normalizeWhen(when), tz: draft.tz.trim(), ...modelPatch })
   }
 
   // Group folded runs by workspace for memory/learn; flat list for threads.
@@ -431,6 +455,11 @@ function ScheduleCard({
           <span>{sayWhen(schedule.when)}</span>
           <span className="sched-tz">{schedule.tz}</span>
         </p>
+        {needsWorkspace && (
+          <p className="sched-run-line">
+            <RoutineSavedModel model={schedule.model} />
+          </p>
+        )}
         {(schedule.on || lastAt !== undefined || retryAt !== undefined) && <p className="sched-run-line" data-failed={failed || undefined}>
           {retryAt !== undefined ? (
             <><span role="status" className="sched-run-reason">{meta.id === "threads" ? threadText(retryReason) : retryReason}</span>{" "}<b>Trying again at {retryTime(retryAt, schedule.tz)}.</b></>
@@ -491,8 +520,9 @@ function ScheduleCard({
         </Button>
       </div>
 
-      {feedback && <p className={feedback.error ? "why" : "sched-run-line"}
-        role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
+      {feedback && (feedback.error
+        ? <RoutineErrorText why={feedback.text} offline={feedback.offline} />
+        : <p className="sched-run-line" role="status">{feedback.text}</p>)}
 
       {status.workspaceFailures.length > 0 && (
         <details className="sched-fold sched-workspace-failures">
@@ -519,6 +549,15 @@ function ScheduleCard({
       {editing && (
         <form className="sched-editor" onSubmit={saveTime}>
           <WhenFields draft={draft} onChange={setDraft} disabled={pending === "save"} />
+          {needsWorkspace && (
+            <RoutineModelField
+              saved={schedule.model}
+              draft={modelDraft}
+              onChange={setModelDraft}
+              label={`Model for ${meta.title}`}
+              disabled={pending === "save"}
+            />
+          )}
           <div className="orders">
             <Button kind="main" type="submit" className="go" disabled={!connected || !!error || !!pending}>{pending === "save" ? "Saving…" : "Save time"}</Button>
             <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={pending === "save"} onClick={() => setEditing(false)}>Cancel</Button>
@@ -615,8 +654,12 @@ function RunItem({ r, tz, connected }: { r: Routine; tz: string; connected: bool
         <small>Nothing had to change.</small>
       ) : null}
 
+      {r.kind !== "threads" && <CareRunModelDetails r={r} />}
+
       {(r.state === "undone" || r.undoneAt !== undefined) && <small>Taken back.</small>}
-      {reason && <p className={r.state === "failed" ? "why" : "dim"}>{r.kind === "threads" ? threadText(reason) : reason}</p>}
+      {reason && (r.kind !== "threads" && (r.state === "failed" || r.state === "interrupted")
+        ? <RoutineErrorText why={reason} tone={r.state === "interrupted" ? "wait" : "bad"} />
+        : <p className={r.state === "failed" ? "why" : "dim"}>{r.kind === "threads" ? threadText(reason) : reason}</p>)}
     </li>
   )
 }

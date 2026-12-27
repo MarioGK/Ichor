@@ -377,6 +377,7 @@ export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
   routineModel?: string
+  routineUsedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string }
   id: string
   /** The workspace whose God is meant. */
