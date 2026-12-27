@@ -19,6 +19,7 @@ import { Menu, PhoneBar } from "./game/menu.tsx"
 import { usePageGlide } from "./game/pages.ts"
 import { RejectQuestHost } from "./game/reject-quest.tsx"
 import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
+import { WorkspacePane } from "./game/workspace-pane.tsx"
 import { World } from "./game/world.tsx"
 import { liveSnapshot, useAllTasks, useLeader, useLiveSlice, useLiveStore, useProject, useTasks, type State } from "./live.ts"
 import { scheduleMediaPrefetch } from "./media-chunks.ts"
@@ -117,6 +118,7 @@ type PageContext = {
   guest: boolean
   project?: Project
   id?: string
+  view: string
   showAtlas: boolean
   page: string
   atlas: boolean
@@ -130,9 +132,11 @@ type PageContext = {
   godBackLabel: string
 }
 
-const renderChatOrEmpty = ({ projects, route, guest, project }: PageContext): ReactNode =>
+const renderChatOrEmpty = ({ projects, route, guest, project, view }: PageContext): ReactNode =>
   project
-    ? <Chat key={project.id} project={project} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
+    ? <WorkspacePane key={project.id} visible={view !== "board"}>
+        <Chat project={project} focus={route.view === "chat" && route.quest ? route.quest : undefined} />
+      </WorkspacePane>
     : <main className="center">{guest ? <NoGod /> : <Welcome archived={projects.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
 
 // A phone menu occupies the whole screen. Opening that link on desktop (or
@@ -375,14 +379,18 @@ function App() {
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
-    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, project, id, page, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
+    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, project, id, page, view, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
   return <>
   <NoticesHost />
   <div key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
-    {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={viewRoute.view} quest={viewRoute.quest} /></aside>}
+    {showBoard && !waitingNew && <aside aria-label="Quest board">
+      <WorkspacePane key={project?.id} visible={view === "board"}>
+        <Board project={project} view={viewRoute.view} quest={viewRoute.quest} />
+      </WorkspacePane>
+    </aside>}
     <PhoneBarHost route={route} view={view} project={project}
       onOpenInbox={hasInbox(me, projects) ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
     <ChatSeenTracker projectId={project?.id} active={chatShown} />

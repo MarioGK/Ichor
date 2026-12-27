@@ -918,6 +918,17 @@ function hasTerm(haystack: string, padded: string, term: string): boolean {
   return padded.includes(` ${term} `)
 }
 
+// Catalogue entries are static. Normalize each multilingual synonym once across all quest cards.
+const foldedTerms = new WeakMap<PieceEntry<string>, string[]>()
+function synonyms(entry: PieceEntry<string>) {
+  let terms = foldedTerms.get(entry)
+  if (!terms) {
+    terms = entry.near.map(fold)
+    foldedTerms.set(entry, terms)
+  }
+  return terms
+}
+
 function scoreCatalogue<T extends string>(
   titleFold: string,
   goalFold: string,
@@ -931,7 +942,6 @@ function scoreCatalogue<T extends string>(
     const entry = catalogue[id]
     let score = 0
     const terms: string[] = []
-    const seen = new Set<string>()
 
     // Deduplicate singular/plural roots while always keeping the highest score per root (so title beats goal).
     const rootOf = (w: string) => w.split(" ").map(p => p.replace(/(ies|es|s)$/, "")).join(" ")
@@ -948,8 +958,10 @@ function scoreCatalogue<T extends string>(
       else if (hasTerm(goalFold, goalPad, idTerm)) record(idTerm, 2, id)
     }
 
-    for (const raw of entry.near) {
-      const t = fold(raw)
+    const folded = synonyms(entry)
+    for (let i = 0; i < folded.length; i++) {
+      const raw = entry.near[i]!
+      const t = folded[i]!
       if (!t) continue
       const isPhrase = t.includes(" ")
       if (hasTerm(titleFold, titlePad, t)) record(t, isPhrase ? 7 : 4.5, raw)
