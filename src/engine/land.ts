@@ -4,6 +4,7 @@ import { bodyRef } from "../report-preview.ts"
 import { checkKey } from "../merged-checks.ts"
 import { finishAfter } from "../after.ts"
 import { closeQuestions } from "../ask.ts"
+import { handDeliveryHold, retainedWork } from "../worker-backup.ts"
 import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
 import { needsIchorTypecheck, validIchorTypecheck } from "../ichor-typecheck.ts"
@@ -350,7 +351,8 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
   const done = (r: Run | undefined) => { if (r && !r.ended) void halt(r); return r && (r.ended ? r : over(r)) }
   for (const t of tasksOf(qNow)) if (t.state !== "done") {
     taskWaits.delete(t.id)
-    save("task", { ...t, state: "done", why: undefined, commit: full, summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
+    const retainedRental = handDeliveryHold(qNow, t)
+    save("task", { ...t, ...(retainedRental && { retainedRental }), state: "done", why: undefined, commit: full, summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
   }
   // What was still being tried is tried no more. It is not said to run for ever.
   const quiet = (list: Proof[] | undefined) => list?.map(pr => pr.state === "runs" || pr.state === "waits" ? { ...pr, state: "none" as const, why: "Not tried by Ichor: it was put live by hand." } : pr)
@@ -403,12 +405,22 @@ export async function finish(q: Kept) {
       ...curTasks.flatMap(t => t.parked ? [t.parked.thread] : []),
       ...(now.threads ?? []),
     ])]
-    const parked = threadIds.map(thread => t3.parkedRef({ thread })).join(" ")
+    const held = retainedWork(now)
+    const parked = threadIds.filter(thread => !held.threads.has(thread)).map(thread => t3.parkedRef({ thread })).join(" ")
+    const drop = `if [ -n "$KEEP" ]; then
+  refs=$(while read -r ref; do
+    if grep -Fxq -- "$ref" <<< "$KEEP"; then continue; else [ "$?" = 1 ] || exit 1; fi
+    echo "$ref"
+  done <<< "$refs") || exit 1
+fi
+[ -z "$refs" ] || git push -q origin --delete $refs
+${t3.DROP_PARKED}`
+    const env = { B: branchOf(now), PARKED: parked, KEEP: [...held.branches].join("\n") }
     if (now.state === "delivered") {
-      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B" "refs/remotes/origin/$B-*"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(now), PARKED: parked })
+      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B" "refs/remotes/origin/$B-*"); ${drop}`, env)
       if (!r.ok) throw new Error(`The branches of quest ${now.n} are still there: ${r.err}`)
     } else if (now.state === "stopped") {
-      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B-*-parked"); [ -z "$refs" ] || git push -q origin --delete $refs\n${t3.DROP_PARKED}`, { B: branchOf(now), PARKED: parked })
+      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B-*-parked"); ${drop}`, env)
       if (!r.ok) throw new Error(`Parked refs of quest ${now.n} are still there: ${r.err}`)
     }
   } : undefined

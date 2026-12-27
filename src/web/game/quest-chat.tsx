@@ -3,9 +3,11 @@
  * Lives inside the lazy quest chunk; reuses Message, Composer, Outbox, Scroll, live store and saying.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { openNeeds } from "../../needs.ts"
+import { draftReplyForMessage } from "../reply.tsx"
 import { CHAT_PAGE } from "../../chat-history.ts"
 import type { Media, Message as MessageDoc, Project, Quest, Task, User } from "../../types.ts"
-import { attachMarked, Composer, Outbox } from "../composer.tsx"
+import { attachMarked, Composer, focusComposer, Outbox, setReply } from "../composer.tsx"
 import { order, useConnectionState, useLiveSlice, useMe, useMessages, useProjects, useQuests, useUsers, type State } from "../live.ts"
 import { useWithMine } from "../mine.ts"
 import { questChatKey, type Target } from "../outbox.ts"
@@ -121,6 +123,13 @@ export function QuestChatView({
     [chat, q.project, q.id],
   )
   const scoped = useMemo(() => filterQuestChatMessages(messages, q.project, q.id), [messages, q.project, q.id])
+  const openAsks = useMemo(() => new Set(openNeeds({
+    projects: project ? [project] : projects, users, quests: [], messages: scoped,
+  }).filter(n => n.kind === "question").map(n => n.message)), [project, projects, users, scoped])
+  const replyToAsk = useCallback((m: MessageDoc) => {
+    setReply(chat, draftReplyForMessage(m, { users, projects, media, meId }))
+    focusComposer(chat)
+  }, [chat, users, projects, media, meId])
   const scopedSpeaking = useMemo(
     () => speaking.filter(s => s.project === q.project && s.questChat === q.id),
     [speaking, q.project, q.id],
@@ -230,6 +239,8 @@ export function QuestChatView({
                     target={target}
                     connected={open}
                     wrong={wrong}
+                    needsAnswer={!locked && openAsks.has(m.id)}
+                    onReplyAsk={replyToAsk}
                     onAnswerQuestion={onAnswerQuestion}
                     onMark={locked ? undefined : markOnDraft}
                   />

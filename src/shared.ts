@@ -57,7 +57,7 @@ export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | u
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && (doc as Message).wake) return
   if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
-  if (kind === "message") return forOwner(kind, doc)
+  if (kind === "message" || kind === "user") return forOwner(kind, doc, me.id)
   return kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : doc
 }
 
@@ -79,8 +79,8 @@ function ownerQuest(q: Quest): Quest {
   return attribution.length ? { ...shown, attribution } : shown
 }
 
-function ownerDoc<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
-  return previewDoc(kind, kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : forOwner(kind, doc))
+function ownerDoc<K extends Kind>(kind: K, doc: Docs[K], viewer?: string): Docs[K] {
+  return previewDoc(kind, kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : forOwner(kind, doc, viewer))
 }
 
 /** Every document that somebody starts with. */
@@ -96,7 +96,7 @@ function visibleDocs(me: Me) {
     let docs: Docs[Kind][] = all(k)
     if (k === "message") docs = (docs as Message[]).filter(m => !m.wake)
     if (s) docs = docs.flatMap(d => { const v = partOf(s, k, d) as Docs[Kind] | undefined; return v ? [previewDoc(k, v)] : [] })
-    else docs = docs.map(d => ownerDoc(k, d))
+    else docs = docs.map(d => ownerDoc(k, d, me.id))
     return [k, docs]
   })) as unknown as { [K in Kind]: Docs[K][] }
 }
@@ -214,9 +214,15 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   // A page of an older version says no `since`, and gets whole documents.
   const parts = typeof since === "string"
   const feed = me.owner ? undefined : memberFeed(me, send, parts)
-  const peer: Peer = { me, send, close, see: feed ? c => feed.see(c) : (c, text) => send(parts ? text() : JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc) })) }
+  const peer: Peer = { me, send, close, see(c, text) {
+    if (feed) return feed.see(c)
+    // The shared owner delta never contains personal fields. Send the account its own full document.
+    const personal = c.kind === "user" && "doc" in c && c.doc.id === me.id && c.doc.inboxPriority !== undefined
+    if (parts && !personal) return send(text())
+    send(JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc, me.id) }))
+  } }
   // A pending message resolved while offline is no longer in newest(). Include its change in the delta.
-  const docs = visibleDocs(me), sees = () => feed?.sees() ?? "owner" + answerRevision()
+  const docs = visibleDocs(me), sees = () => feed?.sees() ?? JSON.stringify(["owner", me.id, answerRevision()])
   feed?.scan(docs.message)
   const less = missed(since, sees(), docs, me.owner)
   if (feed || !less) docs.message = newest(docs.message, me.owner, me.owner ? undefined : seen(me).owned)

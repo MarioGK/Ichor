@@ -1,13 +1,18 @@
 /**
  * Wake notes, fallback owner questions, waiting-quest resumption, and the synchronous stuck tick.
  */
+import { rootRepairTick } from "./root-repair.ts"
 import { technicalRecovery } from "./technical.ts"
-import { hasLiveAgent } from "../engine/kept.ts"
-import { reopenQuest, tasksOf, type Kept } from "../quests.ts"
-import { reconnect } from "../recovery.ts"
+import { isFlash } from "../model-sets.ts"
+import { allow } from "../models.ts"
+import { finishRepair, repairExhausted, reserveRepair } from "../repair-ledger.ts"
+import { diagnoseRepair } from "../repair-policy.ts"
+import { escalateStuckRepair, openInvestigation, repairBlocked, reviewStuckRepair } from "./repair.ts"
+import { reopenQuest, type Kept } from "../quests.ts"
+import { matchesReconnect, reconnect, reconnectWait } from "../recovery.ts"
 import { hide } from "../secret.ts"
 import { inferStuckCause } from "../status.ts"
-import { all, get, save } from "../store.ts"
+import { all, automationPaused, get, manualOnly, save } from "../store.ts"
 import type { Message, Project, Quest, QuestHelp, QuestHelpCase } from "../types.ts"
 import { wakeReason } from "../wake-block.ts"
 import { resolveWaitDependency } from "../wait-chain.ts"
@@ -55,7 +60,13 @@ export function formatWakeNote(m: Message, folderPath?: string, project = m.proj
   const hCase = activeCaseOf(q)
   if (hCase) return slowWakeSummaryText(q, hCase, mustAsk, dir)
   const cause = inferStuckCause(q)
-  return wakeSummaryText(q, cause, mustAsk, dir)
+  const summary = wakeSummaryText(q, cause, mustAsk, dir)
+  const entry = q.help?.tried?.at(-1)
+  if (mustAsk || entry?.do !== "investigate" || entry.n !== m.wake.n) return summary
+  return [summary,
+    "Investigate the cause before retrying. Check earlier attempts and replies in 00-start.md.",
+    "Respect their original scope, dependencies, required approvals and model rules. Keep independent verification.",
+  ].join("\n")
 }
 
 /** True iff this wake note still matches a stuck quest or active case waiting for this exact wake number. */
@@ -142,11 +153,13 @@ export function fallbackAsk(questId: string, wakeN: number) {
   const blocked = q.help.blocked?.n === wakeN ? q.help.blocked : undefined
   const blockedQuestion = blocked ? blockedFallbackQuestion(q, blocked.why) : undefined
   const cause = inferStuckCause(q)
-  const title = cutWord(q.title, 70)
+  const title = cutWord(hide(q.title), 70)
   const question = blockedQuestion
-    ?? cutWord(`Quest ${q.n} "${title}" is stuck: ${plainCause[cause]}. ${RETRY_CHOICE}`, QUESTION_MAX)
+    ?? cutWord(hide(`Quest ${q.n} "${title}" is stuck: ${plainCause[cause]}. ${RETRY_CHOICE}`), QUESTION_MAX)
+  if (reviewStuckRepair(q, question) || get("quest", q.id) !== q) return
   // Save the chat message first so push.ts sees it and emits exactly one notification.
   saveFixChat(p, q, wakeN, question, true)
+  if (get("quest", q.id) !== q) return
   const nextHelp: QuestHelp = {
     ...q.help,
     state: "asked",
@@ -165,7 +178,13 @@ export function fallbackAsk(questId: string, wakeN: number) {
 function resumeAfterWait(q: Kept) {
   const p = get("project", q.project)
   if (!p || q.state !== "stuck" || !q.help || q.help.state !== "waiting") return
+  if (p.archived || get("quest", q.id) !== q || repairBlocked(q)) return
+  if (q.workerStart || q.backWanted || q.help.blocked || q.help.mustAsk) return
+  if (q.help.until !== undefined && Date.now() < q.help.until) return
+  if (reconnectWait(q) && !matchesReconnect(q, diagnoseRepair(q)?.key)) return
   const then = q.help.then
+  if (then?.model && (!then.tier || !allow(p, then.tier, then.model)
+    || (then.tier === "judge" && !isFlash(then.model)))) return
   const nextHelp: QuestHelp = {
     ...q.help,
     blocked: undefined,
@@ -187,8 +206,8 @@ function resumeAfterWait(q: Kept) {
 
 /** One small, restart-safe step for a stuck quest, called from `tick()`. */
 export function stuckTick(q: Quest): void {
-  if (!stuckHelp.on) return
-  const cur = get("quest", q.id) as Kept | undefined
+  if (!stuckHelp.on || automationPaused || manualOnly) return
+  let cur = get("quest", q.id) as Kept | undefined
   // What is live and broken waits for the owner, not for the God.
   if (!cur || cur.project !== q.project || cur.state !== "stuck" || cur.broke) return
   const p = get("project", cur.project)
@@ -197,31 +216,47 @@ export function stuckTick(q: Quest): void {
   let help = cur.help
   if (!help) {
     help = onQuestStuck(cur, inferStuckCause(cur))
-    save("quest", { ...cur, help })
-    return stuckTick(get("quest", cur.id)!)
+    cur = save("quest", { ...cur, help }) as Kept
+    if (get("quest", cur.id) !== cur) return
   }
 
+  if (rootRepairTick(p, cur)) return
+
   if (help.state === "looking") {
-    const id = wakeNoteId(cur.id, help.n)
+    const wake = help.n
+    const id = wakeNoteId(cur.id, wake)
     const note = get("message", id)
     if (!note) {
-      if (technicalRecovery(cur)) return
-      const cause = inferStuckCause(cur)
-      const retry = cause === "error" && reconnect(cur, help)
-      if (retry && !hasLiveAgent(cur, tasksOf(cur))) {
-        save("quest", { ...cur, help: retry })
+      if (!repairBlocked(cur) && technicalRecovery(cur)) return
+      // A crash can leave the investigation saved without its wake note.
+      if (help.tried?.some(t => t.n === wake && t.do === "investigate")) {
+        openInvestigation(cur)
         return
       }
-      save("message", {
-        id,
-        project: cur.project,
-        from: "you",
-        text: wakeSummaryText(cur, cause, !!help.mustAsk, `$HOME/ichor/stuck/${id}`),
-        at: Math.max(Date.now(), freshAt(p)),
-        note: "open",
-        missed: 0,
-        wake: { quest: cur.id, n: help.n },
-      })
+      const d = diagnoseRepair(cur)
+      if (d && repairExhausted(cur, d) && !repairBlocked(cur)) {
+        escalateStuckRepair(cur, d)
+        return
+      }
+      const retry = d && inferStuckCause(cur) === "error" && reconnect(cur, help, Date.now(), d.key)
+      if (d && retry && !repairBlocked(cur)) {
+        const token = `reconnect:${cur.id}:${help.n}`
+        if (reserveRepair(cur, d, token)) {
+          if (get("quest", cur.id) !== cur) {
+            finishRepair(cur, d, token, "cancelled")
+            return
+          }
+          try {
+            save("quest", { ...cur, help: retry })
+          } catch (error) {
+            finishRepair(cur, d, token, "uncertain")
+            throw error
+          }
+          finishRepair(cur, d, token, "sent")
+          return
+        }
+      }
+      openInvestigation(cur)
       return
     }
     if (note.note === "done" || (note.missed ?? 0) >= 3) {
@@ -260,15 +295,19 @@ export function stuckTick(q: Quest): void {
     return
   }
 
-  if (!help.question) return
+  if (!help.question || repairBlocked(cur)) return
   // Only reconstruct Ichor's own former capacity question. A server becoming
   // available is not an owner decision and never grants an approval.
-  const capacity = [wakeReason.room, wakeReason.measuring].some(why => help.question === blockedFallbackQuestion(cur, why))
-  if (!capacity) return void technicalRecovery(cur, help.question)
+  const asked = help.question, quest = cur
+  const capacity = [wakeReason.room, wakeReason.measuring].some(why => asked === blockedFallbackQuestion(quest, why))
+  if (!capacity) {
+    if (!technicalRecovery(cur, help.question)) reviewStuckRepair(cur, help.question)
+    return
+  }
   const chat = get("message", fixChatId(cur.id, help.n))
   if (!chat?.asks || chat.text !== help.question || chat.project !== cur.project || chat.quest !== cur.id ||
     chat.from !== "god" || chat.to || help.case || help.pending || help.mustAsk ||
-    all("message").some(m => m.project === cur.project && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id))) return
+    all("message").some(m => m.project === quest.project && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id))) return
   if (onQuestStuck(cur, inferStuckCause(cur)).mustAsk) return
   if (technicalRecovery(cur, help.question, true)) return
   save("quest", { ...cur, help: { ...help, n: nextWakeN(cur), state: "looking", question: undefined } })

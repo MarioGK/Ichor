@@ -1,7 +1,10 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { PlanOpen } from "./game/brainstorm-open.tsx"
+import { useAnswerState, type AnswerState } from "./game/answer-editor.ts"
+import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./game/answer-suggestion.tsx"
+import { replySuggestion } from "./game/reply-suggestion.ts"
 import { Button } from "./game/kit.tsx"
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { beginAnswer, endAnswer } from "./answer-session.ts"
 import { sends as sendsNow, useDevice } from "./device.ts"
 import { voiceDeliveryFor } from "../voice-delivery.ts"
@@ -12,10 +15,11 @@ import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toSt
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
 import { Dictation, notifySent, sendWhenSpoken, type RecordingMeta } from "./dictation.tsx"
 import { openGodQuestion, questionVersion } from "./decisions.ts"
-import { holds, liveSnapshot, onLive, useLiveStore, useProject } from "./live.ts"
-import { enqueue, makeId, matchesChat, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
+import { holds, liveSnapshot, onLive, useLiveStore, useProject, type State } from "./live.ts"
+import { enqueue, makeId, matchesChat, parseDraftReply, queuedReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { recordingUploads } from "./voice-upload.ts"
+import { getVoiceForField } from "./voice/take/store.ts"
 import { taken, useVoice } from "./voice/take.ts"
 import { Tray } from "./tray.tsx"
 import { go, Icon } from "./ui.tsx"
@@ -319,7 +323,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     if (!b.re?.question) return false
     const live = liveSnapshot()
     const note = live.message.find(m => m.id === b.re?.message)
-    return !note || note.project !== chat || b.re.question !== questionVersion(note) ||
+    return !note || !live.me || !matchesChat(live.me.id, chat, note) || b.re.question !== questionVersion(note) ||
       !openGodQuestion(live.me, live.project, live.user, live.message, note)
   }, () => false)
   const answerKey = !staleReply && b.re?.message && (isQuestionReply || replyKeyRef.current === `reply:${chat}:${b.re.message}`)
@@ -342,7 +346,8 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       }
     })
   }, [chat, b.text])
-  const project = useProject(target(b.text).project)
+  const destination = target(b.text)
+  const project = useProject(destination.project)
   const model = project?.models?.god?.trim()
   // Both chat and the map address the God. If the destination is still unknown,
   // keep the sound until the server can decide how to deliver it.
@@ -352,6 +357,57 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
 
   const finishing = canRecord && (activeVoice?.state === "asking" || activeVoice?.state === "on" ||
     activeVoice?.state === "ending" || activeVoice?.state === "waits")
+
+  const [composing, setComposing] = useState(false)
+  const composingNow = useRef(false)
+  const outbox = useOutbox()
+  const pending = b.re?.message && outbox.some(item => item.person === meId && item.target.project === destination.project &&
+    item.target.questChat === destination.questChat && item.re?.message === b.re?.message && !item.wrong)
+  const held = useLiveStore(s => isQuestionReply ? s.snap : undefined)
+  const { project: projectId, questChat } = destination
+  const { offer, inspect } = useMemo(() => {
+    const resolve = (s: State) => b.re && replySuggestion(s, b.re, { project: projectId, questChat })
+    const offer = held && resolve(held)
+    // Typing leaves the source documents alone. Recheck only when a new frame arrives.
+    let last = held
+    let current = offer
+    function inspect(live: State): AnswerState {
+      if (live.state !== "open") return "offline"
+      if (last !== live) {
+        last = live
+        current = resolve(live)
+      }
+      return offer && current?.identity === offer.identity ? "open" : "stale"
+    }
+    return { offer, inspect }
+  }, [held, b.re, projectId, questChat])
+  const status = useAnswerState(!!offer, open, inspect)
+  const proposed = offer && suggestedDraft(b.text, offer.suggestion)
+  const disabled = !offer || staleReply || !open || status !== "open" || composing || finishing || !!pending || b.queued ||
+    !proposed || proposed === b.text || proposed.length > 20_000
+
+  // The answer view holds the original question. Check the live request and the
+  // actual writing box before taking a shortcut, even between React commits.
+  const canInsert = (voiceBusy: boolean) => {
+    const t = field.current
+    if (disabled || voiceBusy || composingNow.current || !t?.isConnected || t.readOnly || t.disabled ||
+      box(chat) !== b || t.value !== b.text || !b.re?.message || !projectId || queuedReply(meId, projectId, b.re.message)) return false
+    const voice = getVoiceForField(chat, meId)
+    if (voice && voice.state !== "done" && voice.state !== "failed") return false
+    const route = targetRef.current(b.text)
+    return route.project === projectId && route.questChat === questChat && inspect(liveSnapshot()) === "open"
+  }
+  const insertSuggestion = (voiceBusy: boolean) => {
+    const t = field.current
+    if (!t || !proposed || !canInsert(voiceBusy)) return
+    change(chat, { text: proposed })
+    setAt(undefined)
+    onTyping?.()
+    t.focus({ preventScroll: true })
+    requestAnimationFrame(() => {
+      if (document.activeElement === t && t.value === proposed && !composingNow.current) t.setSelectionRange(proposed.length, proposed.length)
+    })
+  }
 
   useEffect(() => {
     const prev = replyKeyRef.current
@@ -431,7 +487,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     if (meId !== live.me?.id) return
     if (now.re?.question) {
       const note = live.message.find(m => m.id === now.re?.message)
-      if (live.state !== "open" || !note || note.project !== chat || now.re.question !== questionVersion(note) ||
+      if (live.state !== "open" || !note || !live.me || !matchesChat(live.me.id, chat, note) || now.re.question !== questionVersion(note) ||
           !openGodQuestion(live.me, live.project, live.user, live.message, note)) {
         addNotes(chat, ["Reconnect and check that this question is still open. Your reply was not sent."])
         return change(chat, { queued: false })
@@ -608,33 +664,39 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
         })
       })}
       primary
-      around={button => <div className="write">
-        {project?.id === chat && !b.re && !cites.length && <PlanOpen project={chat} disabled={finishing || b.queued || b.files.some(f => !f.ready)} />}
-        <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
-        <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" size={20} /></button>
-        <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
-        <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint={enter === "send" ? "send" : "enter"}
-          onFocus={() => {
-            if (answerKey && form.current) {
-              replyKeyRef.current = answerKey
-              beginAnswer(answerKey, form.current)
-            }
-          }}
-          onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
-          onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
-          onKeyDown={e => {
-            if (e.nativeEvent.isComposing) return
-            if (found.length) {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return setAt({ ...at!, on: (at!.on + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length }) }
-              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return pick(found[at!.on] ?? found[0]!) }
-              if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return setAt(undefined) }
-            }
-            if (e.key === "Escape") e.currentTarget.blur()
-            if (sendsNow(e)) { e.preventDefault(); send() }
-          }} />
-        {button}
-        <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={staleReply || (!!b.re?.question && !open) || (!b.text.trim() && !b.files.length && !cites.length && !finishing)}><Icon name="send" size={21} /></button>
-      </div>}
+      around={(button, voiceBusy) => <>
+        {offer && <AnswerSuggestionControl suggestion={offer.suggestion} disabled={disabled || voiceBusy} onUse={() => insertSuggestion(voiceBusy)} />}
+        <div className="write">
+          {project?.id === chat && !b.re && !cites.length && <PlanOpen project={chat} disabled={finishing || b.queued || b.files.some(f => !f.ready)} />}
+          <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
+          <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" size={20} /></button>
+          <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
+          <textarea ref={field} value={b.text} rows={1} maxLength={20_000} placeholder={placeholder} aria-label="Message" enterKeyHint={enter === "send" ? "send" : "enter"}
+            onCompositionStart={() => { composingNow.current = true; setComposing(true) }}
+            onCompositionEnd={() => { composingNow.current = false; setComposing(false) }}
+            onFocus={() => {
+              if (answerKey && form.current) {
+                replyKeyRef.current = answerKey
+                beginAnswer(answerKey, form.current)
+              }
+            }}
+            onChange={e => { change(chat, { text: e.target.value, queued: false }); look(e.target); onTyping?.() }}
+            onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing || composingNow.current) return
+              if ((e.ctrlKey || e.metaKey) && useSuggestionKey(e, () => insertSuggestion(voiceBusy), !canInsert(voiceBusy))) return
+              if (found.length) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return setAt({ ...at!, on: (at!.on + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length }) }
+                if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return pick(found[at!.on] ?? found[0]!) }
+                if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return setAt(undefined) }
+              }
+              if (e.key === "Escape") e.currentTarget.blur()
+              if (sendsNow(e)) { e.preventDefault(); send() }
+            }} />
+          {button}
+          <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={staleReply || (!!b.re?.question && !open) || (!b.text.trim() && !b.files.length && !cites.length && !finishing)}><Icon name="send" size={21} /></button>
+        </div>
+      </>}
     />
   </form>
 }

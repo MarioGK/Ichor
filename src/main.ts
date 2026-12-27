@@ -17,6 +17,7 @@ import { maintainMachineAgents } from "./agents/machine-auto.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { serviceWorkerSource } from "./recovery-style.ts"
+import { repairAnswerFrame, repairAnswerHeartbeat } from "./repair-presence.ts"
 import { bundleWeb } from "./bundle.ts"
 import { care } from "./care.ts"
 import { behind } from "./behind.ts"
@@ -546,10 +547,14 @@ const server = Bun.serve<Socket>({
       const me = live(ws.data.me.session)
       if (!me) return ws.close(4001, "Sign in again.")
       // Asks whether the connection still lives, which a phone that slept does not know.
-      if (data === "?") return void ws.send(JSON.stringify({ mark: ws.data.mark?.() }))
+      if (data === "?") {
+        repairAnswerHeartbeat(ws)
+        return void ws.send(JSON.stringify({ mark: ws.data.mark?.() }))
+      }
       let sayId: string | undefined, ack: string | undefined
       try {
         const x = JSON.parse(String(data))
+        if (x?.type === "repair-answer") return repairAnswerFrame(ws, me.session, x.key)
         const { order, ack: asked, ...rest } = x ?? {}
         // Who sends an order with an `ack` hears whether it was done. A change in the settings says "Saved" only then.
         if (typeof asked === "string" && /^[\w-]{1,40}$/.test(asked)) ack = asked

@@ -3,17 +3,19 @@
  * Built on kit.tsx primitives; knows nothing of where it stands so it renders identically
  * in a God's conversation, a room, a quest card, a quest page, and a future Inbox page.
  */
-import { memo, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { memo, useEffect, useId, useMemo, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { safeSuggestion } from "../../answer-suggestion.ts"
 import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
 import { canRejectQuest } from "../../reject-quest.ts"
 import { looksSecret } from "../../secret.ts"
 import { whoLabel } from "../../status.ts"
-import type { Quest, Question, QuestionPart } from "../../types.ts"
+import type { AnswerSuggestion, Quest, Question, QuestionPart } from "../../types.ts"
 import { activeAnswer } from "../answer-session.ts"
 import { liveSnapshot, useMe, useProject, type State } from "../live.ts"
 import { isOwner } from "../../rights.ts"
 import { readerKey } from "../reply-draft.ts"
 import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
+import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./answer-suggestion.tsx"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
@@ -516,6 +518,45 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     if (localError) setLocalError("")
   }
 
+  const composing = useRef(false)
+  const insertion = useRef<{ field: HTMLInputElement | HTMLTextAreaElement; text: string } | null>(null)
+  useLayoutEffect(() => {
+    const pending = insertion.current
+    insertion.current = null
+    if (!pending || !pending.field.isConnected || pending.field.value !== pending.text) return
+    pending.field.focus({ preventScroll: true })
+    pending.field.setSelectionRange(pending.text.length, pending.text.length)
+  }, [draft, partTexts])
+
+  // Classify the held question once, not on every keystroke.
+  const suggestions = useMemo(() => {
+    if (!canRecommend || !owner || archived || !isOpen) return []
+    return question.parts.map(part => !part.choices.length && part.suggestion
+      ? safeSuggestion(part.suggestion, question) : undefined)
+  }, [question, canRecommend, owner, archived, isOpen])
+
+  function writtenOffer(suggestion: AnswerSuggestion | undefined, index?: number) {
+    if (!suggestion) return
+    const id = index === undefined ? inputId : inputId + "-part-" + index
+    const current = index === undefined ? draft : partTexts[index] ?? ""
+    const text = suggestedDraft(current, suggestion, index !== undefined)
+    const answer = index === undefined ? text : formatMultiAnswer(parts, picks, { ...partTexts, [index]: text })
+    const unavailable = disabled || text === current || answer.length > 20_000
+    function insert() {
+      const field = document.getElementById(id)
+      if (unavailable || composing.current || pendingTagRef.current || insertion.current ||
+        !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+        field.readOnly || field.disabled || field.value !== current || inspect(liveSnapshot()) !== "open") return
+      insertion.current = { field, text }
+      if (index === undefined) updateDraft(text)
+      else updatePartText(index, text)
+    }
+    return {
+      control: <AnswerSuggestionControl suggestion={suggestion} disabled={unavailable} onUse={insert} />,
+      key: (e: React.KeyboardEvent) => useSuggestionKey(e, insert, unavailable || composing.current),
+    }
+  }
+
   const grouped = multiPart || (hasAnyChoices && singlePart.multi)
   const ready = parts.filter((part, i) => part.choices.length ? picks[i]?.length : partTexts[i]?.trim()).length
   const allPartsReady = ready === parts.length
@@ -535,6 +576,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     sendReply(draft, "__free__")
   }
 
+  const singleOffer = multiPart ? undefined : writtenOffer(suggestions[0])
   const initiallyExpanded = useRef(Boolean(draft))
   const replyForm = isOpen && owner && !isFallbackKind && !isSecret && (
     <form className="gask-form" aria-label="Answer" onSubmit={submitFree}>
@@ -542,6 +584,8 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
         {hasAnyChoices && !grouped ? "Or answer in your own words" : "Answer in your own words"}
       </label>
       <textarea
+        onCompositionStart={() => { composing.current = true }}
+        onCompositionEnd={() => { composing.current = false }}
         aria-describedby={inputId + "-warning"}
         id={inputId}
         className="gask-input"
@@ -552,7 +596,9 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
         placeholder="Write your answer…"
         onChange={e => updateDraft(e.target.value)}
         onKeyDown={e => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
+          if (singleOffer?.key(e)) return
+          if (e.key === "Enter" && !composing.current && !e.shiftKey && !e.nativeEvent.isComposing &&
+            !matchMedia("(pointer: coarse)").matches) {
             e.preventDefault()
             if (draft.trim() && !disabled) sendReply(draft, "__free__")
           }
@@ -672,6 +718,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
           <>
             <ol className="gask-parts">
               {parts.map((part, i) => {
+                const offer = writtenOffer(suggestions[i], i)
                 const picked = picks[i] ?? []
                 const recommended = canRecommend ? recommendedChoice(part) : undefined
                 return (
@@ -712,6 +759,10 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                     ) : isOpen && owner ? (
                       <label className="gask-field-label">
                         <input
+                          id={inputId + "-part-" + i}
+                          onCompositionStart={() => { composing.current = true }}
+                          onCompositionEnd={() => { composing.current = false }}
+                          onKeyDown={offer?.key}
                           type="text"
                           className="gask-input gask-part-input"
                           value={partTexts[i] ?? ""}
@@ -724,6 +775,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                         <span id={inputId + "-warning-" + i}>{WARNING}</span>
                       </label>
                     ) : null}
+                    {offer?.control}
                   </li>
                 )
               })}
@@ -808,6 +860,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
         )}
 
         {/* Free-text reply for open non-secret, non-unread, non-approval questions (owner only). */}
+        {singleOffer?.control}
         {replyForm && (
           grouped ? <details className="gask-custom ib-context" key={question.id} open={initiallyExpanded.current || undefined}>
             <summary><Icon name="down" size={14} />Or answer in your own words</summary>

@@ -1,3 +1,5 @@
+import { watchRepairAnswer } from "./repair-presence.ts"
+
 /** A WebSocket upgrade alone says nothing about whether the workspace is current. */
 export type Outage = { last?: number; status?: number; offline?: boolean }
 type Hooks = {
@@ -10,6 +12,7 @@ type Hooks = {
 
 export function connect(hooks: Hooks) {
   let current: WebSocket | undefined
+  let stopPresence: (() => void) | undefined
   let last: number | undefined, started = 0, tries = 0
   let retry: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
@@ -52,6 +55,8 @@ export function connect(hooks: Hooks) {
   function retire() {
     const old = current
     current = undefined
+    stopPresence?.()
+    stopPresence = undefined
     clearTimeout(deadline)
     deadline = undefined
     clearTimeout(ping)
@@ -94,6 +99,8 @@ export function connect(hooks: Hooks) {
           probe?.abort()
           probe = undefined
           hooks.ready(socket)
+          stopPresence?.()
+          stopPresence = watchRepairAnswer(socket)
         })
         if (!deadline) last = Date.now()
       } catch (error) {

@@ -31,11 +31,14 @@ const bullets = (list: string[] | undefined) => list?.map(x => `- ${x}`).join("\
 const fullBullets = (list: string[] | undefined) => list?.length ? list.map(x => `- ${x}`).join("\n") : undefined
 
 /** Shared question protocol for quest agents, including repository approval requirements. */
-export const ASK_RULE = `Follow AGENTS.md where present, including handbook updates. Check what the owner already approved for this scope. If repository policy requires approval or a wrong guess would be costly or irreversible, wait for any missing owner decision. ${HUMAN_INPUT_RULE} To ask, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend) instead of the usual one, and never use a question tool.`
+const WRITTEN_REPLY = "Give a concise concrete reversible reply grounded in the request, in the person's language (plain text up to 400 characters, why up to 160 only if useful). Never invent missing facts or recommend approvals, spending, deletion, release, credentials, security or access decisions."
+const WRITTEN_PART = 'For a written part use "choices":[] and "suggestion":{"text":"…","why":"…"}. ' + WRITTEN_REPLY
+
+export const ASK_RULE = `Follow AGENTS.md where present, including handbook updates. Check what the owner already approved for this scope. If repository policy requires approval or a wrong guess would be costly or irreversible, wait for any missing owner decision. ${HUMAN_INPUT_RULE} To ask, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend) instead of the usual one, and never use a question tool. ${WRITTEN_PART}`
 
 /** Sent once when an agent uses a question tool to reassess the blocker before using the JSON form. */
 export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. ${HUMAN_INPUT_RULE}
-If resolved, continue with the original response format. Only if still blocked, end with this json block for that question (set "multi":true when more than one choice may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
+If resolved, continue with the original response format. ${WRITTEN_PART} Only if still blocked, end with this json block for that question (set "multi":true when more than one choice may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
 
 export const GOD_LIMIT = 400
 export const TODO_ABILITY_LIMIT = 240
@@ -54,7 +57,7 @@ export const GOD_RULES = `${GOD}
 \`\`\`
 ${HUMAN_INPUT_RULE}
 Only requested work becomes quests. ${QUEST_SCOPE} Include limits and how to verify.
-For reversible choices, add "Recommended: <exact choice label>" on its own line. Never recommend an answer for approvals, spending, deletion or security.`
+For reversible choices, add "Recommended: <exact choice label>" on its own line. Never recommend an answer for approvals, spending, deletion or security. For a written question use "asks":true and "answers":[{"text":"…","why":"…"}] without string choices. ${WRITTEN_REPLY}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
 export const ABILITIES: Record<AbilityKey, string> = {

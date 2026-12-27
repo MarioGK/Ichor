@@ -187,6 +187,8 @@ export type KeptTask = Task & Preference & {
   mergeOk?: string
   /** Total quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
+  /** Hand delivery left an unresolved checkout on this exact rental. */
+  retainedRental?: { instance: string; made: number }
   /** Confirmed only after the matching rental went to sleep. */
   sleepCopy?: { thread: string; branch: string; server: string; made: number; asleep: number; commit: string }
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */

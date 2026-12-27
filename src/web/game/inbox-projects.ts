@@ -3,7 +3,8 @@ import { isOwner } from "../../rights.ts"
 import { canAnswerQuest, hasInbox, inboxNeeds } from "../decisions.ts"
 import type { State } from "../live.ts"
 
-export const entry = (n: Need) => n.question ?? n.message ?? n.key
+import { entry, inboxOrder } from "./inbox-order.ts"
+export { entry }
 
 export function inboxProjects(live: Pick<State, "me" | "project" | "quest" | "message">, needs: readonly Need[]) {
   const owner = isOwner(live.me)
@@ -42,7 +43,7 @@ export function inboxProjects(live: Pick<State, "me" | "project" | "quest" | "me
 }
 
 export function selectInbox(queue: ReturnType<typeof inboxProjects>, preference: string, kind: string,
-  isQuestion: (n: Need) => boolean, focus?: string, reveal = false) {
+  isQuestion: (n: Need) => boolean, focus?: string, reveal = false, priorities: Record<string, 1 | 2> = {}) {
   const target = focus ? queue.eligible.find(n => entry(n) === focus || n.key === focus) : undefined
   const preferred = queue.projects.has(preference) ? preference : ""
   const project = reveal && target && queue.assignments.get(target) !== preferred ? "" : preferred
@@ -51,8 +52,8 @@ export function selectInbox(queue: ReturnType<typeof inboxProjects>, preference:
   const decisions = needs.length - questions
   const mixed = questions > 0 && decisions > 0
   const selected = mixed && !(reveal && target) ? kind : "all"
-  const visible = needs.filter(n => selected === "all" || isQuestion(n) === (selected === "questions"))
-  visible.sort((a, b) => Number(isQuestion(b)) - Number(isQuestion(a)) || a.at - b.at || entry(a).localeCompare(entry(b)))
+  const filtered = needs.filter(n => selected === "all" || isQuestion(n) === (selected === "questions"))
+  const visible = inboxOrder(filtered, priorities, queue.projects, queue.quests, queue.messages, isQuestion)
   const index = target ? visible.indexOf(target) : -1
   if (index > 0) visible.unshift(...visible.splice(index, 1))
   return { preferred, project, needs, questions, decisions, mixed, selected, visible, target }
