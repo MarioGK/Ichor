@@ -25,7 +25,7 @@ const noop = () => {}
 function makeWorld(cityQuests: readonly Quest[], cityLeaders = leaders, cityTasks = tasks) {
   const input = { quests: cityQuests, tasks: cityTasks, leaders: cityLeaders, messages: [], now: NOW }
   const scope = counts({ ...input, projects: [project] }).forProject(project.id)
-  const model = atlasModel({ ...input, project, sending: [] })
+  const model = atlasModel({ ...input, quests: [...cityQuests], project, sending: [] })
   return worldModel({ ...input, project, scope, model })
 }
 
@@ -36,7 +36,7 @@ function makeReview(over: Partial<CathedralReview> & { id: string; n: number; st
     n: over.n,
     title: `Review quest ${over.n}`,
     goal: "Verify changes cleanly.",
-    state: over.state === "waiting" ? "waiting" : "judging",
+    state: over.state === "waiting" ? "working" : "judging",
     round: over.round ?? 1,
     at: NOW - 60_000,
   }
