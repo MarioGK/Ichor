@@ -242,3 +242,19 @@ const abroad = roadNetwork(layout,land,[],[outpost,outpost])
 check(outpost,abroad.outer[0]!,[])
 covered(abroad.outer[0]!,abroad.outerBridges,wet,0)
 console.log("Downstream bend, both tributaries and an outpost crossing have continuous decks and dry abutments.")
+
+// Citadel gates can share both banks and the middle of a bridge, then
+// diverge around a corner. Every wet bend must stay on a 7.2px deck.
+const { worldRoadNetwork } = await import("../../src/web/atlas/world-map.tsx")
+for (const [width,height,count,delivered] of [[610,965,12,5],[638,730,10,0]] as const) {
+  const cities = Array.from({length:count},(_,slot) => ({ ...world.cities[slot%7]!,id:String(slot),slot }))
+  const map = landmarkLayout({...world,cities},{width,height})
+  const land = territory(map,delivered)
+  const network = worldRoadNetwork(map,land)
+  const water = riverField(land,map.citadel.art.y < 0)
+  const points = (network.layout.gateRoads ?? []).flatMap(sample).filter(p => water(p.x+land.offset,p.y))
+  assert.ok(points.length, "expected a wet Citadel gate approach")
+  const deck = network.bridges.flatMap(sample)
+  for (const p of points) assert.ok(deck.some(q => dist(p,q) <= 3.6), `${width}×${height} gate bridge gap at ${p.x},${p.y}`)
+  console.log(width,height,points.length,"wet gate samples on bridge decks")
+}

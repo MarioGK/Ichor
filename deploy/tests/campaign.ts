@@ -65,6 +65,9 @@ need(bigBoth && bigBoth.tasks === 5 && bigBoth.files === 20 && bigBoth.reasons.l
 
 // 2. canCut
 need(!canCut({ words: ["One quest: save and undo"] }), "Leader must respect the owner's single quest request")
+for (const words of ["Don't split", "Don’t split"]) {
+  need(!canCut({ words: [words + " the export and import changes"] }), `Leader must respect “${words}”`)
+}
 need(!canCut({ words: ["Não divida a tarefa"] }), "Do not split also applies to the Leader in Portuguese")
 need(canCut({}), "Fresh quest must allow cutting")
 need(canCut({ part: undefined, replanned: undefined }, 0), "Fresh quest in a God campaign must allow cutting")

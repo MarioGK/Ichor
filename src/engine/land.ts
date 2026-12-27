@@ -104,7 +104,7 @@ export async function land(p: Project) {
   const same = (q: Kept) => {
     const now = fresh(q), project = get("project", p.id)
     return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
-      now?.state === "pushing" && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base &&
+      now?.state === "pushing" && now.reviewTask === q.reviewTask && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base &&
       (!ichor || train(now) === trains.get(q.id))
   }
   async function reconcile(members: Kept[], joined?: Joined, released?: number[]) {
@@ -273,22 +273,35 @@ export function afterTick(project: Project, run = prove) {
       const want = suite && !shop.server.rented && a.run.minutes === undefined ? { ...a.run, minutes: retry ? retryMinutes : 15 } : a.run
       const res = await run(p, { commit: a.commit, wants: [want], on: shop.server, stay: true, noRetry: true })
       if (gone || !same()) return
-      if ("wait" in res) throw new Error(res.wait)
-      const pr = res.proofs[0]
-      if (!pr || (pr.state !== "ok" && pr.state !== "bad")) throw new Error(pr?.why || "The check did not finish.")
-      const now = pr.now
-      const interrupted = suite && pr.state === "bad" && now && !now.error && (now.late || now.code === null || now.code === 130 || now.code === 137 || now.code === 143)
+      let interrupted: { server: string; code: number | null } | undefined
+      let text: string | undefined
+      let state: "ok" | "bad" = "bad"
+      if ("wait" in res) {
+        if (!suite || !res.executionTimeout) throw new Error(res.wait)
+        interrupted = { server: shop.server.id, code: null }
+        text = `$ ${want.run}\n${res.wait}`
+      } else {
+        const pr = res.proofs[0]
+        if (!pr || (pr.state !== "ok" && pr.state !== "bad")) throw new Error(pr?.why || "The check did not finish.")
+        state = pr.state
+        const now = pr.now
+        if (state === "bad") {
+          if (suite && now && !now.error && (now.late || now.code === null || now.code === 130 || now.code === 137 || now.code === 143)) {
+            interrupted = { server: now.server, code: now.code }
+          }
+          if (!interrupted || retry) text = await proofText(pr, 6_000)
+        }
+      }
       if (interrupted && !retry) {
         const cur = same()!
-        save("project", { ...cur, after: { ...cur.after!, on: undefined, interrupted: { at: Date.now(), server: now.server, code: now.code } } })
+        save("project", { ...cur, after: { ...cur.after!, on: undefined, interrupted: { at: Date.now(), ...interrupted } } })
         return
       }
-      const text = pr.state === "bad" ? await proofText(pr, 6_000) : undefined
       const cur = same()
       if (gone || !cur) return
-      if (text !== undefined) reportFailure(cur, text, interrupted)
+      if (text !== undefined) reportFailure(cur, text, !!interrupted)
       const latest = same()
-      if (latest) save("project", { ...latest, after: finishAfter(latest.after!, pr.state) })
+      if (latest) save("project", { ...latest, after: finishAfter(latest.after!, state) })
     } finally { over_ = true; shop.leave(); tell() }
   }, why => console.error("The whole check after going live:", why))
 }

@@ -86,7 +86,7 @@ export function isAutomatedQuest(q: Partial<Pick<Quest, "title" | "part" | "faul
   return makesNone({ title: q.title ?? "", part: q.part }) || Boolean(q.fault) || isRestTitle(q.title)
 }
 
-export const singleQuest = (text: string) => /\b(?:one (?:single )?quest|single quest|uma (?:unica |única )?quest|do not split|don't split|não divida)\b/i.test(text)
+export const singleQuest = (text: string) => /\b(?:one (?:single )?quest|single quest|uma (?:unica |única )?quest|do not split|don['’]t split|não divida)\b/i.test(text)
 
 /** Count the current quest as the first part and reuse any parts saved before a restart. */
 export function splitLimit(id: string, siblings: readonly Pick<Quest, "part">[]): number {

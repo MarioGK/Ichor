@@ -1,7 +1,7 @@
-import { clip, provenRows } from "../../../proven.ts"
+import { clip, failedProof, hasEvidence, provenCount, provenRows } from "../../../proven.ts"
 import { hide } from "../../../secret.ts"
 import { inferStuckCause, lookOnly, say, shownQuestions, type Status } from "../../../status.ts"
-import type { Proof, Quest, Task } from "../../../types.ts"
+import type { Quest, Task } from "../../../types.ts"
 import { cleanGoalText, cleanPlain, hasCodeWords } from "../glance/text.ts"
 import type { QuestGlance } from "../types.ts"
 
@@ -25,28 +25,15 @@ const stages: Partial<Record<Quest["state"], string>> = {
 
 const join = (...parts: string[]) => clip(parts.filter(Boolean).join(" · "), 148)
 
-function failed(p: Proof) {
-  return p.state === "bad" || (p.state === "ok" && (
-    (p.now && (p.now.error || p.now.late || p.now.code !== (p.what.exit ?? 0))) ||
-    (p.status !== undefined && (p.status < 200 || p.status >= 300))
-  ))
-}
-
 function evidence(q: Quest, tasks: Task[], retry: boolean, incomplete: boolean) {
   const rows = provenRows(q, tasks)
-  // A wish row can have one good link alongside a failed, running or missing one.
+  // Include independent checks alongside the evidence linked by the Angel.
   const checks = [...(q.proofs ?? []), ...rows.flatMap(r => r.proofs)]
-  const bad = checks.some(failed)
+  const bad = checks.some(failedProof)
   const pending = checks.some(p => p.state === "waits" || p.state === "runs")
   const pictures = !!q.shots?.length || checks.some(p => p.shot)
-  const missing = checks.some(p => p.state === "none" || (!p.now && p.status === undefined))
-  const planned = new Map(tasks.map(t => [`task-${t.n}`, t.prove?.length ?? 0]))
-  const count = rows.filter((row, i) => {
-    const links = q.asked?.[i]?.proofs
-    if ((planned.get(row.key) ?? 0) > row.proofs.length) return false
-    return row.state === "proven" && (!links || links.length === row.proofs.length) &&
-      row.proofs.every(p => p.state === "ok" && !failed(p) && (!!p.now || typeof p.status === "number"))
-  }).length
+  const missing = checks.some(p => !hasEvidence(p))
+  const { proven: count } = provenCount(rows)
   const complete = count > 0 && count === rows.length && !bad && !pending && !missing && !incomplete && !retry
   const proof = complete ? `${count} of ${rows.length} verified.`
     : join(bad ? "A check failed." : "", pending ? "Checks pending." : "",

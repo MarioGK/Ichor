@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { mock } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -8,7 +9,7 @@ try {
   process.env.ICHOR_HOME = home
   delete process.env.TS_KEY
   delete process.env.TS_KEY_FILE
-  await import("../../src/quests.ts")
+  const { act } = await import("../../src/quests.ts")
   const live = await import("../../src/engine/live.ts")
   const { probe } = await import("../../src/going.ts")
   const { trying } = await import("../../src/tryout.ts")
@@ -72,6 +73,15 @@ try {
   await live.reconcileLive(p, offline)
   assert.deepEqual(get("quest", offline.id), offline)
 
+  const pendingBack = timeout(34, "e".repeat(40))
+  probe.running = async () => ({ commit: pendingBack.commit! })
+  await live.reconcileLive(p, pendingBack, async (...args) => {
+    save("project", { ...p, backCheck: { at, quests: [34], commit: "f".repeat(40), saw: ["Broken"] } })
+    return verify(...args)
+  })
+  assert.equal(get("quest", pendingBack.id)?.state, "stuck", "A rollback started while Git was checking inclusion")
+  save("project", p)
+
   const shared = "f8ee2915c615a4d510e4538e3a44bc2c80594240bb29b2c74a705528baa98ea8"
   const release = "a".repeat(64)
   let lookups = 0, included = false
@@ -127,6 +137,56 @@ try {
   for (const id of ["other", "unapproved", "rollback", "different"]) assert.equal(get("quest", id)?.state, "stuck")
   assert.equal(get("quest", "active")?.state, "working")
   console.log("Retried unknown ancestry and reconciled only the approved shared release.")
+
+  // A sibling's outstanding poll must not time out during a shared rollback.
+  const takeback = await import("../../src/takeback.ts")
+  const rollback = Promise.withResolvers<{ back: string }>()
+  const head = "4".repeat(64), back = "5".repeat(64)
+  mock.module("../../src/takeback.ts", () => ({ ...takeback, takeBack: () => rollback.promise, apart: async () => ({ head, files: [] }) }))
+  const one = save("quest", { ...broken, id: "one", n: 40, commit: "6".repeat(64) })
+  const two = save("quest", { ...one, id: "two", n: 41 })
+  act(one, "again")
+  act(two, "back")
+  live.liveTiming.waitMs = 0
+  trying.own = () => false
+  probe.running = async () => ({ why: "Server unavailable" })
+  const pollOne = going(p, get("quest", one.id)!)
+  const takeBoth = going(p, get("quest", two.id)!)
+  await pollOne
+  rollback.resolve({ back })
+  await takeBoth
+  assert.deepEqual(get("project", p.id)?.backCheck?.quests, [40, 41])
+  for (const id of [one.id, two.id]) {
+    assert.equal(get("quest", id)?.state, "pushing", "The rolled-back quest must follow its own repair branch")
+    assert.equal(get("quest", id)?.commit, head)
+  }
+  console.log("A late timeout left both rolled-back quests on their repair branches.")
+
+  // The owner can request rollback while either the page or a proof is loading.
+  for (const stage of ["page", "proof"]) {
+    const entered = Promise.withResolvers<void>(), opened = Promise.withResolvers<void>()
+    const hold = () => { entered.resolve(); return opened.promise }
+    const race = save("project", { ...p, id: stage })
+    const retry = save("quest", { ...one, project: race.id, id: "retry-" + stage,
+      proofs: [{ id: "proof", what: { page: "/check" }, state: "none" }] })
+    const undo = save("quest", { ...two, project: race.id, id: "undo-" + stage })
+    probe.running = async () => ({ commit: retry.commit! })
+    trying.page = async () => {
+      if (stage === "page") await hold()
+      return { at: Date.now(), how: "browser", checks: [{ what: "page", ok: true, saw: "Opened" }] }
+    }
+    probe.page = async () => { if (stage === "proof") await hold(); return { status: 200 } }
+    act(retry, "again")
+    const healthy = going(race, get("quest", retry.id)!, verify)
+    await entered.promise
+    act(undo, "back")
+    const reversing = going(race, get("quest", undo.id)!, verify)
+    opened.resolve()
+    await Promise.all([healthy, reversing])
+    assert.equal(get("quest", retry.id)?.state, "pushing", "A late success cannot deliver a rollback sibling")
+    assert.deepEqual(get("project", race.id)?.backCheck?.quests, [40, 41])
+    console.log("Shared rollback superseded a successful in-flight " + stage + " check.")
+  }
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

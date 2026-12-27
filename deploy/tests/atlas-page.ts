@@ -137,6 +137,17 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   need(backFromBoard.backTo === `w/${project.id}/board` && backFromBoard.backLabel === "Back to the quest board" && backFromBoard.backShort === "Board",
     `Wrong back from Board: ${JSON.stringify(backFromBoard)}`)
 
+  const visit = (route: typeof rQuest, member: boolean) => resolveView({ route, seen: true, guest: false, member, project, lastViews: lv })
+  const todo = parseRoute(`#w/${project.id}/todo`)
+  need(visit(todo, true).activeRoute === "home", "The private To-do list opened for a member.")
+  const memberQuest = visit(rQuest, true)
+  need(memberQuest.backTo === backFromBoard.backTo && memberQuest.backLabel === backFromBoard.backLabel,
+    "A rejected To-do link replaced the member's last board.")
+  need(visit(todo, false).activeRoute === "workspace-todo" && visit(rQuest, false).backShort === "To-do", "Owner lost Back to To-do.")
+  const afterRoleChange = visit(rQuest, true)
+  need(afterRoleChange.backShort === "Map" && escapeTarget(rQuest, true, afterRoleChange.backTo) === `w/${project.id}`,
+    "A stale To-do destination survived a change to member access.")
+
   // Escape leads to Atlas from workspace views
   for (const view of ["chat", "board", "leaders", "trophies", "history", "setup"]) {
     const dest = escapeTarget(parseRoute(`#w/${project.id}/${view}`), false, `w/${project.id}`)

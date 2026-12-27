@@ -1,16 +1,17 @@
+import { separateRequest } from "./refinement.ts"
 import { isOwnerNote } from "../decide.ts"
 import { clean } from "../quest-text.ts"
 import { quickAnswers } from "../quick-answer.ts"
-import { improve, stage } from "../same.ts"
+import { improve, refinementStage } from "../same.ts"
 import { all, get, save } from "../store.ts"
 import type { Project, Quest, Run, RunTurn } from "../types.ts"
 import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
 
 // Only the owner's own words can supply work. Never expand "it" from a
 // quotation, a previous suggestion, a citation or the model's proposed goal.
-function refinement(text: string, q: Quest) {
+export function questChatRefinement(text: string, q: Quest) {
   const words = text.trim().replace(/[.!]$/, "").trim()
-  if (/[?？"'“”‘’`\n\r;.!]/u.test(words)
+  if (separateRequest(words) || /[?？"'“”‘’`\n\r;.!]/u.test(words)
     || /\bfor\s+(?:discussion|brainstorming)\s+only\b/i.test(words)
     || /\b(if|unless|when|once|after|before|later|tomorrow|eventually|maybe|perhaps|would|could|should|might|whether|or|not|never|instead of|example|suppose|imagine|brainstorm|discuss|consider|explore|outline|analysis|draft|hypothetical|ideas?|pros and cons|plans?|planning|proposals?|options?|alternatives?|approve|push|deploy|delete|pause|resume|stop|schedule|another quest|new quest|other quest|pending|provided|assuming|without implementing)\b/i.test(words)) return false
   for (const ref of words.matchAll(/(?:\b(?:quest\s*#?|q)|#)\s*(\d+)/gi)) if (Number(ref[1]) !== q.n) return false
@@ -83,12 +84,13 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
   const add = kind === "steer" && same(note.quest) && !present(a.quests)
     && (!present(a.steer) || (steer?.do === "add" && same(steer.quest) && (steer.note === undefined || matches(steer.note))))
   const follow = Array.isArray(a.quests) && a.quests.length === 1 ? a.quests[0] : undefined
-  const linked = kind === "quest" && same(note.quest) && !present(a.steer) && stage(selected) !== "open"
+  const linked = kind === "quest" && same(note.quest) && !present(a.steer) && refinementStage(selected) !== "open"
     && Array.isArray(follow?.notes) && follow.notes.length === 1 && matches(follow.notes[0])
   const other = [a.answer, a.remember, a.tell, a.routines, a.todo, a.schedule, a.save, a.read, a.fix].some(present)
-  if (bound && (add || linked) && !other && !a.asks && !selected.joined && refinement(m.text, selected)) {
+  if (bound && (add || linked) && !other && !a.asks && !selected.joined && questChatRefinement(m.text, selected)) {
     const target = improve(selected, { text: m.text, media: m.media, by: m.by, note: true, notes: [m.id], privateSource: true })
     if (target.notes?.includes(m.id)) return report(target)
+    if (target.id !== selected.id) return finish(`Quest ${target.n} already covers your request.`, false, target)
     return finish("That request is already on this quest. I left it unchanged.")
   }
 

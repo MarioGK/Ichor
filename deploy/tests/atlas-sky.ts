@@ -192,10 +192,11 @@ try {
         await Bun.sleep(360)
       }
       await activate("Expand map")
-      const expanded = await page.eval<{ratio: number, links: number, full: boolean}>(`(() => {
+      const expanded = await page.waitFor<{ratio: number, links: number, full: boolean}>(`(() => {
         const stage = document.querySelector("dialog[open] .atlas-stage").getBoundingClientRect()
         const land = document.querySelector(".atlas-realm").getBoundingClientRect()
-        return { ratio: land.width * land.height / (stage.width * stage.height),
+        const ratio = land.width * land.height / (stage.width * stage.height)
+        return ratio >= 4 && { ratio,
           links: document.querySelectorAll(".atlas-trade").length,
           full: stage.width >= innerWidth - 1 && stage.height >= innerHeight - 1 }
       })()`)
@@ -209,9 +210,38 @@ try {
           document.querySelectorAll(".atlas-outposts use").length >= 8
       })()`), "All outlying villages and terrain must be reachable")
       if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/territory-" + width + ".png")
-      await activate("Whole world")
-      if (width < 760) await activate("Exit full map")
-      else await page.press("Escape")
+      if (width === 1440) {
+        // On a wide, short map the tributaries reach the crags along the skyline.
+        await page.setViewport({ width, height: 410 })
+        const size = await page.waitFor<typeof meta.canvas & { sky: boolean }>(`(() => {
+          const c = document.querySelector("dialog .atlas-realm")
+          return c.width > 3 * c.height && { w: c.width, h: c.height, homeW: +c.dataset.homeWidth,
+            homeH: +c.dataset.homeHeight, sky: !!document.querySelector("dialog [data-pin]") }
+        })()`)
+        const columns = riverShape(size, size.sky)
+          .branches.flatMap(branch => branch.flatMap(({ start, length }, x) => [[x, start, length]]))
+        assert.ok(columns.length > 0)
+        const blocked = await page.eval<number[]>(`(() => {
+          const c = document.querySelector("dialog .atlas-realm")
+          const pixels = c.getContext("2d").getImageData(0, 0, c.width, c.height).data
+          return ${JSON.stringify(columns)}.flatMap(([x, start, length]) => {
+            for (let y = start; y < start + length; y++) if (pixels[(y * c.width + x) * 4] >= 90) return []
+            return [x]
+          })
+        })()`)
+        if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/territory-wide.png")
+        console.log("Wide map tributaries", columns.length, "columns,", blocked.length, "blocked")
+        assert.deepEqual(blocked, [], "Crags must not hide a tributary")
+      }
+      if (width === 1280) {
+        // Closing before the next animation frame must preserve the requested reset.
+        await page.eval(`document.querySelector('button[aria-label="Whole world"]').click()
+          document.querySelector('button[aria-label="Exit full map"]').click()`)
+      } else {
+        await activate("Whole world")
+        if (width < 760) await activate("Exit full map")
+        else await page.press("Escape")
+      }
       await page.waitFor('!document.querySelector("dialog[open]") && !!document.querySelector(".atlas-size")')
     }
   })

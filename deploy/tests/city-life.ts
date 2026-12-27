@@ -18,7 +18,7 @@ const place = { billing: { slot: 0, founder: savedCity.founder } }
 assert.deepEqual(mergePlaces(project, [], place, [{ ...a, city: savedCity }]), place,
   "A quest with a saved city must be able to reserve its place without a Leader")
 
-const { cityIdleAt, cityLife } = await import("../../src/city-life.ts")
+const { assignCity, cityIdleAt, cityLife } = await import("../../src/city-life.ts")
 const b = make(2, "Refund checkout payments")
 const c = make(3, "Search indexing")
 const general = { ...leaders[0]!, field: " General " }
@@ -75,6 +75,15 @@ for (const q of [done, stopped]) {
 }
 const late = NOW + 2 * day
 assert.equal(cityIdleAt({ ...done, questions: [question] }, done, late), late)
+// A generic title leaves only the goal to identify the original outpost after a reload.
+const pruning = make(10, "Fix bug", { goal: "Orchard pruning" })
+const original = assignCity(project, pruning, [], [])
+const retired = { ...pruning, city: original, state: "delivered" as const, ended: NOW }
+assert.equal(at([retired], late).cities[0]!.visible, false)
+const repeat = make(11, "Fix bug", { goal: pruning.goal, at: late })
+assert.deepEqual(assignCity(project, repeat, [retired], []), original)
+assert.deepEqual(at([retired, repeat], late).cities.map(c => [c.key, c.visible, c.quests.length]), [[original.key, true, 2]])
+assert.notEqual(assignCity(project, { ...repeat, goal: "Aquarium lighting" }, [retired], []).key, original.key)
 for (const started of [NOW + day - 1, late]) {
   const revived = make(6, "Payment refunds", { at: started })
   const active = at([done, revived], started)

@@ -6,7 +6,7 @@
  * - citadelStage and citadelCaption cover young (0..3), rising (4..9), grown (10+), whole and cracked
  * - citadel sheet shows stuck quests and the 1440px developer overview (Now, Next to go live, Live today, Servers, Stats)
  * - wish sheet renders all states and chat link; needs sheet lists every needing quest
- * - data-place for map targets, data-quest only on motion captions; atlas.css and world-map.css obey reduced-motion,
+ * - data-place for map targets, data-quest only on party buttons and motion captions; atlas.css and world-map.css obey reduced-motion,
  *   hidden-pause, no-filter, no-stroke-dashoffset, and >= 12 px font rules
  */
 import { readdirSync, readFileSync } from "node:fs"
@@ -298,7 +298,7 @@ const noopTell = () => true
 }
 
 // =========================================================================
-// 4. CSS hygiene: reduced-motion rule, hidden-page pause, no tiny fonts, data-quest only on motion captions
+// 4. CSS and source hygiene: reduced motion, hidden-page pause, no tiny fonts, quest markers
 // =========================================================================
 
 {
@@ -323,8 +323,9 @@ const noopTell = () => true
   for (const f of files) {
     const src = readFileSync(join(atlasDir, f), "utf8")
     const caption = f === "party-journey.tsx" ? "party" : f === "quest-progress.tsx" ? "progress" : null
-    const rest = caption ? src.replace(new RegExp(`data-motion-caption="${caption}"\\s+data-quest=\\{id\\}`), "") : src
-    need(!rest.includes("data-quest"), `src/web/atlas/${f} must only use data-quest on motion captions (otherwise use data-place).`)
+    let rest = caption ? src.replace(new RegExp(`data-motion-caption="${caption}"\\s+data-quest=\\{id\\}`), "") : src
+    if (caption === "party") rest = rest.replace(/data-quest=\{id\}\s+data-party=\{id\}/, "")
+    need(!rest.includes("data-quest"), `src/web/atlas/${f} must only use data-quest on party buttons and motion captions (otherwise use data-place).`)
     need(!src.includes("<animate"), `src/web/atlas/${f} must not use SMIL animations`)
   }
 }

@@ -188,7 +188,11 @@ export function writeQueue(report: (failed: boolean) => void, time = clock) {
       const result = await io!.read(row).catch(() => ({ error: unknown }))
       if ("error" in result) {
         defer(slot, result.error)
-        if ((result.error.status ?? 500) >= 500 || result.error.status === 429) retryReadsAt = Math.max(retryReadsAt, slot.due)
+        if ((result.error.status ?? 500) >= 500 || result.error.status === 429) {
+          // Throttle outage probes across keys, but only share a long delay when the server requests it.
+          const until = time.now() + 1000 * Math.max(1, result.error.retryAfterSeconds ?? 0)
+          retryReadsAt = Math.max(retryReadsAt, Math.min(slot.due, until))
+        }
         return
       }
       if (slot.current !== row || slot.changed) { slot.due = time.now() + 15; return }

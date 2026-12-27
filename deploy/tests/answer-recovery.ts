@@ -121,6 +121,26 @@ try {
     // The competing frames above were local. Reload the real, still open request.
     await page.reload()
     await page.waitFor('!!report() && !sendAll().disabled')
+    // A revised question can keep its id. Only choices still on the card may be sent.
+    const revise = (choices: string[]) => {
+      const revised = { ...question, parts: [{ ...question.parts[0], choices }, question.parts[1]] }
+      return page.eval(`frame({kind:"quest",doc:${JSON.stringify({ ...quest, questions: [revised] })}})`)
+    }
+    await revise(["Names", "Times"])
+    await page.waitFor('report()?.innerText.includes("Times")')
+    assert.ok(await page.eval(`!sendAll().disabled && report().querySelector('[aria-pressed="true"]').innerText === "Names" &&
+      report().querySelector("input").value === "Week one"`))
+    await revise(["Days", "Times"])
+    await page.waitFor('report()?.innerText.includes("Days")')
+    assert.ok(await page.eval('sendAll().disabled && report().querySelector("input").value === "Week one"'))
+    await page.eval('sendAll().click()')
+    assert.equal(await page.eval("orders.length"), 0)
+    await revise(["Dates", "Names"])
+    await page.waitFor('report()?.innerText.includes("Dates")')
+    assert.ok(await page.eval('sendAll().disabled && !sessionStorage["ichor:qpicks:format"]'))
+    await page.eval('report().querySelectorAll(".gask-choice").forEach(choice => choice.click())')
+    await page.waitFor('!sendAll().disabled')
+    console.log("Changed choices removed stale picks and kept the typed answer.")
     await page.eval('window.allow = true; sendAll().click()')
     await page.waitFor('!report() && !sessionStorage["ichor:qparts:format"] && !sessionStorage["ichor:qpicks:format"]')
     assert.equal(await page.eval('orders[0].text'), "1. Dates, Names\n2. Week one")

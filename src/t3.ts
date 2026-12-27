@@ -1740,6 +1740,8 @@ export type Look = {
   provider?: ProviderSignal
   providerLimited?: boolean
   providerBusy?: boolean
+  /** A failed send alone cannot tell us whether the review thread has stopped. */
+  reviewEnded?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
   text: string
   link: string
@@ -1879,7 +1881,9 @@ async function reallyLook(r: Run): Promise<Look> {
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt, ...(d.provider && { provider: d.provider }) }
   if (status !== "completed" && status !== "idle") {
     const image = isFlash(r.model) && flashImageDiagnostic(d)
-    if (image) return { state: "failed", text: "", link, runCount, updatedAt, why: "The agent failed.", diagnostic: image }
+    if (image) return { state: "failed", text: "", link, runCount, updatedAt, why: "The agent failed.", diagnostic: image,
+      reviewEnded: d.thread.threadId === r.thread && d.thread.activeRunId === null && endedWorker(d.thread)
+        && !d.thread.queuedMessageCount && !d.thread.pendingMessageCount && !d.thread.queuedMessages?.length && !d.thread.pendingMessages?.length }
     const rawErr = errorText(d.error)
     if (GONE.test(rawErr)) {
       return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }

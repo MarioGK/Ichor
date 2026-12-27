@@ -136,6 +136,43 @@ function fixture(storage: Storage) {
 }
 
 {
+  let badReads = 0, sends = 0
+  const { queue, advance } = fixture({
+    async send([row]) { return row!.key === "bad" || ++sends === 1 ? reset : undefined },
+    async read(row) {
+      if (row.key === "bad") { badReads++; return { error: reset } }
+      return { value: null }
+    },
+  })
+  queue.enqueue(put("bad"))
+  await advance(31_000) // The next retry for this document is over 15 seconds away.
+  queue.enqueue(put("worker"))
+  await advance(1000)
+  assert.deepEqual([...queue.keys()], ["bad"], "one document's backoff must not starve worker confirmation")
+  assert.equal(sends, 2)
+  await advance(14_000)
+  assert.equal(badReads, 7, "the failing document must keep its own exponential backoff")
+}
+
+{
+  const { queue, advance } = fixture({
+    async send() { return reset },
+    async read(row) {
+      return row.key === "limited"
+        ? { error: { kind: "http", status: 429, retryAfterSeconds: 3 } }
+        : { value: stored(row) }
+    },
+  })
+  queue.enqueue(put("limited"))
+  await advance(255)
+  queue.enqueue(put("worker"))
+  await advance(2999)
+  assert.ok(queue.has("worker"), "respect an explicit Retry-After across the queue")
+  await advance(1)
+  assert.equal(queue.has("worker"), false)
+}
+
+{
   let attempts = 0
   const { queue, advance } = fixture({
     async send() { attempts++; return reset },

@@ -1,4 +1,4 @@
-import { provenRows } from "../../proven.ts"
+import { failedProof, proofProgress, provenRows } from "../../proven.ts"
 import { inferStuckCause } from "../../status.ts"
 import type { Quest, Task } from "../../types.ts"
 
@@ -12,22 +12,6 @@ export type CathedralReview = {
   pending: number
   failed: number
   detail: string
-}
-
-// Keep the same unit and precedence as ProofOverview, including picture-only rows.
-function progress(quest: Quest, tasks: Task[]) {
-  const rows = provenRows(quest, tasks)
-  let proven = 0
-  let pending = 0
-  let failed = 0
-  for (const row of rows) {
-    if (row.state === "proven") proven++
-    else if (row.state === "picture") continue
-    else if (row.proofs.some(p => p.state === "bad")) failed++
-    else if (row.state === "waits" || row.state === "runs" ||
-      row.proofs.some(p => p.state === "waits" || p.state === "runs")) pending++
-  }
-  return { proven, total: rows.length, pending, failed }
 }
 
 const priority = { failed: 0, reviewing: 1, waiting: 2 }
@@ -63,18 +47,19 @@ export function cathedralReviews(projectId: string, quests: readonly Quest[], ta
     const run = quest.judge
     const key = run?.thread ? `${run.server || ""}\0${run.thread}` : undefined
     const active = judging && !!run && run.ended === undefined && (!key || !runs.has(key))
-    const counts = progress(quest, byQuest.get(quest.id) ?? [])
+    const rows = provenRows(quest, byQuest.get(quest.id) ?? [])
+    const { proven, pending, failed: failures } = proofProgress(rows)
     // Repairs advance the round immediately. An old finding remains open until
     // the next verdict, but is not itself a failure of the new review.
     const must = quest.findings?.some(f => f.open && f.weight === "must" &&
       (!judging || !f.rounds?.length || f.rounds.includes(quest.round)))
-    const bad = counts.failed > 0 || (!quest.asked?.length && quest.proofs?.some(p => p.state === "bad"))
+    const bad = failures > 0 || (!quest.asked?.length && quest.proofs?.some(failedProof))
     const failed = bad || must || !!quest.left?.findings?.length
     if (!failed && (!judging || (run && !active))) continue
     if (active && key) runs.add(key)
     seen.add(quest.id)
     reviews.push({
-      quest, active, round: quest.round ?? 0, ...counts,
+      quest, active, round: quest.round ?? 0, proven, pending, failed: failures, total: rows.length,
       state: failed ? "failed" : active ? "reviewing" : "waiting",
       detail: bad ? "A proof check failed" : failed ? "A required fix is still open"
         : active ? "The Angel is reviewing" : "Waiting for Angel review",

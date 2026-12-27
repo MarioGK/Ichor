@@ -1,4 +1,5 @@
 /** Pure proof summaries and rows for the page, chat and God. No Bun, node or store imports. */
+import { proveKey } from "./proof-scope.ts"
 import { hide } from "./secret.ts"
 import type { Proof, Quest, Task } from "./types.ts"
 
@@ -23,14 +24,28 @@ export function clip(text: string, max: number): string {
   return `${s.slice(0, max - 1).trimEnd()}…`
 }
 
-/** True when Ichor itself verified this proof via a command run or an opened page. */
-function isVerified(p: Proof): boolean {
-  return p.state === "ok" && (!!p.now || typeof p.status === "number")
+export function failedProof(p: Proof) {
+  return p.state === "bad" || (p.state === "ok" && (
+    (p.now && (!!p.now.error || p.now.late || p.now.code !== (p.what.exit ?? 0))) ||
+    (p.status !== undefined && (p.status < 200 || p.status >= 300))
+  ))
 }
 
-/** True when Ichor holds a picture for this proof and it has not failed. */
-function hasPicture(p: Proof): boolean {
-  return !!p.shot && p.state !== "bad"
+/** True when Ichor itself verified this proof via a command run or an opened page. */
+function isVerified(p: Proof): boolean {
+  return p.state === "ok" && !failedProof(p) && (
+    (!!p.what.run && !!p.now) || (!!p.what.page && typeof p.status === "number")
+  )
+}
+
+/** A saved picture satisfies its own request, but cannot replace a command or page check. */
+export function hasEvidence(p: Proof): boolean {
+  return isVerified(p) || (!!p.what.picture && !!p.shot && !p.now && p.status === undefined &&
+    (p.state === "ok" || p.state === "none"))
+}
+
+function completeState(proofs: Proof[]) {
+  if (proofs.length && proofs.every(hasEvidence)) return proofs.some(isVerified) ? "proven" : "picture"
 }
 
 function taskRow(t: Task, small: boolean): Row {
@@ -55,7 +70,7 @@ function taskRow(t: Task, small: boolean): Row {
     return { key, what, state: "not", proofs: planned, why }
   }
 
-  const bad = proofs.find(p => p.state === "bad")
+  const bad = proofs.find(failedProof)
   if (bad) {
     return { key, what, state: "not", proofs, why: bad.why || "A proof check failed." }
   }
@@ -66,14 +81,15 @@ function taskRow(t: Task, small: boolean): Row {
     return { key, what, state: "waits", proofs }
   }
 
-  const verified = proofs.filter(isVerified)
-  const pictured = proofs.filter(p => !isVerified(p) && hasPicture(p))
-  if (verified.length + pictured.length === proofs.length) {
-    if (verified.length > 0) return { key, what, state: "proven", proofs }
-    if (pictured.length > 0) return { key, what, state: "picture", proofs }
+  if (prove.length) {
+    const recorded = new Set(proofs.map(p => proveKey(p.what)))
+    if (prove.some(w => !recorded.has(proveKey(w)))) {
+      return { key, what, state: "not", proofs, why: "A planned check has no result." }
+    }
   }
-
-  const missing = proofs.find(p => !isVerified(p) && !hasPicture(p))
+  const state = completeState(proofs)
+  if (state) return { key, what, state, proofs }
+  const missing = proofs.find(p => !hasEvidence(p))
   const why = missing?.why
     || (missing?.what.picture ? "No picture was saved by Ichor."
       : missing?.what.page ? "The page was not opened by Ichor."
@@ -92,33 +108,24 @@ export function provenRows(q: Quest, tasks: Task[]): Row[] {
       const ids = a.proofs ?? []
       const matched = ids.map(id => byId.get(id)).filter((p): p is Proof => !!p)
 
-      if (a.there && matched.some(isVerified)) {
-        return { key, what, state: "proven", proofs: matched, ...(said ? { said } : {}) }
-      }
-      if (
-        a.there
-        && matched.length > 0
-        && matched.every(p => !p.now && typeof p.status !== "number" && p.state !== "bad")
-        && matched.some(hasPicture)
-      ) {
-        return { key, what, state: "picture", proofs: matched, ...(said ? { said } : {}) }
-      }
+      // Only current links count. One passing check cannot stand in for the rest.
+      const state = a.there && matched.length === ids.length && completeState(matched)
+      if (state) return { key, what, state, proofs: matched, said }
 
       let why: string
       if (!a.there) {
         why = "Not there according to the Angel."
       } else if (!ids.length) {
         why = q.small ? "The Angel linked no proof to this wish." : "No proof was named for this."
-      } else if (!matched.length) {
-        why = "The named proof was not found."
       } else {
-        const bad = matched.find(p => p.state === "bad")
+        const bad = matched.find(failedProof)
         if (bad) why = bad.why || "The proof check failed."
         else if (matched.some(p => p.state === "runs")) why = "The proof check is still running."
         else if (matched.some(p => p.state === "waits")) why = "The proof check has not run yet."
+        else if (matched.length !== ids.length) why = "The named proof was not found."
         else if (matched.some(p => p.what.picture && !p.shot)) why = "No picture was saved by Ichor."
         else if (matched.some(p => p.what.page && typeof p.status !== "number")) why = "The page was not opened by Ichor."
-        else why = matched.find(p => p.state === "none" && p.why)?.why || "Ichor has not seen a passing proof for this."
+        else why = matched.find(p => p.state === "none" && p.why)?.why || "Some checks have no verified result."
       }
       return { key, what, state: "not", proofs: matched, ...(said ? { said } : {}), why }
     })
@@ -128,6 +135,24 @@ export function provenRows(q: Quest, tasks: Task[]): Row[] {
     .filter(t => t.role !== "scout")
     .sort((a, b) => a.n - b.n)
     .map(t => taskRow(t, !!q.small))
+}
+
+/** The Proof tab and the Cathedral count wishes, including those with multiple checks. */
+export function proofProgress(rows: readonly Row[]) {
+  const counts = { proven: 0, failed: 0, pending: 0, unproven: 0, pictures: 0 }
+  let failedCheck: string | undefined
+  for (const row of rows) {
+    if (row.state === "proven") counts.proven++
+    else if (row.state === "picture") counts.pictures++
+    else if (row.proofs.some(failedProof)) {
+      counts.failed++
+      failedCheck ??= row.what
+    }
+    else if (row.state === "waits" || row.state === "runs" ||
+      row.proofs.some(proof => proof.state === "waits" || proof.state === "runs")) counts.pending++
+    else counts.unproven++
+  }
+  return { ...counts, failedCheck }
 }
 
 /** Counts rows proven by Ichor out of all rows. */
