@@ -4,6 +4,7 @@ import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
 import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proof.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck } from "../ichor-typecheck.ts"
+import { pendingRefinement } from "../god/pending-refinement.ts"
 import { git } from "../git.ts"
 import { known, knows } from "../leaders.ts"
 import { isFlash } from "../model-sets.ts"
@@ -93,6 +94,7 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
     return
   }
   // The Angel had passed it before the short helper check went away. The test before going live takes its place.
+  if (q.short && pendingRefinement(p, q)) return
   if (q.short && q.short.by && q.judge && !q.judge.ended && q.judge.thread !== q.short.by.thread) void halt(q.judge)
   if (q.short) return void move(q, { state: "pushing", judge: q.short.by ?? q.judge, short: undefined, why: undefined }, ...closeWait(q), { what: "pushing" })
   if (q.judge && !q.judge.ended && !canResumeReview(q.judge)) {
@@ -354,6 +356,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       fixes: shareOut(after, applied.musts.map(m => ({ text: m.text })), parts),
     })
   }
+  if ((a.pair || a.shots) && pendingRefinement(p, now)) return
   const deadline = Date.now() + 25_000
   const fetchBounded = <T>(work: Promise<T>, fallback: T) => {
     const ms = deadline - Date.now()
@@ -387,7 +390,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   }
   const after = current()
   // A report can arrive while pictures are fetched. Keep this Angel available to read it.
-  if (after?.state === "judging" && unchanged(after.judge, r) && unheard(after, after.judge).length) return
+  if (after?.state === "judging" && unchanged(after.judge, r) && (unheard(after, after.judge).length || pendingRefinement(p, after))) return
   void settle(judge)
   if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
   const oldPair = (after.shots ?? []).filter(s => !!s.pair)

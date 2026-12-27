@@ -9,7 +9,7 @@ import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
 
 // Only the owner's own words can supply work. Never expand "it" from a
 // quotation, a previous suggestion, a citation or the model's proposed goal.
-function refinement(text: string, q: Quest) {
+export function questChatRefinement(text: string, q: Quest) {
   const words = text.trim().replace(/[.!]$/, "").trim()
   if (separateRequest(words) || /[?？"'“”‘’`\n\r;.!]/u.test(words)
     || /\bfor\s+(?:discussion|brainstorming)\s+only\b/i.test(words)
@@ -87,7 +87,7 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
   const linked = kind === "quest" && same(note.quest) && !present(a.steer) && refinementStage(selected) !== "open"
     && Array.isArray(follow?.notes) && follow.notes.length === 1 && matches(follow.notes[0])
   const other = [a.answer, a.remember, a.tell, a.routines, a.todo, a.schedule, a.save, a.read, a.fix].some(present)
-  if (bound && (add || linked) && !other && !a.asks && !selected.joined && refinement(m.text, selected)) {
+  if (bound && (add || linked) && !other && !a.asks && !selected.joined && questChatRefinement(m.text, selected)) {
     const target = improve(selected, { text: m.text, media: m.media, by: m.by, note: true, notes: [m.id], privateSource: true })
     if (target.notes?.includes(m.id)) return report(target)
     if (target.id !== selected.id) return finish(`Quest ${target.n} already covers your request.`, false, target)

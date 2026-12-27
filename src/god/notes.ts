@@ -1,7 +1,8 @@
 import { applySettledCorrection, hideSecretReply, isOwnerNote } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { validSource } from "./targets.ts"
-import { refinement, separateRequest } from "./refinement.ts"
+import { reviewAddition } from "./pending-refinement.ts"
+import { separateRequest } from "./refinement.ts"
 import { routeReviewEvidence } from "./review-evidence.ts"
 import { directStatus } from "../direct-status.ts"
 import { chatQuest, requireChatQuest } from "./quest-chat.ts"
@@ -249,10 +250,7 @@ export function fallbackAbout(p: Project, m: Note): boolean {
       close(cur, "quest", target)
       return true
     }
-    const request = refinement(cur.text, [q.n])
-    // Without a model decision, do not turn an unrelated topic or an owner decision into review work.
-    if (request.kind === "new" && !/^(?:please\s+)?(?:add|include|cover|support|fix|remove|replace)\s+/i.test(cur.text)) return false
-    if (request.kind === "ask" || (request.kind === "target" && request.n !== q.n)) return false
+    if (!reviewAddition(cur.text, q.n)) return false
   }
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
   const privateSource = !cur.wake && ownerOnlyMessage(cur)
