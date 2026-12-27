@@ -46,12 +46,17 @@ try {
   save("quest", q)
   assert.throws(() => orders.quest(reply, { ...owner, owner: false }))
   assert.throws(() => orders.quest({ ...reply, helpWake: 2 }, owner))
+  assert.ok(!get("quest", q.id)?.events?.some(e => e.decision))
   orders.quest(reply, owner)
   const approved = get("quest", q.id) as Kept
   assert.equal(approved.commit, q.commit, "The owner reply must preserve the checked commit instead of restarting the quest")
   assert.equal(approved.state, "push?")
   assert.equal(approved.passed, q.commit)
   assert.equal(approved.events?.at(-1)?.who, owner.id)
+  const exception = approved.events?.filter(e => e.decision)
+  assert.deepEqual(exception?.map(e => [e.what, e.decision?.action]), [["answered", "approveMissingVerdict"]])
+  const decision = exception?.[0]?.decision
+  assert.ok(decision?.actor)
   assert.equal(approved.help, undefined)
   assert.equal(all("task").length, 0)
   assert.throws(() => orders.quest(reply, owner))
@@ -60,19 +65,23 @@ try {
   save("quest", q)
   orders.quest(reply, owner)
   assert.equal(get("quest", q.id)?.state, "pushing")
+  assert.deepEqual(get("quest", q.id)?.events?.filter(e => e.decision).map(e => e.decision), [decision])
 
   const { approveMissingVerdict } = await import("../../src/engine/no-verdict.ts")
   const rejected = reviews(true)
   for (const change of [
     { commit: "different", provedCommit: "different" }, { provedCommit: "different" }, { proofs: [] },
     { proofs: [{ id: "failed", what: { run: "false" }, state: "bad" }] },
+    { judge: { ...q.judge!, model: "codex/test" } }, { help: undefined },
     { events: q.events?.slice(1) },
     { events: rejected.events },
     { findings: [{ n: 1, text: "Crosses a city", weight: "must", open: true, rounds: [1] }] },
   ] satisfies Partial<Kept>[]) {
     const blocked = { ...q, ...change }
-    save("quest", blocked)
-    assert.equal(approveMissingVerdict(blocked, owner.id), false)
+    const stored = save("quest", blocked) as Kept
+    assert.equal(approveMissingVerdict(stored, owner.id), false)
+    assert.equal(approveMissingVerdict(stored, owner.id, decision), false)
+    assert.ok(!get("quest", q.id)?.events?.some(e => e.decision))
     assert.equal(get("quest", q.id)?.state, "stuck")
   }
   console.log("Only the current owner reply approves the proven commit after three missing Flash verdicts.")

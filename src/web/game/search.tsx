@@ -1,3 +1,4 @@
+import { reviewed } from "../../quest-confirmation.ts"
 /**
  * Fast keyboard command & search palette:
  * Finds quests, messages, heroes (Leaders), settings, and executable moves ("pause quest 14", "open servers")
@@ -269,7 +270,7 @@ export function buildLocalEntries(opts: {
             run: () => {
               if (opens) {
                 onNavigate(dest)
-              } else if (onOrder("quest", { id: q.id, what: vm.verb })) {
+              } else if (onOrder("quest", { id: q.id, what: vm.verb, ...reviewed(q, projectMap.get(q.project)) })) {
                 feel("send")
                 pushToast(`${vm.label}: Quest #${q.n} ${q.title}`, { tone: vm.verb === "stop" ? "wait" : "run" })
               }

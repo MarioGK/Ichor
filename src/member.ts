@@ -141,7 +141,12 @@ const maskQuest = (q: Quest, m: TextMask): Quest => patch(
       parts: maskList(q.report.parts, x => maskFields(x, m, "title", "text")),
     }),
     better: maskList(q.better, x => maskFields(x, m, "text", "words")),
-    events: maskList(q.events, x => maskFields(x, m, "why")),
+    events: maskList(q.events, x => {
+      const event = maskFields(x, m, "why")
+      if (!event.decision) return event
+      const actor = maskFields(event.decision.actor, m, "name")
+      return actor === event.decision.actor ? event : { ...event, decision: { ...event.decision, actor } }
+    }),
     leader: maskRun(q.leader, m),
     judge: maskRun(q.judge, m),
     short: q.short && patch(q.short, { by: maskRun(q.short.by, m) }),
@@ -265,7 +270,7 @@ function questOf(q: Quest): Quest {
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
     ...deep(text),
     // Asking and answering events repeat private question text.
-    ...(events && { events: deep(events.filter(e => e.what !== "asks" && e.what !== "answered")) }),
+    ...(events && { events: deep(events.filter(e => e.what !== "asks" && e.what !== "answered" && (e.what !== "decision" || e.decision))) }),
     ...pick(q, "commit"),
     // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
     ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),

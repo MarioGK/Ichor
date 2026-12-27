@@ -1,3 +1,4 @@
+import { reviewed } from "../../../quest-confirmation.ts"
 /**
  * Compact board row / expandable quest card (QuestCardView) and its live wrapper (QuestCard).
  * Drop-in replacement for src/web/quest.tsx's QuestCard.
@@ -530,7 +531,7 @@ export const QuestCard = memo(function QuestCard({
     const byN = new Map(allQuests.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
     return (n: number) => byN.get(n)
   }, [titleProp, allQuests, q.project])
-  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
+  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text, ...reviewed(q, project) }), [q, project])
   const handleAnswer = useCallback((questionId: string, text: string) => order("answer", { quest: q.id, question: questionId, text }), [q.id])
 
   return (

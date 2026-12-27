@@ -187,7 +187,7 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
     ? "(hidden)"
     : hide(m.text).trim().slice(0, 20_000)
   const id = m.id ?? newId()
-  const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about)
+  const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about, m.questChat)
   const routine = m.habit && get("habit", m.habit)
   const restricted = routine && routine.project === p.id && routine.tidyOnly
   const note = { id, ...(m.inferredSender && { inferredSender: true }), ...(restricted && { tidyOnly: true }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note

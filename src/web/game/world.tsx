@@ -1,3 +1,4 @@
+import { reviewed } from "../../quest-confirmation.ts"
 /**
  * World: the map of all Gods.
  * Each God stands as a Citadel on a pixel landscape (stage by delivered count,
@@ -201,7 +202,7 @@ export function executeQuestMove(move: Move, quest: QuestGlance, live: State, on
     }
     return
   }
-  const ok = order("quest", { id: quest.id, what: move.id })
+  const ok = q && order("quest", { id: quest.id, what: move.id, ...reviewed(q, live.project.find(p => p.id === q.project)) })
   if (ok) {
     feel("send")
     pushToast(`Sent “${move.say}” to #${quest.n} ${quest.title}`, { tone: move.id === "stop" ? "wait" : "run" })

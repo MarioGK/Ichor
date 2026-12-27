@@ -11,6 +11,7 @@ import {
   secretQuestion,
   whoLabel,
 } from "./ask.ts"
+import { chatDecision } from "./god/decision.ts"
 import { settingsParts } from "./ask-risk.ts"
 import { alike } from "./leaders.ts"
 import { verifiedOwnerNote } from "./owner-action.ts"
@@ -425,6 +426,7 @@ export function applyOwnerDecision(x: {
   ownerTurn: boolean
   hasExplicitNote: boolean
   explicitNote: Message | undefined
+  turnIds: string[]
   steerNotes: Message[]
   turnDone: TurnDone
   media: string[]
@@ -457,12 +459,19 @@ export function applyOwnerDecision(x: {
   const nowQ = get("quest", x.q.id)
   if (!nowQ || nowQ.project !== x.q.project || named.some(m => m.project !== nowQ.project))
     return { ok: false, refused: true, notice: OWNER_ONLY }
+  // Retry of a pending agent question stays on the answer receipt path below.
+  const questionRetry = x.action === "again" && nowQ.state !== "stuck" && nowQ.state !== "stopped"
+  const verified = chatDecision(nowQ, x.action, named, x.turnDone, x.turnIds)
+  if (!questionRetry && !verified) {
+    for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
+    return { ok: false, refused: true, notice: `I couldn't verify this decision. Please decide on quest ${nowQ.n}.` }
+  }
   if (x.action === "go") {
     if (nowQ.state !== "asking") {
       for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
       return { ok: false, refused: true, notice: `Quest ${nowQ.n} is not waiting for plan approval anymore.` }
     }
-    act(nowQ, "go")
+    act(nowQ, "go", "", verified!.by, verified!.decision)
   } else if (x.action === "change") {
     if (nowQ.state !== "asking") {
       for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
@@ -472,16 +481,16 @@ export function applyOwnerDecision(x: {
       for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
       return { ok: false, refused: true, notice: `Write what to change in quest ${nowQ.n}'s plan.` }
     }
-    add(nowQ, exactText, x.media)
+    add(nowQ, exactText, x.media, verified)
   } else if (x.action === "push") {
     if (nowQ.state !== "push?") {
       for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
       return { ok: false, refused: true, notice: `Quest ${nowQ.n} no longer needs approval to update the repository.` }
     }
-    act(nowQ, "push")
+    act(nowQ, "push", "", verified!.by, verified!.decision)
   } else if (x.action === "again") {
     if (nowQ.state === "stuck" || nowQ.state === "stopped") {
-      act(nowQ, "again")
+      act(nowQ, "again", "", verified!.by, verified!.decision)
     } else {
       const retryQs = (nowQ.questions ?? []).filter(q => q.state === "open" && (q.kind === "unread" || q.kind === "approval"))
       if (retryQs.length === 1 && named.some(m => m.text.trim().length > 0)) {
@@ -504,17 +513,17 @@ export function applyOwnerDecision(x: {
       for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
       return { ok: false, refused: true, notice: `Quest ${nowQ.n} is not waiting behind another quest.` }
     }
-    act(nowQ, "anyway")
+    act(nowQ, "anyway", "", verified!.by, verified!.decision)
   } else if (x.action === "stop") {
     if (nowQ.state === "delivered" || nowQ.state === "stopped") {
       for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)
       return { ok: false, refused: true, notice: `Quest ${nowQ.n} is already ${nowQ.state}.` }
     }
-    act(nowQ, "stop")
+    act(nowQ, "stop", "", verified!.by, verified!.decision)
   }
 
   x.turnDone.steers = [...(x.turnDone.steers ?? []), {
-    quest: nowQ.n,
+    quest: nowQ.n, questId: nowQ.id,
     do: x.action,
     ...(exactText && { text: exactText }),
     notes: named.map(m => m.id),

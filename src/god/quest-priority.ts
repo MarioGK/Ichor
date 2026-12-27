@@ -2,6 +2,7 @@ import { projectRole } from "../access.ts"
 import { isOwnerTurn } from "../decide.ts"
 import { writeQuest } from "../engine/record.ts"
 import { verifiedOwnerNote } from "../owner-action.ts"
+import type { QuestDecision } from "../quest-decision.ts"
 import { looksSecret } from "../secret.ts"
 import { get } from "../store.ts"
 import type { Message, Quest, QuestPriority } from "../types.ts"
@@ -34,9 +35,9 @@ export function readPriority(raw: { priority?: unknown; priorityReason?: unknown
   return { priority, priorityReason: reason.trim() }
 }
 
-export function setPriority(q: Quest, decision: Decision) {
+export function setPriority(q: Quest, decision: Decision, accepted?: QuestDecision) {
   const now = get("quest", q.id)
-  if (!now || now.project !== q.project || now.n !== q.n) return
+  if (!now || (accepted && now !== q) || now.project !== q.project || now.n !== q.n) return
   if (now.priority === decision.priority && now.priorityReason === decision.priorityReason) return now
-  return writeQuest(now, decision)
+  return accepted ? writeQuest(now, decision, { what: "decision", decision: accepted }) : writeQuest(now, decision)
 }

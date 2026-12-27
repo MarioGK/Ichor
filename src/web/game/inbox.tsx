@@ -1,3 +1,4 @@
+import { reviewed } from "../../quest-confirmation.ts"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
@@ -59,7 +60,10 @@ export function Inbox({ focus }: { focus?: string }) {
     priorityProjects={priorityProjects} needs={needs} focus={focus} now={now} outbox={outbox}
     answer={(quest, question, text) => order("answer", { quest, question, text })}
     reply={replyToGod}
-    act={(id, what, text) => order("quest", { id, what, text })} />
+    act={(id, what, text) => {
+      const q = live.quest.find(item => item.id === id)
+      return !!q && order("quest", { id, what, text, ...reviewed(q, live.project.find(p => p.id === q.project)) })
+    }} />
 }
 
 export function InboxView(props: Props) {

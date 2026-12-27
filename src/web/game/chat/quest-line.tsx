@@ -1,3 +1,4 @@
+import { reviewed } from "../../../quest-confirmation.ts"
 /**
  * Living QuestLine (3 tiers):
  *  - Live / Stopped: single compact <=56px row with glowing arterial red marker
@@ -560,7 +561,7 @@ export const QuestLine = memo(function QuestLine({
     const byN = new Map(allQuests.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
     return (n: number) => byN.get(n)
   }, [titleProp, allQuests, q.project])
-  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
+  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text, ...reviewed(q, project) }), [q, project])
   const linkOf = useCallback((n: number) => {
     const made = allQuests.find(x => x.project === q.project && x.n === n)
     return made && `#${questPath(made)}`

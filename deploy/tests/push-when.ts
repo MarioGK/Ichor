@@ -618,6 +618,9 @@ try {
     const ownNeed = push.needsFor(sGuest.me).find(n => n.quest === "q-ans-own")!
     eq(((await (await callAnswer(sGuest.cookie, { endpoint: epGuest, key: ownNeed.key, action: "0" })).json()) as { ok: boolean }).ok, true, "A member cannot try their own quest again")
     need(store.get("quest", "q-ans-own")?.state !== "stuck", "Their quest did not go on")
+    const retry = store.get("quest", "q-ans-own")?.events?.find(e => e.decision)?.decision
+    eq(retry?.actor.id, sGuest.me.id, "The signed-in Member chose retry")
+    eq(retry?.action, "again", "The notification recorded the accepted retry")
     store.save("quest", { ...store.get("quest", "q-ans-own")!, state: "stopped" })
     // Wrong device (owner1 passing owner2's endpoint) -> 403
     eq((await callAnswer(sOwner1.cookie, { endpoint: epB, key: modNeed.key, action: "0" })).status, 403, "Wrong device must be 403")
@@ -627,6 +630,8 @@ try {
       eq(rBad.ok, false, `Action '${bad}' must be rejected`)
       eq(rBad.url, "/ichor/15", `Rejected action '${bad}' returns need url`)
     }
+    eq((await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: "0", actor: sOwner2.me.id })).status,
+      400, "A notification cannot supply an actor")
     // Valid action "0" -> picks a/m2 via act()!
     const rModOk = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: "0" })).json() as { ok: boolean }
     eq(rModOk.ok, true, "Model answer should succeed")
@@ -634,6 +639,10 @@ try {
     // Second tap on now-closed need -> { ok: false, url }
     const rModClosed = await (await callAnswer(sOwner1.cookie, { endpoint: epA, key: modNeed.key, action: "0" })).json() as { ok: boolean; url?: string }
     eq(rModClosed.ok, false, "Closed need must return ok:false")
+    const choices = store.get("quest", qAnsMod.id)?.events?.filter(e => e.decision) ?? []
+    eq(choices.length, 1, "One notification choice survived the repeated tap")
+    eq(choices[0]?.decision?.actor.id, sOwner1.me.id, "Only the device owner chose the model")
+    eq(choices[0]?.decision?.action, "model", "Model choice recorded")
     eq(rModClosed.url, "/ichor/15", "Closed need returns quest URL")
 
     // 13b. Stuck quest "Try again" via answer route

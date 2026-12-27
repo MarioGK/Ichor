@@ -53,6 +53,14 @@ If a wish went to the wrong God, choose [**Reject quest**](quests.md) on the pla
 
 In Notifications, enable Web Push per device, choose whether to hear about delivery and set quiet hours. The switch turns on when the browser and Ichor confirm. A [temporary subscription failure](../../deploy/tests/notify-subscription.ts) retries once. Choose **Try again** to reconnect. If an embedded browser cannot connect, open Ichor in a full browser. On iPhone, open it in Safari, use **Share** then **Add to Home Screen**, and open the new icon. Member alerts are scoped to their wishes, questions, mentions and replies. Unread chat and pending decisions have separate meanings.
 
+### Check a recovery decision
+
+If a reply disappears or two people act at once, reopen **Details** after reconnecting. The accepted decision survives a restart. Repeating the same confirmation or sending a conflicting one adds no second entry. [Quest controls](../../src/orders/quest.ts) refuse stale confirmations and actions you no longer have permission to take. Review the current plan, release or question before trying again. See the [competing requests](../../deploy/tests/quest-decision-orders.ts).
+
+An accepted [**Try again**](../../src/engine/again.ts), request to join work or rollback request identifies who chose it. Automatic retries and follow-up work do not add decisions in that person’s name. The global owner’s [explicit approval after three missing Flash verdicts](../../src/engine/no-verdict.ts) applies only to the checked commit under the [recovery safeguards](#work-appears-stationary). It supplies neither an Angel verdict nor a separate release approval. See the [recovery cases](../../deploy/tests/quest-decision-recovery.ts).
+
+[Current access](../../src/member.ts) determines which history you can see, including after reconnecting. A visible decision does not reveal hidden questions, sensitive replies or private notes. Stopping or rejecting keeps the history. [Permanent deletion](../../src/engine/delete.ts) removes it with the quest and leaves no separate decision record. See the [visibility and deletion checks](../../deploy/tests/quest-decision-visibility.ts) and [handbook checks](../../deploy/tests/quest-decision-docs.ts).
+
 ### When two workspaces both have a Q1
 
 Open an alert to reach the quest or question in its original workspace. A quick answer replies to the original question. Answering one Q1 leaves the other open, including any saved draft. A grouped alert stays open until all its requests are settled. Quiet hours and scheduled reminders still apply.

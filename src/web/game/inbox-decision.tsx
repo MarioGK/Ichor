@@ -237,7 +237,7 @@ export function InboxDecision({ need, draftKey, quest, project, since, connected
         submitLabel={isPlan ? "Send change" : "Send note"}
         connected={connected}
         error={error}
-        onSend={text => act(quest.id, "say", text)}
+        onSend={text => act(quest.id, isPlan ? "change" : "say", text)}
         onClose={() => setWriting(false)}
       />
     )}

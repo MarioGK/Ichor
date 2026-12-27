@@ -487,17 +487,32 @@ export function QuestDevDetailsSection({
                     const newDay = !prev || new Date(prev.at).toDateString() !== new Date(item.at).toDateString()
                     const delta = prev ? item.at - prev.at : 0
                     return (
-                      <li key={item.key} className="gq-tl-item" data-kind={item.kind}>
+                      <li
+                        key={item.key}
+                        className="gq-tl-item"
+                        data-kind={item.kind}
+                        data-decision-action={item.decision?.rawAction}
+                      >
                         {newDay && <p className="gq-tl-day"><span>{day(item.at)}</span></p>}
                         <div className="gq-tl-row">
                           <i className="gq-tl-dot" aria-hidden="true" />
                           <div className="gq-tl-body">
                             <p className="gq-tl-time gk-num">
-                              <time dateTime={new Date(item.at).toISOString()}>{clock(item.at)}</time>
+                              <time dateTime={new Date(item.at).toISOString()}>
+                                {item.decision?.timeLabel || clock(item.at)}
+                              </time>
                               {delta >= 1000 && <span className="gq-tl-gap">+{span(delta)}</span>}
                               {item.server && <span className="gq-tl-srv">on {item.server}</span>}
                             </p>
-                            <p className="gq-tl-what">{item.whyPlain && item.why ? `${item.text}:` : item.text}</p>
+                            {item.decision ? (
+                              <div className="gq-tl-decision" data-decision-role={item.decision.roleKey}>
+                                <span className="gq-tl-actor">{item.decision.name}</span>
+                                {item.decision.role && <span className="gq-tl-role">{item.decision.role}</span>}
+                                <span className="gq-tl-what">{item.decision.action}</span>
+                              </div>
+                            ) : (
+                              <p className="gq-tl-what">{item.whyPlain && item.why ? `${item.text}:` : item.text}</p>
+                            )}
                             {item.plainWhy && <p className="gq-tl-plain">{item.plainWhy}</p>}
                             {item.why && (item.whyPlain
                               ? <p className="gq-tl-note">{item.why}</p>

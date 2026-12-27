@@ -2,6 +2,8 @@
  * One wish, one quest. What the God is told about the quests near to a message, the guard that holds back a second quest for the
  * same wish once, and how a quest gets better by new words instead of getting a twin.
  */
+import type { QuestDecision } from "./quest-decision.ts"
+import { happened } from "./engine/record.ts"
 import { planNeeds } from "./engine/plan-release.ts"
 import type { Kept } from "./engine/kept.ts"
 import { requesterRoutes } from "./engine/requesters.ts"
@@ -108,7 +110,7 @@ export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undef
  * Puts new words into a quest: the goal says first what is different now, so that Leader, builders and Angel read one wish, and
  * the old goal stays as it was. Gives back the quest that has the words, a new one when this one takes nothing more.
  */
-export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[]; privateSource?: boolean }): Quest {
+export function improve(q: Quest, x: { decision?: import("./quest-decision.ts").QuestDecision; text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[]; privateSource?: boolean }): Quest {
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
   const at = refinementStage(now)
   const explicitChange = clean(x.change, 1_500)
@@ -142,7 +144,7 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
   const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }), ...(x.notes?.length && { notes: x.notes }) }].slice(-20)
   // A stored source note must never look settled before add has recorded the work.
   const refinement = { wish, better, goal: whole(wish, better), joinedFrom, notes: privateNotes }
-  return add(now, x.text, x.media, { refinement, by: x.by, change, ...((x.from || x.note) && { note: true }) })
+  return add(now, x.text, x.media, { refinement, decision: x.decision, by: x.by, change, ...((x.from || x.note) && { note: true }) })
 }
 
 /** Somebody else wants the same: they hear it too when it is live. */
@@ -157,7 +159,8 @@ export function alsoFor(q: Quest, by: string | undefined, note?: string) {
 // --- Two quests that want the same ---
 
 /** Puts everything of `from` into `into`. `from` ends as joined, not as failed, and `apart` takes it out again. */
-export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): boolean {
+export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void, decision?: QuestDecision): boolean {
+  if (decision && (get("quest", from.id) !== from || get("quest", into.id) !== into)) return false
   if (from.id === into.id || from.project !== into.project || stage(from) !== "open" || stage(into) !== "open") return false
   if ((from as Kept).planHold || (into as Kept).planHold || planNeeds(from)) return false
   const name = canCopyQuest(from) ? `Quest ${from.n} ("${from.title}")` : `Quest ${from.n}`
@@ -168,7 +171,9 @@ export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): bo
   const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: joinedGoal(from.goal) } : b)
   save("quest", { ...now, better, goal: whole(now.wish!, better) })
   stop(from)
-  save("quest", { ...get("quest", from.id)!, joined: into.n, why: `Joined with quest ${into.n}.` })
+  const joined = get("quest", from.id)!
+  save("quest", { ...joined, joined: into.n, why: `Joined with quest ${into.n}.`,
+    ...(decision && { events: happened(joined, { what: "decision", decision }) }) })
   return true
 }
 export function apart(from: Quest) {

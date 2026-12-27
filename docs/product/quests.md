@@ -103,6 +103,18 @@ In Ichor and Bryta, one normal quest can mix models. OpenCode DeepSeek V4.1 Flas
 
 [Dispatch](../../src/task-routing.ts) reassesses waiting tasks at their next start, preserving explicit choices, specialist cards and account routes. Flash needs a current listing on a permitted worker. If unavailable, only a suitable permitted alternative can take over under the workspace’s fallback rules. Otherwise the task waits. Running and finished work stays put. Combined checks and independent DeepSeek Flash Angel review still apply. Verify [routing cases](../../deploy/tests/quest-task-routing.ts) and the [mixed quest trial](../../deploy/trials/deepseek-routing.ts).
 
+### Who made a decision
+
+Open **Details** and find the decision in the [quest timeline](../../src/quest-timeline.ts). Where you have access, the entry shows the action, the person’s display name and role (global owner, project Owner or Member) and the server time when Ichor accepted it. The [saved decision](../../src/quest-decision.ts) keeps that name and role even if the person later changes their name or loses access. The [event history](../../src/engine/record.ts) keeps a limited number of entries. Older events can lack verified evidence. Ichor leaves missing names and roles unknown. A stopped state alone cannot tell you who stopped the quest or whether they rejected it.
+
+- **Go** approves the current plan. Requesting changes sends it back for revision. A Member can approve a plan or stop work only on their own wish. The [quest permissions](../../src/rights.ts) apply to each control.
+- **Reject quest** records the global owner’s confirmed rejection. **Stop** ends work without declaring the wish rejected. Both leave a stopped quest in History.
+- Look for accepted instructions, pauses, resumptions, priority and model changes alongside [recovery decisions](recovery.md#check-a-recovery-decision) and [release approval](delivery.md#release). Each entry describes the choice that took effect.
+
+The [quest controls](../../src/engine/orders.ts) record a decision once, whether it came from the quest, Inbox or a [verified conversation](../../src/god/apply-quests.ts). A chat instruction must come from an authorized person and clearly identify the quest and action. Quoted text, an unrelated answer or the God’s own suggestion cannot establish who decided. Ichor never credits autonomous God or engine actions to the person who made the wish.
+
+See the [saved history](../../deploy/tests/quest-decision-record.ts), [conversation](../../deploy/tests/quest-decision-chat.ts), [timeline](../../deploy/tests/quest-decision-timeline.ts) and [phone and desktop](../../deploy/tests/quest-decision-page.ts) checks.
+
 ### Reject a quest
 
 Sent a wish to the wrong God? The owner can choose [**Reject quest**](../../src/web/game/reject-quest.tsx) on the quest, its plan or an open question. Right-click an active quest or hold its card on a phone for the same option before release starts. Check the workspace, quest number and title before confirming. This stops work and closes the quest’s questions, but keeps the quest in **History**. To restart it, open the stopped quest in **History** and choose **Try again**. [Rejection checks](../../deploy/tests/quest-reject.ts) cover cancellation and confirmation on phone and desktop.

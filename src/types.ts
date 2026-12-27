@@ -3,6 +3,7 @@ import type { Kind as FileKind } from "./kinds.ts"
 import type { Family } from "./model-words.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
+import type { QuestDecision } from "./quest-decision.ts"
 import type { ActionWhat } from "./status.ts"
 import type { Word } from "./words.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
@@ -642,7 +643,8 @@ export type Question = {
 
 export type Happened = {
   at: number
-  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step" | "asks" | "answered" | "large"
+  decision?: QuestDecision
+  what: "posted" | "taken" | "planned" | "go" | "added" | "leader" | "begun" | "check" | "done" | "again" | "lost" | "judge" | "back" | "passed" | "pushing" | "delivered" | "stuck" | "paused" | "resumed" | "stopped" | "waits" | "on" | "step" | "asks" | "answered" | "large" | "decision"
   n?: number
   who?: string
   server?: string

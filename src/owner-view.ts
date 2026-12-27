@@ -1,4 +1,5 @@
 /** What the pages of the owner get of a document: no link of an agent's thread, no list of agents, and no name of the program that runs them. */
+import { ownerDecisionView } from "./quest-decision-view.ts"
 import { conversationAnswerOf } from "./conversation-answer.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import type { Docs, Kind, Run } from "./types.ts"
@@ -39,7 +40,7 @@ export function forOwnerApi<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   if (kind === "user") return personalView(doc as Docs["user"]) as Docs[K]
   if (kind === "message") return ownerMessage(doc as Docs["message"]) as Docs[K]
   if (kind === "quest") {
-    const q = stripInternalProvenance(doc as Docs["quest"])
+    const q = ownerDecisionView(stripInternalProvenance(doc as Docs["quest"]))
     if (!q.questions?.length) return q as Docs[K]
     let changed = false
     const questions = q.questions.map(item => {
@@ -79,8 +80,8 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K], viewer?: string)
       } as Docs[K]
     }
     case "quest": {
-      const q = doc as Docs["quest"]
-      const { agents: _, ...rest } = stripInternalProvenance(q)
+      const q = ownerDecisionView(stripInternalProvenance(doc as Docs["quest"]))
+      const { agents: _, ...rest } = q
       const out: Docs["quest"] = { ...rest }
       if (q.leader) out.leader = stripRun(q.leader)
       if (q.judge) out.judge = stripRun(q.judge)

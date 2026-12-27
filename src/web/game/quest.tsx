@@ -1,3 +1,4 @@
+import { reviewed } from "../../quest-confirmation.ts"
 /**
  * Game-HUD Quest Page entry & barrel (src/web/game/quest.tsx).
  * Split into focused modules under ./quest/* while keeping all public exports intact
@@ -500,7 +501,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     const byN = new Map(quests.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
     return (n: number) => byN.get(n)
   }, [q?.project, quests])
-  const tell = useCallback((what: string, text?: string) => (q && !guest ? order("quest", { id: q.id, what, text }) : false), [q?.id, guest])
+  const tell = useCallback((what: string, text?: string) => (q && !guest ? order("quest", { id: q.id, what, text, ...reviewed(q, questProject) }) : false), [q, questProject, guest])
   const handleAnswer = useCallback((questionId: string, text: string) => (q && !guest ? order("answer", { quest: q.id, question: questionId, text }) : false), [q?.id, guest])
 
   const summaryKey = q && !guest && !q.may ? `${q.id}:${q.state}:${q.commit ?? ""}:${tasks.map(t => t.commit ?? "").join(",")}` : ""

@@ -1,4 +1,5 @@
 /** A wish that is too big is cut into several quests, and what is left of one becomes the next. */
+import type { QuestDecision } from "../quest-decision.ts"
 import { questName } from "../member-privacy.ts"
 import { isOpenQuest } from "../absent.ts"
 import { deferred, extend, replayedMove, uniqueItems, type Deferred } from "../deferred.ts"
@@ -121,9 +122,13 @@ export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: Parsed
 }
 
 /** One quest out of what these left over. */
-export function makeLeft(p: Project, from: Pick_<Kept>[], creator?: string) {
+export function makeLeft(p: Project, from: Pick_<Kept>[], creator?: string, decision?: QuestDecision) {
+  if (decision && from.some(({ q }) => fresh(q) !== q || q.project !== p.id || q.laterQuest !== undefined)) return
   const made = post(p, { title: leftTitle(from), goal: leftGoal(from, questName), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero }, creator)
-  for (const { q, found } of from) { const now = (fresh(q) ?? q) as Kept; save("quest", { ...now, ...takenBy(now, found, made.n) } as Kept) }
+  for (const [i, { q, found }] of from.entries()) {
+    const now = fresh(q) ?? q
+    writeQuest(now, takenBy(now, found, made.n), ...(decision && i === 0 ? [{ what: "decision" as const, decision }] : []))
+  }
 }
 
 export function readCut(q: Kept, a: Plan): Deferred | undefined {
