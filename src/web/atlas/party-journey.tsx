@@ -1,8 +1,10 @@
-/** A road has one direction. Only new work can advance its party. */
+/** Each quest walks its assigned route segments from Citadel to city, Cathedral, and back. */
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -10,14 +12,58 @@ import {
   type RefObject,
 } from "react"
 import { createPortal } from "react-dom"
+import type { Quest } from "../../types.ts"
 import { prefs, subscribePrefs } from "../effects/prefs.ts"
 import { Icon } from "../icons.tsx"
 import type { CathedralLayout } from "./cathedral.tsx"
-import type { City, Party, WorldLayout, WorldModel } from "./cities.ts"
+import type { Party, WorldLayout, WorldModel } from "./cities.ts"
+import { journeyState, type JourneyState } from "./journey-state.ts"
 import { partyLayout, type PartyPosition } from "./party-layout.ts"
+import { journeyPath, type JourneyLeg } from "./party-routes.ts"
+import { roadPoints } from "./road-geometry.ts"
 import css from "./party-journey.css" with { type: "text" }
 
 type Role = "leader" | "builder" | "angel" | "checker" | "scout" | "tester" | "resident"
+type TravelerSpec = { key: string; role: Role; avatar: number; seed: number }
+
+type RoadTable = {
+  points: { x: number; y: number }[]
+  lengths: number[]
+  total: number
+}
+
+function buildRoadTable(d: string): RoadTable {
+  const points = roadPoints(d)
+  let total = 0
+  const lengths = points.map((p, i) => {
+    const prev = points[i - 1]
+    if (prev) total += Math.hypot(p.x - prev.x, p.y - prev.y)
+    return total
+  })
+  return { points, lengths, total }
+}
+
+function pointAtPct(table: RoadTable, pct: number): { x: number; y: number } {
+  const { points, lengths, total } = table
+  if (!points.length) return { x: 0, y: 0 }
+  if (!total || points.length === 1) return points[0]!
+  const target = Math.max(0, Math.min(1, pct / 100)) * total
+  let lo = 0
+  let hi = lengths.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (lengths[mid]! < target) lo = mid + 1
+    else hi = mid
+  }
+  if (lo === 0) return points[0]!
+  const a = points[lo - 1]!
+  const b = points[lo]!
+  const la = lengths[lo - 1]!
+  const lb = lengths[lo]!
+  const span = lb - la
+  const t = span > 0 ? (target - la) / span : 0
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
 
 // Each layer has 12 rows with four walking, four resting and four working frames.
 // Alternate the original smiths with new characters so a whole crew has distinct silhouettes.
@@ -28,19 +74,64 @@ function outfit(id: string) {
   return seed
 }
 
-function isHeld(party: Party): boolean {
-  return party.needs || party.state === "paused" || party.state === "stopped" || party.state === "stuck" || party.state === "asking"
+function workerRole(kind: Party["workers"][number]["kind"], who: string): Role {
+  return kind === "judge" ? "angel" : kind === "checker" ? "checker"
+    : who === "Scout" ? "scout" : who === "Tester" ? "tester" : "builder"
 }
 
-function isActiveParty(party: Party): boolean {
-  return !isHeld(party) && party.state !== "posted" && party.state !== "delivered"
+function crewSpecs(party: Party, quest: Quest, leg: JourneyLeg): TravelerSpec[] {
+  const specs: TravelerSpec[] = []
+  let builder = party.avatar
+  const pushWorker = (member: Party["workers"][number]) => {
+    const role = workerRole(member.kind, member.who)
+    specs.push({
+      key: member.key,
+      role,
+      avatar: role === "builder" ? builder++ : party.avatar,
+      seed: outfit(member.key),
+    })
+  }
+  const hasHero = Boolean(quest.hero)
+  if (leg === "home") {
+    specs.push({ key: "angel-lead", role: "angel", avatar: party.avatar, seed: outfit(party.id + ":angel") })
+    for (const member of party.workers.filter(w => w.kind !== "judge" && w.kind !== "leader").slice(0, 6)) {
+      pushWorker(member)
+    }
+    return specs
+  }
+  if (hasHero) {
+    specs.push({ key: "leader", role: "leader", avatar: party.avatar, seed: 0 })
+    for (const member of party.workers.filter(w => w.kind !== "leader").slice(0, 6)) {
+      pushWorker(member)
+    }
+    return specs
+  }
+  const active = party.workers.slice(0, 6)
+  if (!active.length) {
+    specs.push({ key: "unassigned", role: "resident", avatar: party.avatar % 12, seed: outfit(party.id) })
+    return specs
+  }
+  for (const member of active) pushWorker(member)
+  return specs
 }
 
 function questHref(projectId: string, questId: string): string {
   return `#w/${encodeURIComponent(projectId)}/quest/${encodeURIComponent(questId)}`
 }
 
-export function Traveler({ role, avatar = 1, seed = 0 }: { role: Role; avatar?: number; seed?: number }) {
+export function Traveler({
+  role,
+  avatar = 1,
+  seed = 0,
+  foot,
+  style: outerStyle,
+}: {
+  role: Role
+  avatar?: number
+  seed?: number
+  foot?: number
+  style?: CSSProperties
+}) {
   const row = role === "angel" ? 10 : role === "leader" ? Math.max(0, avatar - 1) % 8
     : role === "resident" ? 12 + avatar : role === "checker" ? 18 : role === "scout" ? 19
     : role === "tester" ? 20 : builders[avatar % builders.length]!
@@ -50,7 +141,14 @@ export function Traveler({ role, avatar = 1, seed = 0 }: { role: Role; avatar?: 
     "--head": (12 + (row + seed) % 12) / 35 * 100 + "%",
     "--tool": (24 + (role === "resident" || role === "builder" ? (row + Math.floor(seed / 12)) % 12 : row - 12)) / 35 * 100 + "%",
   } as CSSProperties
-  return <span className="atlas-traveler" data-role={role} data-companion={row >= 12 || undefined} aria-hidden="true">
+  return <span
+    className="atlas-traveler"
+    data-role={role}
+    data-companion={row >= 12 || undefined}
+    data-foot={foot !== undefined ? foot.toFixed(3) : undefined}
+    style={outerStyle}
+    aria-hidden="true"
+  >
     <i style={style} />
   </span>
 }
@@ -137,13 +235,18 @@ function PartyDetail({
 function Journey({
   projectId,
   party,
+  journey,
+  travelers,
   road,
   west,
-  checkpoint,
+  layoutSize,
   start,
   end,
   roomy,
   slot,
+  feet,
+  arriving,
+  onSettled,
   open,
   detailRef,
   suppressFocusRef,
@@ -153,13 +256,18 @@ function Journey({
 }: {
   projectId: string
   party: Party
+  journey: JourneyState
+  travelers: readonly TravelerSpec[]
   road: string
   west: boolean
-  checkpoint: number
+  layoutSize: { width: number; height: number; z: number }
   start: number
   end: number
   roomy: boolean
   slot: number
+  feet: readonly number[]
+  arriving: boolean
+  onSettled: (id: string) => void
   open?: Inspection
   detailRef: RefObject<HTMLDivElement | null>
   suppressFocusRef: RefObject<HTMLButtonElement | null>
@@ -167,20 +275,127 @@ function Journey({
   onHoverStart: () => void
   onHoverEnd: () => void
 }) {
-  const { id, state, progress, avatar } = party
-  const previous = useRef({ road, slot })
-  const walk = previous.current.road === road && previous.current.slot >= start && previous.current.slot <= end
-  useLayoutEffect(() => { previous.current = { road, slot } })
-  const held = isHeld(party)
+  const { id, state, progress } = party
+  const held = journey.held
   const moving = !held && state !== "posted" && state !== "delivered"
   const pct = Math.round(progress * 100)
-  // The Leader travels even between assignments. Count only actual work in the tooltip.
-  const crew = party.workers.slice(0, 6).filter(w => w.kind !== "leader")
-  let builder = avatar
+  const { width, height, z } = layoutSize
+  const roadTable = useMemo(() => buildRoadTable(road), [road])
+
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const rafRef = useRef<number | null>(null)
+  const previous = useRef({ road, leg: journey.leg, slot, feet: [...feet], width, height, z })
+  const walkFromRef = useRef<{ slot: number; feet: number[]; road: string; z: number } | null>(null)
+
+  const sameGeometry = previous.current.road === road
+    && previous.current.leg === journey.leg
+    && previous.current.width === width
+    && previous.current.height === height
+    && previous.current.z === z
+  const walk = sameGeometry
+    && !held
+    && previous.current.slot >= start
+    && previous.current.slot <= end
+    && previous.current.slot !== slot
+
+  const fromSnap = walk ? {
+    slot: previous.current.slot,
+    feet: previous.current.feet.length === feet.length ? [...previous.current.feet] : feet.map(() => previous.current.slot),
+    road,
+    z,
+  } : null
+
+  const applyOffsets = useCallback((leadPct: number, memberPcts: readonly number[]) => {
+    const btn = buttonRef.current
+    if (!btn) return
+    const leadPt = pointAtPct(roadTable, leadPct)
+    const nodes = btn.querySelectorAll<HTMLElement>(":scope > .atlas-traveler")
+    for (let i = 0; i < nodes.length; i++) {
+      const mp = memberPcts[i] ?? leadPct
+      const pt = pointAtPct(roadTable, mp)
+      const dx = (pt.x - leadPt.x) * z
+      const dy = (pt.y - leadPt.y) * z
+      nodes[i]!.style.translate = `${dx.toFixed(2)}px ${dy.toFixed(2)}px`
+    }
+  }, [roadTable, z])
+
+  const stopRaf = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    walkFromRef.current = fromSnap
+    previous.current = { road, leg: journey.leg, slot, feet: [...feet], width, height, z }
+    if (!walk) {
+      stopRaf()
+      const btn = buttonRef.current
+      if (btn) delete btn.dataset.walking
+      applyOffsets(slot, feet)
+    }
+  })
+
+  useEffect(() => {
+    return () => stopRaf()
+  }, [stopRaf])
+
+  useEffect(() => {
+    if (arriving && journey.leg === "home" && journey.confirmed && !walk) {
+      onSettled(id)
+    }
+  }, [arriving, journey.leg, journey.confirmed, walk, id, onSettled])
+
+  const startTrack = () => {
+    stopRaf()
+    const from = walkFromRef.current
+    const btn = buttonRef.current
+    if (!from || !btn || from.road !== road || from.z !== z || from.slot === slot) return
+    const span = slot - from.slot
+    const tick = () => {
+      const live = parseFloat(getComputedStyle(btn).offsetDistance)
+      if (!Number.isFinite(live)) {
+        rafRef.current = null
+        applyOffsets(slot, feet)
+        return
+      }
+      const t = Math.max(0, Math.min(1, (live - from.slot) / span))
+      const liveFeet = feet.map((target, i) => {
+        const startFoot = from.feet[i] ?? from.slot
+        return startFoot + (target - startFoot) * t
+      })
+      applyOffsets(live, liveFeet)
+      if (btn.hasAttribute("data-walking")) {
+        rafRef.current = requestAnimationFrame(tick)
+      } else {
+        rafRef.current = null
+        applyOffsets(slot, feet)
+      }
+    }
+    rafRef.current = requestAnimationFrame(tick)
+  }
+
+  const finishWalk = () => {
+    stopRaf()
+    if (buttonRef.current) delete buttonRef.current.dataset.walking
+    applyOffsets(slot, feet)
+    if (arriving && journey.leg === "home" && journey.confirmed) {
+      onSettled(id)
+    }
+  }
+
+  const leadPt = pointAtPct(roadTable, slot)
+  const memberOffsets = feet.map(f => {
+    const pt = pointAtPct(roadTable, f)
+    return { dx: (pt.x - leadPt.x) * z, dy: (pt.y - leadPt.y) * z }
+  })
+
   return <button
+    ref={buttonRef}
     type="button"
     className="atlas-journey"
-    data-size={crew.length + 1}
+    data-size={travelers.length}
     aria-label={`#${party.n} ${party.title}. ${party.hero} · ${workerCount(party)}. ${party.status} · ${pct}%`}
     aria-expanded={!!open}
     onPointerEnter={e => {
@@ -215,9 +430,12 @@ function Journey({
       inspect(open && !open.hover ? undefined : { id, target: e.currentTarget, hover: false })
     }}
     data-state={state}
+    data-leg={journey.leg}
+    data-quest={id}
     data-party={id}
     data-slot={slot}
-    data-checkpoint={checkpoint}
+    data-checkpoint={journey.checkpoint}
+    data-confirmed={journey.confirmed || undefined}
     data-roomy={roomy || undefined}
     data-snap={!walk || undefined}
     data-held={held || undefined}
@@ -227,15 +445,30 @@ function Journey({
       offsetPath: `path("${road}")`,
       offsetDistance: slot + "%",
     } as CSSProperties}
-    onTransitionRun={e => { e.currentTarget.dataset.walking = "" }}
-    onTransitionCancel={e => { delete e.currentTarget.dataset.walking }}
-    onTransitionEnd={e => { delete e.currentTarget.dataset.walking }}
+    onTransitionRun={e => {
+      if (e.propertyName !== "offset-distance") return
+      e.currentTarget.dataset.walking = ""
+      startTrack()
+    }}
+    onTransitionCancel={e => {
+      if (e.propertyName !== "offset-distance") return
+      finishWalk()
+    }}
+    onTransitionEnd={e => {
+      if (e.propertyName !== "offset-distance") return
+      finishWalk()
+    }}
   >
-    <Traveler role="leader" avatar={avatar} />
-    {crew.map(member => {
-      const role = member.kind === "judge" ? "angel" : member.kind === "checker" ? "checker"
-        : member.who === "Scout" ? "scout" : member.who === "Tester" ? "tester" : "builder"
-      return <Traveler key={member.key} avatar={role === "builder" ? builder++ : avatar} role={role} seed={outfit(member.key)} />
+    {travelers.map((member, i) => {
+      const off = memberOffsets[i] ?? { dx: 0, dy: 0 }
+      return <Traveler
+        key={member.key}
+        role={member.role}
+        avatar={member.avatar}
+        seed={member.seed}
+        foot={feet[i] ?? slot}
+        style={{ translate: `${off.dx.toFixed(2)}px ${off.dy.toFixed(2)}px` }}
+      />
     })}
     {party.workers.length > 6 && <b aria-hidden="true">{party.workers.length}</b>}
     <span
@@ -266,10 +499,14 @@ function Journey({
 }
 
 type PartyEntry = {
-  city: City
+  cityId: string
+  cityName: string
   party: Party
+  quest: Quest
+  journey: JourneyState
+  travelers: TravelerSpec[]
   road?: string
-  checkpoint: number
+  arriving: boolean
 }
 
 function PartyOverflow({
@@ -332,7 +569,7 @@ function PartyOverflow({
       </button>
       {open && (
         <ul id={panelId} className="atlas-overflow-panel" aria-label="More traveling parties">
-          {items.map(({ city, party }) => {
+          {items.map(({ cityName, party }) => {
             const pct = Math.round(party.progress * 100)
             return (
               <li key={party.id}>
@@ -340,13 +577,13 @@ function PartyOverflow({
                   className="atlas-overflow-item"
                   href={questHref(projectId, party.id)}
                   data-party={party.id}
-                  aria-label={`Open #${party.n} ${party.title}. ${city.name}. ${party.hero} · ${workerCount(party)}. ${pct}%`}
+                  aria-label={`Open #${party.n} ${party.title}. ${cityName}. ${party.hero} · ${workerCount(party)}. ${pct}%`}
                   onClick={() => setOpen(false)}
                 >
                   <span className="atlas-overflow-num">#{party.n}</span>
                   <span className="atlas-overflow-meta">
                     <b>{party.hero}</b>
-                    <small>{city.name} · {workerCount(party)}</small>
+                    <small>{cityName} · {workerCount(party)}</small>
                   </span>
                   <strong className="atlas-overflow-pct">{pct}%</strong>
                 </a>
@@ -360,17 +597,28 @@ function PartyOverflow({
   )
 }
 
+type WorkspaceMemory = {
+  projectId: string
+  states: Map<string, JourneyState>
+  slots: Map<string, number>
+  roads: Map<string, string>
+  legs: Map<string, JourneyLeg>
+  arriving: Set<string>
+}
+
 export function Journeys({
   projectId,
   world,
   layout,
   cathedral,
+  cathedralPath,
   inactive,
 }: {
   projectId: string
   world: WorldModel
   layout: WorldLayout
   cathedral: CathedralLayout
+  cathedralPath: string
   inactive: boolean
 }) {
   const { strength } = useSyncExternalStore(subscribePrefs, prefs, prefs)
@@ -380,71 +628,111 @@ export function Journeys({
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [stage, setStage] = useState<Element | null>(null)
   const [overflowOpen, setOverflowOpen] = useState(false)
+  const [, setSettleTick] = useState(0)
 
   useLayoutEffect(() => {
     setStage(containerRef.current?.closest(".atlas-stage") ?? null)
   }, [])
 
-  const workspaceRef = useRef<{
-    projectId: string
-    checkpoints: Map<string, number>
-    slots: Map<string, number>
-  }>({
+  const workspaceRef = useRef<WorkspaceMemory>({
     projectId,
-    checkpoints: new Map(),
+    states: new Map(),
     slots: new Map(),
+    roads: new Map(),
+    legs: new Map(),
+    arriving: new Set(),
   })
 
-  const prevCheckpoints = workspaceRef.current.projectId === projectId
-    ? workspaceRef.current.checkpoints
-    : new Map<string, number>()
-  const reservedSlots = workspaceRef.current.projectId === projectId
-    ? new Map(workspaceRef.current.slots)
-    : new Map<string, number>()
+  const sameWorkspace = workspaceRef.current.projectId === projectId
+  const prevStates = sameWorkspace ? workspaceRef.current.states : new Map<string, JourneyState>()
+  const prevSlots = sameWorkspace ? workspaceRef.current.slots : new Map<string, number>()
+  const prevRoads = sameWorkspace ? workspaceRef.current.roads : new Map<string, string>()
+  const prevLegs = sameWorkspace ? workspaceRef.current.legs : new Map<string, JourneyLeg>()
+  const prevArriving = sameWorkspace ? workspaceRef.current.arriving : new Set<string>()
+  const reservedSlots = new Map<string, number>()
 
-  const roads = new Map(layout.roads.map(road => [road.id, road.d]))
-  const west = new Set(layout.cities.filter(({ box }) => box.x + box.w / 2 < layout.citadel.box.x + layout.citadel.box.w / 2).map(city => city.id))
+  const cityById = new Map(world.cities.map(city => [city.id, city]))
+  const west = new Set(
+    layout.cities
+      .filter(({ box }) => box.x + box.w / 2 < layout.citadel.box.x + layout.citadel.box.w / 2)
+      .map(city => city.id),
+  )
 
-  const rawParties: { city: City; party: Party; road?: string }[] = []
-  for (const city of world.cities) {
-    const road = roads.get(city.id)
-    // A finished city keeps its latest delivery in the single-party caption.
-    const parties = !city.parties.length && city.party ? [city.party] : city.parties
-    for (const party of parties) {
-      rawParties.push({ city, party, road })
+  const nextStates = new Map<string, JourneyState>()
+  const nextRoads = new Map<string, string>()
+  const nextLegs = new Map<string, JourneyLeg>()
+  const nextArriving = new Set<string>()
+
+  const entries: PartyEntry[] = []
+  for (const { party, cityId, quest } of world.journeys.values()) {
+    const prev = prevStates.get(party.id)
+    const journey = journeyState(quest, party.progress, prev)
+    const road = journeyPath(layout, cathedralPath, cityId, journey.leg)
+    const travelers = crewSpecs(party, quest, journey.leg)
+
+    // Retain an arriving quest through its final movement even alongside active siblings.
+    const justConfirmed = Boolean(
+      prev
+      && journey.leg === "home"
+      && journey.confirmed
+      && (prev.leg !== "home" || !prev.confirmed || prev.checkpoint < 1),
+    )
+    const arriving = justConfirmed || (prevArriving.has(party.id) && journey.leg === "home" && journey.confirmed)
+    if (arriving) nextArriving.add(party.id)
+
+    nextStates.set(party.id, journey)
+    nextLegs.set(party.id, journey.leg)
+    if (road) nextRoads.set(party.id, road)
+
+    // Invalidate obsolete slots on rerouting, leg change, or checkpoint advance.
+    const oldSlot = prevSlots.get(party.id)
+    if (
+      oldSlot !== undefined
+      && road
+      && prevRoads.get(party.id) === road
+      && prevLegs.get(party.id) === journey.leg
+      && prev?.checkpoint === journey.checkpoint
+    ) {
+      reservedSlots.set(party.id, oldSlot)
     }
+
+    entries.push({
+      cityId,
+      cityName: cityById.get(cityId)?.name ?? world.citadel.name,
+      party,
+      quest,
+      journey,
+      travelers,
+      road,
+      arriving,
+    })
   }
-  rawParties.sort((a, b) =>
-    Number(isActiveParty(b.party)) - Number(isActiveParty(a.party))
+
+  const isActive = (entry: PartyEntry) =>
+    !entry.journey.held && entry.party.state !== "posted" && entry.party.state !== "delivered"
+
+  entries.sort((a, b) =>
+    Number(b.arriving) - Number(a.arriving)
+    || Number(isActive(b)) - Number(isActive(a))
     || Number(b.party.needs) - Number(a.party.needs)
     || a.party.n - b.party.n
     || a.party.id.localeCompare(b.party.id),
   )
 
-  const nextCheckpoints = new Map<string, number>()
-  const entries: PartyEntry[] = rawParties.map(item => {
-    const held = isHeld(item.party)
-    const prev = prevCheckpoints.get(item.party.id)
-    // A retry can lower the quest's percentage. Retain the furthest checkpoint for this
-    // quest while it stays on the map. A fresh visit starts at the current live value.
-    const checkpoint = prev === undefined
-      ? item.party.progress
-      : !held && item.party.progress > prev
-        ? item.party.progress
-        : prev
-    nextCheckpoints.set(item.party.id, checkpoint)
-    // At a new checkpoint the old slot could displace a stationary party.
-    if (checkpoint !== prev) reservedSlots.delete(item.party.id)
-    return { ...item, checkpoint }
-  })
-
   const roadEntries = entries
     .filter((item): item is PartyEntry & { road: string } => typeof item.road === "string" && item.road.length > 0)
-    .map(item => ({ id: item.party.id, cityId: item.city.id, checkpoint: item.checkpoint }))
-  // Routing changes the roads used to score Cathedral sites. Reserve the site actually drawn.
+    .map(item => ({
+      id: item.party.id,
+      cityId: item.cityId,
+      road: item.road,
+      leg: item.journey.leg,
+      crew: item.travelers.length,
+      checkpoint: item.journey.checkpoint,
+    }))
+
   const placement = partyLayout(layout, roadEntries, reservedSlots, cathedral)
   const nextSlots = new Map<string, number>()
-  const visible: (PartyEntry & PartyPosition & { road: string })[] = []
+  const visible: (PartyEntry & PartyPosition & { road: string; feet: number[] })[] = []
   const overflow: PartyEntry[] = []
 
   for (const item of entries) {
@@ -458,16 +746,28 @@ export function Journeys({
       continue
     }
     nextSlots.set(item.party.id, placed.slot)
-    visible.push({ ...item, road: item.road, ...placed })
+    const feet = placed.feet && placed.feet.length >= item.travelers.length
+      ? [...placed.feet]
+      : item.travelers.map((_, i) => placed.feet?.[i] ?? placed.slot)
+    visible.push({ ...item, road: item.road, ...placed, feet })
   }
 
   useLayoutEffect(() => {
     workspaceRef.current = {
       projectId,
-      checkpoints: nextCheckpoints,
+      states: nextStates,
       slots: nextSlots,
+      roads: nextRoads,
+      legs: nextLegs,
+      arriving: nextArriving,
     }
   })
+
+  const onSettled = useCallback((id: string) => {
+    if (workspaceRef.current.projectId !== projectId) return
+    if (!workspaceRef.current.arriving.delete(id)) return
+    setSettleTick(t => t + 1)
+  }, [projectId])
 
   useEffect(() => {
     if (!overflow.length && overflowOpen) setOverflowOpen(false)
@@ -521,6 +821,8 @@ export function Journeys({
     }
   }, [active])
 
+  const layoutSize = { width: layout.width, height: layout.height, z: layout.fit.z }
+
   return <div
     ref={containerRef}
     className="atlas-journeys"
@@ -534,13 +836,18 @@ export function Journeys({
         key={item.party.id}
         projectId={projectId}
         party={item.party}
+        journey={item.journey}
+        travelers={item.travelers}
         road={item.road}
-        west={west.has(item.city.id)}
-        checkpoint={item.checkpoint}
+        west={west.has(item.cityId)}
+        layoutSize={layoutSize}
         start={item.start}
         end={item.end}
         roomy={item.roomy}
         slot={item.slot}
+        feet={item.feet}
+        arriving={item.arriving}
+        onSettled={onSettled}
         detailRef={detailRef}
         suppressFocusRef={suppressFocusRef}
         inspect={next => {

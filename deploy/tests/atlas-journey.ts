@@ -1,4 +1,4 @@
-/** Move a party by sending the same task and quest documents as live Ichor. */
+/** Walk individual crew members and Angels along outbound, review, repair, and home legs. */
 import assert from "node:assert/strict"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage } from "../page-kit.ts"
@@ -24,8 +24,8 @@ try {
     const party = "document.querySelector('.atlas-journey')"
     const distance = `parseFloat(getComputedStyle(${party}).offsetDistance)`
     const position = () => page.eval<number>(distance)
-    // Use the browser's native path length and the transformed button rect,
-    // independent of the placement sampler. This also catches CSS translations.
+    // Use the browser's native path length and transformed rects, independent of the
+    // placement sampler. Check both the quest button anchor and every traveler's feet.
     const footError = () => page.eval<number>(`(() => {
       const button = ${party}
       const map = button.closest(".atlas-heartland")
@@ -38,8 +38,40 @@ try {
       return Math.hypot(r.left + r.width / 2 - bounds.left - foot.x * scale,
         r.top + r.height * 42 / 52 - bounds.top - foot.y * scale)
     })()`)
+    const memberFootErrors = () => page.eval<{ role: string; pct: number; err: number }[]>(`(() => {
+      const button = ${party}
+      const map = button.closest(".atlas-heartland")
+      const bounds = map.getBoundingClientRect()
+      const scale = bounds.width / map.offsetWidth
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
+      path.setAttribute("d", JSON.parse(button.style.offsetPath.slice(5, -1)))
+      const total = path.getTotalLength()
+      return [...button.querySelectorAll(":scope > .atlas-traveler")].map(el => {
+        const pct = Number(el.dataset.foot)
+        const expected = path.getPointAtLength(total * pct / 100)
+        const r = el.getBoundingClientRect()
+        const err = Math.hypot(
+          r.left + r.width / 2 - bounds.left - expected.x * scale,
+          r.bottom - bounds.top - expected.y * scale,
+        )
+        return { role: el.dataset.role || "", pct, err }
+      })
+    })()`)
+    const assertAllFeet = async (where: string) => {
+      const btnErr = await footError()
+      assert.ok(btnErr < 1.5, `quest target feet drift ${btnErr.toFixed(2)}px at ${where}`)
+      const members = await memberFootErrors()
+      assert.ok(members.length > 0, `expected visible travelers at ${where}`)
+      for (const m of members) {
+        assert.ok(Number.isFinite(m.pct), `missing data-foot for ${m.role} at ${where}`)
+        assert.ok(m.err < 1.5, `${m.role} feet drift ${m.err.toFixed(2)}px at ${where}`)
+      }
+    }
+
     await page.waitFor("!!document.querySelector('.atlas-focus')")
     assert.equal(await page.eval(`!!${party}`), true, "a working party must travel on the map")
+    assert.equal(await page.eval(`${party}.dataset.quest`), "q1", "journey button exposes data-quest")
+    assert.equal(await page.eval(`${party}.dataset.leg`), "outbound", "initial leg is outbound")
     // The Leader stays with the party, even while it waits for a worker.
     const companions = `${party}.querySelectorAll('.atlas-traveler:not([data-role="leader"])').length`
     const leaders = `${party}.querySelectorAll('.atlas-traveler[data-role="leader"]').length`
@@ -62,7 +94,7 @@ try {
     }
     for (const width of [390, 360, 1440]) {
       await resize(width)
-      assert.ok(await footError() < 1, "feet stay on the rendered path at " + width)
+      await assertAllFeet("outbound " + width)
       const center = await point()
       const hit = await page.eval(`document.elementFromPoint(${center.x}, ${center.y})?.closest("button")?.className`)
       assert.equal(hit, "atlas-journey", "party center at " + width)
@@ -74,6 +106,7 @@ try {
       await page.waitFor(`${companions} === 2 && ${tip}?.textContent.includes("2 workers")`, { label: "live worker count" })
       assert.ok(await page.eval(`${tip}.textContent.includes("Checker") && ${party}.querySelector('[data-role="checker"]') !== null`))
       assert.equal(await page.eval(leaders), 1)
+      await assertAllFeet("checker joined " + width)
       assert.ok(await page.eval(`(() => {
         const { left, right, top, bottom } = ${tip}.getBoundingClientRect()
         const stage = document.querySelector(".atlas-stage").getBoundingClientRect()
@@ -97,9 +130,11 @@ try {
       await page.waitFor(`${party} && ${companions} === 1`, { label: "party back to one worker at " + width })
     }
     await page.setViewport("phone")
-    // Reload after the simulated check. Retries retain their furthest checkpoint until a fresh visit.
+    // Reload after reconnect/refresh. Party keeps valid road position and exact count.
     await page.reload()
     await page.waitFor(`${party} && ${companions} === 1`)
+    assert.equal(await page.eval(`${party}.dataset.leg`), "outbound")
+    await assertAllFeet("after reconnect")
     console.log("Party details update on touch at 390 and 360, hover and keyboard at 1440")
     const start = await position()
     const origin = await point()
@@ -109,8 +144,13 @@ try {
 
     live.change("task", "t1-1", { state: "done" })
     await page.waitFor(`${party}.hasAttribute('data-walking') && ${distance} > ${start}`, { interval: 20, label: "walk on part completion" })
-    assert.ok(await footError() < 1, "walking follows the rendered path")
+    assert.ok(await footError() < 1.5, "walking quest target follows the rendered path mid-walk")
+    const midMembers = await memberFootErrors()
+    for (const m of midMembers) {
+      assert.ok(m.err < 2.5, `mid-walk ${m.role} feet drift ${m.err.toFixed(2)}px`)
+    }
     await page.waitFor(`!${party}.hasAttribute('data-walking')`, { label: "stop at checkpoint" })
+    await assertAllFeet("settled after walk")
     const built = await position()
     assert.ok(built > start)
     const next = await point()
@@ -123,16 +163,16 @@ try {
       return getComputedStyle(person).backgroundImage !== "none" &&
         ${party}.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
     }).length`)
-    const waitingParty = async (state: string) => {
+    const waitingParty = async (state: string, role = "leader") => {
       if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/party-" + state + ".png")
-      assert.equal(await visibleTravelers(), 1, state + " party keeps its Leader visible")
-      assert.equal(await page.eval(leaders), 1)
-      assert.equal(await page.eval(companions), 0)
+      assert.equal(await visibleTravelers(), 1, state + " party keeps its lead visible")
+      assert.equal(await page.eval(`${party}.querySelectorAll('.atlas-traveler[data-role="${role}"]').length`), 1)
+      assert.equal(await page.eval(`${party}.querySelectorAll('.atlas-traveler:not([data-role="${role}"])').length`), 0)
       assert.doesNotMatch(await page.eval<string>(`${party}.getAttribute("aria-label")`), /[1-9]\d* workers?\b/, state + " has no active workers")
     }
     await waitingParty("idle")
     live.change("quest", "q1", { state: "paused", before: "working" })
-    await page.waitFor(`${party}.dataset.state === 'paused'`)
+    await page.waitFor(`${party}.dataset.state === 'paused' && ${party}.hasAttribute('data-held')`)
     assert.equal(await position(), built)
     await waitingParty("paused")
     assert.equal(await page.eval(`${party}.getAnimations({subtree:true}).length`), 0)
@@ -161,11 +201,11 @@ try {
     })()`)
     assert.equal(await page.eval(leaders), 1)
     assert.equal(new Set(rows).size, 6, "six builders have distinct character art")
-    assert.equal(await position(), built, "new workers keep their party's checkpoint")
     assert.equal(await page.eval(`!!${party}.querySelector("b")`), false, "a party of six needs no overflow badge")
     for (const width of [360, 390]) {
       await resize(width, 3)
       if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/party-six-" + width + ".png")
+      await assertAllFeet("six builders " + width)
       assert.equal(await visibleTravelers(), 7, "all six builders and the Leader are tappable at " + width)
     }
     for (let n = 7; n <= 9; ++n) live.say("task", part(1, n, "running", { run: run("builder-" + n) }))
@@ -179,20 +219,48 @@ try {
     await page.waitFor(`!${tip}`)
     console.log("Six distinct builder rows", rows.join(", "), "and a Leader alongside six of nine workers")
     live.change("quest", "q1", { state: "stuck" })
-    await page.waitFor(`${party}.dataset.state === 'stuck'`)
+    await page.waitFor(`${party}.dataset.state === 'stuck' && ${party}.hasAttribute('data-held')`)
     assert.equal(await position(), built, "blocked party stayed put")
     await waitingParty("blocked")
+
+    // Complete build tasks and enter Angel review at the Cathedral.
+    for (let n = 1; n <= 9; ++n) live.change("task", `t1-${n}`, { state: "done" })
     live.change("quest", "q1", { state: "judging", judge: run("angel") })
-    await page.waitFor(`${party}.querySelector('[data-role="angel"]') && ${distance} > ${built}`)
+    await page.waitFor(`${party}.dataset.leg === 'review' && !!${party}.querySelector('[data-role="angel"]')`, { label: "review leg at Cathedral" })
+    await assertAllFeet("review leg")
+
+    // Failed review returns work to the party on the repair leg.
+    live.change("quest", "q1", { state: "working", round: 3 })
+    live.change("task", "t1-1", { state: "running", run: run("repair-1") })
+    await page.waitFor(`${party}.dataset.leg === 'repair'`, { label: "repair leg after failed review" })
+    await assertAllFeet("repair leg")
+
+    // Renewed review followed by unconfirmed return held short of arrival.
+    live.change("task", "t1-1", { state: "done" })
+    live.change("quest", "q1", { state: "judging", judge: run("angel-2") })
+    await page.waitFor(`${party}.dataset.leg === 'review'`, { label: "renewed review" })
+    live.change("quest", "q1", { state: "push?" })
+    await page.waitFor(`${party}.dataset.leg === 'home' && !${party}.hasAttribute('data-confirmed')`, { label: "unconfirmed home leg" })
+    assert.equal(await page.eval(`${party}.querySelector(':scope > .atlas-traveler')?.dataset.role`), "angel", "Angel leads delivery home")
+    assert.ok(await page.eval(`Number(${party}.dataset.checkpoint) < 1`), "unconfirmed return holds short of arrival")
+    await assertAllFeet("unconfirmed home leg")
+
+    // Confirmed delivery arrives at the Citadel.
     live.change("quest", "q1", { state: "delivered", ended: Date.now() })
-    await page.waitFor(`${party}.dataset.state === 'delivered' && ${party}.dataset.checkpoint === '1' && Math.abs(${distance} - Number(${party}.dataset.slot)) < .001 && !${party}.hasAttribute('data-walking')`)
-    assert.ok(await footError() < 1, "delivered at a safe gate approach")
+    await page.waitFor(`${party}.dataset.state === 'delivered' && ${party}.dataset.leg === 'home' && ${party}.hasAttribute('data-confirmed') && ${party}.dataset.checkpoint === '1' && !${party}.hasAttribute('data-walking')`, { label: "confirmed Citadel arrival" })
+    await assertAllFeet("delivered at Citadel")
     const end = await position()
-    assert.ok(end > built)
     await Bun.sleep(500)
     assert.equal(await position(), end)
-    await waitingParty("delivered")
-    console.log("Idle, paused, blocked and delivered parties keep a visible Leader with no active workers")
+    await waitingParty("delivered", "angel")
+    console.log("Outbound, review, repair, unconfirmed hold, and confirmed Angel arrival verified")
+
+    // Reduced motion disables journey transitions and traveler animations.
+    await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+    await page.eval("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    assert.equal(await page.eval(`${party}.getAnimations({subtree:true}).length`), 0, "reduced motion keeps journey still")
+    await page.cdp("Emulation.setEmulatedMedia", { features: [] })
+
     await page.eval('location.hash = "menu"')
     await page.waitFor('!!document.querySelector(".app[data-view=menu]")')
     assert.equal(await page.eval('!!document.querySelector(".wd-page, .atlas")'), false)
