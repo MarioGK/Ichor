@@ -192,7 +192,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     if (n.question && n.quest) {
       const quest = quests.get(n.quest)
       const question = quest?.questions?.find(q => q.id === n.question && q.state === "open")
-      if (!quest || !question || (!isOwner(live.me) && (quest.project !== n.project || !quest.may))) return null
+      if (!quest || !question || (n.project && quest.project !== n.project) || (!isOwner(live.me) && (quest.project !== n.project || !quest.may))) return null
       const project = projects.get(quest.project)
       return <QuestionCard question={question} quest={quest} questHref={"#" + questPath(quest)}
         projectName={project?.name} archived={!!project?.archived} since={since}
@@ -200,9 +200,9 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     }
     if (n.kind === "question" && n.message) {
       const m = messages.get(n.message)
-      if (!m || (!isOwner(live.me) && (m.project !== n.project || m.ownerOnly))) return null
+      if (!m || (n.project && m.project !== n.project) || (!isOwner(live.me) && (m.project !== n.project || m.ownerOnly))) return null
       return <GodQuestionView note={m} connected={connected} person={live.me?.id}
-        projects={live.project} quests={live.quest} pending={replies.get(m.id)} since={since} reply={reply} />
+        projects={live.project} quests={live.quest} pending={replies.get(m.id)?.target.project === m.project ? replies.get(m.id) : undefined} since={since} reply={reply} />
     }
     const quest = n.quest ? quests.get(n.quest) : undefined
     const project = projects.get(quest?.project ?? n.project ?? "")

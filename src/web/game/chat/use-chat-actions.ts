@@ -163,7 +163,7 @@ export function useChatActions(opts: {
   }, [archived, chat, entryInfo])
 
   const startReply = useCallback((it: ActionableEntry) => {
-    if (archived) return
+    if (archived || (it.kind === "quest" ? it.quest.project : it.message.project) !== chat) return
     clearHold()
     const draft = it.kind === "quest"
       ? draftReplyForQuest(it.quest, { guest })

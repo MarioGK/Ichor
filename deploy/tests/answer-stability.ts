@@ -334,9 +334,14 @@ async function runMatrixForEngine(
       await page.shot(join(SHOTS, "answer-stability-inbox-before-390.png"))
     }
     await runStorm(app, seed, vp.width + 1, { resolveOther: vp.width === 390 })
-    // Simulate a brief WebSocket drop/reconnect event on the page.
-    await page.eval(`window.dispatchEvent(new Event("offline")); window.dispatchEvent(new Event("online"));`)
-    await Bun.sleep(200)
+    assertSteady(`${label} Inbox live updates`, beforeInbox, await page.eval<Snapshot>(verifyJs(qCard, qInput, ".ib-page")))
+    // The outage bar takes its own row until a fresh socket snapshot arrives.
+    // Observe both transitions before comparing the two connected layouts.
+    const offline = JSON.stringify(`${qCard} [data-answer-offline]`)
+    await page.eval('window.dispatchEvent(new Event("offline"))')
+    await page.waitFor(`!!document.querySelector(".gt-connection") && !!document.querySelector(${offline})`, `${label} Inbox offline`)
+    await page.eval('window.dispatchEvent(new Event("online"))')
+    await page.waitFor(`!document.querySelector(".gt-connection") && !document.querySelector(${offline})`, `${label} Inbox reconnected`, 20_000)
     const afterInbox = await page.eval<Snapshot>(verifyJs(qCard, qInput, ".ib-page"))
     assertSteady(`${label} Inbox`, beforeInbox, afterInbox)
     if (SHOTS && engine === "chromium" && vp.width === 390) {
