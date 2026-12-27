@@ -165,7 +165,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
 function formatTurnCarry(carry: TurnCarry | undefined): string {
   if (!carry) return ""
   const parts: string[] = []
-  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
+  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Recheck context and prior answers in scope. Only if human input is still required, use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
   if (carry.done) parts.push(`Already done (do not repeat these):\n${carry.done}`)
   if (carry.refused?.length) {
     parts.push(`Not saved:\n${carry.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}`)
@@ -248,7 +248,7 @@ export function buildTurn(
     const message = [
       prompts.FIX,
       `Ichor: ${formatWakeNote(notes[0]!, wakeDir, p.id)}`,
-      formatTurnCarry(carry),
+      carry?.toolAsks ? "Do not use question or approval tools. Use only the fix JSON above." : "",
     ].filter(Boolean).join("\n")
     return {
       full: !prevTold, message,
