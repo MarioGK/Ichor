@@ -18,7 +18,7 @@ function Pair() {
     <main className="chatpane gchat">
       <GodHead project={lantern} gods={[forge, lantern]} guest={guest}
         quests={live.quest} tasks={live.task} thinking={[]}
-        onBack={() => {}} onBoard={() => {}} onMap={() => {}}
+        onBack={() => {}} onBoard={() => {}}
         actions={<FreshHeadActions project={lantern} guest={guest} archived={false} openNotes={[]} />}
       />
     </main>
