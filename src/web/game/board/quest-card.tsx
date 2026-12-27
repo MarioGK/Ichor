@@ -24,6 +24,7 @@ import {
   useTasks,
 } from "../../live.ts"
 import { useLimitNames } from "../../model-places.tsx"
+import { proofHref } from "../../places.ts"
 import { questPath } from "../../ui.tsx"
 import type { EtaModel } from "../glance.ts"
 import { GoLiveCard } from "../golive.tsx"
@@ -470,6 +471,11 @@ export const QuestCardView = memo(function QuestCardView({
               <a className="gb-open-link" href={href} aria-current={chosen ? "page" : undefined}>
                 Open the quest
               </a>
+              {!q.may && (
+                <a className="gb-open-link" href={proofHref({ at: "w", id: q.project }, q.id)} aria-label={`Proof for quest #${q.n}`}>
+                  Proof
+                </a>
+              )}
             </div>
           )}
 

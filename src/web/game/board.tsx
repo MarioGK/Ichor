@@ -23,6 +23,8 @@ import { Button, Empty, Glyph, KeysHelp, Tabs, TipAnnouncer, useClock, useSlowCl
 import { TrophyHall } from "./trophies.tsx"
 import { BoardCommandHead, TelemetryLine, type FilterTab } from "./board/filters.tsx"
 import type { StateFilter } from "./board/model.ts"
+import { WorkspacePrioritiesView } from "./board/priorities.tsx"
+import { WorkspaceProgress } from "./board/progress.tsx"
 import { QuestCardView } from "./board/quest-card.tsx"
 import {
   LiveTodaySection,
@@ -54,6 +56,32 @@ export {
 } from "./board/model.ts"
 export { QuestCard, QuestCardView, type QuestCardViewProps } from "./board/quest-card.tsx"
 export { SuggestionCard, SuggestionCardView, type SuggestionCardViewProps } from "./board/suggestion.tsx"
+export {
+  importantQuests,
+  WorkspacePriorities,
+  WorkspacePrioritiesView,
+  type PriorityQuestEntry,
+  type WorkspacePrioritiesProps,
+  type WorkspacePrioritiesViewProps,
+} from "./board/priorities.tsx"
+export {
+  releasePolicyLabel,
+  workspaceGrowth,
+  workspaceLevel,
+  WorkspaceProgress,
+  WorkspaceReviewsList,
+  type WorkspaceGrowthInfo,
+  type WorkspaceProgressProps,
+  type WorkspaceSpecialty,
+} from "./board/progress.tsx"
+export {
+  classifyStuckRecovery,
+  summarizeReviews,
+  workspaceReviews,
+  type StuckRecoveryKind,
+  type WorkspaceReview,
+  type WorkspaceReviewState,
+} from "./board/reviews.ts"
 
 const DONE_PAGE = 6
 
@@ -294,10 +322,40 @@ export const QuestsView = memo(function QuestsView({
     )
   }
 
+  const canSeePrivate = owner && !!me && isOwner(me)
+  const openQuestById = useCallback((id: string) => {
+    const q = quests.find(item => item.id === id)
+    if (q) openQuest(q)
+  }, [quests, openQuest])
+
   if (!quests.length && !notes.length && !data.otherNeeds.length && !data.openSuggestions.length) {
     return (
       <div className="gb-root board-quests">
         {owner && data.telemetry && <TelemetryLine telemetry={data.telemetry} historyBtn={historyBtn} />}
+        {project && (
+          <WorkspaceProgress
+            project={project}
+            quests={quests}
+            tasks={tasks}
+            leaders={leaders}
+            owner={owner}
+          />
+        )}
+        {canSeePrivate && project && (
+          <WorkspacePrioritiesView
+            project={project}
+            quests={quests}
+            tasks={tasks}
+            todos={todos}
+            leaders={leaders}
+            servers={servers}
+            connected={connected}
+            me={me}
+            now={overrideNow}
+            collapsible
+            onSelectQuest={openQuestById}
+          />
+        )}
         <Empty title="The board is empty" text="Tell the God what you want. Each wish becomes a quest here." tone="calm" />
       </div>
     )
@@ -335,6 +393,32 @@ export const QuestsView = memo(function QuestsView({
         onLeaderFilter={switchLeaderFilter}
         onReset={resetFilters}
       />
+
+      {project && (
+        <WorkspaceProgress
+          project={project}
+          quests={quests}
+          tasks={tasks}
+          leaders={leaders}
+          owner={owner}
+        />
+      )}
+
+      {canSeePrivate && project && (
+        <WorkspacePrioritiesView
+          project={project}
+          quests={quests}
+          tasks={tasks}
+          todos={todos}
+          leaders={leaders}
+          servers={servers}
+          connected={connected}
+          me={me}
+          now={overrideNow}
+          collapsible
+          onSelectQuest={openQuestById}
+        />
+      )}
 
       {data.isFiltered && totalMatches === 0 && !data.openSuggestions.length ? (
         <Empty
