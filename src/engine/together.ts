@@ -131,7 +131,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       comparisonMain: compare ? await comparisonMain(p, now, tasks, j) : undefined }
   }))
   const { plans, wants, bases, first, news } = planProveAll(quests, {
-    included: j.included, main: j.main, starts: j.starts, older: j.older, landing,
+    forks: j.forks, included: j.included, main: j.main, starts: j.starts, older: j.older, landing,
     merged: merged ? {
       plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, repoKey(p.url) === repoKey(ichorRepo())),
       key: what => checkKey(what, j),

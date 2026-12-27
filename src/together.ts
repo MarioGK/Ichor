@@ -81,7 +81,13 @@ while read -r n c release base; do
 done <<< "$LIST"
 # Another release can include individual tasks while this quest still has work left.
 for part in \${PROOF_PARTS:-}; do
-  if git merge-base --is-ancestor "$part" "origin/$MAIN"; then echo "@included $part"; fi
+  if git merge-base --is-ancestor "$part" "origin/$MAIN"; then
+    echo "@included $part"
+  elif [ "$?" = 1 ] && git merge-base --is-ancestor "$part" HEAD; then
+    # Only a unique fork can prove the whole task range is absent from main.
+    fork=$(git merge-base --all "$part" "origin/$MAIN") || continue
+    [[ "$fork" =~ ^[0-9a-f]{40,64}$ ]] && echo "@fork $part $fork"
+  fi
 done
 head=$(git rev-parse HEAD)
 ref=""
@@ -106,7 +112,7 @@ echo "@in $N"
 echo "@main $(git merge-base "origin/$MAIN" "$COMMIT")"
 echo "@head $COMMIT $(git rev-parse "$COMMIT^{tree}") "`
 
-export type Joined = { included?: ReadonlySet<string>; newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; released?: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
+export type Joined = { forks?: ReadonlyMap<string, string>; included?: ReadonlySet<string>; newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; released?: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
   const head = /^@head ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ?(\S*)$/m.exec(out)
@@ -121,5 +127,6 @@ export function readJoin(out: string): Joined | undefined {
   const starts = /^@starts (\S+)$/m.exec(out)?.[1]
   for (const n of nums("clash")) if (!clash.has(n)) clash.set(n, [])
   const included = new Set([...out.matchAll(/^@included ([0-9a-f]{40,64})$/gm)].map(m => m[1]!))
-  return { included, newer: /^@newer$/m.test(out), ...readChecks(out), head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), released: nums("released"), later: nums("later"), clash, files: lists("file") }
+  const forks = new Map([...out.matchAll(/^@fork ([0-9a-f]{40,64}) ([0-9a-f]{40,64})$/gm)].map(m => [m[1]!, m[2]!] as const))
+  return { forks, included, newer: /^@newer$/m.test(out), ...readChecks(out), head: head[1]!, main: /^@main (\S+)$/m.exec(out)?.[1] ?? "", ...(/^@older$/m.test(out) && { older: true }), ...(starts && { starts: `${starts.endsWith(".ts") ? "bun" : "bash"} ${starts}` }), tree: head[2]!, ...(head[3] && { ref: head[3] }), subject: /^@subj (.*)$/m.exec(out)?.[1]?.trim() ?? "", in: nums("in"), there: nums("there"), released: nums("released"), later: nums("later"), clash, files: lists("file") }
 }

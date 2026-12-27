@@ -51,7 +51,10 @@ try {
     if (offline) return { ok: false, out: "", err: "Worker offline" }
     const r = Bun.spawnSync(["bash", "-c", script], { env: { ...env, ...vars } })
     assert.equal(r.exitCode, 0, r.stderr.toString())
-    if (r.stdout.toString().includes("@pushed")) {
+    // The next join is the last successful request. Its verified ranges must suffice
+    // even if the worker disconnects before a separate lookup for either quest.
+    if (r.stdout.toString().includes("@there ")) offline = true
+    if (/^@(?:pushed|base )/m.test(r.stdout.toString())) {
       pushes++
       offline = true
       return { ok: false, out: "", err: "Connection lost after push" }
