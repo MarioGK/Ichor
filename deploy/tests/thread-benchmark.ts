@@ -1007,19 +1007,20 @@ const fmtSim = (ms: number) => `${(ms / 60_000).toFixed(2)}m (${Math.round(ms)}m
 
 const WORKLOADS: readonly WorkloadSpec[] = [
   {
+    // Matches the Dec 27 live scale: 16 ended quests with leftovers and ~120 settled/protected threads per host on ws-main.
     name: "steady-multi-host",
-    endedMain: 24,
-    endedSide: 12,
-    settledPerHostMain: 24,
-    settledPerHostSide: 12,
+    endedMain: 16,
+    endedSide: 8,
+    settledPerHostMain: 112,
+    settledPerHostSide: 16,
     interruptPhases: 0,
   },
   {
     name: "interrupted-backlog",
-    endedMain: 18,
+    endedMain: 16,
     endedSide: 8,
-    settledPerHostMain: 18,
-    settledPerHostSide: 8,
+    settledPerHostMain: 40,
+    settledPerHostSide: 12,
     interruptPhases: 3,
   },
 ]
