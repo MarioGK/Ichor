@@ -1,21 +1,26 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { pickScheduleModel, supportedRoutineModel } from "./schedule-model.ts"
+import { projectProvider } from "./project-providers.ts"
 import { isFlash } from "./model-sets.ts"
 import { flashImageDiagnostic, type ErrorActivity } from "./flash-image-failure.ts"
 import { reviewBranch } from "./angel-review.ts"
+import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
+import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
+import { pollRental } from "./rent-status.ts"
 import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
 import { modelRouteAllowed, OPEN_CODE_CHOICE, pickLevel, splitModel } from "./model-list.ts"
-import { reserve, run, wave, type Ran } from "./servers.ts"
+import { allowed, reserve, run, wave, type Ran } from "./servers.ts"
 import { all, get } from "./store.ts"
 import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
-import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
+import type { Leader, Message, Project, Quest, Run, Server, Task } from "./types.ts"
 import { rentedName } from "./rent-models.ts"
 
 /**
@@ -251,6 +256,7 @@ export type ThreadMessage = {
 
 type ShownThread = {
   latestRunId?: string | null
+  activeRunId?: string | null
   threadId?: string
   projectId?: string
   title?: string
@@ -275,6 +281,7 @@ type ShownThread = {
 }
 
 export type ThreadShown = {
+  provider?: ProviderSignal
   thread: ShownThread
   messages?: ThreadMessage[]
   items?: ErrorActivity[]
@@ -282,10 +289,39 @@ export type ThreadShown = {
   error?: unknown
 }
 
-async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false): Promise<ThreadShown | Ran> {
-  const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${messages}` }, "", ms)
-  const d = read(r.out) as ThreadShown | undefined
-  return d?.thread && (!strict || (r.ok && !r.lost && !d.error)) ? d : r
+/** Ownership needs a fresh, strict show, never the cached worker feed. */
+export async function writerDetails(s: Server, id: string, observe = false) {
+  const d = await show(s, id, 1, 20_000, "writer", observe)
+  if ("thread" in d && d.thread.threadId === id && Array.isArray(d.messages)) return d
+}
+
+async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict: boolean | "writer" = false, observe = false): Promise<ThreadShown | Ran> {
+  // One remote request, with optional read-only evidence after a successful show.
+  const command = `"$T3" thread show "$ID" --messages "$N" --json`
+  const env: Record<string, string> = { ID: thread, N: `${messages}` }
+  if (observe) env.PROVIDER_SIGNAL = await providerScript() + "\ndirect_signal(os.environ['ID'])"
+  const r = await cli(s, observe ? `${command} && { python3 -I -c "$PROVIDER_SIGNAL" 2>/dev/null || :; }` : command, env, "", ms)
+  const marker = "\nICHOR_PROVIDER="
+  const split = observe ? r.out.lastIndexOf(marker) : -1
+  const d = read(split < 0 ? r.out : r.out.slice(0, split)) as ThreadShown | undefined
+  if (d?.thread && observe) {
+    const evidence = split < 0 ? undefined : read(r.out.slice(split + marker.length))
+    // Check identity before the allowlist drops projection-only fields.
+    if (strict && evidence?.runId !== undefined && evidence.runId !== d.thread.activeRunId) return r
+    d.provider = !d.thread.threadId || d.thread.threadId === thread ? providerSignal(evidence, d.thread.runCount) : undefined
+  }
+  // A successful writer lookup can include the last failed turn’s provider error.
+  // A CLI error or evidence for another turn cannot authorize a handoff.
+  const failedTurn = strict === "writer" && d?.thread?.status === "failed" && !d.thread.activeRunId
+    && !!d.error && typeof d.error === "object" && !Array.isArray(d.error)
+    && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId))
+  return d?.thread && (!strict || (r.ok && !r.lost && (!d.error || failedTurn))) ? d : r
+}
+
+/** Strict, uncached observation for the read-only worker audit. */
+export async function inspectWorkerTurn(s: Server, thread: string) {
+  const d = await show(s, thread, 1, 20_000, true, true)
+  if ("thread" in d && d.thread.threadId === thread) return d
 }
 
 export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
@@ -342,70 +378,135 @@ export class WorkerStartUnknown extends Error {
   }
 }
 
-type WorkerIdentity = { title: string; branch: string; model: string }
+type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string; phase?: string; token?: string }
 
 /** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
   return probeWorker(s, p, x, Date.now() + 20_000)
 }
 
-async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
+type RoutineLaunch = NonNullable<Message["routineLaunch"]>
+
+export async function findRoutineLaunch(s: Server, p: Project, launch: RoutineLaunch): Promise<Run | null | undefined> {
+  if (launch.server !== s.id) return
+  return probeWorker(s, p, launch, Date.now() + 20_000, true)
+}
+
+async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number, routine = false): Promise<Run | null | undefined> {
   // Transport timeouts can include SSH cleanup. Never hold the caller through that grace period.
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), Math.max(1, deadline - Date.now())) })
-  try { return await Promise.race([readWorker(s, p, x, deadline), timeout]) }
+  try { return await Promise.race([readWorker(s, p, x, deadline, routine), timeout]) }
   finally { clearTimeout(timer) }
 }
 
 // Share only an outstanding read of the same worker and checkout. Hundreds of
 // historical threads can make a list take seconds. Never cache a negative reply.
 const readingWorkers = new Map<string, Promise<Listed[] | undefined>>()
+const listingKey = (s: Server, p: Project) => JSON.stringify([s.id, s.ssh, s.rented?.instance, p.id, p.url, p.branch])
 function workerList(s: Server, p: Project, ms: number) {
-  const key = JSON.stringify([s.id, s.ssh, s.rented?.instance, p.id, p.url, p.branch])
+  const key = listingKey(s, p)
   const current = readingWorkers.get(key)
   if (current) return current
-  const read = listThreads(s, p, ms, true).finally(() => readingWorkers.delete(key))
+  const read = listThreads(s, p, ms, true).finally(() => {
+    if (readingWorkers.get(key) === read) readingWorkers.delete(key)
+  })
   readingWorkers.set(key, read)
   return read
 }
 
-async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
+// Ichor can have ended an attempt while T3 is still writing its old branch.
+// Both the listing and the fresh details must rule out work that can resume.
+const endedWorkerStates = new Set(["completed", "idle", "failed", "stopped", "interrupted", "cancelled"])
+function endedWorker(t: ShownThread) {
+  if (!endedWorkerStates.has(t.status) || t.waitingForInput || t.blockedOnThreadWait) return false
+  for (const count of [t.pendingRequestCount, t.pendingApprovalCount]) {
+    if (count != null && count !== 0) return false
+  }
+  for (const items of [t.pendingRequests, t.pendingQuestionRequestIds, t.pendingApprovalRequestIds]) {
+    if (items != null && (!Array.isArray(items) || items.length)) return false
+  }
+  const background = t.pendingBackgroundTasks
+  return background == null || background === 0 || (Array.isArray(background) && !background.length)
+}
+
+async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number, routine: boolean): Promise<Run | null | undefined> {
   const left = () => Math.max(1, deadline - Date.now())
-  if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
+  if (routine) {
+    if (s.rented || !(x.title.startsWith("[GOD] ") ? forGods(s) : allowed(p, s))) return
+    if (!supportedRoutineModel(x.model) || serverModel(s, x.model) !== x.model) return
+  } else if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
   const list = await workerList(s, p, left())
   if (!list || Date.now() >= deadline) return
-  let match: Listed | undefined
+  const candidates: Listed[] = []
+  const ids = new Set<string>()
+  const valid = (v: unknown): v is string => typeof v === "string" && !!v.trim()
   let projectId: string | undefined
-  for (const t of list) {
-    if (!t || typeof t.threadId !== "string" || !t.threadId.trim() || typeof t.title !== "string") return
-    if (t.projectId !== undefined) {
-      if (typeof t.projectId !== "string" || !t.projectId || (projectId && projectId !== t.projectId)) return
-      projectId = t.projectId
+  for (const row of list) {
+    if (!row || !valid(row.threadId) || ids.has(row.threadId) || !valid(row.title) || !valid(row.status) ||
+        !valid(row.projectId) || (projectId && projectId !== row.projectId) ||
+        (row.settled !== undefined && typeof row.settled !== "boolean")) return
+    ids.add(row.threadId)
+    projectId = row.projectId
+    if (row.title !== x.title) continue
+    if (row.status === "preparing" || candidates.length >= 16) return
+    candidates.push(row)
+  }
+  if (!candidates.length) return null
+  let match: ShownThread | undefined
+  for (const row of candidates) {
+    if (Date.now() >= deadline) return
+    const d = await show(s, row.threadId, 0, left(), true)
+    if (!("thread" in d) || Date.now() >= deadline) return
+    const t = d.thread
+    if (!valid(t.status) || t.status === "preparing" || (t.settled !== undefined && typeof t.settled !== "boolean") ||
+        !valid(t.branch) || t.threadId !== row.threadId || t.title !== x.title || t.projectId !== row.projectId ||
+        ("branch" in row && row.branch !== t.branch)) return
+    if (t.branch !== x.branch) {
+      if (routine || !endedWorker(row) || !endedWorker(t)) return
+      // Quest launches also need proof that this sibling belongs to an earlier attempt.
+      if ((x.questId !== undefined || x.key !== undefined) &&
+          !await onlyEarlierWorkers(p, x, [row], async () => t)) return
+      continue
     }
-    if (t.title !== x.title || t.settled || retired.has(`${s.id} ${t.threadId}`)) continue
-    if (match || t.status === "preparing") return
-    match = t
+    if (match || (!routine && (row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)))) return
+    match = { ...t, link: t.link || row.link || "" }
   }
   if (!match) return null
+  if (!match.threadId || typeof match.link !== "string") return
   const id = match.threadId
-  const d = await show(s, id, 0, left(), true)
-  if (!("thread" in d) || Date.now() >= deadline) return
-  const t = d.thread
-  if (t.status === "preparing" || t.settled || !t.branch || t.branch !== x.branch ||
-      (t.threadId !== undefined && t.threadId !== id) || (t.title !== undefined && t.title !== x.title) ||
-      (projectId && t.projectId !== undefined && t.projectId !== projectId)) return
   const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: id }, "", left())
   const value = cfg.ok && !cfg.lost ? read(cfg.out) : undefined
   const there = serverModel(s, x.model), expected = model(there)
-  if (Date.now() >= deadline || value?.instanceId !== expected.provider || value.model !== expected.name) return
+  if (Date.now() >= deadline || value?.instanceId !== expected.provider || value.model !== expected.name ||
+      value.error || (value.threadId !== undefined && value.threadId !== id) ||
+      (value.projectId !== undefined && value.projectId !== projectId)) return
   const opt = optionFor(s.id, there)
+  if (routine) {
+    // A catalog refresh must never round a saved effort or hide missing evidence.
+    if (expected.effort) {
+      const options = Array.isArray(value.options) ? value.options.filter((o: { id?: string }) => o?.id === opt.id) : []
+      if (options.length !== 1 || options[0].value !== expected.effort) return
+    }
+    return { server: s.id, thread: id, link: match.link, branch: x.branch, model: x.model, started: Date.now() }
+  }
   const level = pickLevel(expected.effort, opt.levels)
-  if (level && Array.isArray(value.options) && value.options.some((o: { id?: string; value?: unknown }) =>
-    o?.id === opt.id && String(o.value) !== level)) return
+  if (level) {
+    if (!Array.isArray(value.options)) return
+    const levels = value.options.filter((o: { id?: string }) => o?.id === opt.id)
+    if (levels.length !== 1 || levels[0].value !== level) return
+  }
   const effort = ((s.rented || s.proxied) && rentedName(x.model)?.effort) || level
   const { key } = splitModel(x.model)
-  return { server: s.id, thread: id, link: t.link || match.link || "", branch: x.branch,
-    model: effort ? `${key}:${effort}` : key, started: Date.now() }
+  // Use the original worker clock for an exact durable launch match. This
+  // bounds first-turn evidence even on legacy intents without a dated token.
+  const now = Date.now(), task = x.key && /^ichor\/q\d+-\d+-/.test(x.branch)
+  const created = task && Date.parse(match.createdAt ?? "") || 0
+  const submitted = task && x.phase === "submit" && x.token && /^[a-f0-9]{24}$/.test(x.token)
+    ? Number.parseInt(x.token.slice(0, 12), 16) : 0
+  const since = Math.max(created, submitted)
+  return { server: s.id, thread: id, link: match.link, branch: x.branch,
+    model: effort ? `${key}:${effort}` : key, started: since > 0 && since <= now ? since : now }
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
@@ -664,7 +765,7 @@ if (cmd === "final_req") {
   let tool, args;
   if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
-    args = { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
+    args = req.runId ? { threadId: req.threadId, runId: req.runId, reason: "Superseded builder turn." } : { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
   } else if (mode === "send") {
     tool = "t3_thread_send_attachments";
     args = { threadId: req.threadId, message: req.message, attachments: prepared, clientRequestId: req.clientRequestId };
@@ -691,7 +792,7 @@ if (cmd === "final_parse") {
     if (!id(tid) || typeof link !== "string") process.exit(1);
     console.log(JSON.stringify({ ok: true, threadId: String(tid), link: String(link) }));
   } else if (req.mode === "interrupt") {
-    if (data.threadId !== req.threadId || !id(data.status)) process.exit(1);
+    if (data.threadId !== req.threadId || (req.runId && data.runId !== req.runId) || !id(data.status)) process.exit(1);
     console.log(JSON.stringify({ ok: true }));
   } else {
     if (!(data.ok === true && !("threadId" in data)) &&
@@ -863,7 +964,7 @@ if cmd == "final_req":
     prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
     if mode == "interrupt":
         tool = "t3_thread_interrupt"
-        args = {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
+        args = {"threadId": req["threadId"], "runId": req["runId"], "reason": "Superseded builder turn."} if req.get("runId") else {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
     elif mode == "send":
         args = {"threadId": req["threadId"], "message": req["message"], "attachments": prepared, "clientRequestId": req["clientRequestId"]}
         tool = "t3_thread_send_attachments"
@@ -894,7 +995,7 @@ if cmd == "final_parse":
             sys.exit(1)
         print(json.dumps({"ok": True, "threadId": str(tid), "link": str(link)}))
     elif req["mode"] == "interrupt":
-        if data.get("threadId") != req["threadId"] or not valid_id(data.get("status")):
+        if data.get("threadId") != req["threadId"] or (req.get("runId") and data.get("runId") != req["runId"]) or not valid_id(data.get("status")):
             sys.exit(1)
         print(json.dumps({"ok": True}))
     else:
@@ -1007,7 +1108,7 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
   const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
-  if (okLine) {
+  if (okLine && (!payload.runId || (r.ok && !r.lost))) {
     try {
       const parsed = JSON.parse(okLine.slice("@ichor-mcp-ok ".length)) as { ok?: boolean; threadId?: string; link?: string }
       if (parsed?.ok === true && (payload.mode === "send" || payload.mode === "interrupt" || (typeof parsed.threadId === "string" && parsed.threadId.trim())))
@@ -1034,17 +1135,28 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
-export async function start(s: Server, p: Project, x: { questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
+const startingRoutines = new Set<string>()
+
+export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
   if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
   const flashReview = review && isFlash(x.model)
   if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
+  const routine = x.exactRoutine === true
+  if (routine && !supportedRoutineModel(x.model)) throw new WorkerStartRefused("Unsupported routine model.")
+  if (routine && (review || x.questId !== undefined || x.sound || s.rented || (!forGods(s) && !allowed(p, s))))
+    throw new WorkerStartRefused("This routine needs an approved own server and a separate text thread.")
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
+  const claim = routine ? JSON.stringify([p.id, x.branch]) : undefined
+  if (claim) {
+    if (startingRoutines.has(claim)) throw new WorkerStartUnknown()
+    startingRoutines.add(claim)
+  }
   const free = reserve(s.id, x.questId), begun = await wave(s.id)
   try {
-    const guarded = worker(s) && !!(x.guard || x.beforeSubmit)
+    const guarded = routine || worker(s) && !!(x.guard || x.beforeSubmit)
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
     check()
     try { await ready(s, p, false, guarded ? 1 : 3) }
@@ -1068,7 +1180,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
     let replaceOld: Listed | undefined
 
     // A workspace has one God, and its God stays in one thread unless configure does not take effect.
-    if (x.title.startsWith("[GOD] ")) {
+    if (!routine && x.title.startsWith("[GOD] ")) {
       const list = await titled(s, p, x.title)
       if (!list) throw new Error(`The server ${s.id} does not list its agents.`)
       const old = list[0]
@@ -1119,7 +1231,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
           void (async () => {
             for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
               await new Promise<void>(r => { const t = setTimeout(r, 10_000); t.unref?.() })
-              const l = await look(stale)
+              const l = await look(stale, true)
               if (l.state === "done" || l.state === "failed") { await settle(stale, s); return }
             }
           })().catch(() => {})
@@ -1134,12 +1246,14 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, msg, 120_000)
       const id = read(r.out)?.threadId
       if (typeof id === "string" && (!guarded || id.trim())) {
+        if (routine) return made(id, "") // Verify the branch and configuration below.
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
       if (guarded) {
         const raw = said(r), err = cliError(r, there, x.model)
-        if (!r.lost && modelFailure(raw, there) !== "other") throw new Error(err)
+        if (!r.lost && !routine && modelFailure(raw, there) !== "other") throw new Error(err)
+        if (routine && !r.lost && disabledForProject.test(raw)) throw new WorkerStartRefused(err)
         const noProject = !r.lost && /^(?:error: )?no t3 code project\b/i.test(raw)
         const none = !r.lost && /\bNo thread was created\.(?:\s|$)/.test(raw)
         const offline = /^(?:This rented machine sleeps|The Ichor agent there is not connected)\.$/.test(raw)
@@ -1176,26 +1290,42 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
     }, 180_000)
 
     if (guarded) {
-      const lookup = () => findWorkerStart(s, p, x)
+      const lookup = () => routine ? findRoutineLaunch(s, p, { ...x, server: s.id }) : findWorkerStart(s, p, x)
       const prior = await lookup()
       check()
       if (prior) return prior
       if (prior === undefined) throw new WorkerStartUnknown()
+      if (routine) {
+        const choice = pickScheduleModel(p, forGods(s) ? "god" : "helper", x.model,
+          () => there === x.model && effectiveModel === x.model, s)
+        if ("wait" in choice) throw new WorkerStartRefused(choice.wait)
+        const permission = await projectProvider(s, p, x.model)
+        if (permission !== "enabled") throw new WorkerStartRefused(permission === "disabled"
+          ? "Enable the routine provider for this workspace." : "Could not verify the routine provider for this workspace.")
+        check()
+      }
       await x.beforeSubmit?.()
       check()
       // A negative read cannot rule out a launch still becoming visible.
-      const recover = async () => {
+      const recover = async (expectedId?: string, diagnostic?: string) => {
         const deadline = Date.now() + 8_000
         for (const delay of [0, 250, 750, 1_500]) {
           if (Date.now() + delay >= deadline) break
           if (delay) await Bun.sleep(delay)
-          const found = await probeWorker(s, p, x, deadline)
+          const found = await probeWorker(s, p, x, deadline, routine)
+          if (found && expectedId && found.thread !== expectedId) throw new WorkerStartUnknown()
           if (found) return found
         }
-        throw new WorkerStartUnknown()
+        throw new WorkerStartUnknown(diagnostic)
+      }
+      // A list begun during persistence or transmission can predate the send.
+      const submit = async <T>(send: () => Promise<T>) => {
+        const key = listingKey(s, p)
+        readingWorkers.delete(key)
+        try { return await send() } finally { readingWorkers.delete(key) }
       }
       if (hasSound) {
-        const res = await launchSound()
+        const res = await submit(launchSound)
         if (res.ok) {
           if (!res.threadId) return await recover()
           const link = res.link || (await show(s, res.threadId).then(d => "thread" in d ? d.thread.link : "", () => ""))
@@ -1216,8 +1346,8 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         x.sound!.onFallback?.("Could not send sound; sent words instead")
       }
       check()
-      const res = await cliStart(fallback ?? message)
-      if ("thread" in res) return res
+      const res = await submit(() => cliStart(fallback ?? message))
+      if ("thread" in res) return routine ? await recover(res.thread) : res
       if (res.noProject) known.delete(`${s.id} ${p.id}`)
       if (res.collision) {
         const after = await lookup()
@@ -1226,15 +1356,20 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         throw new WorkerStartUnknown()
       }
       if (res.refused) throw new WorkerStartRefused(`The server ${s.id} started nothing: ${res.err}`)
-      return await recover()
+      // A gateway capacity error alone does not prove that nothing was submitted.
+      return await recover(undefined, routine && modelFailure(res.err, there) !== "other" ? res.err : undefined)
     }
 
+    let submittedReview = false
     let why = `The server ${s.id} does not list its threads.`
     for (let n = 1; n <= 3; n++) {
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
       const there = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel)
+      // Only recover a guarded review after this invocation actually sent its proof.
+      if (review && x.guard && (!x.guard() || (there && !submittedReview))) throw new SendCancelled()
       if (there) return finish(made(there.thread, there.link))
       if (there === null) {
+        submittedReview = true
         if (!hasSound || fallback !== undefined) {
           const res = await cliStart(fallback ?? message)
           if ("thread" in res) return res
@@ -1271,6 +1406,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
               // Only an explicit missing-project refusal permits another CLI start.
               // Keep the built words and delivery record across registration.
               fallback = groupLine(p, x.title) + tellShape(fbBody, p)
+              if (review && x.guard && !x.guard()) throw new SendCancelled()
               const cliRes = await cliStart(fallback)
               if ("thread" in cliRes) return cliRes
               why = cliRes.err
@@ -1284,7 +1420,11 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
       if (n < 3) await Bun.sleep(n * 5_000)
     }
     throw new Error(`The server ${s.id} started nothing: ${why}`)
-  } finally { free(); begun() }
+  } finally {
+    if (claim) startingRoutines.delete(claim)
+    free()
+    begun()
+  }
 }
 
 /** Starts a throwaway scratch thread with sound attachments through the exact same MCP upload + launch code (used for hearing probes). */
@@ -1489,6 +1629,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
 }
 
 export type Look = {
+  provider?: ProviderSignal
   providerLimited?: boolean
   providerBusy?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
@@ -1509,6 +1650,12 @@ export type Look = {
 }
 /** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
 export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
+  pollRental.invalidate(r.server, r.thread)
+  try { return await sendTurn(r, text, sOrOpts, extra) }
+  finally { pollRental.invalidate(r.server, r.thread) }
+}
+
+async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
@@ -1557,9 +1704,21 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
-  if (!serverOf(r)) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  const server = serverOf(r)
+  if (!server) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  if (server.rented) {
+    // Draining turns off placement while the original writer still needs
+    // observation. Only use an established connection, never wake the rental.
+    const draining = server.rented.drain && server.rented.state === "awake" &&
+      server.load?.online && server.agent?.connected && !server.agent.revoked
+    if (!fresh && !draining) return pollRental(server, r, () => reallyLook(r))
+    pollRental.invalidate(r.server, r.thread)
+    if ((!server.on && !draining) || server.rented.state !== "awake") return { state: "unknown", text: "", link: r.link }
+    try { return await reallyLook(r) }
+    finally { pollRental.invalidate(r.server, r.thread) }
+  }
   const h = !fresh && r.link ? hear.heard(r) : undefined
-  if (h) return { state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
+  if (h) return { ...(h.provider && { provider: h.provider }), state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
   hear.compare(r, before, real)
   return real
@@ -1568,7 +1727,10 @@ export async function look(r: Run, fresh = false): Promise<Look> {
 async function reallyLook(r: Run): Promise<Look> {
   const s = serverOf(r)
   if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
-  const d = await show(s, r.thread, 1)
+  const d = await show(s, r.thread, 1, 25_000, false, true)
+  if (s.rented && "thread" in d && d.thread.threadId !== undefined && d.thread.threadId !== r.thread) {
+    return { state: "unknown", text: "", link: r.link }
+  }
   if (!("thread" in d)) {
     const raw = said(d)
     const gone = GONE.test(raw)
@@ -1604,7 +1766,7 @@ async function reallyLook(r: Run): Promise<Look> {
     }
   }
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
-  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt, ...(d.provider && { provider: d.provider }) }
   if (status !== "completed" && status !== "idle") {
     const image = isFlash(r.model) && flashImageDiagnostic(d)
     if (image) return { state: "failed", text: "", link, runCount, updatedAt, why: "The agent failed.", diagnostic: image }
@@ -1682,7 +1844,7 @@ export const stopTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
  */
 export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<void> {
   try {
-    const first = await look(r)
+    const first = await look(r, true)
     if (first.state === "unknown") {
       onSettled?.({ ok: false, why: first.why ?? "The server did not answer." })
       return
@@ -1709,7 +1871,7 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
     try {
       for (const end = Date.now() + stopTiming.waitMs; Date.now() < end;) {
         await Bun.sleep(stopTiming.pollMs)
-        const l = await look(r)
+        const l = await look(r, true)
         if (l.state === "done" || l.state === "failed" || l.state === "asks") {
           const res = await settle(r)
           onSettled?.(res)
@@ -1750,4 +1912,10 @@ export function answer<T>(text: string): T | undefined {
   }
   const from = text.indexOf("{")
   return from < 0 ? undefined : object(text.slice(from, text.lastIndexOf("}") + 1))
+}
+
+/** Acknowledgement alone never proves that the worker stopped. */
+export async function interruptWriter(s: Server, threadId: string, runId: string) {
+  if (!threadId || !runId) return false
+  return (await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)).ok
 }

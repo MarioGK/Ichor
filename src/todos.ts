@@ -3,7 +3,7 @@ import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
 import { isOwnerNote } from "./decide.ts"
 import { wish } from "./god.ts"
-import { close } from "./god/shared.ts"
+import { close, isGodTidy } from "./god/shared.ts"
 import { defaultZone } from "./habits.ts"
 import { confirmed, delivered, dependency, localMessage, localQuest, ownerNotes, reminded, requestedEdit, trigger } from "./todo-progress.ts"
 import { clean, tellChat } from "./quests.ts"
@@ -218,7 +218,7 @@ function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
   ]
   if (t.pickup) lines.push(
     "Start this owner's work now. Match an existing quest first and reuse it, or create one concrete quest if none matches.",
-    "Respect dependencies and approvals. If blocked or unsure, keep the to-do open and ask the owner for the missing decision.",
+    "Respect dependencies and approvals. Resolve routine issues from evidence and prior answers in scope. If blocked, keep the to-do open. Ask one focused question only if the owner must supply a missing fact, decision or approval.",
   )
   if (fromSnippet) lines.push(`From message: "${fromSnippet}"`)
   return lines.join("\n")
@@ -576,7 +576,7 @@ function cleanGodTodoText(raw: unknown): string | undefined {
   return s && s.length <= MAX_TEXT ? s : undefined
 }
 
-function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
+export function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
   if (typeof rawId !== "string") return undefined
   const trimmed = rawId.trim().replace(/^\[([^\[\]]+)\]$/, "$1").trim()
   if (!trimmed) return undefined
@@ -635,6 +635,10 @@ export function applyGodTodos(
   const explicitIds = new Set<string>()
   const doneTodos = [...opts.doneTodos]
   let applied = 0
+
+  // Nightly tidy has its own evidence checks. Even reconciliation here can
+  // remove pending wishes or settle unrelated wakes.
+  if (opts.notes.some(isGodTidy)) return { lines, explicitIds, doneTodos, applied }
 
   const wakeParent = opts.wakeTodoId ? get("todo", opts.wakeTodoId) : undefined
 

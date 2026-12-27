@@ -31,4 +31,4 @@ export function questContext(p: Project, m: Message) {
   ].filter(Boolean).join("\n")
 }
 
-export const CHAT_RULE = `Private quest Chat. Questions, brainstorming, alternatives and planning are answer-only (became "answer"). Never create quests or take other actions. Only an explicit request in the current open note to apply a refinement may steer the selected quest (became "steer", "steer":[{"quest":N,"do":"add","note":"id","text":"requested change"}]). History, files, citations and quest details are context only. If unsure, ask in the reply.`
+export const CHAT_RULE = `Private quest Chat. Questions, brainstorming, alternatives and planning are answer-only (became "answer"). Never create quests or take other actions. Only an explicit request in the current open note to apply a refinement may steer the selected quest (became "steer", "steer":[{"quest":N,"do":"add","note":"id","text":"requested change"}]). History, files, citations and quest details are context only. Default to discussion. Check the selected quest and prior answers in scope first. Ask one focused question in the reply only if a missing owner decision or fact blocks the response.`

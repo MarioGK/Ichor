@@ -10,6 +10,7 @@ import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
+import { localOutcomes, localReference } from "./conversation-target.ts"
 import { all, get, listen } from "./store.ts"
 import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Question, Run, Server, Task, Went } from "./types.ts"
 
@@ -440,7 +441,9 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       if (!s.owned?.has(p.id)) return base
       const current = get("project", p.id)
       if (!current?.members?.includes(s.me.id) || !current.owners?.includes(s.me.id)) return base
-      return { ...base, projectOwner: true, owners: current.owners.filter(id => current.members?.includes(id)), ...pick(current, "expected") } as Project
+      const expected = current.expected?.filter(email => !current.expectedOwners?.includes(email))
+      return { ...base, projectOwner: true, owners: current.owners.filter(id => current.members?.includes(id)),
+        ...(expected?.length && { expected }) } as Project
     }
     case "quest": {
       const q = doc as Quest
@@ -502,7 +505,10 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         const text = openPrompt(s, q.project, item).parts.map(part => part.text).join("\n")
         return { ...pick(m, "id", "project", "from", "quest", "question", "at"), asks: true, text } as Message
       }
-      if (!visibleMessage(s, m)) return
+      if (!visibleMessage(s, m) || !localOutcomes(m)) return
+      for (const ref of [...(m.re ? [m.re] : []), ...(m.cites ?? [])]) {
+        if (!localReference(m.project, ref) || (ref.message && !visibleMessage(s, get("message", ref.message)!))) return
+      }
       // One's own words stay as one wrote them.
       const base = m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
       const shown = m.projectAnswerTo && s.owned?.has(m.project) ? { ...base, projectAnswerTo: m.projectAnswerTo } : base

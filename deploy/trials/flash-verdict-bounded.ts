@@ -115,3 +115,15 @@ await scenario("Flash verdict bounded recovery accepts a supported short correct
   const done = await c.waitFor(first.id, q => q.state === "delivered")
   need(calls.length === 2 && calls.every(t => t.thread === first.judge?.thread) && done.evidence?.[0]?.includes("greeting.txt"), "Duplicate or unsupported correction")
 })
+
+await scenario("Flash verdict bounded recovery rejects screenshot paths alone even after a correction", async c => {
+  let firstThread = ""
+  const { first, calls } = await review(c, false, t => {
+    firstThread ||= t.thread
+    if (t.thread !== firstThread) return supported(t)
+    return json({ passed: true, evidence: ["/tmp/save.png"], asked: [{ of: 1, there: true, saw: "phone.webp" }] })
+  })
+  const done = await c.waitFor(first.id, q => q.state === "delivered")
+  need(calls.length === 3 && calls[1]?.thread === firstThread && calls[2]?.thread !== firstThread &&
+    done.evidence?.[0]?.includes("greeting.txt"), "Screenshot paths alone passed or no correction was offered")
+})

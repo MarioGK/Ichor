@@ -164,16 +164,25 @@ try {
     need(qRunNow.campaign?.order === 1 && qNext?.campaign?.id === qRunNow.campaign.id && qNext.campaign.order === 2,
       `god.apply() new quest from Message.about must join campaign: qRun=${JSON.stringify(qRunNow.campaign)} qNext=${JSON.stringify(qNext?.campaign)}`)
 
-    // Reply in chat (m.re.quest) -> joins same campaign at order 3.
-    const mReply = god.wish(p2, { text: "Also export audit trail", by: ownerUser.id, re: { quest: qRun.id, from: "god", text: "CSV export" } })
-    god.apply(p2, [mReply], {
-      reply: "Opened.",
-      asks: false,
-      notes: [{ id: mReply.id.slice(-6), became: "quest" }],
-      quests: [{ title: "Audit trail export", goal: "Export audit trail.", notes: [mReply.id.slice(-6)] }],
-    }, { ...run, thread: "t-add-2", started: Date.now() + 1 })
+    // An additive reply refines the open quest even if the God proposes a new one.
+    function reply(text: string, title: string, goal: string) {
+      const m = god.wish(p2, { text, by: ownerUser.id, re: { quest: qRun.id, from: "god", text: "CSV export" } })
+      god.apply(p2, [m], {
+        reply: "Opened.",
+        asks: false,
+        notes: [{ id: m.id.slice(-6), became: "quest" }],
+        quests: [{ title, goal, notes: [m.id.slice(-6)] }],
+      }, { ...run, thread: "t-add-" + m.id, started: Date.now() })
+      return store.get("message", m.id)!.became
+    }
+    const added = reply("Also export timestamps", "Timestamp export", "Export timestamps.")
+    need(added?.kind === "steer" && added.quest === qRun.id && !store.all("quest").some(q => q.title === "Timestamp export"),
+      "An additive reply must stay on the open quest.")
+
+    // A separate quest requested by reply (m.re.quest) joins the campaign at order 3.
+    const separate = reply("Create a separate quest to export audit trail", "Audit trail export", "Export audit trail.")
     const qReplyNext = store.all("quest").find(q => q.project === p2.id && q.title === "Audit trail export")
-    need(qReplyNext?.campaign?.id === qRunNow.campaign!.id && qReplyNext.campaign.order === 3,
+    need(separate?.kind === "quest" && separate.quest === qReplyNext?.id && qReplyNext?.campaign?.id === qRunNow.campaign!.id && qReplyNext.campaign.order === 3,
       `god.apply() new quest from m.re.quest must join campaign at order 3: ${JSON.stringify(qReplyNext?.campaign)}`)
 
     // Unrelated quest posted via postNear without Held.chain must NOT get a campaign.

@@ -28,10 +28,19 @@ export function probeKey(model: string): string {
 /** Models that a workspace wanted on a rented machine without having them in its settings. They are asked there too. */
 export const wished = new Map<string, Set<string>>()
 type Asked = { rented?: { project?: string; answers?: Record<string, number> } }
+// Eligibility callbacks may consult answers(). A synchronous capacity read
+// must not schedule a new model probe on a newly arrived rental.
+let checkingCapacity = false
+export function readModelSupport(check: () => boolean) {
+  const previous = checkingCapacity
+  checkingCapacity = true
+  try { return check() } finally { checkingCapacity = previous }
+}
+
 /** Whether this machine has seen the model answer: yes, no, or nobody has asked it yet. */
 export function answers(s: Asked, model: string): boolean | undefined {
   if (!rentedCan(model)) return false
   const key = probeKey(model), at = s.rented?.answers?.[key]
-  if (at === undefined) { const p = s.rented?.project ?? ""; wished.set(p, (wished.get(p) ?? new Set()).add(key)) }
+  if (at === undefined && !checkingCapacity) { const p = s.rented?.project ?? ""; wished.set(p, (wished.get(p) ?? new Set()).add(key)) }
   return at === undefined ? undefined : at > 0
 }

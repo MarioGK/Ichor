@@ -2,7 +2,7 @@
  * What a restart must not lose while threads are cleared: the thread about to be settled is written down first
  * (`pendingThread`), and counted as cleared only once its server says so.
  */
-import { all, get, save } from "./store.ts"
+import { all, confirmWrite, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Routine } from "./types.ts"
 
@@ -67,14 +67,40 @@ export async function reconcileAll(): Promise<void> {
 }
 
 /**
- * Settles one thread for the run `id`. The caller has just seen it unsettled, so an older intent for it never
- * took effect. `unsure` means that nobody knows whether it was cleared: the record keeps the intent, and as it
- * holds only one, the run must settle nothing more.
+ * Record the intent before the final safety checks. A skipped candidate releases
+ * only its own intent. Once submitted, only a server answer can release it.
  */
-export async function settleKept(id: string, item: Item): Promise<{ ok: true } | { ok: false; why?: string; unsure: boolean }> {
-  for (const r of all("routine")) if (r.id !== id && r.kind === "threads") forget(r.id, item)
+export async function prepareSettlement(id: string, item: Item) {
   const before = record(id)
-  if (before) save("routine", { ...before, pendingThread: item })
+  if (before?.state !== "running" || before.pendingThread) throw new Error("Thread cleanup is no longer ready.")
+  const check = () => {
+    const current = record(id)
+    if (current?.state !== "running" || current.pendingThread !== item) throw new Error("Thread cleanup changed during inspection.")
+  }
+  let submitted = false
+  const cancel = () => {
+    if (!submitted && record(id)?.pendingThread === item) forget(id, item)
+  }
+  save("routine", { ...before, pendingThread: item })
+  try {
+    await confirmWrite("routine", id)
+    check()
+  } catch (error) {
+    cancel()
+    throw error
+  }
+  return {
+    item,
+    [Symbol.dispose]: cancel,
+    settle() {
+      check()
+      submitted = true
+      return settleKept(id, item)
+    },
+  }
+}
+
+async function settleKept(id: string, item: Item): Promise<{ ok: true } | { ok: false; why?: string; unsure: boolean }> {
   const res = await t3.settle({ server: item.server, thread: item.thread })
   const state = res.ok ? "settled" : await ask(item)
   if (state === "settled") {

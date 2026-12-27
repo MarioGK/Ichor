@@ -1,10 +1,11 @@
 import { isOwnerNote } from "../decide.ts"
 import { buildsOnNumbers } from "../first.ts"
+import { kindOf } from "../kinds.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { improve, stage } from "../same.ts"
 import { all, get } from "../store.ts"
 import type { Project, Quest, RunTurn } from "../types.ts"
-import { refinement } from "./refinement.ts"
+import { explicitRefs, refinement } from "./refinement.ts"
 import { guest, noteMedia, otherGodNote, type Note } from "./shared.ts"
 
 // Compare whole requirements, never fuzzy titles or a substring of a negated instruction.
@@ -24,8 +25,22 @@ function covered(q: Quest, requirement: string) {
 
 type Resolution = { kind: "skip" } | { kind: "ask" } | { kind: "same" | "steer" | "quest"; q: Quest }
 
+// “This one” can name the owner's attached picture. Never infer a quest
+// target from a model's title or from a stale attachment count.
+function pictureResize(m: Note) {
+  if (!m.re?.message || m.re.files !== 1 || m.media?.length || m.cites?.length || m.quest || m.projectAnswerTo ||
+    !/^(?:please\s+)?make\s+(?:this one|it)\s+(?:bigger|larger|smaller|wider|taller|narrower|shorter)[.!]?$/i.test(m.text)) return false
+  const parent = get("message", m.re.message)
+  if (!parent || parent.project !== m.project || parent.from !== "you" || parent.by !== m.by ||
+    parent.quest || parent.about || parent.questChat || parent.re || parent.cites?.length || parent.became?.quest ||
+    parent.became?.also?.length || parent.media?.length !== 1 || explicitRefs(parent.text).length || ownerOnlyMessage(m)) return false
+  const image = get("media", parent.media[0]!)
+  return image?.project === m.project && image.by === m.by && !image.ownerOnly &&
+    (image.kind ?? kindOf({ name: image.name, type: image.type, head: new Uint8Array() }).kind) === "picture"
+}
+
 // A model proposal supplies the note ID only. Re-read the source and target even on a continued turn.
-export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m: Note) => string): Resolution | undefined {
+export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m: Note) => string, newQuestOnly: boolean): Resolution | undefined {
   const m = get("message", note.id)
   const project = get("project", p.id)
   if (!project || project.archived || !m || m.project !== p.id || m.from !== "you") return { kind: "skip" }
@@ -51,11 +66,15 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
     return { kind: "skip" }
   }
   if (m.note !== "open") return { kind: "skip" }
+  if (request.kind === "ask" && !context.size && newQuestOnly && pictureResize(m)) return
   if (request.kind === "ask" || context.size > 1) return { kind: "ask" }
   const quests = all("quest").filter(q => q.project === p.id)
   const targets = quests.filter(q => q.n === request.n)
   const q = targets[0]
   if (!q || targets.length !== 1 || (context.size && !context.has(q.n))) return { kind: "ask" }
+
+  const cited = new Set(m.cites?.flatMap(c => c.quest ? [c.quest] : []))
+  if (cited.size === 1 && !cited.has(q.id)) return { kind: "ask" }
 
   // The write and note closure are separate. Recover the first write even if the quest has since shipped.
   if (q.better?.some(b => b.notes?.includes(m.id))) return { kind: "steer", q }
@@ -80,6 +99,6 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
     media: noteMedia(project, [m]), by: m.by, note: true, notes: [m.id],
   })
   if (result.id !== q.id) return { kind: "quest", q: result }
-  turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, do: "add", text, notes: [m.id] }]
+  turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, questId: q.id, resultId: result.id, do: "add", text, notes: [m.id] }]
   return { kind: "steer", q: result }
 }

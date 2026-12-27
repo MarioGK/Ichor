@@ -2,6 +2,8 @@
 import { closeQuestions } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
+import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proof.ts"
+import { ICHOR_TSC_ID, needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { git } from "../git.ts"
 import { known, knows } from "../leaders.ts"
 import { isFlash } from "../model-sets.ts"
@@ -30,6 +32,7 @@ import { FETCH_COMMIT } from "./part-join.ts"
 import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
 import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
 import { flashStop } from "./flash-recovery.ts"
+import { flashObservation } from "./flash-verdict.ts"
 import { repair } from "./repair.ts"
 
 export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
@@ -57,6 +60,12 @@ export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
 
 export async function judging(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
+  const ichor = needsIchorTypecheck(p)
+  if (ichor) {
+    const latest = fresh(q)
+    if (latest?.state !== "judging" || latest.project !== p.id) return
+    q = latest
+  }
   // A finished quest that clashes with main is tried on its own version while it waits. When the Angel has passed it, it waits for its turn.
   if (q.unjoin && !testing.has(q.id)) {
     const back = await git(p, `git push -q -f origin "origin/$B:refs/heads/$B-was"
@@ -68,6 +77,18 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   }
   const early = !!q.clash
   if (testing.has(q.id) || (early && q.passed)) return
+  if (ichor && (q.short || (q.judge ? !currentReview(q) : q.provedCommit !== undefined && !candidate(q)))) {
+    const why = "The Angel needs current TypeScript proof and a fresh review."
+    const reset = move(q, { judge: undefined, short: undefined, passed: undefined, why,
+      provedCommit: undefined, tested: undefined,
+    }, ...closeWait(q))
+    if (reset) for (const old of new Set([q.judge, q.short?.by])) {
+      if (!old || old.ended) continue
+      closeQuestions(q, why, item => item.thread === old.thread)
+      void t3.retireReview(old)
+    }
+    return
+  }
   // The Angel had passed it before the short helper check went away. The test before going live takes its place.
   if (q.short && q.short.by && q.judge && !q.judge.ended && q.judge.thread !== q.short.by.thread) void halt(q.judge)
   if (q.short) return void move(q, { state: "pushing", judge: q.short.by ?? q.judge, short: undefined, why: undefined }, ...closeWait(q), { what: "pushing" })
@@ -92,7 +113,7 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
     if (early && !cur.commit) {
       const own = await git(p, `echo "@head $(git rev-parse "origin/$B")"`, { B })
       if (!own.ready) return wait(cur, gitWait(own.err))
-      const commit = /^@head ([0-9a-f]{40,64})$/m.exec(own.out)?.[1], latest = fresh(cur)
+      const commit = /^@head ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(own.out)?.[1], latest = fresh(cur)
       if (!commit) throw new Error(`The branch of the quest is gone: ${own.err}`)
       if (!latest?.clash || latest.state !== "judging" || latest.judge) return
       const stored = move(latest, { commit })
@@ -126,7 +147,7 @@ if [ "\${SMALL:-0}" = "1" ]; then
 fi`, { B, CARS: cars.map(o => `origin/${branchOf(o)}`).join(" "), ...(cur.small && { SMALL: "1" }) })
       if (get("project", p.id)?.archived) return
       if (!m.ready) return wait(cur, gitWait(m.err))
-      const own = /^@own ([0-9a-f]{40,64})$/m.exec(m.out)?.[1], turn = fresh(cur)?.turn
+      const own = /^@own ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1], turn = fresh(cur)?.turn
       if (own && turn?.with?.length && !turn.before) save("quest", { ...fresh(cur)!, turn: { ...turn, before: own } } as Kept)
       if (/^@conflict$/m.test(m.out)) {
         const latest = fresh(cur) ?? cur
@@ -135,8 +156,8 @@ fi`, { B, CARS: cars.map(o => `origin/${branchOf(o)}`).join(" "), ...(cur.small 
         const other = latest.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined)
         return askTurn(p, latest, { files, other, from: mainFrom(latest) })
       }
-      const commit = /^@head ([0-9a-f]{40,64})$/m.exec(m.out)?.[1]
-      const onto = /^@onto ([0-9a-f]{40,64})$/m.exec(m.out)?.[1]
+      const commit = /^@head ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1]
+      const onto = /^@onto ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1]
       if (!m.ok || !commit) throw new Error(`The quest could not be put together with ${p.branch}: ${m.err}`)
       if (cur.small) smallRawDiff = extractBlock(m.out, "@diff-start", "@diff-end")
       const latest = fresh(cur)
@@ -173,6 +194,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       cur = checked
     }
     if (cur.provedCommit !== cur.commit) {
+      if (ichor) return // Even an empty plan waits for the workshop.
       const plan = collectQuestProofs(tasksOf(cur), cur.proofs, cur.scope)
       // The next free workshop takes it, together with other quests that are ready.
       if (plan.runWants.length) return
@@ -184,22 +206,37 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
     const stop = flashStop(beforeJudge)
     if (stop) return stuck(beforeJudge, stop, "answer")
+    const checked = ichor ? candidate(beforeJudge) : undefined
+    if (ichor && !checked) return
     const starts = (beforeJudge.starts ?? 0) + 1
+    let reserved = false
+    const canStart = () => {
+      const cur = fresh(beforeJudge)
+      return reserved && cur?.state === "judging" && cur.project === p.id && !cur.judge && cur.starts === starts && candidate(cur) === checked
+    }
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
     const r = await agent(p, "judge", q.id, {
       title: t3.titles.judge(beforeJudge),
-      base: `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`,
+      reviewGuard: ichor ? canStart : undefined,
+      base: ichor ? beforeJudge.tested!.commit : `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`,
       media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
       // Build the prompt after placement so quest choices and stand-ins get their own review format.
       review: async model => {
         const flash = isFlash(model)
         const proofs = (await Promise.all((beforeJudge.proofs ?? []).map(pr =>
-          flash && pr.state === "ok"
+          ichor && pr.id === ICHOR_TSC_ID
+            ? ichorReviewProof(pr, beforeJudge.findings)
+            : flash && pr.state === "ok"
             ? formatProofsList([pr], 360, undefined, true)
             : pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
             ? formatProofsList([pr], Math.max(240, (pr.what.run?.length ?? 0) + 135))
             : formatProofs([pr], 600)
         ))).join("\n") || undefined
+        // Reserve the branch before submission. After a crash T3 can otherwise
+        // rediscover an earlier thread by title and branch alone.
+        const cur = fresh(beforeJudge)
+        if (ichor && flash && cur?.state === "judging" && !cur.judge && cur.starts === beforeJudge.starts &&
+            candidate(cur) === checked) reserved = !!move(cur, { starts })
         return {
           branch: `${B}${flash ? FLASH_BRANCH : "-judge-"}${starts}`,
           message: files => beforeJudge.small
@@ -216,8 +253,10 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if ("wait" in r) return wait(beforeJudge, r)
     // Words that were added meanwhile made a new task, so this judge is one too early.
     const now = fresh(beforeJudge)
+    if (ichor && (!canStart() || !isFlash(r.model) || !canResumeReview(r))) return t3.retireReview(r)
+    const judge = ichor ? { ...r, candidate: checked, reviewedThread: r.thread } : r
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
-    if (get("project", p.id)?.archived || !move(beforeJudge, { judge: r, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
+    if (get("project", p.id)?.archived || !move(beforeJudge, { judge, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
       ...(isFlash(r.model) && now?.slow?.told && { slow: { ...now.slow, told: undefined } }),
     }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
@@ -225,6 +264,11 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const att = await attend(p, { who: "judge", questId: q.id })
   if (att.handled) return
   const { q: now, run: r, look: l } = att
+  const stillCurrent = () => {
+    const cur = fresh(now)
+    return !!cur && cur.state === "judging" && unchanged(cur.judge, r) && currentReview(cur, r)
+  }
+  if (ichor && !stillCurrent()) return
   const flash = isFlash(r.model)
   if (l.state === "busy") {
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...r, link: l.link } }) as Kept : now
@@ -235,7 +279,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const elapsed = Date.now() - runSince(r)
     if (nudgeAt && !cur.slow?.told && elapsed > nudgeAt) {
       save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
-      tellRun(r, () => flash ? FLASH_REVIEW_NOW : prompts.LOOK_NOW, keepJudge(cur), { guardAsk: "judge" })
+      tellRun(r, () => flash ? FLASH_REVIEW_NOW : prompts.LOOK_NOW, keepJudge(cur), { guardAsk: "judge", guard: ichor ? stillCurrent : undefined })
         .catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
       return
     }
@@ -271,7 +315,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)
   const asked = readAsked(a.asked, new Set((now.proofs ?? []).map(pr => pr.id)))
   if (!applied.musts.length) {
-    if (!evidence.length && !asked?.some(x => x.saw)) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+    const observed = flash ? flashObservation : Boolean
+    if (!evidence.some(observed) && !asked?.some(x => observed(x.saw))) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
     // Flash can provide useful proof in evidence without filling out every optional field.
     if (!flash && hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }
@@ -289,7 +334,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     }
     const [files, parts] = await Promise.all([changedFiles(p, now, B), partFiles(p, now)])
     const after = fresh(now)
-    if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
+    if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
     return repair(after, applied.musts.map(m => m.text), judge, false, {
       files,
       findings: applied.findings,
@@ -332,7 +377,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   }
   void settle(judge)
   const after = fresh(now)
-  if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r)) return
+  if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
   const oldPair = (after.shots ?? []).filter(s => !!s.pair)
   const existingShots = (after.shots ?? []).filter(s => !s.pair)
   const left = angelRoom(existingShots)
