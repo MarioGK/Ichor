@@ -51,6 +51,22 @@ function technicalQuestion(text: string, worker: KeptTask | undefined) {
     && /^(?:can|has|is|did|are|could)\b/.test(question)
 }
 
+// Legacy cards can paraphrase the saved retry question after a lost review.
+// Require both versions to request the same review of this checked revision.
+function resumeReview(q: Kept, text: string) {
+  if (!q.commit || q.provedCommit !== q.commit || text.split("?").length !== 2 || !text.endsWith("?")) return false
+  const request = `Should Q${q.n} resume Flash review`
+  const [facts, rest, extra] = text.split(request)
+  if (rest === undefined || extra !== undefined) return false
+  if (facts) {
+    const rev = /\bat ([a-f0-9]{8,64})\.\s*$/.exec(facts)?.[1]
+    if (!rev || !q.commit.startsWith(rev) || !facts.startsWith(`Quest ${q.n}: `)) return false
+    const context = facts.slice(facts.indexOf(":") + 1).replace(rev, "")
+    if (!/^(?:[.,\s]|(?:the|first|second|angel|returned|a|late|valid|finding|that|ichor|missed|failed|during|git|fetch|i|confirmed|audio|regression|at)\b)+$/i.test(context)) return false
+  }
+  return /^(?: with (?:that|the recovered) finding(?: that repair tasks resend old audio)?,?)? (?:once|after) Beta(?:[’']s workspace preparation)? recovers\?$/.test(rest)
+}
+
 export function technicalRecovery(q: Kept, text?: string, capacity = false): boolean {
   const p = get("project", q.project), h = q.help
   if (!p || p.archived || get("quest", q.id) !== q || !h || h.state === "waiting" || (text !== undefined && !text)
@@ -61,7 +77,7 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
 
   const c = h.case
   if (c ? !slowHelp.on || q.state !== "judging" || c.what !== "twice" || c.step !== "judge" || q.judge
-    || !c.causes?.every(cause => cause === "answer") : !stuckHelp.on || q.state !== "stuck") return false
+    || !(c.causes?.every(cause => cause === "answer") || (c.causes?.[0] === "server" && c.causes[1] === "answer")) : !stuckHelp.on || q.state !== "stuck") return false
   const tasks = tasksOf(q) as KeptTask[]
   if (hasLiveAgent(q, tasks) || buildOnBlockers(q).length || tasks.some(t => t.workerStart || (t.check && !t.check.ended))) return false
   const unfinished = tasks.filter(t => t.state !== "done")
@@ -81,7 +97,8 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
       || !/^The Angel gave no verdict with proof\b/.test(q.why ?? "")
       || (q.flashFailures?.commit === q.commit && q.flashFailures.stop)) return false
   }
-  if (text !== undefined && !capacity && !technicalQuestion(text, worker)) return false
+  const resume = !!c && !!text && resumeReview(q, text)
+  if (text !== undefined && !capacity && !resume && !technicalQuestion(text, worker)) return false
   const key = c ? caseReasonKey(c) : reasonKey(q, cause, tasks)
   if (h.reasons.some(r => sameReason(r.key, key, cause) && r.tries >= REASON_MAX_TRIES)) return false
 
@@ -89,7 +106,7 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
   if (text === undefined && (wake || get("message", fixChatId(q.id, h.n)))) return false
   if (wake && !matchesWake(wake, q, h.n)) return false
   const chat = get("message", fixChatId(q.id, h.n))
-  if (chat && !capacity && (!text || !chat.text.endsWith(text) || !technicalQuestion(chat.text, worker))) return false
+  if (chat && !capacity && !(resume && resumeReview(q, chat.text)) && (!text || !chat.text.endsWith(text) || !technicalQuestion(chat.text, worker))) return false
   if (chat && (chat.project !== p.id || chat.quest !== q.id || chat.from !== "god" || !chat.asks || chat.to
     || all("message").some(m => m.project === p.id && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id)))) return false
 

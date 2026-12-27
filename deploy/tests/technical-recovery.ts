@@ -61,6 +61,24 @@ try {
   assert.equal(current(twenty).tries, 2)
   console.log("Both stored Flash questions returned to mandatory review once with the checked commit intact")
 
+  function mixed(n: number, extra = "") {
+    const question = `Should Q${n} resume Flash review with the recovered finding that repair tasks resend old audio, after Beta’s workspace preparation recovers?`
+    const q = make(n, question, { state: "judging", judge: undefined, tries: 2, looked: ["judge:twice"],
+      help: { state: "asked", question, n: 3, total: 0, reasons: [], case: {
+        what: "twice", step: "judge", since: at, line: failure, key: "judge:twice", run: run(n),
+        causes: ["server", "answer"], reasons: ["Server did not answer.", failure],
+      } } })
+    const chat = get("message", fixChatId(q.id, 3))!
+    save("message", { ...chat, text: `Quest ${n}: The first Angel returned a late, valid finding that Ichor missed. The second failed during Git fetch.
+I confirmed the audio regression at aaaaaaaaa. Should Q${n} resume Flash review with that finding once Beta recovers?${extra}` })
+    return q
+  }
+  const recovered = mixed(4), purchase = mixed(40, " Approve a purchase?")
+  slowWatchTick(() => {})
+  check(recovered)
+  assert.equal(current(purchase).help?.state, "asked")
+  console.log("An interrupted server followed by a failed review resumed. A separate approval stayed open.")
+
   function timeout(n: number, task: number, question: string) {
     const q = make(n, question, { judge: undefined, why: "Not done in time for the second time.",
       events: [{ at, what: "stuck", cause: "plans" }] })
