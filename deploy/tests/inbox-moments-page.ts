@@ -13,7 +13,8 @@ import { MOMENT_INFO } from "../../src/web/effects/types.ts"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
-const required = process.argv.includes("--require-browser")
+const replayOnly = process.argv.includes("--replay-only")
+const required = replayOnly || process.argv.includes("--require-browser")
 if (!findChromium()) {
   console.log("Inbox moments unproven. Chromium unavailable.")
   process.exit(required ? 1 : 0)
@@ -323,13 +324,15 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
     await page.goto(live.url+"/#inbox")
     await page.waitFor('document.hasFocus() && document.querySelectorAll(".ib-item .gask-part-input").length>=6')
     await page.eval("document.fonts.ready.then(()=>true)")
-    await batch("wound",[["wound",1]])
-    await batch("back",[["back",2]])
-    await batch("stuck",[["stuck",3]])
-    await batch("same",[["back",4],["wound",4]])
-    await batch("separate",[["wound",5],["wound",6]])
+    if (!replayOnly) {
+      await batch("wound",[["wound",1]])
+      await batch("back",[["back",2]])
+      await batch("stuck",[["stuck",3]])
+      await batch("same",[["back",4],["wound",4]])
+      await batch("separate",[["wound",5],["wound",6]])
+    }
     await batch("replay",[["wound",7],["back",8],["stuck",9]],true)
-    if (old && !capture) return
+    if (replayOnly || (old && !capture)) return
     await prefs("calm")
     await batch("calm-long",[["wound",10]])
     await prefs("wild")
@@ -403,11 +406,11 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
       live.change("quest","q"+(n+1),finding)
       await page.waitFor(`readyFrame("wound/q${n}") && report.dispatches.length===2`)
       if (reason==="navigation") {
-        await page.goto(live.url+"/#menu")
+        await page.eval('location.hash="menu"')
         await page.waitFor('!document.querySelector(".ib-page")')
       } else live.change("project","Harbour",{projectOwner:false})
       await page.waitFor(idle,{timeout:1500,label:reason+" did not clear active Inbox scene"})
-      if (reason==="navigation") await page.goto(live.url+"/#inbox")
+      if (reason==="navigation") await page.eval('location.hash="inbox"')
       await page.waitFor(inbox)
       await page.eval('dispatchEvent(new Event("focus"))')
       await Bun.sleep(captionMs(MOMENT_INFO.wound.label+" "+captionFor({name:"wound",questN:n,questTitle:"Quest "+n}))+500)
@@ -418,8 +421,20 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
   } finally { live.close() }
 }
 
+async function eachWidth(check: (page: Page, width: number) => Promise<void>) {
+  // Keep the real reading clocks. Each width has its own Chromium profile,
+  // live connection and screenshot names, so their waits can overlap.
+  const results = await Promise.allSettled(widths.map(width => withPage(async page => {
+    await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
+    await check(page, width)
+  })))
+  for (const result of results) if (result.status === "rejected") throw result.reason
+}
+
 async function suite(makeLive: typeof fakeLive, label: string, old: boolean) {
-  for (const width of widths) await withPage(page=>run(page,width,makeLive,label,old))
+  // fakeLive caches the finished bundle. Prepare it once before the three pages race to build it.
+  await (await makeLive({})).close()
+  return eachWidth((page, width) => run(page, width, makeLive, label, old))
 }
 
 if (required && !capture) {
@@ -437,17 +452,15 @@ if (!process.argv.includes("--capture-before")) await suite(fakeLive,capture ?? 
 assert.deepEqual(failures,[])
 
 // Visible card followed by offscreen updates in the same reading queue.
-if (!capture) {
+if (!capture && !replayOnly) {
   const shots = process.env.INBOX_SHOTS
   if (shots) mkdirSync(shots, { recursive: true })
   const before = process.argv.includes("--capture-before")
-  await withPage(async page => {
-    await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
+  await eachWidth(async (page, width) => {
     await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source:
       'localStorage.setItem("effects", JSON.stringify({strength:"strong", offered:true, sound:false}))' })
-    for (const width of [360, 390, 1440]) {
-      const mobile = width < 500
-      const live = await fakeLive({
+    const mobile = width < 500
+    const live = await fakeLive({
         project: [god("Lantern")], leader: [leader("Ash", "Lantern")],
         quest: [
           ...["Beacon", "Juniper", "Kestrel"].map((title, i) =>
@@ -459,8 +472,8 @@ if (!capture) {
             }],
           })),
         ],
-      })
-      try {
+    })
+    try {
         await page.setViewport({ width, height: 844, mobile, touch: mobile, scale: 1 })
         await page.goto(live.url + "/#inbox")
         await page.waitFor('document.hasFocus() && document.querySelectorAll(".ib-item .gask-part-input").length>=6')
@@ -481,7 +494,7 @@ if (!capture) {
         if (shots) await page.shot(shots + "/" + width + "-replay.png")
         if (before) {
           console.log(width,"before",await page.eval('[!!document.querySelector(".effect-scene"),document.querySelector("[data-effect-caption]")?.innerText]'))
-          continue
+          return
         }
         assert(await page.eval('!document.querySelector(".effect-scene")'), "a visible Inbox card must not launch a separate animation")
         const verify = async (name: "wound" | "back" | "stuck", title: string, id: number) => {
@@ -538,7 +551,6 @@ if (!capture) {
         await page.waitFor('choice.getAttribute("aria-pressed")==="true"')
         await page.eval('dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"none",offered:true})}))')
         assert(await page.eval('!document.querySelector("[data-effect-caption]")'))
-      } finally { await live.close() }
-    }
+    } finally { await live.close() }
   })
 }
