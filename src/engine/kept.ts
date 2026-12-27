@@ -43,6 +43,8 @@ export type Kept = Quest & {
   earlier?: UndoRange[]
   /** The notes that it was made from. */
   notes?: string[]
+  /** Original prefix of notes before private additions, and authenticated posting action if any. */
+  posting?: { notes: number; creator?: string }
   requesterHops?: Record<string, number>
   learned?: { memory: string[]; skills: { name: string; text: string }[] }
   helped?: string[]

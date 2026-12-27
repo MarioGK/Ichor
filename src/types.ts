@@ -636,7 +636,7 @@ export type Happened = {
   step?: StepKind
   from?: MergeFrom
   why?: string
-  /** True when a member added this directly through a quest action without a chat message. */
+  /** True when a person added this directly through a quest action without a chat message. */
   direct?: boolean
 }
 export type LeftOver =
@@ -785,7 +785,11 @@ export type Undo = {
 
 export type QuestPriority = "critical" | "high" | "normal" | "low"
 
+export type QuestAttribution = { role: "requester" | "creator" | "contributor"; by: string; at: number }
+
 export type Quest = {
+  /** Outgoing views only, resolved against the reader's access. */
+  attribution?: QuestAttribution[]
   id: string
   n: number
   project: string
