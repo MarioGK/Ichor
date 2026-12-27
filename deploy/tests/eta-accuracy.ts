@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
-import { accuracy } from "../eta-accuracy.ts"
+import { existsSync } from "node:fs"
 import type { AuditRow } from "../eta-outcomes.ts"
+
+assert.ok(existsSync(new URL("../eta-accuracy.ts", import.meta.url)), "First ETA deadline accuracy is unavailable")
+const { accuracy } = await import("../eta-accuracy.ts")
 
 const end = 1_780_000_000_000
 function row(id: string, fields: Partial<AuditRow> = {}): AuditRow {
