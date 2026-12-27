@@ -63,11 +63,11 @@ try {
       const r = Bun.spawnSync(["bash", "-c", script], { env: { ...process.env, ...env, HOME: home, T3CODE_HOME: home + "/.t3" } })
       return { ok: r.success, out: r.stdout.toString(), err: r.stderr.toString() }
     }
-    if (script.includes("list_parked")) {
+    if (script.includes(t3.PICKUP)) {
       pickups++
       if (!asleep) assert.equal(env.EXPECTED_COPY, commit)
       bases.push(env.NEW!)
-      return { ok: true, out: "@ready\n@from abc123\n", err: "" }
+      return { ok: true, out: "@ready\n@from " + env.EXPECTED_COPY + "\n", err: "" }
     }
     throw Error("Unexpected command")
   }
@@ -120,9 +120,15 @@ try {
   restart()
   await waiting()
   assert.deepEqual([parks, pickups], [1, 0])
+  const expire = () => {
+    const task = part(), repairs = task.workerRepairs!
+    save("task", { ...task, workerRepairs: { ...repairs, pickup: { ...repairs.pickup!, retryAt: 1 } } } as KeptTask)
+  }
+  expire()
   backup = true
   await waiting()
   assert.deepEqual([parks, pickups], [2, 0], "a successful backup without a verified commit cannot release the checkout")
+  expire()
   commit = "b".repeat(40)
   enqueue = "queued"
   await waiting()
