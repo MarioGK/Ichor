@@ -1,0 +1,112 @@
+/** Repeated deploys, duplicate aliases and ambiguous personal-thread replies. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Listed } from "../../src/t3.ts"
+
+const home = mkdtempSync(join(tmpdir(), "ichor-thread-pass-"))
+process.on("exit", () => rmSync(home, { recursive: true, force: true }))
+Object.assign(process.env, { ICHOR_HOME: home, HOME: home, ICHOR_TEST: "1", TS_KEY: "" })
+delete process.env.TS_KEY_FILE
+const { get, save } = await import("../../src/store.ts")
+const { byAgent } = await import("../../src/servers.ts")
+const { clearThreads, takeBackThreads } = await import("../../src/threads.ts")
+const now = 2_000_000_000_000
+const old = new Date(1).toISOString()
+const ok = (out = "") => ({ ok: true, out, err: "" })
+const failed = { ok: false, out: "", err: "unavailable" }
+for (const id of ["beta", "mirror"]) {
+  save("server", { id, ssh: "private.invalid", on: true, quietThreads: { on: true, days: 7 } })
+}
+save("schedule", { id: "threads", on: true, tz: "UTC", when: { days: [1], every: 30 }, from: now })
+
+// A drain in the middle of classifying a large owner project. No checkout
+// exists on this worker. The project comes only from its read-only T3 index.
+
+const owners = Array.from({ length: 40 }, (_, n) => ({
+  threadId: "tag-" + n, projectId: "personal", title: "[CARE] tagged", link: "", status: "completed", createdAt: old, updatedAt: old,
+}))
+const seen = new Map<string, number>()
+let drain = false
+byAgent.run = async (server, script, env) => {
+  assert.equal(server.id, "beta")
+  if (env.SQL) return ok('@projects [{"id":"personal","dir":""}]')
+  if (script.includes("thread list")) return ok(JSON.stringify(env.PROJ ? owners : []))
+  if (env.MODE) return ok(env.MODE === "all" ? "@batch 0\n@done" : "@done")
+  if (script.includes("thread show")) {
+    const t = owners.find(x => x.threadId === env.ID)!
+    seen.set(t.threadId, (seen.get(t.threadId) ?? 0) + 1)
+    if (seen.size === 16 || seen.size === 32) drain = true
+    return ok(JSON.stringify({ thread: { ...t, branch: "ichor/care-old" } }))
+  }
+  throw Error("Unexpected mutation")
+}
+let attempt = save("routine", { id: "chunks", kind: "threads", project: "", at: now, state: "running", slot: now, manual: false })
+for (const count of [16, 32]) {
+  drain = false
+  await assert.rejects(clearThreads(attempt, { now, paused: () => drain }), /Paused for an Ichor update/)
+  assert.equal(seen.size, count)
+  const prior = save("routine", { ...get("routine", attempt.id)!, state: "interrupted" })
+  attempt = save("routine", { ...prior, id: "retry-" + count, state: "running", at: now + count })
+}
+owners[39]!.updatedAt = new Date(2).toISOString()
+await clearThreads(attempt, { now })
+assert.equal(seen.size, 40)
+assert([...seen.values()].every(n => n === 1))
+assert.equal(get("schedule", "threads")!.own!.beta!.quiet, 0)
+save("routine", { ...get("routine", attempt.id)!, state: "done" })
+console.log("Two drains resumed the owner project without repeating completed chunks.")
+
+const rows: Listed[] = ["a", "b", "c", "wrong", "held", "child"].map(threadId => ({
+  threadId, projectId: "personal", title: "Private", link: "", status: "completed", createdAt: old, updatedAt: old, settled: false,
+}))
+Object.assign(rows[4]!, { settled: true, title: "[CARE] ancestor" })
+rows[5]!.parentThreadId = "held"
+const settlements: string[] = [], restores: string[] = []
+let silent = false, busy = true
+byAgent.run = async (s, script, env) => {
+  assert.equal(s.id, "beta")
+  if (env.SQL) return ok('@projects [{"id":"personal","dir":""},{"id":"personal","dir":""}]')
+  if (script.includes("thread list")) return ok(JSON.stringify(rows))
+  const t = rows.find(x => x.threadId === env.ID)!
+  if (script.includes("thread show")) {
+    if (silent && t.threadId === "b") return failed
+    return ok(JSON.stringify({ thread: { ...t, projectId: t.threadId === "wrong" ? "other" : t.projectId,
+      branch: t.threadId === "held" ? "ichor/care-ancestor" : "main" } }))
+  }
+  if (script.includes("thread settle")) {
+    settlements.push(t.threadId)
+    t.settled = true
+    if (t.threadId === "b") { silent = true; return failed }
+    return ok()
+  }
+  if (script.includes("thread unsettle")) {
+    restores.push(t.threadId)
+    if (busy && t.threadId === "b") return failed
+    t.settled = false
+    return ok()
+  }
+  throw Error("Unexpected worker command")
+}
+async function manual(id: string) {
+  const r = save("routine", { id, kind: "threads", project: "", at: now, state: "running", manual: true })
+  const result = await clearThreads(r, { now })
+  return save("routine", { ...get("routine", id)!, ...result, state: silent ? "interrupted" : "done" })
+}
+const first = await manual("first")
+assert.equal(first.pendingThread?.thread, "b")
+assert.deepEqual(settlements, ["a", "b"])
+silent = false
+await manual("next")
+assert.deepEqual(settlements, ["a", "b", "c"])
+assert.deepEqual(get("routine", first.id)!.threads?.map(x => x.thread), ["a", "b"])
+const partial = await takeBackThreads(first)
+assert.deepEqual(partial.threads?.map(x => x.thread), ["b"])
+busy = false
+await takeBackThreads(partial)
+assert.deepEqual(restores, ["a", "b", "b"])
+await manual("after")
+assert.deepEqual(settlements, ["a", "b", "c"])
+assert.deepEqual(get("schedule", "threads")!.keep, ["a", "b"])
+console.log("Only the three eligible personal threads settled, once each. Take back retried only the refused restoration.")
