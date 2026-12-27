@@ -42,7 +42,7 @@ if (!phase) {
   const accepted = (): Run[] => readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line))
   const t3 = await import("../../src/t3.ts")
   let uncertain = true, refuse = false
-  let probes = 0
+  let probes = 0, reused = 0
   mock.module("../../src/t3.ts", () => ({
     ...t3,
     start: async (s: Server, p: Project, x: Parameters<typeof t3.start>[2]) => {
@@ -67,7 +67,8 @@ if (!phase) {
       return uncertain ? undefined : accepted().find(r => r.branch === launch.branch) ?? null
     },
     look: async (run: Run) => {
-      const id = current().reading![0]!
+      const id = current().reading?.[0]
+      if (!id) return { state: "done", link: "", text: "Previous answer" }
       assert.equal(current().god?.thread, run.thread)
       return { state: "done", link: "", text: JSON.stringify({
         reply: "Reviewed " + id, notes: [{ id: id.slice(-6), became: "answer" }],
@@ -75,7 +76,11 @@ if (!phase) {
       }) }
     },
     settle: async () => {},
-    send: async () => { throw new Error("Unexpected thread reuse") },
+    refresh: async () => true,
+    send: async (run: Run) => {
+      assert.equal(run.thread, accepted()[3]!.thread)
+      reused++
+    },
   }))
   const { orders } = await import("../../src/orders/habit.ts")
   const { allow } = await import("../../src/allow.ts")
@@ -86,6 +91,19 @@ if (!phase) {
   const { runNow } = await import("../../src/schedules.ts")
   const { overloaded, clearCapacity } = await import("../../src/model-capacity.ts")
   const edit = (x: Record<string, unknown>) => orders.habit(x, { id: "owner", owner: true, session: "test" })
+  const { forOwner, forOwnerApi } = await import("../../src/owner-view.ts")
+  const { member } = await import("../../src/member.ts")
+  function checkUsed(id: string, model: string | undefined) {
+    const note = get("message", id)!
+    assert.equal(note.routineUsedModel, model)
+    for (const shown of [forOwner("message", note), forOwnerApi("message", note)]) {
+      assert.equal(shown.routineUsedModel, model)
+      assert.equal(shown.routineLaunch, undefined)
+    }
+    const shared = member({ me: { id: "guest" }, gods: new Set(["p"]), people: new Set(["owner"]) }, "message", note)
+    assert.ok(shared)
+    for (const key of ["routineModel", "routineUsedModel", "routineLaunch"]) assert.ok(!(key in shared))
+  }
   const habit = () => all("habit")[0]!
   const step = () => godStep(current())
   const overlap = () => Promise.all([step(), step(), step()])
@@ -111,6 +129,7 @@ if (!phase) {
     const [note] = habitsDue(next!)
     assert.equal(note!.id, habitMessageId(id, next!))
     assert.equal(note!.routineModel, flash)
+    checkUsed(note!.id, undefined)
     assert.equal(note!.by, "owner")
     assert.deepEqual(habitsDue(next!), [])
     assert.throws(() => runNow("habit:" + id), /still open/)
@@ -132,10 +151,12 @@ if (!phase) {
     await overlap()
     assert.equal(probes, 1)
     assert.ok(current().godWait?.notes.includes(timed.id))
+    checkUsed(timed.id, undefined)
     assert.equal(accepted().length, 1)
     const ordinary = wish(current(), { text: "Explain this workspace's name", by: "owner" })
     await overlap()
     assert.deepEqual(current().reading, [ordinary.id])
+    assert.equal(get("message", ordinary.id)!.routineUsedModel, undefined)
     assert.equal(current().god?.model, chat)
     await step()
     uncertain = false
@@ -143,6 +164,7 @@ if (!phase) {
     assert.deepEqual(current().reading, [timed.id])
     assert.equal(current().god?.model, flash)
     assert.equal(current().god?.thread, accepted()[0]!.thread)
+    checkUsed(timed.id, flash)
     await overlap()
     assert.equal(get("message", timed.id)?.note, "done")
     assert.equal(all("message").filter(m => m.text === "Reviewed " + timed.id).length, 1)
@@ -152,6 +174,7 @@ if (!phase) {
     console.log("Recovered one timed launch and one separate conversation", accepted().map(r => r.thread))
 
     edit({ id, model: flash, on: false })
+    checkUsed(timed.id, flash)
     const manual = runNow("habit:" + id) as Message
     assert.equal(manual.routineModel, flash)
     assert.equal(manual.manualHabit, true)
@@ -159,15 +182,18 @@ if (!phase) {
     overloaded(flash)
     await overlap()
     assert.ok(current().godWait?.notes.includes(manual.id))
+    checkUsed(manual.id, undefined)
     assert.equal(accepted().length, 2)
     clearCapacity()
     refuse = true
     await overlap()
     assert.equal(accepted().length, 2)
     assert.equal(get("message", manual.id)?.missed, 1)
+    checkUsed(manual.id, undefined)
     refuse = false
     await overlap()
     assert.deepEqual(current().reading, [manual.id])
+    checkUsed(manual.id, flash)
     assert.equal(current().god?.model, flash)
     await overlap()
     assert.equal(get("message", manual.id)?.note, "done")
@@ -177,6 +203,16 @@ if (!phase) {
     assert.equal(ordinaryHabit.routineModel, undefined)
     await step()
     assert.deepEqual(current().reading, [ordinaryHabit.id])
+    checkUsed(ordinaryHabit.id, chat)
+    await step()
+    const again = runNow("habit:" + habit().id) as Message
+    await step()
+    assert.equal(reused, 1)
+    assert.deepEqual(current().reading, [again.id])
+    checkUsed(again.id, chat)
+    edit({ id: habit().id, model: flash })
+    checkUsed(ordinaryHabit.id, chat)
+    checkUsed(again.id, chat)
     await step()
     assert.deepEqual(current().models, models)
   } else {
@@ -184,6 +220,11 @@ if (!phase) {
     await overlap()
     assert.deepEqual(accepted().map(r => r.model), [flash, chat, flash, chat])
     assert.equal(new Set(accepted().map(r => r.thread)).size, 4)
+    assert.equal(habit().model, flash)
+    const invocations = all("message").filter(m => m.habit && m.from === "you")
+    assert.equal(invocations.length, 4)
+    assert.equal(invocations.filter(m => m.habit === habit().id).length, 2)
+    for (const note of invocations) checkUsed(note.id, note.habit === habit().id ? chat : flash)
     assert.deepEqual(current().models, models)
     assert.equal(all("message").filter(m => m.note === "open").length, 0)
     console.log("Accepted models after restart, refusal and manual retry", accepted().map(r => r.model))

@@ -377,6 +377,7 @@ export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
   routineModel?: string
+  /** Exact provider route and effort of the accepted recurring wish turn. */
   routineUsedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string }
   id: string
