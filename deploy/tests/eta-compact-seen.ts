@@ -64,6 +64,7 @@ type Rendered = {
 }
 
 const requests: Logged[] = []
+const reported = () => requests.length
 const tmp = mkdtempSync(join(tmpdir(), "ichor-eta-compact-seen-"))
 const harnessPath = join(tmp, "harness.tsx")
 writeFileSync(harnessPath, `
@@ -343,7 +344,7 @@ try {
       need(displayed.length === 2 && displayed.every(text => text?.trim() === `· ${meta.baseShort}`), `board displayed wrong short wording: ${JSON.stringify(displayed)}`)
       await page.eval("window.__io.trigger(window.__spans[0], false)")
       await settle()
-      need(requests.length === 0, `hidden board row must not report: ${JSON.stringify(requests)}`)
+      need(reported() === 0, `hidden board row must not report: ${JSON.stringify(requests)}`)
       await page.eval("window.__io.trigger(window.__spans[0], true)")
       await waitRequests(1, "first visible board row")
       need(requests[0]?.quest === meta.questA && requests[0]?.form === "short" && requests[0]?.text === meta.baseShort,
@@ -352,11 +353,11 @@ try {
         && requests[0]?.type?.includes("application/json"), `observation body must have exact fields and JSON type: ${JSON.stringify(requests[0])}`)
       await page.eval("window.__io.trigger(window.__spans[0], true); window.__io.trigger(window.__spans[0], true)")
       await settle()
-      need(requests.length === 1, `duplicate visible callback must not report again: ${JSON.stringify(requests)}`)
+      need(reported() === 1, `duplicate visible callback must not report again: ${JSON.stringify(requests)}`)
       await page.eval("window.__io.trigger(window.__spans[1], true); window.__io.trigger(window.__spans[1], true)")
       await waitRequests(2, "second visible board row")
       await settle()
-      need(requests.length === 2, `racing duplicate visibility must report once: ${JSON.stringify(requests)}`)
+      need(reported() === 2, `racing duplicate visibility must report once: ${JSON.stringify(requests)}`)
       need(requests[1]?.quest === meta.questB && requests[1]?.form === "short" && requests[1]?.text === meta.baseShort,
         `identical wording for another quest must report its own id: ${JSON.stringify(requests[1])}`)
     }
@@ -400,7 +401,7 @@ try {
       need(revised.observers === 0, `completed board quest revision must not attach another observer: ${JSON.stringify(revised)}`)
       await page.eval("window.__io.trigger(window.__node, true)")
       await settle()
-      need(requests.length === 2, `completed board quest must not report a later revision: ${JSON.stringify(requests)}`)
+      need(reported() === 2, `completed board quest must not report a later revision: ${JSON.stringify(requests)}`)
     }
 
     // 3. Chat row reuse, revised wording as the first observation, and no later replacement.
@@ -446,7 +447,7 @@ try {
       need(revised.observers === 0, `completed chat quest revision must not attach another observer: ${JSON.stringify(revised)}`)
       await page.eval("window.__io.trigger(window.__chatNode, true)")
       await settle()
-      need(requests.length === 2, `completed chat quest must not report a later revision: ${JSON.stringify(requests)}`)
+      need(reported() === 2, `completed chat quest must not report a later revision: ${JSON.stringify(requests)}`)
     }
 
     // 4. Guest, unknown, synthesized fallback, and aggregate next-live text never create observations.
@@ -456,25 +457,25 @@ try {
       await page.waitFor("!!document.querySelector('.gb-row[data-guest]') && !document.querySelector('.gb-row-eta')", { label: "guest board without eta" })
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 0, `guest board must not observe: ${JSON.stringify(requests)}`)
+      need(reported() === 0, `guest board must not observe: ${JSON.stringify(requests)}`)
 
       await render({ mode: "chat", ids: [meta.questA], usual: "full", guest: true })
       await page.waitFor("!!document.querySelector('.gchat-qrow[data-guest]') && !document.querySelector('.gchat-qrow-main .gchat-qrow-eta')", { label: "guest chat without eta" })
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 0, `guest chat must not observe: ${JSON.stringify(requests)}`)
+      need(reported() === 0, `guest chat must not observe: ${JSON.stringify(requests)}`)
 
       await render({ mode: "board", ids: [meta.questA], usual: "empty" })
       await page.waitFor("!!document.querySelector('.gb-row') && !document.querySelector('.gb-row-eta')", { label: "unknown board estimate" })
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 0, `unknown board estimate must not observe: ${JSON.stringify(requests)}`)
+      need(reported() === 0, `unknown board estimate must not observe: ${JSON.stringify(requests)}`)
 
       await render({ mode: "chat", ids: [meta.questA], usual: "empty" })
       await page.waitFor("!!document.querySelector('.gchat-qrow') && !document.querySelector('.gchat-qrow-main .gchat-qrow-eta')", { label: "unknown chat estimate" })
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 0, `unknown chat estimate must not observe: ${JSON.stringify(requests)}`)
+      need(reported() === 0, `unknown chat estimate must not observe: ${JSON.stringify(requests)}`)
 
       await render({ mode: "chat", ids: [meta.questA], usual: "none", etaModel: true })
       await page.waitFor("!!document.querySelector('.gchat-qrow-main .gchat-qrow-eta')", { label: "fallback chat eta" })
@@ -484,7 +485,7 @@ try {
       need(await page.eval<number>("window.__io.count()") === 0, "synthesized fallback chat text must not attach an observer")
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 0, `fallback chat text must not observe: ${JSON.stringify(requests)}`)
+      need(reported() === 0, `fallback chat text must not observe: ${JSON.stringify(requests)}`)
 
       await render({ mode: "aggregates", usual: "full" })
       await page.waitFor(
@@ -502,7 +503,7 @@ try {
       need(await page.eval<number>("window.__io.count()") === 0, "aggregate next-live summaries must not attach an observer")
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 0, `aggregate next-live summaries must not observe: ${JSON.stringify(requests)}`)
+      need(reported() === 0, `aggregate next-live summaries must not observe: ${JSON.stringify(requests)}`)
     }
 
     // 5. Compact short first, then the full promise for the same quest; invalid full text stays silent.
@@ -520,14 +521,14 @@ try {
       need(await page.eval<number>("window.__io.count()") === 0, "invalid full text must not attach an observer")
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 1, `invalid full text must not observe: ${JSON.stringify(requests)}`)
+      need(reported() === 1, `invalid full text must not observe: ${JSON.stringify(requests)}`)
 
       await render({ mode: "full", full: meta.baseFull })
       await page.waitFor(`document.querySelector('#eta-full')?.textContent === ${JSON.stringify(meta.baseFull)}`, { label: "valid full node" })
       need(await page.eval<number>("window.__io.count()") === 0, "a later full promise for the same quest must not attach another observer")
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 1, `a later full promise must keep the first short observation: ${JSON.stringify(requests)}`)
+      need(reported() === 1, `a later full promise must keep the first short observation: ${JSON.stringify(requests)}`)
     }
   })
   console.log("ETA compact board and chat observations passed (visible-only, reused rows, identical wording, revisions, exclusions, compact-first then full).")
