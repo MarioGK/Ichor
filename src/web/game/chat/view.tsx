@@ -46,6 +46,7 @@ import { turnOf, type InFlightUnread, type JumpTarget, type MessageComponentProp
 import { useChatActions } from "./use-chat-actions.ts"
 import { useChatJump } from "./use-chat-jump.ts"
 import { useChatStreamData } from "./use-chat-stream.ts"
+import { useOpeningRows } from "./use-opening-rows.ts"
 import { useChatVisit } from "./use-chat-visit.ts"
 
 export function ChatView({
@@ -230,7 +231,9 @@ export function ChatView({
     inFlightUnread, unreadOlderDoneRef, setPlacingUnread, setUnreadOlderTick, offUnreadFlush, cancelInFlightUnread,
   })
 
+  const rows = useOpeningRows(data.stream, !!activeJump || showBefore)
   const visit = useChatVisit({
+    renderedCount: rows.length,
     scrollRef, itemRefs, chatKey, scopeKey, projectId, guest, archived, route, liveState,
     liveHellos: slice.hellos, me, users: allUsers, activeJump, seenEntries: data.seenEntries,
     messages: data.messages, full: data.full, historyBefore: data.historyBefore, latestFresh,
@@ -304,7 +307,7 @@ export function ChatView({
       <OffscreenNeedsBar scrollRef={scrollRef} items={data.gold} total={guest || archived ? 0 : data.chatScope.needsYou} onJump={jump.jumpGold} />
       <Scroll
         key={project!.id} scrollRef={scrollRef} innerRef={streamInnerRef} chatKey={chatKey}
-        divider={latestFreshId} count={data.stream.length} first={data.stream[0]?.key} last={data.stream.at(-1)?.key}
+        divider={latestFreshId} count={rows.length} first={rows[0]?.key} last={rows.at(-1)?.key}
         focus={activeJump && (activeJump.source !== "cite" || jump.citeVerified) ? activeJump.key : undefined}
         focusSeq={activeJump?.seq ?? 0} onReached={jump.onReached}
         messages={data.messages} historyBefore={data.historyBefore} hellos={slice.hellos}
@@ -351,7 +354,7 @@ export function ChatView({
             <p>{memberIds.length ? "Everybody who shares this God writes here. Say what you need, and I make quests of it." : "I am the God of this workspace. Tell me what you need, and I make quests of it."}</p>
           </div>
         )}
-        <StreamRows entries={data.stream} renderEntry={renderEntry} />
+        <StreamRows entries={rows} renderEntry={renderEntry} />
         <Speaking project={project?.id} users={allUsers} projects={allProjects} meId={me?.id} MessageComponent={MessageComponent} />
         <Working thinking={thinking} typing={typing} guest={guest} />
       </Scroll>

@@ -43,6 +43,7 @@ export function useChatVisit(opts: {
   me?: User
   users: User[]
   activeJump?: JumpTarget
+  renderedCount: number
   seenEntries: SeenEntry[]
   messages: MessageDoc[]
   full: string[]
@@ -492,7 +493,7 @@ export function useChatVisit(opts: {
       }
     }
     evaluateSeen()
-  }, [seenEntries, chatVisible, pageVisible, liveState, visitLineKey, placingUnread, visitTick, evaluateSeen, itemRefs])
+  }, [opts.renderedCount, seenEntries, chatVisible, pageVisible, liveState, visitLineKey, placingUnread, visitTick, evaluateSeen, itemRefs])
 
   const onUserScroll = useCallback((atEnd: boolean) => {
     jumpHoldRef.current = false
