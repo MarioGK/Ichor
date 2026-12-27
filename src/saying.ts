@@ -4,9 +4,10 @@
  * that is only half written. When the turn is over the pieces go away, and the real message stands in their place.
  */
 import type { Me } from "./auth.ts"
+import { isOwnerNote } from "./decide.ts"
 import { aloud, onSaying, type Saying } from "./hear.ts"
 import { ownerOnlyMessage } from "./member.ts"
-import { view } from "./shared.ts"
+import { checkQuestChat, view } from "./shared.ts"
 import { hide } from "./secret.ts"
 import { all, get, listen } from "./store.ts"
 import type { Message, Project, Run } from "./types.ts"
@@ -69,24 +70,38 @@ export function shown(answer: string): string {
   return hide((r.whole ? r.text : r.text.replace(/\S+$/, "")).trim()).trim().slice(0, MOST)
 }
 
-type Turn = { key: string; server: string; thread: string; started: number; seen?: number; project: string; other?: string; questChat?: string; text: string }
+type Turn = { key: string; server: string; thread: string; started: number; seen?: number; project: string; other?: string; chat?: Message; text: string }
 const turns = new Map<string, Turn>()
 type Listener = { me: Me; send(text: string): void; told: Map<string, string> }
 const listeners = new Set<Listener>()
 
+function chatNote(m: Message, project: string) {
+  return m.project === project && m.questChat && m.ownerOnly && m.note === "open" && m.by && isOwnerNote(m)
+    && !m.other && !m.about && !m.todoOnly && !m.todos && !m.notice && !m.question
+}
+
+/** Recheck the original author, session and quest for each delta and reconnect. */
+function mayHear(me: Me, t: Turn) {
+  if (!t.chat) return true
+  const m = get("message", t.chat.id)
+  if (!m || m.by !== t.chat.by || m.by !== me.id || m.questChat !== t.chat.questChat || !chatNote(m, t.project)) return false
+  try { checkQuestChat(me, t.project, m.questChat); return true } catch { return false }
+}
+
 function tell(l: Listener, t: Turn) {
   const old = l.told.get(t.key)
   // The same rule as for the finished message, asked each time: whoever is taken out gets nothing more.
-  const m = t.text ? view(l.me, "message", { id: t.key, project: t.project, other: t.other, questChat: t.questChat, ownerOnly: !!t.questChat, from: "god", text: t.text, at: t.started } as Message) : undefined
+  const questChat = t.chat?.questChat
+  const m = t.text && mayHear(l.me, t) ? view(l.me, "message", { id: t.key, project: t.project, other: t.other, questChat, ownerOnly: !!questChat, from: "god", text: t.text, at: t.started } as Message) : undefined
   if (!m?.text) { if (old !== undefined) quiet(l, t); return }
   if (m.text === old) return
   let from = 0
   if (old) while (from < old.length && old[from] === m.text[from]) from++
   l.told.set(t.key, m.text)
-  l.send(JSON.stringify({ saying: { key: t.key, project: t.project, questChat: t.questChat, at: t.started, from, text: m.text.slice(from) } }))
+  l.send(JSON.stringify({ saying: { key: t.key, project: t.project, questChat, at: t.started, from, text: m.text.slice(from) } }))
 }
 function quiet(l: Listener, t: Turn) {
-  if (l.told.delete(t.key)) l.send(JSON.stringify({ saying: { key: t.key, questChat: t.questChat, end: true } }))
+  if (l.told.delete(t.key)) l.send(JSON.stringify({ saying: { key: t.key, questChat: t.chat?.questChat, end: true } }))
 }
 const each = (f: (l: Listener) => void) => { for (const l of listeners) try { f(l) } catch (e) { console.error("A page missed what a God says", e) } }
 
@@ -98,21 +113,32 @@ function over(t: Turn) {
 
 /** The turns of a God that may be shown now: not a turn that only wakes it for a stuck quest, and not one between two steps. */
 function open(p: Project): Turn[] {
-  // Until the JSON is complete a routine reply could also be a private notice.
-  if (p.archived || p.reading?.some(id => {
-    const m = get("message", id)
-    return m && (m.wake || m.habit || ownerOnlyMessage(m))
-  })) return []
+  if (p.archived) return []
+  const notes = p.reading?.map(id => get("message", id)) ?? []
+  // Only a single direct quest chat has a known private recipient. A routine
+  // reply could be a private notice until the complete JSON is available.
+  const chat = notes.length === 1 && notes[0] && chatNote(notes[0], p.id) ? notes[0] : undefined
+  if (!chat && notes.some(m => !m || m.project !== p.id || m.questChat !== undefined || m.wake || m.habit || ownerOnlyMessage(m))) return []
   // What comes of the words of another God is only for who belongs to that one too, like the finished message.
-  const notes = p.reading?.map(id => get("message", id))
-  const other = notes?.find(m => m?.other)?.other
-  const scope = notes?.find(m => m?.questChat)?.questChat
-  return ([["god", p.god], ["members", p.memberGod]] as [string, (Run & { seenCount?: number }) | undefined][]).flatMap(([name, r]) => r && !r.ended && !r.turn?.pending
-    ? [{ key: `${p.id}-${name}-${r.started}`, server: r.server, thread: r.thread, started: r.started, seen: r.seenCount, project: p.id, other, questChat: r.told?.questChat ?? scope, text: "" }] : [])
+  const other = notes.find(m => m?.other)?.other
+  const runs: [string, Run | undefined][] = [["god", p.god], ["members", p.memberGod]]
+  return runs.flatMap(([name, r]) => {
+    if (!r || r.ended || r.turn?.pending || (chat && name !== "god")) return []
+    if (r.told && r.told.questChat !== chat?.questChat) return []
+    return [{ key: `${p.id}-${name}-${r.started}`, server: r.server, thread: r.thread, started: r.started, seen: r.seenCount, project: p.id, other, chat, text: "" }]
+  })
 }
 function follow(p: Project) {
   const now = new Map(open(p).map(t => [t.thread, t]))
-  for (const t of [...turns.values()]) if (t.project === p.id && now.get(t.thread)?.key !== t.key) over(t)
+  for (const t of [...turns.values()]) if (t.project === p.id) {
+    const next = now.get(t.thread)
+    if (next?.key !== t.key) over(t)
+    else if (next.chat?.id !== t.chat?.id || next.chat?.questChat !== t.chat?.questChat || next.chat?.by !== t.chat?.by) {
+      // Unsubscribe, but keep the turn reserved so a changed recipient cannot claim its next words.
+      aloud(t, false)
+      t.text = ""
+    }
+  }
   for (const t of now.values()) if (!turns.has(t.thread)) { turns.set(t.thread, t); aloud(t, true) }
 }
 

@@ -382,7 +382,8 @@ const mkTask = (quest: string, n: number, over: Partial<Task> = {}): Task => sav
   need(get("quest", qHour.id)!.state === "working" && !get("quest", qHour.id)!.rest, "Quest must stay working.")
 }
 
-// 5. Without a question and with the clock 61 minutes old, keepHour() still replans.
+// 5. Closing a question does not release an active writer. Once it has
+// ended, unfinished work without an owner wait can be replanned.
 {
   const qNoQ = mkQuest("q-hour-noq", 21, {
     title: "Over hour without question",
@@ -390,7 +391,10 @@ const mkTask = (quest: string, n: number, over: Partial<Task> = {}): Task => sav
     at: NOW - 61 * MIN,
     clock: { from: NOW - 61 * MIN },
   })
-  mkTask(qNoQ.id, 1, { state: "running", title: "Slow task", run: mkRun("thr-noq-1", NOW - 61 * MIN) })
+  const active = mkTask(qNoQ.id, 1, { state: "running", title: "Slow task", run: mkRun("thr-noq-1", NOW - 61 * MIN) })
+  need(keepHour(proj, qNoQ) === false, "An elapsed hour cannot end an active writer.")
+  need(get("task", active.id) === active && get("quest", qNoQ.id) === qNoQ, "The original worker must remain protected.")
+  save("task", { ...active, state: "stuck", run: { ...active.run!, ended: NOW } })
   need(keepHour(proj, qNoQ) === true, "Without a question at 61m, keepHour() must replan.")
   const qReplanned = get("quest", qNoQ.id)!
   need(qReplanned.state === "planning" && qReplanned.clock?.again === 1 && /Not done in time/.test(qReplanned.replanned ?? ""),

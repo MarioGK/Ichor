@@ -22,9 +22,9 @@ import { atlasModel } from "../../src/web/atlas/model.ts"
 import { territory } from "../../src/web/atlas/territory.ts"
 import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
-import { madeUpWorld } from "../made-up-worlds.ts"
+import { madeUpMapWorld } from "../made-up-worlds.ts"
+import { NOW } from "../made-up.ts"
 
-const NOW = Date.UTC(2026, 11, 25, 18, 0, 0)
 const noop = () => {}
 
 function need(ok: unknown, what: string): asserts ok {
@@ -128,7 +128,7 @@ function renderWorld(
   view: { width: number; height: number },
   opts?: { isWhole?: boolean; archived?: boolean; emptyQuests?: boolean; announcement?: string; selectedId?: string | null },
 ) {
-  const raw = madeUpWorld(worldCount)
+  const raw = madeUpMapWorld(worldCount)
   const project: Project = opts?.archived ? { ...raw.project, archived: NOW - 10_000 } : raw.project
   const leaders = raw.leaders
   const quests = opts?.emptyQuests ? [] : raw.quests

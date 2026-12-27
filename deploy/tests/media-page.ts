@@ -275,6 +275,22 @@ async function openQuestPicture(page: Page, quest: Quest, selector: string) {
   const shot = quest.shots![0]!
   await page.waitFor(`document.querySelector(${JSON.stringify(selector + " img")})?.getAttribute("src") === "/media/${shot.id}"`,
     { label: `${hash} shows ${shot.id} in ${selector}` })
+  // Draft and tray changes resize the chat after React commits. Scroll the lazy
+  // image into view and wait for a stable touch target before sending a real tap.
+  await page.waitFor(`(async () => {
+    const button = document.querySelector(${JSON.stringify(selector)})
+    if (!button) return false
+    button.scrollIntoView({ block: "center", behavior: "instant" })
+    const frame = () => new Promise(requestAnimationFrame)
+    await frame()
+    const before = button.getBoundingClientRect()
+    await frame()
+    const after = button.getBoundingClientRect()
+    const img = button.querySelector("img")
+    return button.isConnected && img?.complete && img.naturalWidth > 0 &&
+      before.x === after.x && before.y === after.y && before.width === after.width && before.height === after.height &&
+      button.contains(document.elementFromPoint(after.x + after.width / 2, after.y + after.height / 2))
+  })()`, { label: `${hash} ${shot.id} visible and still` })
   await clickCenter(page, selector, { touch: true })
   await page.waitFor(`document.querySelector(".pic-dialog[open] .pic-photo")?.getAttribute("src") === "/media/${shot.id}"`,
     { label: `${hash} picture ready` })

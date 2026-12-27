@@ -1,5 +1,6 @@
 /** Exercise ambient map motion in the real atlas and navigate by touch while it plays. */
-import { madeUpWorld } from "../made-up-worlds.ts"
+import { assignCity } from "../../src/city-life.ts"
+import { madeUpMapWorld } from "../made-up-worlds.ts"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
 
 const chromeBin = findChromium()
@@ -12,11 +13,13 @@ function need(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
 
-const { project, leaders, quests, tasks } = madeUpWorld({ cities: 7, quests: 42 })
-// Keep decisions in the Citadel so waiting parties cannot fill every phone road
-// and leave all working parties in overflow. Keep the full workload and counts.
+const { project, leaders, quests, tasks } = madeUpMapWorld({ cities: 7, quests: 42 })
+// Keep the full workload but leave road space for working parties. Save each
+// waiting quest's city first so dropping its Leader cannot found a new outpost.
 for (const quest of quests) {
-  if (quest.state === "asking" || quest.state === "stuck") delete quest.hero
+  if (quest.state !== "asking" && quest.state !== "stuck") continue
+  quest.city = assignCity(project, quest, quests, leaders)
+  delete quest.hero
 }
 const atlas = await startIchor({
   docs: [
@@ -106,6 +109,8 @@ try {
     need(await page.eval(`document.elementFromPoint(${spot.x}, ${spot.y})?.closest("button.atlas-city")?.dataset.place === ${JSON.stringify(spot.label)}`),
       "Scenery intercepts the city tap.")
 
+    // The compact seven-city map can legitimately put every party in overflow.
+    await page.eval(`document.querySelector('[aria-label="Expand map"]').click()`)
     const parties = `[...document.querySelectorAll(".atlas-journey")].map(party => {
       const map = document.querySelector(".atlas-stage").getBoundingClientRect()
       const { x, y, width, height } = party.getBoundingClientRect()
@@ -142,6 +147,8 @@ try {
     await setStrength(page, "strong")
     await page.waitFor(`(${playing}) && (${partyMoves})`, { label: "motion resumed with Effects set to Strong" })
 
+    await page.eval(`document.querySelector('[aria-label="Exit full map"]').click()`)
+    await page.waitFor(`JSON.stringify(${pin}) === ${JSON.stringify(JSON.stringify(spot))}`, { label: "city back at original position" })
     await page.tap(spot)
     await page.waitFor(`document.querySelector(".atlas-city-view h1")?.textContent === ${JSON.stringify(leaders[0]!.field)} && !${weather}`,
       { label: "touch opened the city and removed the animated map" })

@@ -208,8 +208,9 @@ async function exercise(page: Page, width: number, inside: boolean) {
     await page.waitFor(`${status}.audio.state === "suspended"`)
     assert.equal(await page.eval("location.hash"), route, "unlock tap left Atlas")
     assert.equal(await page.eval(`${status}.audio.played`), 0, "a missed sound replayed")
+    // A new wish already has a city before a Leader picks it up.
     await play("posted", () => live.say("quest", quest(1, project, "posted", inside ? { hero } : {})),
-      { at: inside ? row : ".atlas-citadel" })
+      { at: inside ? row : '.atlas-city[data-place="city:outpost q1"][data-members~="q1"]' })
     await play("taken", () => change("planning", { hero }))
     change("working")
     await play("vein", () => live.change("task", "t1-1", { state: "done" }))

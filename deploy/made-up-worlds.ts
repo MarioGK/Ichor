@@ -450,3 +450,29 @@ export function madeUpWorld(o: { cities: number; quests: number }): {
 
   return { project, leaders, quests, tasks }
 }
+
+/** Map layout fixtures need exactly this many visible cities. A field without work
+ * no longer appears, and a quest without a Leader can found an extra city. */
+export function madeUpMapWorld({ cities, quests }: { cities: number; quests: number }) {
+  const data = madeUpWorld({ cities, quests: cities ? quests : 0 })
+  if (!cities) {
+    // A map without active cities still has its full history, all over a day old.
+    for (let i = 0; i < quests; i++) {
+      const delivery = mkDelivered(data.project.id, i + 1, titleFor(i), undefined, i + 3)
+      data.quests.push(delivery.quest)
+      data.tasks.push(delivery.task)
+    }
+    return data
+  }
+  for (const [i, q] of data.quests.entries()) q.hero ??= data.leaders[i % cities]!.id
+  // A recently stopped quest keeps its city visible for a day without adding
+  // active work, parties or delivery history to the three-quest scenarios.
+  for (let i = quests; i < cities; i++) {
+    const n = i + 1
+    data.quests.push({
+      id: `stopped-${n}`, n, project: data.project.id, hero: data.leaders[i]!.id,
+      title: titleFor(i), goal: "Earlier work", state: "stopped", round: 1, at: ago(60), ended: ago(30),
+    })
+  }
+  return data
+}

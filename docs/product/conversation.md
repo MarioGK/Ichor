@@ -68,6 +68,8 @@ If clarification fails or answers only another note, the held request stays open
 
 Owners can open **Chat** directly from any quest header—across open, waiting, asking, stuck, paused, stopped and delivered states—or go to `#w/WORKSPACE/quest/QUEST/chat`. The control stays separate from **Agents** and from **Add something** / **Change something**, and is hidden from members and guests.
 
+Only the original owner can see [live draft replies](../../src/saying.ts) in a quest chat, including [replay after reconnecting](../../deploy/tests/quest-chat-stream-history.ts). Private notices wait until the reply is complete.
+
 Each quest chat is isolated by both workspace `project` and `Message.questChat` equal to that quest's ID, using the stable draft and outbox key `quest-chat:${person}:${project}:${quest}` and wire target `{ project, questChat }`. Ordinary workspace chat excludes quest-chat messages and streams, and each quest chat excludes other quests and workspaces. The existing quest summary stays accessible in place beside the chat on desktop, and behind a reachable **Summary** toggle button (`aria-expanded`, 44 px minimum height) on narrow screens.
 
 Discussion alone lets the owner ask questions, brainstorm alternatives and draft plans without creating quests or changing running work. Explicit requests update the appropriate existing quest when possible. Pending sends, failures, retries, dictation, voice uploads and attachments retain optional `questChat` through `localStorage` outbox normalization, reload recovery and voice delivery routes. Archived workspaces hide the composer and show the outbox and archived notice with **Bring it back**.
