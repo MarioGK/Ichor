@@ -11,7 +11,7 @@ if (!findChromium()) {
 const live = await fakeLive({
   project: [god("Lantern")],
   leader: [leader("Sable", "Lantern")],
-  quest: [quest(1, "Lantern", "working", { hero: "Sable" }), quest(2, "Lantern", "working")],
+  quest: [quest(1, "Lantern", "working", { hero: "Sable" }), quest(2, "Lantern", "working", { title: "Storage" })],
   task: [part(1, 1, "running"), part(1, 2, "waiting"), part(2, 1, "running")],
 })
 const status = "window.__ichorEffects.status()"
@@ -31,7 +31,8 @@ try {
       };
     ` })
     await page.goto(live.url + "/#w/Lantern")
-    await page.waitFor(`!!document.querySelector('.atlas-city[data-holds~="q1"]') && !!document.querySelector('.atlas-citadel[data-holds~="q2"]')`)
+    await page.waitFor(`!!document.querySelector('[data-place="city:pages"][data-holds~="q1"]') &&
+      !!document.querySelector('[data-place="city:storage"][data-holds~="q2"]')`)
     assert.equal(await page.eval(audio), 0, "Initial hydration is silent")
     await page.tap([150, 20])
     await Bun.sleep(150)
@@ -44,7 +45,7 @@ try {
     live.change("quest", "q2", { state: "judging" })
     await page.waitFor(`${status}.played.some(p => p.questId === "q2" && p.name === "judge")`)
     await page.waitFor(`!${status}.playing`)
-    assert.equal(await page.eval(audio), before + 2, "The Citadel Angel cue plays once")
+    assert.equal(await page.eval(audio), before + 2, "The Angel cue in a quest-founded city plays once")
 
     // A storage event is how changes in another tab update the live preference.
     await page.eval(`dispatchEvent(new StorageEvent("storage", {
@@ -73,5 +74,5 @@ try {
     await Bun.sleep(300)
     assert.equal(await page.eval(audio), before + 2, "A reconnect snapshot does not replay progress")
   })
-  console.log("Atlas progress sounds played once at both the city and Citadel. Hydration, mute, hidden tab and reconnect stayed silent.")
+  console.log("Atlas progress sounds played once in both Leader and quest-founded cities. Hydration, mute, hidden tab and reconnect stayed silent.")
 } finally { live.close() }

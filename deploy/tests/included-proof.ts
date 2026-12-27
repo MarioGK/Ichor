@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { planProveAll } from "../../src/proof-comparison.ts"
-import { JOIN_ALL, readJoin } from "../../src/together.ts"
+import { JOIN_ALL, OWN, readJoin } from "../../src/together.ts"
 import type { Task } from "../../src/types.ts"
 
 const cwd = mkdtempSync(join(tmpdir(), "ichor-included-"))
@@ -45,6 +45,17 @@ try {
   const verified = planProveAll([{ id: "q", tasks: [tasks[0]!, followUp], comparisonMain: "" }], j)
   assert.deepEqual(verified.bases, ["", main], "Only the task verified to fork from its saved base can proceed")
   assert.deepEqual(verified.wants.map(w => w.before), [true, true])
+  // During a conflict the Angel checks the quest alone against its fork point.
+  git("checkout", "-q", "-b", "diverged", included)
+  const follow = commit("independent")
+  const own = readJoin(execFileSync("bash", ["-ec", OWN], {
+    cwd, encoding: "utf8", env: { ...process.env, MAIN: "main", COMMIT: follow, N: "10", PROOF_PARTS: `${included} ${follow}` },
+  }))!
+  assert.equal(own.main, included)
+  assert.equal(own.forks?.get(follow), included)
+  const separate = planProveAll([{ id: "q", tasks: [tasks[0]!, task(2, follow, "test -f independent")] }], own)
+  assert.deepEqual(separate.bases, [base, included], "A conflict must preserve the shipped task's comparison")
+  assert.equal(git("rev-parse", "origin/main"), main)
   console.log("Already shipped feature compared with its original base, pending follow-up compared with current main.")
 } finally {
   rmSync(cwd, { recursive: true, force: true })

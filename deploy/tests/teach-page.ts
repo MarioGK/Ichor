@@ -116,6 +116,9 @@ async function change(way: Way, width: number, mode: string) {
       await until(`${mode}: the removing undone`, () => rulesOf(ichor)?.length === 5 && rulesOf(ichor)![0].id === first)
 
       await way.press(page, `document.querySelector(".tc-add .mp-trigger")`)
+      // The phone sheet rises 24 px, enough to move the button clear of the measured tap.
+      await page.waitFor(`document.querySelector(".mp-panel")?.getAnimations().length === 0`,
+        { label: `${mode}: model picker open and still` })
       await way.press(page, button("Another one", ".mp-panel"))
       await page.waitFor(`document.activeElement?.classList.contains("mp-manual-input")`, { label: `${mode}: a field for a model` })
       await page.keys(MODEL)

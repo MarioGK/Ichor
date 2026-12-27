@@ -162,7 +162,7 @@ try {
   for (const [i, files] of [["src/a.ts", "src/b.ts"], [file]].entries()) {
     const thread = "builder-" + i
     save("task", { id: "q2-" + (i + 1), quest: "q2", n: i + 1, title: thread, brief: thread, files,
-      role: "builder", state: "done", tries: 1, after: [], run: { thread, server: server.id, model: "m", link: "", started: 1 } })
+      role: "builder", state: "done", tries: 1, after: [], run: { thread, server: server.id, model: "m", link: "", started: 1, ended: 2 } })
   }
   assert.deepEqual(await tick(2, 3), [[2, 3], [3], [2]])
   passed(3)
@@ -184,7 +184,7 @@ try {
   quest(4)
   quest(5)
   save("task", { id: "q5-1", quest: "q5", n: 1, title: "Unrelated", brief: "Other files", files: now(5).files,
-    role: "builder", state: "done", tries: 1, after: [], run: { thread: "unrelated", server: server.id, model: "m", link: "", started: 1 } })
+    role: "builder", state: "done", tries: 1, after: [], run: { thread: "unrelated", server: server.id, model: "m", link: "", started: 1, ended: 2 } })
   assert.deepEqual(await tick(4, 5), [[4, 5], [4], [5]])
   passed(4)
   assert.equal(now(5).state, "working")

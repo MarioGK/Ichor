@@ -1,26 +1,17 @@
 import { defaultAngelModels } from "../../src/angel-model.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
+import { flashBeta } from "../trial-flash-beta.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { catalogMod, defaultModels, freshLoad, models, scenario, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { defaultModels, models, scenario, setPause } from "../trial-kit.ts"
 
 await scenario("Flash Angel skips unsupported rejection and repairs a verified blocker", async c => {
   setPause(150, 40)
-  const server = c.store.get("server", "beta-gods")!
-  c.store.save("server", { ...server, ssh: "beta-gods" })
-  c.store.show("server", { ...server, ssh: "beta-gods", load: freshLoad() })
-  world.serverCapabilities = {
-    "beta-gods": {
-      providers: TRIAL_CAPABILITIES.providers.map(p => p.providerInstanceId !== "opencode" ? p : {
-        ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }],
-      }),
-    },
-  }
-  await catalogMod.refreshModels()
   const legacy = c.project({ models: { ...defaultModels, judge: "" }, allowed: { judge: [defaultModels.party] }, rule: "only", servers: ["alpha"] })
   defaultAngelModels()
   const p = c.store.get("project", legacy.id)!
   need(p.models.judge === FLASH_ANGEL && p.allowed?.judge?.[0] === defaultModels.party, "A blank Angel choice should default to Flash and keep approved alternatives.")
+  await flashBeta(p.id)
   let reviews = 0, repairs = 0, firstThread = ""
   c.agent(byRole({
     leader: json({
@@ -73,6 +64,7 @@ await scenario("Flash Angel quota uses the chosen alternative and its full revie
   const p = c.project({
     models: { ...defaultModels, judge: FLASH_ANGEL }, fallback: "auto", allowed: { judge: [defaultModels.judge] },
   })
+  await flashBeta(p.id)
   c.agent(byRole({
     leader: json({ summary: "Add greeting.", tasks: [{ n: 1, title: "Write greeting", role: "builder", brief: "Write hello.txt", files: ["hello.txt"], after: [] }] }),
     builder: t => {

@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom"
 import { prefs, subscribePrefs } from "../effects/prefs.ts"
 import { Icon } from "../icons.tsx"
+import type { CathedralLayout } from "./cathedral.tsx"
 import type { City, Party, WorldLayout, WorldModel } from "./cities.ts"
 import { partyLayout, type PartyPosition } from "./party-layout.ts"
 import css from "./party-journey.css" with { type: "text" }
@@ -114,10 +115,13 @@ function PartyDetail({
         onClose()
       }}
       onKeyDown={e => {
-        if (e.key === "Tab" && e.shiftKey) {
-          e.preventDefault()
-          target.focus({ preventScroll: true })
-        }
+        if (e.key !== "Tab") return
+        // The portal bubbles to Journey, whose Tab handler would refocus this link.
+        e.stopPropagation()
+        const next = e.shiftKey ? target : target.nextElementSibling
+        if (!(next instanceof HTMLButtonElement)) return
+        e.preventDefault()
+        next.focus({ preventScroll: true })
       }}
       onBlur={e => {
         const next = e.relatedTarget as Node | null
@@ -360,11 +364,13 @@ export function Journeys({
   projectId,
   world,
   layout,
+  cathedral,
   inactive,
 }: {
   projectId: string
   world: WorldModel
   layout: WorldLayout
+  cathedral: CathedralLayout
   inactive: boolean
 }) {
   const { strength } = useSyncExternalStore(subscribePrefs, prefs, prefs)
@@ -435,7 +441,8 @@ export function Journeys({
   const roadEntries = entries
     .filter((item): item is PartyEntry & { road: string } => typeof item.road === "string" && item.road.length > 0)
     .map(item => ({ id: item.party.id, cityId: item.city.id, checkpoint: item.checkpoint }))
-  const placement = partyLayout(layout, roadEntries, reservedSlots)
+  // Routing changes the roads used to score Cathedral sites. Reserve the site actually drawn.
+  const placement = partyLayout(layout, roadEntries, reservedSlots, cathedral)
   const nextSlots = new Map<string, number>()
   const visible: (PartyEntry & PartyPosition & { road: string })[] = []
   const overflow: PartyEntry[] = []

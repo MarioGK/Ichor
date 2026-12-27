@@ -128,6 +128,8 @@ export function mountCaptions(host: HTMLElement) {
   const full = "dialog.atlas-full[open]"
   const watched = modal + ", .atlas-full"
   const obstacles = ".mn-phonebar, .tabbar, .atlas-controls, .gb-actions, .write, .toast, textarea, input:not([type=hidden])"
+  // Temporary update labels can move an existing answer field when they appear or expire.
+  const layoutChanges = obstacles + ", .gb-row-state-note"
   const home = host.parentElement!
   // Position only the floating notice. The workspace and fullscreen map keep
   // their original coordinates, even when a long title wraps or the keyboard opens.
@@ -167,13 +169,17 @@ export function mountCaptions(host: HTMLElement) {
   const size = new ResizeObserver(position)
   size.observe(host)
   document.addEventListener("focusin", position)
+  const boardScroll = (event: Event) => {
+    if (host.childElementCount && event.target instanceof Element && event.target.matches(".gb-panel")) position()
+  }
+  document.addEventListener("scroll", boardScroll, true)
   const dialogs = new MutationObserver(records => {
     for (const r of records) {
       if (r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(n =>
         n instanceof Element && (n.matches(watched) || n.querySelector(watched)))) return refresh()
     }
     if (host.childElementCount && records.some(r => [...r.addedNodes, ...r.removedNodes].some(n =>
-      n instanceof Element && (n.matches(obstacles) || n.querySelector(obstacles))))) position()
+      n instanceof Element && (n.matches(layoutChanges) || n.querySelector(layoutChanges))))) position()
   })
   dialogs.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open", "aria-modal"] })
   document.addEventListener("visibilitychange", refresh)
@@ -186,6 +192,7 @@ export function mountCaptions(host: HTMLElement) {
     stop()
     size.disconnect()
     document.removeEventListener("focusin", position)
+    document.removeEventListener("scroll", boardScroll, true)
     place = undefined
     dialogs.disconnect()
     document.removeEventListener("visibilitychange", refresh)

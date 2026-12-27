@@ -33,7 +33,10 @@ function git(...args: string[]) {
   return r.stdout.toString().trim()
 }
 git("init", "-q", "-b", "main")
-writeFileSync(`${repo}/package.json`, JSON.stringify({ scripts: { phone: "bash phone.sh" } }))
+writeFileSync(`${repo}/package.json`, JSON.stringify({ scripts: { phone: "bash phone.sh", check: "bash check.sh" } }))
+writeFileSync(`${repo}/check.sh`, `git rev-parse HEAD >> "${root}/checked"
+if [ "$(wc -l < "${root}/checked")" -eq 1 ]; then sleep 20; fi
+`)
 writeFileSync(`${repo}/phone.sh`, `echo "phone $(git rev-parse HEAD)" >> "${log}"
 if [ "$(wc -l < "${log}")" -eq 1 ]; then
   echo "error: phone failed on first invocation"
@@ -88,3 +91,19 @@ const notice = notices[0]!
 assert.ok(!notice.note && notice.ownerOnly && notice.from === "god")
 for (const evidence of [commit, "$ bun run phone", "phone failed on first invocation"]) assert.ok(notice.text.includes(evidence), notice.text)
 console.log(calls, "one private failure report, zero new quests")
+
+// Let the real proof wrapper time out. Only the next scheduler turn may run the suite again.
+process.env.ICHOR_REPO = repo
+const { timing } = await import("../../src/proving.ts")
+timing.seconds = 2
+save("project", { ...current(), after: { commit, at: 1, state: "waits", run: { run: "bun run check" } } })
+await tick()
+assert.equal(current().after?.state, "waits")
+assert.equal(current().after?.interrupted?.code, null)
+assert.equal(readFileSync(`${root}/checked`, "utf8").trim(), commit)
+timing.seconds = undefined
+await tick()
+assert.equal(current().after?.state, "ok")
+assert.deepEqual(readFileSync(`${root}/checked`, "utf8").trim().split("\n"), [commit, commit])
+assert.equal(all("message").filter(m => m.project === p.id && m.id.startsWith("check-")).length, 1)
+console.log("Timed-out suite passed on the same commit on its next turn. No extra failure notice.")

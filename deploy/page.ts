@@ -3,10 +3,10 @@
  * Lives outside deploy/tests/ because every file inside deploy/tests/ is executed by `bun run check`.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createServer } from "node:net"
 import { basename, dirname, join, resolve } from "node:path"
 import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { findChromium } from "./logo-shots.ts"
+import { freePort as pickPort } from "./side.ts"
 
 export { findChromium }
 
@@ -72,16 +72,8 @@ export type HeadlessBrowser = {
   close: () => Promise<void>
 }
 
-export function freePort(): Promise<number> {
-  return new Promise((res, rej) => {
-    const s = createServer()
-    s.once("error", rej)
-    s.listen(0, "127.0.0.1", () => {
-      const a = s.address()
-      const p = typeof a === "object" && a ? a.port : 0
-      s.close(() => res(p))
-    })
-  })
+export async function freePort(): Promise<number> {
+  return pickPort()
 }
 
 async function killProc(p: Bun.Subprocess | undefined) {
@@ -118,13 +110,13 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
     for (const m of opts.media) writeFileSync(join(mediaDir, m.id), m.bytes)
   }
 
-  const port = await freePort()
-  const url = `http://127.0.0.1:${port}`
+  let port = await freePort()
+  let url = `http://127.0.0.1:${port}`
   const ownerEmail = opts.ownerEmail ?? "owner@example.com"
   let proc: Bun.Subprocess | undefined
 
   const spawn = async () => {
-    proc = Bun.spawn([process.execPath, "src/main.ts"], {
+    const child = Bun.spawn([process.execPath, "src/main.ts"], {
       cwd: REPO,
       stdout: "pipe",
       stderr: "pipe",
@@ -141,21 +133,42 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
         ...opts.env,
       },
     })
+    proc = child
+    // A competing Ichor can also answer /health. Wait for our child's bind first.
+    let output = ""
+    const decoder = new TextDecoder()
+    void child.stdout.pipeTo(new WritableStream({
+      write(chunk) {
+        if (!output.includes(" listens on ")) output = (output + decoder.decode(chunk, { stream: true })).slice(-4096)
+      },
+    })).catch(() => {})
     // Ichor bundles its page at the start, which takes far longer on a busy server.
     for (const end = Date.now() + 60_000; Date.now() < end;) {
-      if (await fetch(`${url}/health`).then(r => r.ok, () => false)) return
       if (proc.exitCode !== null) {
         const err = proc.stderr && typeof proc.stderr !== "number" ? await new Response(proc.stderr).text() : ""
         throw new Error(`Ichor exited before ready (${proc.exitCode}): ${err}`)
       }
+      if (output.includes(" listens on ") && await fetch(`${url}/health`).then(r => r.ok, () => false)) return
       await Bun.sleep(25)
     }
     throw new Error("Timed out waiting for Ichor /health.")
   }
 
   try {
-    await spawn()
+    // Another test process can still bind between the probe and Bun.serve.
+    // Retry only the initial bind. A restart must keep the existing browser origin.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await spawn()
+        break
+      } catch (e) {
+        if (attempt >= 3 || opts.env?.ICHOR_PORT || !(e instanceof Error) || !e.message.includes("EADDRINUSE")) throw e
+        port = await freePort()
+        url = `http://127.0.0.1:${port}`
+      }
+    }
   } catch (e) {
+    await killProc(proc)
     ts.close()
     rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     throw e

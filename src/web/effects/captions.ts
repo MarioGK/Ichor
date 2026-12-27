@@ -21,7 +21,7 @@ function clipText(value: string, max: number): string {
 
 const cap = (value: string): string => value ? value[0]!.toUpperCase() + value.slice(1) : value
 
-function questPhrase(d: MomentDetail): string {
+export function questPhrase(d: MomentDetail): string {
   const title = clipText(oneLine(d.questTitle), MAX_TITLE)
   if (d.questN !== undefined) return title ? `quest #${d.questN} "${title}"` : `quest #${d.questN}`
   if (title) return `quest "${title}"`

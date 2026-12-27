@@ -1,10 +1,11 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
-import { inboxAccess, inboxCandidate, illustrateInbox } from "./inbox-moment.ts"
 import { captionMoment } from "./caption-queue.ts"
 import { liveSnapshot } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
+import { showInboxMoment, clearInboxMoments, illustrateInbox } from "./inbox-moment.ts"
+import { inboxAccess, inboxCandidate, inboxCaption } from "./inbox-routing.ts"
 import { mapOpen, mapReplayFallback } from "./map-place.ts"
 import { bloom, combineMap, edgeRect, glow, mapDuration, mapTime, mapWords, volume, type MapBox } from "./map-stage.ts"
 import { metMoment, type Missed } from "./met.ts"
@@ -22,6 +23,7 @@ const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math
 const scenes = new Set<Stage>()
 subscribePrefs(() => {
   if (POWER[prefs().strength] === 0) {
+    clearInboxMoments()
     for (const scene of [...scenes]) scene.end(true)
   }
 })
@@ -958,7 +960,15 @@ function presentInbox(detail: MomentDetail) {
   if (detail.name === "wound" && detail.repairCount) return true
   const p = prefs()
   if (!POWER[p.strength]) return launch(detail, middlePlace(), true)
-  captionMoment(detail, illustrateInbox)
+  // Keep a burst on its first presenter so visible and offscreen updates
+  // share one reading clock, even when the next card is in a different place.
+  if (document.querySelector(".inbox-moment") || (!document.querySelector("[data-inbox-moment]") && findPlace(detail))) {
+    captionMoment(detail, illustrateInbox)
+  } else {
+    const { state, caption, durationMs } = inboxCaption(detail)
+    showInboxMoment({ ...detail }, state, caption, durationMs)
+  }
+  explained.add(detail)
   recordStart(detail, reducedMotion(), p.sound)
   metMoment(detail.name, "seen")
   if (!detail.silent) playMomentSound(detail.name)
@@ -1057,7 +1067,10 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
   return POWER[prefs().strength] === 0 ? SOUND_LENGTH[name] * 1000 + 200 : reducedMotion() ? 3100 : SCENES[name].length * 1000 + 200
 }
 
-export function cancelActive() {
+export function cancelActive(reason?: "foreground-pause") {
+  // Inbox owns its reading clock and FIFO after dispatch. Replaying those
+  // entries on focus would announce the current caption twice.
+  if (reason !== "foreground-pause") clearInboxMoments()
   cancelAnimationFrame(batch)
   batch = 0
   for (const d of [...(looking ? [looking] : []), ...queue]) if (!deferred.has(d)) explain(d)
@@ -1074,7 +1087,7 @@ export function cancelActive() {
 
 // effects.tsx takes waiting work before cancelling on visibility or focus loss.
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", cancelActive)
+  window.addEventListener("pagehide", () => cancelActive())
   window.addEventListener("hashchange", () => {
     dropped([...(looking ? [looking] : []), ...queue.splice(0)], "left")
     clearPendingLookup()

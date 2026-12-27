@@ -2,9 +2,11 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
+import { compilerPath } from "../tests.ts"
 
 const home = mkdtempSync("/tmp/ichor-takeback-tsc-")
+const tools = compilerPath()
 const work = join(home, "work"), bare = join(home, "origin.git")
 const git = (...args: string[]) => execFileSync("git", args, { cwd: work, encoding: "utf8" }).trim()
 const write = (path: string, body: string) => writeFileSync(join(work, path), body)
@@ -56,7 +58,7 @@ try {
   let offline = false, advance = false
   byAgent.run = async (_, __, vars) => {
     vars.HOME = home
-    vars.PATH = `${dirname(process.execPath)}:${process.env.PATH}`
+    vars.PATH = tools
     if (vars.CMD?.includes("starts")) started.push(vars.CHECKOUT!)
     if (vars.COVERAGE) {
       assert.equal(vars.CMD, "bun x tsc --noEmit")

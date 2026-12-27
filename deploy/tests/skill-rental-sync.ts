@@ -3,13 +3,15 @@ import { strict as assert } from "node:assert"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, lstatSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { discover } from "../skill-discovery.ts"
+import { skillDiscoveryPath } from "../tests.ts"
 
 if (!process.env.ICHOR_SKILL_FIXTURE) {
+  const tools = skillDiscoveryPath()
   const root = mkdtempSync("/tmp/ichor-skill-rental-")
   try {
     for (const phase of ["seed", "restart"]) {
       const child = Bun.spawnSync([process.execPath, import.meta.path, phase], {
-        env: { HOME: root, PATH: process.env.PATH!, ICHOR_HOME: join(root, "ichor"), ICHOR_TEST: "1",
+        env: { HOME: root, PATH: tools, ICHOR_HOME: join(root, "ichor"), ICHOR_TEST: "1",
           ICHOR_SKILL_FIXTURE: root, T3CODE_HOME: join(root, "t3"), AGENT37_KEY: "fixture-only",
           AGENT37_EXEC_URL: "http://fixture.invalid/v1" },
         stdout: "inherit", stderr: "inherit",

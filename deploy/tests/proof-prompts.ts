@@ -151,6 +151,10 @@ for (const plan of [allPrompts.leader, allPrompts.replan]) {
     "A later release decision must not block an authorized repair plan")
 }
 
+for (const text of [allPrompts.builder, allPrompts.tester, allPrompts.repair, allPrompts.mend]) {
+  need(text.includes('{"run":"command","why":"what it verifies"}'), "Show the proof object when assigning work or returning it")
+}
+
 // 3. No prompt asks for checks written by an agent.
 for (const [name, text] of Object.entries(allPrompts)) {
   need(!text.includes('"checks":'), `Prompt "${name}" must not ask for agent-written "checks":\n${text}`)

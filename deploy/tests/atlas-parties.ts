@@ -1,10 +1,5 @@
 import assert from "node:assert/strict"
 import { CONTROLS_H, worldModel, worldLayout, type Box, type WorldLayout } from "../../src/web/atlas/cities.ts"
-import { cathedralLayout } from "../../src/web/atlas/cathedral.tsx"
-import { roadNetwork, roadPoints } from "../../src/web/atlas/road-geometry.ts"
-import { skyline } from "../../src/web/atlas/sky.ts"
-import { territory } from "../../src/web/atlas/territory.ts"
-import { landmarkLayout } from "../../src/web/atlas/landmarks.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { counts } from "../../src/web/counts.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
@@ -48,6 +43,10 @@ const missing = parties[0]!.id
 const partial = build(data, missing).world
 assert.deepEqual(partial.cities.flatMap(c => c.parties), parties.filter(p => p.id !== missing))
 assert.deepEqual(partial.cities.map(c => c.quests), world.cities.map(c => c.quests))
+const mixed = data.quests.filter(q => q.id === missing || q.state === "delivered")
+const pending = build({ ...data, quests: mixed }, missing).world.cities.find(c => c.quests.includes(missing))
+assert.ok(pending && pending.delivered > 0)
+assert.equal(pending.party, undefined, "Missing details for unfinished work must not bring back an older delivery")
 const finished = build({ ...data, quests: data.quests.filter(q => q.state === "delivered") }).world
 for (const city of finished.cities) {
   assert.deepEqual(city.parties, [])
@@ -56,6 +55,11 @@ for (const city of finished.cities) {
 }
 
 // Check quest coverage on the old single-party model before loading the new layout.
+const { cathedralLayout } = await import("../../src/web/atlas/cathedral.tsx")
+const { roadNetwork, roadPoints } = await import("../../src/web/atlas/road-geometry.ts")
+const { skyline } = await import("../../src/web/atlas/sky.ts")
+const { territory } = await import("../../src/web/atlas/territory.ts")
+const { landmarkLayout } = await import("../../src/web/atlas/landmarks.ts")
 const { partyLayout } = await import("../../src/web/atlas/party-layout.ts")
 const entries = world.cities.flatMap(c => c.parties.map(p => ({ id: p.id, cityId: c.id, checkpoint: p.progress })))
 // Two live builds share Interface while an Angel checks a Quest page change.

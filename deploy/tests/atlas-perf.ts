@@ -39,7 +39,7 @@ import { WorldMap } from ${JSON.stringify(join(repo, "src/web/atlas/world-map.ts
 import { worldModel } from ${JSON.stringify(join(repo, "src/web/atlas/cities.ts"))}
 import { counts } from ${JSON.stringify(join(repo, "src/web/counts.ts"))}
 import { atlasModel } from ${JSON.stringify(join(repo, "src/web/atlas/model.ts"))}
-import { madeUpWorld } from ${JSON.stringify(join(repo, "deploy/made-up-worlds.ts"))}
+import { madeUpMapWorld } from ${JSON.stringify(join(repo, "deploy/made-up-worlds.ts"))}
 import { NOW } from ${JSON.stringify(join(repo, "deploy/made-up.ts"))}
 
 type Scenario = { cities: number; quests: number; w: number; h: number; seq: number; name?: string }
@@ -64,12 +64,12 @@ window.__renderedSeq = -1
 
 function App() {
   const [scenario, setScenario] = useState<Scenario>({ cities: 0, quests: 3, w: 360, h: 414, seq: 0 })
-  const [extraQuests, setExtraQuests] = useState<ReturnType<typeof madeUpWorld>["quests"]>([])
+  const [extraQuests, setExtraQuests] = useState<ReturnType<typeof madeUpMapWorld>["quests"]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const base = useMemo(
     () => {
-      const data = madeUpWorld({ cities: scenario.cities, quests: scenario.quests })
+      const data = madeUpMapWorld({ cities: scenario.cities, quests: scenario.quests })
       if (scenario.name) data.project.name = scenario.name
       return data
     },

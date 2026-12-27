@@ -38,11 +38,16 @@ const quests = [
   quest(13, { after: [2] }),
 ]
 
-function snapshot() {
+function snapshot(legacyCitadel = false) {
   const input = { project, quests, leaders, tasks: [], now }
   const { forProject, questGroup } = counts({ ...input, projects: [project] })
   const model = atlasModel({ ...input, messages: [], sending: [] })
   const world = worldModel({ ...input, model, scope: forProject(project.id) })
+  if (legacyCitadel) {
+    // Older maps kept unassigned work at the citadel. Verify those links independently.
+    world.cities = world.cities.filter(c => !c.quests.includes("q4"))
+    world.citadel.quests.push("q4")
+  }
   const city = world.cities.find(c => c.key === "interface")!
   const byId = new Map(quests.map(q => [q.id, q]))
   // Simulate stale placement and another project's colliding quest numbers.
@@ -69,10 +74,12 @@ const citadel = {
   id: "q4", n: 4, title: "Quest 4", location: "At the citadel",
   href: "#w/a%2Fb/citadel", local: false,
 }
+const outpost = { ...citadel, location: "Outpost Q4", href: "#w/a%2Fb/city/outpost%20q4/q4" }
+assert.deepEqual(snapshot(true).first.waits, [local, remote, citadel])
 const before = snapshot()
-assert.deepEqual(before.first.waits, [local, remote, citadel])
+assert.deepEqual(before.first.waits, [local, remote, outpost])
 assert.deepEqual(before.waits, new Map([
-  ["q1", [local, remote, citadel]],
+  ["q1", [local, remote, outpost]],
   ["q9", [local]],
   ["q13", [local]],
 ]))
@@ -81,5 +88,5 @@ quests.find(q => q.n === 4)!.hero = here
 assert.deepEqual(snapshot().first.waits, [
   local, remote, { ...citadel, location: local.location, href: "#w/a%2Fb/city/interface/q4", local: true },
 ])
-assert.deepEqual(before.first.waits, [local, remote, citadel])
-console.log("City cards resolve current holds and pre-plan waits across cities and the citadel.")
+assert.deepEqual(before.first.waits, [local, remote, outpost])
+console.log("City cards resolve current holds and pre-plan waits across cities, outposts and the citadel.")

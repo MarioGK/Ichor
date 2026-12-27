@@ -53,6 +53,17 @@ export function halves<T>(all: readonly T[], suspects: readonly T[]): [likely: T
   return [all.slice(half), all.slice(0, half)]
 }
 
+const PROOF_PARTS = `# Another release can include individual tasks while this quest still has work left.
+for part in \${PROOF_PARTS:-}; do
+  if git merge-base --is-ancestor "$part" "$comparison"; then
+    echo "@included $part"
+  elif [ "$?" = 1 ] && git merge-base --is-ancestor "$part" "$head"; then
+    # Only a unique fork can prove the whole task range is absent from main.
+    fork=$(git merge-base --all "$part" "$comparison") || continue
+    [[ "$fork" =~ ^[0-9a-f]{40,64}$ ]] && echo "@fork $part $fork"
+  fi
+done`
+
 /**
  * Joins the commits of LIST ("number commit [release base]" on each line) on top of the newest main. One that is on main already is @there, one that
  * clashes with main is @clash with its files, and one that only clashes with another of the list waits for the next time (@later).
@@ -79,17 +90,9 @@ while read -r n c release base; do
   if git merge-tree --write-tree "origin/$MAIN" "$c" >/dev/null 2>&1; then echo "@later $n"
   else echo "@clash $n"; printf '%s\\n' "$clash" | sed "s/^/@with $n /"; fi
 done <<< "$LIST"
-# Another release can include individual tasks while this quest still has work left.
-for part in \${PROOF_PARTS:-}; do
-  if git merge-base --is-ancestor "$part" "origin/$MAIN"; then
-    echo "@included $part"
-  elif [ "$?" = 1 ] && git merge-base --is-ancestor "$part" HEAD; then
-    # Only a unique fork can prove the whole task range is absent from main.
-    fork=$(git merge-base --all "$part" "origin/$MAIN") || continue
-    [[ "$fork" =~ ^[0-9a-f]{40,64}$ ]] && echo "@fork $part $fork"
-  fi
-done
+comparison=$(git rev-parse "origin/$MAIN")
 head=$(git rev-parse HEAD)
+${PROOF_PARTS}
 ref=""
 if [ "$head" != "$(git rev-parse "origin/$MAIN")" ] && ! grep -Eq "^[0-9]+ $head( |$)" <<< "$LIST"; then
   ref="ichor/q$LEAD-together-\${head:0:8}"
@@ -97,7 +100,7 @@ if [ "$head" != "$(git rev-parse "origin/$MAIN")" ] && ! grep -Eq "^[0-9]+ $head
 fi
 for f in deploy/starts.ts scripts/starts.sh; do if git cat-file -e "HEAD:$f" 2>/dev/null; then echo "@starts $f"; break; fi; done
 ${CHECK_TARGETS}
-echo "@main $(git rev-parse "origin/$MAIN")"
+echo "@main $comparison"
 echo "@head $head $(git rev-parse "HEAD^{tree}") $ref"
 printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`
 
@@ -109,7 +112,10 @@ for f in deploy/starts.ts scripts/starts.sh; do
   if git cat-file -e "origin/$MAIN:$f" 2>/dev/null; then echo "@older"; break; fi
 done
 echo "@in $N"
-echo "@main $(git merge-base "origin/$MAIN" "$COMMIT")"
+comparison=$(git merge-base "origin/$MAIN" "$COMMIT")
+head=$COMMIT
+${PROOF_PARTS}
+echo "@main $comparison"
 echo "@head $COMMIT $(git rev-parse "$COMMIT^{tree}") "`
 
 export type Joined = { forks?: ReadonlyMap<string, string>; included?: ReadonlySet<string>; newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; released?: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }

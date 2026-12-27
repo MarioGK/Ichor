@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { Proof } from "../../src/types.ts"
 
 type Ref = readonly [string, string]
@@ -19,6 +19,12 @@ if (!mode) {
 }
 assert(["sha256", "sha1", "--sha256-positive", "--candidate"].includes(mode))
 const format = mode === "--sha256-positive" ? "sha256" : mode
+// This fixture is also copied alone to older checkouts. Pin both executables
+// before the local worker gets an empty HOME and resets PATH at login.
+const node = Bun.which("node")
+const probe = node && Bun.spawnSync([node, "-p", "process.execPath"], { timeout: 5000 })
+const binary = probe && probe.exitCode === 0 ? probe.stdout.toString().trim() : ""
+const tools = [dirname(process.execPath), ...(binary.startsWith("/") ? [dirname(binary)] : []), process.env.PATH].join(":")
 const home = mkdtempSync(join(mode === "--candidate" ? process.env.HOME! : "/tmp", "ichor-tsc-"))
 const repo = mode === "--candidate" ? join(import.meta.dir, "../..") : join(home, format)
 const origin = mode === "--candidate" ? join(home, "candidate.git") : repo
@@ -44,6 +50,7 @@ try {
     // to the real local worker (including its bare clone and detached worktrees).
     byAgent.run = async (_, __, env) => {
       env.HOME = home
+      env.PATH = tools
       if (mode === "--candidate") {
         env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR!
         console.log("candidate worker", env.CMD ? "compile" : "prepare", new Date().toISOString())

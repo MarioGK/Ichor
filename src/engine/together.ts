@@ -94,14 +94,18 @@ export const testing = new Set<string>()
 /** A landing waits for a workshop, so no new test takes the next one. */
 export const landWaits = new Map<string, number>()
 
+function proofParts(group: Kept[]) {
+  const parts = group.flatMap(q => [q, ...riding(q)]).flatMap(tasksOf)
+    .flatMap(t => t.state === "done" && t.role !== "repair" && t.base && t.commit && t.base !== t.commit ? [t.commit] : [])
+  return [...new Set(parts)].join(" ")
+}
+
 export async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait> {
   const list = group.map(q => {
     const pending = q.state === "pushing" && q.landing && q.landing.tip === q.commit ? q.landing : undefined
     return `${q.n} ${q.commit}` + (pending ? ` ${pending.head} ${pending.base}` : "")
   })
-  const parts = group.flatMap(q => [q, ...riding(q)]).flatMap(tasksOf)
-    .flatMap(t => t.state === "done" && t.role !== "repair" && t.base && t.commit && t.base !== t.commit ? [t.commit] : [])
-  const g = await git(p, JOIN_ALL, { PROOF_PARTS: [...new Set(parts)].join(" "), LIST: list.join("\n"), LEAD: String(group[0]!.n) })
+  const g = await git(p, JOIN_ALL, { PROOF_PARTS: proofParts(group), LIST: list.join("\n"), LEAD: String(group[0]!.n) })
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
   // Kept with the quest while the test runs, so without the long lists of files.
@@ -116,7 +120,7 @@ export async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait>
 
 /** The quest as it is, without what others brought to main since: it is tried like this while it waits for its turn. */
 export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
-  const g = await git(p, OWN, { N: String(q.n), COMMIT: q.commit! })
+  const g = await git(p, OWN, { PROOF_PARTS: proofParts([q]), N: String(q.n), COMMIT: q.commit! })
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
   if (!j) throw new Error(`The quest's own version could not be read: ${g.err}`)

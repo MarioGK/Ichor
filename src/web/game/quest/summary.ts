@@ -1,6 +1,6 @@
 import { clip, provenRows } from "../../../proven.ts"
 import { hide } from "../../../secret.ts"
-import { lookOnly, say, shownQuestions, type Status } from "../../../status.ts"
+import { inferStuckCause, lookOnly, say, shownQuestions, type Status } from "../../../status.ts"
 import type { Proof, Quest, Task } from "../../../types.ts"
 import { cleanGoalText, cleanPlain, hasCodeWords } from "../glance/text.ts"
 import type { QuestGlance } from "../types.ts"
@@ -135,7 +135,9 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
     next = can("resume") ? "Resume when ready." : "Waiting for someone to resume."
   } else if (q.state === "stuck") {
     progress = "Stuck."
-    blocker = read(q.why) || repair || (checks.bad ? "A check failed." : read(s.now)) || "Work cannot continue."
+    // Recorded failures have a plain status. Keep raw diagnostics in Details, including recognizable legacy failures.
+    const diagnostic = q.events?.some(e => e.what === "stuck") || inferStuckCause(q) !== "error"
+    blocker = (!diagnostic && read(q.why)) || repair || (checks.bad ? "A check failed." : read(s.now)) || "Work cannot continue."
     next = can("again") ? next || "Review the problem before retrying." : "Waiting for the owner."
   } else if (q.state === "asking" || q.state === "push?") {
     const release = q.state === "push?"

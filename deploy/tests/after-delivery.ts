@@ -27,9 +27,11 @@ assert.ok(process.env.ICHOR_HOME?.startsWith("/tmp/ichor-after-delivery-") && pr
 const { all, get, save, home, openStore, settled } = await import("../../src/store.ts")
 const { busy, fails } = await import("../../src/quests.ts")
 const { afterTick, afterTiming, landed } = await import("../../src/engine/land.ts")
+const { testing, landWaits } = await import("../../src/engine/together.ts")
 const { cutScope } = await import("../../src/proof-scope.ts")
 const { collectQuestProofs, startFirst, mergeQuestProofs } = await import("../../src/proving.ts")
-const { takeShop, shopJobs } = await import("../../src/shop.ts")
+const { takeShop, shopJobs, shopWaiting } = await import("../../src/shop.ts")
+const { ichorRepo } = await import("../../src/suggest.ts")
 
 await openStore()
 const test = "bun test", phone = "bun run phone", proxy = "bun deploy/voice-proxy.ts", live = "bun deploy/voice-live.ts"
@@ -90,6 +92,80 @@ async function tick(id: string, bad: string[] = [], during?: () => void) {
 }
 
 const cases = { success: [], failFirst: [test], failSecond: [phone], both: [test, phone] }
+const suite = "bun run check"
+async function check(id: string, code: number | null, during?: () => void) {
+  let request: Parameters<NonNullable<Parameters<typeof afterTick>[1]>>[1] | undefined
+  afterTick(project(id), async (_, x) => {
+    request = x
+    during?.()
+    const pr = result(x.wants[0]!.run!, x.commit, code !== 0)
+    pr.now = { ...pr.now!, server: x.on!.id, code, late: code === null, ms: 300_700 }
+    return { proofs: [pr] }
+  })
+  for (let i = 0; i < 100 && busy.has(`after ${id}`); i++) await Bun.sleep(1)
+  assert.equal(busy.has(`after ${id}`), false)
+  assert.equal(fails.has(`after ${id}`), false)
+  return request
+}
+function release(id: string, run = suite, minutes?: number) {
+  save("project", { ...create(id), url: ichorRepo() })
+  land(id, [{ ...waiting(run), what: { run, minutes } }])
+}
+if (phase === "first") {
+  release("timeout")
+  const firstTry = await check("timeout", null, () => land("timeout", [waiting(phone)], second))
+  assert.deepEqual(queue("timeout"), [[suite, first], [phone, second]], "a cutoff lost the delivered check")
+  assert.equal(firstTry?.wants[0]!.minutes, 15)
+  assert.equal(project("timeout").after!.run.minutes, undefined, "the execution budget must not change future plans")
+  assert.equal(reports("timeout").length, 0)
+  land("timeout", [waiting(test)], second)
+} else {
+  const retry = await check("timeout", 0)
+  assert.equal(retry?.wants[0]!.minutes, 30)
+  assert.equal(retry?.commit, first)
+  assert.equal(retry?.on?.id, "local")
+  assert.deepEqual(queue("timeout"), [[phone, second], [test, second]])
+  assert.equal(reports("timeout").length, 0)
+  assert.equal((await check("timeout", 0))?.wants[0]!.minutes, undefined)
+
+  release("cut", "bun deploy/check.ts")
+  await check("cut", 143)
+  assert.equal(reports("cut").length, 0)
+  await check("cut", null)
+  assert.equal(project("cut").after?.state, "bad")
+  assert.equal(reports("cut").length, 1)
+  assert.match(reports("cut")[0]!.text, /did not finish/)
+  assert.equal(await check("cut", 0), undefined)
+
+  release("fault")
+  await check("fault", 137)
+  await check("fault", 1)
+  assert.equal(project("fault").after?.state, "bad")
+  assert.match(reports("fault")[0]!.text, /A check failed after release/)
+  release("planned", suite, 7)
+  assert.equal((await check("planned", 1))?.wants[0]!.minutes, 7)
+  assert.equal(project("planned").after?.state, "bad")
+  assert.equal(reports("planned").length, 1)
+  release("rental")
+  save("server", { ...get("server", "local")!, id: "spare", rented: {
+    project: "rental", instance: "test", state: "awake", made: 1, shop: true,
+  } })
+  const held = takeShop(project("rental"), "A quest goes first", "own")!
+  const rental = await check("rental", null)
+  assert.equal(rental?.on?.id, "spare")
+  assert.equal(rental?.wants[0]!.minutes, undefined, "paid capacity retains its original limit")
+  assert.equal(await check("rental", 0), undefined, "a retry must never run on paid capacity")
+  const limit = afterTiming.retryWaitMs
+  afterTiming.retryWaitMs = -1
+  assert.equal(await check("rental", 0), undefined)
+  afterTiming.retryWaitMs = limit
+  held.leave()
+  assert.equal(project("rental").after?.state, "bad")
+  assert.equal(reports("rental").length, 1)
+  assert.match(reports("rental")[0]!.text, /spare: timed out/)
+  assert.equal(shopJobs().length, 0)
+  console.log("A cutoff survived restart, retried once on owned capacity and preserved completed failures.")
+}
 for (const [id, bad] of Object.entries(cases)) {
   if (phase === "first") {
     create(id)
@@ -185,6 +261,42 @@ if (phase === "restart") {
   await tick("stale")
   assert.equal(project("stale").after?.state, "ok")
   console.log("Merged coverage, later landing, legacy retry and stale result passed.")
+
+  // The Angel holds one workshop. Another idle owned worker can take the suite and yield it.
+  release("beside", suite, 9)
+  const angel = takeShop(project("beside"), "Angel check", "own")!
+  assert.equal(await check("beside", 0), undefined)
+  assert.ok(!shopWaiting().some(w => w.project === "beside"), "a background check requested a new rental")
+  save("server", { ...get("server", "local")!, id: "idle" })
+  save("server", { ...get("server", "local")!, id: "awake", rented: {
+    project: "beside", instance: "awake", state: "awake", made: 1, shop: true,
+  } })
+  const review = save("quest", { id: "review", n: 999, project: "beside", state: "judging",
+    title: "Review", goal: "Keep the Angel running", round: 1, at: 1, commit: second })
+  testing.add(review.id)
+  let canYield = false
+  const spare = await check("beside", null, () => { canYield = !!shopJobs().find(j => j.server === "idle")?.yields })
+  assert.equal(spare?.on?.id, "idle", "an Angel on another worker forced the suite onto a rental")
+  assert.ok(canYield, "the suite must yield to a quest")
+  landWaits.set("other", Date.now())
+  assert.equal(await check("beside", 0), undefined, "an outstanding landing gets priority")
+  landWaits.clear()
+  save("quest", { ...review, state: "pushing" })
+  assert.equal(await check("beside", 0), undefined, "a release gets priority")
+  save("quest", review)
+  const recovered = await check("beside", 0)
+  assert.equal(recovered?.on?.id, "idle")
+  assert.equal(recovered?.wants[0]!.minutes, 9, "explicit check budgets survive interruption")
+  assert.deepEqual(shopJobs().map(j => j.server), [angel.server.id])
+  assert.equal(reports("beside").length, 0)
+  testing.delete(review.id)
+  release("priority")
+  const held = takeShop(project("priority"), "A second quest")!
+  assert.equal(takeShop(project("priority"), "Waiting quest"), undefined)
+  held.leave()
+  assert.equal(await check("priority", 0), undefined, "the waiting quest owns the next free workshop")
+  angel.leave()
+  console.log("The suite and its retry used spare owned capacity beside an Angel. Waiting quests and releases went first.")
 }
 await settled()
 process.exit(0)

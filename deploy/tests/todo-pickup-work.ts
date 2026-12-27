@@ -149,12 +149,23 @@ try {
   }
 
   {
-    const { p, m, run, answer, blocked, quests } = fixture()
+    const { p, m, run, answer, blocked, quests, current, due } = fixture()
     const foreign = post(fixture().p, { title, goal })
-    save("message", { ...m, note: "done", became: { kind: "quest", quest: foreign.id } })
-    apply(p, [m], answer, run, now + 3)
+    // A stored outcome from another workspace invalidates the whole turn, even on replay.
+    const invalid = save("message", { ...m, note: "done", became: { kind: "quest", quest: foreign.id } })
+    const messages = all("message").filter(r => r.project === p.id)
+    equal(applyStep(p, [m], answer, run, false, now + 3).unhandled, true)
+    deepStrictEqual(current(), due)
+    deepStrictEqual(all("message").filter(r => r.project === p.id), messages)
+    ok(!view(member, "message", invalid))
     equal(quests().length, 0)
+    // A valid wake proposing a number with no local match must still ask the owner privately.
+    save("message", m)
+    apply(p, [m], { notes: [{ id: m.id, became: "same", quest: foreign.n }] }, run, now + 4)
     blocked()
+    equal(quests().length, 0)
+    deepStrictEqual(get("quest", foreign.id), foreign)
+    console.log("A foreign outcome rejected the replay. A missing local target kept the pickup open with a private question.")
   }
 
   {

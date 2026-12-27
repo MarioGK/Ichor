@@ -58,7 +58,7 @@ export const looks = new Map<string, LookEntry>()
 export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
 export type Seen = t3.Look & { lost?: boolean }
 export type WaitAnswer = {
-  /** A replan cannot use the previous turn, even after the quiet time. */
+  /** A replan or review follow-up cannot use the previous turn, even after the quiet time. */
   requireFresh?: boolean
   /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
@@ -178,7 +178,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   if (opts.answer(look.text)) {
     if (staleSeen && opts.requireFresh && at - curRun.started >= pauseTiming.lostMs) {
       looks.delete(r.thread)
-      return { ...look, state: "failed", why: "The Leader still shows the plan from before the request." }
+      return { ...look, state: "failed", why: "The agent still shows the answer from before the request." }
     }
     if (staleSeen && (opts.requireFresh || at - curRun.started < pauseTiming.ms)) {
       looks.set(r.thread, { at, look, started: r.started })
@@ -679,6 +679,7 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
   }
   if (l.gone === "agent") {
     const why = l.why ?? "The agent is gone."
+    if (flash) return failedFlash(q, over(r, l.link), false, why)
     return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why })
   }
   if (flash) return failedFlash(q, over(r, l.link), false, what, noVerdictFor)

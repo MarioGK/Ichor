@@ -16,7 +16,7 @@ import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../pro
 import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
 import { takes } from "../servers.ts"
-import { WORKER_QUEUE } from "../status/shared.ts"
+import { QUEUED_TURN, WORKER_QUEUE } from "../status/shared.ts"
 import { all, confirmWrite, get, taskForQuest, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -42,7 +42,7 @@ import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
-import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
+import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeAfterRetry, wakeTask } from "../quests.ts"
@@ -326,8 +326,8 @@ async function step(questId: string, id: string) {
     if (t.parked?.verifyTerminal) {
       revision = await terminalRevision(p, t)
       if (!workerSlot(p, q, t).unchanged() || !eligibleBuilder(fresh(q)!, t)) return
-      if (!revision) return wait(q, previousWorkerWait, id)
-      if (taskWaits.get(id)?.wait === previousWorkerWait.wait) taskWaits.delete(id)
+      if (!revision) return wait(q, queuedWait(t) ?? previousWorkerWait, id)
+      if (taskWaits.get(id)?.wait === previousWorkerWait.wait || taskWaits.get(id)?.wait === QUEUED_TURN) taskWaits.delete(id)
     }
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
     const branch = taskBranch(B, q, t) + (revision ?? "")
@@ -488,6 +488,15 @@ async function step(questId: string, id: string) {
     return void leaveLane(nqSmall, rawSummary || "The builder found this is not a small change.", r.branch)
   }
   if (oversizedProofAnswer(a.proof, now.tested ? a.commands : undefined)) return await again(proofCommandLimit, "answer")
+  // A repair can have no planned commands of its own. Dropping a malformed
+  // entry would send the same missing evidence straight back to the Angel.
+  const agentProve = readProve(a.proof)
+  if (a.done && now.role !== "scout" && a.proof != null && (!Array.isArray(a.proof) || agentProve.length !== a.proof.length)) {
+    const nq = fresh(q)
+    if (!nq) return
+    return failTaskProof(p, nq, { ...now, run: done }, B,
+      'Return "proof" as an array of up to six objects, each with exactly one of "run", "picture" or "page". Put every command in its own "run" field and resend the complete list.')
+  }
   // A command of the plan was wrong itself, and here is the right one: no new plan for that.
   const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what] : [])) : []
   if (fixes.length) { rightCommands(q, fixes); Object.assign(now, withCommands(now, fixes)) }
@@ -505,7 +514,6 @@ async function step(questId: string, id: string) {
   }
   const righted = now.tested ? clean(a.test, 600) : ""
   if (righted) { const nq = fresh(q); if (nq) save("quest", { ...nq, testsRighted: [...(nq.testsRighted ?? []), righted].slice(-10) } as Kept) }
-  const agentProve = readProve(a.proof)
   if (agentProve.some(e => !!e.run && changesHome(e.run))) {
     const nq = fresh(q)
     if (!nq) return

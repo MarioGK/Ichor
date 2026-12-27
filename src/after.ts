@@ -22,6 +22,8 @@ export type After = {
   pending?: AfterItem[]
   /** Whether an earlier check of the current commit already failed. */
   failed?: boolean
+  /** This suite did not finish. Only the head can wait for a fresh owned run. Never store private logs here. */
+  interrupted?: { at: number; server: string; code: number | null; started?: number }
   /** Legacy link to an existing repair. New checks never create quests. */
   quest?: number
   /** Where it runs now. */
@@ -79,6 +81,7 @@ export function afterLanding(
     state: "waits",
     ...(pending.length > 0 && { pending }),
     ...(keptHead && prev?.failed && { failed: true }),
+    ...(keptHead && prev?.interrupted && { interrupted: prev.interrupted }),
     ...(prev?.quest !== undefined && { quest: prev.quest }),
     ...(on && { on }),
   }

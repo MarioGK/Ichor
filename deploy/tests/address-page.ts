@@ -59,7 +59,7 @@ need(![...app.matchAll(/(?:src|href)="([^"]+)"/g)].some(m => !m[1]!.startsWith("
 const rules = async (path: string) => (await fetch(url + path, { headers: { accept: "text/html", cookie: "ichor=boss" } })).headers.get("content-security-policy")
 need(await rules("/") !== (await get("/")).headers.get("content-security-policy") && await rules("/") === await rules("/harbor/83"), "The owner's page has other rules at another address")
 need((await fetch(`${url}/quota`, { headers: { cookie: "ichor=mem" } })).headers.get("content-type")?.includes("json") && await (await get("/quota")).text() === app, "The quota is a page and an answer")
-for (const [path, accept] of [["/chunk-gone.js", undefined], ["/harbor", "*/*"], ["/agents/x", undefined], ["/api/state", undefined], ["/media/x", undefined], ["/live", undefined]] as const) need((await get(path, accept)).status >= 400, `${path} gives the app`)
+for (const [path, accept] of [["/chunk-gone.js", undefined], ["/harbor", "*/*"], ["/agents/x", undefined], ["/api/state", undefined], ["/media/x", undefined], ["/live", undefined], ["/eta/seen", undefined]] as const) need((await get(path, accept)).status >= 400, `${path} gives the app`)
 
 async function tryIt(name: string, page: PageHandle, width: number) {
   const said = (what: string) => `${name}, ${width} px: ${what}`

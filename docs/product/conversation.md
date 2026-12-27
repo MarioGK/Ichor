@@ -10,6 +10,8 @@ The workspace God receives the speaker’s identity, the conversation and releva
 
 In Ichor and Bryta, the [God](../../src/god/prompt.ts) checks the conversation, quest history, evidence and available [recovery steps](recovery.md) before asking. It handles routine technical choices and reuses a current answer for the same decision. If two quests still fit “update it”, expect one focused question about which quest you mean. See the [God prompt checks](../../deploy/tests/human-input-god.ts).
 
+When the owner adds a [failed check](../../src/god/review-evidence.ts) to a quest under review and explicitly keeps the scope unchanged, the Angel verifies it in the same review. [A verdict from before that report](../../deploy/tests/god-review-evidence.ts) cannot approve the quest. Separate work and ambiguous requests still go to the God.
+
 Directly above the map’s chat composer, the signed-in person sees a compact live list of their own pending messages for that workspace ([message progress](../../src/web/atlas/message-progress.tsx)). Each row shows a preview and only real state from the outbox and workspace: **Sending** until the server confirms the message, **Waiting** while it is an open note with the God, **Processing** while the workspace is actually reading it, **Clarification** when the God’s question is open, and **Failed** when sending or handling failed. It never invents percentages or estimated progress. Drafts, reply targets, citations and existing question controls remain in place, and only the signed-in person’s own messages appear.
 
 Clarification uses the existing [requests strip](../../deploy/tests/atlas-actions.ts): the God’s question appears there once with **Answer**, and the list does not add a second answer form. When a message becomes work, its row links to every quest it created, matched or updated, including multiple quests from one message. A direct answer is marked answered instead of pointing to a quest, and a dropped message shows why. The latest three outcomes stay visible and older outcomes are folded away, so many messages or an open keyboard keep the map and composer usable.
@@ -65,6 +67,8 @@ If clarification fails or answers only another note, the held request stays open
 ## Chat with the God about any quest
 
 Owners can open **Chat** directly from any quest header—across open, waiting, asking, stuck, paused, stopped and delivered states—or go to `#w/WORKSPACE/quest/QUEST/chat`. The control stays separate from **Agents** and from **Add something** / **Change something**, and is hidden from members and guests.
+
+Only the original owner can see [live draft replies](../../src/saying.ts) in a quest chat, including [replay after reconnecting](../../deploy/tests/quest-chat-stream-history.ts). Private notices wait until the reply is complete.
 
 Each quest chat is isolated by both workspace `project` and `Message.questChat` equal to that quest's ID, using the stable draft and outbox key `quest-chat:${person}:${project}:${quest}` and wire target `{ project, questChat }`. Ordinary workspace chat excludes quest-chat messages and streams, and each quest chat excludes other quests and workspaces. The existing quest summary stays accessible in place beside the chat on desktop, and behind a reachable **Summary** toggle button (`aria-expanded`, 44 px minimum height) on narrow screens.
 

@@ -30,6 +30,10 @@ const run = (thread: string): KeptRun => runs[thread] ??= { server: "here", thre
 const answer = (text: string) => typeof t3.answer<{ done?: unknown }>(text)?.done === "boolean"
 const see = (id: string) => patientAnswer(run(id), { answer, keep: next => { runs[id] = next; return true } })
 const look = async (id: string) => (await see(id)).state, NEXT = 2_600
+// Only the isolated child uses this clock. Slow T3 fixture processes must not spend
+// the quiet interval before the next observation.
+let now = Date.now()
+Date.now = () => now
 pauseTiming.ms = 4_000
 
 say("goes", "completed", 1, "I look at the pictures now."); say("never", "completed", 1, "I am somewhere."); say("never2", "completed", 1, "No answer."); say("done", "completed", 1, 'All is done.\n```json\n{"done":true}\n```'); say("limit", "completed", 1, "You've hit your usage limit.")
@@ -38,17 +42,18 @@ ok("a turn that ends in the middle of the work is still at work", first[0] === "
 ok("a turn with the asked answer is done at once", first[2] === "done")
 ok("a model at its limit is seen at once", first[3] === "done")
 ok("the God does not pause, because a person waits", (await patient(run("never2"))).state === "done")
-await Bun.sleep(NEXT); say("goes", "running", 2, "I look at the pictures now.")
+now += NEXT; say("goes", "running", 2, "I look at the pictures now.")
 ok("the agent goes on by itself: at work", await look("goes") === "busy" && await look("never") === "busy")
-await Bun.sleep(NEXT); say("goes", "completed", 2, "Another pause.")
+ok("no question before the first quiet time", asked("never") === 0)
+now += NEXT; say("goes", "completed", 2, "Another pause.")
 ok("one that stays quiet without an answer is asked once", await look("never") === "busy" && asked("never") === 1, `asked=${asked("never")}`)
 ok("its next pause counts from its own beginning", await look("goes") === "busy")
-await Bun.sleep(NEXT)
+now += NEXT
 ok("after asking it waits a second quiet time", await look("never") === "busy" && await look("goes") === "busy")
-say("goes", "completed", 3, '```json\n{"done":true}\n```'); await Bun.sleep(NEXT)
+say("goes", "completed", 3, '```json\n{"done":true}\n```'); now += NEXT
 ok("the answer after the pauses counts, without asking", await look("goes") === "done" && asked("goes") === 0, `asked=${asked("goes")}`)
 ok("still within the second quiet time: not over yet", await look("never") === "busy" && asked("never") === 1, `asked=${asked("never")}`)
-await Bun.sleep(NEXT)
+now += NEXT
 ok("one that stays quiet without an answer is over in the end, asked once", await look("never") === "done" && asked("never") === 1, `asked=${asked("never")}`)
 
 // A server that does not take the question: the agent was never asked, so no try is over.
@@ -56,21 +61,21 @@ Object.assign(pauseTiming, { ms: 200, lookMs: 50, lostMs: 60_000 })
 const QUIET = 300, AGAIN = 100
 say("shut", "completed", 1, "I am somewhere."); writeFileSync(`${shown}-no-shut`, "")
 const since = run("shut").started
-await look("shut"); await Bun.sleep(QUIET)
+await look("shut"); now += QUIET
 const refused = await look("shut"), kept = run("shut")
 ok("a refused question keeps the run at work, marked as not yet sent", refused === "busy" && kept.asked?.state === "sending" && kept.asked.since === since && kept.started === since && asked("shut") === 0, `${refused}, ${kept.asked?.state}, sent=${asked("shut")}`)
-await Bun.sleep(AGAIN)
+now += AGAIN
 const again = await look("shut")
 ok("the refused question is asked again", again === "busy" && lines(refusals, "shut") >= 2, `${again}, refusals=${lines(refusals, "shut")}`)
-rmSync(`${shown}-no-shut`); await Bun.sleep(AGAIN)
+rmSync(`${shown}-no-shut`); now += AGAIN
 const taken = await look("shut")
 ok("once the server takes it, the question is sent exactly once", taken === "busy" && asked("shut") === 1 && run("shut").asked?.state === "sent" && run("shut").asked?.since === since, `${taken}, ${run("shut").asked?.state}, sent=${asked("shut")}`)
-say("shut", "completed", 2, '```json\n{"done":true}\n```'); await Bun.sleep(AGAIN)
+say("shut", "completed", 2, '```json\n{"done":true}\n```'); now += AGAIN
 ok("the asked answer then counts", await look("shut") === "done" && asked("shut") === 1, `sent=${asked("shut")}`)
 pauseTiming.lostMs = 300
 say("full", "completed", 1, "I am somewhere."); writeFileSync(`${shown}-no-full`, "")
-await look("full"); await Bun.sleep(QUIET)
-const early = await look("full"); await Bun.sleep(pauseTiming.lostMs + AGAIN)
+await look("full"); now += QUIET
+const early = await look("full"); now += pauseTiming.lostMs + AGAIN
 const late = await see("full")
 ok("a server that refuses for too long is lost, which costs no try", early === "busy" && late.state === "failed" && late.lost === true && !!late.why?.includes("did not take the question for three minutes"), `${early}, ${late.state}, lost=${late.lost}, ${late.why}`)
 console.log(bad ? `FAIL: ${bad} wrong` : "Pauses work.")

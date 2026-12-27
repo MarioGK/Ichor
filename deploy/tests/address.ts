@@ -28,6 +28,7 @@ const back = (x: string) => inner(x, gods, quests).to
 
 // --- Names ---
 same([...spaces(gods)].sort(), [[L, "lantern"], [L2, "lantern-2"], [S, "sao-joao-cia"], [K, "workspace"], [V, "settings-2"]].sort(), "The names of the workspaces")
+same(words(`w/${L}`, [{ id: L, name: "ETA" }], []), "/eta-2", "A workspace cannot take the ETA reporting address")
 same(plain("Größe, Łódź & Ærø's"), "grosse-lodz-aeros", "Odd letters")
 const long = plain("Every address in the browser says in words where one is and which quest one looks at right now")
 need(long.length <= 60 && !long.endsWith("-") && "every-address-in-the-browser-says-in-words-where-one-is-and-which-quest".startsWith(`${long}-`), `A long title is cut at a word: ${long}`)
@@ -157,7 +158,8 @@ need(firsts.size > 10, "The paths in src/main.ts were not found")
 for (const f of firsts) need(ANSWERED.includes(f), `src/main.ts answers /${f}, so it belongs into ANSWERED in src/address.ts and in src/web/sw.js`)
 need(sw.includes(`const ANSWERED = [${ANSWERED.map(a => `"${a}"`).join(", ")}]`), "src/web/sw.js has another list than src/address.ts")
 const inWorker = new Function("ANSWERED", `${/function isPage[\s\S]*?\n}/.exec(sw)![0]}; return isPage`)(ANSWERED) as typeof isPage
-for (const p of ["/quota", "/quota/login", "/", "/lantern/83-x", "/media/x", "/about", "/sw.js", "/settings/models"]) same(inWorker(p), isPage(p), `${p} in the service worker`)
+for (const p of ["/quota", "/quota/login", "/", "/lantern/83-x", "/media/x", "/about", "/sw.js", "/settings/models", "/eta/seen", "/ETA/seen", "/eta-2", "//eta/seen", "eta/seen"]) same(inWorker(p), isPage(p), `${p} in the service worker`)
+need(!isPage("/eta/seen") && wayBack("/eta/seen") === "/" && isPage("/eta-2"), "Sign-in cannot return to the ETA endpoint")
 need(isPage("/quota") && !isPage("/quota/login"), "The page of the quota and what it asks for")
 for (const p of ["/chunk-1a.js", "/app.webmanifest", "/media/x", "/auth/login", "/live", "/open/x", "/relay/a/b", "//evil.example"]) need(!isPage(p), `${p} is no page`)
 for (const p of ["/lantern", "/folder/a/b.md", "/lantern/83-x/changes/quest/src/app.js", "/settings"]) need(isPage(p), `${p} is a page`)

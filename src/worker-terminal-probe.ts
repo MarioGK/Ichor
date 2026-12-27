@@ -12,7 +12,7 @@ export const fileVersions = `  git rev-parse HEAD || exit 1
 // thread show can omit a queued turn behind a failed one. Read the same T3
 // projections as hear.py, in one snapshot, without exposing any transcript.
 const readTurns = `python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" "$HOME/ichor/projects/$ID" "$THREAD" "$BRANCH" "\${VERIFY_WORK:-}" 2>/dev/null <<'PY'
-import hashlib, json, sqlite3, subprocess, sys
+import hashlib, json, os, sqlite3, subprocess, sys
 from pathlib import Path
 file, checkout, thread, branch, expected = sys.argv[1:]
 db = sqlite3.connect(Path(file).absolute().as_uri() + "?mode=ro", uri=True, timeout=1)
@@ -26,6 +26,9 @@ row = json.loads(payload)
 if row.get("branch") != branch or row.get("activeRunId"):
     sys.exit(1)
 runs = db.execute("SELECT run_id, status FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY run_id", (thread,)).fetchall()
+if os.environ.get("REPORT_QUEUE") == "1" and any(status == "queued" for _, status in runs):
+    print("@queued")
+    sys.exit(1)
 if not runs or not {status for _, status in runs} <= {"completed", "cancelled", "interrupted", "failed", "rolled_back"}:
     sys.exit(1)
 if db.execute("SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND status='pending' LIMIT 1", (thread,)).fetchone():

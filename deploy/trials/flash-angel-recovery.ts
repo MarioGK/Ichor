@@ -4,18 +4,14 @@ import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { branchOf, type Kept } from "../../src/engine/kept.ts"
 import { flashAnswered } from "../../src/engine/flash-verdict.ts"
 import { ready, start, titles } from "../../src/t3.ts"
+import { flashBeta } from "../trial-flash-beta.ts"
 import { need, root } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { type ScenarioContext, catalogMod, defaultModels, freshLoad, gitCmd, readFakeThread, scenario, seedThread, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { type ScenarioContext, defaultModels, gitCmd, readFakeThread, scenario, seedThread } from "../trial-kit.ts"
 
 await scenario("Flash Angel does not resume legacy providers or adopt wrong recovery threads", async c => {
-  const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
-  c.store.save("server", beta)
-  world.serverCapabilities = { "beta-gods": { providers: TRIAL_CAPABILITIES.providers.map(p =>
-    p.providerInstanceId !== "opencode" ? p : { ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }] },
-  ) } }
-  await catalogMod.refreshModels()
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } })
+  const beta = await flashBeta(p.id)
   await ready(beta, p)
   const q = c.post(p, { title: "Review restored work", goal: "Write hello.txt." })
   const title = titles.judge(q)
@@ -52,6 +48,7 @@ await scenario("Flash Angel does not resume legacy providers or adopt wrong reco
 
 async function checkCorrection(c: ScenarioContext, initial: unknown, corrected: unknown) {
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } })
+  await flashBeta(p.id)
   const q = c.post(p, { title: "Check the greeting", goal: "Write Hello in hello.txt." })
   const dir = `${root}/repos/greeting`
   gitCmd(["clone", "-q", p.url, dir])
