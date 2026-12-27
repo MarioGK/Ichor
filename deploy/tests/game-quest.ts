@@ -1065,6 +1065,22 @@ try {
     need(delivView.level === "critical" && delivView.text.includes("Critical") && delivView.text.includes("Security fix shipped"),
       `priority_delivered@${vp.w}x${vp.h}: expected Critical priority in delivered view: ${JSON.stringify(delivView)}`)
 
+    await loadScenario("priority_restricted_member")
+    await evalPage(`window.__setQuestPatch({ may: ["first", "pause", "say", "change"] })`)
+    await Bun.sleep(80)
+    const pressed = await evalPage<boolean>(`(() => {
+      const button = [...document.querySelectorAll(".gq-orders button")].find(b => b.textContent.trim() === "This one first" && b.getClientRects().length > 0)
+      if (!button || button.getBoundingClientRect().height < 44 || document.documentElement.scrollWidth > innerWidth) return false
+      button.click()
+      return window.__tells.at(-1)?.what === "first"
+    })()`)
+    need(pressed, tag + ": project Owner cannot put the quest first")
+    await evalPage(`window.__setQuestPatch({ projectFirst: true })`)
+    await Bun.sleep(80)
+    need(await evalPage<boolean>(`![...document.querySelectorAll(".gq-orders button")].some(el => el.textContent.trim() === "This one first" && el.getClientRects().length) && document.body.innerText.includes("First in this workspace")`),
+      tag + ": missing workspace confirmation after putting the quest first")
+    await evalPage(`sessionStorage.clear()`)
+
     // Restricted guest & member views
     for (const rs of ["priority_restricted_guest", "priority_restricted_member"]) {
       await loadScenario(rs)

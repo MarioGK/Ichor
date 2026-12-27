@@ -6,7 +6,7 @@
  * - owner starts a new quest with "first":true (and when several quests[] carry it, only the first counts)
  * - two Gods one after the other: only the last mark stays across all Gods
  * - same answer applied twice (both repeated apply() and multi-step RunTurn) does nothing twice
- * - guest in a room changes nothing and is told only the owner can choose this (for steer and new quest)
+ * - a Member can create a quest without overriding queue order
  * - quest already going live (or delivered / stopped) cannot be put first and keeps the existing mark
  */
 import { mkdtempSync, rmSync } from "node:fs"
@@ -274,7 +274,7 @@ try {
     eq(store.get("quest", qb2.id)!.first, undefined, "turn.done.steers must not re-apply first to quest 21")
   }
 
-  // 7. Non-owner member changes nothing (for both steer and new quest with first:true) and is told only the owner can choose this.
+  // 7. A Member cannot change the queue. A new quest still gets a confirmation.
   const qRoom = store.save("quest", {
     id: "q-room-1", n: 30, project: alpha.id, title: "Room widget", goal: "Add room widget",
     state: "working", round: 1, at: NOW - 2_000, why: status.WAIT_PLACE,
@@ -316,9 +316,8 @@ try {
     eq(qRoomSearch.first, undefined, "guest new quest must not receive first mark")
     need(!!store.get("quest", q3.id)!.first, "guest new quest must not clear owner's mark")
     const newReplies = godRepliesFor(alpha.id, guestNewNote.id)
-    eq(newReplies.length, 1, "guest new quest refusal emits one message")
-    need(/only the owner/i.test(newReplies[0]!.text) && !newReplies[0]!.text.includes("put it first"),
-      `guest new quest refusal wrong: ${newReplies[0]!.text}`)
+    eq(newReplies.length, 1, "member gets one creation confirmation")
+    eq(newReplies[0]!.text, `Quest ${qRoomSearch.n} was created in the regular queue.`, "member creation confirmation")
   }
 
   // 8. Quest already going live (and delivered / stopped) cannot be put first and keeps existing mark.

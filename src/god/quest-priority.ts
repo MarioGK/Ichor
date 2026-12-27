@@ -1,3 +1,4 @@
+import { projectRole } from "../access.ts"
 import { isOwnerTurn } from "../decide.ts"
 import { writeQuest } from "../engine/record.ts"
 import { verifiedOwnerNote } from "../owner-action.ts"
@@ -6,6 +7,15 @@ import { get } from "../store.ts"
 import type { Message, Quest, QuestPriority } from "../types.ts"
 
 export const PRIORITY_RULE = 'Choose quests[].priority (critical|high|normal|low) by urgency and importance. Explicit owner instructions take precedence. Use normal when uncertain. Give quests[].priorityReason for non-normal levels. Update with "steer":[{"quest":N,"do":"priority","priority":"high","priorityReason":"Release blocked"}] and mark the note steer for N. Reasons must be public, one line, at most 160 characters. Only use first if explicitly requested.'
+
+/** Only direct, still-open wishes from one current project Owner carry local queue authority. */
+export function projectFirstAuthor(project: string, notes: Message[]) {
+  const by = notes[0]?.by
+  if (!by || get("user", by)?.role !== "guest" || get("project", project)?.archived
+    || projectRole({ id: by, owner: false }, project) !== "owner") return
+  if (notes.every(m => m.project === project && m.by === by && m.from === "you" && m.note === "open"
+    && !m.other && !m.hops && !m.back && !m.wake && !m.todo && !m.habit)) return by
+}
 
 export function mayPrioritize(project: string, notes: Message[]) {
   const workspace = get("project", project)

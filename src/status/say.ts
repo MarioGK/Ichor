@@ -310,6 +310,9 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
     }
     return { now: "It waits for the owner.", next: s.next, you: "The owner decides how it goes on.", needs: false, group: "wait" }
   }
+  if (s.act?.what === "first" && q.projectFirst && can(q, "first")) {
+    return { ...s, now: "First in this workspace. " + s.now, act: undefined, you: s.needs ? s.you : "You have nothing to do." }
+  }
   if (!s.act || can(q, s.act.what)) return q.state === "judging" ? { ...s, next: nextAfterJudge(opts, true) } : s
   const { act: _, ...rest } = s
   return rest
