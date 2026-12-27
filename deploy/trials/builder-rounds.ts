@@ -20,6 +20,7 @@ await scenario("builder rounds shared capacity", async c => {
   }
   syncServerLoads()
 
+  const run = serversMod.byAgent.run
   try {
     const expectedFiles: Record<string, string> = {
       "w1.txt": "wide-1\n",
@@ -36,6 +37,14 @@ await scenario("builder rounds shared capacity", async c => {
     const p = c.project({ push: "alone" }, seed)
     // Parallel Leaders share one fake T3 home. Register once so the Angel finds exactly one project for this checkout.
     seedProject({ id: `t3-${p.id}`, dir: `${root}/ichor/projects/${p.id}`, title: p.name })
+    // Simulate beta's configured Angel provider alongside its fake T3 turns.
+    // The host's Python/SQLite probe can return unknown after all builders finish.
+    serversMod.byAgent.run = async (...args) => {
+      const [server, , env] = args
+      if (server.id === "beta-gods" && env.ID === p.id && env.INSTANCE === "claudeAgent")
+        return { ok: true, out: "enabled", err: "" }
+      return run?.(...args)
+    }
 
     type HeldBuilder = { turn: Turn; questTag: string; file: string; content: string }
     const held: HeldBuilder[] = []
@@ -228,6 +237,7 @@ await scenario("builder rounds shared capacity", async c => {
       completedTasks: startedOrder.length,
     }))
   } finally {
+    serversMod.byAgent.run = run
     world.customLoadOf = undefined
     syncServerLoads()
   }
