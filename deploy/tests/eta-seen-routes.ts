@@ -71,7 +71,7 @@ try {
     save("project", { id, name, url: "https://example.invalid/" + id, live: origin,
       members: ["member", "local"] } as Project)
   savePeople("p", ["member", "local"], [], ["local"])
-  assert.ok(seen({ id: "local", owner: false, session: "" }).owned?.has("p"))
+  assert.ok(seen({ id: "local" }).owned?.has("p"))
   for (let i = 1; i <= 5; i++) {
     const ended = at - i * 180 * 60_000, pushed = ended - 22.1 * 60_000
     save("quest", { id: "old" + i, project: "p", n: i, title: "History", goal: "", round: 1,
@@ -117,7 +117,7 @@ try {
   await post(api + "?project=Shared", cli, 409)
   await post(api + "?project=p&project=p", cli, 400)
 
-  const memberView = seen({ id: "member", owner: false, session: "" })
+  const memberView = seen({ id: "member" })
   async function snapshot() {
     const projection = member(memberView, "quest", get("quest", q.id)!)
     assert.ok(projection)
