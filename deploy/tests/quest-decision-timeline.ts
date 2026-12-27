@@ -280,8 +280,13 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
   assert.ok(!html.includes("You added a note"), "Must remove misleading second-person note claim")
   assert.ok(!html.includes("Waiting for you"), "Must remove misleading second-person wait claim")
   assert.ok(!html.includes(rawOnlyUser.id), "Raw ID must never leak into rendered markup")
-  assert.equal(countOccurrences(html, "Rejected the quest"), 1)
-  assert.equal(countOccurrences(html, "Stopped the quest"), 1)
+  // Active layouts each render a full timeline, plus a separate recent milestones list.
+  const histories = html.match(/<ol class="gq-timeline"[^>]*>[\s\S]*?<\/ol>/g)
+  assert.ok(histories?.length)
+  for (const history of histories) {
+    assert.equal(countOccurrences(history, "Rejected the quest"), 1)
+    assert.equal(countOccurrences(history, "Stopped the quest"), 1)
+  }
 }
 
 console.log("OK: quest decision timeline unit and rendered-markup checks passed.")

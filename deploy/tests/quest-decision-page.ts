@@ -124,8 +124,10 @@ const live = await fakeLive({
   ],
 })
 
-async function inspectTimeline(page: Page, label: string) {
-  await page.waitFor('!!document.querySelector(".gq-timeline")', { label: `${label}: wait for timeline` })
+async function inspectTimeline(page: Page, questId: string, label: string) {
+  // The active page mounts both layouts. Measure the one displayed for this viewport.
+  const visibleTimeline = `[...document.querySelectorAll('[data-quest="${questId}"] .gq-timeline')].find(el => el.getClientRects().length)`
+  await page.waitFor(`!!${visibleTimeline}`, { label: `${label}: wait for visible timeline` })
   const info = await page.eval<{
     overflow: boolean
     scrollWidth: number
@@ -135,12 +137,12 @@ async function inspectTimeline(page: Page, label: string) {
     clippedActors: number
     badTouchTargets: number
   }>(`(() => {
-    const tl = document.querySelector(".gq-timeline");
+    const tl = ${visibleTimeline};
     const items = tl ? tl.querySelectorAll(".gq-tl-item").length : 0;
     const actors = tl ? [...tl.querySelectorAll(".gq-tl-actor")] : [];
     const clippedActors = actors.filter(el => el.scrollWidth > el.clientWidth + 2).length;
-    const summary = document.querySelector(".gq-dev-details > summary");
-    const badTouchTargets = summary && summary.getBoundingClientRect().height < 43 ? 1 : 0;
+    const summary = tl.closest(".gq-dev-details")?.querySelector(":scope > summary");
+    const badTouchTargets = summary && summary.getBoundingClientRect().height >= 44 ? 0 : 1;
     return {
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       scrollWidth: document.documentElement.scrollWidth,
@@ -164,7 +166,7 @@ try {
     for (const vp of VIEWPORTS) {
       await page.setViewport({ width: vp.width, height: vp.height, mobile: vp.mobile, touch: vp.touch })
       await page.goto(`${live.url}/#w/atlas/quest/q97/timeline`)
-      const text = await inspectTimeline(page, `active-${vp.name}`)
+      const text = await inspectTimeline(page, "q97", `active-${vp.name}`)
       assert.ok(text.includes("Olive"), `active-${vp.name}: missing Olive`)
       assert.ok(text.includes("Global owner"), `active-${vp.name}: missing Global owner`)
       assert.ok(text.includes("Nora"), `active-${vp.name}: missing Nora`)
@@ -182,7 +184,7 @@ try {
     for (const vp of VIEWPORTS) {
       await page.setViewport({ width: vp.width, height: vp.height, mobile: vp.mobile, touch: vp.touch })
       await page.goto(`${live.url}/#w/atlas/quest/q98/timeline`)
-      const text = await inspectTimeline(page, `completed-${vp.name}`)
+      const text = await inspectTimeline(page, "q98", `completed-${vp.name}`)
       assert.ok(text.includes("Approved release"), `completed-${vp.name}: missing Approved release`)
       assert.ok(text.includes("Publishing update"), `completed-${vp.name}: missing Publishing update`)
       assert.ok(text.includes("Delivered"), `completed-${vp.name}: missing Delivered`)
@@ -192,10 +194,11 @@ try {
     // 3. Reconnect preserves decision timeline history.
     await page.setViewport({ width: 390, height: 844, mobile: true, touch: true })
     await page.goto(`${live.url}/#w/atlas/quest/q97/timeline`)
-    await inspectTimeline(page, "before-reconnect")
+    await inspectTimeline(page, "q97", "before-reconnect")
+    live.quietly("quest", "q97", { title: "Reconnected quest history" })
     live.cut()
-    await page.waitFor('!!document.querySelector(".gq-timeline")', { label: "after-reconnect: timeline still present" })
-    const afterText = await inspectTimeline(page, "after-reconnect")
+    await page.waitFor('document.querySelector(".gq-title")?.textContent === "Reconnected quest history"', { label: "after-reconnect: fresh snapshot" })
+    const afterText = await inspectTimeline(page, "q97", "after-reconnect")
     assert.ok(afterText.includes(LONG_NAME), "after-reconnect: long name lost after reconnect")
     assert.ok(afterText.includes("Rejected the quest"), "after-reconnect: rejected decision lost after reconnect")
     assert.ok(afterText.includes("Stopped the quest"), "after-reconnect: stopped decision lost after reconnect")
@@ -219,10 +222,10 @@ try {
     await withPage(async page => {
       await page.setViewport({ width: 390, height: 844, mobile: true, touch: true })
       await page.goto(`${guestLive.url}/#w/atlas/quest/q97/timeline`)
-      await page.waitFor('!!document.querySelector(".gq-page")', { label: "guest: wait for quest page" })
+      await page.waitFor('document.querySelector(".gt-subtitle")?.textContent === "No God yet"', { label: "guest: workspace route denied" })
       const leaked = await page.eval<boolean>(`(() => {
         const text = document.body.textContent || "";
-        return !!document.querySelector(".gq-timeline") || text.includes(${JSON.stringify(LONG_NAME)});
+        return !!document.querySelector(".gq-page, .gq-dev-details, .gq-timeline") || text.includes(${JSON.stringify(LONG_NAME)});
       })()`)
       assert.equal(leaked, false, "guest view must not expose Developer details or decision actor names")
     })
