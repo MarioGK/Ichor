@@ -138,6 +138,12 @@ function inviteRowOf(html: string, email: string): string {
   return html.slice(liStart, liEnd + 5)
 }
 
+function permanentOwner(row: string): boolean {
+  const visible = row.replace(/<span class="sr-only">.*?<\/span>/g, "").replace(/<[^>]+>/g, " ")
+  return count(visible, /\bpermanent\b/gi) === 1 && /\bowner\b/i.test(visible)
+    && /global owner/i.test(row) && /cannot be demoted or removed/i.test(row)
+}
+
 function roleGroupOf(row: string): string {
   const start = row.indexOf('role="group"')
   need(start >= 0, "Missing role toggle group in row")
@@ -165,7 +171,10 @@ function roleButtonOf(group: string, role: "member" | "owner"): string {
   // Global owner: permanent protected global owner, segmented role controls & separated removal
   // on project Owners and Member, invite form with Member default and Owner option, and pending invites.
   const html = renderPeople(baseProject, globalOwnerUser, users, ["owner", "powner1", "member1"])
-  const preTap = visibleOutsideDetails(html)
+  const guide = html.slice(html.indexOf('class="people-guide"'), html.indexOf('<ul class="st-list people-section"'))
+  const words = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
+  const preTap = words(visibleOutsideDetails(guide))
+  const folded = words(guide.slice(guide.indexOf("<details"), guide.indexOf("</details>")))
   const ownerRow = rowOf(html, "owner")
   const p1Row = rowOf(html, "powner1")
   const p2Row = rowOf(html, "powner2")
@@ -176,8 +185,8 @@ function roleButtonOf(group: string, role: "member" | "owner"): string {
   need(
     ownerRow.includes('data-protected="true"') &&
     ownerRow.includes('data-global-owner="true"') &&
-    ownerRow.includes("Permanent global owner") &&
-    ownerRow.includes("Owner · Permanent") &&
+    permanentOwner(ownerRow) &&
+    ownerRow.includes(globalOwnerUser.email!) &&
     ownerRow.includes("Here now") &&
     !ownerRow.includes("Take out") &&
     !ownerRow.includes('role="group"') &&
@@ -251,17 +260,20 @@ function roleButtonOf(group: string, role: "member" | "owner"): string {
   need(html.includes("Let somebody in") && html.includes('class="joined add-person people-invite-form"'), "Global owner must see invite form")
   need(/<select\b[^>]*name="role"/.test(html) && /<option(?=[^>]*value="member")(?=[^>]*selected)[^>]*>/.test(html) && /<option[^>]*value="owner"/.test(html), "Global owner invite form must default to Member and offer Owner")
   need(
-    preTap.includes('class="people-guide"') &&
-    preTap.includes("Shared history:") &&
-    preTap.includes("same chat from the first message") &&
-    preTap.includes("Member:") &&
-    preTap.includes("Project Owner:") &&
-    preTap.includes("answering all project questions alongside the global owner") &&
-    preTap.includes("including sensitive questions") &&
-    preTap.includes("approving releases") &&
-    preTap.includes("managing Members here") &&
-    preTap.includes("Global owner only:"),
-    "PeopleView must visibly explain shared history, Member access, all four project Owner consequences, and global-only role assignment before tapping",
+    guide.startsWith('class="people-guide"') &&
+    /owners?\s+answer\s+(all|every)\b[^.]*questions?/i.test(preTap) &&
+    /sensitive/i.test(preTap) && /approve releases/i.test(preTap) && /manage members/i.test(preTap),
+    "Before tapping, Owners answer all questions including sensitive ones, approve releases and manage Members",
+  )
+  need(
+    /<details\b(?![^>]*\bopen\b)[^>]*>\s*<summary\b[^>]*>\s*Role details\s*<\/summary>/.test(guide) &&
+    /same chat from the first message/i.test(folded) && /quests/i.test(folded) &&
+    /member.*shared quests/i.test(folded) && /no keys or access to other Gods/i.test(folded) &&
+    /project owner.*member access/i.test(folded) && /invit.*remov.*members/i.test(folded) &&
+    /cancel.*member invitations/i.test(folded) &&
+    /only (?:the )?(?:permanent )?global owner|global owner only/i.test(folded) &&
+    /assign.*change.*remove Owners/i.test(folded) && /cannot be demoted or removed/i.test(folded),
+    "Closed Role details must explain shared history, Member limits, Member management and global-only Owner assignments and protection",
   )
 }
 
@@ -326,7 +338,7 @@ function roleButtonOf(group: string, role: "member" | "owner"): string {
     need(html.includes("Who shares this God"), `${label}: must still see the member list`)
   }
   // When viewer lacks owners data, non-global rows must not claim a Member or Owner role.
-  need(rowOf(memberHtml, "owner").includes("Owner · Permanent"), "Member view still identifies permanent global owner")
+  need(permanentOwner(rowOf(memberHtml, "owner")), "Member view still identifies permanent global owner")
   need(!rowOf(memberHtml, "powner1").includes("data-role=") && !rowOf(memberHtml, "member1").includes("data-role="), "Member view without owners data must not claim roles for other members")
 }
 
