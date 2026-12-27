@@ -15,6 +15,7 @@ import * as a37 from "./agent37.ts"
 import * as agents from "./agents.ts"
 import { origin } from "./auth.ts"
 import { ready } from "./github.ts"
+import * as home from "./home.ts"
 import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
@@ -447,17 +448,28 @@ async function attachAgent(serverId: string, instance: string, opts: Timing) {
   }
 }
 
-/** Brings accepted rented skills before a machine takes work. Retries once; throws like a failed setup if bringing still fails. */
+/** A cold library is not an empty selection. Retry once on failure or a decision during delivery. */
 async function bringSkills(serverId: string) {
-  const s = get("server", serverId)
-  if (!s) throw new Error("The machine is gone.")
-  try {
-    await skills.bring(s)
-  } catch (e) {
-    if (halted) return
-    const s2 = get("server", serverId)
-    if (!s2) throw e
-    await skills.bring(s2)
+  for (let attempt = 0; !halted; attempt++) {
+    try {
+      const status = home.status()
+      if (status.state === "off") return
+      if (status.syncedAt === undefined) await home.refresh()
+      if (halted) return
+      const before = home.status()
+      if (before.state === "off") return
+      if (before.syncedAt === undefined) throw new Error("Still waiting for the first skill library snapshot.")
+      const server = get("server", serverId)
+      if (server?.rented?.state !== "making") throw new Error("The machine is no longer starting.")
+      await skills.bring(server)
+      const after = home.status()
+      if (after.state === "off") return
+      if (after.url === before.url && after.syncedAt !== undefined) return
+      throw new Error("The skill library changed during setup.")
+    } catch (e) {
+      if (halted) return
+      if (attempt) throw e
+    }
   }
 }
 

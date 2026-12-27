@@ -770,7 +770,13 @@ function desiredForServer(server: Server): Map<string, AcceptedSkill> {
  * Throws if the server cannot be reached or the install fails; does nothing when the library is off or never read.
  */
 export async function bring(server: Server): Promise<void> {
-  return bringSkills(server)
+  await bringSkills(server)
+  // Background dispatch skips starting machines. Check the last full scan against
+  // current decisions, including withdrawals made while the worker was writing.
+  if (server.rented?.state === "making" && isLibraryReady()) {
+    const scan = serverStates.get(server.id)
+    if (!scan?.online || serverNeedsBring(server, scan)) throw new Error("The worker's skills are not current yet.")
+  }
 }
 
 function eligible(id: string, signal?: AbortSignal) {

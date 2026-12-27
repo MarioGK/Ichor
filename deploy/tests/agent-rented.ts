@@ -169,6 +169,8 @@ gitCmd(["init", "-q", "--bare", "-b", "main", bareRepo])
     writeFileSync(join(seed, CUT_PATH), CUT_SKILL)
     mkdirSync(join(seed, "skills/rented-ok"), { recursive: true })
     writeFileSync(join(seed, "skills/rented-ok/SKILL.md"), makeSkillMd("rented-ok", "Allowed on rented machines.", "Rented body.\n"))
+    mkdirSync(join(seed, "skills/revoke-me"), { recursive: true })
+    writeFileSync(join(seed, "skills/revoke-me/SKILL.md"), makeSkillMd("revoke-me", "Withdraw during wake."))
     mkdirSync(join(seed, "skills/own-only"), { recursive: true })
     writeFileSync(join(seed, "skills/own-only/SKILL.md"), makeSkillMd("own-only", "Own servers only.", "Own body.\n"))
     mkdirSync(join(seed, "skills/waiting-skill"), { recursive: true })
@@ -216,9 +218,12 @@ function decodeExecScript(cmd: string): string {
   return Buffer.from(m[1]!, "base64").toString("utf8")
 }
 
+const restrictions = JSON.stringify({ providerInstances: { opencode: { driver: "opencode", enabled: false } } })
 function prepMachineHome(instId: string): string {
   const h = join(machinesDir, instId)
   mkdirSync(join(h, ".npm-global/bin"), { recursive: true, mode: 0o700 })
+  mkdirSync(join(h, ".t3/userdata"), { recursive: true })
+  writeFileSync(join(h, ".t3/userdata/settings.json"), restrictions)
   const bunLink = join(h, ".npm-global/bin/bun")
   if (!existsSync(bunLink)) symlinkSync(process.execPath, bunLink)
   writeFileSync(join(h, ".profile"), `export PATH="$HOME/.npm-global/bin:${dirname(process.execPath)}:$PATH"\n`, { mode: 0o600 })
@@ -405,6 +410,7 @@ const ts = fakeTs()
   ts.seed("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 })
   ts.seed("user", { id: "guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: 1 })
   const models = { god: "claudeAgent/a:b", leader: "claudeAgent/a:b", party: "claudeAgent/a:b", judge: "claudeAgent/a:b", helper: "claudeAgent/a:b" }
+  ts.seed("project", { id: "p2", name: "Private", url: "https://github.com/owner/p2", branch: "main", rule: "any", servers: [], push: "ask", models, members: [] })
   ts.seed("project", { id: "p1", name: "Hall", url: "https://github.com/owner/p1", branch: "main", rule: "any", servers: [], push: "ask", models, members: ["guest"] })
 }
 
@@ -496,6 +502,8 @@ try {
   seedOwn()
   const p1 = store.get("project", "p1")!
 
+  const p2 = store.get("project", "p2")!
+  let demand = p1
   const setRent = (patch: Partial<typeof elastic.defaults> = {}) => {
     const cur = store.get("settings", "main")
     store.save("settings", {
@@ -509,20 +517,32 @@ try {
   homeFolder.onAddressChange()
   await homeFolder.refresh()
 
-  // Only rented-ok may travel. Leave waiting-skill for the owner's decision over WebSocket.
+  // Two skills may travel until the owner withdraws one during wake. Leave waiting-skill for the owner's decision over WebSocket.
   need(skills.accept("cut-a-wish", skills.text("cut-a-wish")!.hash, "own").ok, "Accept cut-a-wish failed")
   need(skills.accept("rented-ok", skills.text("rented-ok")!.hash, "rented").ok, "Accept rented-ok failed")
+  need(skills.accept("revoke-me", skills.text("revoke-me")!.hash, "rented").ok, "Accept revoke-me failed")
   need(skills.accept("own-only", skills.text("own-only")!.hash, "own").ok, "Accept own-only failed")
   need(skills.accept("huge-skill", skills.text("huge-skill")!.hash, "own").ok, "Accept huge-skill failed")
   need(skills.waiting() === 1, `Expected 1 waiting skill (waiting-skill), got ${skills.waiting()}`)
 
   // Track every server document transition to prove skills arrive strictly BEFORE on:true (before first thread).
+  const ready: { id: string; text: string; hasRevocable: boolean; restricted: boolean; settings: string }[] = []
   const transitions: { id: string; state: string; on: boolean; connected: boolean; hasRentedSkill: boolean; placeFull: boolean }[] = []
   const offListen = store.listen(c => {
     if (c.kind !== "server" || !("doc" in c) || !c.doc.rented) return
     const inst = c.doc.rented.instance ? instances.get(c.doc.rented.instance) : undefined
     const hasRentedSkill = inst ? existsSync(join(inst.home, ".agents/skills/rented-ok/SKILL.md")) : false
-    const placed = servers.place(p1, undefined, "claudeAgent/x", undefined, true)
+    if (inst && c.doc.on && transitions.findLast(t => t.id === c.doc.id)?.state === "making") {
+      const folder = join(inst.home, ".agents/skills")
+      ready.push({
+        id: c.doc.id,
+        text: hasRentedSkill ? readFileSync(join(folder, "rented-ok/SKILL.md"), "utf8") : "",
+        hasRevocable: existsSync(join(folder, "revoke-me")),
+        restricted: ["own-only", "cut-a-wish", "waiting-skill", "huge-skill"].some(name => existsSync(join(folder, name))),
+        settings: readFileSync(join(inst.home, ".t3/userdata/settings.json"), "utf8"),
+      })
+    }
+    const placed = servers.place(demand, undefined, "claudeAgent/x", undefined, true)
     transitions.push({
       id: c.doc.id,
       state: c.doc.rented.state,
@@ -535,16 +555,23 @@ try {
 
   keepOwnFresh = setInterval(() => {
     seedOwn()
-    if (wantWork) servers.place(p1, undefined, "claudeAgent/x")
+    if (wantWork) servers.place(demand, undefined, "claudeAgent/x")
   }, 25)
 
+  let revokeDuringWake = false
   const catalogReads: string[] = [], throughAgent = servers.byAgent.run
   servers.byAgent.run = async (s, script, env, input, ms) => {
     if (s.rented && script.includes("@ichor-cap-begin")) {
       catalogReads.push(s.id)
       return { ok: true, out: '@ichor-cap-begin\n{"result":{"providers":[]}}\n@ichor-cap-end\n', err: "" }
     }
-    return throughAgent?.(s, script, env, input, ms)
+    const result = await throughAgent?.(s, script, env, input, ms)
+    if (revokeDuringWake && s.rented?.state === "making" && result?.ok && /^INSTALL rented-ok /m.test(input)) {
+      // The worker has applied an older decision, but setup has not finished yet.
+      revokeDuringWake = false
+      need(skills.where("revoke-me", "own").ok, "Could not withdraw managed skill")
+    }
+    return result
   }
   const elasticLoop = elastic.runElastic({
     tickMs: 25,
@@ -559,7 +586,10 @@ try {
   skills.skillsTiming.tickMs = 100
   skills.skillsTiming.quickMs = 300
   skills.skillsTiming.fullMs = 1_500
-  const sLoop = skills.skillsLoop(skillsAc.signal)
+  // Simulate a cold start with persisted decisions. Delay the periodic reader until setup finishes.
+  store.save("settings", { ...store.get("settings", "main")!, home: "" })
+  setRent()
+  need(homeFolder.status().state !== "off" && homeFolder.status().syncedAt === undefined, "Expected cold library")
 
   // ============================================================================
   // 1 & 2. New machine gets agent + accepted `rented` skills BEFORE on:true (before first thread);
@@ -574,6 +604,10 @@ try {
   servers.forgetWaiting("p1")
 
   const srv1Id = srv1.id
+  need(ready[0]?.id === srv1Id && ready[0].text.includes("Rented body.") && ready[0].hasRevocable,
+    "First work admitted without the configured library snapshot")
+  need(!servers.takes(p2, srv1), "Private project could use the first project's disk")
+  const sLoop = skills.skillsLoop(skillsAc.signal)
   need(catalogReads.includes(srv1Id), "A newly created sandbox waits for the periodic catalog refresh.")
   const inst1Id = srv1.rented!.instance
   const inst1 = instances.get(inst1Id)!
@@ -660,6 +694,11 @@ try {
 
   const execWhileAsleepStart = execLog.filter(e => e.inst === inst1Id).length
   const startsWhileAsleepStart = apiLog.filter(a => a.what === "start" && a.inst === inst1Id).length
+  const updated = makeSkillMd("rented-ok", "Allowed on rented machines.", "Revision two.\n")
+  const saved = await homeFolder.save([{ op: "write", path: "skills/rented-ok/SKILL.md", text: updated }], "Update while asleep", "owner")
+  need(saved.ok && saved.pushed, "Could not save revision two")
+  await homeFolder.refresh()
+  need(skills.accept("rented-ok", skills.text("rented-ok")!.hash, "rented").ok, "Could not accept revision two")
   await skills.look()
   await Bun.sleep(500)
   need(store.get("server", srv1Id)?.rented?.state === "asleep", "Sleeping machine changed state unexpectedly")
@@ -670,6 +709,8 @@ try {
   // ============================================================================
   // 6. Wake with fresh memory (process gone): agent runs again with the SAME key
   // ============================================================================
+  need(readFileSync(join(inst1.home, ".agents/skills/rented-ok/SKILL.md"), "utf8").includes("Rented body."), "Sleeping disk changed")
+  revokeDuringWake = true
   const checksBeforeWake = catalogReads.length
   const oldPidFresh = readKeepPid(inst1.home)
   if (oldPidFresh) await until("Expected agent process to be gone after fresh-memory sleep", () => !pidAlive(oldPidFresh), 5_000)
@@ -685,6 +726,8 @@ try {
 
   await until("Machine did not become a workshop", () => store.get("server", srv1Id)?.rented?.shop === true)
   need(apiLog.filter(a => a.what === "start" && a.inst === inst1Id).length === 1, "Expected start call on fresh-memory wake")
+  need(!revokeDuringWake && ready[1]?.id === srv1Id && ready[1].text === updated && !ready[1].hasRevocable,
+    "Wake admitted work with stale or withdrawn skills")
   need(catalogReads.length > checksBeforeWake, "No fresh T3 listing on wake.")
   need(readFileSync(keyFile1, "utf8").trim() === key1, "Fresh-memory wake replaced the agent key instead of keeping the same key")
   need(agents.list().filter(j => j.server === srv1Id).length === joinsBeforeFreshWake, "Fresh-memory wake created a duplicate join instead of reusing working key")
@@ -735,16 +778,27 @@ try {
   // ============================================================================
   // 9. When the agent cannot be installed, work goes on through exec with a plain note
   // ============================================================================
+  demand = p2
   nextFailInstall = true
   setRent({ idle_min: 10, delete_days: 3 })
   wantWork = true
   const srv2 = await until("Fallback machine did not become awake and on", () =>
-    store.all("server").find(x => x.rented?.project === "p1" && x.rented.state === "awake" && x.on))
+    store.all("server").find(x => x.rented?.project === "p2" && x.rented.state === "awake" && x.on))
   wantWork = false
-  servers.forgetWaiting("p1")
+  servers.forgetWaiting("p2")
 
   const inst2Id = srv2.rented!.instance
   const inst2 = instances.get(inst2Id)!
+  need(!servers.takes(p1, srv2) && inst2.metadata.project === "p2", "Fallback crossed project boundaries")
+  need(ready.length === 4 && ready[3]?.id === srv2.id && ready.slice(1).every(r => r.text === updated && !r.hasRevocable),
+    "Reconnect or fallback admitted work with stale skills")
+  need(ready.every(r => !r.restricted && r.settings === restrictions), "Restricted skills or provider settings changed")
+  need(transitions.every(t => t.state !== "making" || (!t.on && t.placeFull)), "Work admitted during setup")
+  need(apiLog.filter(a => a.what === "create").length === 2 && apiLog.filter(a => a.what === "start").length === 2,
+    "Skill synchronization requested extra capacity")
+  need(JSON.stringify(store.get("project", "p1")?.members) === '["guest"]' && !store.get("project", "p2")?.members?.length,
+    "Project membership changed")
+  need(execLog.some(e => e.inst === inst2Id && e.kind === "skills"), "No skill delivery over exec")
   need(!agents.connected(srv2.id), "Fallback machine unexpectedly connected an agent")
   need(typeof srv2.agent?.why === "string" && /exec|agent/i.test(srv2.agent.why), `Expected plain fallback note in Server.agent.why, got ${JSON.stringify(srv2.agent)}`)
   need(existsSync(join(inst2.home, ".agents/skills/rented-ok/SKILL.md")), "Rented skills did not arrive via exec fallback")

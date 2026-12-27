@@ -32,6 +32,7 @@ const away = Bun.serve({
       if (b.user === "root") did.push("root")
       // One that says more than Agent 37 lets through at once: it is fetched in parts.
       const inner = Buffer.from(b.command.match(/printf %s '([^']+)' \| base64 -d > \$d\/s/)?.[1] ?? "", "base64").toString(), mark = b.command.match(/@long-[0-9a-f-]+/)?.[0]
+      if (inner.includes(".ichor/setup.lock") || inner.includes("/agent/install") || inner.includes(".ichor/skills.json")) did.push("setup")
       if (blockBackup && inner.includes("PARK_TOKEN")) return Response.json({ exit_code: 0, stdout: "@no task: check failed\n@done\n", stderr: "" })
       if (inner.includes("LONG")) return Response.json({ exit_code: 0, stdout: `${mark} ${LONG.length} /tmp/ichor-1234567890/o\n`, stderr: "" })
       const part = b.command.match(/^tail -c \+(\d+) \/tmp\/ichor-1234567890\/o \| head -c (\d+)/)
@@ -201,6 +202,7 @@ try {
   store.save("server", { ...protectedDisk, rented: { ...protectedDisk.rented!, why: "It is kept: possible key" } })
   rent({ cpu: 4, memory_gb: 16 })
   const recoveryStart = starts()
+  const beforeRecovery = did.length
   blockBackup = true
   await elastic.controlRental(protectedDisk.id, "wake")
   await until("Failed backup lost the warning.", () => starts() > recoveryStart && one().rented!.state === "asleep" && one().rented!.why?.includes("check failed"))
@@ -210,6 +212,8 @@ try {
   await until("Recovery did not save and sleep.", () => starts() > recoveryStart && one().rented!.state === "asleep" && !one().rented!.why)
   await Bun.sleep(150)
   need(one().rented!.recovered && !one().on && instances[0]?.status === "sleeping", "Recovery offered work or removed the disk.")
+  need(starts() === recoveryStart + 2 && !did.slice(beforeRecovery).some(x => x === "setup" || x === "create"),
+    "Backup-only recovery ran setup, synchronized skills or requested extra capacity.")
   console.log("Protected outdated disk saved and asleep. No replacement or deletion.")
   store.save("server", protectedDisk)
   // Another size: the one that sleeps is ended, so that the next one has it.
