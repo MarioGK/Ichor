@@ -1,7 +1,7 @@
-/** Run --capture=before on the previous checkout, --capture=after on the joined one.
+/** Run both --capture=before and --capture=after from the joined checkout.
  * Both use the same production bundle harness, data, framing and filenames. */
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { fakeLive, god, part, quest } from "../fake-live.ts"
@@ -35,11 +35,25 @@ const release = ".gl-moves [data-main-button]:enabled"
 const proof = ".qp-proof-overview"
 const select = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
 
-async function exercise(page: PageHandle, width: number, height: number) {
+// Ichor runs both commands on the joined commit. Serve the actual pre-retirement
+// sources and their asset handler for the first half, with the same browser driver.
+async function captureServer(dir: string): Promise<typeof fakeLive> {
+  const root = join(import.meta.dir, "../..")
+  if (!before || !existsSync(join(root, "src/web/workspace-view.ts"))) return fakeLive
+  const revision = "8b781228f1a0e2ba66443fd74a1d05d5557da947607da20ddb4374cf3b37ce9a"
+  const base = join(dir, "before")
+  mkdirSync(base)
+  await Bun.$`git archive ${revision} src deploy/fake-live.ts deploy/side.ts package.json tsconfig.json | tar -x -C ${base}`.cwd(root)
+  symlinkSync(join(root, "node_modules"), join(base, "node_modules"), "dir")
+  console.log("Before capture source", revision)
+  return (await import(join(base, "deploy/fake-live.ts"))).fakeLive
+}
+
+async function exercise(page: PageHandle, width: number, height: number, serve: typeof fakeLive) {
   const tag = page.engine + "-" + width
   const requests = new Set<string>(), chunks = new Map<string, Promise<string>>()
   const now = Date.now(), project = "harbor"
-  const live = await fakeLive({
+  const live = await serve({
     project: [god(project, { name: "Harbor", live: "https://harbor.example.invalid" })],
     quest: [
       quest(1, project, "push?", { title: "Show accurate arrival times" }),
@@ -248,6 +262,9 @@ async function exercise(page: PageHandle, width: number, height: number) {
       } else assert.equal(await page.eval(`!!${select(".gq-page,.gchat")}`), false)
     }
     await inspect()
+  } catch (error) {
+    console.error(tag, await page.eval("location.href + ' ' + document.body.innerText.slice(0, 500)"), await page.takeErrors())
+    throw error
   } finally { live.close() }
 }
 
@@ -261,20 +278,21 @@ if (import.meta.main) {
   if (capture) assert.ok(chrome && webkit.bin, "Paired captures require Chromium and WebKit: " + webkit.why)
   assert.ok(chrome || webkit.bin, "No browser installed")
   const dir = mkdtempSync(join(tmpdir(), "ichor-home-"))
-  async function run(browser: ChromiumBrowser | WebKitBrowser) {
+  async function run(browser: ChromiumBrowser | WebKitBrowser, serve: typeof fakeLive) {
     try {
       for (const [width, height] of frames) {
         const page = await browser.newPage({ ignoreHttpErrors: true })
         try {
-          await exercise(page, width, height)
+          await exercise(page, width, height, serve)
           console.log(page.engine, width, capture ? out : "chat home passed")
         } finally { await page.close() }
       }
     } finally { await browser.close() }
   }
   try {
-    if (chrome) await run(await ChromiumBrowser.launch(chrome, dir))
-    if (webkit.bin) await run(await WebKitBrowser.launch(webkit.bin))
+    const serve = await captureServer(dir)
+    if (chrome) await run(await ChromiumBrowser.launch(chrome, dir), serve)
+    if (webkit.bin) await run(await WebKitBrowser.launch(webkit.bin), serve)
     else console.log("WebKit skipped:", webkit.why)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
