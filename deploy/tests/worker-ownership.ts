@@ -10,7 +10,7 @@ const home = mkdtempSync(join(tmpdir(), "writer-"))
 process.env.ICHOR_HOME = home
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
-const { save } = await import("../../src/store.ts")
+const { get, save } = await import("../../src/store.ts")
 const { interruptWriter, terminalWriter } = await import("../../src/t3.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const ownership = await Bun.file(join(import.meta.dir, "../../src/engine/worker-ownership.ts")).exists()
@@ -71,7 +71,7 @@ byAgent.run = async (_, script, env, input) => {
     assert.equal(request.runId, "turn-old")
     assert.equal(request.threadId, "old")
     interrupts++
-    if (fault === "denied") return { ok: false, out: "@err runtime_mode_escalation_denied mismatch", err: "" }
+    if (fault === "denied") return parseHelper(input)
     stopped = fault !== "uncertain"
     if (fault === "late") writeFileSync(file, "late")
     return reply('@ichor-mcp-ok {"ok":true}')
@@ -157,11 +157,40 @@ try {
   assert.equal(pending.stop, "unconfirmed")
   assert.equal(pending.runId, "turn-old")
   fault = "denied"
-  const denied = await recover()
-  assert.equal(denied.state, "blocked")
-  assert.equal(denied.stop, "denied")
-  assert.match(denied.why, /runtime_mode_escalation_denied.*approval-required.*full-access/)
+  runtime = process.execPath
+  response = { isError: true, content: [{ type: "text", text: JSON.stringify({
+    code: "runtime_mode_escalation_denied",
+    message: "Thread private runs in full-access/default, above this caller's approval-required/default limit.",
+  }) }] }
+  // Drive the real provider path, including the embedded MCP parser and durable wait.
+  await import("../../src/quests.ts")
+  const { tooSlow } = await import("../../src/engine/part.ts")
+  const { currentWait, taskWaits } = await import("../../src/engine/waits.ts")
+  const signal = { kind: "stalled" as const, at: Date.now(), runCount: 1, repeats: 2,
+    failureClass: "usage_limit" as const, retryDelayMs: 1_800_000, maxAttempts: null }
+  await tooSlow(q, t, current, signal)
+  const held = get("task", t.id) as KeptTask
+  const denied = held.providerRecovery
+  assert.ok(denied)
+  assert.equal(denied.stop, "denied", denied.why)
+  assert.equal(denied.runId, "turn-current")
+  assert.equal(denied.attempts, 0)
+  assert.equal(denied.providerRetryAt, signal.at + signal.retryDelayMs)
+  assert.match(denied.why, /usage_limit.*30 minutes.*runtime_mode_escalation_denied.*approval-required.*full-access/)
+  assert.doesNotMatch(denied.why, /private/)
+  assert.equal(get("quest", q.id)?.why, denied.why)
+  assert.equal(held.run?.ended, undefined)
+  assert.equal(held.workerStart, undefined)
+  taskWaits.clear()
+  const restored = save("task", JSON.parse(JSON.stringify({ ...held, providerRecovery: { ...denied, retryAt: 1 } })))
+  assert.equal(currentWait(p, q)?.wait, denied.why)
+  await tooSlow(q, restored, current, signal)
+  assert.equal((get("task", t.id) as KeptTask).providerRecovery?.stop, "denied")
+  assert.equal(currentWait(p, q)?.wait, denied.why)
   assert.equal(interrupts, 2)
+  console.log(denied.why)
+  save("task", t)
+  save("quest", q)
   fault = "wrong"
   assert.equal((await recover()).stop, "unconfirmed")
   stopped = false
