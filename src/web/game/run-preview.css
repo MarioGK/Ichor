@@ -1,0 +1,103 @@
+/* Compact dark preview of the next three proposed schedule runs inside WhenFields. */
+.run-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-half) var(--space-2);
+  min-width: 0;
+}
+
+.run-preview-title {
+  font-size: var(--size-2);
+  font-weight: 650;
+  color: var(--text);
+}
+
+.run-preview-tz {
+  font-family: var(--mono);
+  font-size: var(--size-1);
+  color: var(--dim);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-preview-sub {
+  margin: 0;
+  font-size: var(--size-1);
+  line-height: 1.35;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.run-preview-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.run-preview-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-half);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--seam);
+  border-left: 2px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--ground);
+  min-width: 0;
+}
+
+.run-preview-item[data-has-note] {
+  border-left-color: var(--silver);
+}
+
+.run-preview-time {
+  font-size: var(--size-2);
+  font-weight: 560;
+  line-height: 1.35;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-preview-note {
+  margin: 0;
+  font-size: var(--size-1);
+  line-height: 1.35;
+  color: var(--text-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-preview-empty {
+  margin: 0;
+  font-size: var(--size-2);
+  line-height: 1.35;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 420px) {
+  .run-preview {
+    padding: var(--space-2);
+  }
+}
