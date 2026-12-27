@@ -251,6 +251,8 @@ export type ThreadMessage = {
 }
 
 type ShownThread = {
+  activeRunId?: string | null
+  latestRunId?: string | null
   threadId?: string
   projectId?: string
   title?: string
@@ -560,7 +562,9 @@ if [ -z "$rt" ]; then
 fi
 [ -n "$rt" ] || { echo "@err nort"; exit 1; }
 
-out=$("$T3" auth session issue --scope orchestration:read --scope orchestration:operate --subject mcp-client --ttl 5m --label ichor-sound --json 2>/dev/null) || { echo "@err auth"; exit 1; }
+scopes=(--scope orchestration:read)
+if [ "\${ICHOR_STATUS_ONLY:-}" != 1 ]; then scopes+=(--scope orchestration:operate); fi
+out=$("$T3" auth session issue "\${scopes[@]}" --subject mcp-client --ttl 5m --label ichor-sound --json 2>/dev/null) || { echo "@err auth"; exit 1; }
 re_sid='"sessionId"[[:space:]]*:[[:space:]]*"([^"]+)"'
 re_tok='"token"[[:space:]]*:[[:space:]]*"([^"]+)"'
 [[ "$out" =~ $re_sid ]] && sid="\${BASH_REMATCH[1]}"
@@ -593,7 +597,10 @@ const id = v => typeof v === "string" && v.trim().length > 0;
 function refusal(value) {
   const text = String(value || "");
   const error = (() => { try { return JSON.parse(text); } catch { return null; } })();
-  if (object(error) && error.code === "usage_limit_reached") {
+  if (error?.code === "runtime_mode_escalation_denied") {
+    const mismatch = /runs in full-access[/](default|plan), above this caller's approval-required[/](default|plan) limit/.test(error.message);
+    console.log(mismatch ? "runtime_mode_escalation_denied mismatch" : "runtime_mode_escalation_denied");
+  } else if (object(error) && error.code === "usage_limit_reached") {
     const provider = error.providerInstanceId ?? error.provider;
     if (typeof provider === "string" && /^[a-z0-9_-]{1,64}$/i.test(provider) && (!error.provider || error.provider === provider)) console.log("limit " + provider);
   } else if (/is waiting on a permission approval/i.test(text)) console.log("approval");
@@ -611,11 +618,14 @@ function result(raw) {
   const rpc = matches[0];
   if (matches.length !== 1 || rpc.jsonrpc !== "2.0") process.exit(1);
   if (expected === 500 && "error" in rpc && !("result" in rpc)) {
+    if (rpc.error?.data?.code === "runtime_mode_escalation_denied") refusal(JSON.stringify(rpc.error.data));
+    if (rpc.error?.code === "runtime_mode_escalation_denied") refusal(JSON.stringify(rpc.error));
     if ([-32700, -32600, -32601, -32602].includes(rpc.error?.code)) console.log("rejected");
     process.exit(1);
   }
   if ("error" in rpc || !object(rpc.result)) process.exit(1);
-  if (expected === 500 && rpc.result.isError === true) refusal(rpc.result.content?.[0]?.text);
+  if (expected === 500 && rpc.result.isError === true) refusal(rpc.result.structuredContent?.code
+    ? JSON.stringify(rpc.result.structuredContent) : rpc.result.content?.[0]?.text);
   if ("isError" in rpc.result && rpc.result.isError !== false) process.exit(1);
   return rpc.result;
 }
@@ -709,9 +719,12 @@ if (cmd === "final_req") {
   const projectId = a3;
   const req = readJson("req.json");
   const mode = req.mode;
-  const prepared = mode === "interrupt" ? [] : readJson("prepared.json");
+  const prepared = ["interrupt", "status"].includes(mode) ? [] : readJson("prepared.json");
   let tool, args;
-  if (mode === "interrupt") {
+  if (mode === "status") {
+    tool = "t3_thread_read";
+    args = { threadId: req.threadId, runLimit: 1, limit: 1, maxCharsPerItem: 1 };
+  } else if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
     args = req.runId ? { threadId: req.threadId, runId: req.runId, reason: "Superseded builder turn." } : { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
   } else if (mode === "send") {
@@ -733,7 +746,14 @@ if (cmd === "final_err") refusal(fs.readFileSync(path.join(tmp, "res.out"), "utf
 if (cmd === "final_parse") {
   const req = readJson("req.json");
   const data = toolResult();
-  if (req.mode === "launch") {
+  if (req.mode === "status") {
+    const th = data.thread, runs = data.recentRuns;
+    if (th?.threadId !== req.threadId || th.activeRunId !== null || th.pendingRequestCount !== 0 ||
+        !Array.isArray(runs) || runs.length !== 1 || !id(runs[0]?.runId) || !runs[0].completedAt ||
+        (th.latestRunId != null && th.latestRunId !== runs[0].runId) || th.runCount !== runs[0].ordinal ||
+        th.status !== runs[0].status) process.exit(1);
+    console.log(JSON.stringify({ ok: true, runId: runs[0].runId, count: th.runCount, status: th.status }));
+  } else if (req.mode === "launch") {
     const th = data.thread && typeof data.thread === "object" ? data.thread : {};
     const tid = data.threadId || th.threadId || th.id || data.id || "";
     const link = data.link || th.link || "";
@@ -764,7 +784,10 @@ def refusal(value):
         error = json.loads(text)
     except ValueError:
         error = None
-    if isinstance(error, dict) and error.get("code") == "usage_limit_reached":
+    if isinstance(error, dict) and error.get("code") == "runtime_mode_escalation_denied":
+        mismatch = re.search("runs in full-access/(default|plan), above this caller's approval-required/(default|plan) limit", str(error.get("message")))
+        print("runtime_mode_escalation_denied mismatch" if mismatch else "runtime_mode_escalation_denied")
+    elif isinstance(error, dict) and error.get("code") == "usage_limit_reached":
         provider = error.get("providerInstanceId", error.get("provider"))
         if isinstance(provider, str) and re.fullmatch("[a-z0-9_-]{1,64}", provider, re.I) and error.get("provider", provider) == provider:
             print("limit " + provider)
@@ -796,12 +819,18 @@ def result():
     if rpc.get("jsonrpc") != "2.0":
         sys.exit(1)
     if expected == 500 and isinstance(rpc.get("error"), dict) and "result" not in rpc:
+        for detail in (rpc["error"].get("data"), rpc["error"]):
+            if isinstance(detail, dict) and detail.get("code") == "runtime_mode_escalation_denied":
+                refusal(json.dumps(detail))
         if rpc["error"].get("code") in (-32700, -32600, -32601, -32602):
             print("rejected")
         sys.exit(1)
     if "error" in rpc or not isinstance(rpc.get("result"), dict):
         sys.exit(1)
     if expected == 500 and rpc["result"].get("isError") is True:
+        detail = rpc["result"].get("structuredContent")
+        if isinstance(detail, dict) and detail.get("code"):
+            refusal(json.dumps(detail))
         content = rpc["result"].get("content")
         if isinstance(content, list) and content and isinstance(content[0], dict):
             refusal(content[0].get("text"))
@@ -909,8 +938,11 @@ if cmd == "final_req":
     project_id = sys.argv[3]
     req = json.load(open(os.path.join(tmp, "req.json")))
     mode = req["mode"]
-    prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
-    if mode == "interrupt":
+    prepared = [] if mode in ("interrupt", "status") else json.load(open(os.path.join(tmp, "prepared.json")))
+    if mode == "status":
+        tool = "t3_thread_read"
+        args = {"threadId": req["threadId"], "runLimit": 1, "limit": 1, "maxCharsPerItem": 1}
+    elif mode == "interrupt":
         tool = "t3_thread_interrupt"
         args = {"threadId": req["threadId"], "runId": req["runId"], "reason": "Superseded builder turn."} if req.get("runId") else {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
     elif mode == "send":
@@ -934,7 +966,15 @@ if cmd == "final_err":
 if cmd == "final_parse":
     req = json.load(open(os.path.join(tmp, "req.json")))
     data = tool_result()
-    if req["mode"] == "launch":
+    if req["mode"] == "status":
+        th, runs = data["thread"], data["recentRuns"]
+        if (th["threadId"] != req["threadId"] or th["activeRunId"] is not None or th["pendingRequestCount"] != 0 or
+            len(runs) != 1 or not valid_id(runs[0]["runId"]) or not runs[0]["completedAt"] or
+            th.get("latestRunId") not in (None, runs[0]["runId"]) or th["runCount"] != runs[0]["ordinal"] or
+            th["status"] != runs[0]["status"]):
+            sys.exit(1)
+        print(json.dumps({"ok": True, "runId": runs[0]["runId"], "count": th["runCount"], "status": th["status"]}))
+    elif req["mode"] == "launch":
         th = data.get("thread") if isinstance(data.get("thread"), dict) else {}
         tid = data.get("threadId") or th.get("threadId") or th.get("id") or data.get("id") or ""
         link = data.get("link") or th.get("link") or ""
@@ -1063,6 +1103,8 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
         return { ok: true, threadId: parsed.threadId, link: parsed.link }
     } catch {}
   }
+  if (payload.mode === "interrupt" && /^@err runtime_mode_escalation_denied( mismatch)?$/.test(r.out.trim()))
+    return { ok: false, preSend: false, err: r.out.trim().slice(5) }
   const refusal = /^@err (limit [a-zA-Z0-9_-]{1,64}|gone|approval|disabled)$/.exec(r.out.trim())?.[1]
   if (refusal === "gone") throw new AgentFailure("The agent is gone.", { gone: "agent" })
   if (refusal === "approval") throw new AgentFailure("The agent waits for a permission that Ichor cannot give.", { refusal: "approval" })
@@ -1807,7 +1849,29 @@ export function answer<T>(text: string): T | undefined {
 }
 
 /** Acknowledgement alone never proves that the worker stopped. */
-export async function interruptWriter(s: Server, threadId: string, runId: string) {
-  if (!threadId || !runId) return false
-  return (await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)).ok
+export async function interruptWriter(s: Server, threadId: string, runId: string):
+  Promise<{ state: "requested" | "denied" | "unknown"; reason?: string }> {
+  if (!threadId.trim() || !runId.trim()) return { state: "unknown" }
+  try {
+    const result = await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)
+    if (result.ok) return { state: "requested" }
+    const code = "runtime_mode_escalation_denied"
+    if (result.err === code || result.err === code + " mismatch")
+      return { state: "denied", reason: result.err === code ? code :
+        code + " (approval-required client cannot interrupt a full-access worker)" }
+  } catch {}
+  return { state: "unknown" }
+}
+
+/** Older CLI responses omit latestRunId. Read the actual terminal run, never synthesize its ID. */
+export async function terminalWriter(s: Server, threadId: string, count: number, status: string) {
+  const env: Record<string, string> = { ICHOR_STATUS_ONLY: "1" }
+  if (!s.ssh) env.ICHOR_RT = process.execPath
+  const r = await cli(s, MCP_SOUND_SCRIPT, env, JSON.stringify({ mode: "status", threadId }), 20_000)
+  if (!r.ok || r.lost || !r.out.startsWith("@ichor-mcp-ok ")) return
+  try {
+    const data = JSON.parse(r.out.slice("@ichor-mcp-ok ".length))
+    if (data?.ok === true && data.count === count && data.status === status && typeof data.runId === "string")
+      return data.runId as string
+  } catch {}
 }
