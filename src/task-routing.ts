@@ -29,18 +29,24 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
   const eligible = (model: string) => all("server").some(s => s.on && s.load?.online !== false && takes(p, s)
     && (!s.rented || (s.rented.state === "awake" && !s.rented.drain)) && supportsTask(s, model))
   const prefer = /^(ichor|bryta)$/i.test(p.name.trim()) || /^(ichor|bryta)$/i.test(p.id)
-  const routine = !q.small && (prefer || !!t.rule) && flashWork(t, q)
   const id = t.rule?.id
   const named = !q.small && t.role !== "repair" && id && id !== "everyday" ? rules.find(r => r.id === id) : undefined
   const allowed = allow(p, "party", named?.model)
+  // A stale mark cannot supply the scope that a current, authorized card can.
+  const routine = !q.small && (prefer || !!allowed) && flashWork(t.rule && !allowed ? { ...t, rule: undefined } : t, q)
   const planned = allowed && (!deepSeek(allowed) || (isFlash(allowed) && routine)) ? allowed : undefined
-  // Never reinterpret a missing or revoked named card as a request for cheap work.
-  const proxy = prefer && routine && !own && !id ? allow(p, "party", FLASH_ANGEL) : undefined
+  // Keep the saved account (including effort) as pick's primary even during a limit.
+  const savedFlash = isFlash(p.models.party)
+  const proxy = prefer && routine && !own && !id && !savedFlash ? allow(p, "party", FLASH_ANGEL) : undefined
   const automatic = proxy && eligible(proxy) ? proxy : undefined
-  let wanted = own || everyday || planned || automatic || p.models.party
-  if (prefer && !own && !everyday && !planned && !automatic && !small && isFlash(wanted))
-    wanted = allowedFor(p, "party").find(m => !deepSeek(m) && eligible(m)) ?? wanted
-  const routineFlash = routine && !!(planned || automatic || (prefer && own))
+  const selected = own || everyday || planned || automatic
+  let wanted = selected || p.models.party
+  if (prefer && !selected && savedFlash && !small && !routine) {
+    const suitable = allowedFor(p, "party").find(m => !deepSeek(m) && eligible(m))
+    if (!suitable) return { wait: "Choose an available Party model that supports this task.", owner: true, cause: "owner" }
+    wanted = suitable
+  }
+  const routineFlash = routine && isFlash(wanted)
   const instead = q.instead?.party ?? t.limitAlternative
   const result = pick(p, "party", { own: { party: wanted }, instead: { party: instead }, small, routineFlash, eligible })
   if ("wait" in result) return result
@@ -50,7 +56,9 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
   const modelWhy = stands ? `${wanted} ${atCapacity(wanted) ? "is at capacity" : "reached its limit"}. Using ${model}.`
     : planned && rule ? `The Leader chose the owner’s rule “${rule.name}”.`
     : rule ? "The owner selected DeepSeek for small everyday work."
-    : automatic ? "Flash is available for this routine task." : "Using the chosen builder."
+    : automatic ? "Flash is available for this routine task."
+    : !selected && wanted !== p.models.party ? "This task needs a different authorized worker than Flash."
+    : "Using the chosen builder."
   return { model, modelWhy, rule, stands, modelSource: own ? "owner" : rule ? "rule" : "automatic" }
 }
 
