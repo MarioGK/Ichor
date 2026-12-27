@@ -19,6 +19,7 @@ import { acceptProjectReply } from "./project-answer.ts"
 import { pendingPrompts } from "./project-prompts.ts"
 import { previewDoc } from "./report-preview.ts"
 import { matchesProof } from "./proof-passages.ts"
+import { ownerDecisionView } from "./quest-decision-view.ts"
 import { matchesTimeline } from "./quest-timeline.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
@@ -52,6 +53,7 @@ export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile 
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && (doc as Message).wake) return
+  if (me.owner && kind === "quest") return ownerDecisionView(doc as Quest) as Docs[K]
   return me.owner ? doc : partOf(seen(me), kind, doc) as Docs[K] | undefined
 }
 
