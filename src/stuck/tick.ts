@@ -1,6 +1,7 @@
 /**
  * Wake notes, fallback owner questions, waiting-quest resumption, and the synchronous stuck tick.
  */
+import { technicalRecovery } from "./technical.ts"
 import { hasLiveAgent } from "../engine/kept.ts"
 import { reopenQuest, tasksOf, type Kept } from "../quests.ts"
 import { reconnect } from "../recovery.ts"
@@ -8,6 +9,7 @@ import { hide } from "../secret.ts"
 import { inferStuckCause } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import type { Message, Project, Quest, QuestHelp, QuestHelpCase } from "../types.ts"
+import { wakeReason } from "../wake-block.ts"
 import { resolveWaitDependency } from "../wait-chain.ts"
 import { isCaseStillActive, onQuestStuck } from "./reasons.ts"
 import {
@@ -17,6 +19,8 @@ import {
   cutWord,
   FIX_LINE_MAX,
   freshAt,
+  fixChatId,
+  nextWakeN,
   hasTwiceStepMovedOn,
   matchesWake,
   oneLine,
@@ -182,7 +186,7 @@ function resumeAfterWait(q: Kept) {
 }
 
 /** One small, restart-safe step for a stuck quest, called from `tick()`. */
-export function stuckTick(q: Quest) {
+export function stuckTick(q: Quest): void {
   if (!stuckHelp.on) return
   const cur = get("quest", q.id) as Kept | undefined
   // What is live and broken waits for the owner, not for the God.
@@ -194,12 +198,14 @@ export function stuckTick(q: Quest) {
   if (!help) {
     help = onQuestStuck(cur, inferStuckCause(cur))
     save("quest", { ...cur, help })
+    return stuckTick(get("quest", cur.id)!)
   }
 
   if (help.state === "looking") {
     const id = wakeNoteId(cur.id, help.n)
     const note = get("message", id)
     if (!note) {
+      if (technicalRecovery(cur)) return
       const cause = inferStuckCause(cur)
       const retry = cause === "error" && reconnect(cur, help)
       if (retry && !hasLiveAgent(cur, tasksOf(cur))) {
@@ -254,7 +260,19 @@ export function stuckTick(q: Quest) {
     return
   }
 
-  // help.state === "asked": wait for the owner.
+  if (!help.question) return
+  // Only reconstruct Ichor's own former capacity question. A server becoming
+  // available is not an owner decision and never grants an approval.
+  const capacity = [wakeReason.room, wakeReason.measuring].some(why => help.question === blockedFallbackQuestion(cur, why))
+  if (!capacity) return void technicalRecovery(cur, help.question)
+  const chat = get("message", fixChatId(cur.id, help.n))
+  if (!chat?.asks || chat.text !== help.question || chat.project !== cur.project || chat.quest !== cur.id ||
+    chat.from !== "god" || chat.to || help.case || help.pending || help.mustAsk ||
+    all("message").some(m => m.project === cur.project && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id))) return
+  if (onQuestStuck(cur, inferStuckCause(cur)).mustAsk) return
+  if (technicalRecovery(cur, help.question, true)) return
+  save("quest", { ...cur, help: { ...help, n: nextWakeN(cur), state: "looking", question: undefined } })
+  save("message", { ...chat, asks: false })
 }
 
 export function ensureCaseWakeNote(p: Project, q: Quest, help: QuestHelp, hCase: QuestHelpCase) {

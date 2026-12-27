@@ -261,7 +261,7 @@ No task that only measures, tests, tries out or takes pictures: Ichor tests, the
 "role": scout|builder. "after": prior #s. "hard": 1-5.
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
-"proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: test with before:true + files (fails on old code). Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none. Pictures are taken by the Angel.
+"proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: use before:true to fail on old code. Ichor copies proof "files" onto the old checkout. List only test helpers needed there, never product files. For a self-contained command use "files":[]. Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none. Pictures are taken by the Angel.
 Never name commands that change HOME (then mise does not find bun); isolate inside the test or with ICHOR_HOME.
 Set plan "ask":true only for outstanding required approvals (including unnamed deletions, costs or keys). Never guess a key.
 "field": your lasting field of work (1-2 words; keep if right). "tavern": for Leaders ([]). "helped": helpful (tag)s.
@@ -479,7 +479,8 @@ ${json(shape)}`
 }
 
 /** Two good features stood still for a test that was wrong itself (quests 34 and 59, 25 December 2026). */
-const FEATURE_OR_TEST = `Diagnose for yourself: is the feature wrong, or the test? Read both, and what the owner wished. Is the feature right and the test wrong or too strict (a limit nobody asked for, a time that a busy server cannot keep, a path or home that a child program does not see), put the test right so that it still fails without the feature, and add "test":"what was wrong in it and what you changed" to your JSON: the Angel looks at exactly that. Never make a test weaker to hide a real fault.`
+const FEATURE_OR_TEST = `Diagnose for yourself: is the feature wrong, or the test? Read both, and what the owner wished. Is the feature right and the test wrong or too strict (a limit nobody asked for, a time that a busy server cannot keep, a path or home that a child program does not see), put the test right so that it still fails without the feature, and add "test":"what was wrong in it and what you changed" to your JSON: the Angel looks at exactly that. Never make a test weaker to hide a real fault.
+When only the proof command is wrong, change no file and answer done:true with "commands":[{"was":"exact failing command","use":"correct command","why":"reason"}]. Omit "files" to keep the comparison. If "Before files" copied the fix onto the old checkout, keep the same exact command in both fields and include "files" in that object with only the existing test helpers to keep, or "files":[] to copy none. Explain why. Ichor runs the check again and the Angel reviews the change.`
 
 /** Back to the one who wrote it, while others repair the rest. */
 export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; byAngel: boolean; added?: string[]; files?: string }) => `All tasks of quest ${q.n} (${q.title}) are together now on origin/${x.questBranch}, with the newest ${p.branch}. ${x.byAngel ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
@@ -488,7 +489,7 @@ ${t.why ?? t.brief}
 ${part("Questions already answered:", answeredQuestions(q))}${part("Files changed so far:", bullets(t.files?.slice(0, 40)))}${part("Added:", bullets(x.added))}${part("Files:", x.files)}
 First: git fetch origin && git merge origin/${x.questBranch}. Then repair the cause with the smallest change. Others repair the other faults at the same moment, so touch only what this needs. Still only write: install, compile and run nothing; think it through to the end instead, because Ichor tests all repairs together, once.${x.byAngel ? `
 Where a test could have shown it, write that test too and name it in "proof" with before:true; then the Angel tries it again.` : `
-${FEATURE_OR_TEST} When only the command itself is wrong (it misses a step, such as building what it needs), change no file and answer done:true with "commands":[{"was":"the failing command, word for word","use":"the right one","why":""}] in your JSON. It must still prove the same; Ichor runs it at once and the Angel sees the change.`}
+${FEATURE_OR_TEST}`}
 Commit, push: git push -u origin HEAD:${x.branch}. Same JSON block as before.
 ${ASK_RULE}`
 
@@ -522,6 +523,8 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
   return out
 }
 
+const flashBlockers = (q: Quest) => q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
+
 const ANGEL_RULE = `Independently verify completion against the diff and evidence. Reject unsupported completion claims. Neither an answer nor a builder report is proof. Report gaps separately from observed failures.
 ${ASK_RULE}`
 
@@ -531,7 +534,7 @@ export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; 
     const campaign = q.part
       ? campaignContext(q, x.siblings ?? [], { showWholeGoal: false })
       : campaignForJudge(q, peersOf(x))
-    const earlier = q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
+    const earlier = flashBlockers(q)
     const recheck = x.passed
       ? `Already passed at ${x.passed}. Review git diff ${x.passed}..HEAD for join regressions only. Reuse earlier wish evidence where the join changed nothing.`
       : earlier ? "Recheck the prior blockers and affected paths. Reuse proof for unchanged wishes." : undefined
@@ -607,7 +610,7 @@ export const look = (p: Project, q: Quest, x: { model?: string; files: string; p
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   if (isFlash(x.model ?? p.models?.judge)) return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Take at most three minutes.
 Quest: ${q.title}
-${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}
+${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}
 Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
 ${FLASH_REVIEW}
 ${ANGEL_RULE}

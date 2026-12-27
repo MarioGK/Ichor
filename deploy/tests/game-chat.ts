@@ -1318,7 +1318,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
 
     // 1b. Four proactive notice types: expanded defaults, labels, valid/stale links, single reply control, 44px touch targets, 16px inputs, bottom clearance.
     const noticesCheck = await p.eval<{
-      kinds: Record<string, { kind: string | null; label: string; expanded: string | null; hasPreview: boolean; hasTail?: boolean; linkHref: string | null; replyCount: number }>
+      kinds: Record<"message" | "progress" | "warning" | "request", { kind: string | null; label: string; expanded: string | null; hasPreview: boolean; hasTail?: boolean; linkHref: string | null; replyCount: number }>
       smallTargets: string[]
       smallInputs: string[]
       bottomOk: boolean
@@ -1387,9 +1387,20 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     }
 
     // 2. Independent toggle (folding A must not fold B, short reply, or notices)
+    // React commits the click after this browser evaluation returns. Observe
+    // each transition separately, including the intermediate closed state.
+    const toggle = async (id: string, expanded: boolean, focus = false) => {
+      const selector = JSON.stringify(`[data-msg="${id}"] .gchat-fold-btn`)
+      await p.eval(`(() => {
+        const btn = document.querySelector(${selector});
+        if (${focus}) btn.focus();
+        btn.click();
+      })()`)
+      await p.waitFor(`document.querySelector(${selector})?.getAttribute("aria-expanded") === "${expanded}"`, `${label} ${id} expanded=${expanded}`)
+    }
+    await toggle("m-god-long-a", false)
     const afterFoldA = await p.eval<{ a: string | null; aPreview: boolean; b: string | null; s: string | null; h: string | null }>(`(() => {
       const btn = id => document.querySelector('[data-msg="' + id + '"] .gchat-fold-btn');
-      btn("m-god-long-a").click();
       return {
         a: btn("m-god-long-a")?.getAttribute("aria-expanded") ?? null,
         aPreview: Boolean(document.querySelector('[data-msg="m-god-long-a"] .gchat-fold-preview')),
@@ -1403,32 +1414,16 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(afterFoldA.h === "false", `[${label}] folding A must not change human wish`)
 
     // 3. Focus stays on the toggle button across fold & reopen
-    const focusKept = await p.eval<{ closed: string | null; keptClosed: boolean; opened: string | null; keptOpen: boolean }>(`(() => {
-      const btn = document.querySelector('[data-msg="m-god-long-b"] .gchat-fold-btn');
-      btn.focus();
-      btn.click();
-      const closed = btn.getAttribute("aria-expanded");
-      const keptClosed = document.activeElement === btn;
-      btn.click();
-      const opened = btn.getAttribute("aria-expanded");
-      const keptOpen = document.activeElement === btn;
-      return { closed, keptClosed, opened, keptOpen };
-    })()`)
-    need(focusKept.closed === "false" && focusKept.keptClosed, `[${label}] focus must stay on toggle after folding (${JSON.stringify(focusKept)})`)
-    need(focusKept.opened === "true" && focusKept.keptOpen, `[${label}] focus must stay on toggle after reopening (${JSON.stringify(focusKept)})`)
+    const focused = (id: string) => p.eval<boolean>(`document.activeElement === document.querySelector('[data-msg="${id}"] .gchat-fold-btn')`)
+    await toggle("m-god-long-b", false, true)
+    need(await focused("m-god-long-b"), `[${label}] focus must stay on toggle after folding`)
+    await toggle("m-god-long-b", true)
+    need(await focused("m-god-long-b"), `[${label}] focus must stay on toggle after reopening`)
 
     // 3b. Notice fold toggle keeps focus and supports keyboard/native button activation
-    const noticeFocusKept = await p.eval<{ isNativeBtn: boolean; closed: string | null; keptClosed: boolean }>(`(() => {
-      const btn = document.querySelector('[data-msg="m-notice-message"] .gchat-fold-btn');
-      btn.focus();
-      btn.click();
-      return {
-        isNativeBtn: btn.tagName === "BUTTON" && btn.type === "button",
-        closed: btn.getAttribute("aria-expanded"),
-        keptClosed: document.activeElement === btn,
-      };
-    })()`)
-    need(noticeFocusKept.isNativeBtn && noticeFocusKept.closed === "false" && noticeFocusKept.keptClosed, `[${label}] notice fold toggle must stay focused and keyboard-operable: ${JSON.stringify(noticeFocusKept)}`)
+    await toggle("m-notice-message", false, true)
+    need(await focused("m-notice-message") && await p.eval(`document.activeElement.matches('button[type="button"]')`),
+      `[${label}] notice fold toggle must stay focused and keyboard-operable`)
 
     // 4. Stream completion: expanded while streaming, single expanded row after completion
     await p.eval(`window.__streamStart("stream-1", ${JSON.stringify(streamText)})`)
@@ -1507,6 +1502,9 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(replay.composerSame && replay.composerVal === "Draft keep caret here" && replay.composerSel[0] === 6 && replay.composerSel[1] === 10, `[${label}] composer draft/caret/node lost: ${JSON.stringify(replay)}`)
     need(replay.answerSame && replay.answerFocused && replay.answerVal === "Keep detailed format" && replay.answerSel[0] === 5 && replay.answerSel[1] === 13, `[${label}] answer input focus/draft/caret lost: ${JSON.stringify(replay)}`)
 
+    // A blur alone keeps the answer protected. Tap the composer before testing normal scrolling.
+    await p.eval(`window.__composerNode.click()`)
+    await p.waitFor(`!window.__answerNode.closest("[data-answering]")`, `${label} left answer editor`)
     // 6. Visible reading anchor stays steady when scrolled away; bottom following sticks when at bottom
     const anchorBefore = await p.eval<{ away: boolean; top: number }>(`(() => {
       const scroller = document.querySelector(".chat");

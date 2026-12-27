@@ -89,7 +89,7 @@ export function keepHour(p: Project, q: Kept): boolean {
   if (q.clash || q.turn) return false
   if (done.length && !open.length) return false
   // An elapsed quest clock cannot establish that a builder has stopped writing.
-  if (tasks.some(x => x.state !== "done" && (x.providerRecovery || (x.run && !x.run.ended)))) return false
+  if (tasks.some(x => x.state !== "done" && (x.providerRecovery || x.parked?.verifyTerminal || (x.run && !x.run.ended)))) return false
   if (stillWriting(q, tasks)) return false
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined && canAutoCut(q)) {
     const items = open.map(x => clean(`${x.title}: ${x.brief}`, x.title.length + x.brief.length + 2))

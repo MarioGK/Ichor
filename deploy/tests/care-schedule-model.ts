@@ -95,7 +95,7 @@ careTransport.find = async (server, p, launch) => {
   assert.equal(p.id, project.id)
   assert.equal(launch.branch, remote.branch)
   assert.equal(launch.model, flash)
-  return visible ? remote : undefined
+  return visible ? remote : null
 }
 care()
 care()

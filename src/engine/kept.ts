@@ -41,6 +41,7 @@ export type Kept = Quest & {
   found?: string[]
   /** Leaders or judges that gave nothing usable. */
   tries?: number
+  flashFailures?: { commit?: string; count: number; images: number; stop?: string }
   /** How many Leaders and judges were started. It names their branches, so a start repeated after a crash finds the first one. */
   starts?: number
   /** The Leader has its points and is free; then the threads and branches are cleared away. */
@@ -61,6 +62,8 @@ export type Kept = Quest & {
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
+  /** One fresh comparison per candidate after a missing remote main ref. */
+  mainProofRetry?: { commit: string; run: string }
   /** Newer main was merged into this branch before the last join. */
   joinedMain?: boolean
   /** Which checks of finished parts a smaller cut left required. */
@@ -166,8 +169,10 @@ export type KeptTask = Task & Preference & {
   mergeOk?: string
   /** Total quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
+  /** Confirmed only after the matching rental went to sleep. */
+  sleepCopy?: { thread: string; branch: string; server: string; made: number; asleep: number; commit: string }
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
-  parked?: { thread: string; branch?: string; snapshot?: string; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
+  parked?: { thread: string; branch?: string; snapshot?: string; /** sendBack never submitted the repair to this earlier worker. */ unsentRepair?: true; /** A timeout may leave turns queued on the original worker. */ verifyTerminal?: boolean; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
   /** How often it changed its server only to make things even. */
   moves?: number
   /** Legacy word counter read once by effectiveHeard for tasks stored before Run.heard existed. */
