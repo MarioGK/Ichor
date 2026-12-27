@@ -1,4 +1,5 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
+import { sending } from "../thread-sending.ts"
 import { canResumeReview } from "../angel-review.ts"
 import { hasUnreadAsk } from "../ask.ts"
 import type { TellOpts } from "../ask-run.ts"
@@ -45,7 +46,7 @@ export const LOST_MS = 180_000
 
 export type Pause = { at: number; runCount?: number; text: string }
 export type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; pause?: Pause; refused?: number }
-export const sending = new Map<string, Promise<unknown>>()
+export { sending }
 export const looks = new Map<string, LookEntry>()
 /** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
 export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
