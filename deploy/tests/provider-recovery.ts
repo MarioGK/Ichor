@@ -55,7 +55,8 @@ const restart = (task = read()) => {
   taskWaits.clear()
   const [project, worker, q, t] = JSON.parse(readFileSync(path, "utf8"))
   save("project", project)
-  save("server", worker)
+  // This fake server has no background load monitor. Report its current load on each restart.
+  save("server", { ...worker, load: { ...worker.load, at: Date.now() } })
   save("quest", q)
   save("task", t)
   return read()
