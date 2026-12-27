@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Quest, Task } from "../../src/types.ts"
-import { projectHistory, questFacts, readEvidence } from "../eta-evidence.ts"
+
+assert.ok(existsSync(join(import.meta.dir, "../eta-evidence.json")), "ETA history lacks its reviewed cutoff and evidence gaps")
+const { projectHistory, questFacts, readEvidence } = await import("../eta-evidence.ts")
 
 const captured = readEvidence()
 assert.equal(captured.source, "live-ichor-api")
