@@ -50,7 +50,7 @@ async function bash(dir: string, script: string, env: Record<string, string>, in
   return { ok: code === 0, out, err }
 }
 const installs: string[] = []
-const denied = ["private-canary", "other-project-canary", "waiting-canary", "own-canary", "ghp_" + "x".repeat(30)]
+const denied = ["private-canary", "other-project-canary", "waiting-canary", "ghp_" + "x".repeat(30)]
 function inspect(input: string) {
   for (const line of input.split("\n")) {
     if (!line.startsWith("INSTALL ")) continue
@@ -71,13 +71,17 @@ let hold: (() => Promise<void>) | undefined
 byAgent.run = async (server, script, env, input) => {
   if (server.id === "git") return bash(gitHome, script, env, input)
   if (server.id.startsWith("policy-")) {
-    assert.equal(input, "", "No payload for an own-only library")
+    for (const line of input.split("\n").filter(line => line.startsWith("INSTALL "))) {
+      assert([name, "legacy"].includes(line.split(" ")[1]!))
+      const tar = Buffer.from(line.split(" ")[5]!, "base64")
+      for (const marker of denied) assert(!tar.includes(marker))
+    }
     return bash(join(root, server.id), script, env, input)
   }
   assert.equal(server.id, "rental")
   if (input && withdrawAtFallback) {
     withdrawAtFallback = false
-    assert(skills.where(name, "own").ok)
+    await withdraw(name)
     return undefined
   }
   if (!server.agent?.connected) return undefined
@@ -115,9 +119,13 @@ async function write(version: string) {
   const result = await home.save([{ op: "write", path, text: body(version) }], "Update skill", "the owner")
   assert(result.ok && result.pushed)
 }
-function accept(slug = name, target: "rented" | "own" = "rented") {
+async function withdraw(slug: string) {
+  const result = await home.save([{ op: "remove", path: `skills/${slug}/SKILL.md` }], "Withdraw skill", "the owner")
+  assert(result.ok && result.pushed)
+}
+function accept(slug = name) {
   const hash = skills.text(slug)!.hash
-  assert(skills.accept(slug, hash, target).ok)
+  assert(skills.accept(slug, hash).ok)
   return hash
 }
 async function until(label: string, check: () => boolean) {
@@ -143,7 +151,7 @@ if (process.argv[2] === "seed") {
     assert.equal(r.exitCode, 0, r.stderr.toString())
   }
   git("init", "-b", "main", "seed")
-  for (const [slug, version] of Object.entries({ [name]: "first", own: denied[3]!, unaccepted: "waiting-canary", waiting: denied[2]!, foreign: "foreign", locked: "locked" })) {
+  for (const [slug, version] of Object.entries({ [name]: "first", legacy: "shared", unaccepted: "waiting-canary", waiting: denied[2]!, foreign: "foreign", locked: "locked" })) {
     mkdirSync(join(root, "seed/skills", slug), { recursive: true })
     writeFileSync(join(root, "seed/skills", slug, "SKILL.md"), body(version, slug))
   }
@@ -155,29 +163,36 @@ if (process.argv[2] === "seed") {
   git("-C", "seed", "-c", "user.name=Fixture", "-c", "user.email=test@localhost", "commit", "-m", "Seed")
   git("clone", "--bare", "seed", repo)
   await refresh()
-  accept(name, "own")
-  accept("own", "own")
+  for (const slug of [name, "legacy"]) {
+    accept(slug)
+    const row = rows.get(slug)!
+    rows.set(slug, { ...row, target: "own" })
+  }
   for (let i = 1; i <= 4; i++) {
     const id = "policy-" + i
     mkdirSync(join(root, id))
     const server = store.save("server", { id, ssh: null, on: true, load,
       rented: { instance: id, state: "awake", made: 1 } })
     await skills.bring(server)
-    assert(!existsSync(join(root, id, ".ichor/skills.json")))
-    assert(!existsSync(join(root, id, ".agents/skills")))
+    for (const slug of [name, "legacy"]) {
+      const location = join(root, id, ".agents/skills", slug, "SKILL.md")
+      assert(existsSync(location), `Legacy acceptance missing on ${id}: ${slug}`)
+      assert.equal(readFileSync(location, "utf8"), body(slug === name ? "first" : "shared", slug))
+    }
   }
   const accepted = skills.view().skills.filter(skill => skill.accepted)
   assert.equal(accepted.length, 2)
   for (const row of accepted) {
-    assert.equal(row.to, "own")
+    assert(!("to" in row))
     const rentals = row.on.filter(item => item.server.startsWith("policy-"))
     assert.equal(rentals.length, 4)
-    assert(rentals.every(item => item.state === "not-allowed" && !item.ours))
+    assert(rentals.every(item => item.state === "same" && item.ours))
   }
-  console.log("Two own-only skills, four awake rentals, zero managed copies or payloads")
-  assert(skills.where(name, "rented").ok)
+  console.log("Two legacy acceptances verified on four awake rentals")
+  await withdraw("legacy")
   accept("foreign")
   accept("locked")
+  assert(!("target" in rows.get("locked")!))
   writeFileSync(snapshot, JSON.stringify(rows.entries()))
   process.exit(0)
 }
@@ -193,7 +208,6 @@ connected(true)
 const stop = new AbortController()
 skills.skillsTiming.tickMs = 300_000
 const loop = skills.skillsLoop(stop.signal)
-let withdrawal: import("../../src/skills.ts").SkillOn | undefined
 try {
   await refresh()
   await verified("first")
@@ -219,8 +233,7 @@ try {
   await write("third")
   assert.deepEqual(skills.ownerSaved({ [path]: body("third") }), [name])
   await verified("third")
-  assert(skills.where(name, "own").ok)
-  withdrawal = skills.view().skills.find(s => s.name === name)!.on.find(s => s.server === "rental")
+  await withdraw(name)
   await until("managed withdrawal", () => !existsSync(file(name)))
 } finally {
   stop.abort()
@@ -229,22 +242,21 @@ try {
 
 // Provision and wake use the same serialized entry point before load or agent attachment.
 store.show("server", { ...peer(), on: false, load: undefined, agent: undefined, rented: { ...peer().rented!, state: "making" } })
-assert(skills.where(name, "rented").ok)
+await write("withdrawn")
+accept()
 withdrawAtFallback = true
-await assert.rejects(skills.bring(peer()), /selection changed/)
+await assert.rejects(skills.bring(peer()), /library changed/)
 assert(!withdrawAtFallback && !existsSync(file(name)))
-assert.equal(withdrawal?.state, "not-allowed")
-assert(withdrawal?.ours && withdrawal.why?.includes("awaiting removal"))
-assert(skills.where(name, "rented").ok)
+await write("third")
+accept()
 // Simulate an older private row that passed a less strict secret check.
-const data = Buffer.from(body(denied[4]!, "waiting"))
+const data = Buffer.from(body(denied[3]!, "waiting"))
 rows.set("waiting", { ...rows.get(name)!, name: "waiting",
   hash: skills.skillHash([{ path: "SKILL.md", data }]),
   files_json: JSON.stringify([{ path: "SKILL.md", b64: data.toString("base64"), exec: false }]) })
 const before = peer()
 store.show("server", { ...before, rented: { ...before.rented!, project: "other" } })
 await assert.rejects(skills.bring(before), /no longer available/)
-await skills.bring(peer())
 assert(!existsSync(file(name)))
 store.show("server", before)
 await skills.bring(peer())
@@ -264,4 +276,4 @@ for (const relative of readdirSync(worker, { recursive: true, encoding: "utf8" }
 globalThis.fetch = originalFetch
 await discover(worker, name, "Check fourth.", body("fourth"))
 assert.equal(readFileSync(file("foreign"), "utf8"), "local")
-for (const slug of ["own", "private", "waiting", "unaccepted", "locked"]) assert(!existsSync(file(slug)))
+for (const slug of ["legacy", "private", "waiting", "unaccepted", "locked"]) assert(!existsSync(file(slug)))

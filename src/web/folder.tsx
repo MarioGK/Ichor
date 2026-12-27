@@ -1411,7 +1411,7 @@ function SharedFolderPage({ path }: { path: string }) {
           {creating === "skill" ? <form ref={editor} className="folder-editor folder-writing boxed" onSubmit={submitNewSkill}>
             <div className="folder-editor-head">
               <h2>New skill</h2>
-              <p className="dim">Give a name, a short description and the instructions for this skill.</p>
+              <p className="dim">Saved skills sync to all servers, including Agent 37 rentals. Keep private details out.</p>
             </div>
             {createError && <div className="folder-banner folder-banner-alert" role="alert"><p>{createError}</p></div>}
             <label>
@@ -1564,6 +1564,8 @@ function SharedFolderPage({ path }: { path: string }) {
       <div className="folder-column">
         {mode === "edit" ? <form ref={editor} className="folder-editor folder-writing" onSubmit={e => submitEdit(e)}>
           <FolderStatusBanner status={home} onRetry={retrySync} />
+
+          {isSkillPath(path) && <p className="dim">Accepted edits sync to all servers, including Agent 37 rentals. Keep private details out.</p>}
 
           {restoredDraft && <div className="folder-banner" role="status">
             <p>Restored your unsaved text from this browser.</p>

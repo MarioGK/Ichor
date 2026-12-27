@@ -45,7 +45,7 @@ export const ORDERS = {
   // The God's own to-do list stays the owner's.
   todo: owner,
   // Skills: the library and server sync stay owner-only.
-  "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
+  "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.take": owner,
   // People and access.
   "people.add": projectOwner("project", "project", "email"),
   "people.unadd": projectOwner("project", "project", "email"),
