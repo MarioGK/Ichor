@@ -122,11 +122,17 @@ async function activate(page: Page, selector: string, touch: boolean) {
 
 async function openTargets(page: Page, touch: boolean, delivered: number) {
   await activate(page, city, touch)
-  await page.waitFor(`${query(".atlas-city-head h1")}?.textContent === "Interface"
-    && !!${query(`.atlas-city-card[data-place="${active.id}"]`)}`, { label: "Interface quest list" })
-  assert.equal(await page.eval(`${query(".atlas-city-delivered")}?.textContent.trim() ?? ""`),
-    delivered ? `${delivered} delivered` : "")
-  await activate(page, ".atlas-city-back", touch)
+  if (delivered === 0) {
+    // A city with just one quest opens its details directly.
+    const details = `.atlas-sheet[data-kind="quest"][data-place="${active.id}"][data-open="true"]`
+    await activate(page, details + " .atlas-sheet-close", touch)
+    await page.waitFor(`!${query(".atlas-sheet")}`, { label: "Interface quest details dismissed" })
+  } else {
+    await page.waitFor(`${query(".atlas-city-head h1")}?.textContent === "Interface"
+      && !!${query(`.atlas-city-card[data-place="${active.id}"]`)}`, { label: "Interface quest list" })
+    assert.equal(await page.eval(`${query(".atlas-city-delivered")}?.textContent.trim()`), `${delivered} delivered`)
+    await activate(page, ".atlas-city-back", touch)
+  }
   await settled(page)
   if (touch) await activate(page, party, true)
   else {
