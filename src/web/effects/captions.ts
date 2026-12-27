@@ -4,6 +4,7 @@
  * decision or safe failure reason when known. It never reads raw diagnostics.
  */
 import { eventReason } from "../../status.ts"
+import { transitionLabel } from "./transition-label.ts"
 import type { MomentDetail } from "./types.ts"
 
 const MAX_NAME = 40
@@ -141,6 +142,32 @@ export function captionFor(d: MomentDetail): string {
       throw new Error(`No caption for moment: ${String(missing)}`)
     }
   }
+}
+
+export type CaptionParts = { heading?: string; body: string; text: string }
+
+function stripDuplicateHeading(heading: string | undefined, body: string): string {
+  if (!heading || !body) return body
+  const lowerBody = body.toLowerCase()
+  const lowerHeading = heading.toLowerCase()
+  if (lowerBody === lowerHeading) return ""
+  for (const sep of [": ", " — ", " - "]) {
+    if (lowerBody.startsWith(lowerHeading + sep)) {
+      return body.slice(heading.length + sep.length).trim()
+    }
+  }
+  return body
+}
+
+/** Heading, body and combined reading text for a caption row. */
+export function captionParts(d: MomentDetail): CaptionParts {
+  const heading = oneLine(transitionLabel(d)) || undefined
+  const rawBody = d.captionOnly
+    ? oneLine(d.stateExplanation) || captionFor(d)
+    : captionFor(d)
+  const body = d.captionOnly ? stripDuplicateHeading(heading, rawBody) : rawBody
+  const text = heading && body ? `${heading}: ${body}` : heading || body
+  return { ...(heading ? { heading } : {}), body, text }
 }
 
 /** At least 4 seconds, or 1 second plus 3 words per second for longer text. */

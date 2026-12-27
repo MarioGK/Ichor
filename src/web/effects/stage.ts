@@ -763,7 +763,9 @@ function enqueue(detail: MomentDetail) {
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
       for (const id of detail.questIds ?? (detail.questId ? [detail.questId] : [])) ids.add(id)
       existing.questIds = [...ids]
-      existing.report = (existing.report === true && detail.report === true) || undefined
+      const report = (existing.report === true && detail.report === true) || undefined
+      if (existing.report && !report) delete existing.stateLabel
+      existing.report = report
       existing.silent ||= detail.silent
       existing.count = Math.max((existing.count ?? 1) + (detail.count ?? 1), ids.size)
       existing.ended = Math.max(existing.ended ?? 0, detail.ended ?? 0)
@@ -950,6 +952,10 @@ export function playReplay(detail: MomentDetail): boolean {
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
+  if (detail.captionOnly) {
+    captionMoment(detail)
+    return true
+  }
   const route = parseRoute(where())
   if (detail.project) {
     if (route.at === "w" && route.id !== detail.project) return true
@@ -973,6 +979,10 @@ export function playReplay(detail: MomentDetail): boolean {
 
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
+  if (detail.captionOnly) {
+    captionMoment(detail)
+    return
+  }
   if (document.hidden) return dropped([detail], "hidden")
   if (mapOpen(detail.project)) {
     if (detail.delivery) deferred.add(detail)

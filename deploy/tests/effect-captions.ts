@@ -89,7 +89,7 @@ const questDoc = (n: number, state: string, more: object = {}) => ({
 const asksPlan = questMoments(questDoc(12, "planning"), questDoc(12, "asking", { why: "Plan ready" }), [], "Sable")
 same(asksPlan.map(m => m.name).join(), "asks", "plan decision emission")
 same(asksPlan[0]!.decision, "plan", "decision for a plan question")
-const { captionFor, captionMs } = await import("../../src/web/effects/captions.ts")
+const { captionFor, captionMs, captionParts } = await import("../../src/web/effects/captions.ts")
 
 let unknownRejected = false
 try { captionFor({ name: "not_a_moment" as unknown as MomentName }) } catch { unknownRejected = true }
@@ -274,5 +274,63 @@ for (const name of momentKeys as MomentName[]) {
   need(captionMs(captionFor({ ...full, name })) >= 4000, `${name} is given less than the minimum reading time.`)
   need(captionMs(captionFor({ ...full, name })) === captionMs(captionFor({ ...full, name })), `${name} reading time is not stable.`)
 }
+
+// --- State headings, caption-only explanations and combined reading time ---
+for (const name of momentKeys as MomentName[]) {
+  const detail: MomentDetail = { ...full, name, count: name === "streak" ? 3 : full.count }
+  const parts = captionParts(detail)
+  same(parts.body, expectedFull[name], `captionParts body preserves captionFor for ${name}`)
+  need(parts.heading && parts.heading.trim().length > 0, `captionParts provides a heading for ${name}`)
+  need(parts.text.includes(parts.heading) && parts.text.includes(parts.body), `combined text includes heading and body for ${name}`)
+  need(captionMs(parts.text) >= captionMs(parts.body), `reading time includes heading for ${name}`)
+  need(captionMs(parts.text) >= 4000, `combined reading time meets minimum for ${name}`)
+  need(!/\bundefined\b|\bnull\b/.test(parts.text), `captionParts for ${name} leaks an empty field`)
+}
+
+const explicitOnly = captionParts({
+  ...full,
+  name: "stuck",
+  captionOnly: true,
+  stateLabel: "Broken",
+  stateExplanation: 'Broken: Quest #12 "Fix the lamp" could not run.',
+})
+same(explicitOnly.heading, "Broken", "captionOnly honors explicit stateLabel")
+same(explicitOnly.body, 'Quest #12 "Fix the lamp" could not run.', "captionOnly strips duplicate heading prefix from stateExplanation")
+same(explicitOnly.text, 'Broken: Quest #12 "Fix the lamp" could not run.', "captionOnly combines heading and body once")
+
+const identicalOnly = captionParts({
+  name: "stuck",
+  captionOnly: true,
+  stateLabel: "Broken",
+  stateExplanation: "Broken",
+})
+same(identicalOnly.heading, "Broken", "identical captionOnly keeps heading")
+same(identicalOnly.body, "", "identical captionOnly drops redundant body")
+same(identicalOnly.text, "Broken", "identical captionOnly announces heading once")
+
+const fallbackOnly = captionParts({
+  ...full,
+  name: "asks",
+  decision: "release",
+  captionOnly: true,
+  why: "Ready to go live",
+})
+need(!!fallbackOnly.heading, "captionOnly without stateExplanation still has a heading")
+same(fallbackOnly.body, 'Quest #12 "Fix the lamp" waits for your decision to go live.', "captionOnly falls back to captionFor when stateExplanation is empty")
+
+const safeOnly = captionParts({
+  ...full,
+  name: "stuck",
+  why: "ECONNREFUSED /home/private/token at internal-host:5432",
+})
+need(safeOnly.body.includes("Something went wrong"), "captionParts retains safe failure reason")
+need(!/ECONNREFUSED|private|token|5432|internal-host/.test(safeOnly.text), "captionParts never leaks raw diagnostics")
+
+const headingWords = "State heading"
+const bodyWords = Array.from({ length: 12 }, () => "word").join(" ")
+need(
+  captionMs(`${headingWords}: ${bodyWords}`) > captionMs(bodyWords),
+  "captionMs gives extra reading time for the state heading",
+)
 
 console.log(`Effect captions: ${checksPassed} checks passed.`)
