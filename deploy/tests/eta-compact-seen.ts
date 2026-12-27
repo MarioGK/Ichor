@@ -110,7 +110,7 @@ const entries: Record<string, { q: typeof qA; ts: typeof qATasks }> = {
   [qB.id]: { q: qB, ts: qBTasks },
 }
 const allBoardQuests = [...quests, qB]
-const countScope = counts({
+const boardCounts = counts({
   projects: [project],
   quests: [qA],
   tasks: qATasks,
@@ -118,7 +118,8 @@ const countScope = counts({
   guest: false,
   owner: true,
   now: NOW,
-}).forProject(project.id)
+})
+const countScope = boardCounts.forProject(project.id)
 
 class FakeObserver {
   static live = new Set<any>()
@@ -230,12 +231,14 @@ function Harness({ spec }: { spec: Spec }) {
   return <div className="harness-aggregates">
     <QuestsView
       quests={[qA]}
-      tasks={qATasks}
+      allQuests={quests}
+      tasks={tasks}
       leaders={leaders}
       servers={[]}
       project={project}
       notes={[]}
       suggestions={[]}
+      counts={boardCounts}
       chosen=""
       guest={false}
       now={NOW}
