@@ -32,7 +32,7 @@ import { FETCH_COMMIT } from "./part-join.ts"
 import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
 import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
 import { flashStop } from "./flash-recovery.ts"
-import { flashObservation } from "./flash-verdict.ts"
+import { flashEvidence, flashObservation } from "./flash-verdict.ts"
 import { repair } from "./repair.ts"
 
 export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
@@ -300,7 +300,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const reasons = [...readRawFindings(a).map(f => f.text), ...texts(a.evidence, 5, 300)].filter(Boolean)
     return void leaveLane(now, reasons.join("; ") || "The Angel found this is not a small change.", lastTryBranch(now))
   }
-  const evidence = texts(a?.evidence, 20, 500)
+  const evidence = flash ? flashEvidence(a?.evidence) : texts(a?.evidence, 20, 500)
   if (!a || typeof a.passed !== "boolean") {
     const missing = !a || (a.passed === undefined && !readRawFindings(a).length && !readMissingAsked(a.asked).length)
     return unusable(now, "judge", r, l, "The Angel gave no verdict with proof", missing ? now.commit : undefined)
